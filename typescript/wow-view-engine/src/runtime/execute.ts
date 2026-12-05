@@ -33,6 +33,10 @@ import {
   type AnalysisProjection,
 } from '../analysis/index.js';
 import { currencyIssues } from '../analysis/currency.js';
+import {
+  SHARE_REFUSAL_CODES,
+  shareRefusals,
+} from '../analysis/shareCurrency.js';
 import { foldsSplit, splitWholeConfig } from '../analysis/splitOther.js';
 import { metricReach } from '../analysis/metricWindow.js';
 import {
@@ -451,6 +455,7 @@ async function executeAnalysis(
         ...view.rows,
         ...(view.overall ? [view.overall] : []),
       ]),
+      ...shareRefusals(config, view.rows),
       ...outOfReachIssues(config, filterContext),
     ],
   };
@@ -548,8 +553,11 @@ function cutShortIssues(
  * nothing, so the finding the run made described the chart it ran with,
  * and a ranking redrawn as a pie said nothing until it was saved and
  * opened again, then went on warning as the table (second review
- * R2-P1-1). The facts are the run's (`truncated`, `atLimit`, its sort and
- * limit); only how the rows are drawn is the draft's.
+ * R2-P1-1). So is a share of a whole the rows' currencies refuse
+ * (`shareRefusals`): bars redrawn as a pie over a yen shop and a dollar
+ * shop say why the pie is a table. The facts are the run's (`truncated`,
+ * `atLimit`, its sort and limit, its rows); only how the rows are drawn is
+ * the draft's.
  */
 export function drawnResultIssues(
   state:
@@ -570,12 +578,15 @@ export function drawnResultIssues(
     draft?.kind !== 'analysis'
   )
     return found;
+  const drawn = { ...ran, layout: draft.layout, chart: draft.chart };
   return [
-    ...found.filter(one => !CUT_SHORT_CODES.includes(one.code)),
-    ...cutShortIssues(
-      { ...ran, layout: draft.layout, chart: draft.chart },
-      data.view,
+    ...found.filter(
+      one =>
+        !CUT_SHORT_CODES.includes(one.code) &&
+        !SHARE_REFUSAL_CODES.includes(one.code),
     ),
+    ...cutShortIssues(drawn, data.view),
+    ...shareRefusals(drawn, data.view.rows),
   ];
 }
 

@@ -185,7 +185,7 @@ export type IssuePath = (string | number)[];
 | `chart.calendar.needs-day` | 日历热力图按天排：维度要是按日的日期。 |
 | `chart.candlestick.needs-date` | K 线图沿日期维度排。 |
 | `chart.candlestick.not-ohlc` | K 线图要同一字段、同一条件下的期初值、最大值、最小值与期末值。 |
-| `chart.cartesian.percent-not-additive` | 百分比堆叠要可累加的指标（记录数或总和），「{metric}」不是。 |
+| `chart.cartesian.percent-not-additive` | 堆叠要把各段加起来，要能相加的数（记录数，或同一币种的总和），这里的「{metric}」不是。 |
 | `chart.colors.invalid` | 这不是图表画得出的颜色。 |
 | `chart.colors.malformed` | 钉住的图表颜色要按系列或类别逐个列出。 |
 | `chart.combo.series-type-missing` | 组合图的每个系列都要有自己的类型。 |
@@ -215,7 +215,7 @@ export type IssuePath = (string | number)[];
 | `chart.parallel.duplicate-metric` | 平行坐标图把同一个指标列了两次。 |
 | `chart.parallel.too-few-metrics` | 平行坐标图要至少三个指标。 |
 | `chart.pie.maxSlices-too-small` | 至少留两个扇区。 |
-| `chart.pie.not-additive` | 饼图的扇区是整体的占比，要一个可累加的指标（记录数或总和），「{metric}」不是。 |
+| `chart.pie.not-additive` | 饼图的扇区是整体的占比，要能相加的数（记录数，或同一币种的总和），这里的「{metric}」不是。 |
 | `chart.radar.duplicate-metric` | 雷达图把同一个指标列了两次。 |
 | `chart.radar.too-few-metrics` | 雷达图要至少三个指标。 |
 | `chart.referenceBand.order` | 目标区间要从小的数到大的数。 |
@@ -223,28 +223,28 @@ export type IssuePath = (string | number)[];
 | `chart.referenceLine.metric-not-drawn` | 参考线取的是「{metric}」，这根轴上没有画它。 |
 | `chart.referenceLine.statistic-unknown` | 没有这种统计量。 |
 | `chart.referenceLine.value-missing` | 参考线要站在一个数值或一个统计量上。 |
-| `chart.sankey.not-additive` | 桑基图的流向加起来是流过的总量，所以要可加的指标（记录数或总和），不能是 {metric}。 |
+| `chart.sankey.not-additive` | 桑基图的流向加起来是流过的总量，所以要能相加的数（记录数，或同一币种的总和），这里的 {metric} 不是。 |
 | `chart.sankey.same-levels` | 桑基图把同一个维度列了两次。 |
 | `chart.sankey.too-few-levels` | 桑基图要至少两个维度。 |
 | `chart.sankey.too-many-levels` | 桑基图最多画四个维度。 |
 | `chart.scatter.same-metrics` | 散点图需要两个不同的指标。 |
 | `chart.splitBy.needs-one-series` | 拆分图只显示一个指标。 |
 | `chart.splitBy.same-as-x` | 拆分不能重复横轴。 |
-| `chart.sunburst.not-additive` | 旭日图的各部分加起来是上一层，所以要可加的指标（记录数或总和），不能是 {metric}。 |
+| `chart.sunburst.not-additive` | 旭日图的各部分加起来是上一层，所以要能相加的数（记录数，或同一币种的总和），这里的 {metric} 不是。 |
 | `chart.sunburst.same-levels` | 旭日图把同一个维度列了两次。 |
 | `chart.sunburst.too-few-levels` | 旭日图要至少两个维度。 |
 | `chart.sunburst.too-many-levels` | 旭日图最多画四个维度。 |
 | `chart.themeRiver.needs-date` | 河流图沿日期维度流。 |
-| `chart.themeRiver.not-additive` | 河流图把各条河流叠起来，所以要可加的指标（记录数或总和），不能是 {metric}。 |
+| `chart.themeRiver.not-additive` | 河流图把各条河流叠起来，所以要能相加的数（记录数，或同一币种的总和），这里的 {metric} 不是。 |
 | `chart.themeRiver.same-axes` | 河流图要两个不同的维度。 |
-| `chart.tree.not-additive` | 树图的各部分加起来是上一层，所以要可加的指标（记录数或总和），不能是 {metric}。 |
+| `chart.tree.not-additive` | 树图的各部分加起来是上一层，所以要能相加的数（记录数，或同一币种的总和），这里的 {metric} 不是。 |
 | `chart.tree.same-levels` | 树图把同一个维度列了两次。 |
 | `chart.tree.too-few-levels` | 树图要至少两个维度。 |
 | `chart.tree.too-many-levels` | 树图最多画四个维度。 |
-| `chart.treemap.not-additive` | 矩形树图的每一块是整体的一部分，要一个可累加的指标（记录数或总和），「{metric}」不是。 |
+| `chart.treemap.not-additive` | 矩形树图的每一块是整体的一部分，要能相加的数（记录数，或同一币种的总和），这里的「{metric}」不是。 |
 | `chart.treemap.same-levels` | 矩形树图的两层要是两个不同的维度。 |
 | `chart.type.unknown` | 这个图表类型不可用。 |
-| `chart.waterfall.not-additive` | 瀑布图把每一步加起来，要一个可累加的指标（记录数或总和），「{metric}」不是。 |
+| `chart.waterfall.not-additive` | 瀑布图把每一步加起来，要能相加的数（记录数，或同一币种的总和），这里的「{metric}」不是。 |
 
 ### `config.*` {#issues-config}
 

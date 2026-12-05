@@ -545,6 +545,12 @@ describe('what the screen says about an analysis cut short', () => {
 
     act(() => runtime.edit({ chart: pie }));
     await waitFor(() => expect(screen.getByText(MORE)).toBeDefined());
+    // Said once, beside the rows: the status line reads the same judgement
+    // for the chart on screen (`drawnResultIssues`) and leaves it out.
+    expect(screen.getAllByText(MORE)).toHaveLength(1);
+    expect(
+      document.querySelector('[data-slot="status-line"]')!.textContent,
+    ).not.toContain(MORE);
 
     act(() => runtime.edit({ layout: 'table' }));
     await waitFor(() => expect(beside()).toBeNull());

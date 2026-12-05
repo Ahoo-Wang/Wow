@@ -39,6 +39,7 @@ import {
 } from './chartRows.js';
 import { bucketReach, metricReach, withoutOutOfReach } from './metricWindow.js';
 import { hostTimeZone, ongoingBucket } from './timeAxis.js';
+import { shareRefusals } from './shareCurrency.js';
 import { shapeChart, type ChartData, type ShapeContext } from './chart.js';
 import { analysisProbeLimit } from './compile.js';
 import { chartUnfit } from './fitCharts.js';
@@ -421,8 +422,11 @@ export function projectAnalysis(
     // whose type cannot draw the shape (`chartUnfit`) is drawn as the table
     // and shapes nothing: three dimensions under bars would leave several
     // rows at one point, and averages cannot be added back up over them.
+    // So is a share of a whole over rows in different currencies
+    // (`shareRefusals`): a pie of a yen shop and a dollar shop adds them.
     ...(config.layout === 'chart' &&
-    chartUnfit(config, momentMetrics(config.metrics, byName)) === null
+    chartUnfit(config, momentMetrics(config.metrics, byName)) === null &&
+    shareRefusals(config, cut.rows).length === 0
       ? {
           chart: shapeChart(config, cut.rows, overall, {
             ...context,

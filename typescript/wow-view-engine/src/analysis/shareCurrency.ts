@@ -1,0 +1,202 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { issue } from '../filter/index.js';
+import type {
+  AnalysisViewConfig,
+  CartesianSpec,
+  ChartType,
+  CurrencyReading,
+  Issue,
+  IssuePath,
+  RecordData,
+} from '../model/index.js';
+import { companionReading, joinCurrencies } from '../model/currency.js';
+import { isAdditiveMetric } from './additive.js';
+import { isPercentStacked, stacks } from './chartOptions.js';
+import {
+  companionAliases,
+  currenciesAcross,
+  derivedOperands,
+} from './currency.js';
+
+/**
+ * What a chart that is a share of a whole cannot draw over these rows
+ * (#8008 B): money whose currency each record holds, each row in one
+ * currency but not the same one — a yen shop beside a dollar shop. No row
+ * adds unlike amounts (`settleRow`), but the shape does.
+ *
+ * - A pie, a treemap, a sunburst, a tree, a sankey and a waterfall add over
+ *   every row: a slice is a share of all of them, a parent the sum of its
+ *   parts, a step stands on the running total. Refused when the value's
+ *   rows are in different currencies (`currenciesAcross`).
+ * - A stack — a stacked cartesian chart, plain or to 100%, and a theme
+ *   river — adds the segments at each point. Refused when, at some point,
+ *   its segments are in different currencies; a stack whose every point is
+ *   in one currency adds nothing unlike, and its heights compare across the
+ *   axis as the charts that only compare do.
+ *
+ * Each says so with its family's `not-additive` code, the one a metric
+ * that does not add raises at validation, here a warning about the rows.
+ * The one place the decision is made: the runtime says it beside the
+ * result (`executeAnalysis`, `drawnResultIssues`), the projection shapes no
+ * chart for it (`projectAnalysis`) and the hook draws the table in its
+ * place (`useAnalysisResult`).
+ */
+export function shareRefusals(
+  config: Pick<AnalysisViewConfig, 'metrics' | 'chart' | 'layout'>,
+  rows: readonly RecordData[],
+): Issue[] {
+  if (config.layout !== 'chart') return [];
+  const { chart } = config;
+  const across = (family: WholeFamily, value: string | undefined): Issue[] =>
+    value !== undefined && currenciesAcross(value, config, rows)
+      ? [refusal(WHOLE_CODES[family], [family, 'value'], value)]
+      : [];
+  switch (chart.type) {
+    case 'pie':
+    case 'treemap':
+    case 'sunburst':
+    case 'tree':
+    case 'sankey':
+    case 'waterfall':
+      return across(chart.type, chart[chart.type]?.value);
+    case 'themeRiver': {
+      const river = chart.themeRiver;
+      return river && crossesAtAPoint(config, rows, river.x, [river.value])
+        ? [
+            refusal(
+              'chart.themeRiver.not-additive',
+              ['themeRiver', 'value'],
+              river.value,
+            ),
+          ]
+        : [];
+    }
+    case 'bar':
+    case 'area':
+    case 'combo':
+      return chart.cartesian
+        ? stackRefusals(config, rows, chart.cartesian, chart.type)
+        : [];
+    default:
+      return [];
+  }
+}
+
+/** The families that add over every row, and the code each refuses with. */
+type WholeFamily =
+  'pie' | 'treemap' | 'sunburst' | 'tree' | 'sankey' | 'waterfall';
+
+const WHOLE_CODES: Record<WholeFamily, string> = {
+  pie: 'chart.pie.not-additive',
+  treemap: 'chart.treemap.not-additive',
+  sunburst: 'chart.sunburst.not-additive',
+  tree: 'chart.tree.not-additive',
+  sankey: 'chart.sankey.not-additive',
+  waterfall: 'chart.waterfall.not-additive',
+};
+
+/** The codes `shareRefusals` raises, as it raises them about the rows. */
+export const SHARE_REFUSAL_CODES: readonly string[] = [
+  ...Object.values(WHOLE_CODES),
+  'chart.themeRiver.not-additive',
+  'chart.cartesian.percent-not-additive',
+];
+
+function refusal(code: string, at: IssuePath, metric: string): Issue {
+  return issue(code, ['chart', ...at], { metric }, 'warning');
+}
+
+/**
+ * A stacked cartesian chart's refusal: each stack as the chart draws it —
+ * the bars and areas sharing a stack name on one axis, of metrics that add
+ * up — judged at every point, a split's values included, since a split
+ * stacks one segment per value at each point.
+ */
+function stackRefusals(
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  rows: readonly RecordData[],
+  spec: CartesianSpec,
+  type: ChartType,
+): Issue[] {
+  const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
+  const stacked = new Map<string, number[]>();
+  spec.series.forEach((series, index) => {
+    // A stack of what does not add — an average — adds nothing true in one
+    // currency either; it keeps drawing as it always has (#8008).
+    if (
+      series.stack === undefined ||
+      !stacks(type, series) ||
+      !isAdditiveMetric(byAlias.get(series.metric))
+    )
+      return;
+    // Drawn as the chart draws it (`stackPlan`): each axis stacks its own.
+    const key = `${series.axis === 'right' ? 'right' : 'left'}:${series.stack}`;
+    stacked.set(key, [...(stacked.get(key) ?? []), index]);
+  });
+  const crossing = [...stacked.values()].find(indexes =>
+    crossesAtAPoint(
+      config,
+      rows,
+      spec.x,
+      indexes.map(index => spec.series[index].metric),
+    ),
+  );
+  if (crossing === undefined) return [];
+  const first = crossing[0];
+  return [
+    refusal(
+      'chart.cartesian.percent-not-additive',
+      isPercentStacked(spec, type)
+        ? ['cartesian', 'percentStack']
+        : ['cartesian', 'series', first, 'stack'],
+      spec.series[first].metric,
+    ),
+  ];
+}
+
+/**
+ * Whether the amounts of `metrics` stacked at one value of `x` are in
+ * different currencies at some point: every row at that point, every
+ * metric's companions (its operands' for a derived one). A row whose own
+ * records mix currencies has no amount (`settleRow`) and a currency nobody
+ * could read says nothing, as in `currenciesAcross`.
+ */
+function crossesAtAPoint(
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  rows: readonly RecordData[],
+  x: string,
+  metrics: readonly string[],
+): boolean {
+  const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
+  const companions = metrics.map(metric =>
+    config.metrics
+      .filter(entry => entry.alias === metric)
+      .flatMap(entry => derivedOperands(entry, byAlias))
+      .map(companionAliases),
+  );
+  const points = new Map<unknown, CurrencyReading[]>();
+  for (const row of rows)
+    metrics.forEach((metric, at) => {
+      if (typeof row[metric] !== 'number') return;
+      for (const companion of companions[at]) {
+        const reading = companionReading(row, companion);
+        if (reading === undefined) continue;
+        points.set(row[x], [...(points.get(row[x]) ?? []), reading]);
+      }
+    });
+  return [...points.values()].some(
+    readings => joinCurrencies(readings)?.type === 'mixed',
+  );
+}

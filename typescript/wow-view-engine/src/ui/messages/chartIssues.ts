@@ -63,7 +63,7 @@ export const chartIssueMessages = {
   'chart.as-table':
     'The chosen chart cannot draw this result; it shows as a table.',
   'chart.cartesian.percent-not-additive':
-    'A 100% stack needs metrics that add up (a record count or a sum), not {metric}.',
+    'A stack adds up its segments, so it needs numbers that add up (a record count, or a sum in one currency), and {metric} here is not.',
   'chart.combo.series-type-missing':
     'Every series of a combo chart needs its own type.',
   'chart.colors.invalid': 'This is not a colour the chart can paint with.',
@@ -85,7 +85,7 @@ export const chartIssueMessages = {
     'The chart uses a dimension this analysis does not have.',
   'chart.heatmap.same-axes': 'A heatmap needs two different axes.',
   'chart.treemap.not-additive':
-    'A treemap’s tiles are parts of a whole, so it needs a metric that adds up (a record count or a sum), not {metric}.',
+    'A treemap’s tiles are parts of a whole, so it needs numbers that add up (a record count, or a sum in one currency), and {metric} here is not.',
   'chart.treemap.same-levels': 'A treemap needs two different levels.',
   'chart.boxplot.not-five-numbers':
     'A boxplot needs one field’s minimum, three rising percentiles and maximum, under one condition.',
@@ -101,17 +101,17 @@ export const chartIssueMessages = {
   'chart.sunburst.too-many-levels': 'A sunburst draws at most four dimensions.',
   'chart.sunburst.same-levels': 'A sunburst lists one dimension twice.',
   'chart.sunburst.not-additive':
-    'A sunburst’s parts add up to their parent, so it needs a metric that adds up (a record count or a sum), not {metric}.',
+    'A sunburst’s parts add up to their parent, so it needs numbers that add up (a record count, or a sum in one currency), and {metric} here is not.',
   'chart.tree.too-few-levels': 'A tree needs two dimensions or more.',
   'chart.tree.too-many-levels': 'A tree draws at most four dimensions.',
   'chart.tree.same-levels': 'A tree lists one dimension twice.',
   'chart.tree.not-additive':
-    'A tree’s parts add up to their parent, so it needs a metric that adds up (a record count or a sum), not {metric}.',
+    'A tree’s parts add up to their parent, so it needs numbers that add up (a record count, or a sum in one currency), and {metric} here is not.',
   'chart.sankey.too-few-levels': 'A sankey needs two dimensions or more.',
   'chart.sankey.too-many-levels': 'A sankey draws at most four dimensions.',
   'chart.sankey.same-levels': 'A sankey lists one dimension twice.',
   'chart.sankey.not-additive':
-    'A sankey’s bands add up to what flows through, so it needs a metric that adds up (a record count or a sum), not {metric}.',
+    'A sankey’s bands add up to what flows through, so it needs numbers that add up (a record count, or a sum in one currency), and {metric} here is not.',
   'chart.map.needs-region':
     'A map’s regions are the values of a dimension, not ranges or dates.',
   'chart.map.name-invalid': 'The map must be named.',
@@ -120,13 +120,13 @@ export const chartIssueMessages = {
   'chart.themeRiver.needs-date': 'A theme river runs along a date dimension.',
   'chart.themeRiver.same-axes': 'A theme river needs two different dimensions.',
   'chart.themeRiver.not-additive':
-    'A theme river stacks its streams, so it needs a metric that adds up (a record count or a sum), not {metric}.',
+    'A theme river stacks its streams, so it needs numbers that add up (a record count, or a sum in one currency), and {metric} here is not.',
   'chart.parallel.too-few-metrics':
     'Parallel coordinates need three metrics or more.',
   'chart.parallel.duplicate-metric':
     'Parallel coordinates list one metric twice.',
   'chart.waterfall.not-additive':
-    'A waterfall adds up its steps, so it needs a metric that adds up (a record count or a sum), not {metric}.',
+    'A waterfall adds up its steps, so it needs numbers that add up (a record count, or a sum in one currency), and {metric} here is not.',
   'chart.metric.needs-no-group': 'A metric card can carry no dimension.',
   'chart.metric.trend-alias-mismatch':
     'The trend must use the {alias} dimension.',
@@ -139,7 +139,7 @@ export const chartIssueMessages = {
   'chart.metric.moment':
     '{alias} is a point in time; a chart does not draw or compare it.',
   'chart.pie.not-additive':
-    'A pie’s slices are shares of a whole, so it needs a metric that adds up (a record count or a sum), not {metric}.',
+    'A pie’s slices are shares of a whole, so it needs numbers that add up (a record count, or a sum in one currency), and {metric} here is not.',
   'chart.axis.scale-unknown': 'This axis scale is not available.',
   'chart.pie.maxSlices-too-small': 'Keep at least two slices.',
   'chart.referenceLine.empty-axis':

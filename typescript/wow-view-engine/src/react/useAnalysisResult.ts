@@ -32,6 +32,7 @@ import { drillGap, drillRecordConditions } from '../analysis/drill.js';
 import { movingWindow } from '../analysis/derived.js';
 import { valueOrderOf } from '../analysis/project.js';
 import { checkedMoney } from '../analysis/currency.js';
+import { shareRefusals } from '../analysis/shareCurrency.js';
 import { hiddenMetrics } from '../analysis/serverLines.js';
 import { foldsSplit } from '../analysis/splitOther.js';
 import type {
@@ -267,8 +268,16 @@ export function useAnalysisResult(
   // A chart the question's shape cannot draw — every metric a moment,
   // nothing to measure — is its table: the rows are there, and an empty
   // frame would say there were none. Before anything was asked there is no
-  // shape to judge.
-  const drawable = !question || fits[chart.type]?.available !== false;
+  // shape to judge. So is a share of a whole over rows in different
+  // currencies (`shareRefusals`), which the runtime says why of beside the
+  // result (`drawnResultIssues`); the table reads each row in its own.
+  const drawable =
+    (!question || fits[chart.type]?.available !== false) &&
+    !(
+      view &&
+      ran &&
+      shareRefusals({ ...ran, chart, layout: 'chart' }, view.rows).length > 0
+    );
   // Shaped as the runtime shaped it (`projectAnalysis`): day buckets stepped
   // in the engine's zone rather than the browser's, and a trend card's last
   // period the last one over when the question was asked — which is when

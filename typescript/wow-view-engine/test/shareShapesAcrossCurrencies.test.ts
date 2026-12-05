@@ -1,0 +1,654 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Shapes that are a share of a whole, over money whose currency each record
+ * holds, read across rows each in one currency but not the same one (#8008
+ * B). A pie of a yen shop and a dollar shop adds them into its whole; a
+ * stack of them at one day adds them into its height. The shape draws
+ * nothing and says why with its family's `not-additive` code; the result
+ * is drawn as its table, each row in its own currency. A stack is judged at
+ * each point: a stack whose every point is in one currency adds nothing
+ * unlike. A stack of what does not add (an average) keeps drawing.
+ */
+
+import {
+  AggregationDateUnit,
+  AggregationExpressionType,
+  AggregationFunction,
+  AggregationGroupType,
+  AggregationMetricType,
+} from '@ahoo-wang/wow-client/dsl';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  MemoryViewStore,
+  ViewEngine,
+  projectAnalysis,
+  type AnalysisGroup,
+  type AnalysisMetric,
+  type AnalysisViewConfig,
+  type ChartSpec,
+  type DataViewDefinition,
+  type RecordData,
+} from '../src/index.js';
+import { drawnResultIssues } from '../src/runtime/execute.js';
+import { DataWorkbench } from '../src/ui/index.js';
+import {
+  analysisConfig,
+  ordersDefinition,
+  resourcesOf,
+  testSource,
+} from './fixtures.js';
+
+afterEach(cleanup);
+
+const D1 = '2026-09-01T00:00:00.000Z';
+const D2 = '2026-09-02T00:00:00.000Z';
+const CONTEXT = { timeZone: 'UTC', now: new Date('2026-09-10T00:00:00Z') };
+
+const terms = (alias: string): AnalysisGroup => ({
+  type: AggregationGroupType.TERMS,
+  field: alias,
+  alias,
+});
+const SHOP = terms('shop');
+const REGION = terms('region');
+const DAY: AnalysisGroup = {
+  type: AggregationGroupType.DATE_HISTOGRAM,
+  field: 'createdAt',
+  alias: 'day',
+  unit: AggregationDateUnit.DAY,
+  timeZone: 'UTC',
+};
+
+const TOTAL: AnalysisMetric = {
+  type: AggregationMetricType.NUMERIC,
+  alias: 'total',
+  function: AggregationFunction.SUM,
+  expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+};
+const MEAN: AnalysisMetric = {
+  type: AggregationMetricType.NUMERIC,
+  alias: 'mean',
+  function: AggregationFunction.AVG,
+  expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+};
+/** A fee charged in the payment provider's currency, not the order's. */
+const FEE: AnalysisMetric = {
+  type: AggregationMetricType.NUMERIC,
+  alias: 'fee',
+  function: AggregationFunction.SUM,
+  expression: { type: AggregationExpressionType.FIELD, field: 'fee' },
+};
+const ORDERS: AnalysisMetric = {
+  type: AggregationMetricType.COUNT,
+  alias: 'orders',
+};
+
+/** Orders whose amount is money in each record's own currency. */
+function definition(): DataViewDefinition {
+  return ordersDefinition({
+    fields: [
+      { name: 'id', label: 'Order', kind: 'string', sortable: true },
+      { name: 'shop', label: 'Shop', kind: 'string' },
+      { name: 'region', label: 'Region', kind: 'string' },
+      { name: 'currency', label: 'Currency', kind: 'string' },
+      {
+        name: 'amount',
+        label: 'Amount',
+        kind: 'number',
+        summary: [AggregationFunction.SUM, AggregationFunction.AVG],
+        numeric: { type: 'money', scale: 2, currencyField: 'currency' },
+      },
+      { name: 'feeCurrency', label: 'Fee currency', kind: 'string' },
+      {
+        name: 'fee',
+        label: 'Fee',
+        kind: 'number',
+        summary: [AggregationFunction.SUM],
+        numeric: { type: 'money', scale: 2, currencyField: 'feeCurrency' },
+      },
+      { name: 'createdAt', label: 'Created', kind: 'datetime' },
+    ],
+    analysis: {
+      count: true,
+      fields: [
+        {
+          field: 'currency',
+          groups: [AggregationGroupType.TERMS],
+          functions: [],
+          any: true,
+          distinctCount: true,
+        },
+        { field: 'shop', groups: [AggregationGroupType.TERMS], functions: [] },
+        {
+          field: 'region',
+          groups: [AggregationGroupType.TERMS],
+          functions: [],
+        },
+        {
+          field: 'feeCurrency',
+          groups: [AggregationGroupType.TERMS],
+          functions: [],
+          any: true,
+          distinctCount: true,
+        },
+        {
+          field: 'amount',
+          groups: [],
+          functions: [AggregationFunction.SUM, AggregationFunction.AVG],
+        },
+        { field: 'fee', groups: [], functions: [AggregationFunction.SUM] },
+        {
+          field: 'createdAt',
+          groups: [AggregationGroupType.DATE_HISTOGRAM],
+          functions: [],
+          dateUnits: [AggregationDateUnit.DAY],
+        },
+      ],
+    },
+  });
+}
+
+/** One group's orders, all in `currency`, its companions saying so. */
+const row = (
+  keys: Record<string, string>,
+  currency: string,
+  total: number,
+): RecordData => ({
+  ...keys,
+  total,
+  mean: total,
+  orders: 1,
+  total__currencies: 1,
+  total__currency: currency,
+  mean__currencies: 1,
+  mean__currency: currency,
+});
+
+/** A row's fee, in the provider's currency. */
+const withFee = (base: RecordData, currency: string, fee: number) => ({
+  ...base,
+  fee,
+  fee__currencies: 1,
+  fee__currency: currency,
+});
+
+const config = (
+  groups: AnalysisGroup[],
+  chart: ChartSpec,
+  metrics: AnalysisViewConfig['metrics'] = [TOTAL, ORDERS, MEAN],
+): AnalysisViewConfig =>
+  analysisConfig({ groups, metrics, layout: 'chart', chart });
+
+const stacked = (
+  extra: Partial<NonNullable<ChartSpec['cartesian']>> = {},
+  metric = 'total',
+): ChartSpec => ({
+  type: 'bar',
+  cartesian: {
+    x: 'day',
+    splitBy: 'shop',
+    series: [{ metric, stack: 'all' }],
+    ...extra,
+  },
+});
+
+/**
+ * Each family over two groups: a dollar one and a yen one where `crossing`,
+ * both in dollars where not.
+ */
+const FAMILIES = [
+  {
+    family: 'pie',
+    code: 'chart.pie.not-additive',
+    path: ['chart', 'pie', 'value'],
+    config: config([SHOP], {
+      type: 'pie',
+      pie: { category: 'shop', value: 'total' },
+    }),
+    keys: [{ shop: 'A' }, { shop: 'B' }],
+  },
+  {
+    family: 'treemap',
+    code: 'chart.treemap.not-additive',
+    path: ['chart', 'treemap', 'value'],
+    config: config([SHOP], {
+      type: 'treemap',
+      treemap: { category: 'shop', value: 'total' },
+    }),
+    keys: [{ shop: 'A' }, { shop: 'B' }],
+  },
+  ...(['sunburst', 'tree', 'sankey'] as const).map(family => ({
+    family,
+    code: `chart.${family}.not-additive`,
+    path: ['chart', family, 'value'],
+    config: config([REGION, SHOP], {
+      type: family,
+      [family]: { levels: ['region', 'shop'], value: 'total' },
+    }),
+    keys: [
+      { region: 'East', shop: 'A' },
+      { region: 'East', shop: 'B' },
+    ],
+  })),
+  {
+    family: 'waterfall',
+    code: 'chart.waterfall.not-additive',
+    path: ['chart', 'waterfall', 'value'],
+    config: config([DAY], {
+      type: 'waterfall',
+      waterfall: { x: 'day', value: 'total' },
+    }),
+    keys: [{ day: D1 }, { day: D2 }],
+  },
+  {
+    family: 'themeRiver',
+    code: 'chart.themeRiver.not-additive',
+    path: ['chart', 'themeRiver', 'value'],
+    config: config([DAY, SHOP], {
+      type: 'themeRiver',
+      themeRiver: { x: 'day', splitBy: 'shop', value: 'total' },
+    }),
+    keys: [
+      { day: D1, shop: 'A' },
+      { day: D1, shop: 'B' },
+    ],
+  },
+  {
+    family: 'a stack of bars',
+    code: 'chart.cartesian.percent-not-additive',
+    path: ['chart', 'cartesian', 'series', 0, 'stack'],
+    config: config([DAY, SHOP], stacked()),
+    keys: [
+      { day: D1, shop: 'A' },
+      { day: D1, shop: 'B' },
+    ],
+  },
+  {
+    family: 'a stack to 100%',
+    code: 'chart.cartesian.percent-not-additive',
+    path: ['chart', 'cartesian', 'percentStack'],
+    config: config([DAY, SHOP], stacked({ percentStack: true })),
+    keys: [
+      { day: D1, shop: 'A' },
+      { day: D1, shop: 'B' },
+    ],
+  },
+];
+
+const projected = (config: AnalysisViewConfig, rows: RecordData[]) =>
+  projectAnalysis(definition(), config, rows, { context: CONTEXT });
+
+/** What the screen says of a result, the draft drawing `drawn`. */
+const said = (
+  ran: AnalysisViewConfig,
+  drawn: AnalysisViewConfig,
+  rows: RecordData[],
+) =>
+  drawnResultIssues({
+    draft: drawn,
+    result: {
+      config: ran,
+      data: { kind: 'analysis', view: projected(ran, rows), issues: [] },
+    },
+  });
+
+describe('a share of a whole across currencies draws nothing, and says why', () => {
+  it.each(FAMILIES)('$family', ({ config, code, path, keys }) => {
+    const rows = [row(keys[0], 'USD', 10), row(keys[1], 'JPY', 2000)];
+    expect(projected(config, rows).chart).toBeUndefined();
+    expect(said(config, config, rows)).toEqual([
+      {
+        code,
+        path,
+        params: { metric: 'total' },
+        severity: 'warning',
+      },
+    ]);
+  });
+});
+
+describe('a share of a whole in one currency draws as before', () => {
+  it.each(FAMILIES)('$family', ({ config, keys }) => {
+    const rows = [row(keys[0], 'USD', 10), row(keys[1], 'USD', 20)];
+    expect(projected(config, rows).chart?.type).toBe(
+      config.chart.type === 'bar' ? 'cartesian' : config.chart.type,
+    );
+    expect(said(config, config, rows)).toEqual([]);
+  });
+});
+
+describe('a stack is judged at each point', () => {
+  it.each([
+    {
+      // Each day's shops are in one currency: no height adds unlike
+      // amounts; the days compare as bars side by side do.
+      name: 'a split stack whose every day is in one currency',
+      config: config([DAY, SHOP], stacked()),
+      rows: [
+        row({ day: D1, shop: 'A' }, 'USD', 10),
+        row({ day: D1, shop: 'B' }, 'USD', 20),
+        row({ day: D2, shop: 'C' }, 'JPY', 2000),
+        row({ day: D2, shop: 'D' }, 'JPY', 3000),
+      ],
+    },
+    {
+      // One row a day: its segments are its own metrics, in one currency.
+      name: 'an unsplit stack of an amount and a count',
+      config: config([DAY], {
+        type: 'bar',
+        cartesian: {
+          x: 'day',
+          series: [
+            { metric: 'total', stack: 'all' },
+            { metric: 'orders', stack: 'all' },
+          ],
+        },
+      }),
+      rows: [row({ day: D1 }, 'USD', 10), row({ day: D2 }, 'JPY', 2000)],
+    },
+    {
+      // A shop whose own orders mix currencies has no amount (`settleRow`):
+      // the day's other segments are in one currency.
+      name: 'a split stack beside a shop mixed within itself',
+      config: config([DAY, SHOP], stacked()),
+      rows: [
+        row({ day: D1, shop: 'A' }, 'USD', 10),
+        { ...row({ day: D1, shop: 'B' }, 'JPY', 2000), total__currencies: 2 },
+        row({ day: D1, shop: 'C' }, 'USD', 20),
+      ],
+    },
+    {
+      name: 'a stack of an average, which adds nothing true anyway',
+      config: config([DAY, SHOP], stacked({}, 'mean')),
+      rows: [
+        row({ day: D1, shop: 'A' }, 'USD', 10),
+        row({ day: D1, shop: 'B' }, 'JPY', 2000),
+      ],
+    },
+    {
+      name: 'a stack of counts across currencies: a count has none',
+      config: config([DAY, SHOP], stacked({}, 'orders')),
+      rows: [
+        row({ day: D1, shop: 'A' }, 'USD', 10),
+        row({ day: D1, shop: 'B' }, 'JPY', 2000),
+      ],
+    },
+    {
+      // Side by side, nothing is added: the charts that only compare keep
+      // drawing (#8019).
+      name: 'the same bars unstacked',
+      config: config([DAY, SHOP], {
+        type: 'bar',
+        cartesian: { x: 'day', splitBy: 'shop', series: [{ metric: 'total' }] },
+      }),
+      rows: [
+        row({ day: D1, shop: 'A' }, 'USD', 10),
+        row({ day: D1, shop: 'B' }, 'JPY', 2000),
+      ],
+    },
+    {
+      // Two stacks side by side, each in its own currency: no height adds
+      // an order's dollars to a provider's euros.
+      name: 'two stacks, each in one currency of its own',
+      config: config(
+        [DAY],
+        {
+          type: 'bar',
+          cartesian: {
+            x: 'day',
+            series: [
+              { metric: 'total', stack: 'orders' },
+              { metric: 'fee', stack: 'fees' },
+            ],
+          },
+        },
+        [TOTAL, FEE],
+      ),
+      rows: [withFee(row({ day: D1 }, 'USD', 10), 'EUR', 1)],
+    },
+    {
+      // Each axis stacks its own: one name on two axes is two stacks.
+      name: 'one stack name on two axes, each in one currency of its own',
+      config: config(
+        [DAY],
+        {
+          type: 'bar',
+          cartesian: {
+            x: 'day',
+            series: [
+              { metric: 'total', stack: 'all' },
+              { metric: 'fee', stack: 'all', axis: 'right' },
+            ],
+          },
+        },
+        [TOTAL, FEE],
+      ),
+      rows: [withFee(row({ day: D1 }, 'USD', 10), 'EUR', 1)],
+    },
+    {
+      // A combo's line draws its own value whatever the bars do.
+      name: 'a combo whose line is in another currency than its stack',
+      config: config(
+        [DAY],
+        {
+          type: 'combo',
+          cartesian: {
+            x: 'day',
+            series: [
+              { metric: 'total', type: 'bar', stack: 'all' },
+              { metric: 'orders', type: 'bar', stack: 'all' },
+              { metric: 'fee', type: 'line', stack: 'all' },
+            ],
+          },
+        },
+        [TOTAL, ORDERS, FEE],
+      ),
+      rows: [withFee(row({ day: D1 }, 'USD', 10), 'EUR', 1)],
+    },
+    {
+      name: 'a stack to 100% whose every day is in one currency',
+      config: config([DAY, SHOP], stacked({ percentStack: true })),
+      rows: [
+        row({ day: D1, shop: 'A' }, 'USD', 10),
+        row({ day: D1, shop: 'B' }, 'USD', 20),
+        row({ day: D2, shop: 'C' }, 'JPY', 2000),
+        row({ day: D2, shop: 'D' }, 'JPY', 3000),
+      ],
+    },
+    {
+      // A theme river stacks its streams at each day, as a stack does.
+      name: 'a theme river whose every day is in one currency',
+      config: config([DAY, SHOP], {
+        type: 'themeRiver',
+        themeRiver: { x: 'day', splitBy: 'shop', value: 'total' },
+      }),
+      rows: [
+        row({ day: D1, shop: 'A' }, 'USD', 10),
+        row({ day: D1, shop: 'B' }, 'USD', 20),
+        row({ day: D2, shop: 'C' }, 'JPY', 2000),
+        row({ day: D2, shop: 'D' }, 'JPY', 3000),
+      ],
+    },
+  ])('and draws as before: $name', ({ config, rows }) => {
+    expect(projected(config, rows).chart?.type).toBe(
+      config.chart.type === 'themeRiver' ? 'themeRiver' : 'cartesian',
+    );
+    expect(said(config, config, rows)).toEqual([]);
+  });
+});
+
+describe('a stack crossing at a point', () => {
+  it('is refused where only some series stack, as the chart stacks those', () => {
+    const partly = config(
+      [DAY, SHOP],
+      stacked({
+        series: [{ metric: 'total', stack: 'all' }, { metric: 'orders' }],
+      }),
+    );
+    const rows = [
+      row({ day: D1, shop: 'A' }, 'USD', 10),
+      row({ day: D1, shop: 'B' }, 'JPY', 2000),
+    ];
+    expect(projected(partly, rows).chart).toBeUndefined();
+    expect(said(partly, partly, rows)).toEqual([
+      {
+        code: 'chart.cartesian.percent-not-additive',
+        path: ['chart', 'cartesian', 'series', 0, 'stack'],
+        params: { metric: 'total' },
+        severity: 'warning',
+      },
+    ]);
+  });
+
+  it('is refused though one of its shops’ currency nobody could read', () => {
+    const stack = config([DAY, SHOP], stacked());
+    const rows = [
+      row({ day: D1, shop: 'A' }, 'USD', 10),
+      row({ day: D1, shop: 'B' }, 'JPY', 2000),
+      { ...row({ day: D1, shop: 'C' }, 'USD', 5), total__currencies: 0 },
+    ];
+    expect(projected(stack, rows).chart).toBeUndefined();
+    expect(said(stack, stack, rows).map(found => found.code)).toEqual([
+      'chart.cartesian.percent-not-additive',
+    ]);
+  });
+});
+
+describe('the result in its table', () => {
+  const PIE = FAMILIES[0].config;
+  const BARS = config([SHOP], {
+    type: 'bar',
+    cartesian: { x: 'shop', series: [{ metric: 'total' }] },
+  });
+  const ROWS = [row({ shop: 'A' }, 'USD', 10), row({ shop: 'B' }, 'JPY', 2000)];
+
+  it('bars redrawn as a pie say why the pie is a table, though nothing ran again', () => {
+    expect(said(BARS, BARS, ROWS)).toEqual([]);
+    expect(said(BARS, PIE, ROWS).map(found => found.code)).toEqual([
+      'chart.pie.not-additive',
+    ]);
+  });
+
+  it('is a warning about the rows: the view still runs and still saves', async () => {
+    const source = testSource({
+      aggregate: vi.fn(() => Promise.resolve(ROWS)),
+    });
+    const store = new MemoryViewStore({
+      instances: [
+        {
+          id: 'shops-1',
+          definitionId: definition().id,
+          title: 'Sales by shop',
+          scope: 'personal',
+          revision: '1',
+          config: BARS,
+        },
+      ],
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition()], () => source),
+      store,
+    });
+    const runtime = await engine.open('shops-1');
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+    // Redrawn as a pie over a dollar shop and a yen shop: refused, and
+    // nothing in it stops a run or a save, which only an error does.
+    runtime.edit({ chart: PIE.chart });
+    const snapshot = runtime.getSnapshot();
+    expect(said(BARS, PIE, ROWS).map(found => found.severity)).toEqual([
+      'warning',
+    ]);
+    expect(snapshot.issues.filter(found => found.severity === 'error')).toEqual(
+      [],
+    );
+    await engine.save(runtime);
+    expect((await store.get('shops-1')).config).toMatchObject({
+      chart: PIE.chart,
+    });
+    // And it runs again when asked, the refusal said beside its result for
+    // the chart on screen (`drawnResultIssues`).
+    const calls = vi.mocked(source.aggregate).mock.calls.length;
+    runtime.refresh();
+    await waitFor(() =>
+      expect(vi.mocked(source.aggregate).mock.calls.length).toBe(calls + 1),
+    );
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+    expect(
+      drawnResultIssues(runtime.getSnapshot()).map(found => found.code),
+    ).toEqual(['chart.pie.not-additive']);
+  });
+
+  it('draws the table in the pie’s place, each row in its own currency, and says why', async () => {
+    const source = testSource({
+      aggregate: vi.fn(() => Promise.resolve(ROWS)),
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition()], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'shops-1',
+            definitionId: definition().id,
+            title: 'Sales by shop',
+            scope: 'personal',
+            revision: '1',
+            config: PIE,
+          },
+        ],
+      }),
+    });
+    render(
+      createElement(DataWorkbench, {
+        engine,
+        definitionId: definition().id,
+        instanceId: 'shops-1',
+        viewKinds: ['analysis'],
+      }),
+    );
+    // The result's own table (`AnalysisTable`), not the chart's reading of
+    // its marks: under a chart that draws, the workbench draws no such table.
+    const resultTable = () =>
+      document.querySelector('[data-slot="analysis-table"]');
+    await waitFor(() => expect(source.aggregate).toHaveBeenCalled());
+    await waitFor(() => expect(resultTable()).not.toBeNull());
+    const runtime = engine.openRuntimes()[0];
+    const result = runtime.getSnapshot().result?.data;
+    expect(
+      result?.kind === 'analysis' && result.issues.map(found => found.code),
+    ).toContain('chart.pie.not-additive');
+    expect(resultTable()?.textContent).toContain('$10.00');
+    expect(resultTable()?.textContent).toContain('¥2,000');
+    // Said once, in the status line, which reads the judgement for the
+    // chart on screen (`drawnResultIssues`).
+    const PIE_SAYS =
+      'A pie’s slices are shares of a whole, so it needs numbers that add up (a record count, or a sum in one currency)';
+    expect(
+      document.querySelector('[data-slot="status-line"]')?.textContent,
+    ).toContain(PIE_SAYS);
+    expect(document.body.textContent?.split(PIE_SAYS)).toHaveLength(2);
+    // Redrawn as bars, side by side, the chart is back: nothing ran again.
+    const calls = vi.mocked(source.aggregate).mock.calls.length;
+    act(() => runtime.edit({ chart: BARS.chart }));
+    await waitFor(() => expect(resultTable()).toBeNull());
+    expect(document.body.textContent).not.toContain('A pie’s slices');
+    expect(vi.mocked(source.aggregate).mock.calls).toHaveLength(calls);
+  });
+});
