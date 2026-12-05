@@ -25,7 +25,7 @@ import {
   AggregationFunctions,
   AggregationMetricTypes,
 } from '../model/index.js';
-import { num } from './chartRows.js';
+import { measuredRows } from './chartRows.js';
 import { freeAlias } from './freeAlias.js';
 import { forwardInTime, timeGroup } from './timeAxis.js';
 
@@ -308,16 +308,19 @@ export function shapeBoxplot(
   const ordered = timeGroup(config, spec.category)
     ? forwardInTime(rows, row => row[spec.category])
     : rows;
-  const boxes: BoxplotBox[] = [];
-  let omitted = 0;
-  for (const row of ordered) {
-    const values = FIVE_NUMBER_SLOTS.map(slot => num(row, spec[slot]));
-    if (values.some(value => value === null)) {
-      omitted += 1;
-      continue;
-    }
-    const [low, q1, median, q3, high] = values as number[];
-    boxes.push({ group: row[spec.category], low, q1, median, q3, high });
-  }
+  const { drawn, omitted } = measuredRows(
+    ordered,
+    FIVE_NUMBER_SLOTS.map(slot => spec[slot]),
+  );
+  const boxes: BoxplotBox[] = drawn.map(
+    ({ row, values: [low, q1, median, q3, high] }) => ({
+      group: row[spec.category],
+      low,
+      q1,
+      median,
+      q3,
+      high,
+    }),
+  );
   return { type: 'boxplot', boxes, omitted, approximate };
 }

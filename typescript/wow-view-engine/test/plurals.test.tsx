@@ -143,7 +143,7 @@ describe('a count picks its form', () => {
     [
       'label.chart.themeRiver.uncertain',
       {},
-      '1 point has no row and is drawn as 0; the rows may be cut short',
+      '1 point has no number and is drawn as 0; the result may be incomplete',
     ],
     ['label.relative.unit.day', {}, 'day'],
   ])('%s says one as one', (key, params, one) => {

@@ -16,19 +16,34 @@ import type {
   RecordData,
   WaterfallSpec,
 } from '../model/index.js';
-import { num } from './chartRows.js';
+import { measure, rowReader, UNMEASURED } from './chartRows.js';
 import { forwardInTime, timeGroup } from './timeAxis.js';
 
 /** One step of a waterfall: its group, its change, and where it floats. */
 export interface WaterfallStep {
   /** The group value the step stands for. */
   x: unknown;
-  /** The change the step brings, as its row measured it. */
+  /**
+   * The change the step brings, as its row measured it — unless
+   * `unmeasured` is set, when it is a placeholder (0) and not a
+   * measurement.
+   */
   value: number;
   /** The running total before the step. */
   start: number;
   /** The running total after it: `start + value`. */
   end: number;
+  /**
+   * Set when nothing measured the step's change: a sum the projection could
+   * not put one number on (several currencies, a metric outside the
+   * question's dates), or a source that answered none (#7900). When set,
+   * `value` is a placeholder and not a measurement: it stays a number only
+   * because the member cannot widen once the API is frozen, so read this
+   * before `value`. The step changes nothing it can say: `start` and `end`
+   * are both the running total where it stands, and the total leaves it out
+   * (`WaterfallData.total`).
+   */
+  unmeasured?: true;
 }
 
 /** What a waterfall chart draws: its steps and their running total. */
@@ -40,8 +55,41 @@ export interface WaterfallData {
    * left out when the spec asked for none (`WaterfallSpec.total`). It is
    * the sum of the steps drawn, so the chart closes on itself; over rows
    * cut short it is the total of the groups shown, which a drawing says.
+   * Where a step has no number (`WaterfallStep.unmeasured`) the sum of the
+   * others is no whole: the total is then the whole the totals row measured
+   * (`totalWhole`), else that sum, flagged as such (`totalPartial`), which a
+   * drawing says is of the steps measured; and with no step measured and no
+   * whole, it is left out and `totalUnmeasured` set.
    */
   total?: number;
+  /**
+   * Set when `total` is the whole the ungrouped totals row measured
+   * (`table.totals`) rather than the steps' sum: a step had no number, and
+   * the whole did. The steps then need not arrive at it.
+   */
+  totalWhole?: true;
+  /**
+   * Set when `total` is the sum of the steps measured and not the whole: a
+   * step had no number, and no totals row measured the whole. It is a sum
+   * of some steps, so a reader that takes `total` for the total reads this
+   * first, as the drawing does when it says what the total is of.
+   */
+  totalPartial?: true;
+  /**
+   * Set when a total was asked for and nothing measured one: no step had a
+   * number and no totals row measured the whole. `total` is then absent,
+   * and the total is read as no number, not as one of 0.
+   */
+  totalUnmeasured?: true;
+}
+
+/**
+ * A step's change, or none where nothing measured it (`unmeasured`): the
+ * one way the package reads a step's value, so the placeholder a step with
+ * no number carries is never read as one (#7900).
+ */
+export function stepValue(step: WaterfallStep): number | null {
+  return step.unmeasured === true ? null : step.value;
 }
 
 /**
@@ -51,25 +99,60 @@ export interface WaterfallData {
  * the view's sort — the steps are read in that order, so it is the
  * analyst's. A period the rows lack is no step: nothing changed in it that
  * the rows know of, and a 0 written in would say what the query did not.
+ * A row whose number nothing measured is a step that changes nothing it
+ * can say (`WaterfallStep.unmeasured`), in its place, and the total is
+ * what is known of the whole (`WaterfallData.total`).
  */
 export function shapeWaterfall(
   spec: WaterfallSpec,
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
+  totals?: RecordData,
 ): WaterfallData {
   const ordered = timeGroup(config, spec.x)
     ? forwardInTime(rows, row => row[spec.x])
     : rows;
+  const read = rowReader(config);
   let running = 0;
-  const steps = ordered.map(row => {
-    const value = num(row, spec.value) ?? 0;
+  let measured = 0;
+  const steps = ordered.map((row): WaterfallStep => {
+    const value = read(row, spec.value);
     const start = running;
+    if (value === UNMEASURED)
+      return { x: row[spec.x], value: 0, start, end: start, unmeasured: true };
+    measured += 1;
     running += value;
     return { x: row[spec.x], value, start, end: running };
   });
   return {
     type: 'waterfall',
     steps,
-    ...(spec.total === false ? {} : { total: running }),
+    ...(spec.total === false
+      ? {}
+      : totalOf(running, measured < steps.length, measured, totals, spec)),
   };
+}
+
+/**
+ * The closing total, one of four the data tell apart: the steps' sum while
+ * every step was measured; past a step with none, the whole the totals row
+ * measured (`totalWhole`), else the sum of those measured (`totalPartial`),
+ * else nothing (`totalUnmeasured`).
+ */
+function totalOf(
+  sum: number,
+  stepped: boolean,
+  measured: number,
+  totals: RecordData | undefined,
+  spec: WaterfallSpec,
+): Pick<
+  WaterfallData,
+  'total' | 'totalWhole' | 'totalPartial' | 'totalUnmeasured'
+> {
+  if (!stepped) return { total: sum };
+  const whole = totals === undefined ? UNMEASURED : measure(totals, spec.value);
+  if (whole !== UNMEASURED) return { total: whole, totalWhole: true };
+  return measured > 0
+    ? { total: sum, totalPartial: true }
+    : { totalUnmeasured: true };
 }

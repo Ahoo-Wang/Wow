@@ -28,6 +28,7 @@ import type { ChartContext } from './chartRefs.js';
 import { shapeBoxplot } from './boxplot.js';
 import { shapeCandlestick } from './candlestick.js';
 import { shapeCartesian } from './cartesian.js';
+import { rowReader } from './chartRows.js';
 import {
   shapeHeatmap,
   shapePie,
@@ -251,7 +252,8 @@ export const FAMILY_RULES = Object.freeze({
         ? { ...next, pie: { ...chart.pie, value: lead } }
         : { ...next, pie: { category: '', value: lead } },
     fit: (chart, shape) => ({ ...chart, pie: pieSlots(chart.pie, shape) }),
-    shape: (chart, { rows }) => chart.pie && shapePie(chart.pie, rows),
+    shape: (chart, { config, rows }) =>
+      chart.pie && shapePie(chart.pie, rows, rowReader(config)),
     validate: pieIssues,
     boundTo: UNBOUND,
   },
@@ -288,8 +290,8 @@ export const FAMILY_RULES = Object.freeze({
       ...chart,
       scatter: scatterSlots(chart.scatter, shape),
     }),
-    shape: (chart, { rows }) =>
-      chart.scatter && shapeScatter(chart.scatter, rows),
+    shape: (chart, { config, rows }) =>
+      chart.scatter && shapeScatter(chart.scatter, rows, rowReader(config)),
     validate: scatterIssues,
     boundTo: UNBOUND,
   },
@@ -312,7 +314,8 @@ export const FAMILY_RULES = Object.freeze({
       ...chart,
       funnel: funnelSlots(chart.funnel, shape),
     }),
-    shape: (chart, { rows }) => chart.funnel && shapeFunnel(chart.funnel, rows),
+    shape: (chart, { config, rows }) =>
+      chart.funnel && shapeFunnel(chart.funnel, config, rows),
     validate: funnelIssues,
     boundTo: chart =>
       chart.funnel?.stages.from === 'group'
@@ -349,8 +352,8 @@ export const FAMILY_RULES = Object.freeze({
       ...chart,
       waterfall: waterfallSlots(chart.waterfall, shape),
     }),
-    shape: (chart, { config, rows }) =>
-      chart.waterfall && shapeWaterfall(chart.waterfall, config, rows),
+    shape: (chart, { config, rows, totals }) =>
+      chart.waterfall && shapeWaterfall(chart.waterfall, config, rows, totals),
     validate: waterfallIssues,
     boundTo: UNBOUND,
   },

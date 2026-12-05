@@ -11,14 +11,19 @@
  * limitations under the License.
  */
 
+import { readInstant } from '../filter/index.js';
 import type { AnalysisViewConfig, RecordData } from '../model/index.js';
+import { AggregationGroupTypes, SortDirections } from '../model/index.js';
+import { isAdditiveMetric } from './additive.js';
 import { narrowsGroups } from './top.js';
 
 /**
  * What every chart family reads its rows by: a group value as a key that
  * keeps apart what the query kept apart (`seriesKey`), a number off a row
- * (`num`), and whether a group the rows lack is known to be empty
- * (`absenceReader`).
+ * (`measure`, which never reads "nothing measured" as 0), whether a bucket
+ * the source answered is known to be empty (`answeredEmpty`, apart from a
+ * null the projection wrote), and whether a group the rows lack is known to
+ * be empty (`absenceReader`).
  */
 
 /**
@@ -56,9 +61,133 @@ export function seriesKey(value: unknown): string {
  */
 export const OTHER_SERIES_KEY = `${TYPE_TAG}o`;
 
-export function num(row: RecordData, alias: string): number | null {
+/**
+ * What a metric no row measured reads as: not a number, and not one a
+ * shaper can stand in for one by accident (#7900). It is a symbol, not
+ * null, so `measure(row, alias) ?? 0` keeps it and is no `number`: every
+ * family has to say, in its own code, what it draws where nothing was
+ * measured — leaves the row out and counts it, keeps its place empty, or
+ * holds a null its own type names.
+ */
+export const UNMEASURED: unique symbol = Symbol('unmeasured');
+
+/** A metric as one row measured it: its number, or `UNMEASURED`. */
+export type Measured = number | typeof UNMEASURED;
+
+/**
+ * The number a row holds for a metric — the one way a family reads a value
+ * it turns into a mark. Anything but a number is `UNMEASURED`: the null the
+ * kernel answers for an average of no records (kernels.md Q14), the null
+ * the projection writes for a metric out of the question's dates
+ * (`withoutOutOfReach`) or a sum of several currencies (`settleRow`), a
+ * metric the row does not carry. None of them is 0.
+ */
+export function measure(row: RecordData, alias: string): Measured {
   const value = row[alias];
-  return typeof value === 'number' ? value : null;
+  return typeof value === 'number' ? value : UNMEASURED;
+}
+
+/** How a family reads a metric off a row: `measure`, or `rowReader`'s. */
+export type RowReader = (row: RecordData, alias: string) => Measured;
+
+/**
+ * The nulls the projection wrote itself, by the row it wrote them in: the
+ * aliases of a metric out of the question's dates (`withoutOutOfReach`) and
+ * of a sum of several currencies (`settleRow`). Nothing measured those; the
+ * mark is what keeps one from reading as the null the source answers for a
+ * bucket with no records (`answeredEmpty`). By identity, as the card's
+ * `FILLED` is: the rows are the projection's own objects from the moment it
+ * writes the null to every shaper, and a copy made past them reads as a row
+ * the source answered.
+ */
+const PROJECTED_NULLS = new WeakMap<RecordData, ReadonlySet<string>>();
+
+/**
+ * `row` with each of `aliases` read as null by the projection, and marked
+ * so (`PROJECTED_NULLS`), with the marks `row` already carried; `row`
+ * itself when there are none.
+ */
+export function withProjectedNulls(
+  row: RecordData,
+  aliases: readonly string[],
+): RecordData {
+  if (aliases.length === 0) return row;
+  const nulled: RecordData = { ...row };
+  const marked = new Set(PROJECTED_NULLS.get(row));
+  for (const alias of aliases) {
+    nulled[alias] = null;
+    marked.add(alias);
+  }
+  PROJECTED_NULLS.set(nulled, marked);
+  return nulled;
+}
+
+/**
+ * Whether the source answered `row[alias]` for a bucket it cut with no
+ * records — so a metric that adds is a known 0 there. Only where it filled
+ * its one group itself (`dense`, a date histogram or a date part, which
+ * stands alone): Wow answers such a bucket with counts 0 and value metrics
+ * null (`EmptyAggregationValues`), and a sum over records that are there is
+ * at least 0 on Mongo and Elasticsearch, never null. So a null there is
+ * known empty when the metric adds, and the projection did not write it
+ * (`withProjectedNulls`): a sum out of the question's dates or of several
+ * currencies is a bucket with records nobody measured. What does not add —
+ * an average, a derived metric — has no number over no records.
+ *
+ * The one reading of such a bucket: the cartesian projection, the card's
+ * trend and its summed whole, and every family on `rowReader` read it so.
+ */
+export function answeredEmpty(
+  config: AnalysisViewConfig,
+): (row: RecordData, alias: string) => boolean {
+  if (!config.groups.some(group => 'dense' in group && group.dense === true))
+    return () => false;
+  const adds = new Set(
+    config.metrics.filter(isAdditiveMetric).map(metric => metric.alias),
+  );
+  return (row, alias) =>
+    row[alias] === null &&
+    adds.has(alias) &&
+    PROJECTED_NULLS.get(row)?.has(alias) !== true;
+}
+
+/**
+ * `measure`, for one question's rows: a bucket the source answered as empty
+ * (`answeredEmpty`) reads as its known 0, as it did before nothing measured
+ * stopped being read as 0 (#7900); every other value as `measure` reads it.
+ */
+export function rowReader(config: AnalysisViewConfig): RowReader {
+  const empty = answeredEmpty(config);
+  return (row, alias) => (empty(row, alias) ? 0 : measure(row, alias));
+}
+
+/** A measured value as the families whose data hold "no number" as null. */
+export function orNull(value: Measured): number | null {
+  return value === UNMEASURED ? null : value;
+}
+
+/**
+ * The rows that measured every one of `aliases`, each with its numbers in
+ * that order, and how many did not: a family that draws one mark per row
+ * from several numbers (a scatter's point, a box, a candle, a profile)
+ * leaves out a row that lacks one and counts it, rather than draw it at 0.
+ */
+export function measuredRows(
+  rows: readonly RecordData[],
+  aliases: readonly string[],
+  read: RowReader = measure,
+): { drawn: { row: RecordData; values: number[] }[]; omitted: number } {
+  const drawn: { row: RecordData; values: number[] }[] = [];
+  for (const row of rows) {
+    const values: number[] = [];
+    for (const alias of aliases) {
+      const value = read(row, alias);
+      if (value === UNMEASURED) break;
+      values.push(value);
+    }
+    if (values.length === aliases.length) drawn.push({ row, values });
+  }
+  return { drawn, omitted: rows.length - drawn.length };
 }
 
 /**
@@ -71,9 +200,22 @@ export function num(row: RecordData, alias: string): number | null {
  * cuts the rows at the end of the view's sort: a result shorter than the
  * limit is every group there is, and one that fills it may have lost rows —
  * but only past its last row in the sort's leading dimension, so a group
- * whose leading value comes before that row's is still whole. Sorted by day,
- * newest first, thirty days of a longer history are thirty whole days, and
- * a day between two of them with no row is a day with no records.
+ * whose leading value comes before that row's, in the sort's own direction,
+ * is still whole. Sorted by day, newest first, thirty days of a longer
+ * history are thirty whole days, and a day between two of them with no row
+ * is a day with no records.
+ *
+ * "Before" is the source's order. A leading value some row holds is before
+ * the edge exactly when it is not the edge's: the rows came back in that
+ * order, but for one move. Sorted by a date, the projection puts the group
+ * with no date last, wherever the source put it (`undatedLast`); a source
+ * that sorts it first ended on the last dated row. So where the last row
+ * has no date, both it and the last dated row may be the edge, and neither
+ * is known whole. One no row holds — a stage the funnel names, a hole the
+ * time axis places — is before the last dated row only where the engine
+ * knows how the source orders the two (`sourceOrder`): a day's, not a
+ * warehouse name's, whose collation is the source's. Where it cannot tell,
+ * it is not known.
  */
 export function absenceReader(
   config: AnalysisViewConfig,
@@ -82,11 +224,58 @@ export function absenceReader(
   if (narrowsGroups(config)) return () => false;
   const limit = config.limit;
   if (Number.isInteger(limit) && rows.length < limit) return () => true;
-  const lead = config.sort[0]?.alias;
+  const sort = config.sort[0];
   const last = rows[rows.length - 1];
-  if (lead === undefined || last === undefined) return () => false;
-  const edge = seriesKey(last[lead]);
-  return at => owns(at, lead) && seriesKey(at[lead]) !== edge;
+  if (sort === undefined || last === undefined) return () => false;
+  const lead = sort.alias;
+  const held = new Set(rows.map(row => seriesKey(row[lead])));
+  const order = sourceOrder(config, lead);
+  const placed = lastPlaced(rows, value => order(value[lead]));
+  const edges = new Set(
+    [last, placed?.row].flatMap(row => (row ? [seriesKey(row[lead])] : [])),
+  );
+  const edgeAt = placed?.at;
+  const descending = sort.direction === SortDirections.DESC;
+  return at => {
+    if (!owns(at, lead)) return false;
+    const key = seriesKey(at[lead]);
+    if (held.has(key)) return !edges.has(key);
+    const place = order(at[lead]);
+    if (place === undefined || edgeAt === undefined) return false;
+    return descending ? place > edgeAt : place < edgeAt;
+  };
+}
+
+/** The last row `place` puts somewhere in the source's order, and where. */
+function lastPlaced(
+  rows: readonly RecordData[],
+  place: (row: RecordData) => number | undefined,
+): { row: RecordData; at: number } | undefined {
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const at = place(rows[index]);
+    if (at !== undefined) return { row: rows[index], at };
+  }
+  return undefined;
+}
+
+/**
+ * Where a value of the group `alias` names stands in the order the source
+ * sorts it, where the engine knows that order: a date bucket's instant
+ * (`readInstant`, as the time axis reads it). Any other value — a name,
+ * whose collation is the source's; a calendar part, which an engine may
+ * number its own way before Wow names it — has no place the engine can
+ * vouch for.
+ */
+function sourceOrder(
+  config: AnalysisViewConfig,
+  alias: string,
+): (value: unknown) => number | undefined {
+  const dated = config.groups.some(
+    group =>
+      group.alias === alias &&
+      group.type === AggregationGroupTypes.DATE_HISTOGRAM,
+  );
+  return dated ? value => readInstant(value)?.ms : () => undefined;
 }
 
 /**

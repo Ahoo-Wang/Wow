@@ -18,7 +18,7 @@ import {
   type RadarSpec,
   type RecordData,
 } from '../model/index.js';
-import { num } from './chartRows.js';
+import { measuredRows } from './chartRows.js';
 import { forwardInTime, timeGroup } from './timeAxis.js';
 
 /**
@@ -90,15 +90,14 @@ function profilesOf(
   const ordered = timeGroup(config, spec.category)
     ? forwardInTime(rows, row => row[spec.category])
     : rows;
-  const profiles: ChartProfile[] = [];
-  let missing = 0;
-  for (const row of ordered) {
-    const values = spec.metrics.map(alias => num(row, alias));
-    if (values.some(value => value === null)) missing += 1;
-    else
-      profiles.push({ group: row[spec.category], values: values as number[] });
-  }
-  return { profiles, missing };
+  const { drawn, omitted } = measuredRows(ordered, spec.metrics);
+  return {
+    profiles: drawn.map(({ row, values }) => ({
+      group: row[spec.category],
+      values,
+    })),
+    missing: omitted,
+  };
 }
 
 /**

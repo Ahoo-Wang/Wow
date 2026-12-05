@@ -354,7 +354,7 @@ describe('a calendar or a river drawn and read', () => {
     expect(frame.getAttribute('data-marks')).toBe('2');
     expect(
       frame.querySelector('[data-slot="themeRiver-notes"]')?.textContent,
-    ).toContain('2 points have no row');
+    ).toContain('2 points have no number');
     expect(
       frame.querySelector('[data-slot="chart-legend"]')?.textContent,
     ).toContain('app');

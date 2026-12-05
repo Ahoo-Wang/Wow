@@ -21,9 +21,11 @@ import {
 import { readInstant } from '../filter/index.js';
 import {
   absenceReader,
-  num,
+  measure,
   OTHER_SERIES_KEY,
   seriesKey,
+  UNMEASURED,
+  type Measured,
 } from './chartRows.js';
 import { zonedDay } from './buckets.js';
 import { forwardInTime, timeGroup, withoutHoles } from './timeAxis.js';
@@ -71,9 +73,9 @@ export function shapeCalendar(
   const group = timeGroup(config, spec.date);
   const days: CalendarDay[] = [];
   for (const row of forwardInTime(rows, entry => entry[spec.date])) {
-    const value = num(row, spec.value);
+    const value = measure(row, spec.value);
     const instant = readInstant(row[spec.date]);
-    if (value === null || !instant) continue;
+    if (value === UNMEASURED || !instant) continue;
     const zone = instant.wallClock ? 'UTC' : (group?.timeZone ?? timeZone);
     days.push({ at: row[spec.date], date: zonedDay(instant.ms, zone), value });
   }
@@ -105,9 +107,10 @@ export interface ThemeRiverData {
   /** `values[time][stream]`: a number at every point, which a river needs. */
   values: number[][];
   /**
-   * How many points were written in as 0 with no row to say so and nothing
-   * to say the group was empty — rows cut short, groups kept by 「只保留」.
-   * A river cannot leave a hole, so the drawing says how many it guessed.
+   * How many points were written in as 0 with no number to say so: no row
+   * and nothing to say the group was empty — rows cut short, groups kept by
+   * 「只保留」 — or a row whose number nothing measured (#7900). A river
+   * cannot leave a hole, so the drawing says how many it guessed.
    */
   uncertain: number;
   /**
@@ -123,7 +126,9 @@ export interface ThemeRiverData {
  * without holes, a stream per value of the other dimension, each point its
  * row's number. A point the rows lack is 0 — a stream cannot break — and is
  * counted as `uncertain` unless the group is known to have had no records
- * (`absenceReader`). Past the palette the smallest streams are folded into
+ * (`absenceReader`); so is a row whose number nothing measured (an average
+ * of no records, a sum the projection could not put one number on): drawn
+ * 0 where the stream cannot break, and counted, never read as a 0 (#7900). Past the palette the smallest streams are folded into
  * one grey 「其他」, their numbers added — the metric adds up, or the river
  * refuses it, and every row of the folded streams is on hand.
  */
@@ -146,12 +151,14 @@ export function shapeThemeRiver(
   if (group) times = withoutHoles(times, same, group, timeZone, same);
   const known = absenceReader(config, rows);
   const totals = new Map<string, { value: unknown; total: number }>();
-  const cells = new Map<string, number>();
+  const cells = new Map<string, Measured>();
   for (const row of rows) {
     const key = seriesKey(row[spec.splitBy]);
-    const value = num(row, spec.value) ?? 0;
+    const value = measure(row, spec.value);
     const entry = totals.get(key) ?? { value: row[spec.splitBy], total: 0 };
-    entry.total += value;
+    // What ranks a stream is what it measured: a point with no number
+    // weighs nothing, as it is drawn.
+    if (value !== UNMEASURED) entry.total += value;
     totals.set(key, entry);
     cells.set(`${seriesKey(row[spec.x])}\u0000${key}`, value);
   }
@@ -162,6 +169,10 @@ export function shapeThemeRiver(
   let uncertain = 0;
   const at = (time: unknown, key: string, value: unknown): number => {
     const cell = cells.get(`${seriesKey(time)}\u0000${key}`);
+    if (cell === UNMEASURED) {
+      uncertain += 1;
+      return 0;
+    }
     if (cell !== undefined) return cell;
     if (!known({ [spec.x]: time, [spec.splitBy]: value })) uncertain += 1;
     return 0;

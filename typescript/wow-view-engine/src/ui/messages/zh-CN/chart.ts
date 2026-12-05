@@ -276,8 +276,9 @@ export const chartZhCN = {
   'label.chart.map.omitted': '{count} 个地区没有数值，没有画出',
   'label.chart.map.omitted-one': '1 个地区没有数值，没有画出',
   'label.chart.themeRiver.uncertain':
-    '{count} 处没有行，按 0 画；结果可能不完整',
-  'label.chart.themeRiver.uncertain-one': '1 处没有行，按 0 画；结果可能不完整',
+    '{count} 处没有数值，按 0 画；结果可能不完整',
+  'label.chart.themeRiver.uncertain-one':
+    '1 处没有数值，按 0 画；结果可能不完整',
   'label.chart.funnel.key':
     '每段的百分比相对第一段，段与段之间是较上一段的流失',
   'label.chart.funnel.overall': '总转化 {share}（{last} / {first}）',

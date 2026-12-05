@@ -12,12 +12,37 @@
  */
 
 import type { AnalysisViewConfig, RecordData } from '../model/index.js';
-import { num, seriesKey } from './chartRows.js';
+import { isAdditiveMetric } from './additive.js';
+import {
+  absenceReader,
+  orNull,
+  rowReader,
+  seriesKey,
+  type RowReader,
+} from './chartRows.js';
 
 /** One stage of a funnel: its label and value. */
 export interface FunnelStage {
   label: string;
+  /**
+   * The stage's number — unless `unmeasured` is set, when it is a
+   * placeholder (0) and not a measurement.
+   */
   value: number;
+  /**
+   * Set when nothing measured this stage: its metric over no record (an
+   * average, a minimum), a number the projection could not put one figure
+   * on (a sum of several currencies, a metric outside the question's
+   * dates), or a group the rows lack that is not known to have had no
+   * records (#7900). When set, `value` is a placeholder and not a
+   * measurement: it stays a number only because the member cannot widen
+   * once the API is frozen, so read this before `value`. Such a stage has
+   * no `conversion`, `share` or `drop`, nor has the stage after it a
+   * `conversion` or a `drop`; a first stage with none leaves every stage
+   * without a `share`. A stage that accumulates one (`cumulative`) has
+   * none either.
+   */
+  unmeasured?: true;
   /**
    * For a stage taken from a dimension, that dimension's value as the rows
    * hold it — what a press on the stage names the group by (D33 batch C),
@@ -27,18 +52,21 @@ export interface FunnelStage {
   group?: unknown;
   /**
    * This stage against the one before it — 1 for the first stage, nothing
-   * when the one before is 0, where there is nothing to convert from.
+   * when the one before is 0, where there is nothing to convert from, or
+   * when either has no number (`unmeasured`).
    */
   conversion?: number;
   /**
-   * This stage against the first — nothing when the first is 0. The last
-   * stage's is the funnel's overall conversion.
+   * This stage against the first — nothing when the first is 0, or when
+   * either has no number (`unmeasured`). The last stage's is the funnel's
+   * overall conversion.
    */
   share?: number;
   /**
    * What the one before it had and this stage has not: the one before's
    * value minus this one's — negative where this stage is bigger. Absent on
-   * the first stage, which has nothing before it.
+   * the first stage, which has nothing before it, and where either has no
+   * number (`unmeasured`).
    */
   drop?: number;
 }
@@ -58,22 +86,62 @@ export interface FunnelData {
    * The stage whose drop from the one before is the largest share of the
    * one before — the step where the funnel loses the most, the first of
    * equals. Absent when no stage lost anything, or none can say how much of
-   * what it had (the one before was 0).
+   * what it had (the one before was 0), or a stage has no number
+   * (`unmeasured`): the steps into and out of it lost what nobody can say,
+   * and either may be the largest — 100, then none, then 10 lost at least
+   * two thirds on one of the two.
    */
   largestDrop?: number;
 }
 
+/**
+ * A stage's number, or none where nothing measured it (`unmeasured`): the
+ * one way the package reads a stage's value, so the placeholder a stage
+ * with no number carries is never read as one (#7900).
+ */
+export function stageValue(stage: FunnelStage): number | null {
+  return stage.unmeasured === true ? null : stage.value;
+}
+
+/** A stage of `label` at `value`, or one with no number when none. */
+function stageAt(label: string, value: number | null): FunnelStage {
+  return value === null
+    ? { label, value: 0, unmeasured: true }
+    : { label, value };
+}
+
+/**
+ * A funnel's stages, each its own number or none (#7900). A metric's stage
+ * reads the one row of an ungrouped question; a group's stage the row of
+ * that group. A row the rows lack is a 0 only where the metric adds up and
+ * the group is known to have had no records (`absenceReader`) — an
+ * ungrouped question over no record came back with no row at all, and its
+ * count is 0 — and has no number otherwise, as a pivot fills its holes.
+ */
 export function shapeFunnel(
   spec: NonNullable<AnalysisViewConfig['chart']['funnel']>,
+  config: AnalysisViewConfig,
   rows: readonly RecordData[],
 ): FunnelData {
+  const read = rowReader(config);
+  const absent = absenceReader(config, rows);
+  const missing = (metric: string, at: Record<string, unknown>) =>
+    isAdditiveMetric(config.metrics.find(entry => entry.alias === metric)) &&
+    absent(at)
+      ? 0
+      : null;
   const raw: FunnelStage[] =
     spec.stages.from === 'metrics'
-      ? spec.stages.items.map(item => ({
-          label: item.label ?? item.metric,
-          value: num(rows[0] ?? {}, item.metric) ?? 0,
-        }))
-      : stagesFromGroup(spec.stages, rows);
+      ? spec.stages.items.map(item => {
+          const row = rows[0];
+          return stageAt(
+            item.label ?? item.metric,
+            row === undefined
+              ? missing(item.metric, {})
+              : orNull(read(row, item.metric)),
+          );
+        })
+      : stagesFromGroup(spec.stages, rows, read, missing);
 
   const stages = withConversion(raw);
   const largestDrop = largestDropOf(stages);
@@ -106,30 +174,50 @@ function stagesFromGroup(
     { from: 'group' }
   >,
   rows: readonly RecordData[],
+  read: RowReader,
+  missing: (metric: string, at: Record<string, unknown>) => number | null,
 ): FunnelStage[] {
-  const byCategory = new Map<string, { value: number; group: unknown }>();
-  for (const row of rows)
+  const byCategory = new Map<
+    string,
+    { value: number | null; group: unknown }
+  >();
+  for (const row of rows) {
     byCategory.set(seriesKey(row[stages.category]), {
-      value: num(row, stages.value) ?? 0,
+      value: orNull(read(row, stages.value)),
       group: row[stages.category],
     });
+  }
 
   // The configured order names group values, so it is read through the same
-  // key: a stage written as `1` is the string `1`, never the number.
+  // key: a stage written as `1` is the string `1`, never the number. A value
+  // no row has is a group the rows lack: a 0 only where that is known.
   const ordered = stages.order.map(key => {
     const found = byCategory.get(seriesKey(key));
-    return { label: key, value: found?.value ?? 0, group: found?.group ?? key };
+    return {
+      label: key,
+      value:
+        found === undefined
+          ? missing(stages.value, { [stages.category]: key })
+          : found.value,
+      group: found?.group ?? key,
+    };
   });
-  if (stages.cumulative !== true) return ordered;
+  if (stages.cumulative !== true)
+    return ordered.map(stage => ({
+      ...stageAt(stage.label, stage.value),
+      group: stage.group,
+    }));
 
   // Asked to, each object is read as sitting in exactly one stage, so
-  // "reached at least here" is the sum of this stage and every later one.
-  let running = 0;
+  // "reached at least here" is the sum of this stage and every later one —
+  // and no number from the first later one that has none.
+  let running: number | null = 0;
   return [...ordered]
     .reverse()
     .map(stage => {
-      running += stage.value;
-      return { ...stage, value: running };
+      running =
+        running === null || stage.value === null ? null : running + stage.value;
+      return { ...stageAt(stage.label, running), group: stage.group };
     })
     .reverse();
 }
@@ -146,27 +234,36 @@ function stagesFromGroup(
  */
 function withConversion(stages: FunnelStage[]): FunnelStage[] {
   if (stages.length === 0) return stages;
-  const first = stages[0].value;
+  const first = stageValue(stages[0]);
   return stages.map((stage, index) => {
-    const share = first === 0 ? undefined : stage.value / first;
+    const value = stageValue(stage);
+    // A stage with no number converts nothing and is converted to nothing.
+    if (value === null) return stage;
+    const share = first === null || first === 0 ? undefined : value / first;
     if (index === 0)
       return {
         ...stage,
         conversion: 1,
         ...(share === undefined ? {} : { share }),
       };
-    const before = stages[index - 1].value;
+    const before = stageValue(stages[index - 1]);
     return {
       ...stage,
-      ...(before === 0 ? {} : { conversion: stage.value / before }),
+      ...(before === null || before === 0
+        ? {}
+        : { conversion: value / before }),
       ...(share === undefined ? {} : { share }),
-      drop: before - stage.value,
+      ...(before === null ? {} : { drop: before - value }),
     };
   });
 }
 
-/** The stage that lost the largest share of the one before it, if any lost. */
+/**
+ * The stage that lost the largest share of the one before it, if any lost
+ * and every step's loss is known.
+ */
 function largestDropOf(stages: readonly FunnelStage[]): number | undefined {
+  if (stages.some(stage => stageValue(stage) === null)) return undefined;
   let found: number | undefined;
   let deepest = 0;
   stages.forEach((stage, index) => {

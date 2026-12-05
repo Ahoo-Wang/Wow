@@ -23,7 +23,14 @@ import {
   DerivedExpressionTypes,
   SortDirections,
 } from '../model/index.js';
-import { absenceReader, num } from './chartRows.js';
+import {
+  absenceReader,
+  answeredEmpty,
+  measure,
+  orNull,
+  rowReader,
+  UNMEASURED,
+} from './chartRows.js';
 import {
   appliedWindow,
   bucketSpan,
@@ -197,8 +204,10 @@ export function metricCard(
         ? (totals ?? summed(config, rows))
         : (last?.row ?? {});
 
-  const value = num(headline, spec.metric);
-  const compare = spec.compare ? num(headline, spec.compare.metric) : null;
+  const value = orNull(measure(headline, spec.metric));
+  const compare = spec.compare
+    ? orNull(measure(headline, spec.compare.metric))
+    : null;
   const reach = spec.compare
     ? metricReach(config, context)
     : new Map<string, unknown>();
@@ -223,8 +232,9 @@ export function metricCard(
     ...(trend
       ? {
           trend: buckets.map(bucket => {
-            const value = num(bucket, spec.metric);
-            return FILLED.has(bucket) && value !== null
+            const value = orNull(measure(bucket, spec.metric));
+            return FILLED.get(bucket)?.has(spec.metric) === true &&
+              value !== null
               ? { x: bucket[trend.x], value, filled: true as const }
               : { x: bucket[trend.x], value };
           }),
@@ -271,10 +281,12 @@ interface MetricContext {
 }
 
 /**
- * The rows `trendRows` made up for a bucket the result lacks, by identity:
- * a sparkline point drawn from one is filled, not measured.
+ * The metrics `trendRows` filled in, by the row they were filled in: a
+ * bucket the result lacks, or one the source answered as empty
+ * (`answeredEmpty`). A sparkline point drawn from one is filled, not
+ * measured.
  */
-const FILLED = new WeakSet<RecordData>();
+const FILLED = new WeakMap<RecordData, ReadonlySet<string>>();
 
 /**
  * The trend's buckets, earliest first and without holes as every time axis
@@ -299,9 +311,13 @@ function trendRows(
   const forward = forwardInTime(rows, row => row[x]);
   if (!axis) return forward;
   // A histogram the source filled (`dense`) answers an empty bucket with
-  // counts 0 and value metrics null: known empty, so what adds is 0 there
-  // too, filled — the cartesian projection's reading (`shapeCartesian`).
-  if (axis.dense === true) return forward.map(row => knownEmpty(row, config));
+  // counts 0 and value metrics null: known empty unless the projection
+  // wrote the null, so what adds is 0 there too, filled — the cartesian
+  // projection's reading (`answeredEmpty`).
+  if (axis.dense === true) {
+    const empty = answeredEmpty(config);
+    return forward.map(row => knownEmpty(row, config, empty));
+  }
   const absent = absenceReader(config, rows);
   return withoutHoles(
     forward,
@@ -311,24 +327,32 @@ function trendRows(
     key => {
       const empty = absent({ [x]: key });
       const hole: RecordData = { [x]: key };
-      FILLED.add(hole);
-      for (const metric of config.metrics)
-        hole[metric.alias] = empty && isAdditiveMetric(metric) ? 0 : null;
+      const filled = new Set<string>();
+      for (const metric of config.metrics) {
+        const zero = empty && isAdditiveMetric(metric);
+        hole[metric.alias] = zero ? 0 : null;
+        if (zero) filled.add(metric.alias);
+      }
+      FILLED.set(hole, filled);
       return hole;
     },
     knownWindow(axis, config, rows.length, context.now, timeZone),
   );
 }
 
-/** `row` with every metric that adds and came back null read as a filled 0. */
-function knownEmpty(row: RecordData, config: AnalysisViewConfig): RecordData {
-  const empty = config.metrics.filter(
-    metric => isAdditiveMetric(metric) && row[metric.alias] === null,
-  );
+/** `row` with every metric the source answered as empty read as a filled 0. */
+function knownEmpty(
+  row: RecordData,
+  config: AnalysisViewConfig,
+  answered: (row: RecordData, alias: string) => boolean,
+): RecordData {
+  const empty = config.metrics
+    .map(metric => metric.alias)
+    .filter(alias => answered(row, alias));
   if (empty.length === 0) return row;
   const filled: RecordData = { ...row };
-  for (const metric of empty) filled[metric.alias] = 0;
-  FILLED.add(filled);
+  for (const alias of empty) filled[alias] = 0;
+  FILLED.set(filled, new Set(empty));
   return filled;
 }
 
@@ -384,8 +408,8 @@ function lastPeriod(
   const adjacent =
     before && before.whole.to === at.whole.from ? before : undefined;
   const matched = adjacent && sameCut(adjacent, at) ? adjacent : undefined;
-  const value = num(at.row, metric);
-  const was = matched ? num(matched.row, metric) : null;
+  const value = orNull(measure(at.row, metric));
+  const was = matched ? orNull(measure(matched.row, metric)) : null;
   const { span } = at;
   return {
     row: at.row,
@@ -428,8 +452,8 @@ function yearAgo(
   delete period.change;
   delete period.unmatched;
   const alias = yearAgoAlias(metric);
-  const value = num(row, metric);
-  const was = alias in row ? num(row, alias) : undefined;
+  const value = orNull(measure(row, metric));
+  const was = alias in row ? orNull(measure(row, alias)) : undefined;
   return {
     row,
     period: {
@@ -512,21 +536,26 @@ export function periodRollover(
  * The buckets added up, per additive metric, and a ratio of sums computed
  * from those sums as the source computes it from a row's (D38) — never the
  * buckets' ratios added. A metric that is neither is left out, so it reads
- * as null rather than as a number that means nothing.
+ * as null rather than as a number that means nothing. So is a sum one of
+ * whose buckets nothing measured — a sum of several currencies, a metric out
+ * of the question's dates: the whole it would add up to is not known, and a
+ * sum that read the bucket as 0 would be a number of something else. A
+ * bucket the source answered as empty is its known 0 (`rowReader`).
  */
 function summed(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
 ): RecordData {
   const row: RecordData = {};
+  const read = rowReader(config);
   const metricOf = (alias: string) =>
     config.metrics.find(metric => metric.alias === alias);
   // In declaration order, so a ratio reads operands already summed.
   for (const metric of config.metrics) {
     if (isAdditiveMetric(metric))
-      row[metric.alias] = rows.reduce((sum, bucket) => {
-        const value = num(bucket, metric.alias);
-        return value === null ? sum : sum + value;
+      row[metric.alias] = rows.reduce<number | null>((sum, bucket) => {
+        const value = read(bucket, metric.alias);
+        return sum === null || value === UNMEASURED ? null : sum + value;
       }, 0);
     else if (
       metric.type === AggregationMetricTypes.DERIVED &&
@@ -544,7 +573,7 @@ function evaluate(
 ): number | null {
   switch (expression.type) {
     case DerivedExpressionTypes.METRIC_REF:
-      return num(row, expression.metric);
+      return orNull(measure(row, expression.metric));
     case DerivedExpressionTypes.CONSTANT:
       return expression.value;
     case DerivedExpressionTypes.BINARY: {
