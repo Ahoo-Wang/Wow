@@ -11,6 +11,7 @@ public abstract class me/ahoo/wow/gradle/WowExtension {
 	public abstract fun getContext ()Lorg/gradle/api/provider/Property;
 	public abstract fun getContractPackage ()Lorg/gradle/api/provider/Property;
 	protected abstract fun getDependencyFactory ()Lorg/gradle/api/artifacts/dsl/DependencyFactory;
+	public abstract fun getQueryLeaves ()Lorg/gradle/api/provider/SetProperty;
 	public abstract fun getSchemaOverrides ()Lorg/gradle/api/provider/MapProperty;
 	public abstract fun getService ()Lorg/gradle/api/provider/Property;
 }

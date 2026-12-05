@@ -36,9 +36,9 @@ pluginManagement {
     }
     plugins {
         kotlin("jvm") version "2.4.21"
-        id("me.ahoo.wow") version "10.0.0-beta.24"
-        id("me.ahoo.wow.api") version "10.0.0-beta.24"
-        id("me.ahoo.wow.service") version "10.0.0-beta.24"
+        id("me.ahoo.wow") version "10.0.0-beta.25"
+        id("me.ahoo.wow.api") version "10.0.0-beta.25"
+        id("me.ahoo.wow.service") version "10.0.0-beta.25"
     }
 }
 
@@ -122,6 +122,7 @@ The `wow { }` block configures it:
 | --- | --- | --- |
 | `context` | The module's one `@BoundedContext` | The context of the module's aggregates and processors |
 | `contractPackage` | None: required | The package of the code the api module generates for the context (`<Context>Contract`), which other services import, so it is set once and kept whatever aggregates the module gains; a module with a context and none fails `generateWowContract`, naming the line to add ([What the Compiler Generates](../guide/generated-code#the-contract-code-of-the-api-module)) |
+| `queryLeaves` | Empty | The classes, by JVM binary name, and the properties (`<class>#<name>`) where the query paths of the module's states end, for a class the compiler takes for a plain bean that Jackson writes otherwise; it changes nothing Wow's JSON writes or reads ([Query fields](../guide/generated-code#query-fields)) |
 | `schemaOverrides` | Empty | A JSON Schema per JVM class name, for a type a custom serializer writes ([A type written by a custom serializer](../guide/manifest#a-type-written-by-a-custom-serializer)) |
 | `service` | None | The service that hosts the module's contexts, which its contract names and the service's Manifest takes ([What the Compiler Generates](../guide/generated-code)) |
 

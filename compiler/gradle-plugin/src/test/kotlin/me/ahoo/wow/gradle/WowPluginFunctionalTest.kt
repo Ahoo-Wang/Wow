@@ -191,6 +191,8 @@ class WowPluginFunctionalTest {
             id = WowPlugin.SERVICE_ID,
             extra = """
                 schemaOverrides.put("sample.Money", ${"\"\"\""}{"type":"string","pattern":"^[0-9]+${'$'}"}${"\"\"\""})
+                schemaOverrides.put("sample.Coupon", ${"\"\"\""}{"type":"object"}${"\"\"\""})
+                queryLeaves.add("sample.Address")
             """,
             dependencies = """implementation(project(":billing"))""",
         )
@@ -265,9 +267,18 @@ class WowPluginFunctionalTest {
                 }
             }
 
+            data class Address(val city: String)
+
+            data class Shipping(val city: String)
+
+            data class Coupon(val code: String)
+
             class CartState(val id: String) {
                 var owner: String? = null
                 val items = mutableMapOf<String, Int>()
+                var address: Address? = null
+                var shipping: Shipping? = null
+                var coupon: Coupon? = null
 
                 fun onSourcing(event: CartCreated) { owner = event.owner }
 
@@ -284,6 +295,19 @@ class WowPluginFunctionalTest {
     }
 
     private fun manifest(): Manifest = ManifestJson.read(File(projectDir, "shop/build/wow/manifest.json"))
+
+    @Test
+    fun `the module's query leaves and declared schemas should reach the compiler and end the state's query paths`() {
+        val properties = File(projectDir, "shop/build/generated/ksp/main/kotlin/sample/CartStateProperties.kt")
+        val paths = Regex("""QueryField\.of\("([^"]+)"\)""").findAll(properties.readText())
+            .map { it.groupValues[1] }.toList()
+        // A plain bean the module names in wow { queryLeaves }, and one whose schema wow { schemaOverrides } declares,
+        // keep their constants and none below, where a plain bean of the same shape continues: the compiler got the
+        // KSP option the plugin passes. The fragment's completion held these constants to the state's schema, where
+        // the coupon is an object of no described property.
+        paths.assert().contains("state.address", "state.shipping", "state.shipping.city", "state.coupon")
+            .doesNotContain("state.address.city", "state.coupon.code")
+    }
 
     @Test
     fun `the fragment should be completed in an isolated worker and replace the compiler's in the jar`() {
