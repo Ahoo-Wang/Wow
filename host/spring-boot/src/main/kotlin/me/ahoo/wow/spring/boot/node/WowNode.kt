@@ -184,13 +184,18 @@ data class NodeIdentity(
          * literal (an underscore).
          */
         private fun checkAddress(address: String) {
+            // User info may hold a password: an address with an `@` is refused without its value (#7640).
+            val shown = address.takeUnless { '@' in it }
             configCheck(
                 Origin.isAddress(address),
                 "wow.node.address",
-                address,
+                shown,
                 "Write host:port, the port the internal port listens on (1 to 65535), and an IPv6 host in brackets, " +
                     "such as [::1]:9191, as RFC 3986 does.",
-            ) { "wow.node.address [$address] is not a host and a port alone, the one address the other nodes take." }
+            ) {
+                "wow.node.address ${shown?.let { "[$it]" } ?: "(not shown, as it holds user info)"} is not a host " +
+                    "and a port alone, the one address the other nodes take."
+            }
         }
 
         /**

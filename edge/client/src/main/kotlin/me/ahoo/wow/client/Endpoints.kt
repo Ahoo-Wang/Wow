@@ -75,7 +75,7 @@ fun interface EndpointResolver {
         private fun checked(urls: Map<String, URI>): Map<String, URI> = urls.onEach { (context, uri) ->
             require(
                 uri.scheme == "http" || uri.scheme == "https"
-            ) { "The URL of context $context is http or https: $uri" }
+            ) { "The URL of context $context is http or https; it is not shown, as a URL may hold a credential." }
         }
     }
 }
