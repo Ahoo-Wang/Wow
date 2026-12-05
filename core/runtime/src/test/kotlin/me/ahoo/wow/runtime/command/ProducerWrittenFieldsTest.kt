@@ -26,9 +26,12 @@ import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.ledger.LedgerPublishing
+import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
@@ -37,6 +40,7 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * #8133, D521 ①: every field of a command record a producer that writes the topic can write blank or malformed, on the
@@ -147,6 +151,57 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
             receiptIds().assert().isEmpty()
         }
 
+    /**
+     * D521 ①, "can answer worse than `main`": an ops record whose action `main` ran, its reply naming no execution, is
+     * undecodable (D518): its ledger lane is parked by its key, and its action is not run.
+     */
+    @Test
+    fun `an ops ledger record whose reply names no execution parks its lane, its action not run`(): Unit = runBlocking {
+        stockNode().also { it.start() }
+        val broken = reserve("c-broken-ops", BREAKING, item = "i-broken-ops")
+        val ledger = stockBackends.backends(STOCK).ledger
+        eventually { ledger.isParked(INTAKE, broken.ref) }
+        stock.broken = false
+        val wire = ledgerWire("l-ops", broken.ref, source = Ledger.OPS_CONTEXT)
+        send(wire, Field("replyTo.version", "0", Answer.PARKED, Answer.PARKED))
+        assertPartitionReadOn(wire.ref)
+        assertAnswered(Answer.PARKED, wire.ref, wire.id, LoggedEvents.of<CommandIntake>()) { false }
+        ledger.isParked(INTAKE, broken.ref).assert().isTrue()
+        stock.decided.assert().doesNotContain(broken.id)
+    }
+
+    /**
+     * D521 ①, "can answer worse than `main`": the ledger-only intake, which passes over every record but the ledger's,
+     * parks a command record whose reply names no execution by its key, as it parks any undecodable record (#8141).
+     */
+    @Test
+    fun `the ledger-only intake parks a command record whose reply names no execution by its key`(): Unit =
+        runBlocking {
+            stockNode(
+                intake = false,
+                options = fastNodeOptions().copyWith(ledger = LedgerPublishing(interval = 20.milliseconds)),
+            ).also { it.start() }
+            // It starts at the end of its topic: ask until it answers, each ask a new record.
+            var asks = 0
+            eventually {
+                send(ledgerWire("l-probe-${++asks}", ITEM.ref(TENANT, "i-probe")))
+                receiptIds().isNotEmpty()
+            }
+            val ref = ITEM.ref(TENANT, "i-ledger-only")
+            val wire = ClusterCodec.wire(
+                "stock.item.Reserve",
+                Command("c-ledger-only", "r-ledger-only", ref, Reserve(1)),
+                ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-ledger-only"), 1),
+            )
+            send(wire, Field("replyTo.version", "0", Answer.PARKED, Answer.PARKED))
+            val ledger = stockBackends.backends(STOCK).ledger
+            val lane = SubscriptionId(STOCK, CommandIntake.LEDGER_NAME)
+            eventually { ledger.isParked(lane, ref) }
+            ledger.parked(lane, ref)!!.reason.assert().startsWith(
+                "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; ",
+            )
+        }
+
     /** Another aggregate's command in [ref]'s partition, sent after the record, is decided: the read went on. */
     private suspend fun assertPartitionReadOn(ref: AggregateRef) {
         val partition = Partitioner.partitionOf(ref, PARTITIONS)
@@ -174,6 +229,8 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
                         "caused by ",
                 )
                 receiptIds().assert().isEmpty()
+                // Undecodable: never decided.
+                decided().assert().isFalse()
             }
 
             Answer.SETTLED -> {
@@ -202,9 +259,9 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
     private fun receiptIds(): List<String> =
         topics.messages(RECEIPTS).map { CommandMessages.rejectedOf(EnvelopeCodec.decode(it.value)).commandId }
 
-    /** A `wow.ledger.RetryParked` of [parked] from the sales saga, which the intake refuses: only ops sends one. */
-    private fun ledgerWire(id: String, parked: AggregateRef): CommandWire {
-        val entry = AggregateType(SALES, "parked").ref(TENANT, "entry-1")
+    /** A `wow.ledger.RetryParked` of [parked] from the saga of [source]: refused unless [source] is the ops context. */
+    private fun ledgerWire(id: String, parked: AggregateRef, source: String = SALES): CommandWire {
+        val entry = AggregateType(source, "parked").ref(TENANT, "entry-1")
         return CommandWire(
             type = Ledger.RETRY_PARKED,
             id = id,
@@ -213,7 +270,7 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
             body = ClusterCodec.mapper.valueToTree(RetryParked.of(CommandIntake.NAME, parked)),
             causation = Causation("root-$id", "$entry@2"),
             operator = Operator("alice", TENANT),
-            replyTo = ReplyTo(SALES, "OpsSaga.onParked", entry, 2),
+            replyTo = ReplyTo(source, "OpsSaga.onParked", entry, 2),
         )
     }
 
