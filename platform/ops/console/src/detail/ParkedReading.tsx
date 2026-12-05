@@ -62,10 +62,14 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
   );
 }
 
-/** Copies `value` to the clipboard, and says so for a moment. */
+/**
+ * Copies `value` to the clipboard, and says so for a moment: only while it
+ * still shows that value, not after a step to another entry.
+ */
 function CopyButton({ value }: { value: string }) {
   const { t } = useI18n();
-  const [copied, setCopied] = useState(false);
+  const [copiedValue, setCopied] = useState<string | null>(null);
+  const copied = copiedValue === value;
   return (
     <Button
       type="button"
@@ -75,8 +79,11 @@ function CopyButton({ value }: { value: string }) {
       title={t("copyCause")}
       onClick={() => {
         void navigator.clipboard?.writeText(value).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
+          setCopied(value);
+          setTimeout(
+            () => setCopied((shown) => (shown === value ? null : shown)),
+            1500,
+          );
         });
       }}
     >
