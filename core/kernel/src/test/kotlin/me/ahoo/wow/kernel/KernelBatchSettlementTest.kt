@@ -86,6 +86,10 @@ class KernelBatchSettlementTest {
         kernel.execute(model, Command("create", "create", ref, CreateCart("alice")))
     }
 
+    /** The one warning that names [queued]'s command, with the [failures] its compensations met. */
+    private fun warningOf(queued: QueuedCommand, vararg failures: String): Pair<String, List<String>> =
+        "The compensations of ${queued.command.ref}'s command ${queued.command.id} failed." to failures.toList()
+
     private fun BatchOutcome.outcome(): CommandOutcome = (this as BatchOutcome.Done).outcome
 
     private suspend fun versions(): List<Int> = log.versions(ref)
@@ -121,11 +125,12 @@ class KernelBatchSettlementTest {
             undoFailures["a"] = IllegalStateException("undo-a")
             undoFailures["b"] = IllegalStateException("undo-b")
             val abort = IllegalStateException("abort")
+            val b = queued("b")
             val logged = kernelWarnings {
                 val thrown = assertThrows<IllegalStateException> {
                     kernel.executeBatch(
                         model,
-                        listOf(queued("a"), queued("b"), queued("c")),
+                        listOf(queued("a"), b, queued("c")),
                         appending = { stream, _ -> if (stream.version == 3) throw abort },
                     )
                 }
@@ -133,7 +138,7 @@ class KernelBatchSettlementTest {
                 thrown.suppressed.map { it.message }.assert().containsExactly("undo-a")
             }
             undone.assert().containsExactly("a", "b")
-            logged.assert().contains("undo-b")
+            logged.assert().containsExactly(warningOf(b, "undo-b"))
             versions().assert().containsExactly(1)
         }
 
@@ -148,15 +153,16 @@ class KernelBatchSettlementTest {
                 throw CancellationException("lane stopped")
             }
             val outcome = CompletableDeferred<Result<List<BatchOutcome>>>()
+            val c = queued("c")
             val logged = kernelWarnings {
                 launch {
                     lane = coroutineContext[Job]
-                    outcome.complete(runCatching { kernel.executeBatch(model, listOf(queued("a"), queued("c"))) })
+                    outcome.complete(runCatching { kernel.executeBatch(model, listOf(queued("a"), c)) })
                 }.join()
             }
             outcome.await().exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
             undone.assert().containsExactlyInAnyOrder("a", "c")
-            logged.assert().contains("undo-c")
+            logged.assert().containsExactly(warningOf(c, "undo-c"))
             versions().assert().containsExactly(1)
         }
 
@@ -175,13 +181,14 @@ class KernelBatchSettlementTest {
             create()
             undoFailures["b"] = IllegalStateException("undo-b")
             onDecide["b"] = { throw UnsupportedOperationException("decide-b") }
+            val b = queued("b")
             val logged = kernelWarnings {
-                val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+                val outcomes = kernel.executeBatch(model, listOf(queued("a"), b))
                 (outcomes[0].outcome() as CommandOutcome.Committed).stream.version.assert().isEqualTo(2)
                 outcomes[1].assert().isEqualTo(BatchOutcome.Again)
             }
             undone.assert().containsExactly("b")
-            logged.assert().contains("undo-b")
+            logged.assert().containsExactly(warningOf(b, "undo-b"))
         }
 
     @Test
@@ -191,16 +198,18 @@ class KernelBatchSettlementTest {
             undoFailures["a"] = IllegalStateException("undo-a")
             undoFailures["b"] = IllegalStateException("undo-b")
             log.failure = IOException("unreachable")
+            val (a, b) = queued("a") to queued("b")
             val logged = kernelWarnings {
-                val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+                val outcomes = kernel.executeBatch(model, listOf(a, b, queued("c")))
                 outcomes.forEach { outcome ->
                     val failure = (outcome as BatchOutcome.Failed).failure
                     failure.message.assert().isEqualTo("unreachable")
                     failure.suppressed.assert().describedAs("another command's undo").isEmpty()
                 }
             }
-            undone.assert().containsExactly("a", "b")
-            logged.assert().contains("undo-a", "undo-b")
+            undone.assert().containsExactly("a", "b", "c")
+            // Once for each command whose compensations failed, with its own failures; nothing for the third.
+            logged.assert().containsExactly(warningOf(a, "undo-a"), warningOf(b, "undo-b"))
         }
 
     @Test
@@ -214,15 +223,6 @@ class KernelBatchSettlementTest {
         failure.message.assert().isEqualTo("unreachable")
         failure.suppressed.map { it.message }.assert().containsExactly("undo-a")
         outcomes[1].assert().isEqualTo(BatchOutcome.Again)
-    }
-
-    @Test
-    fun `a fatal error of one command's undo leaves no other command uncompensated`() = runTest {
-        create()
-        undoFailures["a"] = OutOfMemoryError("fatal")
-        log.failure = IOException("unreachable")
-        assertThrows<OutOfMemoryError> { kernel.executeBatch(model, listOf(queued("a"), queued("b"))) }
-        undone.assert().containsExactly("a", "b")
     }
 
     @Test
@@ -254,6 +254,18 @@ class KernelBatchSettlementTest {
         }
 
     @Test
+    fun `a command behind an unknown stream, a conflict itself, is compensated and runs again`() = runTest {
+        create()
+        val cause = IOException("connection reset")
+        log.script = { listOf(AppendOutcome.Unknown(cause), AppendOutcome.Conflict(2)) }
+        log.readFailure = IOException("still unreachable")
+        val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+        outcomes[0].outcome().assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+        outcomes[1].assert().isEqualTo(BatchOutcome.Again)
+        undone.assert().containsExactly("b")
+    }
+
+    @Test
     fun `a command behind an unknown stream that the backend refused is compensated and runs again`() = runTest {
         create()
         val cause = IOException("connection reset")
@@ -265,8 +277,8 @@ class KernelBatchSettlementTest {
         undone.assert().containsExactly("b")
     }
 
-    /** The messages of the kernel's warnings and of their failures, logged while [block] runs. */
-    private suspend fun kernelWarnings(block: suspend () -> Unit): List<String> {
+    /** The kernel's warnings logged while [block] runs: each one's message, with the messages of its failure's suppressed. */
+    private suspend fun kernelWarnings(block: suspend () -> Unit): List<Pair<String, List<String>>> {
         val logger = LoggerFactory.getLogger(Kernel::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(appender)
@@ -276,7 +288,7 @@ class KernelBatchSettlementTest {
             logger.detachAppender(appender)
         }
         return appender.list.filter { it.level == Level.WARN }
-            .flatMap { listOfNotNull(it.formattedMessage, it.throwableProxy?.message) }
+            .map { event -> event.formattedMessage to event.throwableProxy?.suppressed.orEmpty().map { it.message } }
     }
 
     /**

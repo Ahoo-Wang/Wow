@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.kernel
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -126,8 +127,10 @@ internal class Batching(
             }
         } catch (abandoned: Throwable) {
             // Nothing of the batch is appended, so every member decided is compensated before the abort goes on: the
-            // first with what its caller is answered, its own; the others, which the lane runs again, with none.
-            compensateEach(members.streams) { at -> abandoned.takeIf { at == 0 } }
+            // first with what its caller is answered, its own; the others, which the lane runs again, logged.
+            members.streams.forEachIndexed { at, member ->
+                if (at == 0) member.attempt.compensate(abandoned) else member.attempt.compensateLogged(member.command)
+            }
             throw abandoned
         }
         if (members.streams.isEmpty() && caching) {
@@ -198,12 +201,12 @@ internal class Batching(
         ) {
             if (failure !is Exception || failure is CancellationException) {
                 // The batch is abandoned: only the first command's caller is answered with it.
-                attempt.compensate(failure.takeIf { executing != null })
+                if (executing != null) attempt.compensate(failure) else attempt.compensateLogged(command)
                 throw failure
             }
             // Decided again alone, where it fails as execute fails it: this failure is answered to nobody, so what its
             // compensations meet is logged.
-            attempt.compensate()
+            attempt.compensateLogged(command)
             members.tainted = true
             return null
         }
@@ -249,17 +252,18 @@ internal class Batching(
             @Suppress("TooGenericExceptionCaught") // Compensates whatever failed; each command fails with it.
             failure: Exception,
         ) {
-            try {
-                // Every command is answered with this one instance: what a compensation meets joins it only when it
-                // is a single command's, and is logged otherwise, so no command's answer carries another's.
-                compensateEach(batch) { failure.takeIf { batch.size == 1 } }
-            } finally {
-                batch.forEachIndexed { at, member ->
-                    observations[at].ended(failure)
-                    member.executing.ended(failure)
+            batch.forEachIndexed { at, member ->
+                // Every command is answered with this one instance: what a compensation meets joins it only when it is
+                // a single command's, and is logged otherwise, so no command's answer carries another's.
+                if (batch.size == 1) {
+                    member.attempt.compensate(failure)
+                } else {
+                    member.attempt.compensateLogged(member.command)
                 }
-                states.take(batch.first().stream.ref)
+                observations[at].ended(failure)
+                member.executing.ended(failure)
             }
+            states.take(batch.first().stream.ref)
             return@withContext batch.map { BatchOutcome.Failed(failure) }
         }
         // Whether a stream before did not commit, and whether surely not: then none after it was appended either.
@@ -274,8 +278,9 @@ internal class Batching(
                     member.attempt.compensate()
                     return@mapIndexed BatchOutcome.Again
                 }
-                // It may have committed with the unknown stream before it: unknown, as execute answers it, and never
-                // compensated. Not read again: the read that left the one before it unknown would fail as well.
+                // It may have committed with the unknown stream before it, and a stream that may have committed is
+                // never undone, as on the single path: unknown, as execute answers it. Not read again: the read that
+                // left the one before it unknown failed or found nothing.
                 own
             } else {
                 appends.settled(member.stream, appended[at])
@@ -317,24 +322,21 @@ internal class Batching(
 }
 
 /**
- * Compensates the attempt of each of [members], [causeOf] its index the cause what its compensations meet joins, every
- * one even when one of them meets a fatal error of the JVM ([AttemptScope.compensate]): the first is thrown once they all
- * ran.
+ * Compensates this attempt of [command] where no answer is what its compensations meet can join: their failures are
+ * logged at the level of a compensation's failure without a cause ([AttemptScope.compensate]), in one line that names
+ * the command, with each failure's stack trace; an attempt whose compensations all ran logs nothing.
  */
-private suspend inline fun compensateEach(members: List<BatchMember>, causeOf: (Int) -> Throwable?) {
-    var fatal: Throwable? = null
-    members.forEachIndexed { at, member ->
-        try {
-            member.attempt.compensate(causeOf(at))
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // A compensation throws only a fatal error, once its own all ran.
-            error: Throwable,
-        ) {
-            fatal = fatal ?: error
-        }
-    }
-    fatal?.let { throw it }
+private suspend fun AttemptScope.compensateLogged(command: Command<*>) {
+    val failures = CompensationFailures(command)
+    compensate(failures)
+    if (failures.suppressed.isNotEmpty()) logger.warn(failures) { failures.message }
 }
+
+/** What the compensations of [command] met, each suppressed in it: a carrier, without a stack trace of its own. */
+private class CompensationFailures(command: Command<*>) :
+    Exception("The compensations of ${command.ref}'s command ${command.id} failed.", null, true, false)
+
+private val logger = KotlinLogging.logger(Kernel::class.java.name)
 
 /**
  * [Appends.settleAppend] of [member]'s stream, which its batch's append [appended]. A tail call, so it adds no

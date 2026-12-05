@@ -257,8 +257,8 @@ class Kernel(
      * on a state that did not commit. When it stays unknown, a command after it whose own outcome is unknown may have
      * committed with it, and is answered unknown, uncompensated, as [execute] answers it. The aggregate's state is then
      * dropped from the cache, as a later stream evolved it. A batch abandoned before its append (its lane cancelled
-     * between two decisions) compensates every command it decided; a command's answer carries what its own
-     * compensations met, never another's.
+     * between two decisions) compensates every command it decided. What a command's compensations meet joins its own
+     * answer when that answer is its alone, and is logged otherwise: never another command's answer.
      *
      * A state may be evolved in place: a member's [CommandOutcome.Committed.state] is the instance the later members of
      * its batch evolved further, as the next command's [execute] evolves it. The state each stream committed is the
