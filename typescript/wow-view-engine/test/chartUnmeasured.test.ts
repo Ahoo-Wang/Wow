@@ -45,6 +45,7 @@ import {
 import type { ChartFamily } from '../src/model/chart.js';
 import { shapeChart } from '../src/analysis/chart.js';
 import { FAMILY_RULES } from '../src/analysis/familyRules.js';
+import { withProjectedNulls } from '../src/analysis/chartRows.js';
 import { stageValue } from '../src/analysis/funnel.js';
 import { stepValue } from '../src/analysis/waterfall.js';
 import { analysisConfig } from './fixtures.js';
@@ -586,8 +587,15 @@ describe('a value nothing measured, in every family', () => {
     expect(measured).toBeDefined();
     expect(entry.numbers(measured!, alias).length).toBeGreaterThan(0);
 
+    // An ungrouped question's null is the source's answer over no
+    // records, a known 0 where the metric adds (`answeredEmpty`, #7970):
+    // there, a null nothing measured is one the projection wrote.
     const rows = entry.rows.map((row, at) =>
-      at === 0 ? { ...row, [alias]: null } : row,
+      at !== 0
+        ? row
+        : entry.groups.length === 0
+          ? withProjectedNulls(row, [alias])
+          : { ...row, [alias]: null },
     );
     const data = shape(entry, rows);
     expect(data).toBeDefined();

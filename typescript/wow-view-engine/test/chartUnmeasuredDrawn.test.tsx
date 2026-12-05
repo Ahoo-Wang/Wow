@@ -36,6 +36,7 @@ import type {
   ChartSpec,
   RecordData,
 } from '../src/index.js';
+import { withProjectedNulls } from '../src/analysis/chartRows.js';
 import { shapeChart } from '../src/analysis/chart.js';
 import {
   funnelOption,
@@ -244,13 +245,19 @@ describe('a funnel stage nothing measured', () => {
       );
     // A sum the projection could not put one number on (several
     // currencies) is no number beside a count that is one.
-    expect(await stages([{ n: 3, s: null }])).toEqual([
+    expect(await stages([withProjectedNulls({ n: 3, s: 7 }, ['s'])])).toEqual([
       ['count', '3'],
       ['amount', '—'],
     ]);
     cleanup();
     // Nothing matched, and the source sent no row: both are 0.
     expect(await stages([])).toEqual([
+      ['count', '0'],
+      ['amount', '0'],
+    ]);
+    cleanup();
+    // Nothing matched, and the source answered its empty summary (#7970).
+    expect(await stages([{ n: 0, s: null }])).toEqual([
       ['count', '0'],
       ['amount', '0'],
     ]);

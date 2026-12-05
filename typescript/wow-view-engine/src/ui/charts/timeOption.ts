@@ -39,6 +39,8 @@ interface TimeContext {
   highlight?: (row: RecordData) => boolean;
   /** 「其他」, as the chart says the folded rest. */
   other: string;
+  /** 「—」, as the chart says a point it has no number for (#7949). */
+  none?: string;
   /**
    * A period still under way as the chart names it: 「2026年9月（进行中）」
    * (second review R2-P1-7).
@@ -257,7 +259,8 @@ export function drawnStreams(
  * centre line so the whole reads as one river and each stream's swell as
  * its own. The streams are in the kernel's order, largest first, the folded
  * 「其他」 grey and last. A point is drawn at every bucket (a river cannot
- * break); the tooltip reads every stream at the bucket under the pointer.
+ * break); the tooltip reads every stream at the bucket under the pointer,
+ * and 「—」 at a point drawn at 0 with no number (`guessed`).
  */
 export function themeRiverOption(
   data: ThemeRiverData,
@@ -306,7 +309,11 @@ export function themeRiverOption(
           streams.map((stream, index) => ({
             color: fills[index] ?? '',
             name: stream.name,
-            value: label(river?.value, data.values[at]?.[index] ?? 0),
+            // A point drawn at 0 for want of a number reads as none.
+            value:
+              data.guessed?.[at]?.[index] === true
+                ? (context.none ?? '—')
+                : label(river?.value, data.values[at]?.[index] ?? 0),
           })),
         );
       },

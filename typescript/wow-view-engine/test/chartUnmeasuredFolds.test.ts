@@ -40,7 +40,10 @@ import {
   type RecordData,
 } from '../src/index.js';
 import { shapeChart } from '../src/analysis/chart.js';
-import { OTHER_SERIES_KEY } from '../src/analysis/chartRows.js';
+import {
+  OTHER_SERIES_KEY,
+  withProjectedNulls,
+} from '../src/analysis/chartRows.js';
 import { stageValue } from '../src/analysis/funnel.js';
 import { stepValue } from '../src/analysis/waterfall.js';
 import { analysisConfig } from './fixtures.js';
@@ -271,7 +274,8 @@ describe('a waterfall closing past a step nothing measured', () => {
   it('is the sum of the steps measured where the whole has no number, and says so', () => {
     // The data alone tell a sum of some steps from the total: a reader of
     // `total` is not left to scan the steps for one with no number.
-    for (const totals of [{ a: null }, undefined])
+    // A whole the projection read as null (several currencies, say).
+    for (const totals of [withProjectedNulls({ a: 9 }, ['a']), undefined])
       expect(total(ROWS, totals)).toEqual({
         total: 8,
         totalWhole: undefined,
@@ -512,7 +516,16 @@ describe('a funnel stage no row holds', () => {
             },
           },
         }),
-        [Object.fromEntries(aliases.map((alias, i) => [alias, values[i]]))],
+        // The ungrouped row's nulls are the projection's: a null the
+        // source answered over no records is a known 0 (#7970).
+        [
+          withProjectedNulls(
+            Object.fromEntries(
+              aliases.map((alias, i) => [alias, values[i] ?? 1]),
+            ),
+            aliases.filter((_alias, i) => values[i] === null),
+          ),
+        ],
         undefined,
         { timeZone: 'UTC' },
       ) as FunnelData;
