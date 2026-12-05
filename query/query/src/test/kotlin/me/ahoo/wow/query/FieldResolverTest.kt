@@ -156,6 +156,12 @@ class FieldResolverTest {
         assertThrows<QuerySchemaValidationException> {
             QueryAdmission.Trusted.count(CountQuery(ExistsFilter(QueryField("ownerId"))), absent)
         }
+        // A metric filter still names no array field, the events among them, as on `main`.
+        val metric = AggregationQuery(
+            metrics = listOf(AggregationMetric.Count("c", ExistsFilter(QueryField("events"))))
+        )
+        assertThrows<QuerySchemaValidationException> { QueryAdmission.Trusted.aggregate(metric, events) }
+            .violation.assert().isEqualTo(QueryViolation.MetricFilterArrayField(QueryField("events")))
         // The snapshot model keeps its presence (see the issue filed from #7587).
         val snapshots = boundSchemaFixture(root)
         val ownerExists = QueryAdmission.Trusted.count(CountQuery(ExistsFilter(QueryField("ownerId"))), snapshots)

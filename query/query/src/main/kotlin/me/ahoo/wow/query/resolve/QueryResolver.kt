@@ -398,7 +398,6 @@ internal class QueryResolver(
             at.trusted,
         )
         requireWellFormedText(expression, reference.logical)
-        streamField(expression, reference, at.scope)?.let { return it }
         val rule = expression.spec.valueRule
         var temporal: Temporal? = null
         when (rule) {
@@ -424,6 +423,7 @@ internal class QueryResolver(
                 reference.effective.inMetricFilter
             ) { QueryViolation.MetricFilterArrayField(reference.logical) }
         }
+        streamField(expression, reference, at.scope)?.let { return it }
         val date = reference.effective.temporal == Temporal.Date && !at.metric
         val lowered =
             normalizer.lower(expression.withPredicateField(reference.name), now, temporal, reference.logical, date)
