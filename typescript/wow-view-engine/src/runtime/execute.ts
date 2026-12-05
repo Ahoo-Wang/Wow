@@ -610,10 +610,15 @@ export function drawnResultIssues(
   };
   const asTable = drawnAsTable(drawn, columns);
   const said = howDrawn(drawn, data.view, asTable);
-  // Drawn as the table, the chart folds no split: that its rest could not
-  // be had is no news about what is on the screen.
-  const tabled =
-    asTable || said.some(one => SHARE_REFUSAL_CODES.includes(one.code));
+  // That a split's rest could not be had is news only about a chart drawn
+  // that folds it: drawn as the table for its currencies, or as a chart that
+  // folds nothing, it says nothing about the screen. (A chart drawn as the
+  // table for its shape never asked for the rest, and no chart over the
+  // same shape that folds a split is unfit.)
+  const folds =
+    drawn.layout === 'chart' &&
+    !said.some(one => SHARE_REFUSAL_CODES.includes(one.code)) &&
+    foldsSplit(drawn, data.view.rows);
   // A shape the draft's own validation refuses already says so, as an
   // error about its metric: said again as a warning about the rows, it
   // would be the same sentence twice.
@@ -630,7 +635,7 @@ export function drawnResultIssues(
       one =>
         !CUT_SHORT_CODES.includes(one.code) &&
         !SHARE_REFUSAL_CODES.includes(one.code) &&
-        !(tabled && one.code === SPLIT_WHOLE_FAILED),
+        (folds || one.code !== SPLIT_WHOLE_FAILED),
     ),
     ...said.filter(one => !sameError(one)),
   ];

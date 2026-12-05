@@ -151,6 +151,19 @@ export interface AnalysisResultController {
 }
 
 /**
+ * The draft's aliases, the same arrays while their text is the same: the
+ * editor hands fresh ones on every render, and a chart refitted anew each
+ * time would redraw (its zoom reset) while a dimension waits for Apply.
+ */
+function useSteadyAliases(aliases: {
+  groups: readonly string[];
+  metrics: readonly string[];
+}): readonly [readonly string[], readonly string[]] {
+  const key = JSON.stringify([aliases.groups, aliases.metrics]);
+  return useMemo(() => JSON.parse(key) as [string[], string[]], [key]);
+}
+
+/**
  * The analysis result as a host draws it (phase-2 review, developer #9):
  * which rows, which chart over them, what the picker offers, and what a
  * press on one group can do next. Everything here reads a kernel and writes
@@ -216,7 +229,7 @@ export function useAnalysisResult(
   // or refitted to the shape that ran while a dimension or a metric waits
   // for Apply. The sentences beside the result judge the same chart
   // (`drawnResultIssues`).
-  const { groups: draftGroups, metrics: draftMetrics } = analysis.aliases;
+  const [draftGroups, draftMetrics] = useSteadyAliases(analysis.aliases);
   const chart = useMemo(
     () =>
       question

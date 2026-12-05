@@ -49,6 +49,7 @@ import {
   type CartesianData,
   type ChartSpec,
   type DataViewDefinition,
+  type Issue,
   type RecordData,
   type ViewRuntime,
   type ViewSource,
@@ -313,9 +314,11 @@ const said = (
   ran: AnalysisViewConfig,
   drawn: AnalysisViewConfig,
   rows: RecordData[],
+  issues: Issue[] = [],
 ) =>
   drawnResultIssues({
     draft: drawn,
+    issues,
     result: {
       config: ran,
       data: { kind: 'analysis', view: projected(ran, rows), issues: [] },
@@ -589,9 +592,17 @@ describe('what is said is about what is drawn', () => {
     expect(said(three, STACK, rows)).toEqual([]);
     // Ran over two, refused across currencies: a third dimension in the
     // draft does not make the bars drawn over these rows unfit.
-    expect(said(STACK, three, CROSSING).map(found => found.code)).toEqual([
-      'chart.cartesian.percent-not-additive',
-    ]);
+    // The draft says its bars are drawn as the table (`chart.as-table`):
+    // about the draft's three, not the two the bars are drawn over.
+    const asTable: Issue = {
+      code: 'chart.as-table',
+      path: ['chart', 'type'],
+      params: { type: 'bar', reason: 'groups' },
+      severity: 'note',
+    };
+    expect(
+      said(STACK, three, CROSSING, [asTable]).map(found => found.code),
+    ).toEqual(['chart.cartesian.percent-not-additive']);
   });
 
   it('judges no value that does not add, which the draft’s validation refuses', () => {
@@ -602,6 +613,7 @@ describe('what is said is about what is drawn', () => {
       themeRiver: { x: 'day', splitBy: 'shop', value: 'mean' },
     });
     expect(said(river, river, CROSSING)).toEqual([]);
+    expect(projected(river, CROSSING).chart).toBeDefined();
   });
 
   it('judges the groups cut short as the table drawn for the shape', () => {
@@ -820,6 +832,18 @@ describe('what is said is about what is drawn', () => {
       },
     });
     expect(codes()).toEqual(['analysis.split.whole-failed']);
+    // Drawn as the table, or as bars that split nothing, nothing is folded.
+    const analysis = runtime as ViewRuntime<AnalysisViewConfig>;
+    analysis.edit({ layout: 'table' });
+    expect(codes()).toEqual([]);
+    analysis.edit({
+      layout: 'chart',
+      chart: {
+        type: 'bar',
+        cartesian: { x: 'day', series: [{ metric: 'total' }] },
+      },
+    });
+    expect(codes()).toEqual([]);
   });
 
   it('asks no rest for a split drawn as the table for its shape', async () => {
@@ -1079,6 +1103,61 @@ describe('the result in its table', () => {
     await waitFor(() => expect(result.current.result.chartData).toBeDefined());
     expect(result.current.result.picked).toBe('bar');
     expect(vi.mocked(source.aggregate).mock.calls).toHaveLength(calls);
+  });
+
+  it('draws the same chart from render to render while a dimension waits for Apply', async () => {
+    // The chart refitted to the shape that ran is built once, not on each
+    // render: a new one would redraw the chart and reset its zoom.
+    const BARS_BY_DAY = config([DAY, SHOP], {
+      type: 'bar',
+      cartesian: { x: 'day', splitBy: 'shop', series: [{ metric: 'total' }] },
+    });
+    const rows = [
+      row({ day: D1, shop: 'A' }, 'USD', 10),
+      row({ day: D1, shop: 'B' }, 'USD', 20),
+    ];
+    const source = testSource({
+      aggregate: vi.fn(() => Promise.resolve(rows)),
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition()], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'days-2',
+            definitionId: definition().id,
+            title: 'Sales by day',
+            scope: 'personal',
+            revision: '1',
+            config: BARS_BY_DAY,
+          },
+        ],
+      }),
+    });
+    const { result, rerender } = renderHook(() => {
+      const open = useOpenView(engine, 'days-2');
+      const runtime = open.runtime as ViewRuntime<AnalysisViewConfig> | null;
+      const state = useViewRuntime(runtime);
+      const analysis = useAnalysisEditor(runtime);
+      return {
+        runtime,
+        result: useAnalysisResult(runtime, {
+          analysis,
+          workbench: {
+            state,
+            canDrill: false,
+            drill: () => {},
+            follow: () => {},
+          },
+        }),
+      };
+    });
+    await waitFor(() => expect(result.current.result.chartData).toBeDefined());
+    act(() => result.current.runtime?.edit({ groups: [DAY, SHOP, REGION] }));
+    const drawn = result.current.result.chartData;
+    expect(drawn).toBeDefined();
+    rerender();
+    expect(result.current.result.chartData).toBe(drawn);
   });
 
   it('is a warning about the rows: the view still runs and still saves', async () => {
