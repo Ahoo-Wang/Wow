@@ -289,7 +289,27 @@ Elasticsearch 上的事件索引或 ClickHouse 数仓，由其 Sink 的新一代
 
 删除了快照表（Elasticsearch 的索引、PostgreSQL 的表、MongoDB 的集合）而保留它在 `wow_snapshot_table` 里的记录时，这张表不再被重新建出并当作已追平来提供服务。存储把它记为已移除；该类型的快照查询回答 409 `wow.query.dataset-unavailable`，并写明类型与存储；它的命令与状态读取照常从日志进行；不再向它写入，也不会有聚合因此被搁置。预发布版本写下的存储不沿用。针对更早的 `wow-spi` 编译的第三方快照存储需要重新编译。
 
-**在记录之下被删除的快照表，通过提高它的代数重新填充。**每张快照表都记录一个代数，首次认领时为 1。要重新填充节点报告为在记录之下被删除的表（或被原地清空的表），删除它或让它保持删除，把 `wow.aggregates.[<context>.<aggregate>].snapshot.generation`（查询副本用 `.query.snapshot.generation`）提高到错误中写明的代数之上，再逐个重启节点：第一个以提高后的代数启动的节点会重新建出这张表，由名为 `…#<aggregate>@<n>` 的回填从日志开头填充它，在追上之前它的查询回答 `rebuilding`。只能提高它：降低的配置项会被警告，记录中的代数仍然有效。快照表的登记表原地增加一个 `generation` 字段；预发布版本的存储不会被沿用。
+**在记录之下被删除的快照表，通过提高它的代数重新填充。**每张快照表都记录一个代数，首次认领时为 1。要重新填充节点报告为在记录之下被删除的表（或被原地清空的表），删除它或让它保持删除，把 `wow.aggregates.[<context>.<aggregate>].snapshot.generation`（查询副本用 `.query.snapshot.generation`）提高到错误中写明的代数之上，再逐个重启节点：第一个以提高后的代数启动的节点会重新建出这张表，由名为 `…#<aggregate>@<n>` 的回填从日志开头填充它，在追上之前它的查询回答 `rebuilding`。只能提高它：降低的配置项会被警告，记录中的代数仍然有效。在 PostgreSQL 与 Elasticsearch 上，登记表原地取得 `generation`，没有它的记录取 1；在 MongoDB 上，没有它的记录会被拒绝（见下文）。
+
+**快照表的记录持有它的代数。**在 MongoDB 上，`wow_snapshot_table` 的每条记录都持有认领时写入的 `generation`，10.0.0-beta.23 之前的预发布版本不写这个字段。节点按记录存储的样子读取它：缺少本版本会写入的某个字段、或者字段类型不同的记录，会让启动被拒绝，并写明该记录和字段。预发布版本的存储不会被沿用。如果仍要保留一个 MongoDB 数据库，先停掉所有节点，然后在存储的数据库上用 `mongosh` 运行下面的语句。它们给集合存在的每条记录写入代数 1，并删除集合不存在的每条记录：这样的记录不持有任何快照，该类型的下一次认领会重新登记它。
+
+<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/snapshot-table-generation.js -->
+
+```js
+const names = db.getCollectionNames();
+for (const record of db.wow_snapshot_table.find({ generation: { $exists: false } }).toArray()) {
+  if (names.includes(record._id)) {
+    db.wow_snapshot_table.updateOne(
+      { _id: record._id, generation: { $exists: false } },
+      { $set: { generation: 1 } },
+    );
+  } else {
+    db.wow_snapshot_table.deleteOne({ _id: record._id, generation: { $exists: false } });
+  }
+}
+```
+
+之后，存在但缺少索引 `owner_ix` 的集合会在启动时被登记为已删除，和其他这样的集合一样，再通过提高代数重新填充（见上文）。
 
 预发布版本拒绝把 Elasticsearch 存储作为聚合类型自己的快照存储；这个版本接受它（[Elasticsearch](./elasticsearch#only-snapshot-store)）。快照留在数据库、在 Elasticsearch 上另有副本的部署无需改动。想让类型的状态只存一份的部署，在类型的 `snapshot.store` 中指定 Elasticsearch 存储。这个存储随后从日志回填，期间该类型答 `rebuilding`（[重建与重放](./replay)）。
 
