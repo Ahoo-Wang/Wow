@@ -516,6 +516,21 @@ class ClickHouseSqlCompilerTest {
         // An average is a Float64 to ClickHouse: the operand is the double, never a Decimal it would round again.
         aggregate(metrics, HavingExpression.Condition("mean", ComparisonOperator.EQ, 90.33333333333333)).assert()
             .contains("`mean` = toFloat64(90.33333333333333)")
+        // A Float column's sum and an expression's are doubles too.
+        val rated = AggregationMetric.Numeric(AggregationFunction.SUM, AggregationExpression.Field(RATE), "rated")
+        aggregate(listOf(rated), HavingExpression.Condition("rated", ComparisonOperator.GT, 0.1)).assert()
+            .contains("`rated` > toFloat64(0.1)")
+        val doubled = AggregationMetric.Numeric(
+            AggregationFunction.SUM,
+            AggregationExpression.Binary(
+                AggregationExpressionOperator.MULTIPLY,
+                AggregationExpression.Field(QUANTITY),
+                AggregationExpression.Constant(2.0),
+            ),
+            "doubled",
+        )
+        aggregate(listOf(doubled), HavingExpression.Condition("doubled", ComparisonOperator.GT, 0.1)).assert()
+            .contains("`doubled` > toFloat64(0.1)")
         // An integer column's MIN is exact; past what an Int256 holds, the double.
         val least = AggregationMetric.Numeric(AggregationFunction.MIN, AggregationExpression.Field(QUANTITY), "least")
         aggregate(listOf(least), HavingExpression.Condition("least", ComparisonOperator.GT, 2.0.pow(255))).assert()

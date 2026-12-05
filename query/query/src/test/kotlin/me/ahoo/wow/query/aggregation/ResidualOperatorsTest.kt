@@ -209,8 +209,10 @@ class ResidualOperatorsTest {
         double.matchesHaving(HavingExpression.Between("total", 0.30000000000000004, 1.0)).assert().isTrue()
         // A NaN metric has no order: only NE holds, as in doubles.
         val nan = WowJson.mapper.createObjectNode().put("total", Double.NaN)
-        nan.matchesHaving(HavingExpression.Condition("total", ComparisonOperator.NE, 1.0)).assert().isTrue()
-        nan.matchesHaving(HavingExpression.Condition("total", ComparisonOperator.LT, 1.0)).assert().isFalse()
+        ComparisonOperator.entries.forEach { operator ->
+            nan.matchesHaving(HavingExpression.Condition("total", operator, 1.0)).assert()
+                .isEqualTo(operator == ComparisonOperator.NE)
+        }
     }
 
     @Test

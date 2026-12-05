@@ -79,5 +79,5 @@ private fun numericHavingMatch(metric: String, condition: (value: String, operan
         ),
     )
 
-/** An operand compared with an exact metric: its shortest decimal text, or itself where it has none (NaN, infinite). */
-private fun exactOperand(value: Double): Any = if (value.isFinite()) Decimal128(BigDecimal.valueOf(value)) else value
+/** An operand compared with an exact metric: its shortest decimal text (admission keeps every operand finite). */
+private fun exactOperand(value: Double): Any = Decimal128(BigDecimal.valueOf(value))
