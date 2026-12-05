@@ -87,17 +87,17 @@ internal class MongoLogPlaceholders(
             fillAllIn(collection, gaps, deadline)
         } catch (refusal: MongoException) {
             // Refused for a grant: those that surely hold no stream go elsewhere, the others wait for the tail.
-            val movable = movable(collection, gaps, deadline)
-            val waiting = gaps.indices - movable.toSet()
-            val moved = if (movable.isEmpty()) {
+            val moving = movable(collection, gaps, deadline)
+            val waiting = gaps.indices - moving.toSet()
+            val moved = if (moving.isEmpty()) {
                 emptySet()
             } else {
                 elsewhere(
                     collection,
                     refusal,
-                    { "the placeholders at ${positions(movable.map { gaps[it].id })}" },
-                    { movable.toSet() },
-                ) { other -> fillAllIn(other, movable.map { gaps[it] }, deadline).mapTo(HashSet()) { movable[it] } }
+                    { "the placeholders at ${positions(moving.map { gaps[it].id })}" },
+                    { moving.toSet() },
+                ) { other -> fillAllIn(other, moving.map { gaps[it] }, deadline).mapTo(HashSet()) { moving[it] } }
             }
             if (waiting.isNotEmpty()) waits(collection, refusal, positions(waiting.map { gaps[it].id }), deadline)
             moved + waiting
