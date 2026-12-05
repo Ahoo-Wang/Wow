@@ -286,6 +286,47 @@ const byDay = (rows: RecordData[]) =>
     { context: { timeZone: 'UTC', now: NOW } },
   );
 
+/**
+ * A sum over a window that ends at noon on 30 August, by day, the days
+ * filled by the source (`dense`): the 29th answered empty (inside the
+ * window: a known 0), the 30th half inside (measured), the 31st outside it
+ * (its 0 is no number) — the source's null and the projection's apart.
+ */
+const threeBuckets = () => {
+  const half: AnalysisMetric = {
+    ...LAST_MONTH,
+    alias: 'half',
+    filter: {
+      op: 'and',
+      children: [between('2026-08-01', '2026-08-30T12:00:00Z')],
+    },
+  };
+  const projected = projectAnalysis(
+    definition(),
+    analysisConfig({
+      filter: { op: 'and', children: [between('2026-08-29', '2026-08-31')] },
+      groups: [DENSE_DAY],
+      metrics: [half],
+      sort: [],
+      layout: 'chart',
+      chart: {
+        type: 'line',
+        cartesian: { x: 'day', series: [{ metric: 'half' }] },
+      },
+    }),
+    [
+      { day: '2026-08-29T00:00:00.000Z', half: null },
+      { day: '2026-08-30T00:00:00.000Z', half: 5 },
+      { day: '2026-08-31T00:00:00.000Z', half: 0 },
+    ],
+    { context: { timeZone: 'UTC', now: NOW } },
+  );
+  return {
+    rows: projected.rows.map(row => row.half),
+    points: (projected.chart as CartesianData).points,
+  };
+};
+
 const outOfItsMonth = () => {
   const projected = byDay([
     { day: '2026-08-31T00:00:00.000Z', august: 5, total: 5 },
@@ -491,6 +532,23 @@ const ROWS: Row[] = [
       rows: [5, null],
       august: [0, 5],
       september: [null, null, null],
+    },
+  },
+  {
+    issue: '#7970 item 7',
+    name: 'three buckets side by side: empty inside, partly inside, outside',
+    actual: threeBuckets,
+    expected: {
+      rows: [null, 5, null],
+      points: [
+        {
+          x: '2026-08-29T00:00:00.000Z',
+          values: { half: 0 },
+          filled: ['half'],
+        },
+        { x: '2026-08-30T00:00:00.000Z', values: { half: 5 } },
+        { x: '2026-08-31T00:00:00.000Z', values: { half: null } },
+      ],
     },
   },
   {

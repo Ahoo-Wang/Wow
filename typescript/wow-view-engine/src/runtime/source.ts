@@ -52,6 +52,20 @@ export interface ViewSource {
     query: CursorQuery,
     options?: SourceOptions,
   ): Promise<CursorPage<object>>;
+  /**
+   * The rows of an aggregation, as Wow answers them. What the engine reads
+   * as known rather than measured rests on two of Wow's answers, and a
+   * source written by hand gives the same. An aggregation with no groups
+   * always answers its one summary row, over no records too; and a bucket
+   * with no records — that summary, or a bucket a `dense` group filled —
+   * holds counts of 0 and null for every value metric
+   * (`EmptyAggregationValues`), while a sum over records that are there is
+   * a number, at least 0, never null. So a null count or sum there means
+   * "no records" and is read as 0; any other null is no number (#7970).
+   * Wow's query TCK holds the summary row (`aggregation returns one empty
+   * summary row`), and so does `/testing`'s `memorySource`
+   * (`test/testingAggregationTck.test.ts`).
+   */
   aggregate(
     query: AggregationQuery,
     options?: SourceOptions,
