@@ -22,7 +22,9 @@ import me.ahoo.wow.manifest.ContractShapes.Shape
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.MapperFeature
 import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.deser.CreatorProperty
 import tools.jackson.databind.deser.SettableBeanProperty
 import tools.jackson.databind.deser.bean.BeanDeserializerBase
@@ -220,13 +222,14 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     private fun containerOf(type: JavaType, serializer: ValueSerializer<*>, property: BeanProperty?): Node {
         // None for a content type the writer finds a serializer of as it writes each element, with the property's.
         val content = (serializer as? StdContainerSerializer<*>)?.contentSerializer
+        val static = isStatic(property)
         fun contentOf(contentType: JavaType) = nodeOf(
             contentType,
             typeSerializerOf(contentType, property),
             property,
             content,
             type,
-            static = content != null,
+            static,
         )
         return when {
             type.isMapLikeType -> Node.Map(type, keyOf(type.keyType), contentOf(type.contentType))
@@ -234,6 +237,17 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             else -> Node.Unknown(type, serializer.javaClass.name, "a container's serializer of no container type")
         }
     }
+
+    /**
+     * Whether the writer writes the content of a container [property] writes as its declared type, as Jackson decides
+     * there: where the property's writer has a serialization type (`PropertyBuilder`: the property's or its class's
+     * `typing`, an `as`), each container in it with it; and under `USE_STATIC_TYPING`, which builds every container's
+     * serializer static, a property's `typing = DYNAMIC` notwithstanding. Not from the container's serializer: Jackson
+     * keeps one serializer of a container type, static or not, built for the position it resolves first, and the walk's
+     * own lookups build one for a position Jackson resolves only as it writes a value.
+     */
+    private fun isStatic(property: BeanProperty?): Boolean = property is BeanPropertyWriter &&
+        (property.serializationType != null || writing.isEnabled(MapperFeature.USE_STATIC_TYPING))
 
     /** A map's key, which is written as a name: an enumeration's constants, or text by the key serializer. */
     private fun keyOf(type: JavaType): Node {
@@ -253,9 +267,14 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     private fun referenceOf(type: JavaType, serializer: ValueSerializer<*>, property: BeanProperty?): Node {
         // Jackson's type factory gives `Optional`, `AtomicReference` and their subclasses their content type.
         val content = type.referencedType ?: return Node.Unknown(type, "", "a reference whose content type is not known")
-        // Written as its declared type where the writer made the reference's type static, its content's with it: the
-        // property's or its class's `typing`, an `as`, the mapper's `USE_STATIC_TYPING` (`ReferenceTypeSerializer`).
-        val static = ((serializer as? ReferenceTypeSerializer<*>)?.referredType ?: content).useStaticType()
+        // Written as its declared type as `ReferenceTypeSerializer._useStatic` decides: where the serializer's type is
+        // static, its content's with it (an `as`, a `typing`, as the writer resolved the type first), where the
+        // property's own `typing` says so, else under the mapper's `USE_STATIC_TYPING`.
+        val introspector = writing.annotationIntrospector
+        val typing = property?.member?.let { attempt { introspector.findSerializationTyping(writing.config, it) } }
+        val static = ((serializer as? ReferenceTypeSerializer<*>)?.referredType ?: content).useStaticType() ||
+            typing == JsonSerialize.Typing.STATIC ||
+            typing != JsonSerialize.Typing.DYNAMIC && writing.isEnabled(MapperFeature.USE_STATIC_TYPING)
         return Node.Reference(type, nodeOf(content, typeSerializerOf(content, property), property, null, type, static))
     }
 
