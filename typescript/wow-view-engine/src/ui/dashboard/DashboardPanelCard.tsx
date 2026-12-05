@@ -19,14 +19,18 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from '../components/empty.js';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { cn } from 'cn';
 import {
   isOwnedPanel,
   readingOrder,
   type ArrangeStep,
 } from '../../dashboard/index.js';
-import type { Issue } from '../../model/index.js';
+import {
+  canonicalJson,
+  type DashboardPanel,
+  type Issue,
+} from '../../model/index.js';
 import type { DashboardPanelView } from '../../react/index.js';
 import { useAnalysisEditor } from '../../react/index.js';
 import { useStale } from '../../react/useStale.js';
@@ -266,6 +270,7 @@ export function DashboardPanelCard({
   const messages = useViewMessages();
   const name = given ?? panelName(panel, 0, messages);
   const heading = panel.panel.kind === 'heading';
+  const drawn = useMemo(() => drawnContent(panel.panel), [panel.panel]);
   const menuTrigger = useRef<HTMLButtonElement>(null);
   // The export window, mounted the first time it opens — a panel nobody
   // exports from runs no export hooks — and kept while it closes.
@@ -376,11 +381,13 @@ export function DashboardPanelCard({
           )}
         >
           {/* One boundary per panel: a markdown body or a row that throws
-              takes this card's body and leaves the rest of the grid alone. */}
+              takes this card's body and leaves the rest of the grid alone.
+              A content panel's failure is its content's: a content replaced
+              under the same panel is drawn afresh (`drawnContent`). */}
           <RenderBoundary
             name="panel"
             panelId={panel.id}
-            resetKeys={[panel.runtime?.id ?? null]}
+            resetKeys={[panel.runtime?.id ?? null, drawn]}
             onFailure={onRenderFailure}
           >
             <ChartImageTarget.Provider
@@ -531,6 +538,28 @@ function PanelBody({
       name={name}
     />
   ) : null;
+}
+
+/**
+ * What a content panel draws, as one string: it changes when the content
+ * does (「改内容…」), and not when the panel is moved, resized, renamed or
+ * put on another tab, nor when the board hands over an equal panel anew,
+ * its keys in whatever order — so a failure the panel's boundary caught is
+ * let go for a new content, and a content that throws is not drawn again,
+ * and reported again, at every render of the board. Only a picture draws
+ * its panel's title (the name of its link); every other content's title is
+ * the card's header. A view panel is keyed by its runtime instead: `null`.
+ */
+function drawnContent(panel: DashboardPanel): string | null {
+  if (panel.kind === 'view') return null;
+  // `undefined` members are left out of the string.
+  return canonicalJson({
+    ...panel,
+    id: undefined,
+    layout: undefined,
+    tab: undefined,
+    title: panel.kind === 'image' ? panel.title : undefined,
+  });
 }
 
 /**
