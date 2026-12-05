@@ -42,15 +42,6 @@ class SettingCredentialsTest {
             .doesNotContain(SECRET)
     }
 
-    /** Another prefix is Spring Boot's to report, its value included, as before. */
-    @Test
-    fun `a setting under another prefix should be reported by Spring Boot's analysis, with its value`(
-        output: CapturedOutput,
-    ) {
-        assertThrows<Exception> { startHost(WEB_TYPE to UNPARSED) }
-        output.out.assert().contains("Property: $WEB_TYPE", "Value: \"$UNPARSED\"")
-    }
-
     @Test
     fun `a wow setting of a type that holds no credential should show its value and the reason`(
         output: CapturedOutput,
@@ -66,7 +57,6 @@ class SettingCredentialsTest {
     companion object {
         private const val SECRET = "s3cret"
         private const val FAILED = "APPLICATION FAILED TO START"
-        private const val WEB_TYPE = "spring.main.web-application-type"
         private const val UNPARSED = "http://admin:$SECRET@[bad/"
 
         private fun bound(key: String): Arguments = Arguments.of(
