@@ -186,6 +186,34 @@ internal data class NineXStream(
     }
 }
 
+/**
+ * 9.x event revisions in their order, as versions: part by part between the dots, a number by its value (`0.0.10` after
+ * `0.0.9`, `10.0.0` after `9.0.0`) and before any part that is no number, which goes by its text (`1.0.1` before
+ * `1.0.1-rc`, before `1.0.x`); a revision that ends where the other goes on is the earlier (`1.0` before `1.0.1`), and
+ * two that are still equal go by their text (`1.0` before `1.00`), so that the order is total.
+ */
+internal object NineXRevisions : Comparator<String> {
+    override fun compare(left: String, right: String): Int {
+        val lefts = left.split('.')
+        val rights = right.split('.')
+        return lefts.zip(rights).firstNotNullOfOrNull { (one, other) -> partOrder(one, other).takeIf { it != 0 } }
+            ?: lefts.size.compareTo(rights.size).takeIf { it != 0 }
+            ?: left.compareTo(right)
+    }
+
+    private fun partOrder(left: String, right: String): Int {
+        val number = left.isNumber()
+        return when {
+            number != right.isNumber() -> if (number) -1 else 1
+            // Digits of any length, without an overflow: the longer number, its leading zeros left out, is the larger.
+            number -> compareValuesBy(left.trimStart('0'), right.trimStart('0'), { it.length }, { it })
+            else -> left.compareTo(right)
+        }
+    }
+
+    private fun String.isNumber(): Boolean = isNotEmpty() && all { it in '0'..'9' }
+}
+
 /** The 9.x framework headers of a stream: none is a request fact. */
 internal object NineXHeaders {
     /** The id of the root command of the chain (9.x `TraceMessagePropagator`): the V10 correlation id. */
