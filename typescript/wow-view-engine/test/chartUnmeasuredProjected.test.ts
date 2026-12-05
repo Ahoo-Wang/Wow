@@ -19,6 +19,10 @@
  * no chart reads it as the known 0 of a bucket the source answered empty —
  * which, in the same rows, still is one. The family table over such a
  * histogram is test/chartUnmeasuredDense.test.ts.
+ *
+ * And a group the rows lack after the projection's cut and its one move —
+ * the group with no date put last (`undatedLast`): no known 0 where the
+ * limit may have left it out.
  */
 
 import {
@@ -28,6 +32,7 @@ import {
   AggregationGroupType,
   AggregationMetricType,
   FilterOperator,
+  SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
 import {
@@ -266,5 +271,60 @@ describe('a bucket the projection nulls twice', () => {
       { x: D1, values: { total: 4, august: null } },
       { x: D2, values: { total: null, august: null } },
     ]);
+  });
+});
+
+describe('a group the rows lack, past the projection’s cut', () => {
+  const DAY: AnalysisGroup = { ...DENSE_DAY, dense: undefined };
+  const cut = (
+    config: Partial<AnalysisViewConfig>,
+    rows: RecordData[],
+  ): ChartData | undefined =>
+    projectAnalysis(
+      definition(),
+      analysisConfig({
+        groups: [DAY],
+        metrics: [ORDERS],
+        sort: [{ alias: 'day', direction: SortDirection.ASC }],
+        layout: 'chart',
+        ...config,
+      }),
+      rows,
+      { context: { timeZone: 'UTC', now: NOW } },
+    ).chart;
+
+  it('is no known 0 at the source’s last dated row once the undated group moves last', () => {
+    // Sorted by day ascending, the source answers the group with no date
+    // first; the fifth row is the probe: the groups go on past the fourth.
+    // The projection draws the undated group last, so the last row is not
+    // where the source stopped — the second day is, and its USD orders are
+    // the very group the probe row holds.
+    const data = cut(
+      {
+        groups: [
+          DAY,
+          { type: AggregationGroupType.TERMS, field: 'currency', alias: 'cur' },
+        ],
+        limit: 4,
+        chart: {
+          type: 'line',
+          cartesian: {
+            x: 'day',
+            splitBy: 'cur',
+            series: [{ metric: 'orders' }],
+          },
+        },
+      },
+      [
+        { day: null, cur: 'USD', orders: 1 },
+        { day: D1, cur: 'JPY', orders: 2 },
+        { day: D1, cur: 'USD', orders: 3 },
+        { day: D2, cur: 'JPY', orders: 4 },
+        { day: D2, cur: 'USD', orders: 5 },
+      ],
+    ) as CartesianData;
+    const second = data.points.find(point => point.x === D2);
+    expect(second?.values).toEqual({ JPY: 4, USD: null });
+    expect(second?.filled ?? []).toEqual([]);
   });
 });

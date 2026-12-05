@@ -86,7 +86,10 @@ export interface FunnelData {
    * The stage whose drop from the one before is the largest share of the
    * one before — the step where the funnel loses the most, the first of
    * equals. Absent when no stage lost anything, or none can say how much of
-   * what it had (the one before was 0).
+   * what it had (the one before was 0), or a stage has no number
+   * (`unmeasured`): the steps into and out of it lost what nobody can say,
+   * and either may be the largest — 100, then none, then 10 lost at least
+   * two thirds on one of the two.
    */
   largestDrop?: number;
 }
@@ -255,8 +258,12 @@ function withConversion(stages: FunnelStage[]): FunnelStage[] {
   });
 }
 
-/** The stage that lost the largest share of the one before it, if any lost. */
+/**
+ * The stage that lost the largest share of the one before it, if any lost
+ * and every step's loss is known.
+ */
 function largestDropOf(stages: readonly FunnelStage[]): number | undefined {
+  if (stages.some(stage => stageValue(stage) === null)) return undefined;
   let found: number | undefined;
   let deepest = 0;
   stages.forEach((stage, index) => {
