@@ -174,6 +174,20 @@ describe('放进仪表盘 into a stored system board asks the system-board rule 
     },
   );
 
+  it.each([
+    ['one its definition no longer declares', 'system:orders:gone'],
+    ['a malformed one', 'system:orders'],
+  ])(
+    'counts a panel showing a code-declared view, %s, as a system view, asking the store nothing of it',
+    async (_name, shown) => {
+      const { engine, store } = boardAt('system', [viewPanel('p1', shown)]);
+      const get = vi.spyOn(store, 'get');
+      const saved = await engine.addToDashboard('board-1', 'sys-returns');
+      expect(panelsOf(saved)).toHaveLength(2);
+      expect(get.mock.calls.map(([id]) => id)).not.toContain(shown);
+    },
+  );
+
   it('still adds a system view to a system board', async () => {
     const { engine } = boardAt('system');
     const saved = await engine.addToDashboard('board-1', 'sys-returns');

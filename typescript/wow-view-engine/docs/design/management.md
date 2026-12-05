@@ -36,7 +36,7 @@
 
 系统视图有两种来源，Engine 对它们一视同仁。**代码声明**放在 `definition.views`，随应用部署，`revision` 固定为 `'code'`，打开时不经过 store；这是"定义是代码"的自然延伸，适合每个业务对象的默认列表与常用视角。**服务端配置**由运维通过业务系统的管理入口写入，`list()` 以 `scope: 'system'` 返回；引擎不提供这条管理入口。两种来源在列表中合并，代码声明者在前。
 
-Dashboard 的范围受其引用约束：`shared` Dashboard 只能引用 `shared` 或 `system` 的 Record／Analysis 实例，`system` Dashboard 只能引用 `system` 实例（D81），`validateDashboard` 在保存与另存时按目标范围检查；写进系统范围的配置（发布、另存为系统、首次保存、就地保存系统看板、放进一块系统看板，以及它们冲突后的覆盖写）在派发前由写入账本拒绝引用了非系统视图的看板，并点出那几块面板（`dashboard.system.non-system-panels`）：就地保存按所写那份实例自己的范围问，不按写入经过的 runtime——放进仪表盘不经过任何 runtime；派发时没给范围的保存按系统看板问，规则不因缺了范围而跳过。未命名的面板按它自己显示的视图命名，那份视图读不出名字（代码声明的视图、不是字符串的引用）时按面板 id（#8071；见 test/systemBoardWrites.test.ts「放进仪表盘 into a stored system board asks the system-board rule (#8071)」「the system-board rule names each panel by its own view (#8071)」），见 [kernels.md#dashboard-内核的规则](kernels.md#dashboard-内核的规则)。
+Dashboard 的范围受其引用约束：`shared` Dashboard 只能引用 `shared` 或 `system` 的 Record／Analysis 实例，`system` Dashboard 只能引用 `system` 实例（D81），`validateDashboard` 在保存与另存时按目标范围检查；写进系统范围的配置（发布、另存为系统、首次保存、就地保存系统看板、放进一块系统看板，以及它们冲突后的覆盖写）在派发前由写入账本拒绝引用了非系统视图的看板，并点出那几块面板（`dashboard.system.non-system-panels`）：就地保存按所写那份实例自己的范围问，不按写入经过的 runtime——放进仪表盘不经过任何 runtime；派发时没给范围的保存按系统看板问，规则不因缺了范围而跳过。面板按它自己的标题命名（空的或不是字符串的标题不算），没有就按它显示的视图命名——代码声明的视图从它的定义读标题——那份视图读不出名字（定义已不再声明的视图、不是字符串的引用）时按面板 id（#8071；见 test/systemBoardWrites.test.ts「放进仪表盘 into a stored system board asks the system-board rule (#8071)」「the system-board rule names each panel by its own view (#8071)」），见 [kernels.md#dashboard-内核的规则](kernels.md#dashboard-内核的规则)。
 
 系统视图对普通用户只读：`save`、`rename`、`delete` 在派发前被 Engine 拒绝，UI 不显示对应动作，只显示"另存"。运维修改代码声明的系统视图就是一次发版；修改服务端配置的系统视图走业务系统的管理入口。
 

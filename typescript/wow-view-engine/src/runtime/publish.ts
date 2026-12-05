@@ -118,8 +118,8 @@ export async function requireSystemPanels(
     const named = read.filter(found => found !== null);
     if (named.every(found => found !== undefined && isSystemScope(found.scope)))
       continue;
-    // An empty or malformed title is no name, as the panel's header reads
-    // it: the panel is then named by its view, else by its id.
+    // An empty or malformed title is no name: the panel is then named by
+    // its view, else by its id.
     refused.push(textOf(panel.title) ?? textOf(read[0]?.title) ?? panel.id);
   }
   if (refused.length > 0)
@@ -153,7 +153,8 @@ async function readReference(
 /**
  * How the engine reads a panel's saved view for `requireSystemPanels`: a
  * view declared in code from its definition, else the summary it last saw,
- * else the store's copy; one that cannot be read is none.
+ * else the store's copy; one that cannot be read is none. An id in the
+ * code-declared namespace is never asked of the store, which issues none.
  */
 export function readReferences(
   summaries: SummaryCache,
@@ -161,10 +162,12 @@ export function readReferences(
   registry: Pick<DefinitionRegistry, 'systemInstance'>,
 ): ReferenceOf {
   return async id => {
-    const declared = parseSystemInstanceId(id);
-    if (declared) {
+    if (isSystemInstanceId(id)) {
+      const declared = parseSystemInstanceId(id);
       try {
-        return registry.systemInstance(declared.definitionId, declared.viewId);
+        return declared
+          ? registry.systemInstance(declared.definitionId, declared.viewId)
+          : undefined;
       } catch {
         return undefined;
       }
