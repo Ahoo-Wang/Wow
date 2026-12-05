@@ -112,12 +112,15 @@ internal class Waiting(private val state: WaitState) {
     fun offer(result: CommandResult): Boolean = synchronized(this) { publish(state.offer(result)) }
 
     /**
-     * The deadline passed: ends the wait, unless it already ended, FAILED with [ResultCodes.WAIT_TIMEOUT]
+     * The deadline passed: applies the hops held for a commit that did not come ([WaitState.release]), then ends the
+     * wait, unless it already ended, FAILED with [ResultCodes.WAIT_TIMEOUT]
      * at the last hop it reached, its [message] about that hop, at [now]; then completes [deadlinePassed]. Never runs
      * the waiter: it resumes in its own context.
      */
     fun expire(now: Long, message: (Hop) -> String) {
         synchronized(this) {
+            // What arrived ahead of a commit that did not come is reached all the same (WaitState.release).
+            if (state.outcome == null) publish(state.release())
             if (state.outcome == null) {
                 val last = checkNotNull(state.lastReached) { "A registered wait has reached ACCEPTED." }
                 publish(
