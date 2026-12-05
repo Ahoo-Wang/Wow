@@ -55,6 +55,8 @@ class UnwrittenReadsModelTest {
             UrHoldsTag::class.java,
             UrHoldsPrivatelyGrowing::class.java,
             UrHoldsWrittenAs::class.java,
+            // Read unwrapped in its owner's place and written nowhere on an event: a loss for step 4 (see the body).
+            WoUnwrappedWriteOnly::class.java,
             CsAmount::class.java,
             CsBean::class.java,
             CsByArray::class.java,
@@ -351,8 +353,10 @@ class UnwrittenReadsModelTest {
          * - a bean as a map's key (`UrKeyed`), whose class `main` walked: a key is written as text by its key
          *   serializer and read by a key deserializer, never by its properties;
          * - a walk `main` ended in a stack overflow (`WmDeep` and [GROWING], a type whose arguments grow at each level;
-         *   `WmChain`, a value that unwraps its own class), which the model ends on an unknown: in a build the walk of
-         *   [NestedUnwrapping] runs first and overflows the same way;
+         *   `WmChain`, a value that unwraps its own class; `UrAbstractDeep`, an abstract type whose getter returns a
+         *   growing type, and `UrHoldsSerializedDeep`, which writes one with a serializer of its own), which the model
+         *   ends on an unknown or that serializer's value: in a build the walk of [NestedUnwrapping] runs first and
+         *   overflows the same way;
          * - a type whose arguments grow through arrays (`GtThroughArray`), whose walk of the format visitor `main` ended
          *   in an exception: the model says unknown, and step 4 refuses it as unknown;
          * - a type whose arguments grow through its creator's parameter only (`GtThroughCreator`), which `main` refused
@@ -365,8 +369,9 @@ class UnwrittenReadsModelTest {
          *   abstract class or a class that is no subtype), which the model says is unknown, as at a root: Jackson
          *   reads it nowhere; step 4 refuses it as unknown;
          * - an abstract class read `as` a class that writes and reads back what `main` refused of the abstract
-         *   declaration (`UrReadable`, `UrHoldsReadable`, `UrHoldsPlainAs`, and `UrContentAs`, read so by the list's
-         *   `contentAs`): `main` judged a declaration Jackson neither reads nor writes;
+         *   declaration (`UrReadable`, `UrHoldsReadable`, `UrHoldsPlainAs`, and `UrContentAs` and `UrOptionalContentAs`,
+         *   read so by the list's or the reference's `contentAs`): `main` judged a declaration Jackson neither reads nor
+         *   writes;
          * - a value written as another object (`UrHoldsValued`, a `@JsonValue` returning a bean), whose delegate `main`
          *   walked: the model describes nothing below such a value (a declared one), and step 4 decides it;
          * - a class literal (`UrClassOf`), written and read as the class's name, whose argument `main` walked;
@@ -520,7 +525,8 @@ class UnwrittenReadsModelTest {
             Row(UrInheritedBuilt::class.java, WOW_JSON, listOf("pin, a property of its builder UrInheritedBuilt\$Builder"), listOf("pin, a property of its builder UrInheritedBuilt\$BaseBuilder")),
             Row(UrHoldsNamedParent::class.java, WOW_JSON, listOf("held.pin, a constructor parameter of UrNamedParent"), emptyList()),
             Row(UrContentAs::class.java, WOW_JSON, listOf("items[].pin, a constructor parameter of UrPlain"), emptyList()),
-        ) + GROWING.flatMap { type ->
+            Row(UrOptionalContentAs::class.java, WOW_JSON, listOf("item.pin, a constructor parameter of UrPlain"), emptyList()),
+        ) + (GROWING + listOf(UrAbstractDeep::class.java, UrHoldsSerializedDeep::class.java)).flatMap { type ->
             Writer.entries.map { Row(type, it, listOf("THROWS StackOverflowError"), now = emptyList()) }
         }
 
@@ -545,6 +551,8 @@ class UnwrittenReadsModelTest {
             // The body writes `knock`, and `Knock` reads a parameter no getter writes.
             KeptAtMain.BODY_ONLY_VALUES to listOf(
                 Row(UrBehindWriteOnly::class.java, COMMAND_BODY, emptyList(), listOf("knock.pin, $KNOCK")),
+                // Unwrapped in place: the walk names it under its own name, not in its owner's place (for step 4).
+                Row(WoUnwrappedWriteOnly::class.java, COMMAND_BODY, emptyList(), listOf("knock.pin, $KNOCK")),
             ),
             // `Knock`'s properties are written in place, and its parameter `pin` by none.
             KeptAtMain.UNWRAPPED_OBJECTS to Writer.entries.map {
