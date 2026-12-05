@@ -49,7 +49,6 @@ import java.util.ServiceLoader
 import java.util.concurrent.ConcurrentHashMap
 import javax.naming.NameNotFoundException
 import javax.naming.NamingException
-import javax.naming.ServiceUnavailableException
 import javax.naming.directory.InitialDirContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -384,26 +383,21 @@ class JndiSrvLookup(
     private val ndots: Int = ndots(resolvConf)
 
     /**
-     * The records of the first of [name]'s [candidates] that has some. A candidate the resolver answers with a server
-     * failure (SERVFAIL, the provider's [ServiceUnavailableException]) does not stop the others, as glibc's resolver
-     * goes on past it; when none has records, the lookup fails, since a name it could not read may hold them, even
-     * when the others answered that they have none. Any other failure (a resolver that refuses, does not answer or is
-     * not there) ends the lookup at once, as it ends the resolver's: the next candidates would ask the same resolver.
-     * A failure names the first failure, with its own cause, and the candidates that failed; its cause is that first
-     * failure. The candidates are tried within
-     * one lookup, which its peer awaits within the lookup's one bound however many it tries ([DnsPeerTargets]).
+     * The records of the first of [name]'s [candidates] that has some. Every candidate is asked in turn, whatever an
+     * earlier one met: a candidate whose query fails does not stop the others. When none has records and one failed,
+     * the lookup fails, since a name it could not read may hold them, even when the others answered that they have
+     * none; the failure names the first failure, with its own cause, and the candidates that failed, and its cause is
+     * that first failure. When none failed, there is no record. The candidates are tried within one lookup, which its
+     * peer awaits within the lookup's one bound however many it tries ([DnsPeerTargets]).
      */
     override fun srv(name: String): List<SrvRecord> {
         val failed = mutableListOf<Pair<String, NamingException>>()
         for (candidate in candidates(name)) {
             val records = try {
                 query(candidate)
-            } catch (failure: ServiceUnavailableException) {
-                failed += candidate to failure
-                continue
             } catch (failure: NamingException) {
                 failed += candidate to failure
-                break
+                continue
             }
             if (records.isNotEmpty()) return records
         }

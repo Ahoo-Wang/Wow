@@ -52,8 +52,7 @@ import kotlin.time.TimeSource
  * one that finds no records (#8020). The JDK's provider answers no records only when the resolver says the name has
  * none or does not exist; a resolver that refuses, fails or is not there is a failure. A failure keeps the targets
  * found last and warns of its own, once per outage, leaving the no-record warning, which names the keys to set, unused.
- * Of the search candidates, a server failure lets the next be tried, any other failure ends the lookup, all within the
- * lookup's one bound.
+ * Every search candidate is asked, whatever an earlier one met, all within the lookup's one bound.
  */
 class DnsLookupFailureTest {
     /** What one lookup meets. */
@@ -490,10 +489,10 @@ class DnsLookupFailureTest {
         private val RECORDS = Candidate.Has(listOf(NODE))
 
         @JvmStatic
-        fun candidates(): List<CandidateRow> = pastServerFailures() + endingFailures()
+        fun candidates(): List<CandidateRow> = serverFailures() + otherFailures()
 
-        /** The rows of server failures, which the search goes on past. */
-        private fun pastServerFailures(): List<CandidateRow> = listOf(
+        /** The rows of server failures. */
+        private fun serverFailures(): List<CandidateRow> = listOf(
             CandidateRow(
                 "#8020 a candidate the resolver fails does not stop the one that has the records",
                 mapOf(A to SERVFAIL_, B to RECORDS, X to NONE),
@@ -516,29 +515,34 @@ class DnsLookupFailureTest {
             ),
         )
 
-        /** The rows of the failures that end the search, and of searches that do not fail. */
-        private fun endingFailures(): List<CandidateRow> = listOf(
+        /** The rows of the other failures, which do not stop the search either, and of searches that do not fail. */
+        private fun otherFailures(): List<CandidateRow> = listOf(
             CandidateRow(
-                "a candidate the resolver does not answer ends the lookup, the others not asked",
+                "a candidate the resolver does not answer does not stop the one that has the records",
                 mapOf(A to NO_ANSWER, B to RECORDS, X to NONE),
+                listOf(NODE),
+                2,
+            ),
+            CandidateRow(
+                "a candidate the resolver refuses does not stop the one that has the records",
+                mapOf(A to NONE, B to REFUSAL, X to RECORDS),
+                listOf(NODE),
+                3,
+            ),
+            CandidateRow(
+                "a candidate that does not answer among none that has records fails the lookup, saying why",
+                mapOf(A to NO_ANSWER, B to NONE, X to NONE),
                 null,
-                1,
+                3,
                 A,
                 "$A failed: java.net.SocketTimeoutException: timed out",
             ),
             CandidateRow(
-                "a candidate the resolver does not answer after a server failure ends the lookup, naming both",
-                mapOf(A to SERVFAIL_, B to NO_ANSWER, X to RECORDS),
+                "a server failure and a refusal among none that has records fail the lookup, naming both",
+                mapOf(A to SERVFAIL_, B to REFUSAL, X to NONE),
                 null,
-                2,
+                3,
                 A,
-            ),
-            CandidateRow(
-                "a candidate the resolver refuses ends the lookup, the others not asked",
-                mapOf(A to NONE, B to REFUSAL, X to RECORDS),
-                null,
-                2,
-                B,
             ),
             CandidateRow(
                 "a failure without a message is named by its type",
