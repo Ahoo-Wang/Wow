@@ -225,7 +225,10 @@ export function metricCard(
     : cut
       ? {}
       : whole || !axis
-        ? (totals ?? (wholeUnknown ? {} : summed(config, rows)))
+        ? (totals ??
+          (wholeUnknown
+            ? {}
+            : summed(config, rows, bucketReach(config, context))))
         : (last?.row ?? {});
 
   // The ungrouped answer — the one row without a trend, the totals row
@@ -588,11 +591,14 @@ export function periodRollover(
  * whose buckets nothing measured — a sum of several currencies, a metric out
  * of the question's dates: the whole it would add up to is not known, and a
  * sum that read the bucket as 0 would be a number of something else. A
- * bucket the source answered as empty is its known 0 (`rowReader`).
+ * bucket the source answered as empty is its known 0 (`rowReader`). A
+ * bucket the metric's own dates miss adds nothing to it (`bucketReach`):
+ * its records are not the metric's, so its whole is the other buckets'.
  */
 function summed(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
+  outAt: (row: RecordData) => readonly string[],
 ): RecordData {
   const row: RecordData = {};
   const read = rowReader(config);
@@ -602,6 +608,7 @@ function summed(
   for (const metric of config.metrics) {
     if (isAdditiveMetric(metric))
       row[metric.alias] = rows.reduce<number | null>((sum, bucket) => {
+        if (outAt(bucket).includes(metric.alias)) return sum;
         const value = read(bucket, metric.alias);
         return sum === null || value === UNMEASURED ? null : sum + value;
       }, 0);

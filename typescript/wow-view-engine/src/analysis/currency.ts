@@ -198,8 +198,9 @@ export function currencyUnseen(
   whole: RecordData | undefined,
 ): boolean {
   const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
-  const own = byAlias.get(metric);
-  const companions = (own ? derivedOperands(own, byAlias) : [metric])
+  const companions = config.metrics
+    .filter(entry => entry.alias === metric)
+    .flatMap(entry => derivedOperands(entry, byAlias))
     .map(companionAliases)
     .filter(companion => rows.some(row => companion.count in row));
   return companions.some(

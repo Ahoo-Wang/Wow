@@ -29,17 +29,23 @@
  *   nothing of what it names, as a metric out of the question's dates.
  * - The sunburst, tree and sankey read a bucket the source answered empty
  *   as the one reader does (item 8): a known 0, not a row with no number.
+ *   No admitted config reaches it today — a hierarchy has two levels and a
+ *   `dense` group stands alone (`analysis.group.dense-not-alone`) — so its
+ *   row holds the kernel to the one reader, not a chart a user can draw.
  * - The theme river says which points it guessed (#7949), and its tooltip
  *   and reading table say 「—」 there rather than a 0 nothing measured.
  */
 
 import {
   AggregationDateUnit,
+  AggregationExpressionOperator,
   AggregationExpressionType,
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  DerivedExpressionType,
   FilterOperator,
+  SortDirection,
   WindowFunction,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
@@ -138,7 +144,7 @@ function definition(): DataViewDefinition {
           field: 'createdAt',
           groups: [AggregationGroupType.DATE_HISTOGRAM],
           functions: [],
-          dateUnits: [AggregationDateUnit.DAY],
+          dateUnits: [AggregationDateUnit.DAY, AggregationDateUnit.MONTH],
         },
       ],
     },
@@ -342,15 +348,158 @@ const outOfItsMonth = () => {
   };
 };
 
+/**
+ * A sum over the middle of August to the middle of September, by month: the
+ * window crosses August's and September's edges, so both are measured, and
+ * misses October, whose 0 is no number.
+ */
+const acrossMonths = () => {
+  const midway: AnalysisMetric = {
+    ...LAST_MONTH,
+    alias: 'midway',
+    filter: { op: 'and', children: [between('2026-08-15', '2026-09-14')] },
+  };
+  const projected = projectAnalysis(
+    definition(),
+    analysisConfig({
+      filter: { op: 'and', children: [between('2026-08-01', '2026-10-31')] },
+      groups: [{ ...DAY, alias: 'month', unit: AggregationDateUnit.MONTH }],
+      metrics: [midway],
+      sort: [],
+      layout: 'chart',
+      chart: {
+        type: 'line',
+        cartesian: { x: 'month', series: [{ metric: 'midway' }] },
+      },
+    }),
+    [
+      { month: '2026-08-01T00:00:00.000Z', midway: 5 },
+      { month: '2026-09-01T00:00:00.000Z', midway: 3 },
+      { month: '2026-10-01T00:00:00.000Z', midway: 0 },
+    ],
+    { context: { timeZone: 'UTC', now: NOW } },
+  );
+  return projected.rows.map(row => row.midway);
+};
+
+/**
+ * August's share of each day's sales, the source's ratio: on a September
+ * day its operand counted nothing it names, so the ratio is no number.
+ */
+const shareOutOfItsMonth = () => {
+  const share: AnalysisMetric = {
+    type: AggregationMetricType.DERIVED,
+    alias: 'share',
+    expression: {
+      type: DerivedExpressionType.BINARY,
+      operator: AggregationExpressionOperator.DIVIDE,
+      left: { type: DerivedExpressionType.METRIC_REF, metric: 'august' },
+      right: { type: DerivedExpressionType.METRIC_REF, metric: 'total' },
+    },
+  };
+  const projected = projectAnalysis(
+    definition(),
+    analysisConfig({
+      filter: { op: 'and', children: [between('2026-08-01', '2026-09-03')] },
+      groups: [DAY],
+      metrics: [LAST_MONTH, sum('total'), share],
+      sort: [],
+      layout: 'chart',
+      chart: {
+        type: 'line',
+        cartesian: { x: 'day', series: [{ metric: 'share' }] },
+      },
+    }),
+    [
+      { day: '2026-08-31T00:00:00.000Z', august: 5, total: 5, share: 1 },
+      { day: D1, august: 0, total: 7, share: 0 },
+    ],
+    { context: { timeZone: 'UTC', now: NOW } },
+  );
+  return projected.rows.map(row => row.share);
+};
+
+/**
+ * Last month's sales by region, a bar per day (the date group is the
+ * split): the west has no row on 1 September, a day the metric's own dates
+ * miss — no known 0 of it there.
+ */
+const splitByDay = () => {
+  const data = shaped<'cartesian'>(
+    {
+      groups: [REGION, DAY],
+      metrics: [LAST_MONTH],
+      chart: {
+        type: 'bar',
+        cartesian: {
+          x: 'region',
+          splitBy: 'day',
+          series: [{ metric: 'august' }],
+        },
+      },
+    },
+    [
+      { region: 'e', day: '2026-08-31T00:00:00.000Z', august: 5 },
+      withProjectedNulls({ region: 'e', day: D1, august: 0 }, ['august']),
+      { region: 'w', day: '2026-08-31T00:00:00.000Z', august: 2 },
+    ],
+  );
+  const west = data.points.find(point => point.x === 'w');
+  return { values: Object.values(west?.values ?? {}), filled: west?.filled };
+};
+
+/**
+ * A river of more regions than the palette has colours, so the smallest
+ * fold into 「其他」: one of the folded has no row on the second day, and
+ * 「只保留」 says nothing of why, so the folded point there is a guess.
+ */
+const foldedRiver = () => {
+  const regions = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'];
+  const data = shaped<'themeRiver'>(
+    {
+      groups: [DAY, REGION],
+      metrics: [sum('a')],
+      top: { within: 'region', count: 2, metric: 'a' },
+      chart: RIVER,
+    },
+    regions.flatMap((region, index) => [
+      { day: D1, region, a: 20 - index },
+      ...(region === 'i' ? [] : [{ day: D2, region, a: 20 - index }]),
+    ]),
+  );
+  return data.guessed?.map(day => day[day.length - 1]);
+};
+
+/** A trend card over one region's days, its headline the last one. */
+const lastDayCard = (rows: RecordData[], whole = false) =>
+  shaped<'metric'>(
+    {
+      groups: [DAY],
+      metrics: [whole ? LAST_MONTH : sum('a')],
+      chart: {
+        type: 'metric',
+        metric: {
+          metric: whole ? 'august' : 'a',
+          trend: { x: 'day', ...(whole ? { headline: 'whole' as const } : {}) },
+        },
+      },
+    },
+    rows,
+  ).value;
+
 /** A running line the source computed, over the first two of more days. */
 const CUMULATIVE: DerivedSeries = { kind: 'cumulative', metric: 'total' };
 
-const lineConfig = (narrowed = false) =>
+const lineConfig = (
+  narrowed = false,
+  line: DerivedSeries = CUMULATIVE,
+  sort: AnalysisViewConfig['sort'] = [],
+) =>
   analysisConfig({
     filter: { op: 'and', children: [between('2026-09-01', '2026-09-03')] },
     groups: [DAY],
     metrics: [sum('total')],
-    sort: [],
+    sort,
     limit: 2,
     layout: 'chart',
     ...(narrowed ? { top: { within: 'day', count: 2, metric: 'total' } } : {}),
@@ -359,7 +508,7 @@ const lineConfig = (narrowed = false) =>
       cartesian: {
         x: 'day',
         series: [{ metric: 'total' }],
-        derived: [CUMULATIVE],
+        derived: [line],
       },
     },
   });
@@ -386,8 +535,11 @@ const sourceLine = (
   whole: RecordData | undefined,
   narrowed = false,
   rows: RecordData[] = ONE_EACH,
+  line: DerivedSeries = CUMULATIVE,
+  sort: AnalysisViewConfig['sort'] = [],
 ) => {
-  const data = shapeChart(lineConfig(narrowed), rows, whole, {
+  const config = lineConfig(narrowed, line, sort);
+  const data = shapeChart(config, rows, whole, {
     timeZone: 'UTC',
     now: NOW,
     cutShort: !narrowed,
@@ -396,11 +548,11 @@ const sourceLine = (
     drawn: data.derived?.length ?? 0,
     gaps: data.gaps?.map(gap => gap.gap),
     draft: draftGap(
-      lineConfig(narrowed),
+      config,
       data,
-      CUMULATIVE,
+      line,
       !narrowed,
-      [WindowFunction.RUNNING],
+      [WindowFunction.RUNNING, WindowFunction.TOTAL, WindowFunction.PREVIOUS],
       rows,
       whole,
     ),
@@ -520,7 +672,7 @@ const ROWS: Row[] = [
   },
   {
     issue: '#7970 item 8',
-    name: 'a sunburst reads a bucket the source answered empty as a known 0',
+    name: 'a sunburst’s kernel reads a bucket answered empty as a known 0',
     actual: sunburst,
     expected: { omitted: 1, unmeasured: undefined, partial: false },
   },
@@ -550,6 +702,24 @@ const ROWS: Row[] = [
         { x: '2026-08-31T00:00:00.000Z', values: { half: null } },
       ],
     },
+  },
+  {
+    issue: '#7970 item 7',
+    name: 'a month the metric’s dates cross is measured, one they miss is not',
+    actual: acrossMonths,
+    expected: [5, 3, null],
+  },
+  {
+    issue: '#7970 item 7',
+    name: 'a ratio over a metric its dates miss is no number there',
+    actual: shareOutOfItsMonth,
+    expected: [1, null],
+  },
+  {
+    issue: '#7970 item 7',
+    name: 'a split by day fills no 0 on a day the metric’s own dates miss',
+    actual: splitByDay,
+    expected: { values: [2, null], filled: undefined },
   },
   {
     issue: '#7970 item 7',
@@ -625,6 +795,12 @@ const ROWS: Row[] = [
   },
   {
     issue: '#7949',
+    name: 'a folded 「其他」 is a guess where one of its streams is',
+    actual: foldedRiver,
+    expected: [false, true],
+  },
+  {
+    issue: '#7949',
     name: 'and its table and tooltip say 「—」 there',
     actual: riverWords,
     expected: {
@@ -668,6 +844,29 @@ const GUARDS: Row[] = [
     actual: () => trendWhole(withProjectedNulls({ a: 7 }, ['a'])),
     expected: null,
   },
+  {
+    issue: '#7970 item 3',
+    name: 'a trend card’s last day with a sum of no number has none',
+    actual: () =>
+      lastDayCard([
+        { day: D1, a: 4 },
+        { day: D2, a: null },
+      ]),
+    expected: null,
+  },
+  {
+    issue: '#7970 item 7',
+    name: 'a trend card’s whole, added up, skips a day its dates miss',
+    actual: () =>
+      lastDayCard(
+        [
+          { day: '2026-08-31T00:00:00.000Z', august: 5 },
+          withProjectedNulls({ day: D1, august: 0 }, ['august']),
+        ],
+        true,
+      ),
+    expected: 5,
+  },
 ];
 
 describe('a value nothing measured is not a number, what was left (#7970)', () => {
@@ -702,6 +901,48 @@ describe('what stays as it was', () => {
       total__cumulative: row.total__cumulative,
     }));
     expect(sourceLine(undefined, false, counted).drawn).toBe(1);
+  });
+
+  it('draws a source line cut short where the cut keeps the days it runs over', () => {
+    // Earliest first, the cut keeps the first days: a running total at a
+    // kept day adds kept days alone, each settled in its one currency.
+    const forward = [{ alias: 'day', direction: SortDirection.ASC }];
+    expect(sourceLine(undefined, false, ONE_EACH, CUMULATIVE, forward)).toEqual(
+      { drawn: 1, gaps: undefined, draft: undefined },
+    );
+    // Latest first, it keeps the last: their running total holds days cut.
+    const back = [{ alias: 'day', direction: SortDirection.DESC }];
+    expect(
+      sourceLine(undefined, false, ONE_EACH, CUMULATIVE, back).gaps,
+    ).toEqual(['cut-short']);
+    // A share reads the whole, which the cut lacks, whatever the order.
+    const shares = ONE_EACH.map(row => ({
+      ...row,
+      total__share: (row.total as number) / 10,
+    }));
+    expect(
+      sourceLine(
+        undefined,
+        false,
+        shares,
+        { kind: 'cumulative-share', metric: 'total' },
+        forward,
+      ).gaps,
+    ).toEqual(['cut-short']);
+  });
+
+  it('leaves a year-ago line cut short as uncut: neither the rows nor the whole read it', () => {
+    // A year ago is records the projection never read (see #7978).
+    const yearAgo = ONE_EACH.map(row => ({
+      ...row,
+      total__previousYear: 3,
+    }));
+    const line: DerivedSeries = { kind: 'previous-year', metric: 'total' };
+    expect(sourceLine(undefined, false, yearAgo, line)).toEqual({
+      drawn: 1,
+      gaps: undefined,
+      draft: undefined,
+    });
   });
 
   it('keeps a bucket the metric’s own dates only cut short measured', () => {

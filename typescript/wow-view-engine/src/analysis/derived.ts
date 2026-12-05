@@ -18,7 +18,7 @@ import type {
   DerivedSeries,
   RecordData,
 } from '../model/index.js';
-import { AggregationDateUnits } from '../model/index.js';
+import { AggregationDateUnits, SortDirections } from '../model/index.js';
 import type { CartesianData } from './cartesian.js';
 import { isPercentStacked } from './chartOptions.js';
 import { timeGroup } from './timeAxis.js';
@@ -304,13 +304,37 @@ function readsProjectedNull(
 }
 
 /**
+ * Whether every point of a line the source computed over rows cut short
+ * reads only rows that are kept: the cut keeps the first groups in the
+ * order the line runs — time ascending along a timeline, the metric's
+ * order along categories (`derivedGap` asks it of a running line) — so a
+ * running total, a moving average or a previous period at a kept point
+ * reads kept rows alone. A share reads the whole, which the cut lacks; the
+ * first point's previous period is the one before the rows, cut or not.
+ */
+function readsKept(
+  config: AnalysisViewConfig,
+  derived: Pick<DerivedSeries, 'kind' | 'metric'>,
+): boolean {
+  if (derived.kind === 'cumulative-share') return false;
+  const x = config.chart.cartesian?.x;
+  const first = config.sort[0];
+  return timeGroup(config, x) !== undefined
+    ? first?.alias === x && first.direction === SortDirections.ASC
+    : first?.alias === derived.metric;
+}
+
+/**
  * Why a line the source computed over every group (D87) holds a number
  * nothing measured, or `undefined` when it holds none: a number the
  * projection read as null in `rows` (`readsProjectedNull`, `holes`); or,
- * over rows that are not every group, money whose currency each record
- * holds and that `whole` does not vouch is in one (`currencyUnseen`) — a
- * group the rows lack may add unlike amounts, which the line holds and
- * nothing read (`narrowed`, `cut-short`).
+ * over rows that are not every group — narrowed, or cut short where a
+ * point reads a row the cut dropped (`readsKept`) — money whose currency
+ * each record holds and that `whole` does not vouch is in one
+ * (`currencyUnseen`): a group the rows lack may add unlike amounts, which
+ * the line holds and nothing read (`narrowed`, `cut-short`). A year ago is
+ * records neither the rows nor `whole` read, cut or not, so neither
+ * vouches for them here.
  */
 function serverGap(
   config: AnalysisViewConfig,
@@ -322,8 +346,9 @@ function serverGap(
 ): DerivedGap | undefined {
   const x = config.chart.cartesian?.x;
   if (readsProjectedNull(derived, data, rows, x)) return 'holes';
+  if (derived.kind === 'previous-year') return undefined;
   const narrowed = narrowsGroups(config);
-  if (!narrowed && !cutShort) return undefined;
+  if (!narrowed && (!cutShort || readsKept(config, derived))) return undefined;
   if (!currencyUnseen(derived.metric, config, rows, whole)) return undefined;
   return narrowed ? 'narrowed' : 'cut-short';
 }

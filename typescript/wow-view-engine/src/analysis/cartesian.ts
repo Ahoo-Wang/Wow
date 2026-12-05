@@ -220,16 +220,19 @@ export function shapeCartesian(
   const missing = (
     entry: (typeof series)[number],
     x: unknown,
-  ): number | null =>
-    fills &&
-    additive.has(entry.key) &&
-    !outAt({ [spec.x]: x }).includes(entry.metric) &&
-    absent({
+  ): number | null => {
+    // The bucket's keys, the split's too: a date group may be the split.
+    const at = {
       [spec.x]: x,
       ...(spec.splitBy === undefined ? {} : { [spec.splitBy]: entry.value }),
-    })
+    };
+    return fills &&
+      additive.has(entry.key) &&
+      !outAt(at).includes(entry.metric) &&
+      absent(at)
       ? 0
       : null;
+  };
 
   /** A point at `x`: the values measured, the rest filled and named so. */
   const pointAt = (

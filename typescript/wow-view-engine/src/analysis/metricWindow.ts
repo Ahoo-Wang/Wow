@@ -89,7 +89,7 @@ export function metricReach(
 export function withoutOutOfReach(
   rows: readonly RecordData[],
   reach: ReadonlyMap<string, MetricReach>,
-  inBucket: (row: RecordData) => readonly string[] = () => [],
+  inBucket: (row: RecordData) => readonly string[],
 ): RecordData[] {
   const out = [...reach]
     .filter(([, how]) => how === 'out')

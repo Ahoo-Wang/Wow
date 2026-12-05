@@ -59,9 +59,10 @@ export interface ViewSource {
    * always answers its one summary row, over no records too; and a bucket
    * with no records — that summary, or a bucket a `dense` group filled —
    * holds counts of 0 and null for every value metric
-   * (`EmptyAggregationValues`), while a sum over records that are there is
-   * a number, at least 0, never null. So a null count or sum there means
-   * "no records" and is read as 0; any other null is no number (#7970).
+   * (`EmptyAggregationValues`), while a sum over records with values is a
+   * number, at least 0 (ClickHouse answers null for a sum of nulls alone,
+   * where Mongo answers 0: read as 0, the two agree). So a null count or
+   * sum there is read as 0; any other null is no number (#7970).
    * Wow's query TCK holds the summary row (`aggregation returns one empty
    * summary row`), and so does `/testing`'s `memorySource`
    * (`test/testingAggregationTck.test.ts`).
