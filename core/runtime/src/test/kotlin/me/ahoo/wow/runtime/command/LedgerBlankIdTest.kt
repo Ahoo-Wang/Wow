@@ -28,8 +28,8 @@ import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.ledger.LedgerPublishing
 import me.ahoo.wow.runtime.node.fastNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
-import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
@@ -129,6 +129,9 @@ class LedgerBlankIdTest : CommandIntakeFixtures() {
         val message = CommandMessages.command(wire, at)
         val tree = ClusterCodec.mapper.readTree(message.value) as ObjectNode
         edit(tree["payload"] as ObjectNode)
-        topics.send(COMMANDS, TopicMessage.of(message.key, ClusterCodec.mapper.writeValueAsBytes(tree), message.headers, at))
+        topics.send(
+            COMMANDS,
+            TopicMessage.of(message.key, ClusterCodec.mapper.writeValueAsBytes(tree), message.headers, at)
+        )
     }
 }

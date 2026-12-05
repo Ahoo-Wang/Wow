@@ -222,8 +222,17 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
         val at = Partitioner.partitionOf(wire.ref, PARTITIONS)
         val message = CommandMessages.command(wire, at)
         val tree = ClusterCodec.mapper.readTree(message.value) as ObjectNode
-        field?.let { written(tree["payload"] as ObjectNode, it.path.split('.'), ClusterCodec.mapper.readTree(it.value)) }
-        topics.send(COMMANDS, TopicMessage.of(message.key, ClusterCodec.mapper.writeValueAsBytes(tree), message.headers, at))
+        field?.let {
+            written(
+                tree["payload"] as ObjectNode,
+                it.path.split('.'),
+                ClusterCodec.mapper.readTree(it.value)
+            )
+        }
+        topics.send(
+            COMMANDS,
+            TopicMessage.of(message.key, ClusterCodec.mapper.writeValueAsBytes(tree), message.headers, at)
+        )
     }
 
     private fun written(node: ObjectNode, path: List<String>, value: JsonNode) {
