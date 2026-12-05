@@ -505,6 +505,21 @@ describe('a stack is judged at each point', () => {
   });
 });
 
+describe('a cartesian chart not yet given its axes', () => {
+  it('says nothing about the rows, having nothing stacked', () => {
+    const shops = config([SHOP], {
+      type: 'bar',
+      cartesian: { x: 'shop', series: [{ metric: 'total' }] },
+    });
+    const bare = config([SHOP], { type: 'bar' });
+    const rows = [
+      row({ shop: 'A' }, 'USD', 10),
+      row({ shop: 'B' }, 'JPY', 2000),
+    ];
+    expect(said(shops, bare, rows)).toEqual([]);
+  });
+});
+
 describe('a stack crossing at a point', () => {
   it('is refused where only some series stack, as the chart stacks those', () => {
     // The panel offers one stack for the whole chart; a host's spec may
