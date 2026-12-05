@@ -846,6 +846,25 @@ describe('what is said is about what is drawn', () => {
     expect(codes()).toEqual([]);
   });
 
+  it('says no lost rest beside a table drawn for its shape', async () => {
+    // Run as the table, the split still asked for its rest, and lost it;
+    // switched to the chart, bars over three dimensions are the table.
+    const three = {
+      ...config([DAY, SHOP, REGION], stacked({}, 'orders')),
+      layout: 'table' as const,
+    };
+    const aggregate = vi
+      .fn()
+      .mockResolvedValueOnce(SHOPS.map(found => ({ ...found, region: 'East' })))
+      .mockRejectedValueOnce(new Error('rest refused'));
+    const { runtime } = await opened(three, aggregate);
+    expect(aggregate).toHaveBeenCalledTimes(2);
+    (runtime as ViewRuntime<AnalysisViewConfig>).edit({ layout: 'chart' });
+    expect(
+      drawnResultIssues(runtime.getSnapshot()).map(found => found.code),
+    ).not.toContain('analysis.split.whole-failed');
+  });
+
   it('asks no rest for a split drawn as the table for its shape', async () => {
     // Bars over three dimensions cannot draw them, and no edit of the chart
     // alone makes them: the one query is all it asks.

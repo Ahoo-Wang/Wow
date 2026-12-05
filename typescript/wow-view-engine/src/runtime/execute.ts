@@ -611,12 +611,11 @@ export function drawnResultIssues(
   const asTable = drawnAsTable(drawn, columns);
   const said = howDrawn(drawn, data.view, asTable);
   // That a split's rest could not be had is news only about a chart drawn
-  // that folds it: drawn as the table for its currencies, or as a chart that
-  // folds nothing, it says nothing about the screen. (A chart drawn as the
-  // table for its shape never asked for the rest, and no chart over the
-  // same shape that folds a split is unfit.)
+  // that folds it: drawn as the table, for its shape or its currencies, or
+  // as a chart that folds nothing, it says nothing about the screen.
   const folds =
     drawn.layout === 'chart' &&
+    !asTable &&
     !said.some(one => SHARE_REFUSAL_CODES.includes(one.code)) &&
     foldsSplit(drawn, data.view.rows);
   // A shape the draft's own validation refuses already says so, as an
