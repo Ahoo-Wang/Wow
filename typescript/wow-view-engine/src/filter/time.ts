@@ -271,24 +271,54 @@ function instantIn(text: string, timeZone: string, edge: RangeEdge): string {
 const CLOCK_ENDS = ['Etc/GMT+12', 'Etc/GMT-14'] as const;
 
 /**
+ * How a field keeps a bound, which is what the compiler sends it: the
+ * instant itself, the second it falls in (an epoch kept in seconds), or the
+ * day it falls on in the zone it was read in (a field of days the store
+ * keeps as dates). Two bounds inside one second, or one day, are one stretch
+ * there, however their instants are ordered (#7987).
+ */
+export type StoredGrain = 'instant' | 'second' | 'day';
+
+/**
+ * Every whole-hour offset from UTC−12 to UTC+14, the clock ends included:
+ * the zones a field of days is judged in (`invertedInEveryZone`).
+ */
+const WHOLE_HOURS: readonly string[] = Array.from({ length: 27 }, (_, at) => {
+  const hours = at - 12;
+  return hours === 0
+    ? 'UTC'
+    : `Etc/GMT${hours < 0 ? '+' : '-'}${Math.abs(hours)}`;
+});
+
+/**
  * Whether an absolute range ends before it starts in every zone it could be
  * read in: `timeZone`, the zone the condition pins, or else every zone,
  * which the validator cannot narrow — the zone the runtime will read it in
  * is not known until it runs. Each bound is read as the compiler reads it
  * (`instantIn`): a date alone on `to` is that day's last millisecond, so
  * `from: 2026-01-01T08:00, to: 2026-01-01` runs from eight to midnight.
+ * And each is compared as the field keeps it (`grain`), since that is what
+ * the compiler sends: `08:00` to `07:00` of one day is that day to a field
+ * of days (#7987).
  *
  * The two clock ends stand for every fixed offset: a later zone moves a
  * bound with no offset of its own earlier by just as much and a bound with
  * one not at all, so for each pair of forms `to − from` moves one way as
  * the offset grows, and a range inverted at both ends is inverted at every
- * offset between (#7902). A range inverted in some zones only — a fixed
- * `…Z` instant beside a wall-clock time — is not refused: in the zone the
- * runtime reads it in, it may well be a range. A zone with daylight saving
- * reads a wall time in its spring-forward gap an hour later, so it may read
- * a range less than an hour long backwards — not refused either, as any
- * range some zones invert — and a range inverted at both ends forwards,
- * where its end names a time that zone's clock skips: still refused.
+ * offset between (#7902). Flooring to the second keeps that, as every
+ * offset is whole minutes. The day a bound falls on does not: two fixed
+ * instants a few hours apart fall on two days at both clock ends and on one
+ * day at UTC. So a field of days is judged at every whole-hour offset; a
+ * zone half or three quarters of an hour off may still read as one day a
+ * pair refused here, which every clock end and whole hour reads as two.
+ *
+ * A range inverted in some zones only — a fixed `…Z` instant beside a
+ * wall-clock time — is not refused: in the zone the runtime reads it in,
+ * it may well be a range. A zone with daylight saving reads a wall time in
+ * its spring-forward gap an hour later, so it may read a range less than an
+ * hour long backwards — not refused either, as any range some zones invert
+ * — and a range inverted at both ends forwards, where its end names a time
+ * that zone's clock skips: still refused.
  *
  * A bound a zone cannot read — past the last instant a `Date` holds, once
  * moved by the offset — is no inversion of that zone's: the compiler
@@ -298,18 +328,45 @@ export function invertedInEveryZone(
   from: string,
   to: string,
   timeZone?: string,
+  grain: StoredGrain = 'instant',
 ): boolean {
-  const zones = timeZone === undefined ? CLOCK_ENDS : [timeZone];
+  const pinned = timeZone === undefined ? undefined : [timeZone];
+  // Keeping a coarser grain only ever merges two bounds, never reverses
+  // them, so what the instants do not invert no grain does: the finer
+  // check runs only for what the instants already refuse.
+  if (!invertedIn(pinned ?? CLOCK_ENDS, from, to, 'instant')) return false;
+  if (grain === 'instant') return true;
+  const zones = pinned ?? (grain === 'day' ? WHOLE_HOURS : CLOCK_ENDS);
+  return invertedIn(zones, from, to, grain);
+}
+
+function invertedIn(
+  zones: readonly string[],
+  from: string,
+  to: string,
+  grain: StoredGrain,
+): boolean {
   return zones.every(zone => {
     try {
       return (
-        Date.parse(instantIn(to, zone, 'end')) <
-        Date.parse(instantIn(from, zone, 'start'))
+        kept(instantIn(to, zone, 'end'), zone, grain) <
+        kept(instantIn(from, zone, 'start'), zone, grain)
       );
     } catch {
       return false;
     }
   });
+}
+
+/** An instant as a field of `grain` keeps it, as a number that orders. */
+function kept(instant: string, timeZone: string, grain: StoredGrain): number {
+  if (grain === 'second') return Math.floor(Date.parse(instant) / 1000);
+  if (grain === 'instant') return Date.parse(instant);
+  // The day as a count, not as `dayIn`'s text, which orders years past
+  // 9999 wrongly; it is the same day. `Date.UTC` would read years 0–99 as
+  // 1900–1999.
+  const day = dayjs(instant).tz(timeZone);
+  return new Date(0).setUTCFullYear(day.year(), day.month(), day.date());
 }
 
 /**

@@ -34,6 +34,7 @@ import {
   periodOf,
   resolveDateTimeBound,
   resolveDateTimeRange,
+  type StoredGrain,
 } from '../time.js';
 import {
   isDateTimeFilterValue,
@@ -161,6 +162,18 @@ function storedInstant(
   // An inclusive upper bound is the range's last millisecond; its second is
   // still inside the range, so flooring is right on both edges.
   return temporal.timeUnit === TimeUnits.SECONDS ? Math.floor(ms / 1000) : ms;
+}
+
+/**
+ * How a field of this kind keeps a bound, which is what `compile` sends it:
+ * a field of days the store keeps as dates is sent days (`dayIn`), an epoch
+ * kept in seconds whole seconds, and anything else the instant
+ * (`storedInstant`). The validator compares a range's bounds at the same
+ * grain (#7987).
+ */
+function grainOf(withTime: boolean, temporal: FieldTemporal): StoredGrain {
+  if (temporal.type === 'date') return withTime ? 'instant' : 'day';
+  return temporal.timeUnit === TimeUnits.SECONDS ? 'second' : 'instant';
 }
 
 /** The window a value names, as a phrase and as parts: for `BETWEEN`. */
@@ -435,10 +448,16 @@ function createDateKind(id: FieldKindId, withTime: boolean): FieldKind {
             }),
           ];
         // Read as the compiler reads it, in whatever zone it may run in: a
-        // range only some zones invert is no error here (#7902).
+        // range only some zones invert is no error here (#7902). And
+        // compared as it is sent: one day to a field of days (#7987).
         if (
           value.to !== undefined &&
-          invertedInEveryZone(value.from, value.to, value.timeZone)
+          invertedInEveryZone(
+            value.from,
+            value.to,
+            value.timeZone,
+            grainOf(withTime, temporalOf(field)),
+          )
         )
           return [issue('filter.value.inverted-range', path)];
       }
@@ -469,7 +488,7 @@ function createDateKind(id: FieldKindId, withTime: boolean): FieldKind {
       const zone =
         value.type === 'absolute' ? (value.timeZone ?? timeZone) : timeZone;
       const stored =
-        !withTime && temporal.type === 'date'
+        grainOf(withTime, temporal) === 'day'
           ? (instant: string) => dayIn(instant, zone)
           : (instant: string) => storedInstant(instant, temporal);
       // A condition's own zone is applied inside; what arrives here is the
