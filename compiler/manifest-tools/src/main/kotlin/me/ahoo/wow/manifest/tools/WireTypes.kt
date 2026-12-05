@@ -18,6 +18,7 @@ import com.github.victools.jsonschema.generator.CustomPropertyDefinition
 import com.github.victools.jsonschema.generator.CustomPropertyDefinitionProvider
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.impl.module.SimpleTypeModule
+import me.ahoo.wow.manifest.ContractShapes
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 
@@ -443,7 +444,7 @@ internal object WireTypes {
         Any::class.java,
     )
 
-    private val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
+    private val PLATFORM_PACKAGES = ContractShapes.PLATFORM_PACKAGES
 
     /** The classes each format reads back as, as the JVM names them. */
     private val READ_BACK: Set<Class<*>> = setOf(

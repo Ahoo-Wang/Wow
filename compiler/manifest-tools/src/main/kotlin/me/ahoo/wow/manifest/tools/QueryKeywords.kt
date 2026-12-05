@@ -34,6 +34,7 @@ import me.ahoo.wow.api.query.annotation.QueryText
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.manifest.ContractShapes
 import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Modifier
@@ -402,7 +403,7 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
             QueryDuration::class.java,
             QueryReference::class.java,
         )
-        val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
+        val PLATFORM_PACKAGES = ContractShapes.PLATFORM_PACKAGES
 
         /**
          * The types Jackson writes as their elements when a value is declared as one, beside a collection, a reference

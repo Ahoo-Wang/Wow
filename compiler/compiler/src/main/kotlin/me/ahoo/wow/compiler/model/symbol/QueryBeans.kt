@@ -32,6 +32,8 @@ import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.Modifier
+import me.ahoo.wow.manifest.ContractShapes
+import me.ahoo.wow.manifest.ContractShapes.AnnotationKind
 import tools.jackson.databind.annotation.JsonNaming
 
 /**
@@ -93,7 +95,7 @@ internal enum class AnnotationPlace {
  *   a date, a Jackson tree, a class that serializes itself, ...), decided by the type relation and not by a package
  *   (#7940, a map's subclass of #7871);
  * - with no annotation the compiler does not read, on it, a supertype or a member, bundles
- *   (`@JacksonAnnotationsInside`) included, as [JacksonAnnotationKinds] classes each: a `@JsonValue`, a bundled
+ *   (`@JacksonAnnotationsInside`) included, as [ContractShapes.ANNOTATIONS] classes each: a `@JsonValue`, a bundled
  *   `@JsonTypeInfo`, a `@JsonAutoDetect`, any Jackson annotation it holds no row of (#7871);
  * - and not a query leaf the module names ([QueryLeaves]).
  *
@@ -103,36 +105,15 @@ internal enum class AnnotationPlace {
  */
 internal object QueryBeans {
     /**
-     * The supertypes, one of which makes a class a leaf: what Jackson writes before it looks for a bean (a container, a
-     * map and its entry, a reference, text, a number, a date, a time zone, a stream, a path, an address, a byte buffer,
-     * a charset, a class loader), a throwable, and Jackson's own: a tree and a class that serializes itself, Jackson
-     * 3's and Jackson 2's (whose tree the Manifest's generator refuses).
+     * The supertypes, one of which makes a class a leaf ([ContractShapes.LEAF_SUPERTYPES]): what Jackson writes before
+     * it looks for a bean, a throwable, and Jackson's own trees and classes that serialize themselves.
      */
-    val LEAF_SUPERTYPES = setOf(
-        "kotlin.collections.Collection", "java.util.Collection",
-        "kotlin.collections.Map", "java.util.Map",
-        "kotlin.collections.Map.Entry", "java.util.Map.Entry",
-        "kotlin.CharSequence", "java.lang.CharSequence",
-        "kotlin.Number", "java.lang.Number",
-        "kotlin.Throwable", "java.lang.Throwable",
-        "java.util.Date", "java.util.Calendar", "java.util.TimeZone",
-        "java.util.stream.BaseStream", "java.nio.ByteBuffer", "java.nio.file.Path", "java.nio.charset.Charset",
-        "java.net.InetAddress", "java.net.InetSocketAddress", "java.lang.ClassLoader",
-        "java.util.Optional", "java.util.concurrent.atomic.AtomicReference",
-        "tools.jackson.databind.JsonNode", "tools.jackson.core.TreeNode", "tools.jackson.databind.JacksonSerializable",
-        "com.fasterxml.jackson.databind.JsonNode", "com.fasterxml.jackson.core.TreeNode",
-        "com.fasterxml.jackson.databind.JsonSerializable",
-    )
+    private val LEAF_SUPERTYPES = ContractShapes.LEAF_SUPERTYPES.keys
 
-    /** Wow's own classes its JSON writes by a serializer of its own (a mix-in's or a module's), not as beans. */
-    val WOW_WRITTEN = setOf(
-        "me.ahoo.wow.api.aggregate.AggregateRef",
-        "me.ahoo.wow.spi.log.Transport",
-        "me.ahoo.wow.spi.state.PublishedState",
-        "me.ahoo.wow.spi.state.StateEventPayload",
-    )
+    /** Wow's own classes its JSON writes by a serializer of its own ([ContractShapes.WOW_WRITTEN]), not as beans. */
+    private val WOW_WRITTEN = ContractShapes.WOW_WRITTEN.keys
 
-    private val PLATFORM_PACKAGES = listOf("kotlin.", "java.", "javax.")
+    private val PLATFORM_PACKAGES = ContractShapes.PLATFORM_PACKAGES
 
     /**
      * Whether a path continues into [type], named [qualified]: a plain bean. The files its answer is read from, the
@@ -193,8 +174,8 @@ internal object QueryBeans {
     }
 
     /**
-     * Whether this Java [field] is `transient`, read as Kotlin's `@Transient` is ([JacksonAnnotationKinds]): the state's
-     * schema leaves its property out, getter and all, so no constant names it.
+     * Whether this Java [field] is `transient`, read as Kotlin's `@Transient` is ([ContractShapes.ANNOTATIONS]): the
+     * state's schema leaves its property out, getter and all, so no constant names it.
      */
     fun transientField(field: KSPropertyDeclaration): Boolean = Modifier.JAVA_TRANSIENT in field.modifiers
 
@@ -245,7 +226,7 @@ internal object QueryBeans {
         }
 
     /**
-     * The kinds of [annotation] at [place]: its row's ([JacksonAnnotationKinds]), as the compiler reads it there, or
+     * The kinds of [annotation] at [place]: its row's ([ContractShapes.ANNOTATIONS]), as the compiler reads it there, or
      * the kinds of what it bundles (`@JacksonAnnotationsInside`, at any depth, [seen] the bundles on the way), [bundled]
      * when it is in one; none for an annotation Jackson does not read.
      */
@@ -258,7 +239,7 @@ internal object QueryBeans {
     ): List<AnnotationKind> {
         val type = annotation.annotationClass()
         val name = type.qualifiedName?.asString() ?: return emptyList()
-        val row = JacksonAnnotationKinds.kindsOf(name)
+        val row = ContractShapes.annotation(name)
         if (row == null) {
             if (type in seen || type.annotations.none { it.isOf(JacksonAnnotationsInside::class.java.name) }) {
                 return emptyList()
@@ -277,7 +258,7 @@ internal object QueryBeans {
     /** The kind of a class's annotation [name] of [row]: what the compiler reads, as it reads it, else a leaf. */
     private fun onClass(
         name: String,
-        row: JacksonAnnotationKinds.Kinds,
+        row: ContractShapes.AnnotationRow,
         annotation: KSAnnotation,
         bundled: Boolean,
     ): AnnotationKind = when {
@@ -292,7 +273,7 @@ internal object QueryBeans {
     /** The kind of a member's annotation [name] of [row] at [place], as the compiler reads it there. */
     private fun onMember(
         name: String,
-        row: JacksonAnnotationKinds.Kinds,
+        row: ContractShapes.AnnotationRow,
         annotation: KSAnnotation,
         place: AnnotationPlace,
         bundled: Boolean,

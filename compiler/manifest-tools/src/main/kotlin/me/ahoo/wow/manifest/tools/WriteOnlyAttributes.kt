@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.ContractShapes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.introspect.AnnotatedMethod
@@ -69,7 +70,7 @@ import kotlin.reflect.jvm.javaMethod
  * checked.
  */
 internal object WriteOnlyAttributes {
-    private val PLATFORM = listOf("java.", "javax.", "kotlin.")
+    private val PLATFORM = ContractShapes.PLATFORM_PACKAGES
 
     /**
      * Fails when a state of [aggregates], loaded by [load], has an `@Access` member that is a write-only value, naming

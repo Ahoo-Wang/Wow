@@ -21,6 +21,7 @@ import com.github.victools.jsonschema.generator.CustomPropertyDefinitionProvider
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import com.github.victools.jsonschema.generator.TypeContext
+import me.ahoo.wow.manifest.ContractShapes
 import tools.jackson.databind.node.ObjectNode
 import kotlin.reflect.KType
 
@@ -47,7 +48,7 @@ internal object TypeArguments {
     private const val REF = "\$ref"
     private const val NULLABLE_MARK = '?'
     private const val GENERATOR_MARK = '*'
-    private val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
+    private val PLATFORM_PACKAGES = ContractShapes.PLATFORM_PACKAGES
 
     /** A type argument that accepts null where its type is used: a marker of the resolved types, never built. */
     @Suppress("unused")

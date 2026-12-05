@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import me.ahoo.wow.manifest.ContractShapes
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
@@ -146,6 +147,6 @@ internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
     )
 
     private companion object {
-        val UNWALKED_PACKAGES = listOf("java.", "javax.", "kotlin.", "tools.jackson.")
+        val UNWALKED_PACKAGES = ContractShapes.UNWALKED_PACKAGES
     }
 }

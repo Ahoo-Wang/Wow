@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonKey
 import com.github.victools.jsonschema.generator.MemberScope
 import me.ahoo.wow.api.query.annotation.Sensitive
+import me.ahoo.wow.manifest.ContractShapes
 import me.ahoo.wow.spi.json.StateJson
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonSerialize
@@ -135,5 +136,5 @@ internal object MapKeys {
     private const val UNMASKED = "and a key is a name no mask reaches: key the map by a value that is not sensitive, " +
         "or hold its entries as a list of objects, the value a property."
 
-    private val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
+    private val PLATFORM_PACKAGES = ContractShapes.PLATFORM_PACKAGES
 }

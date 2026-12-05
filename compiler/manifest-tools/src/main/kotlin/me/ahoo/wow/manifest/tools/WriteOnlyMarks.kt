@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.github.victools.jsonschema.generator.FieldScope
+import me.ahoo.wow.manifest.ContractShapes
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.cfg.MapperConfig
@@ -154,7 +155,7 @@ internal class WriteOnlyMarks {
     }
 
     companion object {
-        private val PLATFORM = listOf("java.", "javax.", "kotlin.")
+        private val PLATFORM = ContractShapes.PLATFORM_PACKAGES
 
         /** The failure of [problems]: each property and where its mark stands, then the two ways out. */
         fun problem(problems: List<String>): String =

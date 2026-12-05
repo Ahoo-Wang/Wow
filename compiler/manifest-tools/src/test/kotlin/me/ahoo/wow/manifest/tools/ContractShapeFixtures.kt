@@ -1,0 +1,136 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonBackReference
+import com.fasterxml.jackson.annotation.JsonFilter
+import com.fasterxml.jackson.annotation.JsonFormat
+import com.fasterxml.jackson.annotation.JsonIdentityInfo
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.annotation.JsonManagedReference
+import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.fasterxml.jackson.annotation.JsonUnwrapped
+import com.fasterxml.jackson.annotation.JsonValue
+import com.fasterxml.jackson.annotation.JsonView
+import com.fasterxml.jackson.annotation.ObjectIdGenerators
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.PropertyNamingStrategies
+import tools.jackson.databind.annotation.JsonAppend
+import tools.jackson.databind.annotation.JsonNaming
+import java.util.Optional
+import java.util.concurrent.atomic.AtomicReference
+
+// One class per shape of the contract shapes table (ContractShapesInventoryTest), each the least that produces it.
+
+class CsBean(val a: String, var b: Int)
+
+/** Seven properties: Jackson unrolls a bean of up to six. */
+class CsWideBean(
+    val a: String,
+    val b: String,
+    val c: String,
+    val d: String,
+    val e: String,
+    val f: String,
+    val g: String
+)
+
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
+class CsRename(@JsonProperty("x") val a: String, val fooBar: String)
+
+@JsonIgnoreProperties("b")
+class CsIgnoral(val a: String, val b: String, @JsonIgnore val c: String)
+
+class CsInclusion(@JsonInclude(JsonInclude.Include.NON_NULL) val a: String?)
+
+class CsAccess(val r: String, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val w: String)
+
+enum class CsLetter { A, B }
+
+class CsEnum(val letter: CsLetter)
+
+class CsContainer(
+    val beans: List<CsBean>,
+    val names: List<String>,
+    val indexed: ArrayList<String>,
+    val tags: Set<String>,
+    val array: Array<CsBean>,
+    val ints: IntArray,
+    val counts: Map<String, Int>,
+)
+
+class CsReference(val optional: Optional<String>, val atomic: AtomicReference<String>)
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+open class CsByProperty(val a: String = "")
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXISTING_PROPERTY, property = "kind")
+open class CsByExisting(val kind: String = "")
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_OBJECT)
+open class CsByWrapper(val a: String = "")
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
+open class CsByArray(val a: String = "")
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.DEDUCTION)
+open class CsByDeduction(val a: String = "")
+
+class CsUnion(
+    val property: CsByProperty,
+    val existing: CsByExisting,
+    val wrapper: CsByWrapper,
+    val array: CsByArray,
+    val deduction: CsByDeduction,
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.EXTERNAL_PROPERTY, property = "kind")
+    val external: CsBean,
+)
+
+class CsUnwrapped(@JsonUnwrapped(prefix = "p_") val inner: CsBean, val own: String)
+
+@JsonAppend(attrs = [JsonAppend.Attr("version")])
+class CsOpenObject(val a: String) {
+    @JsonAnyGetter
+    fun extra(): Map<String, Any?> = emptyMap()
+}
+
+class CsTree(val node: JsonNode)
+
+class CsWritten(@JsonValue val code: String)
+
+@JvmInline
+value class CsCode(val value: String)
+
+class CsValue(val written: CsWritten, val code: CsCode)
+
+@JsonIdentityInfo(generator = ObjectIdGenerators.IntSequenceGenerator::class)
+class CsObjectIdentity(val a: String)
+
+class CsViewed
+
+class CsView(@JsonView(CsViewed::class) val a: String)
+
+@JsonFilter("f")
+class CsFilter(val a: String)
+
+class CsChild(@JsonBackReference val parent: CsManagedReference?)
+
+class CsManagedReference(@JsonManagedReference val child: CsChild?)
+
+@JsonFormat(shape = JsonFormat.Shape.ARRAY)
+class CsShapeFormat(val a: String, val b: Int)

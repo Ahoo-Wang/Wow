@@ -29,9 +29,7 @@ import com.google.devtools.ksp.symbol.KSTypeParameter
 import com.google.devtools.ksp.symbol.Nullability
 import com.google.devtools.ksp.symbol.Variance
 import me.ahoo.wow.compiler.model.KotlinNames
-import me.ahoo.wow.compiler.model.symbol.AnnotationKind
 import me.ahoo.wow.compiler.model.symbol.AnnotationPlace
-import me.ahoo.wow.compiler.model.symbol.JacksonAnnotationKinds
 import me.ahoo.wow.compiler.model.symbol.JavaBeans
 import me.ahoo.wow.compiler.model.symbol.QueryBeans
 import me.ahoo.wow.compiler.model.symbol.QueryLeaves
@@ -57,6 +55,8 @@ import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.compiler.model.symbol.wireNameAt
 import me.ahoo.wow.compiler.model.symbol.wireNameIn
+import me.ahoo.wow.manifest.ContractShapes
+import me.ahoo.wow.manifest.ContractShapes.AnnotationKind
 import me.ahoo.wow.manifest.QueryFieldNames
 import tools.jackson.databind.PropertyNamingStrategies
 
@@ -85,7 +85,7 @@ import tools.jackson.databind.PropertyNamingStrategies
  * one Jackson writes otherwise (a container, a map, text, a number, a date, a Jackson tree, #7940, a class that writes
  * itself), decided by the type relation and not by a package; no annotation on it, a supertype or a member is one the
  * compiler does not read (a `@JsonValue`, a `@JsonFormat` on the class, any Jackson annotation it has no row of,
- * bundled or not, #7871: [JacksonAnnotationKinds]); and the module names it no query leaf (`wow { queryLeaves }`, and
+ * bundled or not, #7871: [ContractShapes.ANNOTATIONS]); and the module names it no query leaf (`wow { queryLeaves }`, and
  * the classes of `wow { schemaOverrides }`). The state itself is one, or it has no constant of its own. A class already
  * on the path is a leaf too. A property whose annotations change how its value is written (a `@JsonFormat`, a
  * `@JsonSerialize`, ... on it), or that the module names a query leaf (`<class>#<property>`), keeps its own constant

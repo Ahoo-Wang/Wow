@@ -24,6 +24,7 @@ import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.SchemaGenerationContext
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.manifest.ContractShapes
 import me.ahoo.wow.spi.json.WowEnums
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.BeanDescription
@@ -423,11 +424,11 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         const val TYPE = "type"
 
         /** The base class of Jackson 2's trees, which Wow's JSON, Jackson 3's, does not write as JSON. */
-        const val JACKSON_2_TREE = "com.fasterxml.jackson.databind.JsonNode"
+        const val JACKSON_2_TREE = ContractShapes.JACKSON_2_TREE
 
         /** The value a reader older than its writer reads an unknown value as, which no writer writes. */
         const val UNKNOWN = "UNKNOWN"
-        val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
+        val PLATFORM_PACKAGES = ContractShapes.PLATFORM_PACKAGES
 
         /**
          * The containers, beside a collection and a reference ([ReferenceTypes]), whose elements the generator

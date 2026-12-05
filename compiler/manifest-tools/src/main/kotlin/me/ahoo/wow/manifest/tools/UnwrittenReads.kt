@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.manifest.ContractShapes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
@@ -200,5 +201,5 @@ internal object UnwrittenReads {
         return own || creators.hasDelegating() && !creators.hasPropertiesBased()
     }
 
-    private val UNWALKED = listOf("java.", "javax.", "kotlin.", "tools.jackson.")
+    private val UNWALKED = ContractShapes.UNWALKED_PACKAGES
 }
