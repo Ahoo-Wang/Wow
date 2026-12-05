@@ -324,6 +324,10 @@ class HttpQueryApiTest {
         peer.taken.last().headers[WowHeaders.REVEAL].assert().isNull()
         // An end caller's reads are never revealed, nor a user-mode client's, which reads for an end user.
         caught<IllegalArgumentException> { (client.queries as HttpQueryApi).revealing(Caller.of(tenantId = "t1")) }
+        // The refusal names the caller's attributes, never their values (#8118).
+        val claimed = Caller.of(tenantId = "t1", attributes = mapOf("email" to listOf("a@b.c")))
+        caught<IllegalArgumentException> { (client.queries as HttpQueryApi).revealing(claimed) }.message.assert()
+            .contains("attributes=[email]").doesNotContain("a@b.c")
         val user = WowClient.builder()
             .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
             .user(UserCredential.NONE)

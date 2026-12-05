@@ -81,8 +81,14 @@ class PlainValuesTest {
         valueSemantics({ Caller.of(tenantId = "tenant", subject = "alice") }, Caller.of(tenantId = "tenant"))
         caller.toString().assert().isEqualTo(
             "Caller(tenantId=tenant, scope=Scope(ownerId=alice, spaceId=null), subject=alice, crossScope=false, " +
-                "attributes={roles=[admin]}, service=false)",
+                "attributes=[roles], service=false)",
         )
+        // Its attributes by their names, never their values: equal by them still (#8118).
+        val claimed = caller.copyWith(attributes = mapOf("roles" to listOf("admin"), "email" to listOf("a@b.c")))
+        claimed.toString().assert().contains("attributes=[roles, email]")
+            .doesNotContain("admin").doesNotContain("a@b.c")
+        claimed.assert()
+            .isNotEqualTo(claimed.copyWith(attributes = mapOf("roles" to listOf("admin"), "email" to listOf())))
         Caller.of().assert().isEqualTo(Caller.ANONYMOUS)
         caller.copyWith(tenantId = "other").tenantId.assert().isEqualTo("other")
         valueSemantics({ Operator.of("alice", "tenant") }, Operator.of("alice", "tenant", actedElsewhere = true))

@@ -212,5 +212,9 @@ class RouteCallsTest {
                 "requestId=r-9",
                 "command=Reserve {\"sku\":\"mug\"}"
             )
+            // Its caller's attributes by their names, never their values (#8118).
+            val claimed = mary.copyWith(attributes = mapOf("email" to listOf("a@b.c")))
+            CommandCall(claimed, CommandRequest.of(Reserve("mug"), "mug", type = stock)).toString().assert()
+                .contains("attributes=[email]").doesNotContain("a@b.c")
         }
 }
