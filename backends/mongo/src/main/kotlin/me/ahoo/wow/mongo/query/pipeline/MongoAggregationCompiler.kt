@@ -57,7 +57,10 @@ internal object MongoAggregationCompiler {
         add(Aggregates.match(scoped(MongoMatchCompiler.compile(query.filter, admitted, useNullMarker), scope)))
 
         query.elements.forEach { element ->
-            add(Aggregates.unwind("\$${admitted.path(element.path)}"))
+            val path = admitted.path(element.path)
+            add(Aggregates.unwind("\$$path"))
+            // An element scope is the array's objects: `$unwind` also emits a null or a scalar, which is no element.
+            add(Aggregates.match(Filters.expr(Document("\$eq", listOf(Document("\$type", "\$$path"), "object")))))
             if (element.filter !== MatchAllFilter) {
                 add(Aggregates.match(MongoMatchCompiler.compileScoped(element.filter, admitted)))
             }

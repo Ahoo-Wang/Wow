@@ -30,6 +30,9 @@ internal object SnapshotMatrixKnown {
     /** T-F1 (#7585): `count` and `terms(sku)` over the elements of lines holding a `null` and a scalar. */
     val ELEMENT_EXPANSION = QueryMatrixRow("element-expansion-null-scalar")
 
+    /** U-F1 (#7547): the null group of a native top-N by count, and of element groups under a root group. */
+    val NULL_GROUP = QueryMatrixRow("null-group-top-n-and-inner")
+
     /** T-F2 (#7586, decided exact): a histogram's keys over a decimal field at 0.07 and 0.1. */
     val DECIMAL_HISTOGRAM = QueryMatrixRow("decimal-histogram-fractional")
 
@@ -59,6 +62,7 @@ internal object SnapshotMatrixKnown {
 
     val ROWS: List<QueryMatrixRow> = listOf(
         ELEMENT_EXPANSION,
+        NULL_GROUP,
         DECIMAL_HISTOGRAM,
         HAVING_EXACTNESS,
         SEARCH_TERMS,
@@ -84,6 +88,22 @@ internal object SnapshotMatrixKnown {
 
     private val EXPECTED: Map<String, QueryAnswer> = mapOf(
         ELEMENT_EXPANSION.key to rows("terms {n:1,sku:\"A\"}", "terms {n:1,sku:\"F\"}", "count {n:2}"),
+        // A record or an element without the group's value forms the null group: first ascending by key.
+        NULL_GROUP.key to rows(
+            "top desc {n:3,status:null}",
+            "top desc {n:2,status:\"NEW\"}",
+            "top asc {n:1,status:\"PAID\"}",
+            "top asc {n:2,status:\"NEW\"}",
+            "inner terms {n:2,sku:null,status:null}",
+            "inner terms {n:2,sku:\"A\",status:null}",
+            "inner terms {n:1,sku:\"B\",status:null}",
+            "inner terms {n:1,sku:\"B\",status:\"NEW\"}",
+            "inner histogram {bucket:null,n:1,status:null}",
+            "inner histogram {bucket:0,n:2,status:null}",
+            "inner histogram {bucket:10,n:1,status:null}",
+            "inner histogram {bucket:20,n:1,status:null}",
+            "inner histogram {bucket:0,n:1,status:\"NEW\"}",
+        ),
         DECIMAL_HISTOGRAM.key to rows(
             "0.07 {bucket:0.28,n:1}",
             "0.07 {bucket:10.5,n:1}",
@@ -123,18 +143,6 @@ internal object SnapshotMatrixKnown {
 
     /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
     val ENTRIES: List<KnownDifference<QueryAnswer>> = listOf(
-        // The reference buckets a plain decimal field in doubles.
-        KnownDifference(
-            DECIMAL_HISTOGRAM.key,
-            WowColumns.MEMORY,
-            7586,
-            rows(
-                "0.07 {bucket:0.28,n:1}",
-                "0.07 {bucket:10.430000000000001,n:1}",
-                "0.1 {bucket:0.2,n:1}",
-                "0.1 {bucket:10.5,n:1}",
-            ),
-        ),
         // PostgreSQL compares HAVING exactly: 2^53 + 1 is past 2^53, an average of 1/3 is not its double.
         KnownDifference(HAVING_EXACTNESS.key, WowColumns.POSTGRES, 7590, rows("past BIG")),
         // A NUL in a literal match fails the store: a 500.
@@ -144,12 +152,5 @@ internal object SnapshotMatrixKnown {
         KnownDifference(SEARCH_TERMS.key, WowColumns.MONGO, 7591, rows("beta -delta [beta]", "\"delta\" beta [delta]")),
         // MongoDB admits a search under OR, which its server cannot plan: a 500.
         KnownDifference(SEARCH_UNDER_OR.key, WowColumns.MONGO, 7592, QueryAnswer.Failed("wow.query.failed")),
-        // MongoDB's bare $unwind groups a null and a scalar element as a sku of null.
-        KnownDifference(
-            ELEMENT_EXPANSION.key,
-            WowColumns.MONGO,
-            7585,
-            rows("terms {n:1,sku:\"A\"}", "terms {n:1,sku:\"F\"}", "terms {n:2,sku:null}", "count {n:4}"),
-        ),
     )
 }

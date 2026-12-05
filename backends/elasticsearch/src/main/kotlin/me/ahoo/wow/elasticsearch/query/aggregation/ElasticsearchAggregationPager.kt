@@ -39,6 +39,9 @@ import kotlin.math.min
 internal const val ROOT_AGGREGATION = "__wow_aggregation"
 internal const val GROUP_AGGREGATION = "__wow_groups"
 
+/** The null group beside a native top-N's `terms` ([missingAggregation]). */
+internal const val MISSING_AGGREGATION = "__wow_missing"
+
 /**
  * A bucket_script pipeline requires a multi-bucket parent aggregation. Grouped queries nest the
  * metrics under the composite [GROUP_AGGREGATION], but a summary (ungrouped) query would otherwise
@@ -93,26 +96,67 @@ internal class ElasticsearchAggregationPager(
 
     /**
      * The first [limit] groups of a native top-N ([ElasticsearchAggregationPlan.metricOrder]): one `terms` request
-     * ordered by the metric, on an index whose one primary shard makes the order exact. One search, so no point in
-     * time.
+     * ordered by the metric, on an index whose one primary shard makes the order exact, and beside it a `missing`
+     * aggregation, the null group a `terms` leaves out (#7547), ranked among them by the same order. One search, so no
+     * point in time.
      */
     private fun executeTopN(plan: ElasticsearchAggregationPlan, limit: Int): Flow<ObjectNode> = flow {
         val group = plan.groupSources.single()
-        val terms = group.value().toBucketAggregation(limit, plan.metricAggregations(), plan.metricOrder)
+        val metrics = plan.metricAggregations()
+        val inner = buildMap {
+            put(GROUP_AGGREGATION, group.value().toBucketAggregation(limit, metrics, plan.metricOrder))
+            group.value().missingAggregation(metrics)?.let { put(MISSING_AGGREGATION, it) }
+        }
+        // One scope holds both: the innermost element's, or a match-all filter over the records.
         val aggregation = if (plan.elements.isEmpty()) {
-            terms
+            Aggregation.of { builder -> builder.filter { it.matchAll { all -> all } }.aggregations(inner) }
         } else {
-            plan.elementAggregations(mapOf(GROUP_AGGREGATION to terms)).values.single()
+            plan.elementAggregations(inner).values.single()
         }
         val response = search(plan, null, aggregation)
-        response.innermost(plan).getValue(GROUP_AGGREGATION)
-            .keyedBuckets(group.name(), limit, complete = false)
-            .forEach { bucket ->
-                emit(
-                    linkedMapOf<String, Any?>(group.name() to bucket.key).toObjectNode()
-                        .setAll(plan.toRow(bucket.docCount, bucket.aggregations)),
-                )
-            }
+        val scope = if (plan.elements.isEmpty()) {
+            response.aggregations().getValue(ROOT_AGGREGATION).filter().aggregations()
+        } else {
+            response.innermost(plan)
+        }
+        val buckets = scope.getValue(GROUP_AGGREGATION).keyedBuckets(group.name(), limit, complete = false)
+        plan.ranked(buckets, scope[MISSING_AGGREGATION].nullGroup()).take(limit).forEach { bucket ->
+            emit(
+                linkedMapOf<String, Any?>(group.name() to bucket.key).toObjectNode()
+                    .setAll(plan.toRow(bucket.docCount, bucket.aggregations)),
+            )
+        }
+    }
+
+    /** [buckets], in [ElasticsearchAggregationPlan.metricOrder], with [nullGroup] where that order puts it. */
+    private fun ElasticsearchAggregationPlan.ranked(buckets: List<KeyedBucket>, nullGroup: KeyedBucket?): List<KeyedBucket> {
+        if (nullGroup == null) return buckets
+        val at = buckets.indexOfFirst { precedes(nullGroup, it) }.takeIf { it >= 0 } ?: buckets.size
+        return buckets.subList(0, at) + nullGroup + buckets.subList(at, buckets.size)
+    }
+
+    /**
+     * Whether [nullGroup] comes before [other] in the top-N's order: each path in its direction, the null key before
+     * every other ascending, as the composite and the core order it. The order ends with the key, so it decides.
+     */
+    private fun ElasticsearchAggregationPlan.precedes(nullGroup: KeyedBucket, other: KeyedBucket): Boolean {
+        metricOrder.forEach { order ->
+            val path = order.name()
+            val comparison = if (path == KEY_ORDER) -1 else nullGroup.orderValue(path).compareTo(other.orderValue(path))
+            val directed = if (order.value() == SortOrder.Desc) -comparison else comparison
+            if (directed != 0) return directed < 0
+        }
+        return false
+    }
+
+    /** The value a `terms` order path reads of this bucket: its documents, a filter's documents or a cardinality. */
+    private fun KeyedBucket.orderValue(path: String): Long {
+        if (path == COUNT_ORDER) return docCount
+        val names = path.split('>')
+        var scope = aggregations
+        names.dropLast(1).forEach { scope = scope.getValue(it).filter().aggregations() }
+        val metric = scope.getValue(names.last())
+        return if (metric.isFilter) metric.filter().docCount() else metric.cardinality().value()
     }
 
     /**

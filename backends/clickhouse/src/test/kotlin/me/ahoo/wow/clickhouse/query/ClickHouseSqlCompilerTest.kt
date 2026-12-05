@@ -305,13 +305,19 @@ class ClickHouseSqlCompilerTest {
         grouped(AggregationGroup.Terms(NOTE, "g", missingKey = "none")).assert()
             .contains("ifNull(`note`, {p0:String}) AS __g0")
         grouped(AggregationGroup.Terms(alias = "g", expression = AggregationExpression.Field(QUANTITY))).assert()
-            .contains("toFloat64(`quantity`) AS __g0").contains("WHERE isNotNull(__g0)")
+            .contains("toFloat64(`quantity`) AS __g0").doesNotContain("isNotNull(__g0)")
+        // A decimal column is bucketed in its decimals (#7586); every histogram keeps its NULL group (#7547).
         grouped(AggregationGroup.Histogram(AMOUNT, "g", 10.0)).assert()
-            .contains("floor(toFloat64(`amount`) / toFloat64(10.0)) * toFloat64(10.0) AS __g0")
+            .contains(
+                "toDecimal256(`amount`, 2) - positiveModulo(toDecimal256(`amount`, 2), toDecimal256('10.00', 2)) AS __g0",
+            )
+            .doesNotContain("isNotNull(__g0)")
+        grouped(AggregationGroup.Histogram(QUANTITY, "g", 0.25)).assert()
+            .contains("toDecimal256(`quantity`, 2) - positiveModulo(toDecimal256(`quantity`, 2), toDecimal256('0.25', 2))")
         grouped(
             AggregationGroup.Histogram(alias = "g", interval = 2.0, expression = AggregationExpression.Field(QUANTITY))
         )
-            .assert().contains("floor(toFloat64(`quantity`) / toFloat64(2.0))")
+            .assert().contains("floor(toFloat64(`quantity`) / toFloat64(2.0))").doesNotContain("isNotNull(__g0)")
     }
 
     // One table of every metric's translation reads best as a single list.

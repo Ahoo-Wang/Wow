@@ -20,6 +20,7 @@ import me.ahoo.wow.api.query.AggregationElement
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
@@ -101,6 +102,52 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
             fixture.aggregate(terms).map { "terms " + canonical(it) }.sorted() +
                 fixture.aggregate(AggregationQuery(elements = lines, metrics = listOf(count)))
                     .map { "count " + canonical(it) }
+        }
+    }
+
+    @Test
+    fun `matrix - the null group of a top-N by count and of element groups under a root group`() = blocking {
+        val fixture = given(
+            listOf(
+                snapshot("n1", """{"name":"N1","lines":[{"sku":"A","price":12},{"price":3}]}"""),
+                snapshot("n2", """{"name":"N2","status":null,"lines":[{"sku":"A"},{"sku":"B","price":4}]}"""),
+                snapshot("n3", """{"name":"N3","lines":[{"price":25}]}"""),
+                snapshot("n4", """{"name":"N4","status":"NEW","lines":[]}"""),
+                snapshot("n5", """{"name":"N5","status":"NEW","lines":[{"sku":"B","price":7}]}"""),
+                snapshot("n6", """{"name":"N6","status":"PAID"}"""),
+            ),
+        )
+        val count = AggregationMetric.Count("n")
+        val n = QueryField("n")
+        cell(SnapshotMatrixKnown.NULL_GROUP) {
+            // A top-N by count: the storage's native one where it has it (Elasticsearch on one primary shard).
+            val top = listOf(Sort.Direction.DESC, Sort.Direction.ASC).flatMap { direction ->
+                fixture.aggregate(
+                    AggregationQuery(
+                        groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
+                        metrics = listOf(count),
+                        sort = listOf(Sort(n, direction)),
+                        limit = 2,
+                    ),
+                ).map { "top ${direction.name.lowercase()} " + canonical(it) }
+            }
+            // Element groups under a root group, in the order of their keys.
+            val root = AggregationGroup.Terms(STATUS, "status", scope = AggregationGroupScope.ROOT)
+            val lines = listOf(AggregationElement(QueryField("state.lines")))
+            val inner = listOf(
+                "terms" to AggregationGroup.Terms(QueryField("sku"), "sku"),
+                "histogram" to AggregationGroup.Histogram(QueryField("price"), "bucket", 10.0),
+            ).flatMap { (label, group) ->
+                fixture.aggregate(
+                    AggregationQuery(
+                        elements = lines,
+                        groupBy = listOf(root, group),
+                        metrics = listOf(count),
+                        sort = listOf(Sort(QueryField("status"), Sort.Direction.ASC), Sort(QueryField(group.alias), Sort.Direction.ASC)),
+                    ),
+                ).map { "inner $label " + canonical(it) }
+            }
+            top + inner
         }
     }
 
@@ -278,6 +325,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     internal companion object {
         val NAME = QueryField("state.name")
         val QUANTITY = QueryField("state.quantity")
+        val STATUS = QueryField("state.status")
         val HTTP = QueryCaller(entry = QueryEntry.HTTP)
         const val LIMIT = 10
         const val TWO_POW_53 = 9.007199254740992E15
