@@ -105,7 +105,7 @@ class KernelBatchObservationTest {
 
     /**
      * The log, whose [appendAll] commits only the first [commits] streams when set, the others conflicting, as when
-     * another node committed at their versions; whose [appendAll] throws [failure] when set; and whose reads of a
+     * another node committed at their versions; whose appends throw [failure], or answer [unwritable], when set; and whose reads of a
      * state throw [unreadable] when set.
      */
     private class ScriptedLog(private val delegate: EventLog = InMemoryEventLog()) : EventLog by delegate {
@@ -113,8 +113,18 @@ class KernelBatchObservationTest {
         var failure: Exception? = null
         var unreadable: Exception? = null
 
+        /** What each append answers, writing nothing, when set: [AppendOutcome.Unwritable] with it. */
+        var unwritable: Exception? = null
+
+        override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+            failure?.let { throw it }
+            unwritable?.let { return AppendOutcome.Unwritable(it) }
+            return delegate.append(stream, transport)
+        }
+
         override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
             failure?.let { throw it }
+            unwritable?.let { cause -> return streams.map { AppendOutcome.Unwritable(cause) } }
             val commits = commits ?: return delegate.appendAll(streams)
             return streams.mapIndexed { at, append ->
                 if (at < commits) delegate.append(append.stream, append.transport) else AppendOutcome.Conflict(at)
@@ -366,6 +376,29 @@ class KernelBatchObservationTest {
             "execute command-2 failed IOException",
         )
     }
+
+    @Test
+    fun `a stream the store cannot take should be observed as the same failure thrown, in a batch and alone`(): Unit =
+        runBlocking {
+            // #7622: each stream answered with what its append alone throws is observed as that failure, not named.
+            create()
+            val observed = listOf<(Exception) -> Unit>(
+                { cause -> log.failure = cause },
+                { cause -> log.unwritable = cause },
+            ).map { refuse ->
+                refuse(IllegalStateException("The collection does not exist."))
+                val batch = kernel.executeBatch(cartModel, listOf(queued(AddItem("a", 1)), queued(AddItem("b", 1))))
+                val alone = runCatching { kernel.execute(cartModel, queued(AddItem("c", 1)).command) }
+                log.failure = null
+                log.unwritable = null
+                batch.assert().allMatch { it is BatchOutcome.Failed }
+                alone.exceptionOrNull().assert().isInstanceOf(IllegalStateException::class.java)
+                observer.ended.map { it.replace(Regex("command-\\d+"), "command") }.also { observer.ended.clear() }
+            }
+            observed[1].assert().isEqualTo(observed[0])
+            observed[1].assert()
+                .contains("append 2 failed IllegalStateException", "execute command failed IllegalStateException")
+        }
 
     @Test
     fun `a batch that fails before it decides should fail the first command's execution, as execute fails it`():

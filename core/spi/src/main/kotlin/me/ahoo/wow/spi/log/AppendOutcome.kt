@@ -21,7 +21,9 @@ import me.ahoo.wow.api.annotation.WowSpi
  * How an append ended. Every expected result is a value; only a defect is an exception.
  *
  * Cases may be added in a minor release, so a `when` over it keeps an `else` branch. The
- * `else` reads a case as [Unknown]: whether the stream committed is not known, and reading it back tells.
+ * `else` reads a case as [Unknown]: whether the stream committed is not known, and reading it back tells. That is
+ * safe for every case, since it never takes a stream that may have committed as one that did not; a caller that can
+ * tell a case answers it as the case says ([Unwritable]: as the failure its [Unwritable.cause] is).
  */
 @WowSpi
 sealed interface AppendOutcome {
@@ -136,6 +138,35 @@ sealed interface AppendOutcome {
             /** A Rejected of the given fields; parameters added later come last, with a default. */
             @JvmStatic
             fun of(cause: Throwable): Rejected = Rejected(cause)
+        }
+    }
+
+    /**
+     * The store, as it now stands, cannot take the stream, and the stream was surely not appended: its aggregate's
+     * collection or table is one the store cannot make sure of (one missing where the schema is not made, a grant
+     * missing, keys or a format that do not match). [cause] is what an [EventLog.append] of that stream alone throws.
+     * A group ([EventLog.appendAll]) answers each stream of such an aggregate type with it, and goes on with the
+     * others. Unlike [Rejected], the same append may be taken once an operator changes the store.
+     *
+     * A caller answers it as it answers [cause] thrown by [EventLog.append]: nothing is read back. A caller that does
+     * not know the case may read it as [Unknown], which is safe ([AppendOutcome]), but never does so when it can tell.
+     *
+     * Fields may be added: construct one with [of]; the constructor is internal to Wow.
+     */
+    class Unwritable @InternalWowApi constructor(val cause: Throwable) : AppendOutcome {
+        override fun equals(other: Any?): Boolean =
+            this === other || other is Unwritable && valueFields() == other.valueFields()
+
+        override fun hashCode(): Int = valueFields().hashCode()
+
+        override fun toString(): String = "Unwritable(cause=$cause)"
+
+        private fun valueFields(): List<Any?> = listOf(cause)
+
+        companion object {
+            /** An Unwritable of the given fields; parameters added later come last, with a default. */
+            @JvmStatic
+            fun of(cause: Throwable): Unwritable = Unwritable(cause)
         }
     }
 }

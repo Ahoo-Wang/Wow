@@ -103,6 +103,9 @@ internal class InstanceAppends(
         val outcomes = stats.timed(stats.append) {
             logOf(plan.target.context).appendAll(records.flatten().map { Append.of(it) })
         }
+        // A stream the log cannot take as it stands: the import fails with what its append alone throws, before it
+        // claims the type's walk, as when the group threw it.
+        outcomes.firstNotNullOfOrNull { (it as? AppendOutcome.Unwritable)?.cause }?.let { throw it }
         claimImport(plan.target)
         var at = 0
         instances.forEachIndexed { index, instance ->
@@ -254,6 +257,9 @@ internal class InstanceAppends(
                     "9.x stream ${stream.id}: the log refuses ${attempt.ref} v${attempt.version}: " +
                         "${outcome.cause.message}",
                 ).apply { initCause(outcome.cause) }
+
+                // What the log throws for that stream alone: the import fails with it, as an append that threw.
+                is AppendOutcome.Unwritable -> throw outcome.cause
             }
         }
     }

@@ -27,10 +27,14 @@ import me.ahoo.wow.runtime.access.AccessWalking
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalk.Companion.IMPORTING
 import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -183,6 +187,28 @@ class ImportWalkTest {
         }
         EventStreamImporter(service.events, NineXExample.plan, { holdsNone }, service.checkpoints).importAll(order)
         service.stamped().assert().isNotEmpty()
+        service.log.walk(type).assert().isNull()
+    }
+
+    @Test
+    fun `an import whose log cannot take the type fails with the refusal, and claims no walk`(): Unit = runBlocking {
+        val service = Service()
+        // #7622: the type's store is there but refused as it stands: its group answers each stream Unwritable and an
+        // append alone throws. The import fails before it claims the walk, as when the group threw.
+        val refusal = IllegalStateException("The collection does not exist.")
+        val refusing = object : EventLog by service.log, AccessWalks by service.log {
+            override suspend fun holds(type: AggregateType): Boolean = true
+
+            override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
+                throw refusal
+
+            override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
+                streams.map { AppendOutcome.Unwritable.of(refusal) }
+        }
+        val importer = EventStreamImporter(service.events, NineXExample.plan, { refusing }, service.checkpoints)
+        // The refusal itself, or its copy under coroutine stack-trace recovery.
+        assertThrows<IllegalStateException> { runBlocking { importer.importAll(order) } }.message
+            .assert().isEqualTo(refusal.message)
         service.log.walk(type).assert().isNull()
     }
 }

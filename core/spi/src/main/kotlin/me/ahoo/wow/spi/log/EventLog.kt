@@ -72,7 +72,10 @@ interface EventLog {
      * queued (group commit): a backend may commit them together to share the round trips, as long as every
      * outcome is what [append] would have returned:
      * a stream the backend refuses ([AppendOutcome.Rejected]) fails alone, and a group whose commit is unknown is
-     * [AppendOutcome.Unknown] for each stream, never appended again one by one.
+     * [AppendOutcome.Unknown] for each stream, never appended again one by one. Where [append] throws because the store,
+     * as it now stands, cannot take a stream's aggregate type (a collection or table it cannot make sure of), the group
+     * answers each stream of that type [AppendOutcome.Unwritable], carrying what [append] throws, and goes on with the
+     * other types; a group of such streams alone is answered so too, never thrown.
      *
      * Several streams of one aggregate come in consecutive versions, in order (a kernel's batch of the commands its
      * aggregate had queued). They commit as a prefix: once one of them does not commit, the

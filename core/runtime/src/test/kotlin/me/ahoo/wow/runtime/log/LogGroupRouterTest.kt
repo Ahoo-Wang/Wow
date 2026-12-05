@@ -161,6 +161,30 @@ class LogGroupRouterTest {
             assertThrows<CancellationException> { runBlocking { cancelling.appendAll(streams) } }
         }
 
+    @Test
+    fun `a group's share the store cannot take is answered by its log, and the shares after it go on`(): Unit =
+        runBlocking {
+            // #7622: a share of refused streams alone is answered, not thrown, so it neither throws the call nor
+            // makes the shares after it unknown.
+            val refused = IllegalStateException("The collection does not exist.")
+            val unwritable = object : EventLog by grouped {
+                override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
+                    streams.map { AppendOutcome.Unwritable(refused) }
+            }
+            val third = InMemoryEventLog(PARTITIONS)
+            val router = LogGroupRouter(default, mapOf(invoices to unwritable, receipts to third))
+            val streams = listOf(
+                stream(invoices.ref("t", "i-1")),
+                stream(orders.ref("t", "o-1")),
+                stream(receipts.ref("t", "r-1")),
+            )
+            val outcomes = router.appendAll(streams.map { Append.of(it) })
+            outcomes[0].assert().isEqualTo(AppendOutcome.Unwritable(refused))
+            outcomes[1].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            outcomes[2].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            third.read(receipts.ref("t", "r-1")).toList().size.assert().isEqualTo(1)
+        }
+
     /** A group's log whose every group commit throws [failure]. */
     private fun failing(failure: Exception): EventLog = object : EventLog by grouped {
         override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
