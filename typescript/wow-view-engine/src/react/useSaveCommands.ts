@@ -592,33 +592,33 @@ function useInstanceWrites(
       instanceId
         ? run(
             'view.rename.failed',
-            () => engine.rename(instanceId, title),
+            aside(false, () => engine.rename(instanceId, title)),
             null,
           )
         : Promise.resolve(null),
-    [engine, instanceId, run],
+    [aside, engine, instanceId, run],
   );
   const changeAudience = useCallback(
     (audience: ViewAudience) =>
       instanceId
         ? run(
             'view.changeAudience.failed',
-            () => engine.changeAudience(instanceId, audience),
+            aside(false, () => engine.changeAudience(instanceId, audience)),
             null,
           )
         : Promise.resolve(null),
-    [engine, instanceId, run],
+    [aside, engine, instanceId, run],
   );
   const remove = useCallback(
     () =>
       instanceId
         ? run(
             'view.delete.failed',
-            () => engine.delete(instanceId).then(() => true),
+            aside(false, () => engine.delete(instanceId).then(() => true)),
             false,
           )
         : Promise.resolve(false),
-    [engine, instanceId, run],
+    [aside, engine, instanceId, run],
   );
   const addToDashboard = useCallback(
     (dashboardId: string) =>

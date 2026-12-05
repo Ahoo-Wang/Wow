@@ -11,6 +11,7 @@
  * limitations under the License.
  */
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -226,5 +227,47 @@ describe('放进仪表盘 whose answer never came back (#8104)', () => {
     await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
     await user.click(within(dialog).getByRole('button', { name: 'Dismiss' }));
     expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('a write sent through the view while it shows an outcome of its own (#8104)', () => {
+  it('keeps 设为共享’s unknown beside the view’s refused save, with 重试 and 放弃', async () => {
+    const { store, engine, user } = await openWorkbench();
+    const [runtime] = engine.openRuntimes();
+    vi.spyOn(store, 'save').mockRejectedValueOnce(
+      new ViewStoreError('INVALID', 'too big'),
+    );
+    await act(async () => {
+      await engine.save(runtime!).catch(() => undefined);
+    });
+    await screen.findByText(/The server refused this write: too big/);
+
+    vi.spyOn(store, 'changeAudience').mockRejectedValueOnce(lost());
+    await user.click(more());
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Make shared' }),
+    );
+
+    // Main: set on no runtime, and the handle dropped.
+    expect(
+      await screen.findByText(
+        'Changing who can see it got no answer; it may already have gone through',
+      ),
+    ).toBeTruthy();
+    // The view's own refusal is still the band's.
+    expect(
+      screen.getByText(/The server refused this write: too big/),
+    ).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/Changing who can see it got no answer/),
+      ).toBeNull(),
+    );
+    expect((await store.get('orders-1')).scope).toBe('shared');
+    expect(
+      [...engine.pendingWrites().values()].map(write => write.kind),
+    ).toEqual(['rejected']);
   });
 });
