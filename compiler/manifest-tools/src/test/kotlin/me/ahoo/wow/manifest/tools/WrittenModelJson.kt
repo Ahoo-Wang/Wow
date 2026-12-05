@@ -18,8 +18,21 @@ import tools.jackson.databind.JsonNode
 
 /**
  * The JSON a mapper wrote, held to the [model] of what it writes: each key written is a name the model's object
- * writes, each name it always writes is there, and each value is of its node's kind; [problems] each. The rows of
- * [WrittenModelTest] read what [me.ahoo.wow.spi.json.StateJson] writes of their fixtures with it.
+ * writes, each name it always writes is there (an external type id beside each value written), no value is written
+ * that the property's inclusion leaves out (a null, an empty text, array or map), and each value is of its node's kind;
+ * [problems] each. The rows of [WrittenModelTest] read what [me.ahoo.wow.spi.json.StateJson] writes of their fixtures
+ * with it.
+ *
+ * What it cannot hold, said here: a scalar's JSON kind (the model names the serializer, and a number under
+ * `@JsonFormat(shape = STRING)` is written as text by a scalar serializer as well); a tree (any JSON is one); a value
+ * written by a member or a serializer of its own ([WrittenNode.Declared]), whose shape the model does not describe;
+ * whether an appended attribute is written (only when the call sets it, by `@JsonAppend`'s default inclusion); a
+ * null under `NON_DEFAULT` on a class, which is written when the class's default instance holds a value there; a
+ * null a value writes that is not null itself (a reference, empty under `NON_NULL` or holding a value that writes
+ * null under any inclusion; a tree's `NullNode`; an enumeration's constant or a `@JsonValue` whose value is null),
+ * which it does not hold as left out; and the JSON of a value of another class where a union's one branch is the class
+ * an abstract type is read as ([WrittenNode.Union.readAs]): the writer writes each value as its own class, which the
+ * model does not name.
  */
 internal class WrittenModelJson(private val model: WrittenModel) {
     val problems = mutableListOf<String>()
@@ -73,6 +86,27 @@ internal class WrittenModelJson(private val model: WrittenModel) {
             problems += "$path: $written, not an object"
             return
         }
+        checkNames(written, owner, placed, names, path)
+        placed.filter { it.kind == WrittenNode.Placed.Kind.PROPERTY }
+            .forEach { checkProperty(written.get(it.name), checkNotNull(it.property), it.name, path) }
+        // An external type id is written beside each value written.
+        placed.filter { it.kind == WrittenNode.Placed.Kind.TYPE_ID }.forEach { place ->
+            val value = placed.first { it.kind == WrittenNode.Placed.Kind.PROPERTY && it.property === place.property }
+                .let { written.get(it.name) }
+            if (value != null && !value.isNull && written.get(place.name) == null) {
+                problems += "$path: no type id ${place.name} beside its value"
+            }
+        }
+    }
+
+    /** Each key [written] holds is a name the model writes: any, beside an any-getter or an object identity. */
+    private fun checkNames(
+        written: JsonNode,
+        owner: WrittenNode.Object,
+        placed: List<WrittenNode.Placed>,
+        names: List<String>,
+        path: String,
+    ) {
         // An any-getter's entries take any name; an object identity's id is no property's.
         val anyName = placed.any { it.kind == WrittenNode.Placed.Kind.ANY_GETTER } ||
             placed.any { Shape.OBJECT_IDENTITY in it.owner.shapes } || Shape.OBJECT_IDENTITY in owner.shapes
@@ -81,15 +115,38 @@ internal class WrittenModelJson(private val model: WrittenModel) {
                 problems += "$path: the key $it, which the model does not write"
             }
         }
-        placed.filter { it.kind == WrittenNode.Placed.Kind.PROPERTY }.forEach { place ->
-            val property = checkNotNull(place.property)
-            val value = written.get(place.name)
-            when {
-                value != null -> check(value, property.node, "$path.${place.name}")
-                property.suppressed == WrittenNode.Suppressed.NEVER ->
-                    problems += "$path: no key ${place.name}, which the model always writes"
+    }
+
+    /** A property's [value] under [name] in its owner at [path]: there unless left out, none its inclusion leaves out. */
+    private fun checkProperty(value: JsonNode?, property: WrittenNode.Property, name: String, path: String) {
+        val at = "$path.$name"
+        when {
+            value == null -> if (property.suppressed == WrittenNode.Suppressed.NEVER) {
+                problems += "$path: no key $name, which the model always writes"
             }
+            value.isNull && leavesOutNull(property) ->
+                problems += "$at: null, which its inclusion ${property.suppressed} leaves out"
+            property.suppressed == WrittenNode.Suppressed.EMPTY && isEmpty(value, property.node) ->
+                problems += "$at: $value, which its inclusion EMPTY leaves out"
+            else -> check(value, property.node, at)
         }
+    }
+
+    /**
+     * Whether [property]'s inclusion leaves out each null written under it: Jackson leaves out a null itself only, so
+     * not where the value is not null but writes one (a reference, empty or holding a value that writes null; a tree's
+     * `NullNode`; an enumeration's constant or a `@JsonValue` whose value is null).
+     */
+    private fun leavesOutNull(property: WrittenNode.Property): Boolean = when (property.node) {
+        is WrittenNode.Enum, is WrittenNode.Declared, is WrittenNode.Reference, is WrittenNode.Tree -> false
+        else -> property.suppressed in NULL_LEFT_OUT
+    }
+
+    /** A value its serializer calls empty: an empty text of a scalar, an empty array, an empty map (not a bean). */
+    private fun isEmpty(value: JsonNode, node: WrittenNode): Boolean = when (node) {
+        is WrittenNode.Scalar -> value.isString && value.asString().isEmpty()
+        is WrittenNode.Array, is WrittenNode.Map -> value.isContainer && value.isEmpty
+        else -> false
     }
 
     private fun checkUnion(written: JsonNode, union: WrittenNode.Union, path: String) {
@@ -125,5 +182,14 @@ internal class WrittenModelJson(private val model: WrittenModel) {
         node.isBoolean -> WrittenNode.JsonKind.BOOLEAN
         node.isIntegralNumber -> WrittenNode.JsonKind.INTEGER
         else -> WrittenNode.JsonKind.NUMBER
+    }
+
+    private companion object {
+        /** The inclusions that always leave a null out. */
+        val NULL_LEFT_OUT = setOf(
+            WrittenNode.Suppressed.NULL,
+            WrittenNode.Suppressed.ABSENT,
+            WrittenNode.Suppressed.EMPTY,
+        )
     }
 }

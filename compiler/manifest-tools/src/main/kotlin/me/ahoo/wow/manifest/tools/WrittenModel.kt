@@ -129,7 +129,8 @@ internal sealed interface WrittenNode {
      * the [node] of its value. [written] whether the writer writes it, [read] how the reader reads it (null for not at
      * all) and [required] whether the reader requires it; [suppressed] the values it is not written for; [unwrapped]
      * the prefix and suffix its `@JsonUnwrapped` gives, when it is unwrapped, its [node] then the object written in its
-     * owner's place under the names written there ([WrittenModel.writtenOf] places them); [ownSerializer] the class
+     * owner's place under the names written there ([WrittenModel.writtenOf] places them), or, for a value only read,
+     * read there (a write-only one, which nothing places); [ownSerializer] the class
      * of the serializer it is written by when that is not the one its value's type has (a property's `@JsonSerialize` or `@JsonFormat`, a module's choice);
      * [sensitive] whether it carries `@Sensitive`, itself, through an annotation class or on its value's class;
      * [writeOnlyMark] whether a member Jackson holds for it says `WRITE_ONLY`; [shapes] the shapes its writer's or
@@ -214,9 +215,16 @@ internal sealed interface WrittenNode {
 
     /**
      * A polymorphic value: its [typeId] (null for a sealed type with none, written as its subclass without an id) and
-     * the [branches] a value is written as.
+     * the [branches] a value is written as; [readAs] where its one branch is the class the reader reads an abstract type
+     * as (`@JsonDeserialize(as = …)`), which no type id names: the writer writes each value as its own class, which may
+     * be another, so the branch says what the reader reads and needs, not what every value writes.
      */
-    data class Union(override val type: JavaType, val typeId: TypeId?, val branches: List<Branch>) : WrittenNode
+    data class Union(
+        override val type: JavaType,
+        val typeId: TypeId?,
+        val branches: List<Branch>,
+        val readAs: Boolean = false,
+    ) : WrittenNode
 
     /** How a union writes its type id: where ([inclusion]), under which [property], and of which kind ([id]). */
     data class TypeId(val inclusion: TypeIdInclusion, val property: String?, val id: TypeIdKind)

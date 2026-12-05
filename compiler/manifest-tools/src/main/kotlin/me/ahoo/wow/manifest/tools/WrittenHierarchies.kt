@@ -14,15 +14,19 @@
 package me.ahoo.wow.manifest.tools
 
 import tools.jackson.databind.BeanProperty
+import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
 import java.lang.reflect.Modifier
 
 /**
- * The classes the walk ([WrittenModelWalk]) finds a polymorphic value written as, through [writing]'s introspection:
- * its subtypes the writer names.
+ * The classes the walk ([WrittenModelWalk]) finds a polymorphic value written and read as, through [writing]'s and
+ * [reading]'s introspection: its subtypes the writer names, and the one class the reader reads an abstract type as.
  */
-internal class WrittenHierarchies(private val writing: SerializationContext) {
+internal class WrittenHierarchies(
+    private val writing: SerializationContext,
+    private val reading: DeserializationContext,
+) {
     private val config = writing.config
     private val introspector = config.annotationIntrospector
 
@@ -45,6 +49,42 @@ internal class WrittenHierarchies(private val writing: SerializationContext) {
         val subtypes = attempt { introspector.findSubtypes(config, annotated) }.orEmpty()
             .map { it.type }.filter { type.isAssignableFrom(it) }
         return (listOf(type).filterNot(::isAbstract) + subtypes.flatMap { leavesOf(it, seen) }).distinct()
+    }
+
+    /**
+     * The class the reader reads a value of abstract [type] as, at [property], as its deserializer cache finds it: the
+     * property's `@JsonDeserialize(as = …)` where [type] is the property's own type, its `contentAs` where [type] is the
+     * content of the property's own container or reference [holder] (not deeper); then the class the reader's
+     * configuration maps the type to; then the `as` on that class. None where a deserializer of the property's own (its
+     * `using` at its own type, its `contentUsing` at its content) or of the class's own reads it, or where it names no
+     * class, an abstract class or a class that is no subtype: Jackson reads such a value nowhere (it cannot construct
+     * it, or refuses to narrow the type).
+     */
+    fun readClassesOf(type: JavaType, property: BeanProperty?, holder: JavaType?): List<Class<*>> {
+        val reads = reading.config
+        val introspector = reads.annotationIntrospector
+        val refined = attempt {
+            val member = property?.member
+            val own = property?.type
+            // None where a deserializer of the property's own reads it, which comes before any `as`.
+            val byProperty = when {
+                member == null -> type
+                holder == null && type == own -> {
+                    if (introspector.findDeserializer(reads, member) != null) return emptyList()
+                    introspector.refineDeserializationType(reads, member, type)
+                }
+                holder != null && holder == own -> {
+                    if (introspector.findContentDeserializer(reads, member) != null) return emptyList()
+                    introspector.refineDeserializationType(reads, member, holder).contentType
+                }
+                else -> type
+            }
+            val mapped = if (byProperty.isAbstract) reads.mapAbstractType(byProperty) else byProperty
+            val annotated = reads.classIntrospectorInstance().introspectClassAnnotations(mapped)
+            if (introspector.findDeserializer(reads, annotated) != null) return emptyList()
+            introspector.refineDeserializationType(reads, annotated, mapped)
+        } ?: return emptyList()
+        return listOf(refined.rawClass).filter { it != type.rawClass && !isAbstract(it) }
     }
 
     /** Whether [type] is an application's abstract class or interface, whose values are written as their own classes. */
