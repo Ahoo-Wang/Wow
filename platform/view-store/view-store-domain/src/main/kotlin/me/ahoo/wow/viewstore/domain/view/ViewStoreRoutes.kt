@@ -40,9 +40,7 @@ class ViewStoreRoutes(private val reads: ViewReads) {
 
     /**
      * The view [id] as the caller reads it: its own personal view, else a shared view of its tenant, else a system
-     * view of its tenant and application; `view-store.not-found` when none is. A caller acting as a reserved owner
-     * reads that owner's views alone (#7333, #7511): `(shared)` the shared ones, and `(system)`, under the tenant
-     * `(platform)` any caller may name, no saved view but the system views, never the platform's shared ones.
+     * view of its tenant and application; `view-store.not-found` when none is.
      */
     @ServiceRoute(
         method = RouteMethod.GET,
@@ -53,7 +51,9 @@ class ViewStoreRoutes(private val reads: ViewReads) {
     suspend fun view(call: RouteCall, id: String): ViewEntry {
         val appId = call.appId()
         val owner = call.scope.ownerId
-        // A caller acting as a reserved owner has no personal view, and reads what that owner names alone.
+        // A caller acting as a reserved owner has no personal view, and reads that owner's views alone (#7333,
+        // #7511): `(shared)` the shared ones; `(system)`, under the tenant `(platform)` any caller may name, no saved
+        // view but the system views, never the platform's shared ones. (Not in the KDoc: the Manifest takes it.)
         val owners = if (owner != null && ViewStoreContext.isReserved(owner)) {
             setOf(owner)
         } else {
