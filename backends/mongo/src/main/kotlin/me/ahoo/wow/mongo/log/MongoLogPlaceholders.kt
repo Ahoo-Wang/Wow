@@ -156,7 +156,9 @@ internal class MongoLogPlaceholders(
             val staying = if (deadline == null) stays(collection, partition, sequence, reason, since) else null
             when {
                 deadline != null -> later(collection, refusal, what)
-                staying != null -> waits(collection, refusal, what, staying)
+                // A wait that only lasts until the append's timeout has its own warning: it hides no lasting one.
+                staying != null ->
+                    waits(collection, refusal, what, staying, if (staying == APPLYING) APPLIES else WAITS)
                 else -> return elsewhere(
                     collection,
                     refusal,
@@ -388,7 +390,8 @@ internal class MongoLogPlaceholders(
      * the tail, which waits at it; null when it may go into another collection, no stream being able to land at it:
      * its stream surely did not land ([GAP_FAILED]), the stream's append, which left it unfilled first [since], has
      * run past its timeout, so no attempt of its insert can still apply (each carries what is left of that timeout as
-     * its bound on the server), and [collection] holds nothing at its position, read on its primary as it stands
+     * its bound on the server, `maxTimeMS`, which the server enforces where it can interrupt the write: a bound as
+     * good as the server keeps it), and [collection] holds nothing at its position, read on its primary as it stands
      * there (`local`). The server's last answer alone is not enough: a retried insert whose first attempt was applied
      * answers with the retry's refusal, the driver keeping the later failure. A read that fails moves nothing.
      */
@@ -401,7 +404,7 @@ internal class MongoLogPlaceholders(
     ): String? {
         if (reason != GAP_FAILED) return "its stream's write is unknown"
         if (since == null || since.elapsedNow() < collections.appendMillis.milliseconds) {
-            return "its stream's append may still be applying an attempt"
+            return APPLYING
         }
         val id = positionId(partition, sequence)
         val found = try {
@@ -424,10 +427,16 @@ internal class MongoLogPlaceholders(
 
     /**
      * Warns that [collection] refused [what] for want of a grant ([refusal]), which stays there for the tail, which
-     * waits at it, [because] a stream may still land there or that could not be told.
+     * waits at it, [because] a stream may still land there or that could not be told, under [kind].
      */
-    private fun waits(collection: AggregateCollection, refusal: MongoException, what: String, because: String) =
-        refused(collection, refusal, WAITS) {
+    private fun waits(
+        collection: AggregateCollection,
+        refusal: MongoException,
+        what: String,
+        because: String,
+        kind: String,
+    ) =
+        refused(collection, refusal, kind) {
             "$what is left to the tail, which waits at it while a stream may still land there: $because"
         }
 
@@ -437,8 +446,8 @@ internal class MongoLogPlaceholders(
      */
     private fun later(collection: AggregateCollection, refusal: MongoException, what: String) =
         refused(collection, refusal, LATER) {
-            "$what is left to the tail, which writes it again after its grace, in another collection once no stream " +
-                "can land there"
+            "$what is left to the tail, which writes it again after its grace, and into another collection only " +
+                "where no stream can still land there"
         }
 
     /**
@@ -512,6 +521,10 @@ internal class MongoLogPlaceholders(
         const val WAITS = "waits"
         const val LATER = "later"
         const val SEALS = "seals"
+        const val APPLIES = "applies"
+
+        /** Why a placeholder waits only until its append's timeout has passed ([stays]). */
+        const val APPLYING = "its stream's append may still be applying an attempt"
     }
 
     /** A sequence of [partition] that holds no stream, and why. */

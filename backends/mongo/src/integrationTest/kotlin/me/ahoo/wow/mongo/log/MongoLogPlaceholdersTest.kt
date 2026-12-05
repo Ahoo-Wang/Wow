@@ -40,6 +40,7 @@ import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
 
@@ -212,28 +213,32 @@ class MongoLogPlaceholdersTest {
 
     @Test
     fun `a placeholder refused for want of a grant while its stream's append may still apply waits for the tail there`() {
-        // An attempt of the stream's insert may still be queued on the server within the append's timeout.
+        // An attempt of the stream's insert may still be queued on the server within the append's timeout: a second
+        // short of it, or with no mark of when the append left it, the placeholder stays, unread.
         val inserts = ArrayList<List<Document>>()
         val finds = ArrayList<Bson>()
         placeholdersOn()
-        val (placeholders, collection) = placeholdersOn(ungranted(inserts, find = { finds += it }))
+        val (placeholders, collection) =
+            placeholdersOn(ungranted(inserts, refused = setOf(1, 2, 3), find = { finds += it }))
+        val young = TimeSource.Monotonic.markNow() - (APPEND_MILLIS - 1_000).milliseconds
 
         val warned = warningsOf(collection) {
-            placeholders.fill(
-                collection,
-                0,
-                SEQUENCE,
-                MongoEventLog.GAP_FAILED,
-                deadline = null,
-                since = TimeSource.Monotonic.markNow(),
-            )
+            placeholders.fill(collection, 0, SEQUENCE, MongoEventLog.GAP_FAILED, deadline = null, since = young)
+            placeholders.fill(collection, 0, SEQUENCE + 1, MongoEventLog.GAP_FAILED, deadline = null)
+            placeholders.fill(collection, 0, SEQUENCE + 2, MongoEventLog.GAP_UNKNOWN, deadline = null)
         }
 
-        inserts.size.assert().describedAs("placeholder inserts tried").isEqualTo(1)
+        inserts.size.assert().describedAs("placeholder inserts tried").isEqualTo(3)
         finds.assert().describedAs("reads of the log").isEmpty()
-        inCart(SEQUENCE).assert().isEmpty()
-        verify(exactly = 1) { sequencer.unfilled(0, SEQUENCE, collection.name, MongoEventLog.GAP_FAILED) }
-        warned.map { it.formattedMessage }.single().assert().contains("may still be applying an attempt")
+        listOf(SEQUENCE, SEQUENCE + 1).forEach { sequence ->
+            inCart(sequence).assert().isEmpty()
+            verify(exactly = 1) { sequencer.unfilled(0, sequence, collection.name, MongoEventLog.GAP_FAILED) }
+        }
+        // The wait that lasts until the append's timeout warns once, and does not hide the unknown write's.
+        warned.map { it.formattedMessage }.assert().satisfiesExactly(
+            { it.assert().contains("may still be applying an attempt") },
+            { it.assert().contains("its stream's write is unknown") },
+        )
     }
 
     @Test
