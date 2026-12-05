@@ -254,6 +254,13 @@ open class GtBaseNode<T>(val value: T?)
 
 class GtSubNode<T>(value: T?, val next: GtBaseNode<List<T>>?) : GtBaseNode<T>(value)
 
+/** A concrete class with a type id, grown through the subtype it lists: the walk takes a union of both. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+@JsonSubTypes(JsonSubTypes.Type(GtTypedSub::class, name = "sub"))
+open class GtTypedBase<T>(val value: T?)
+
+class GtTypedSub<T>(value: T?, val next: GtTypedBase<List<T>>?) : GtTypedBase<T>(value)
+
 /** Grown only through properties written and read by converters of their own: a value's, a list's elements'. */
 class GtConverted<T>(
     val value: T?,
@@ -411,6 +418,7 @@ class GrowingTypesTest {
             GtHoldsOverridden::class.java to true,
             // Not through a subtype of a class without a type id, which the walk never takes.
             GtBaseNode::class.java to false,
+            GtTypedBase::class.java to true,
             GtReadAsSub::class.java to false,
             GtSecondary::class.java to false,
             GtFieldIgnored::class.java to false,
