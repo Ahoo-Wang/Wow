@@ -270,8 +270,9 @@ class CommandCandidate @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // Its command's type alone, not its body, which holds the command's write-only values.
     override fun toString(): String =
-        "CommandCandidate(type=$type, body=$body, ref=$ref, scope=$scope, operator=$operator, caller=$caller)"
+        "CommandCandidate(type=$type, ref=$ref, scope=$scope, operator=$operator, caller=$caller)"
 
     private fun valueFields(): List<Any?> = listOf(type, body, ref, scope, operator, caller)
 

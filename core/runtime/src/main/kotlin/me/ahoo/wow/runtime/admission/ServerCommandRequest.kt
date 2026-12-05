@@ -121,6 +121,7 @@ class ServerCommandRequest @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // Its body as a CommandBody names it, never a value: it holds the write-only values the caller sent.
     override fun toString(): String =
         "ServerCommandRequest(context=$context, aggregate=$aggregate, command=$command, body=$body, " +
             "caller=$caller, aggregateId=$aggregateId, targetScope=$targetScope, requestId=$requestId, " +
@@ -211,7 +212,8 @@ sealed interface CommandBody {
 
         override fun hashCode(): Int = valueFields().hashCode()
 
-        override fun toString(): String = "Tree(node=$node)"
+        // Its size alone: the document holds the write-only values the caller sent.
+        override fun toString(): String = "Tree(size=${node.size()})"
 
         private fun valueFields(): List<Any?> = listOf(node)
 
@@ -232,7 +234,8 @@ sealed interface CommandBody {
 
         override fun hashCode(): Int = valueFields().hashCode()
 
-        override fun toString(): String = "Value(command=$command)"
+        // The command named by its class alone: it holds the command's write-only values.
+        override fun toString(): String = "Value(command=${command.javaClass.name})"
 
         private fun valueFields(): List<Any?> = listOf(command)
 

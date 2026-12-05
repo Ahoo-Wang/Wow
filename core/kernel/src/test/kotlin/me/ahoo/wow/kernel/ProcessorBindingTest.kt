@@ -35,6 +35,9 @@ import org.junit.jupiter.api.Test
 
 /** Decision D149: the runtime-agnostic pieces a generated processor binding builds on. */
 class ProcessorBindingTest {
+    /** A command body with a value a log must not hold. */
+    data class Pinned(val locker: String, val pin: String)
+
     private val order = AggregateType("shop", "order")
     private val cart = AggregateType("shop", "cart")
     private val event = StateEvent(
@@ -285,9 +288,14 @@ class ProcessorBindingTest {
         requestsOf(sequenceOf(request)).assert().containsExactly(request)
         requestsOf(flowOf(request, request)).assert().containsExactly(request, request)
         assertThrownBy<InvalidDerivedRequestException> { runBlocking { requestsOf("x") } }
-            .hasMessageContaining("A saga derives command requests, not x")
+            .hasMessageContaining("A saga derives command requests, not a java.lang.String.")
         assertThrownBy<InvalidDerivedRequestException> { runBlocking { requestsOf(listOf(request, 1)) } }
-            .hasMessageContaining("A saga derives command requests, not 1")
+            .hasMessageContaining("A saga derives command requests, not a java.lang.Integer.")
+        // A body returned in a request's place is named by its class, never its values (#7658).
+        assertThrownBy<InvalidDerivedRequestException> { runBlocking { requestsOf(Pinned("l-1", "1234")) } }
+            .hasMessage("A saga derives command requests, not a ${Pinned::class.java.name}.")
+        assertThrownBy<InvalidDerivedRequestException> { runBlocking { requestsOf(listOf(request, null)) } }
+            .hasMessage("A saga derives command requests, not null.")
         val command = Command("c", "r", cart.ref("t", "alice"), "x")
         val returned = assertThrownBy<InvalidDerivedRequestException> { runBlocking { requestsOf(command) } }
             .hasMessageContaining("return body.toCommandRequest(id)").actual()
