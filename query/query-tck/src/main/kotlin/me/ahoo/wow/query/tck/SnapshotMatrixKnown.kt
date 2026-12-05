@@ -145,7 +145,16 @@ internal object SnapshotMatrixKnown {
         ),
         // A HAVING compares a metric as its store computed it: an exact sum of 2^53 + 1 is past 2^53, an exact average
         // of 1/3 is not the double 0.3333333333333333.
-        HAVING_EXACTNESS.key to rows("past BIG"),
+        // THIRD's mean, 1/3 to 34 digits, is a third in doubles to the derived metric: tripled, 1.0. FIFTH and TENTH,
+        // 0.2 and 0.1, add in doubles in the windows: a total of 0.30000000000000004, a running average of
+        // 0.15000000000000002.
+        HAVING_EXACTNESS.key to rows(
+            "past BIG",
+            "derived BIG",
+            "derived THIRD",
+            "window FIFTH 0.30000000000000004 0.2",
+            "window TENTH 0.30000000000000004 0.15000000000000002",
+        ),
         SEARCH_TERMS.key to rows("beta -delta [beta, delta]", "\"delta\" beta [beta, delta]"),
         // Rows on every column: no fact of a store says it cannot plan a search under OR yet. #7592 gives MongoDB one
         // to be refused by at admission (its decision); the row then reads that fact, and MongoDB's entry goes.

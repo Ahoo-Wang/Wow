@@ -74,6 +74,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
 import java.time.Duration
+import kotlin.math.pow
 
 /**
  * The SQL each filter operator, group, metric and HAVING form translates to, compiled against a table fixture
@@ -455,16 +456,27 @@ class ClickHouseSqlCompilerTest {
     }
 
     @Test
-    fun `HAVING should compare a metric with a decimal operand and a NULL metric should satisfy no comparison`() {
+    fun `HAVING should compare an exact metric at its own scale and a NULL metric should satisfy no comparison`() {
         COMPARISONS.forEach { (comparison, operator) ->
             aggregate(having = HavingExpression.Condition("orders", comparison, 1.0)).assert()
-                .contains("WHERE ifNull(`orders` $operator toDecimal256('1', 0), 0)")
+                .contains("WHERE ifNull(`orders` $operator toInt256('1'), 0)")
         }
-        // The operand's shortest decimal text: 2^53 and 1/3 exactly as they print; past 76 digits, the double.
+        // A count holds whole numbers: 1.5 rounds toward the operator's side, and no count equals it (#7590).
+        mapOf(
+            ComparisonOperator.GT to "`orders` > toInt256('1')",
+            ComparisonOperator.GTE to "`orders` >= toInt256('2')",
+            ComparisonOperator.LT to "`orders` < toInt256('2')",
+            ComparisonOperator.LTE to "`orders` <= toInt256('1')",
+            ComparisonOperator.EQ to "ifNull(0, 0)",
+            ComparisonOperator.NE to "ifNull(isNotNull(`orders`), 0)",
+        ).forEach { (comparison, sql) ->
+            aggregate(having = HavingExpression.Condition("orders", comparison, 1.5)).assert().contains(sql)
+        }
+        // 2^53 exactly; a tiny operand never scales the count up past 76 digits; past an Int256, the double.
         aggregate(having = HavingExpression.Condition("orders", ComparisonOperator.GT, 9007199254740992.0)).assert()
-            .contains("`orders` > toDecimal256('9007199254740992', 0)")
-        aggregate(having = HavingExpression.Condition("orders", ComparisonOperator.EQ, 1.0 / 3)).assert()
-            .contains("`orders` = toDecimal256('0.3333333333333333', 16)")
+            .contains("`orders` > toInt256('9007199254740992')")
+        aggregate(having = HavingExpression.Condition("orders", ComparisonOperator.GT, 1e-75)).assert()
+            .contains("`orders` > toInt256('0')")
         aggregate(having = HavingExpression.Condition("orders", ComparisonOperator.LT, 1e100)).assert()
             .contains("`orders` < toFloat64(1")
         val composed = HavingExpression.Or(
@@ -480,10 +492,34 @@ class ClickHouseSqlCompilerTest {
             ),
         )
         aggregate(having = composed).assert().contains(
-            "WHERE ((ifNull(`orders` >= toDecimal256('1', 0) AND `orders` <= toDecimal256('2.5', 1), 0) AND " +
-                "ifNull(`orders` = toDecimal256('1', 0) OR `orders` = toDecimal256('2.5', 1), 0)) OR " +
-                "isNull(`orders`) OR isNotNull(`orders`))",
+            "WHERE ((ifNull(`orders` >= toInt256('1') AND `orders` <= toInt256('2'), 0) AND " +
+                "ifNull(`orders` = toInt256('1') OR 0, 0)) OR isNull(`orders`) OR isNotNull(`orders`))",
         )
+    }
+
+    @Test
+    fun `HAVING should compare a Decimal sum at the column's scale and a floating metric in doubles`() {
+        val total = AggregationMetric.Numeric(AggregationFunction.SUM, AggregationExpression.Field(AMOUNT), "total")
+        val mean = AggregationMetric.Numeric(AggregationFunction.AVG, AggregationExpression.Field(QUANTITY), "mean")
+        val metrics = listOf(total, mean)
+        // Decimal(18, 2): 1/3 rounds to two digits on the operator's side; 1e75 has more digits than a Decimal256 holds.
+        aggregate(metrics, HavingExpression.Condition("total", ComparisonOperator.GT, 1.0 / 3)).assert()
+            .contains("`total` > toDecimal256('0.33', 2)")
+        aggregate(metrics, HavingExpression.Condition("total", ComparisonOperator.GTE, 1.0 / 3)).assert()
+            .contains("`total` >= toDecimal256('0.34', 2)")
+        aggregate(metrics, HavingExpression.Condition("total", ComparisonOperator.EQ, 0.25)).assert()
+            .contains("`total` = toDecimal256('0.25', 2)")
+        aggregate(metrics, HavingExpression.Condition("total", ComparisonOperator.LT, 1e75)).assert()
+            .contains("`total` < toFloat64(1")
+        // An average is a Float64 to ClickHouse: the operand is the double, never a Decimal it would round again.
+        aggregate(metrics, HavingExpression.Condition("mean", ComparisonOperator.EQ, 90.33333333333333)).assert()
+            .contains("`mean` = toFloat64(90.33333333333333)")
+        // An integer column's MIN is exact; past what an Int256 holds, the double.
+        val least = AggregationMetric.Numeric(AggregationFunction.MIN, AggregationExpression.Field(QUANTITY), "least")
+        aggregate(listOf(least), HavingExpression.Condition("least", ComparisonOperator.GT, 2.0.pow(255))).assert()
+            .contains("`least` > toFloat64(")
+        aggregate(listOf(least), HavingExpression.Condition("least", ComparisonOperator.GT, 2.0.pow(254))).assert()
+            .contains("`least` > toInt256('${BigDecimal.valueOf(2.0.pow(254)).toBigInteger()}')")
     }
 
     @Test
