@@ -132,6 +132,19 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
     }
 
     @Test
+    fun `a group whose statement fails while it is bound, whatever it throws, is thrown`(): Unit = runBlocking {
+        // Before it is sent: nothing of the call may be written.
+        val context = PostgresFixture.newContext()
+        val defect = RuntimeException("The driver's bind failed.")
+        val log = log(context, at = { it.startsWith("set") }) { sql ->
+            defect.takeIf { sql.startsWith(GROUP_STATEMENT) }
+        }
+        val order = AggregateType(context, "order")
+        val streams = (1..3).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) }
+        assertThrownBy<RuntimeException> { runBlocking { log.appendAll(streams) } }.hasMessage(defect.message)
+    }
+
+    @Test
     fun `a group whose statement fails once sent, whatever it throws, is unknown for every stream`(): Unit =
         runBlocking {
             // Not an SQLException, in the call's first chunk: once its statement was sent it may have committed.
@@ -508,14 +521,23 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
 
     /**
      * A log of [context] with one partition, its table of `order` made sure of, over connections whose statements
-     * fail with what [failureOf] gives for their SQL when they run, and run when it gives null.
+     * fail with what [failureOf] gives for their SQL at the first call [at] takes (by default when they run), and run
+     * when it gives null.
      */
-    private fun log(context: String, failureOf: (String) -> Exception?): PostgresEventLog {
+    private fun log(
+        context: String,
+        at: (String) -> Boolean = { it == "executeQuery" },
+        failureOf: (String) -> Exception?,
+    ): PostgresEventLog {
         PostgresFixture.log(1, context, listOf("order"))
-        return PostgresEventLog(failing(PostgresFixture.dataSource, failureOf), context, 1)
+        return PostgresEventLog(failing(PostgresFixture.dataSource, at, failureOf), context, 1)
     }
 
-    private fun failing(target: DataSource, failureOf: (String) -> Exception?): DataSource =
+    private fun failing(
+        target: DataSource,
+        at: (String) -> Boolean = { it == "executeQuery" },
+        failureOf: (String) -> Exception?,
+    ): DataSource =
         proxy(DataSource::class.java, target) { name, _ ->
             if (name != "getConnection") return@proxy null
             val connection = target.connection
@@ -524,7 +546,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
                 if (method != "prepareStatement" || sql == null) return@proxy null
                 val failure = failureOf(sql)
                 proxy(PreparedStatement::class.java, connection.prepareStatement(sql)) { call, _ ->
-                    if (call == "executeQuery" && failure != null) throw failure else null
+                    if (at(call) && failure != null) throw failure else null
                 }
             }
         }

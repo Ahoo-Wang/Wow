@@ -249,12 +249,14 @@ internal class MongoLogAppender(
             // The insert that failed wrote nothing: no member without an outcome lands now. Those already in [gaps]
             // (held behind one of their aggregate that did not commit, or read as not landed) no write carried: they
             // keep no outcome, answered as such ([appendGroup]). Of the others, not tried or their position taken,
-            // each aggregate's first is unknown and its later ones keep no outcome, answered behind it.
+            // one is unknown only when no member of its aggregate before it lacks an outcome: the later ones keep
+            // none, answered behind the first.
+            val firsts = members.filter { outcomes[it.index] == null }.distinctBy { it.stream.ref }.toSet()
             val untried = members.filter { outcomes[it.index] == null && it !in gaps }
             untried.forEach { gaps.add(it, GAP_FAILED) }
             gaps.write()
             if (outcomes.none { it.mayHaveCommitted() }) throw failure
-            untried.distinctBy { it.stream.ref }.forEach { outcomes[it.index] = AppendOutcome.Unknown(failure) }
+            untried.filter { it in firsts }.forEach { outcomes[it.index] = AppendOutcome.Unknown(failure) }
             return
         }
         gaps.write()
