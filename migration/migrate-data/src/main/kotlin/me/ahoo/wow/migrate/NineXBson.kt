@@ -20,6 +20,7 @@ import org.bson.types.Decimal128
 import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
+import java.math.BigDecimal
 import java.util.Date
 
 /**
@@ -29,7 +30,10 @@ import java.util.Date
 internal object NineXBson {
     private val NODES: JsonNodeFactory = WowJson.mapper.nodeFactory
 
-    /** [value], a BSON value the driver read, as JSON; a `Decimal128` stays an exact decimal. */
+    /**
+     * [value], a BSON value the driver read, as JSON; a `Decimal128` stays an exact decimal, its NaN and infinities
+     * the doubles they are, as a BSON double's read.
+     */
     fun toNode(value: Any?): JsonNode = when (value) {
         null, is BsonUndefined -> NODES.nullNode()
         is Map<*, *> -> NODES.objectNode().also { node ->
@@ -46,7 +50,12 @@ internal object NineXBson {
     }
 
     private fun numberNode(value: Number): JsonNode = when (value) {
-        is Decimal128 -> NODES.numberNode(value.bigDecimalValue())
+        is Decimal128 -> when {
+            value.isNaN || value.isInfinite -> NODES.numberNode(value.toDouble())
+            // `BigDecimal` has no negative zero, which `bigDecimalValue` refuses: `-0.00` reads as its text, `0.00`.
+            value.isNegative -> NODES.numberNode(BigDecimal(value.toString()))
+            else -> NODES.numberNode(value.bigDecimalValue())
+        }
         is Int -> NODES.numberNode(value)
         is Long -> NODES.numberNode(value)
         else -> NODES.numberNode(value.toDouble())

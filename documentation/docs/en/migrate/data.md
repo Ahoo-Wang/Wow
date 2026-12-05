@@ -161,6 +161,7 @@ Stop every 9.x node that writes, and the 9.x compensation service. 9.x may keep 
 
 - **Reserved keys.** A key 9.x holds forever becomes a confirmed reservation of the aggregate whose id its value holds, in the tenant that aggregate's 9.x streams record, and in the namespace and tenancy the map gives. Keys with a time to live, and expired keys, are skipped. A key whose owner cannot be found, or appears in several tenants, is printed as `UNRESOLVED` and not imported.
 - **Unresolved executions.** Each `FAILED` or `PREPARED` execution of the 9.x compensation service becomes a parked aggregate of the mapped V10 subscription, from the failed version, with its retry state and its recoverable mark. After the cut-over, the V10 service retries it, and the ops console lists it. An execution that cannot be placed is printed as `UNRESOLVED`.
+- **Numbers that are not finite.** A 9.x `Decimal128` NaN or infinity reads as a BSON double of that value does. It is imported as Wow's JSON writes it, the string `"NaN"`, `"Infinity"` or `"-Infinity"`. A `Double` or `Float` field of the V10 event reads it, and a `BigDecimal` field refuses it: `check --decode` lists that event, and `snapshot` and `compare` fail its instance. A negative zero (`-0`, `-0.00`) is imported as zero with its scale (`0.00`).
 
 ## 5. Compare
 
@@ -315,6 +316,8 @@ Until V10 writes anything, rolling back is switching traffic back to 9.x. Once V
 4. Start 9.x. Its snapshots still show the state before the exported streams until 9.x writes those aggregates again or regenerates its snapshots.
 
 Only event streams go back. Reserved keys V10 made, aggregates it parked and its projections' views do not, and 9.x does not publish the exported streams on its event bus.
+
+A number that is not finite goes back as the string V10 holds (`"NaN"`, `"Infinity"`, `"-Infinity"`), not as the `Decimal128` or the double 9.x held, and a 9.x class that reads that field as a number refuses it. A negative zero goes back as zero.
 
 ## A sharded MongoDB
 
