@@ -111,6 +111,25 @@ class SchedulesTest {
     }
 
     @Test
+    fun `a malformed schedule header reads as no schedule, never as a failure to build the command`() {
+        val headers = ScheduleContext("$ref#pay@1", "pay", 2, 1_000).headers()
+        val malformed = listOf(
+            ScheduleContext.TIMER to "",
+            ScheduleContext.TIMER to "  ",
+            ScheduleContext.KEY to "",
+            ScheduleContext.KEY to "\t",
+            ScheduleContext.SLOT to "0",
+            ScheduleContext.SLOT to "-1",
+        )
+        malformed.forEach { header ->
+            ScheduleContext.of(headers + header).assert().describedAs("$header").isNull()
+            Command("c", "r", ref, "body", headers = headers + header).schedule
+                .assert().describedAs("$header").isNull()
+        }
+        ScheduleContext.of(headers + (ScheduleContext.SLOT to "1"))?.slot.assert().isEqualTo(1L)
+    }
+
+    @Test
     fun `a schedule's text names its command's type, and nothing of its body, which holds its write-only values`() {
         val command = commandOf("pin" to "1234")
 
