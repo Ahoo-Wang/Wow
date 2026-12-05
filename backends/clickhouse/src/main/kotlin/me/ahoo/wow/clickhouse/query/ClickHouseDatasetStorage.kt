@@ -101,8 +101,9 @@ class ClickHouseDatasetOptions @InternalWowApi constructor(
                     "Wow sets it itself; leave it out of the dataset settings."
             }
             require(OVERFLOW_MODE !in name || value.equals(THROW, ignoreCase = true)) {
-                "ClickHouse setting [$name=$value] answers a query over its limit with part of the result as if it " +
-                    "were all of it: set it to [$THROW] or leave it out, so the query fails instead."
+                // Its value is not shown: a dataset setting is free text, which the start's log never prints (#7640).
+                "ClickHouse setting [$name], set to other than [$THROW], answers a query over its limit with part of " +
+                    "the result as if it were all of it: set it to [$THROW] or leave it out, so the query fails instead."
             }
         }
     }

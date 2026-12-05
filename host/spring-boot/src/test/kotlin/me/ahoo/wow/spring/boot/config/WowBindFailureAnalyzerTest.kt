@@ -69,7 +69,9 @@ class WowBindFailureAnalyzerTest {
                 errors.rejectValue("port", "refused", "is refused")
             }
         }
-        val source = MapConfigurationPropertySource(mapOf("wow.x.url" to "http://admin:s3cret@node", "wow.x.port" to "9"))
+        val source = MapConfigurationPropertySource(
+            mapOf("wow.x.url" to "http://admin:s3cret@node", "wow.x.port" to "9"),
+        )
         val refused = assertThrows<BindException> {
             Binder(source).bind("wow.x", Bindable.of(Validated::class.java), ValidationBindHandler(refuse))
         }

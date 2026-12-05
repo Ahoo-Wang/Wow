@@ -13,8 +13,8 @@
 
 package me.ahoo.wow.spring.boot.config
 
-import org.springframework.boot.context.properties.bind.BindException
 import me.ahoo.wow.spi.causesOf
+import org.springframework.boot.context.properties.bind.BindException
 import org.springframework.boot.context.properties.bind.UnboundConfigurationPropertiesException
 import org.springframework.boot.context.properties.bind.validation.BindValidationException
 import org.springframework.boot.context.properties.source.ConfigurationProperty
