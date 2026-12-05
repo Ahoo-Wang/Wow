@@ -309,6 +309,11 @@ class StateComparisonTest {
                 "example-service.order is compared in full again: more than 1000 instances differed, too many to " +
                     "record.",
             )
+            checkpoints.update { it.with(order, it.comparisonOf(order)!!.copy(failedInstances = null)) }
+            comparison(options = CompareOptions(fingerprint = "b")).compare(order).changed.assert().isNull()
+            printed.assert().contains(
+                "example-service.order is compared in full again: more than 1000 instances failed, too many to record.",
+            )
             val unindexed = object : NineXEventSource by events, CommitTimeIndexed {
                 override fun missingCommitTimeIndexes(aggregates: Collection<NineXAggregate>) =
                     aggregates.associate { it.name + "_event_stream" to "create it" }

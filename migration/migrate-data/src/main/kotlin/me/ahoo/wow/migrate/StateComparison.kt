@@ -19,6 +19,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CachedState
@@ -63,7 +64,7 @@ internal data class CompareOptions(
 
 /**
  * The comparison of one 9.x aggregate so far: of its [instances] in the 9.x store, [snapshots] have a 9.x snapshot,
- * [compared] of those were compared (the sample less the [failed], whose V10 state does not rebuild) and [differing]
+ * [compared] of those were compared (the sample less the [failed], which do not compare: [orFailed]) and [differing]
  * differ, by the [kinds] of difference ([FieldDifference.kind]) with the number of instances that have each. A
  * comparison again gives [changed], the instances changed on either side since the last comparison or found differing
  * or failed then, of which [recompared] had a snapshot in the sample and were compared; [differing], [kinds] and
@@ -135,6 +136,11 @@ internal data class ComparisonReport(
  *   instances differed, or the 9.x store lacks the commit-time index ([CommitTimeIndexed]).
  *   A comparison stopped half-way resumes only on the inputs it started with; one on another sample, or stopped by an
  *   earlier version or on other inputs, starts again from the first instance, saying why ([droppedBecause]).
+ * - **An instance that does not compare** goes by the rule of every command ([orFailed]): a V10 state that does not
+ *   rebuild, a state that does not compare, or a 9.x snapshot that does not read is printed as `FAILED` with the
+ *   reason, counted apart and recorded ([CompareCheckpoint.failedInstances]), and the comparison goes on; the next
+ *   one compares it again, and past [MAX_RECORDED] compares in full. A page holding a snapshot that does not read is
+ *   read one instance at a time, by the ids the 9.x event store holds ([pageAfter]).
  *
  * The full import of the aggregate must be complete. Nothing is written but the checkpoint.
  */
@@ -168,8 +174,8 @@ internal class StateComparison(
             null
         }
         if (saved?.completed == true) {
-            againFrom(aggregate, saved)?.let { (since, recorded) ->
-                return again(target, instances, saved, since, recorded).also { report(it.render()) }
+            againFrom(aggregate, saved)?.let { from ->
+                again(target, instances, saved, from)?.let { return it.also { report(it.render()) } }
             }
         }
         var checkpoint = saved?.takeUnless { it.completed } ?: started(log).let { since ->
@@ -177,8 +183,8 @@ internal class StateComparison(
         }
         val permits = Semaphore(options.concurrency)
         while (!checkpoint.completed) {
-            val page = blocking { snapshots.snapshots(aggregate, checkpoint.after, options.pageSize) }
-            checkpoint = if (page.isEmpty()) {
+            val page = pageAfter(aggregate, checkpoint.after)
+            checkpoint = if (page.last == null) {
                 checkpoint.copy(completed = true)
             } else {
                 comparedPage(target, page, permits, checkpoint)
@@ -194,17 +200,17 @@ internal class StateComparison(
     /** [checkpoint] moved past [page], its snapshots in the sample compared [CompareOptions.concurrency] at a time. */
     private suspend fun comparedPage(
         target: Target,
-        page: List<NineXSnapshot>,
+        page: Page,
         permits: Semaphore,
         checkpoint: CompareCheckpoint,
     ): CompareCheckpoint {
         // An instance the map excludes has no V10 state to compare.
-        val sampled = page.filter {
-            !plan.excludes(target.plan.source, it.aggregateId.id) && options.sampled(it.aggregateId)
+        val sampled = page.reads.filter {
+            !plan.excludes(target.plan.source, it.id.id) && options.sampled(it.id)
         }
         val outcomes = coroutineScope {
-            sampled.map { snapshot ->
-                async { permits.withPermit { snapshot.aggregateId.id to compare(target, snapshot) } }
+            sampled.map { read ->
+                async { permits.withPermit { read.id.id to compare(target, read) } }
             }.awaitAll()
         }
         val failed = outcomes.filter { it.second == null }.map { it.first }
@@ -212,28 +218,50 @@ internal class StateComparison(
         val kinds = differences.flatMap { (_, found) -> kindsOf(found) }
             .fold(checkpoint.kinds) { counts, kind -> counts + (kind to (counts[kind] ?: 0) + 1) }
         return checkpoint.copy(
-            after = page.last().aggregateId,
-            snapshots = checkpoint.snapshots + page.size,
+            after = page.last,
+            snapshots = checkpoint.snapshots + page.reads.size,
             compared = checkpoint.compared + sampled.size - failed.size,
             differing = checkpoint.differing + differences.size,
             kinds = kinds,
             differs = checkpoint.differs?.plus(differences.associate { (id, found) -> id to kindsOf(found) })
                 ?.takeIf { it.size <= MAX_RECORDED },
             failed = checkpoint.failed + failed.size,
-            failedInstances = checkpoint.failedInstances?.plus(failed)?.takeIf { it.size <= MAX_RECORDED },
+            failedInstances = checkpoint.failedInstances.recording(failed),
         )
+    }
+
+    /**
+     * The walk's page of [aggregate] after [after]: its next [CompareOptions.pageSize] 9.x snapshots. When one of them
+     * does not read, the snapshots of its next [CompareOptions.pageSize] instances in the 9.x event store, read one by
+     * one, so that one that does not read fails alone ([compare]); a snapshot of no such instance is not read, and one
+     * past the last instance that does not read ends the comparison, naming it.
+     */
+    private suspend fun pageAfter(aggregate: NineXAggregate, after: NineXAggregateId?): Page = try {
+        val page = blocking { snapshots.snapshots(aggregate, after, options.pageSize) }
+        Page(page.map { Read(it.aggregateId, Result.success(it)) }, page.lastOrNull()?.aggregateId)
+    } catch (unreadable: MigrationException) {
+        val ids = blocking { events.aggregateIds(aggregate, after, options.pageSize) }
+        if (ids.isEmpty()) {
+            throw unreadable
+        }
+        Page(ids.mapNotNull { read(aggregate, it) }, ids.last())
+    }
+
+    /** What the 9.x store holds of [aggregate]'s instance [id]: its snapshot, or why it does not read; null when none. */
+    private suspend fun read(aggregate: NineXAggregate, id: NineXAggregateId): Read? = try {
+        blocking { snapshots.snapshot(aggregate, id.id) }?.let { Read(it.aggregateId, Result.success(it)) }
+    } catch (unreadable: MigrationException) {
+        Read(id, Result.failure(unreadable))
     }
 
     /**
      * Where the completed comparison [saved] of [aggregate] compares again from, with the instances it found differing;
      * or null when it compares in full, which is reported with the reason.
      */
-    private fun againFrom(
-        aggregate: NineXAggregate,
-        saved: CompareCheckpoint,
-    ): Pair<ComparisonStart, Map<String, List<String>>>? {
+    private fun againFrom(aggregate: NineXAggregate, saved: CompareCheckpoint): AgainFrom? {
         val since = saved.since
         val recorded = saved.differs
+        val failed = saved.failedInstances
         val inFull = when {
             since == null ->
                 "the last comparison ran with an earlier version, which recorded no position to compare again from"
@@ -241,13 +269,12 @@ internal class StateComparison(
             since.fingerprint != options.fingerprint -> "$INPUTS_CHANGED since the last comparison"
 
             recorded == null -> "more than $MAX_RECORDED instances differed, too many to record"
-            saved.failedInstances == null ->
-                "more than $MAX_RECORDED instances did not rebuild their V10 state, too many to record"
+            failed == null -> "more than $MAX_RECORDED instances failed, too many to record"
 
             unindexed(aggregate) ->
                 "the 9.x store has no commit-time index to read what 9.x committed since (the tail creates it)"
 
-            else -> return since to recorded
+            else -> return AgainFrom(since, recorded, failed)
         }
         report("$aggregate is compared in full again: $inFull.")
         return null
@@ -279,44 +306,39 @@ internal class StateComparison(
         log.heads().let { heads -> ComparisonStart(heads, clock(), options.fingerprint) }
 
     /**
-     * Compares again the instances of [saved]'s aggregate changed on either side since it started ([since]), those it
-     * found differing ([recorded]) and those whose V10 state did not rebuild, then records where this comparison
-     * started, what differs now and what does not rebuild.
+     * Compares again the instances of [saved]'s aggregate changed on either side since it started ([AgainFrom.since]),
+     * those it found differing and those that failed, then records where this comparison started, what differs now and
+     * what fails; null, which is reported, when a 9.x snapshot taken since does not read, and it compares in full.
      */
     private suspend fun again(
         target: Target,
         instances: Long,
         saved: CompareCheckpoint,
-        since: ComparisonStart,
-        recorded: Map<String, List<String>>,
-    ): ComparisonReport {
+        from: AgainFrom,
+    ): ComparisonReport? {
         val aggregate = target.plan.source
         val start = started(target.log)
-        val from = since.at - options.lookbackMillis
-        val taken = takenSince(aggregate, from)
+        val since = from.since.at - options.lookbackMillis
+        val taken = try {
+            takenSince(aggregate, since)
+        } catch (unreadable: MigrationException) {
+            report(
+                "$aggregate is compared in full again: a 9.x snapshot taken since does not read: " +
+                    reasonOf(unreadable),
+            )
+            return null
+        }
         val ids = LinkedHashSet(taken.keys)
-        ids += committedSince(aggregate, from)
-        target.log.changedSince(target.plan.target, since.heads, start.heads).forEach { ids += it.id }
-        ids += recorded.keys
-        ids += saved.failedInstances.orEmpty()
+        ids += committedSince(aggregate, since)
+        target.log.changedSince(target.plan.target, from.since.heads, start.heads).forEach { ids += it.id }
+        ids += from.differs.keys
+        ids += from.failed
         val changed = ids.filterNot { plan.excludes(aggregate, it) }
-        val permits = Semaphore(options.concurrency)
-        val compared = coroutineScope {
-            changed.map { id ->
-                async {
-                    permits.withPermit {
-                        val snapshot = taken[id] ?: blocking { snapshots.snapshot(aggregate, id) }
-                        snapshot?.takeIf { options.sampled(it.aggregateId) }
-                            ?.let { id to compare(target, it) }
-                    }
-                }
-            }.awaitAll()
-        }.filterNotNull()
-        val differs = recorded - changed.toSet() + compared.mapNotNull { (id, found) ->
+        val compared = comparedAgain(target, changed, taken)
+        val differs = from.differs - changed.toSet() + compared.mapNotNull { (id, found) ->
             found?.takeIf { it.isNotEmpty() }?.let { id to kindsOf(it) }
         }
-        val failed = saved.failedInstances.orEmpty() - changed.toSet() +
-            compared.filter { it.second == null }.map { it.first }
+        val failed = from.failed - changed.toSet() + compared.filter { it.second == null }.map { it.first }
         val kinds = differs.values.flatten().groupingBy { it }.eachCount().mapValues { it.value.toLong() }
         checkpoints.update {
             it.with(
@@ -327,7 +349,7 @@ internal class StateComparison(
                     since = start,
                     differs = differs.takeIf { found -> found.size <= MAX_RECORDED },
                     failed = failed.size.toLong(),
-                    failedInstances = failed.takeIf { it.size <= MAX_RECORDED },
+                    failedInstances = emptyList<String>().recording(failed),
                 ),
             )
         }
@@ -343,6 +365,31 @@ internal class StateComparison(
             recompared = compared.size.toLong(),
             failed = failed.size.toLong(),
         )
+    }
+
+    /**
+     * The differences of each of [ids] compared again, [CompareOptions.concurrency] at a time, null for one that failed;
+     * each by its 9.x snapshot [taken] since, or read now. One without a 9.x snapshot, or out of the sample, is left
+     * out; one whose snapshot does not read has no tenant to sample it by, and is named whatever the sample.
+     */
+    private suspend fun comparedAgain(
+        target: Target,
+        ids: List<String>,
+        taken: Map<String, NineXSnapshot>,
+    ): List<Pair<String, List<FieldDifference>?>> {
+        val permits = Semaphore(options.concurrency)
+        return coroutineScope {
+            ids.map { id ->
+                async {
+                    permits.withPermit {
+                        val read = taken[id]?.let { Read(it.aggregateId, Result.success(it)) }
+                            ?: read(target.plan.source, NineXAggregateId(id, ""))
+                        read?.takeIf { it.snapshot.isFailure || options.sampled(it.id) }
+                            ?.let { id to compare(target, it) }
+                    }
+                }
+            }.awaitAll()
+        }.filterNotNull()
     }
 
     /** The 9.x snapshots of [aggregate] taken at or after [from], by aggregate id. */
@@ -376,24 +423,31 @@ internal class StateComparison(
     private fun kindsOf(differences: List<FieldDifference>): List<String> = differences.map { it.kind }.distinct()
 
     /**
-     * The differences of [snapshot] from the V10 state at its version, empty when equal; null when that state does not
-     * rebuild, which is [report]ed and leaves the instance not compared.
+     * The differences of [read]'s snapshot from the V10 state at its version, empty when equal; null when the instance
+     * fails ([orFailed]): its 9.x snapshot does not read, its V10 state does not rebuild (an event the model does not
+     * read, or a sourcing or an upgrade function that fails, as the kernel reports it), or the state does not compare.
+     * That is [report]ed and leaves the instance not compared, as the snapshot writing answers it.
      */
-    private suspend fun compare(target: Target, snapshot: NineXSnapshot): List<FieldDifference>? {
-        val ref = target.plan.target.ref(snapshot.aggregateId.tenantId, snapshot.aggregateId.id)
-        val streams = target.log.read(ref, 1, snapshot.version).toList()
-        val rebuilt = try {
-            streams.takeIf { it.lastOrNull()?.version == snapshot.version }
-                ?.let { target.kernel.replayed(target.model, ref, it) }
-        } catch (@Suppress("TooGenericExceptionCaught") unreadable: RuntimeException) {
-            // An event the model does not read, or a sourcing or an upgrade function that fails, as the kernel reports
-            // it: as the snapshot writing answers it.
-            report(
-                "FAILED $ref, the 9.x instance ${snapshot.aggregate}/${snapshot.aggregateId} v${snapshot.version}: " +
-                    reasonOf(unreadable),
-            )
+    private suspend fun compare(target: Target, read: Read): List<FieldDifference>? {
+        val snapshot = read.snapshot.getOrElse { unreadable ->
+            // Named by its aggregate id alone, which keys a 9.x snapshot: a comparison again reads it by that id.
+            report("FAILED the 9.x snapshot ${read.id.id} of ${target.plan.source}: ${reasonOf(unreadable)}")
             return null
         }
+        val ref = target.plan.target.ref(snapshot.aggregateId.tenantId, snapshot.aggregateId.id)
+        val subject = "$ref, the 9.x instance ${snapshot.aggregate}/${snapshot.aggregateId} v${snapshot.version}"
+        return orFailed({ subject }, report) { differencesAt(target, ref, snapshot) }
+    }
+
+    /** [compare] of [snapshot], the instance [ref]. */
+    private suspend fun differencesAt(
+        target: Target,
+        ref: AggregateRef,
+        snapshot: NineXSnapshot,
+    ): List<FieldDifference> {
+        val streams = target.log.read(ref, 1, snapshot.version).toList()
+        val rebuilt = streams.takeIf { it.lastOrNull()?.version == snapshot.version }
+            ?.let { target.kernel.replayed(target.model, ref, it) }
         val differences = if (rebuilt == null) {
             listOf(FieldDifference(VERSION, node(snapshot.version), streams.lastOrNull()?.version?.let(::node)))
         } else {
@@ -472,6 +526,19 @@ internal class StateComparison(
 
     /** What one aggregate's states are rebuilt from and compared with: its plan, its V10 model and its log. */
     private class Target(val plan: AggregatePlan, val model: AggregateModel<Any>, val kernel: Kernel, val log: EventLog)
+
+    /** What a page of the walk read of each instance it holds, [reads], and the last instance it ends at. */
+    private class Page(val reads: List<Read>, val last: NineXAggregateId?)
+
+    /** The 9.x snapshot of the instance [id], or why it does not read. */
+    private class Read(val id: NineXAggregateId, val snapshot: Result<NineXSnapshot>)
+
+    /** Where a completed comparison compares again from ([since]), with the instances it found differing and failed. */
+    private class AgainFrom(
+        val since: ComparisonStart,
+        val differs: Map<String, List<String>>,
+        val failed: List<String>,
+    )
 
     companion object {
         /**

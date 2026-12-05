@@ -79,10 +79,11 @@ internal class CompareCommand(
             )
         }
         if (failed.isNotEmpty()) {
-            // As the snapshot writing fails on an instance whose state does not rebuild: once every aggregate is done.
+            // As the snapshot writing fails on an instance it cannot write: once every aggregate is done (orFailed).
             out.println(
                 "FAILED ${failed.sumOf { it.failed }} instances of ${failed.map { it.aggregate }} were not compared, " +
-                    "their V10 state not rebuilding, each printed above: fix them, then run compare again, which " +
+                    "each printed above with the reason (a 9.x snapshot that does not read, a V10 state that does " +
+                    "not rebuild, or a state that does not compare): fix them, then run compare again, which " +
                     "compares them again.",
             )
             return FAILED

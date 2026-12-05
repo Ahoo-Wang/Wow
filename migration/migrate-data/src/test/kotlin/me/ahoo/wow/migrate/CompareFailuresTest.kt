@@ -51,8 +51,7 @@ internal class CompareFailuresTest : MigrateDataFixtures() {
                     "1 failed",
             )
             .contains(
-                "FAILED 1 instances of [example-service.cart] were not compared, their V10 state not rebuilding, each " +
-                    "printed above: fix them, then run compare again, which compares them again.",
+                "FAILED 1 instances of [example-service.cart] were not compared, each printed above with the reason",
             )
             .doesNotContain("Comparison done: every state compared equals its 9.x snapshot")
         checkpoint().also {

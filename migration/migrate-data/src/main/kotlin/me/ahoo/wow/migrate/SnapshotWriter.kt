@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
@@ -325,14 +326,15 @@ internal class SnapshotWriter(
     private suspend fun write(target: Target, id: NineXAggregateId): Written? {
         val ref = target.plan.target.ref(id.tenantId, id.id)
         val subject = "$ref, the 9.x instance ${target.aggregate}/$id"
+        // An event the model does not read or an evolve function that fails, as the kernel reports it, and a snapshot
+        // the store refuses, such as one beyond its size limit: the instance's, which the walk goes on past.
+        return orFailed({ subject }, report) { written(target, ref, subject) }
+    }
+
+    /** [write] of the instance [ref], named [subject] in what it reports. */
+    private suspend fun written(target: Target, ref: AggregateRef, subject: String): Written? {
         val streams = target.log.read(ref).toList()
-        val state = try {
-            target.kernel.replayed(target.model, ref, streams)
-        } catch (@Suppress("TooGenericExceptionCaught") unreadable: RuntimeException) {
-            // An event the model does not read, or an evolve function that fails, as the kernel reports it.
-            report("FAILED $subject: ${reasonOf(unreadable)}")
-            return null
-        }
+        val state = target.kernel.replayed(target.model, ref, streams)
         if (state == null) {
             // The full import completed, so 9.x wrote the instance after it.
             report(
@@ -428,10 +430,6 @@ internal class SnapshotWriter(
         checkpoint.failed,
         failedInstances = checkpoint.failedInstances,
     )
-
-    /** These recorded failures and [failed], or null once they are more than [MAX_FAILED] or were already past it. */
-    private fun List<NineXAggregateId>?.recording(failed: List<NineXAggregateId>): List<NineXAggregateId>? =
-        this?.plus(failed)?.takeIf { it.size <= MAX_FAILED }
 
     companion object {
         /** The failed instances a checkpoint records at most, as a comparison records its differing ones. */
