@@ -250,7 +250,7 @@ internal object QueryBeans {
         place: AnnotationPlace,
         bundled: Boolean,
         seen: Set<KSDeclaration>,
-        origins: MutableSet<KSFile>? = null,
+        origins: MutableSet<KSFile>,
     ): List<AnnotationKind> {
         val type = annotation.annotationClass()
         val name = type.qualifiedName?.asString() ?: return emptyList()
@@ -259,7 +259,7 @@ internal object QueryBeans {
             if (type in seen || type.annotations.none { it.isOf(JacksonAnnotationsInside::class.java.name) }) {
                 return emptyList()
             }
-            type.containingFile?.let { origins?.add(it) }
+            type.containingFile?.let { origins.add(it) }
             return type.annotations.flatMap { kinds(it, place, true, seen + type, origins) }.toList()
         }
         val kind = if (place == AnnotationPlace.CLASS) {
@@ -318,14 +318,12 @@ internal object QueryBeans {
     private fun KSAnnotation.argument(name: String): Any? =
         (arguments + defaultArguments).firstOrNull { it.name?.asString() == name }?.value
 
-    /** The name of the enum entry the argument [name] holds, its default when not given; null when KSP read none. */
-    private fun KSAnnotation.enumArgument(name: String): String? = when (val value = argument(name)) {
-        null -> if (arguments.none { it.name?.asString() == name }) DEFAULT_INCLUDE else null
-        is KSType -> value.declaration.simpleName.asString()
-        is KSDeclaration -> value.simpleName.asString()
-        is Enum<*> -> value.name
-        else -> null
-    }
+    /**
+     * The name of the enum entry the argument [name] holds, given or by default, as KSP 2 lists it (the entry's
+     * declaration); null when it lists none, which a caller takes for an entry it does not know.
+     */
+    private fun KSAnnotation.enumArgument(name: String): String? =
+        (argument(name) as? KSDeclaration)?.simpleName?.asString()
 
     private const val VALUE = "value"
     private const val ENABLED = "enabled"
@@ -336,7 +334,6 @@ internal object QueryBeans {
     private val JSON_TYPE_INFO = JsonTypeInfo::class.java.name
     private const val BEANS_TRANSIENT = "java.beans.Transient"
     private val JVM_SYNTHETIC = JvmSynthetic::class.java.name
-    private val DEFAULT_INCLUDE = JsonTypeInfo.As.PROPERTY.name
 
     /** Where a type id stands beside the properties, the class's own place for `EXTERNAL_PROPERTY`. */
     private val BESIDE = setOf(

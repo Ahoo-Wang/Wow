@@ -150,7 +150,7 @@ class QueryPathShapesTest {
         const val ARRAY_FORMAT = "@JsonFormat(shape = ARRAY) writes it as an array, which its schema describes as an object"
 
         /** `wow { queryLeaves }` of the module. */
-        val QUERY_LEAVES = setOf("sample.LeafNamed", "sample.LeafPropertyState#item")
+        val QUERY_LEAVES = setOf("sample.LeafNamed", "sample.LeafListLines", "sample.LeafPropertyState#item")
 
         /** `wow { schemaOverrides }` of the module, whose keys are query leaves too. */
         val OVERRIDES = mapOf(
@@ -412,6 +412,16 @@ class QueryPathShapesTest {
                 "a type id beside the properties keeps a plain bean",
             ),
             Row(
+                "DefaultTypeState",
+                """
+                @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "kind")
+                class DefaultTypeItem(val code: String)
+                class DefaultTypeState(val id: String) { var item: DefaultTypeItem = DefaultTypeItem(""); ON_SOURCING }
+                """,
+                listOf("state.id", "state.item", "state.item.code"),
+                "a type id where Jackson puts it by default, beside the properties, keeps a plain bean",
+            ),
+            Row(
                 "NamingState",
                 """
                 @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
@@ -658,10 +668,16 @@ class QueryPathShapesTest {
                 """
                 @JsonIgnoreType
                 class IgnoredTypeSecret(val value: String)
-                class IgnoredTypeState(val id: String) { var secret: IgnoredTypeSecret = IgnoredTypeSecret(""); ON_SOURCING }
+                @JsonIgnoreType(false)
+                class IgnoredTypeShown(val value: String)
+                class IgnoredTypeState(val id: String) {
+                    var secret: IgnoredTypeSecret = IgnoredTypeSecret("")
+                    var shown: IgnoredTypeShown = IgnoredTypeShown("")
+                    ON_SOURCING
+                }
                 """,
-                listOf("state.id"),
-                "a property of a type marked @JsonIgnoreType has no constant: Jackson writes none",
+                listOf("state.id", "state.shown", "state.shown.value"),
+                "a property of a type marked @JsonIgnoreType has no constant: Jackson writes none; (false) marks none",
             ),
             Row(
                 "AllowGettersState",
@@ -671,6 +687,21 @@ class QueryPathShapesTest {
                 """,
                 listOf("state.id"),
                 "a name @JsonIgnoreProperties lists has no constant, as the schema lists none (#7717)",
+            ),
+            Row(
+                "MemberNeutralState",
+                """
+                data class MemberNeutralAddress(val city: String)
+                class MemberNeutralState(val id: String) {
+                    @get:JsonUnwrapped(enabled = false)
+                    var address: MemberNeutralAddress = MemberNeutralAddress("")
+                    @set:JsonSetter(nulls = Nulls.SKIP)
+                    var label: String = ""
+                    ON_SOURCING
+                }
+                """,
+                listOf("state.id", "state.address", "state.address.city", "state.label"),
+                "a disabled @JsonUnwrapped and a @JsonSetter of no name change no written name",
             ),
             // The members' marks Jackson's mappers honour besides Jackson's annotations.
             Row(
@@ -795,6 +826,18 @@ class QueryPathShapesTest {
                 "an interface's @JsonIgnoreProperties before the superclass's",
                 issue = 7851,
             ),
+            Row(
+                "DiamondState",
+                """
+                @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
+                interface DiamondNamed
+                interface DiamondLeft : DiamondNamed
+                interface DiamondRight : DiamondNamed
+                class DiamondState(val id: String) : DiamondLeft, DiamondRight { var seenCount: Int = 0; ON_SOURCING }
+                """,
+                listOf("state.id", "state.seen_count"),
+                "an interface two of the class's interfaces extend is found once, its @JsonNaming the class's",
+            ),
             // The module's query leaves.
             Row(
                 "LeafClassState",
@@ -804,6 +847,16 @@ class QueryPathShapesTest {
                 """,
                 listOf("state.id", "state.item"),
                 "a class the module names in wow { queryLeaves } is a leaf",
+            ),
+            Row(
+                "LeafListState",
+                """
+                class LeafListLine(val code: String)
+                class LeafListLines : ArrayList<LeafListLine>()
+                class LeafListState(val id: String) { var lines: LeafListLines = LeafListLines(); ON_SOURCING }
+                """,
+                listOf("state.id", "state.lines"),
+                "a collection class the module names in wow { queryLeaves } ends the path, its elements' fields too",
             ),
             Row(
                 "LeafPropertyState",
