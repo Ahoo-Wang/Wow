@@ -42,6 +42,7 @@ import {
 import { focusIn, focusableIn, type FinalFocus } from '../kit/focus.js';
 import { AlertDialogContent } from '../kit/popups.js';
 import { DestructiveAction } from '../kit/variants.js';
+import { isComposingKey } from '../kit/composing.js';
 
 interface ActionDialogProps {
   /** What is waiting on the reader; nothing is open while `null`. */
@@ -175,7 +176,7 @@ export function ActionDialog({
   // yes or no, is a select's button, whose own Enter opens its list; a word
   // still being composed is the input method's.
   const enter = (event: KeyboardEvent) => {
-    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+    if (event.key !== 'Enter' || isComposingKey(event)) return;
     if (!(event.target instanceof HTMLInputElement)) return;
     event.preventDefault();
     if (open && able.length > 0) press();

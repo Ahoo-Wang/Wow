@@ -15,6 +15,7 @@ import { useEffect, useRef } from 'react';
 import { Input } from '../components/input.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH } from '../record/ColumnResizer.js';
+import { isComposingKey } from '../kit/composing.js';
 
 interface WidthInputProps {
   /** The column's name, as the row shows it. */
@@ -112,7 +113,7 @@ export function WidthInput({
       defaultValue={shown}
       onBlur={commit}
       onKeyDown={event => {
-        if (event.key !== 'Enter') return;
+        if (event.key !== 'Enter' || isComposingKey(event)) return;
         event.preventDefault();
         commit();
       }}

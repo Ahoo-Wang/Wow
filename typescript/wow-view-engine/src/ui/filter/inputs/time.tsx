@@ -39,6 +39,7 @@ import {
   writeTime,
   type TimeSegments,
 } from './timeOfDay.js';
+import { isComposingKey } from '../../kit/composing.js';
 
 /**
  * The clock half of the calendar (用户 2026-09-25): a date is a whole day
@@ -332,6 +333,9 @@ function Segment({
         // box before the primitive has read it, and it never shows its
         // value again.
         onKeyUp={event => {
+          // A digit an input method is still composing is not typed yet:
+          // moving on would take the composition with the focus.
+          if (isComposingKey(event)) return;
           if (/^\d$/.test(event.key)) onText?.(event.currentTarget.value);
         }}
         render={

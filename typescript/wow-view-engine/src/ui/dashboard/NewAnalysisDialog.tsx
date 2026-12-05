@@ -65,6 +65,7 @@ import {
 import { ShellResult } from '../workbench/ResultBlock.js';
 import type { FinalFocus } from '../kit/focus.js';
 import type { WorkbenchFeatures } from '../kit/features.js';
+import { isComposingKey } from '../kit/composing.js';
 
 /** The dialog's analysis offers no export of its own (D25 Q28). */
 const NO_EXPORT: WorkbenchFeatures = { export: false };
@@ -412,7 +413,8 @@ function NewAnalysisForm({
             disabled={!runtime}
             onChange={event => setTyped(event.target.value)}
             onKeyDown={event => {
-              if (event.key === 'Enter') add();
+              // A word still being composed is the input method's.
+              if (event.key === 'Enter' && !isComposingKey(event)) add();
             }}
           />
           {full ? (

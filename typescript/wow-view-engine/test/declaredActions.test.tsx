@@ -531,6 +531,9 @@ describe('a record’s declared actions', () => {
     fireEvent.change(note, { target: { value: 'ab' } });
     fireEvent.keyDown(note, { key: 'a' });
     fireEvent.keyDown(note, { key: 'Enter', isComposing: true });
+    // Safari's: the confirming Enter comes after `compositionend`, with
+    // `isComposing` already false and `keyCode` still 229.
+    fireEvent.keyDown(note, { key: 'Enter', keyCode: 229 });
     // A choice and a yes or no are selects: their Enter opens their list.
     for (const select of within(dialog).getAllByRole('combobox'))
       fireEvent.keyDown(select, { key: 'Enter' });

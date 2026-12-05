@@ -146,6 +146,12 @@ describe('the search box', () => {
     fireEvent.keyDown(box, { key: 'Enter', isComposing: true });
     await act(async () => {});
     expect(paged.mock.calls.length).toBe(before);
+
+    // Safari's: the confirming Enter comes after `compositionend`, with
+    // `isComposing` already false and `keyCode` still 229.
+    fireEvent.keyDown(box, { key: 'Enter', keyCode: 229 });
+    await act(async () => {});
+    expect(paged.mock.calls.length).toBe(before);
   });
 
   it('takes the search away, and asks again, from its ✕', async () => {

@@ -645,6 +645,9 @@ describe('FilterPanel tree editing', () => {
     // An IME uses Enter to accept the characters being composed. As far as
     // the user is concerned that is not a press of Enter at all.
     ['while an IME is composing', { key: 'Enter', isComposing: true }],
+    // Safari's: the confirming Enter comes after `compositionend`, with
+    // `isComposing` already false and `keyCode` still 229.
+    ['as Safari confirms a composition', { key: 'Enter', keyCode: 229 }],
     // Enter with a modifier is some other shortcut, possibly the host's.
     ['with a modifier held', { key: 'Enter', shiftKey: true }],
     ['with the platform modifier held', { key: 'Enter', metaKey: true }],
