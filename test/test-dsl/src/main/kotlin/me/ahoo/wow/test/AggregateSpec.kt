@@ -221,7 +221,6 @@ class AggregateSpec<S : Any> private constructor(
         tick(within)
     }
 
-    /** Moves the time on and sends the due commands, as [advanceTime] does: the outcome of each, in order. */
     /** Moves the time on by [duration] and sends the due commands, each handed to [sending] first: their outcomes. */
     private fun tick(duration: Duration, sending: (Command<*>) -> Unit = {}): List<Result<CommandOutcome>> {
         require(!duration.isNegative()) { "Time only moves on." }

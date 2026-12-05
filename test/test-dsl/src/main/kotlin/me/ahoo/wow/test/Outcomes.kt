@@ -30,8 +30,8 @@ internal fun describe(outcome: CommandOutcome, model: AggregateModel<*>, codec: 
         if (rejection == null) {
             "committed ${StructuralDiff.texts(events)} at v${outcome.stream.version}$deleted"
         } else {
-            "rejected ${rejection.code}: ${rejection.message.removeSuffix(".")}, committing ${StructuralDiff.texts(events)} at " +
-                "v${outcome.stream.version}$deleted"
+            "rejected ${rejection.code}: ${rejection.message.removeSuffix(".")}, committing " +
+                "${StructuralDiff.texts(events)} at v${outcome.stream.version}$deleted"
         }
     }
     is CommandOutcome.AlreadyCommitted -> "a retry of the request committed at v${outcome.stream.version}"
