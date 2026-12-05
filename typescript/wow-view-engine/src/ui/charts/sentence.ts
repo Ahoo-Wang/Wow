@@ -13,6 +13,7 @@
 
 import type { ChartData } from '../../analysis/index.js';
 import type { ChartSpec } from '../../model/index.js';
+import { stepValue } from '../../analysis/waterfall.js';
 import { drawnStages, dropText } from './funnelOption.js';
 import { gaugeText, reachedShare } from './gaugeOption.js';
 import { drawnFlow, drawnParts } from './hierarchyOption.js';
@@ -75,7 +76,7 @@ export function waterfallSentence(
     data.steps.length,
     data.steps.map(step => ({
       name: ctx.label(spec?.waterfall?.x, step.x),
-      value: step.value,
+      value: stepValue(step),
       alias: spec?.waterfall?.value,
     })),
   );
@@ -261,6 +262,9 @@ export function riverSentence(
   if (count < 2) return undefined;
   const whole = ({ index }: { index: number }) =>
     (data.values[index] ?? []).reduce((sum, value) => sum + value, 0);
+  // A point the river drew at 0 for want of a number or a row (`uncertain`)
+  // is no measurement, and the data do not say which points they are: the
+  // way the whole went is not said rather than read off those zeros.
   return (
     ctx.messages.label('label.chart.sentence.themeRiver', {
       count,
@@ -268,7 +272,9 @@ export function riverSentence(
       first: ctx.label(river?.x, times[0].at),
       last: ctx.label(river?.x, times[count - 1].at),
       trend: ctx.messages.label(
-        `label.chart.sentence.${fittedDirection(times.map(whole))}`,
+        data.uncertain > 0
+          ? 'label.chart.sentence.uncertain'
+          : `label.chart.sentence.${fittedDirection(times.map(whole))}`,
       ),
     }) + unfinishedClause(ctx, data, river?.x)
   );
@@ -323,7 +329,7 @@ export function trendSentence(
     last: ctx.label(card?.trend?.x, last?.x),
     trend: ctx.messages.label(
       `label.chart.sentence.${fittedDirection(
-        points.map(point => point.value ?? 0),
+        points.map(point => point.value),
       )}`,
     ),
     ...said(ctx, bounds),
@@ -516,12 +522,21 @@ function unfinishedClause(
     : '';
 }
 
-/** Where the chart stands at one point: these series added up. */
+/**
+ * Where the chart stands at one point: these series added up — nothing
+ * where any of them has no number there, which is no point of the trend
+ * rather than the parts that were measured, or 0 (`fittedDirection`). A
+ * filled part is a known 0 and adds as one.
+ */
 function standing(
   values: Readonly<Record<string, number | null>>,
   series: readonly { key: string }[],
-): number {
-  return series.reduce((sum, entry) => sum + (values[entry.key] ?? 0), 0);
+): number | null {
+  const parts = series.map(entry => values[entry.key]);
+  return parts.length > 0 &&
+    parts.every((value): value is number => typeof value === 'number')
+    ? parts.reduce((sum, value) => sum + value, 0)
+    : null;
 }
 
 /** A scatter: how many points, and the span each axis's metric runs over. */

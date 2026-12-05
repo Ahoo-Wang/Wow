@@ -98,6 +98,9 @@ export const chartReadingMessages = {
   'label.chart.sentence.up': 'rising overall',
   'label.chart.sentence.down': 'falling overall',
   'label.chart.sentence.flat': 'about level overall',
+  // In place of the way a theme river went, where it drew points at 0 for
+  // want of a number or a row (#7900): no trend is read off those zeros.
+  'label.chart.sentence.uncertain': 'with some points that have no number',
   'label.chart.ongoing': '{period} (in progress)',
   'label.chart.ongoing.band': 'In progress',
   'label.chart.sentence.unfinished':

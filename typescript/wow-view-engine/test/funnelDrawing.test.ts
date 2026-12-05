@@ -188,6 +188,7 @@ describe('drawnStages', () => {
     expect(stages[0]).toEqual({
       name: '下单',
       value: 20375,
+      width: 20375,
       text: '20,375',
       conversion: '100.0%',
       share: '100.0%',
@@ -195,6 +196,7 @@ describe('drawnStages', () => {
     expect(stages[1]).toEqual({
       name: '付款',
       value: 18750,
+      width: 18750,
       text: '18,750',
       conversion: '92.0%',
       share: '92.0%',

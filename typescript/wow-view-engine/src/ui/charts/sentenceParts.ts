@@ -60,23 +60,37 @@ export function said(
 /**
  * Which way a run of values went, read along all of them: the least-squares
  * line through them, from where it starts to where it ends (`direction`).
- * One outlying first or last period no longer decides it.
+ * One outlying first or last period no longer decides it. A period nothing
+ * measured (null) is no point of the line: it keeps its place in the run,
+ * so the periods either side stay as far apart as they are, and it pulls
+ * the line nowhere — read as 0 it would bend it to the floor (#7900). With
+ * fewer than two measured periods there is no line: a run with a period
+ * nothing measured then went no way anyone can say (`uncertain`), not
+ * 「总体持平」.
  */
 export function fittedDirection(
-  values: readonly number[],
-): 'up' | 'down' | 'flat' {
-  const n = values.length;
-  if (n < 2) return 'flat';
-  const meanX = (n - 1) / 2;
-  const meanY = values.reduce((sum, value) => sum + value, 0) / n;
+  values: readonly (number | null)[],
+): 'up' | 'down' | 'flat' | 'uncertain' {
+  const points = values.flatMap((value, index) =>
+    value === null ? [] : [{ x: index, y: value }],
+  );
+  const n = points.length;
+  const first = points[0];
+  const last = points[n - 1];
+  if (n < 2 || !first || !last) return n < values.length ? 'uncertain' : 'flat';
+  const meanX = points.reduce((sum, point) => sum + point.x, 0) / n;
+  const meanY = points.reduce((sum, point) => sum + point.y, 0) / n;
   let across = 0;
   let spread = 0;
-  values.forEach((value, index) => {
-    across += (index - meanX) * (value - meanY);
-    spread += (index - meanX) ** 2;
-  });
+  for (const point of points) {
+    across += (point.x - meanX) * (point.y - meanY);
+    spread += (point.x - meanX) ** 2;
+  }
   const slope = spread === 0 ? 0 : across / spread;
-  return direction(meanY - slope * meanX, meanY + slope * meanX);
+  return direction(
+    meanY + slope * (first.x - meanX),
+    meanY + slope * (last.x - meanX),
+  );
 }
 
 /**

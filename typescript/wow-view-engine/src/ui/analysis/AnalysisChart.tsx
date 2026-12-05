@@ -36,7 +36,7 @@ import {
 } from '../charts/family.js';
 import { viewOf } from '../charts/familyViews.js';
 import { readChart } from '../charts/reading.js';
-import { AnalysisEmpty } from './EmptyResult.js';
+import { AnalysisEmpty, AnalysisUnmeasured } from './EmptyResult.js';
 import { sayAll, useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 
@@ -224,9 +224,16 @@ function family(
 ) {
   // No slice is no pie: the library drew a grey ring, and the legend
   // its lead alone. A result of no groups says so wherever the pie is
-  // drawn. Said here rather than in the family, which would otherwise
-  // reach into the analysis folder that draws it.
-  if (data.type === 'pie' && data.slices.length === 0) return <AnalysisEmpty />;
+  // drawn; one whose every group was left out for want of a number says
+  // that instead — there were groups, and 「没有符合条件的组」 would be
+  // false (#7900). Said here rather than in the family, which would
+  // otherwise reach into the analysis folder that draws it.
+  if (data.type === 'pie' && data.slices.length === 0)
+    return data.omitted ? (
+      <AnalysisUnmeasured count={data.omitted} />
+    ) : (
+      <AnalysisEmpty />
+    );
   const Draw = viewOf(data).draw;
   return <Draw data={data} {...props} />;
 }

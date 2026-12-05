@@ -294,6 +294,16 @@ export const chartMessages = {
   // A waterfall's closing bar adds up the steps drawn: over rows cut short,
   // those are the groups shown and not every group.
   'label.chart.waterfall.total-basis': 'The total is of the groups shown',
+  // Past a step nothing measured, a running total and the total add up the
+  // steps that have a number (#7900); the step's group is still on the
+  // axis, so it is not "the groups shown".
+  'label.chart.waterfall.measured': 'Of the steps with a number only',
+  // A step nothing measured is no bar, and the running total steps over it
+  // (#7900): said over the drawing, as a map says the regions it left out.
+  'label.chart.waterfall.unmeasured':
+    '{count} steps without a number are not drawn; the running total leaves them out',
+  'label.chart.waterfall.unmeasured-one':
+    '1 step without a number is not drawn; the running total leaves it out',
   'label.chart.waterfall.increase': 'Increase',
   'label.chart.waterfall.decrease': 'Decrease',
   // Rows whose number is not above zero have no area a tile could take.
@@ -322,6 +332,13 @@ export const chartMessages = {
   'label.chart.parallel.omitted':
     '{count} groups missing a number are not drawn',
   'label.chart.parallel.omitted-one': '1 group missing a number is not drawn',
+  // A group with nothing measured is no point and no slice: drawn at 0 it
+  // would claim a measurement that never happened.
+  'label.chart.scatter.omitted':
+    '{count} groups missing a number are not drawn',
+  'label.chart.scatter.omitted-one': '1 group missing a number is not drawn',
+  'label.chart.pie.omitted': '{count} groups without a number are not drawn',
+  'label.chart.pie.omitted-one': '1 group without a number is not drawn',
   'label.chart.gauge.above': 'The value is past the end of the scale',
   'label.chart.gauge.below': 'The value is below the start of the scale',
   'label.chart.gauge.reached': '{share} of the target',

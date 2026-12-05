@@ -76,6 +76,7 @@ export const chartReadingZhCN = {
   'label.chart.sentence.up': '总体上升',
   'label.chart.sentence.down': '总体下降',
   'label.chart.sentence.flat': '总体持平',
+  'label.chart.sentence.uncertain': '有的点没有数值',
   'label.chart.ongoing': '{period}（进行中）',
   'label.chart.ongoing.band': '进行中',
   'label.chart.sentence.unfinished': '{period}还没结束，未计入。',

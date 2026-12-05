@@ -18,6 +18,7 @@ import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import { formatShare } from './axis.js';
 import { ChartLegend } from './ChartLegend.js';
+import { chartNotes } from './ChartNotes.js';
 import { EChart, type ChartClick } from './EChart.js';
 import { faded, type Lit } from './highlight.js';
 import type { FamilyProps } from './family.js';
@@ -42,9 +43,10 @@ import type { ChartTheme } from './theme.js';
  * it leads with what the slices measure, the column's own title, then each
  * slice with its share. The labels outside the slices are written whole or
  * not at all, as the plot's size allows (`pieFit`): the legend holds every
- * share either way. When the rows are the first groups of more
- * the lead also says the shares are of those groups: the remainder is not
- * on the pie, and a share read as of the whole would be wrong by exactly it.
+ * share either way. When the rows are the first groups of more, or some
+ * groups were left out for want of a number (`omitted`), the lead also says
+ * the shares are of the groups drawn: the rest is not on the pie, and a share
+ * read as of the whole would be wrong by exactly it.
  *
  * It is drawn only with a slice to draw: data of none is the empty state,
  * which `AnalysisChart` draws instead (`family`).
@@ -180,7 +182,13 @@ export function PieSlices({
       }),
     [onPick, data, spec],
   );
-  const at = legendAt(spec?.legend, true, 'right');
+  const listed = legendAt(spec?.legend, true, 'right');
+  // The groups left out for want of a number are said above the legend, as
+  // a cartesian chart's gaps are, and above the plot when there is none.
+  const notes = data.omitted
+    ? [messages.label('label.chart.pie.omitted', { count: data.omitted })]
+    : [];
+  const at = listed ?? (notes.length > 0 ? 'top' : undefined);
   const entries = slices.map(slice => ({
     key: slice.key,
     label: slice.name,
@@ -198,28 +206,33 @@ export function PieSlices({
       adapt={adapt}
       onClick={onClick}
       hug={hug}
-      legendEntries={at ? entries : undefined}
+      legendEntries={listed ? entries : undefined}
       legend={
         at && {
           at,
-          node: placed => (
-            <ChartLegend
-              at={placed}
-              lead={
-                measure !== undefined && (
-                  <li
-                    data-slot="pie-measure"
-                    className="fve:text-foreground fve:font-medium"
-                  >
-                    {cutShort
-                      ? `${measure} · ${messages.label('label.chart.share-basis')}`
-                      : measure}
-                  </li>
-                )
-              }
-              entries={entries}
-            />
-          ),
+          node: placed => {
+            const legend = listed && (
+              <ChartLegend
+                at={placed}
+                lead={
+                  measure !== undefined && (
+                    <li
+                      data-slot="pie-measure"
+                      className="fve:text-foreground fve:font-medium"
+                    >
+                      {cutShort || (data.omitted ?? 0) > 0
+                        ? `${measure} · ${messages.label('label.chart.share-basis')}`
+                        : measure}
+                    </li>
+                  )
+                }
+                entries={entries}
+              />
+            );
+            return notes.length > 0
+              ? chartNotes(notes, 'pie-notes', legend)?.node(placed)
+              : legend;
+          },
         }
       }
       data={{

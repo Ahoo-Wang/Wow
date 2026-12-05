@@ -1,4 +1,4 @@
-# Message keys — 2220.
+# Message keys — 2228.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -854,6 +854,8 @@ label.chart.period.whole
 label.chart.picked
 label.chart.picker
 label.chart.picker-back
+label.chart.pie.omitted
+label.chart.pie.omitted-one
 label.chart.radar.omitted
 label.chart.radar.omitted-one
 label.chart.reading
@@ -879,6 +881,8 @@ label.chart.scale
 label.chart.scale.linear
 label.chart.scale.log
 label.chart.scale.not-positive
+label.chart.scatter.omitted
+label.chart.scatter.omitted-one
 label.chart.sentence
 label.chart.sentence-one
 label.chart.sentence.boxplot
@@ -902,6 +906,7 @@ label.chart.sentence.scatter-one
 label.chart.sentence.themeRiver
 label.chart.sentence.time
 label.chart.sentence.trend-of
+label.chart.sentence.uncertain
 label.chart.sentence.unfinished
 label.chart.sentence.up
 label.chart.series.of-field
@@ -981,8 +986,11 @@ label.chart.type.treemap
 label.chart.type.waterfall
 label.chart.waterfall.decrease
 label.chart.waterfall.increase
+label.chart.waterfall.measured
 label.chart.waterfall.total
 label.chart.waterfall.total-basis
+label.chart.waterfall.unmeasured
+label.chart.waterfall.unmeasured-one
 label.click.badge
 label.click.badge-note
 label.click.board-change

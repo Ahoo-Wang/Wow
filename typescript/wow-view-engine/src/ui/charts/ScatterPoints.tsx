@@ -79,12 +79,18 @@ export function ScatterPoints({
     [data, spec, label, column, x, y, animate, pickable, locale, lit],
   );
   // A log scale the points refuse is drawn linear, and says why over the
-  // plot, as a cartesian chart's does (D33 batch E).
-  const notes = scatterLogRefused(data, spec).map(which =>
-    messages.label('label.chart.log-refused', {
-      axis: messages.label(`label.chart.axis.${which}`),
-    }),
-  );
+  // plot, as a cartesian chart's does (D33 batch E); so do the groups left
+  // out for want of a number, as a map's are.
+  const notes = [
+    ...scatterLogRefused(data, spec).map(which =>
+      messages.label('label.chart.log-refused', {
+        axis: messages.label(`label.chart.axis.${which}`),
+      }),
+    ),
+    ...(data.omitted
+      ? [messages.label('label.chart.scatter.omitted', { count: data.omitted })]
+      : []),
+  ];
   const onClick = useMemo(
     () =>
       onPick &&

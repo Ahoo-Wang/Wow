@@ -240,7 +240,8 @@ describe('cartesianOption: a 100% stack', () => {
     points: [
       { x: 'CN', values: { open: 3, done: 1 } },
       { x: 'US', values: { open: 0, done: 0 } },
-      { x: 'JP', values: { open: 2, done: null } },
+      // The rows lack JP's done, and the kernel knows it is none.
+      { x: 'JP', values: { open: 2, done: 0 }, filled: ['done'] },
     ],
     series: [
       { key: 'open', label: 'open', metric: 'orders', value: 'open' },
@@ -270,7 +271,7 @@ describe('cartesianOption: a 100% stack', () => {
     const drawn = option(withPercentStack(split, true, 'bar'));
     const [open, done] = drawn.series;
     expect(open.data).toEqual([0.75, null, 1]);
-    expect(done.data).toEqual([0.25, null, null]);
+    expect(done.data).toEqual([0.25, null, 0]);
     // A category whose parts are all nothing has no whole to share.
     // The scale runs from nothing to the whole, in percent.
     const axis = drawn.yAxis[0];
