@@ -128,15 +128,13 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
     }
 
     /**
-     * The deadline passed: applies the later hops held for a commit that has not come, as reached, and returns the
-     * results they completed; the wait then ends with a timeout unless they ended it.
+     * The deadline passed while the wait goes on: applies the later hops held for a commit that has not come, as
+     * reached, and returns the results they completed; the wait then ends with a timeout unless they ended it.
      */
     fun release(): List<CommandResult> {
         released = true
         val completed = ArrayList<CommandResult>()
-        if (outcome == null) {
-            reapply(buffered != null, completed)
-        }
+        reapply(buffered != null, completed)
         return completed
     }
 

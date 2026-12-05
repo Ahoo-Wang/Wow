@@ -175,6 +175,13 @@ class WaitHandedResultsTest {
             final.hop.assert().isEqualTo(snapshot)
             final.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         },
+        Row("a deadline that passes after the wait ended answers nothing more") {
+            val wait = Wait(listOf(snapshot))
+            wait.settle(result("root", accepted), result("root", committed, results = put))
+            wait.signal(result("root", snapshot, snapshotFunction))
+            wait.expire()
+            wait.emitted.single().results.assert().isEqualTo(put)
+        },
         Row("#7895 a timeout of an accepted-first plan answers at the commit its wait was handed") {
             val wait = Wait(listOf(accepted, snapshot))
             wait.settle(result("root", accepted))
