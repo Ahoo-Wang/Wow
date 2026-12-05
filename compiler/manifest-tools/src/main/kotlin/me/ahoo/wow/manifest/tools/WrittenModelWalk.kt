@@ -19,6 +19,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.manifest.ContractShapes.Shape
+import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ValueSerializer
@@ -45,6 +46,7 @@ import tools.jackson.databind.ser.jdk.EnumSerializer
 import tools.jackson.databind.ser.std.StdContainerSerializer
 import tools.jackson.databind.ser.std.StdConvertingSerializer
 import tools.jackson.databind.util.NameTransformer
+import java.io.StringWriter
 import java.lang.reflect.Modifier
 import java.util.IdentityHashMap
 import me.ahoo.wow.manifest.tools.WrittenNode as Node
@@ -64,6 +66,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     private val objects = mutableListOf<Node.Object?>()
 
     /** Each object's index, by the serializer met (the same instance) and its type. */
+    private val foundBy = HashMap<Triple<JavaType, AnnotatedMember?, Boolean>, ValueSerializer<*>?>()
     private val refs = IdentityHashMap<ValueSerializer<*>, MutableMap<JavaType, Int>>()
 
     /** The names an unwrapped value's properties take in the owner's place, while the walk is in one. */
@@ -76,43 +79,64 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
 
     /**
      * [type] as written, by [serializer] when a property chose its own; [typed] its type id's serializer when it is
-     * polymorphic; [member] the property it is the value of, or whose container or reference holds it.
+     * polymorphic; [property] the property it is the value of, or whose container or reference holds it, which the
+     * writer gives the serializers it finds as it writes the value.
      */
     private fun nodeOf(
         type: JavaType,
         typed: TypeSerializer?,
-        member: AnnotatedMember?,
+        property: BeanProperty?,
         serializer: ValueSerializer<*>?,
     ): Node {
-        if (typed != null) return unionOf(type, typed, member)
-        if (isOpenHierarchy(type)) {
-            val leaves = leavesOf(type.rawClass)
-            if (leaves.isNotEmpty()) return Node.Union(type, null, branchesOf(type, leaves, null))
+        if (typed != null) return unionOf(type, typed, property)
+        // Written as its runtime class, unless the property gave it a serializer of its own.
+        if (isOpenHierarchy(type) && (serializer == null || isPlain(serializer, type))) {
+            val leaves = leavesOf(type.rawClass, property)
+            if (leaves.isNotEmpty()) return Node.Union(type, null, branchesOf(type, leaves, null, property))
         }
         // Contextual, as the writer writes a value: a class's own format (an array's shape) applies.
-        val found = serializer ?: attempt { writing.findRootValueSerializer(type) }
+        val found = serializer ?: found(type, property, content = true)
             ?: return Node.Unknown(type, "", "the writer finds no serializer of it")
-        return classed(type, found, member)
+        return classed(type, found, property)
     }
 
-    private fun classed(type: JavaType, serializer: ValueSerializer<*>, member: AnnotatedMember?): Node =
+    /**
+     * The serializer the writer finds for a value of [type] as it writes it: [property]'s own value's, or its
+     * container's or reference's [content], the property's annotations applied. Found once for each property and type:
+     * Jackson builds another instance at each call, which would never end a recursive type's walk.
+     */
+    private fun found(type: JavaType, property: BeanProperty?, content: Boolean = false): ValueSerializer<*>? =
+        foundBy.getOrPut(Triple(type, property?.member, content)) {
+            attempt {
+                when {
+                    property == null -> writing.findRootValueSerializer(type)
+                    content -> writing.findContentValueSerializer(type, property)
+                    else -> writing.findPrimaryPropertySerializer(type, property)
+                }
+            }
+        }
+
+    private fun isPlain(serializer: ValueSerializer<*>, type: JavaType) =
+        serializer.javaClass == attempt { writing.findValueSerializer(type) }?.javaClass
+
+    private fun classed(type: JavaType, serializer: ValueSerializer<*>, property: BeanProperty?): Node =
         when (serializer) {
             is BeanSerializerBase -> beanOf(type, serializer)
             is StdConvertingSerializer -> convertedOf(type, serializer)
             is JacksonSerializableSerializer -> selfWrittenOf(type)
             // An enumeration's constants, by its names or a scalar `@JsonValue`; any other `@JsonValue` is its own value.
-            is JsonValueSerializer, is EnumSerializer -> enumValuesOf(type, member)?.let { Node.Enum(type, it) }
+            is JsonValueSerializer, is EnumSerializer -> enumValuesOf(type, serializer)?.let { Node.Enum(type, it) }
                 ?: Node.Declared(type, "its @JsonValue")
-            else -> rowedOf(type, serializer, member)
+            else -> rowedOf(type, serializer, property)
         }
 
     /** A value its serializer's class alone classes, by the serializer's row. */
-    private fun rowedOf(type: JavaType, serializer: ValueSerializer<*>, member: AnnotatedMember?): Node {
+    private fun rowedOf(type: JavaType, serializer: ValueSerializer<*>, property: BeanProperty?): Node {
         val name = serializer.javaClass.name
         return when (val shapeOf = WrittenShapes.SERIALIZERS[name]) {
             Shape.SCALAR -> Node.Scalar(type, name)
-            Shape.CONTAINER -> containerOf(type, serializer, member)
-            Shape.REFERENCE -> referenceOf(type, member)
+            Shape.CONTAINER -> containerOf(type, serializer, property)
+            Shape.REFERENCE -> referenceOf(type, property)
             null -> if (name.startsWith(JACKSON)) {
                 Node.Unknown(type, name, "no row classes its serializer")
             } else {
@@ -149,17 +173,13 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     }
 
     /**
-     * What an enumeration's serializer writes of each constant, in declaration order: its ordinal where a property's
-     * format asks for numbers, else what the writer writes of the constant itself (its name, its `@JsonProperty`, its
-     * `@EnumNaming`, its `@JsonValue`, the class's format); null when a constant is written as no scalar.
+     * What the enumeration's own [serializer] at this position writes of each constant, in declaration order: its
+     * name, its `@JsonProperty`, its `@EnumNaming`, its `@JsonValue`, its ordinal where a format asks for one, the
+     * property's format over the class's; null when a constant is written as no scalar.
      */
-    private fun enumValuesOf(type: JavaType, member: AnnotatedMember?): List<Node.EnumValue>? {
+    private fun enumValuesOf(type: JavaType, serializer: ValueSerializer<*>): List<Node.EnumValue>? {
         val constants = type.rawClass.enumConstants?.map { it as Enum<*> } ?: return null
-        val shape = member?.let { attempt { introspector.findFormat(config, it)?.shape } }
-        if (shape?.isNumeric == true) {
-            return constants.map { Node.EnumValue(it.name, it.ordinal.toString(), Node.JsonKind.INTEGER) }
-        }
-        val written = constants.map { attempt { writer.valueToTree<JsonNode>(it) } ?: return null }
+        val written = constants.map { writtenBy(serializer, it) ?: return null }
         if (written.any { !it.isValueNode }) return null
         return constants.zip(written) { constant, node ->
             when {
@@ -172,11 +192,19 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         }
     }
 
-    private fun containerOf(type: JavaType, serializer: ValueSerializer<*>, member: AnnotatedMember?): Node {
+    /** What [serializer] writes of [value], read back as a tree; null where it refuses to. */
+    @Suppress("UNCHECKED_CAST")
+    private fun writtenBy(serializer: ValueSerializer<*>, value: Any): JsonNode? = attempt {
+        val out = StringWriter()
+        writer.createGenerator(out).use { (serializer as ValueSerializer<Any>).serialize(value, it, writing) }
+        writer.readTree(out.toString())
+    }
+
+    private fun containerOf(type: JavaType, serializer: ValueSerializer<*>, property: BeanProperty?): Node {
+        // None for a content type the writer finds a serializer of as it writes each element, with the property's.
         val content = (serializer as? StdContainerSerializer<*>)?.contentSerializer
-        fun contentOf(
-            contentType: JavaType
-        ) = nodeOf(contentType, typeSerializerOf(contentType, member), member, content)
+        fun contentOf(contentType: JavaType) =
+            nodeOf(contentType, typeSerializerOf(contentType, property), property, content)
         return when {
             type.isMapLikeType -> Node.Map(type, keyOf(type.keyType), contentOf(type.contentType))
             type.isArrayType || type.isCollectionLikeType -> Node.Array(type, contentOf(type.contentType))
@@ -192,23 +220,26 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         return Node.Enum(
             type,
             constants.map { constant ->
-                val key = writer.valueToTree<JsonNode>(mapOf(constant to 0)).propertyNames().single()
+                val key = attempt { writer.valueToTree<JsonNode>(mapOf(constant to 0)).propertyNames().single() }
+                    ?: return Node.Scalar(type, writing.findKeySerializer(type, null).javaClass.name)
                 Node.EnumValue(constant.name, key, Node.JsonKind.STRING)
             },
         )
     }
 
-    private fun referenceOf(type: JavaType, member: AnnotatedMember?): Node {
+    private fun referenceOf(type: JavaType, property: BeanProperty?): Node {
         // Jackson's type factory gives `Optional`, `AtomicReference` and their subclasses their content type.
         val content = type.referencedType ?: return Node.Unknown(type, "", "a reference whose content type is not known")
-        return Node.Reference(type, nodeOf(content, typeSerializerOf(content, member), member, null))
+        return Node.Reference(type, nodeOf(content, typeSerializerOf(content, property), property, null))
     }
 
-    /** The type id's serializer of a value of [type] that [member] holds: the property's own, else its type's. */
-    private fun typeSerializerOf(type: JavaType, member: AnnotatedMember?): TypeSerializer? =
-        attempt { member?.let { writing.findPropertyTypeSerializer(type, it) } ?: writing.findTypeSerializer(type) }
+    /** The type id's serializer of a value of [type] that [property] holds: the property's own, else its type's. */
+    private fun typeSerializerOf(type: JavaType, property: BeanProperty?): TypeSerializer? = attempt {
+        property?.member?.let { writing.findPropertyTypeSerializer(type, it) } ?: writing.findTypeSerializer(type)
+    }
 
-    private fun unionOf(type: JavaType, typed: TypeSerializer, member: AnnotatedMember?): Node {
+    private fun unionOf(type: JavaType, typed: TypeSerializer, owner: BeanProperty?): Node {
+        val member = owner?.member
         val resolver = typed.typeIdResolver
         // An existing property's serializer names none: the property is the one `@JsonTypeInfo` names.
         val property = typed.propertyName ?: attempt {
@@ -224,23 +255,33 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             property,
             Node.TypeIdKind.valueOf(kind.name),
         )
-        return Node.Union(type, typeId, branchesOf(type, leavesOf(type.rawClass), typed))
+        return Node.Union(type, typeId, branchesOf(type, leavesOf(type.rawClass, owner), typed, owner))
     }
 
-    private fun branchesOf(type: JavaType, leaves: List<Class<*>>, typed: TypeSerializer?) =
+    private fun branchesOf(type: JavaType, leaves: List<Class<*>>, typed: TypeSerializer?, property: BeanProperty?) =
         leaves.map { leaf ->
             // With the type's arguments bound, as a value of `Result<Money>` is an `Ok<Money>`.
             val specialized = attempt { writing.typeFactory.constructSpecializedType(type, leaf) }
                 ?: writing.constructType(leaf)
             val name = typed?.typeIdResolver?.let { attempt { it.idFromValueAndType(writing, null, leaf) } }
-            Node.Branch(name, nodeOf(specialized, null, null, null))
+            // The runtime class's serializer, as the writer finds it for the property, its annotations applied.
+            Node.Branch(name, nodeOf(specialized, null, property, found(specialized, property)))
         }
 
     /**
      * The classes a value of [type] is written as: [type] itself when it is concrete, and the subtypes the
-     * introspector finds (`@JsonSubTypes`, a mix-in's, a sealed type's), an abstract one by its own, at any depth.
+     * introspector finds (`@JsonSubTypes`, a mix-in's, a sealed type's, and those [property] lists itself), an
+     * abstract one by its own, at any depth.
      */
-    private fun leavesOf(type: Class<*>, seen: MutableSet<Class<*>> = HashSet()): List<Class<*>> {
+    private fun leavesOf(type: Class<*>, property: BeanProperty?): List<Class<*>> {
+        val listed = property?.member?.let { attempt { introspector.findSubtypes(config, it) } }.orEmpty()
+        return (
+            leavesOf(type, HashSet()) + listed.map { it.type }.filter { type.isAssignableFrom(it) }
+                .flatMap { leavesOf(it, HashSet()) }
+            ).distinct()
+    }
+
+    private fun leavesOf(type: Class<*>, seen: MutableSet<Class<*>>): List<Class<*>> {
         if (!seen.add(type)) return emptyList()
         val annotated = config.classIntrospectorInstance().introspectClassAnnotations(writing.constructType(type))
         val subtypes = attempt { introspector.findSubtypes(config, annotated) }.orEmpty()
@@ -292,8 +333,17 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         settable.values.filter { it.name !in names }.forEach { properties += readOf(it, builder, writes, reads) }
         val open = if (anyGetter != null || appended.isNotEmpty()) Node.Open(anyGetter, appended) else null
         objects[ref] =
-            Node.Object(type, properties, open, deserializer?.hasAnySetter() == true, deserializer != null, shapes)
+            Node.Object(type, properties, open, deserializer?.hasAnySetter() == true, readsProperties(deserializer), shapes)
         return Node.Bean(type, ref)
+    }
+
+    /**
+     * Whether [deserializer] reads an object property by property, as Jackson does with no delegating creator and a
+     * creator of properties or none: a delegating creator, or one only of a scalar, reads the value whole.
+     */
+    private fun readsProperties(deserializer: BeanDeserializerBase?): Boolean {
+        val creators = deserializer?.valueInstantiator ?: return false
+        return !creators.canCreateUsingDelegate() && (creators.canCreateFromObjectWith() || creators.canCreateUsingDefault())
     }
 
     /** The shapes an object's serializer shows in its state: identity, filter, array shape, managed reference. */
@@ -333,10 +383,8 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         }
         // An unwrapped value's serializer is the one written in the owner's place, as the writer unwraps it at runtime
         // where it has none yet; a final type's keeps only its own prefix and suffix, which Jackson gave it first.
-        val own = attempt {
-            written.serializer ?: writing.findPrimaryPropertySerializer(written.type, written).let { found ->
-                if (names == null) found else found.unwrappingSerializer(names)
-            }
+        val own = written.serializer ?: found(written.type, written)?.let { found ->
+            if (names == null) found else attempt { found.unwrappingSerializer(names) }
         }
         val plain = attempt { writing.findValueSerializer(written.type) }
         val suppressed = suppressedOf(written)
@@ -347,7 +395,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             name = written.name,
             internalName = internalName,
             declaring = member?.declaringClass,
-            node = unwrappedIn(names) { nodeOf(written.type, written.typeSerializer, member, own) },
+            node = unwrappedIn(names) { nodeOf(written.type, written.typeSerializer, written, own) },
             written = true,
             read = read,
             required = settable?.isRequired == true,
@@ -382,11 +430,13 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         written.member?.let { member -> writes.firstOrNull { member in membersOf(it) } }
             ?: writes.firstOrNull { it.name == written.name }
 
-    /** [block]'s node, walked with [names] as an unwrapped value's names in its owner's place, when it is one. */
+    /**
+     * [block]'s node, walked with [names] as an unwrapped value's names in its owner's place, when it is one; a value
+     * that is not unwrapped is written under its own names, wherever its owner is.
+     */
     private fun unwrappedIn(names: NameTransformer?, block: () -> Node): Node {
-        if (names == null) return block()
         val outer = unwrapping
-        unwrapping = names
+        unwrapping = names ?: NameTransformer.NOP
         try {
             return block()
         } finally {
@@ -423,7 +473,9 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             name = settable.name,
             internalName = internalName,
             declaring = member?.declaringClass,
-            node = nodeOf(settable.type, typeSerializerOf(settable.type, member), member, null),
+            node = unwrappedIn(
+                null
+            ) { nodeOf(settable.type, typeSerializerOf(settable.type, settable), settable, null) },
             written = false,
             read = readOf(settable, builder),
             required = settable.isRequired,
@@ -465,8 +517,9 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     ): Boolean = (writes + reads).filter { it.internalName == internalName }.flatMap(::membersOf)
         .any { introspector.findPropertyAccess(config, it) == JsonProperty.Access.WRITE_ONLY }
 
+    // Each accessor asked alone: Jackson refuses to choose among conflicting setters it never needs to write.
     private fun membersOf(definition: BeanPropertyDefinition): List<AnnotatedMember> =
-        listOfNotNull(definition.field, definition.getter, definition.setter) +
+        listOfNotNull(attempt { definition.field }, attempt { definition.getter }, attempt { definition.setter }) +
             definition.constructorParameters.asSequence().toList()
 
     private fun isManagedReference(member: AnnotatedMember) = attempt {

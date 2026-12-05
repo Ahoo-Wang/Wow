@@ -14,10 +14,13 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnySetter
+import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
@@ -39,10 +42,12 @@ import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.annotation.EnumNaming
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
+import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.jsontype.TypeSerializer
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
+import tools.jackson.databind.ser.std.StdSerializer
 import tools.jackson.module.kotlin.readValue
 import java.util.Optional
 import java.util.concurrent.atomic.AtomicReference
@@ -199,6 +204,68 @@ class WmUnwrappedField {
     var plain: String = "p"
 }
 
+/** A recursive type whose property gives its elements a serializer of their own at each level. */
+class WmTree(val name: String, @get:JsonIgnoreProperties("name") val children: List<WmTree>)
+
+class WmLeakChild(@JsonUnwrapped(prefix = "c_") val leaf: WmOpenOne)
+
+class WmLeakMid(val child: WmLeakChild)
+
+/** A plain value inside an unwrapped one, which is written under its own names. */
+class WmLeakOuter(@JsonUnwrapped(prefix = "o_") val mid: WmLeakMid)
+
+@JsonFormat(shape = JsonFormat.Shape.NUMBER)
+enum class WmNumbered { A, B }
+
+class WmFormats(
+    @get:JsonFormat(shape = JsonFormat.Shape.NUMBER) val coded: WmCoded,
+    @get:JsonFormat(shape = JsonFormat.Shape.STRING) val named: WmNumbered,
+    val numbered: WmNumbered,
+)
+
+class WmPlainWriter : StdSerializer<WmPlain>(WmPlain::class.java) {
+    override fun serialize(value: WmPlain, gen: JsonGenerator, provider: SerializationContext) {
+        gen.writeString("plain")
+    }
+}
+
+open class WmOpenTwo(val a: String, val b: String)
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+abstract class WmAnimal
+
+class WmCat(val lives: Int) : WmAnimal()
+
+/** Properties that give their values, elements and branches what the writer finds for them. */
+class WmContexts(
+    @get:JsonSerialize(using = WmPlainWriter::class) val written: WmPlain,
+    @get:JsonIgnoreProperties("b") val opens: List<WmOpenTwo>,
+    @get:JsonIgnoreProperties("b") val maybe: Optional<WmTwo>,
+    @get:JsonIgnoreProperties("a") val plain: WmPlain,
+    @get:JsonSubTypes(JsonSubTypes.Type(WmCat::class, name = "cat")) val animal: WmAnimal,
+)
+
+/** Two setters of one name, which Jackson never needs to choose between as it writes. */
+class WmConflict {
+    private var t: Long = 0
+
+    fun getTime(): Long = t
+
+    fun setTime(value: Long) {
+        t = value
+    }
+
+    fun setTime(value: java.util.Date) {
+        t = value.time
+    }
+}
+
+class WmDelegated
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+constructor(val v: String)
+
+class WmMaybeKeyed(val byMaybe: Map<WmMaybe, Int>)
+
 /** A map keyed by a bean, which Jackson writes by its text. */
 class WmBeanKeyed(val byBean: Map<CsBean, Int>)
 
@@ -266,6 +333,12 @@ class WrittenModelTest {
         WmIncluded(Optional.empty(), emptyList(), 0, "c"),
         WmIncluded(Optional.of("a"), listOf("e"), 1, "c"),
         WmUnwrappedField(),
+        WmTree("r", listOf(WmTree("c", listOf(WmTree("l", emptyList()))))),
+        WmLeakOuter(WmLeakMid(WmLeakChild(WmOpenOne("x")))),
+        WmFormats(WmCoded.B, WmNumbered.B, WmNumbered.A),
+        WmContexts(WmPlainA("w"), listOf(WmOpenTwo("a", "b")), Optional.of(WmTwo("a", "b")), WmPlainA("a"), WmCat(9)),
+        WmConflict(),
+        WmDelegated("v"),
     )
 
     @TestFactory
@@ -338,6 +411,14 @@ class WrittenModelTest {
         WrittenModel.of(CsTags::class.java).root.assert().isInstanceOf(WrittenNode.Array::class.java)
         WrittenModel.of(CsHolder::class.java).root.assert().isInstanceOf(WrittenNode.Reference::class.java)
         val enums = WrittenModel.of(WmEnums::class.java).let { it.objectOf(it.root)!! }
+        // A property's number format writes ordinals; Jackson 3.2 writes a constant's own name over its ordinal.
+        val indexed = WmNamed.entries.map { constant ->
+            val written = StateJson.mapper.valueToTree<JsonNode>(
+                WmEnums(WmNamed.ONE, WmCoded.B, WmCamel.FOO_BAR, constant, emptyMap()),
+            ).get("indexed")
+            "${constant.name}=${if (written.isString) written.asString() else written} " +
+                if (written.isString) "STRING" else "INTEGER"
+        }
         enums.properties.associate { property ->
             property.name to (property.node as? WrittenNode.Enum)?.values?.map { "${it.constant}=${it.value} ${it.kind}" }
         }.assert().isEqualTo(
@@ -345,7 +426,7 @@ class WrittenModelTest {
                 "named" to listOf("ONE=one STRING", "TWO=TWO STRING"),
                 "coded" to listOf("A=1 INTEGER", "B=2 INTEGER"),
                 "camel" to listOf("FOO_BAR=fooBar STRING"),
-                "indexed" to listOf("ONE=0 INTEGER", "TWO=1 INTEGER"),
+                "indexed" to indexed,
                 "keyed" to null,
             ),
         )
@@ -427,6 +508,40 @@ class WrittenModelTest {
             root.property("field")!!.node.let { model.objectOf(it)!!.property("f_a")!!.node }
         ).assert().isNull()
         root.property("got")!!.writeOnly.assert().isFalse()
+    }
+
+    @Test
+    fun `each value is what the writer finds for it at its position, its property's annotations applied`() {
+        val tree = WrittenModel.of(WmTree::class.java)
+        val element = (tree.objectOf(tree.root)!!.property("children")!!.node as WrittenNode.Array).element
+        tree.objectOf(element)!!.properties.filter { it.written }.map { it.name }.assert().containsExactly("children")
+        val formats = WrittenModel.of(WmFormats::class.java).let { it.objectOf(it.root)!! }
+        formats.properties.associate { property ->
+            property.name to (property.node as WrittenNode.Enum).values.map { "${it.value} ${it.kind}" }
+        }.assert().isEqualTo(
+            mapOf(
+                "coded" to listOf("1 INTEGER", "2 INTEGER"),
+                "named" to listOf("A STRING", "B STRING"),
+                "numbered" to listOf("0 INTEGER", "1 INTEGER"),
+            ),
+        )
+        val contexts = WrittenModel.of(WmContexts::class.java)
+        val owner = contexts.objectOf(contexts.root)!!
+        owner.property("written")!!.node.assert().isInstanceOf(WrittenNode.Declared::class.java)
+        val opened = (owner.property("opens")!!.node as WrittenNode.Array).element
+        contexts.objectOf(opened)!!.properties.filter { it.written }.map { it.name }.assert().containsExactly("a")
+        val maybe = (owner.property("maybe")!!.node as WrittenNode.Reference).content
+        contexts.objectOf(maybe)!!.properties.filter { it.written }.map { it.name }.assert().containsExactly("a")
+        val plain = owner.property("plain")!!.node as WrittenNode.Union
+        contexts.objectOf(plain.branches.first().node)!!.properties.filter { it.written }.assert().isEmpty()
+        // A subtype only the property lists is a branch, under the id the writer writes it with.
+        val animal = StateJson.mapper.valueToTree<JsonNode>(
+            WmContexts(WmPlainA("w"), emptyList(), Optional.empty(), WmPlainA("a"), WmCat(9)),
+        ).get("animal").get("@type").asString()
+        (owner.property("animal")!!.node as WrittenNode.Union).branches.map { it.name }.assert().containsExactly(animal)
+        WrittenModel.of(WmDelegated::class.java).let { it.objectOf(it.root)!!.readsProperties }.assert().isFalse()
+        WrittenModel.of(WmMaybeKeyed::class.java).let { it.objectOf(it.root)!!.property("byMaybe")!!.node }
+            .let { (it as WrittenNode.Map).key }.assert().isInstanceOf(WrittenNode.Scalar::class.java)
     }
 
     @Test
