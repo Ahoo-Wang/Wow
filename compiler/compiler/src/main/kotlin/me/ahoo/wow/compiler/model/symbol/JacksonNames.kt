@@ -227,6 +227,14 @@ internal fun jsonIgnoredAt(sites: List<KSAnnotated>, problems: MutableList<Strin
     sites.firstNotNullOfOrNull { it.ignoreMark(problems) } == true
 
 /**
+ * Whether one of [sites], where Jackson reads a member's name, marks it `@JsonProperty`, with or without a value: an
+ * explicit accessor, beside which Jackson drops only an ignored setter and goes on writing the property (the read-only
+ * idiom of a named getter and an ignored setter).
+ */
+internal fun jsonNamedExplicitlyAt(sites: List<KSAnnotated>): Boolean =
+    sites.any { site -> site.annotations.any { it.isOf(JsonProperty::class.java.name) } }
+
+/**
  * Whether a getter of this property, its own or one it overrides, is marked `@JsonAnyGetter` (#7761): Jackson writes
  * the map's entries in the property's place, under whatever name the property has, and no key of it.
  */

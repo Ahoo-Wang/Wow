@@ -1022,6 +1022,40 @@ class QueryPathShapesTest {
                 """,
             ),
             Row(
+                "JavaReadOnlyState",
+                "",
+                listOf("state.id", "state.kept", "state.held", "state.label"),
+                "an ignored setter beside an accessor named explicitly (the read-only idiom) drops the setter alone: " +
+                    "Jackson goes on writing the property, which keeps its constant",
+                java = """
+                package sample;
+
+                import com.fasterxml.jackson.annotation.JsonIgnore;
+                import com.fasterxml.jackson.annotation.JsonProperty;
+
+                public class JavaReadOnlyState {
+                    public String id = "";
+                    private String kept = "";
+                    @JsonProperty
+                    private String held = "";
+
+                    @JsonProperty
+                    public String getKept() { return kept; }
+                    @JsonIgnore
+                    public void setKept(String kept) { this.kept = kept; }
+                    public String getHeld() { return held; }
+                    @JsonIgnore
+                    public void setHeld(String held) { this.held = held; }
+                    @JsonProperty
+                    public String getLabel() { return "l"; }
+                    @JsonIgnore
+                    public void setLabel(String label) { }
+
+                    public void onSourcing(JavaReadOnlyStateDone event) { }
+                }
+                """,
+            ),
+            Row(
                 "InheritedNameState",
                 """
                 open class InheritedNameBase(@JsonProperty("town") val city: String)

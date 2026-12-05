@@ -48,6 +48,7 @@ import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterNames
 import me.ahoo.wow.compiler.model.symbol.jsonIgnored
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredAt
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
+import me.ahoo.wow.compiler.model.symbol.jsonNamedExplicitlyAt
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
 import me.ahoo.wow.compiler.model.symbol.jsonWriteOnlyIn
 import me.ahoo.wow.compiler.model.symbol.overriddenChain
@@ -270,9 +271,9 @@ internal object QueryPropertiesSource {
      * The properties of [written]'s owner Jackson writes, each under its name, with its type. A Java bean's private
      * field is written through its public getter, whose annotations count too (#6839), a base class's as the class's
      * own (#6974), and its setter's (`setCity`). One whose annotations hide or rename it as the compiler cannot tell,
-     * one of an ignored type, one whose bean setter is ignored, and one Jackson reads and does not write
-     * (`@JsonProperty(access = WRITE_ONLY)`, #7828, whose path the state's schema holds all the same), is none
-     * ([member]).
+     * one of an ignored type, one whose bean setter is ignored where no accessor names it explicitly, and one Jackson
+     * reads and does not write (`@JsonProperty(access = WRITE_ONLY)`, #7828, whose path the state's schema holds all
+     * the same), is none ([member]).
      */
     private fun fieldsOf(written: Written, problems: MutableList<String>, origins: MutableSet<KSFile>): List<Member> {
         val owner = written.owner
@@ -287,9 +288,7 @@ internal object QueryPropertiesSource {
                     wireNameAt(name, listOf(property, getter), problems, written.naming)
                 }
                 val getterIgnored = getter != null && jsonIgnoredAt(listOf(getter), problems)
-                // A bean setter Jackson ignores drops the property (when nothing else names it, which is not read here).
                 val setter = owner.beanSetter(name)?.overriddenChain().orEmpty()
-                val setterIgnored = jsonIgnoredAt(setter, problems)
                 val writeOnly = getter?.jsonWriteOnlyIn(owner, problems) ?: property.jsonWriteOnlyIn(owner, problems)
                 // The any-getter's entries are written in its property's place, and no key of it (#7761): a getter's
                 // under any name, a field's under its own alone.
@@ -299,6 +298,9 @@ internal object QueryPropertiesSource {
                 val sites = property.annotationSites(owner) +
                     getter?.overriddenChain().orEmpty().map { it to AnnotationPlace.NAMED } +
                     written.sitesOf(name, setter)
+                // A bean setter Jackson ignores drops the property, unless an accessor it reads names it explicitly.
+                val setterIgnored = jsonIgnoredAt(setter, problems) &&
+                    !jsonNamedExplicitlyAt(sites.filter { it.second == AnnotationPlace.NAMED }.map { it.first })
                 val declaring = property.declarations().mapNotNull { it.parentDeclaration }.toList() + owner
                 val named = written.leaves.named(declaring, name)
                 member(wireName, property.type.resolve(), sites, named, origins)
@@ -330,7 +332,8 @@ internal object QueryPropertiesSource {
             )
                 ?.takeIf {
                     name !in written.ignored && wireName !in written.ignored &&
-                        !jsonIgnoredAt(listOf(getter), problems) && !jsonIgnoredAt(setter, problems) &&
+                        !jsonIgnoredAt(listOf(getter), problems) &&
+                        !(jsonIgnoredAt(setter, problems) && !jsonNamedExplicitlyAt(chain)) &&
                         getter.jsonWriteOnlyIn(owner, problems) == null && !jsonAnyGetterAt(chain, problems)
                 }
         }
