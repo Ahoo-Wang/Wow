@@ -170,9 +170,10 @@ export interface WorkbenchController {
   /**
    * Writes `autoRun` and reloads the list. A write that fails still rejects,
    * but only once its outcome is let go and the preferences read again
-   * (`autoRun` then reads what the store holds), so nothing is left for the
-   * view manager to settle. When that read fails too, it rejects with an
-   * error that says so, and `autoRun` keeps its value from before the call.
+   * (`autoRun` then reads what the store holds): there is nothing left to
+   * retry or for the view manager to settle, and a retry is a new call. When
+   * that read fails too, it rejects with an error that says so, and
+   * `autoRun` keeps its value from before the call.
    */
   setAutoRun(on: boolean): Promise<void>;
   /** The views of this definition, of those kinds, in the user's order. */

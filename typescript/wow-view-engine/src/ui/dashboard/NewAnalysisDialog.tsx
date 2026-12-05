@@ -24,7 +24,7 @@ import { stopsSave } from '../../runtime/dashboard/panels.js';
 import { toIssue } from '../../runtime/failure/issues.js';
 import { useFilterEditor, useViewRuntime } from '../../react/index.js';
 import { settleOpenConditions } from '../../react/openConditions.js';
-import { writeAutoRun } from '../../react/workbench/autoRun.js';
+import { useHeldAutoRun } from '../../react/workbench/autoRun.js';
 import { analysisReading } from '../analysis/AnalysisToolbar.js';
 import { ignore } from '../analysis/VisualizationPanel.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -183,22 +183,7 @@ function NewAnalysisForm({
   const filter = useFilterEditor(runtime);
 
   // 「改了就跑」 as the reader has it for this data, as in the workbench.
-  const [autoRun, setAutoRunState] = useState(true);
-  useEffect(() => {
-    if (!definitionId) return;
-    let live = true;
-    const reading = new AbortController();
-    engine.preferences(definitionId, { signal: reading.signal }).then(
-      preferences => {
-        if (live) setAutoRunState(preferences.autoRun ?? true);
-      },
-      () => undefined,
-    );
-    return () => {
-      live = false;
-      reading.abort();
-    };
-  }, [engine, definitionId]);
+  const { autoRun, setAutoRun } = useHeldAutoRun(engine, definitionId);
   useEffect(() => {
     runtime?.setAutoApply(autoRun);
   }, [runtime, autoRun]);
@@ -207,17 +192,7 @@ function NewAnalysisForm({
     filter,
     state,
     autoRun,
-    setAutoRun: async on => {
-      const before = autoRun;
-      setAutoRunState(on);
-      if (!definitionId) return;
-      // A write that fails ends on what the store holds, read again, and
-      // only on the value before the press when that read fails too.
-      await writeAutoRun(engine, definitionId, on, {
-        stored: setAutoRunState,
-        unread: () => setAutoRunState(before),
-      });
-    },
+    setAutoRun,
     canDrill: false,
     drill: ignore,
     follow: ignore,

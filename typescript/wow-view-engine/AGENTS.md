@@ -483,7 +483,7 @@ src/
       useCommandRunner.ts     — The protocol every manager command runs under
       wording.ts              — The dataset's wording the manager edits, where `editDatasetWording` is granted (D91)
     workbench/                — What `useWorkbench` composes: instance sync, the leave guard, a new view, a deleted one let go
-      autoRun.ts              — `useAutoRun`: 「改了就跑」 as the workbench holds it; `writeAutoRun`, the switch's write and how a failed one is settled, for both its hosts
+      autoRun.ts              — 「改了就跑」 as each host of the tray's switch holds it: `useAutoRun` (the workbench), `useHeldAutoRun` (the new-analysis dialog), and `writeAutoRun`, the write and how a failed one is settled
       instanceSync.ts         — Keeping the host's `instanceId` and the workbench's open view in agreement
       leaveGuard.ts           — Headless leave protection; `/ui` draws `LeaveDialog` from it
       newView.ts              — What `create` makes: the kind's default config and the audience it goes to

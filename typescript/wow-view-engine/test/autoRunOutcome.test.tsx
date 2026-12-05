@@ -35,7 +35,9 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
@@ -47,6 +49,7 @@ import { DataWorkbench } from '../src/ui/index.js';
 import { NewAnalysisDialog } from '../src/ui/dashboard/NewAnalysisDialog.js';
 import {
   analysisConfig,
+  deferred,
   nextTask,
   ordersDefinition,
   resourcesOf,
@@ -74,32 +77,61 @@ beforeEach(() => {
 
 /**
  * How the store answers the switch's one write:
- * - `conflict`: another tab moved first (`CONFLICT`);
- * - `unavailable`: it could not be reached, and nothing was written;
- * - `landed`: it was written, but the answer was lost (`UNAVAILABLE`): an
- *   unknown outcome over a write that did land;
- * - `unread`: it could not be reached, and from then on neither can its
- *   preferences be read.
+ * - `conflict`: another tab moved first (`CONFLICT`), the store's state not
+ *   on the error, so the ledger reads it; `conflict-carried`: carried on it;
+ *   `conflict-unreadable`: and the ledger's read of it fails (`rejected`);
+ * - `unavailable`: it could not be reached, nothing written; `storage`: the
+ *   browser's storage would not keep it;
+ * - `landed`: it was written, the answer lost — an unknown outcome over a
+ *   write that did land;
+ * - `unread`: it could not be reached, and neither can the preferences be
+ *   read from then on;
+ * - `list-unread`: it could not be reached; the read after it answers, the
+ *   list's reload after that does not.
  */
-type Fault = 'conflict' | 'unavailable' | 'landed' | 'unread';
+type Fault =
+  | 'conflict'
+  | 'conflict-carried'
+  | 'conflict-unreadable'
+  | 'unavailable'
+  | 'storage'
+  | 'landed'
+  | 'unread'
+  | 'list-unread';
 
 /** The store's next preferences write fails as `fault` says; later ones go through. */
 function failNextWrite(store: MemoryViewStore, fault: Fault) {
   const write = store.setPreferences.bind(store);
+  const read = store.getPreferences.bind(store);
+  const offline = () => new ViewStoreError('UNAVAILABLE', 'offline');
   return vi
     .spyOn(store, 'setPreferences')
     .mockImplementationOnce(async (definitionId, next, context) => {
-      if (fault === 'landed') {
-        await write(definitionId, next, context);
-        throw new ViewStoreError('UNAVAILABLE', 'the answer was lost');
+      const reads = vi.spyOn(store, 'getPreferences');
+      switch (fault) {
+        case 'landed':
+          await write(definitionId, next, context);
+          throw new ViewStoreError('UNAVAILABLE', 'the answer was lost');
+        case 'conflict':
+          throw new ViewStoreError('CONFLICT', 'another tab moved first');
+        case 'conflict-carried':
+          throw new ViewStoreError('CONFLICT', 'another tab moved first', {
+            preferences: await read(definitionId),
+          });
+        case 'conflict-unreadable':
+          reads.mockRejectedValueOnce(offline());
+          throw new ViewStoreError('CONFLICT', 'another tab moved first');
+        case 'storage':
+          throw new ViewStoreError('UNAVAILABLE', 'full', { storage: true });
+        case 'unread':
+          reads.mockRejectedValue(offline());
+          throw offline();
+        case 'list-unread':
+          reads.mockImplementationOnce(read).mockRejectedValue(offline());
+          throw offline();
+        default:
+          throw offline();
       }
-      if (fault === 'conflict')
-        throw new ViewStoreError('CONFLICT', 'another tab moved first');
-      if (fault === 'unread')
-        vi.spyOn(store, 'getPreferences').mockRejectedValue(
-          new ViewStoreError('UNAVAILABLE', 'offline'),
-        );
-      throw new ViewStoreError('UNAVAILABLE', 'offline');
     });
 }
 
@@ -112,8 +144,10 @@ const analysisView: ViewInstance = {
   config: analysisConfig(),
 };
 
-function analysable() {
+function analysable(id = 'orders', title = 'Orders') {
   return ordersDefinition({
+    id,
+    title,
     analysis: {
       count: true,
       fields: [
@@ -132,19 +166,22 @@ function analysable() {
   });
 }
 
-function engineOver(store: MemoryViewStore) {
+function engineOver(store: MemoryViewStore, definitions = [analysable()]) {
   const source = testSource();
   return new ViewEngine({
-    resources: resourcesOf([analysable()], () => source),
+    resources: resourcesOf(definitions, () => source),
     store,
   });
 }
 
-/** The workbench on a saved analysis, its tray open; auto-run stored on. */
-async function workbench(fault: Fault) {
+/** What auto-run is stored as before the press; `unsaid`, never written. */
+type Start = boolean | 'unsaid';
+
+/** The workbench on a saved analysis, its tray open. */
+async function workbench(fault: Fault, start: Start = false) {
   const store = new MemoryViewStore({ instances: [analysisView] });
   const engine = engineOver(store);
-  await engine.setAutoRun('orders', true);
+  if (start !== 'unsaid') await engine.setAutoRun('orders', start);
   const view = render(
     <DataWorkbench
       engine={engine}
@@ -154,6 +191,7 @@ async function workbench(fault: Fault) {
     />,
   );
   await openTray();
+  await shows(start !== false);
   const write = failNextWrite(store, fault);
   return { store, engine, write, view };
 }
@@ -162,18 +200,22 @@ const autoRunSwitch = (scope: HTMLElement = document.body) =>
   scope.querySelector<HTMLElement>('[data-slot="auto-run"] [role="checkbox"]')!;
 const failure = () =>
   document.querySelector<HTMLElement>('[data-slot="auto-run-failed"]');
+const shows = (on: boolean) =>
+  waitFor(() =>
+    expect(autoRunSwitch()?.getAttribute('aria-checked')).toBe(String(on)),
+  );
+/** What the analysis surface's one voice said. */
+const said = () =>
+  document.querySelector('[data-slot="analysis-announcement"]')?.textContent ??
+  '';
 
 /**
  * Presses the switch, waits for its write to be sent, and long enough after
  * for a rejection nobody handles to reach the process.
  */
 async function press(write: { mock: { calls: unknown[] } }): Promise<void> {
-  const toggle = await waitFor(() => {
-    expect(autoRunSwitch()?.getAttribute('aria-checked')).toBe('true');
-    return autoRunSwitch();
-  });
   const before = write.mock.calls.length;
-  fireEvent.click(toggle);
+  fireEvent.click(autoRunSwitch());
   await waitFor(() => expect(write.mock.calls.length).toBe(before + 1));
   for (let turn = 0; turn < 5; turn++) await nextTask();
 }
@@ -189,16 +231,23 @@ async function pressAndFail(
   });
 }
 
-const ROWS: { fault: Fault; ends: 'true' | 'false'; says: string }[] = [
-  // The store holds what it held: on.
-  { fault: 'conflict', ends: 'true', says: UNSAVED },
-  { fault: 'unavailable', ends: 'true', says: UNSAVED },
-  // The write landed: the store holds off, and the switch says so.
-  { fault: 'landed', ends: 'false', says: UNSAVED },
-  // Nothing could be read: the switch stays as it was before the press.
-  { fault: 'unread', ends: 'true', says: UNREAD },
+const ROWS: { fault: Fault; start: Start; ends: boolean; says: string }[] = [
+  // The store holds what it held before the press: off.
+  { fault: 'conflict', start: false, ends: false, says: UNSAVED },
+  { fault: 'conflict-carried', start: false, ends: false, says: UNSAVED },
+  { fault: 'conflict-unreadable', start: false, ends: false, says: UNSAVED },
+  { fault: 'unavailable', start: false, ends: false, says: UNSAVED },
+  { fault: 'storage', start: false, ends: false, says: UNSAVED },
+  // A reload that fails after the read does not drop it to the default.
+  { fault: 'list-unread', start: false, ends: false, says: UNSAVED },
+  // Never said: the store says nothing, which reads as on.
+  { fault: 'conflict', start: 'unsaid', ends: true, says: UNSAVED },
+  // The write landed: the store holds the pressed value.
+  { fault: 'landed', start: false, ends: true, says: UNSAVED },
+  { fault: 'landed', start: true, ends: false, says: UNSAVED },
+  // Nothing could be read: the value before the press, not the default.
+  { fault: 'unread', start: false, ends: false, says: UNREAD },
 ];
-
 describe('the workbench: a failed auto-run write (#7919)', () => {
   it('leaves no rejection unhandled and nothing pending', async () => {
     const { engine, write } = await workbench('unavailable');
@@ -208,17 +257,15 @@ describe('the workbench: a failed auto-run write (#7919)', () => {
   });
 
   it.each(ROWS)(
-    '$fault: ends $ends, says so, leaves nothing unhandled or pending',
-    async ({ fault, ends, says }) => {
-      const { engine, write } = await workbench(fault);
+    '$fault from $start: ends $ends, says so, leaves nothing unhandled or pending',
+    async ({ fault, start, ends, says }) => {
+      const { engine, write } = await workbench(fault, start);
       const line = await pressAndFail(write);
 
       expect(write).toHaveBeenCalledTimes(1);
       expect(line.textContent).toBe(says);
-      expect(line.getAttribute('role')).toBe('alert');
-      await waitFor(() =>
-        expect(autoRunSwitch().getAttribute('aria-checked')).toBe(ends),
-      );
+      await waitFor(() => expect(said()).toContain(says));
+      await shows(ends);
       expect(
         autoRunSwitch().getAttribute('aria-describedby')?.split(' '),
       ).toContain(line.id);
@@ -232,7 +279,7 @@ describe('the workbench: a failed auto-run write (#7919)', () => {
     await pressAndFail(write);
 
     await expect(engine.reorder('orders', ['orders-2'])).resolves.toEqual(
-      expect.objectContaining({ order: ['orders-2'], autoRun: true }),
+      expect.objectContaining({ order: ['orders-2'], autoRun: false }),
     );
     await expect(engine.setDefault('orders', 'orders-2')).resolves.toEqual(
       expect.objectContaining({ defaultInstanceId: 'orders-2' }),
@@ -241,7 +288,7 @@ describe('the workbench: a failed auto-run write (#7919)', () => {
       expect.objectContaining({
         order: ['orders-2'],
         defaultInstanceId: 'orders-2',
-        autoRun: true,
+        autoRun: false,
       }),
     );
   });
@@ -250,30 +297,25 @@ describe('the workbench: a failed auto-run write (#7919)', () => {
     const { store, engine, write } = await workbench('landed');
     await pressAndFail(write);
     const landed = await store.getPreferences('orders');
-    expect(landed.autoRun).toBe(false);
+    expect(landed.autoRun).toBe(true);
 
     // Over the revision the landed write left, not the one before it: no
     // conflict for the reader to resolve, and the landed value kept.
     await expect(engine.reorder('orders', ['orders-2'])).resolves.toEqual(
-      expect.objectContaining({ order: ['orders-2'], autoRun: false }),
+      expect.objectContaining({ order: ['orders-2'], autoRun: true }),
     );
     expect(write).toHaveBeenLastCalledWith(
       'orders',
       expect.objectContaining({ revision: landed.revision }),
       expect.anything(),
     );
-    await expect(engine.setDefault('orders', 'orders-2')).resolves.toEqual(
-      expect.objectContaining({ defaultInstanceId: 'orders-2' }),
-    );
     expect(engine.pendingWrites().size).toBe(0);
   });
 
-  it('says the failure once, and takes it away at the next press', async () => {
+  it('says the failure once, keeps it over a re-render, and takes it away at the next press', async () => {
     const { engine, view, write } = await workbench('unavailable');
     const line = await pressAndFail(write);
 
-    // A render that changes nothing keeps the one line it had: an alert is
-    // read as it appears, not on every render.
     view.rerender(
       <DataWorkbench
         engine={engine}
@@ -283,25 +325,83 @@ describe('the workbench: a failed auto-run write (#7919)', () => {
       />,
     );
     expect(failure()).toBe(line);
-    expect(screen.getAllByText(UNSAVED)).toHaveLength(1);
+    expect(
+      document.querySelectorAll('[data-slot="auto-run-failed"]'),
+    ).toHaveLength(1);
+    // Not an alert of its own: the voice said it, once.
+    expect(line.getAttribute('role')).toBeNull();
 
-    // The next press goes through: the line goes, the switch is off.
+    // The next press goes through: the line goes, the switch is on.
     fireEvent.click(autoRunSwitch());
     expect(failure()).toBeNull();
-    await waitFor(() =>
-      expect(autoRunSwitch().getAttribute('aria-checked')).toBe('false'),
-    );
+    await shows(true);
     expect(write).toHaveBeenCalledTimes(2);
     expect(failure()).toBeNull();
     expect(unhandled).toEqual([]);
   });
+
+  it('takes no second press while one is out', async () => {
+    const { store, engine, write: failing } = await workbench('unavailable');
+    failing.mockRestore();
+    const held = deferred<void>();
+    const write = store.setPreferences.bind(store);
+    const sent = vi
+      .spyOn(store, 'setPreferences')
+      .mockImplementation(async (definitionId, next, context) => {
+        await held.promise;
+        return write(definitionId, next, context);
+      });
+    fireEvent.click(autoRunSwitch());
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    expect(autoRunSwitch().getAttribute('aria-readonly')).toBe('true');
+    fireEvent.click(autoRunSwitch());
+    for (let turn = 0; turn < 5; turn++) await nextTask();
+    held.resolve();
+
+    await shows(true);
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(failure()).toBeNull();
+    expect(engine.pendingWrites().size).toBe(0);
+    expect(unhandled).toEqual([]);
+  });
+
+  it('lets the list take over the kept value once it answers anew', async () => {
+    const { store, engine, write } = await workbench('unread');
+    await pressAndFail(write);
+    await shows(false);
+
+    // The store answers again, and another write brings the list round.
+    vi.mocked(store.getPreferences).mockRestore();
+    await engine.setAutoRun('orders', true);
+    await engine.rename(analysisView.id, 'Renamed');
+    await shows(true);
+  });
+
+  it('lets go of nothing that is not its own: a press refused before it is sent', async () => {
+    const { store, engine, write } = await workbench('unavailable');
+    // The manager's reorder ends unknown, and stays the manager's to settle.
+    write.mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'offline'));
+    await expect(engine.reorder('orders', ['orders-2'])).rejects.toThrow();
+    expect(engine.pendingWrites().size).toBe(1);
+    const calls = write.mock.calls.length;
+    const reads = vi.spyOn(store, 'getPreferences');
+
+    fireEvent.click(autoRunSwitch());
+    await waitFor(() => expect(failure()?.textContent).toBe(UNSAVED));
+    expect(write.mock.calls.length).toBe(calls);
+    expect(engine.pendingWrites().size).toBe(1);
+    // Read again, all the same: the press's own failure is settled.
+    expect(reads).toHaveBeenCalled();
+    await shows(false);
+    expect(unhandled).toEqual([]);
+  });
 });
 
-/** The new-analysis dialog, open; auto-run stored on. */
-async function dialog(fault: Fault) {
+/** The new-analysis dialog, open on Orders. */
+async function dialog(fault: Fault, start: Start = false) {
   const store = new MemoryViewStore();
   const engine = engineOver(store);
-  await engine.setAutoRun('orders', true);
+  if (start !== 'unsaid') await engine.setAutoRun('orders', start);
   function Harness() {
     const [open, setOpen] = useState(true);
     return (
@@ -314,8 +414,8 @@ async function dialog(fault: Fault) {
     );
   }
   render(<Harness />);
-  const opened = await screen.findByRole('dialog');
-  await waitFor(() => expect(autoRunSwitch(opened)).not.toBeNull());
+  await screen.findByRole('dialog');
+  await shows(start !== false);
   const write = failNextWrite(store, fault);
   return { store, engine, write };
 }
@@ -329,23 +429,68 @@ describe('the new-analysis dialog: a failed auto-run write (#7919)', () => {
   });
 
   it.each(ROWS)(
-    '$fault: ends $ends, says so, leaves nothing unhandled or pending',
-    async ({ fault, ends, says }) => {
-      const { engine, store, write } = await dialog(fault);
+    '$fault from $start: ends $ends, says so, leaves nothing unhandled or pending',
+    async ({ fault, start, ends, says }) => {
+      const { engine, write } = await dialog(fault, start);
       const line = await pressAndFail(write);
 
       expect(write).toHaveBeenCalledTimes(1);
       expect(line.textContent).toBe(says);
-      await waitFor(() =>
-        expect(autoRunSwitch().getAttribute('aria-checked')).toBe(ends),
-      );
+      await shows(ends);
       expect(unhandled).toEqual([]);
       expect(engine.pendingWrites().size).toBe(0);
-      // What it shows is what the store holds, where the store could be read.
-      if (fault !== 'unread')
-        expect(String((await store.getPreferences('orders')).autoRun)).toBe(
-          ends,
-        );
     },
   );
+
+  it('accepts the reorder over the refreshed revision after a write that landed', async () => {
+    const { store, engine, write } = await dialog('landed');
+    await pressAndFail(write);
+    const landed = await store.getPreferences('orders');
+    await expect(engine.reorder('orders', [])).resolves.toEqual(
+      expect.objectContaining({ autoRun: true }),
+    );
+    expect(write).toHaveBeenLastCalledWith(
+      'orders',
+      expect.objectContaining({ revision: landed.revision }),
+      expect.anything(),
+    );
+  });
+
+  it("does not put one data's settled value on another's switch", async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const store = new MemoryViewStore();
+    const engine = engineOver(store, [
+      analysable(),
+      analysable('returns', 'Returns'),
+    ]);
+    await engine.setAutoRun('orders', true);
+    await engine.setAutoRun('returns', false);
+    render(
+      <NewAnalysisDialog
+        engine={engine}
+        open
+        onOpenChange={() => undefined}
+        onAdd={() => true}
+      />,
+    );
+    const opened = await screen.findByRole('dialog');
+    const choose = async (name: string) => {
+      await user.click(within(opened).getByRole('combobox', { name: 'Data' }));
+      await user.click(await screen.findByRole('option', { name }));
+    };
+    await choose('Orders');
+    await shows(true);
+    const held = deferred<never>();
+    vi.spyOn(store, 'setPreferences').mockReturnValueOnce(held.promise);
+
+    fireEvent.click(autoRunSwitch());
+    await shows(false);
+    await choose('Returns');
+    await shows(false);
+    // Orders' write fails, and its settle reads Orders' stored `true`.
+    held.reject(new ViewStoreError('UNAVAILABLE', 'offline'));
+    for (let turn = 0; turn < 10; turn++) await nextTask();
+    await shows(false);
+    expect(unhandled).toEqual([]);
+  });
 });

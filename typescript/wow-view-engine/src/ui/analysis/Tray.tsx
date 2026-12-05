@@ -43,10 +43,16 @@ interface TrayProps {
   optionsFor?(remote: string): FieldOption[] | undefined;
   disabled?: boolean;
   /**
-   * Auto-run: the preference, the way to change it (`WorkbenchController`)
-   * and the last press's failure, said under the switch (`useAutoRunSwitch`).
+   * Auto-run: the preference, the way to change it (`WorkbenchController`),
+   * whether a press is out, and the last press's failure, said under the
+   * switch (`useAutoRunSwitch`).
    */
-  autoRun?: { on: boolean; set(on: boolean): void; failed?: string | null };
+  autoRun?: {
+    on: boolean;
+    set(on: boolean): void;
+    busy?: boolean;
+    failed?: string | null;
+  };
 }
 
 /**
@@ -188,6 +194,9 @@ export function Tray({
               id={autoRunId}
               checked={autoRun.on}
               disabled={disabled}
+              // Still in the tab order while a press is out, not disabled:
+              // the keyboard stays where it pressed.
+              readOnly={autoRun.busy === true}
               aria-describedby={
                 autoRun.failed
                   ? `${held ? heldId : autoRunHintId} ${failedId}`
@@ -220,11 +229,14 @@ export function Tray({
             {messages.label('label.analysis.auto-run-held')}
           </FieldDescription>
         )}
-        {/* A press whose write failed: said once as it comes (an alert),
-            and gone at the next press. */}
+        {/* A press whose write failed, gone at the next press. Said once
+            through the parts' voice as it comes, not as an alert: a fold
+            draws the tray again, and the line with it, and must not say it
+            again. */}
         {autoRun?.failed && (
           <FieldError
             id={failedId}
+            role={undefined}
             data-slot="auto-run-failed"
             className="fve:order-last fve:basis-full"
           >
