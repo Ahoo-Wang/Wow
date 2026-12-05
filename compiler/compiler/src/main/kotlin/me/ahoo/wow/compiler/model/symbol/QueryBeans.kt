@@ -80,8 +80,8 @@ internal enum class AnnotationPlace {
 }
 
 /**
- * Whether a query path continues into a class: only into one the compiler can tell is a plain bean (contract shapes
- * design §4.3), when in doubt a leaf. A plain bean is
+ * Whether a query path continues into a class: only into one the compiler can tell is a plain bean, when in doubt a
+ * leaf. A plain bean is
  *
  * - a class or a plain interface, not an abstract, sealed or value class, an enumeration, an object or an annotation,
  *   of the application (not `kotlin.`, `java.`, `javax.`) and not one of [WOW_WRITTEN];
@@ -189,6 +189,12 @@ internal object QueryBeans {
     }
 
     /**
+     * Whether this Java [field] is `transient`, read as Kotlin's `@Transient` is ([JacksonAnnotationKinds]): the state's
+     * schema leaves its property out, getter and all, so no constant names it.
+     */
+    fun transientField(field: KSPropertyDeclaration): Boolean = Modifier.JAVA_TRANSIENT in field.modifiers
+
+    /**
      * Whether Jackson writes no property of the declared type [type]: its class, or a supertype, is marked
      * `@JsonIgnoreType` (not `false`), as Jackson leaves out a property of an ignored type, not an element of one.
      */
@@ -288,15 +294,16 @@ internal object QueryBeans {
         bundled: Boolean,
     ): AnnotationKind = when (name) {
         // A name the compiler reads at the property, its getter, its field and its primary constructor parameter.
-        JSON_PROPERTY -> if (named(annotation) && (bundled || place == AnnotationPlace.SETTER ||
-                place == AnnotationPlace.PARAMETER)
-        ) {
+        JSON_PROPERTY -> if (named(annotation) && (bundled || place in UNREAD_NAME_PLACES)) {
             AnnotationKind.SKIP
         } else {
             AnnotationKind.READ
         }
         JSON_SETTER -> if (named(annotation)) AnnotationKind.SKIP else row.onMember
         JSON_UNWRAPPED -> if (annotation.argument(ENABLED) == false) AnnotationKind.NEUTRAL else row.onMember
+        BEANS_TRANSIENT -> if (annotation.argument(VALUE) == false) AnnotationKind.NEUTRAL else row.onMember
+        // A synthetic setter hides the setter alone; the getter still writes the property.
+        JVM_SYNTHETIC -> if (place == AnnotationPlace.SETTER) AnnotationKind.NEUTRAL else row.onMember
         else -> row.onMember
     }
 
@@ -327,6 +334,8 @@ internal object QueryBeans {
     private val JSON_SETTER = JsonSetter::class.java.name
     private val JSON_UNWRAPPED = JsonUnwrapped::class.java.name
     private val JSON_TYPE_INFO = JsonTypeInfo::class.java.name
+    private const val BEANS_TRANSIENT = "java.beans.Transient"
+    private val JVM_SYNTHETIC = JvmSynthetic::class.java.name
     private val DEFAULT_INCLUDE = JsonTypeInfo.As.PROPERTY.name
 
     /** Where a type id stands beside the properties, the class's own place for `EXTERNAL_PROPERTY`. */
@@ -335,6 +344,9 @@ internal object QueryBeans {
         JsonTypeInfo.As.EXISTING_PROPERTY.name,
         JsonTypeInfo.As.EXTERNAL_PROPERTY.name,
     )
+
+    /** Where a name on a `@JsonProperty` is one the compiler does not read: Jackson takes it, the compiler does not. */
+    private val UNREAD_NAME_PLACES = setOf(AnnotationPlace.SETTER, AnnotationPlace.PARAMETER)
 
     /** The class annotations the compiler reads only where they are written, never in a bundle. */
     private val DIRECT = setOf(

@@ -15,14 +15,27 @@ package me.ahoo.wow.compiler.model.symbol
 
 /**
  * What an annotation does to the query paths the compiler names below a class, as the compiler reads it: the one
- * table of every Jackson annotation (`com.fasterxml.jackson.annotation`, `tools.jackson.databind.annotation`) and the
- * other annotations that change what Jackson writes of a member, by where it stands. `JacksonAnnotationKindsTest`
- * holds that every annotation class of those packages has a row.
+ * table of every annotation Wow's JSON mappers honour, by where it stands. `JacksonAnnotationKindsTest` holds that it
+ * has a row for
+ *
+ * - every annotation class of Jackson's packages (`com.fasterxml.jackson.annotation`,
+ *   `tools.jackson.databind.annotation`);
+ * - every other annotation class the code of `jackson-databind` and `jackson-module-kotlin` names, which their
+ *   introspectors read: `java.beans.Transient` and `java.beans.ConstructorProperties` (databind's JavaBeans helper),
+ *   `kotlin.Metadata` and `kotlin.jvm.JvmInline` (the Kotlin module);
+ * - the Kotlin annotations that change the JVM members Jackson collects, which no mapper reads as annotations:
+ *   `kotlin.jvm.JvmField`, `kotlin.jvm.Transient` (Java's `transient` too, which the compiler reads as a modifier),
+ *   `kotlin.jvm.JvmName` and `kotlin.jvm.JvmSynthetic` on an accessor.
  *
  * The compiler cannot ask Jackson: it reads symbols before the classes exist. So a path continues into a class only
  * when the compiler can tell it is a plain bean whose written names it knows, and an annotation it does not read, on
- * the class, a supertype or a member, ends the path, as [AnnotationKind] says (contract shapes design §4.3). Fewer
- * constants is a loss a query makes up with the path's text; a constant Jackson writes no path for stops the build.
+ * the class, a supertype or a member, ends the path, as [AnnotationKind] says. Fewer constants is a loss a query makes
+ * up with the path's text; a constant Jackson writes no path for stops the build.
+ *
+ * What no annotation of the class shows is not the compiler's to know: a mix-in a mapper registers for the class, or a
+ * serializer a module registers for its type. A constant below such a class names a path Jackson does not write, and
+ * the Manifest's generation stops on it (`StateQueryFields`), naming the class and the remedy that changes nothing
+ * Jackson writes or reads: `wow { queryLeaves.add("<the class>") }`.
  */
 internal enum class AnnotationKind {
     /** The compiler reads it where it stands: a name, an ignoral, an any-getter, the alternatives a type lists. */
@@ -121,8 +134,24 @@ internal object JacksonAnnotationKinds {
         "${DATABIND}JsonTypeIdResolver" to Kinds(LEAF, VALUE, "a resolver of the type id"),
         "${DATABIND}JsonTypeResolver" to Kinds(LEAF, VALUE, "a resolver of the type id and where it is written"),
         "${DATABIND}JsonValueInstantiator" to Kinds(NEUTRAL, NEUTRAL, "how the reader builds the class"),
-        // Not Jackson's: a getter Kotlin names apart is a bean name the compiler does not read (#7852).
+        // Not Jackson's: what databind's JavaBeans helper reads.
+        "java.beans.ConstructorProperties" to
+            Kinds(NEUTRAL, NEUTRAL, "the reader's names of a constructor's parameters; the written ones stay"),
+        "java.beans.Transient" to Kinds(NEUTRAL, SKIP, "an accessor Jackson ignores, as `@JsonIgnore` (not `false`)"),
+        // Not Jackson's: what the Kotlin module reads.
+        "kotlin.Metadata" to Kinds(NEUTRAL, NEUTRAL, "a Kotlin class, whose properties the compiler reads as declared"),
+        "kotlin.jvm.JvmInline" to Kinds(LEAF, NEUTRAL, "a value class, which the Kotlin module writes as its value"),
+        // Not Jackson's: what changes the JVM members Jackson collects.
+        "kotlin.jvm.JvmField" to Kinds(NEUTRAL, NEUTRAL, "a public field in the getter's place, of the property's name"),
+        // A getter Kotlin names apart is a bean name the compiler does not read (#7852).
         "kotlin.jvm.JvmName" to Kinds(NEUTRAL, SKIP, "a JVM name, which is the getter's bean name"),
+        "kotlin.jvm.JvmSynthetic" to Kinds(NEUTRAL, SKIP, "a synthetic accessor, which Jackson does not collect"),
+        // Java's `transient`, a modifier, is read as this.
+        "kotlin.jvm.Transient" to Kinds(
+            NEUTRAL,
+            SKIP,
+            "a transient field, which the state's schema leaves out with its getter, though Jackson writes the getter",
+        ),
     )
 
     /**

@@ -32,7 +32,7 @@ import tools.jackson.databind.ser.PropertyWriter
 /**
  * The compiler's query constants of a state, `<State>Properties`, held to the state's schema (#7704). The compiler
  * writes them as the domain compiles, before its classes exist, from what it reads of the classes and of Jackson's
- * marks, ending a path where it cannot tell (contract shapes design §4.3); the schema is what Jackson writes, asked
+ * marks, ending a path where it cannot tell; the schema is what Jackson writes, asked
  * with the classes loaded. A constant whose path the schema does not hold names a path every query refuses, so the
  * fragment's completion fails, naming the state, the constant and the path, why Wow's JSON writes no such path, and
  * what an author changes for that cause, saying what each change does to the JSON:

@@ -41,8 +41,9 @@ import java.net.URLClassLoader
 class QueryPathShapesTest {
     /**
      * A state class, [state], declared in [source] with the types it holds (the state's body holds `ON_SOURCING`, where
-     * its sourcing function goes), the paths of its constants, [constants], and [why] they are those; [issue] the issue
-     * it is the case of. [refusal] is part of the generation's failure for a shape it refuses, compiled alone.
+     * its sourcing function goes), or in Java, [java], the paths of its constants, [constants], and [why] they are
+     * those; [issue] the issue it is the case of. [absent] are paths the state's schema does not hold, which no constant
+     * names. [refusal] is part of the generation's failure for a shape it refuses, compiled alone.
      */
     private data class Row(
         val state: String,
@@ -51,6 +52,8 @@ class QueryPathShapesTest {
         val why: String,
         val issue: Int? = null,
         val refusal: String? = null,
+        val absent: List<String> = emptyList(),
+        val java: String? = null,
     ) {
         val name: String = "${issue?.let { "#$it " }.orEmpty()}$state: $why"
     }
@@ -84,8 +87,12 @@ class QueryPathShapesTest {
             DynamicTest.dynamicTest(row.name) {
                 val constants = compiled.constants(row.state)
                 constants.assert().describedAs(row.name).containsExactlyInAnyOrderElementsOf(row.constants)
-                StateFields.of(Manifest.schemaRef("sample.${row.state}"), completed.defs).map { it.path }.assert()
-                    .describedAs("${row.name}: the paths of its schema").containsAll(constants)
+                val paths = StateFields.of(Manifest.schemaRef("sample.${row.state}"), completed.defs).map { it.path }
+                paths.assert().describedAs("${row.name}: the paths of its schema").containsAll(constants)
+                if (row.absent.isNotEmpty()) {
+                    paths.assert().describedAs("${row.name}: paths Jackson does not write")
+                        .doesNotContainAnyElementsOf(row.absent)
+                }
             }
         } + ROWS.filter { it.refusal != null }.map { row ->
             DynamicTest.dynamicTest(row.name) {
@@ -100,7 +107,8 @@ class QueryPathShapesTest {
     private fun compile(rows: List<Row>): Compiled {
         val compilation = KotlinCompilation().apply {
             inheritClassPath = true
-            sources = listOf(SourceFile.kotlin("Shapes.kt", source(rows)))
+            sources = listOf(SourceFile.kotlin("Shapes.kt", source(rows)), SourceFile.kotlin("Later.kt", LATER)) +
+                rows.mapNotNull { row -> row.java?.let { SourceFile.java("${row.state}.java", it.trimIndent()) } }
             configureKsp {
                 symbolProcessorProviders += ModelSymbolProcessorProvider()
                 processorOptions["wow.model"] = "generate"
@@ -132,6 +140,8 @@ class QueryPathShapesTest {
         }
     }
 
+    // The table is one list, read in one place.
+    @Suppress("LargeClass")
     private companion object {
         const val QUERY_FIELD = "me.ahoo.wow.api.query.QueryField"
         const val ON_SOURCING = "ON_SOURCING"
@@ -147,6 +157,15 @@ class QueryPathShapesTest {
             "sample.ValueMoney" to """{"type":"string"}""",
             "sample.DeclaredKeyed" to """{"type":"object"}""",
         )
+
+        /** An annotation of Jackson's package that Jackson 3.1 does not have, as a later Jackson may add one. */
+        val LATER = """
+            package com.fasterxml.jackson.annotation
+
+            @Target(AnnotationTarget.CLASS, AnnotationTarget.ANNOTATION_CLASS, AnnotationTarget.PROPERTY)
+            @Retention(AnnotationRetention.RUNTIME)
+            annotation class JsonLater
+        """.trimIndent()
 
         val HEADER = """
             package sample
@@ -446,6 +465,26 @@ class QueryPathShapesTest {
                 refusal = ARRAY_FORMAT,
             ),
             Row(
+                "BundledUnknownState",
+                """
+                @Target(AnnotationTarget.CLASS, AnnotationTarget.PROPERTY)
+                @Retention(AnnotationRetention.RUNTIME)
+                @JacksonAnnotationsInside
+                @JsonLater
+                annotation class BundledUnknownLater
+                @BundledUnknownLater
+                class BundledUnknownItem(val code: String)
+                class BundledUnknownMember(@BundledUnknownLater val code: String, val name: String)
+                class BundledUnknownState(val id: String) {
+                    var item: BundledUnknownItem = BundledUnknownItem("")
+                    var member: BundledUnknownMember = BundledUnknownMember("", "")
+                    ON_SOURCING
+                }
+                """,
+                listOf("state.id", "state.item", "state.member"),
+                "a bundle carrying a Jackson annotation the table does not hold is a leaf, on the class or a member",
+            ),
+            Row(
                 "BundledTypesState",
                 """
                 @Target(AnnotationTarget.CLASS)
@@ -632,6 +671,78 @@ class QueryPathShapesTest {
                 """,
                 listOf("state.id"),
                 "a name @JsonIgnoreProperties lists has no constant, as the schema lists none (#7717)",
+            ),
+            // The members' marks Jackson's mappers honour besides Jackson's annotations.
+            Row(
+                "TransientState",
+                """
+                class TransientState(val id: String) {
+                    @Transient var note: String = ""
+                    @JvmField @Transient var cache: String = ""
+                    @JvmField var open: String = ""
+                    ON_SOURCING
+                }
+                """,
+                listOf("state.id", "state.open"),
+                "a transient field has no constant, getter or not, as the schema has none; a public field has one",
+                absent = listOf("state.note", "state.cache"),
+            ),
+            Row(
+                "JavaTransientState",
+                "",
+                listOf("state.id"),
+                "Java's transient field is read as Kotlin's @Transient: no constant, getter or not",
+                absent = listOf("state.note", "state.cache"),
+                java = """
+                package sample;
+
+                public class JavaTransientState {
+                    public String id = "";
+                    public transient String cache = "";
+                    private transient String note = "";
+
+                    public String getNote() { return note; }
+
+                    public void onSourcing(JavaTransientStateDone event) { }
+                }
+                """,
+            ),
+            Row(
+                "BeansTransientState",
+                """
+                class BeansTransientState(val id: String) {
+                    @get:java.beans.Transient val hidden: String = ""
+                    @get:java.beans.Transient(false) val shown: String = ""
+                    ON_SOURCING
+                }
+                """,
+                listOf("state.id", "state.shown"),
+                "an accessor java.beans.Transient marks is ignored as @JsonIgnore is, unless it says false",
+                absent = listOf("state.hidden"),
+            ),
+            Row(
+                "SyntheticState",
+                """
+                class SyntheticState(val id: String) {
+                    @get:JvmSynthetic val hidden: String = ""
+                    @set:JvmSynthetic var shown: String = ""
+                    ON_SOURCING
+                }
+                """,
+                listOf("state.id", "state.shown"),
+                "a synthetic getter, which Jackson does not collect, has no constant; a synthetic setter hides none",
+                absent = listOf("state.hidden"),
+            ),
+            Row(
+                "ValueClassState",
+                """
+                @JvmInline
+                value class ValueClassSku(val code: String)
+                class ValueClassState(val id: String) { var sku: ValueClassSku = ValueClassSku(""); ON_SOURCING }
+                """,
+                listOf("state.id", "state.sku"),
+                "a value class, which the Kotlin module writes as the value it wraps, is a leaf",
+                absent = listOf("state.sku.code"),
             ),
             // The supertypes' annotations, in Jackson's order: interfaces before the superclass.
             Row(

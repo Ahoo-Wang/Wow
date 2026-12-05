@@ -119,7 +119,8 @@ class QueryPropertiesOriginsTest {
             resolver.getSymbolsWithAnnotation("me.ahoo.wow.api.annotation.AggregateRoot")
                 .filterIsInstance<KSClassDeclaration>().forEach { root ->
                     val state = RootStateResolver.stateOf(root)
-                    QueryPropertiesSource.generate(recording, state, root, mutableSetOf(), QueryLeaves.parse(null)).assert().isEmpty()
+                    QueryPropertiesSource.generate(recording, state, root, mutableSetOf(), QueryLeaves.parse(null))
+                        .assert().isEmpty()
                 }
             recorded += recording.origins
             return emptyList()

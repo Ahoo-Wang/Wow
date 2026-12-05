@@ -34,9 +34,9 @@ import me.ahoo.wow.compiler.model.symbol.JacksonAnnotationKinds
 import me.ahoo.wow.compiler.model.symbol.JavaBeans
 import me.ahoo.wow.compiler.model.symbol.QueryBeans
 import me.ahoo.wow.compiler.model.symbol.QueryLeaves
+import me.ahoo.wow.compiler.model.symbol.aliased
 import me.ahoo.wow.compiler.model.symbol.annotationSites
 import me.ahoo.wow.compiler.model.symbol.declarations
-import me.ahoo.wow.compiler.model.symbol.aliased
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterAt
@@ -71,7 +71,7 @@ import tools.jackson.databind.PropertyNamingStrategies
  * set, a `SortedSet`, a `Deque`, a class extending `ArrayList<Line>` that no annotation writes otherwise), an object
  * array, and a property declared as an `Iterable` (an element's fields are named inside its `ELEMENT_MATCH`, which the
  * DSL reads relative to the element). A `Sequence` of a class is a problem naming the property: Jackson reads its
- * elements back as maps. Every other class is a leaf ([QueryBeans], contract shapes design §4.3): the compiler reads
+ * elements back as maps. Every other class is a leaf ([QueryBeans]): the compiler reads
  * symbols, not Jackson's serializers, so a path continues only where it is sure of the names Jackson writes, and fewer
  * constants is a loss a query makes up with the path's text, where a constant naming a path Jackson does not write
  * stops the build (`StateQueryFields`). A plain bean is a class or a plain interface of the application, not an enum,
@@ -272,7 +272,8 @@ internal object QueryPropertiesSource {
             val named = leaves.named(declaring, property.simpleName.asString())
             member(wireName, property.type.resolve(), sites, named, origins)
                 ?.takeIf {
-                    property.isQueryable(getter != null, wireName, ignored, problems) && !getterIgnored && !anyGetter
+                    property.isQueryable(getter != null, wireName, ignored, problems) && !getterIgnored && !anyGetter &&
+                        !QueryBeans.transientField(property)
                 }
         }.toList()
 
@@ -290,8 +291,13 @@ internal object QueryPropertiesSource {
             val wireName = wireNameAt(name, listOf(getter), problems, naming)
             val chain = getter.overriddenChain()
             val declaring = chain.mapNotNull { it.parentDeclaration } + owner
-            member(wireName, getter.returnType!!.resolve(), chain.map { it to AnnotationPlace.NAMED },
-                leaves.named(declaring, name), origins)
+            member(
+                wireName,
+                getter.returnType!!.resolve(),
+                chain.map { it to AnnotationPlace.NAMED },
+                leaves.named(declaring, name),
+                origins,
+            )
                 ?.takeIf {
                     name !in ignored && wireName !in ignored && !jsonIgnoredAt(listOf(getter), problems) &&
                         !jsonAnyGetterAt(chain, problems)
