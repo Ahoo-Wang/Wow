@@ -22,6 +22,7 @@ import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.CaseFolding
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.ContainsAllFilter
@@ -31,16 +32,22 @@ import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.DeletionFilter
 import me.ahoo.wow.api.query.DeletionState
 import me.ahoo.wow.api.query.ElementMatchFilter
+import me.ahoo.wow.api.query.EndsWithFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.FilterExpression
+import me.ahoo.wow.api.query.GreaterThanFilter
+import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.IdsFilter
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.IsNullFilter
+import me.ahoo.wow.api.query.LessThanFilter
+import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.NorFilter
+import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
@@ -227,6 +234,39 @@ class PostgresSnapshotSqlCompilerTest {
         }
         list(EqualFilter(QUANTITY, 2)).parameters.assert().contains(SqlParameter.Numeric(BigDecimal.valueOf(2)))
         list(EqualFilter(FLAG, true)).parameters.assert().contains(SqlParameter.Bool(true))
+    }
+
+    @Test
+    fun `a text operand holding a NUL is answered without binding it (#7594)`() {
+        val nul = "a\u0000b"
+        // Every form compiles: a NUL bound to text would be refused as the statement is built.
+        listOf(
+            EqualFilter(NAME, nul),
+            NotEqualFilter(NAME, nul),
+            InFilter(NAME, listOf(nul, "b")),
+            NotInFilter(NAME, listOf(nul, "b")),
+            InFilter(KEYWORDS, listOf(nul, "b")),
+            ContainsAllFilter(KEYWORDS, listOf("b", nul)),
+            GreaterThanFilter(NAME, nul),
+            GreaterThanOrEqualFilter(NAME, nul),
+            LessThanFilter(NAME, nul),
+            LessThanOrEqualFilter(NAME, nul),
+            BetweenFilter(NAME, nul, "c"),
+            BetweenFilter(NAME, "0", nul),
+            BetweenFilter(NAME, nul, nul),
+            ContainsFilter(NAME, nul),
+            StartsWithFilter(NAME, nul, StringComparison.CASE_INSENSITIVE),
+            EndsWithFilter(NAME, nul),
+            IdsFilter(listOf(nul, "b")),
+            AggregateIdFilter(nul),
+        ).forEach { filter -> list(filter).sql.assert().describedAs(filter.toString()).isNotBlank() }
+        // A membership of NUL values alone holds no value; the rest answers on what precedes the NUL.
+        list(InFilter(NAME, listOf(nul))).sql.assert().contains("WHERE FALSE ORDER BY")
+        list(NotInFilter(NAME, listOf(nul))).sql.assert().contains("WHERE TRUE ORDER BY")
+        list(ContainsAllFilter(KEYWORDS, listOf(nul))).sql.assert().contains("WHERE FALSE ORDER BY")
+        list(BetweenFilter(NAME, nul, "c")).parameters.assert()
+            .contains(SqlParameter.Text("a"), SqlParameter.Text("c"))
+        list(LessThanFilter(NAME, nul)).sql.assert().contains(" <= ")
     }
 
     @Test
