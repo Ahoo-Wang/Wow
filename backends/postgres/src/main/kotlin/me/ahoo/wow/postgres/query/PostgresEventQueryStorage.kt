@@ -141,7 +141,12 @@ internal object PostgresEventQueryLayout {
         "owner_id, space_id, operator_id, operator_tenant_id, operator_acted_elsewhere, access"
     private val nodes: JsonNodeFactory = JsonNodeFactory.instance
 
-    /** The log table: by tenant, aggregate and version, its key; the events only read when the projection keeps them. */
+    /**
+     * The log table: by tenant, aggregate and version, its key, the order a list's and a cursor's page ends with (a
+     * cursor needs a total order, and this one is its index's); the events only read when the projection keeps them.
+     * An edge metric's ties are by aggregate, tenant and version instead, the aggregation tie order every backend
+     * answers by (#7933).
+     */
     val EVENTS: PostgresQueryLayout = PostgresQueryLayout(
         expressions = PostgresEventQueryExpressions,
         select = { projection -> "SELECT $COLUMNS" + if (projection.keepsEvents()) ", events" else "" },
@@ -150,6 +155,7 @@ internal object PostgresEventQueryLayout {
             EventStreamFields.AGGREGATE_ID to "aggregate_id",
             EventStreamFields.VERSION to "version",
         ),
+        edgeTieBreakers = listOf("aggregate_id", "tenant_id", "version"),
         tenant = EventStreamFields.TENANT_ID,
         record = ::record,
     )

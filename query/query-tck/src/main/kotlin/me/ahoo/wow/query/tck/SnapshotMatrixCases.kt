@@ -200,6 +200,74 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     }
 
     @Test
+    fun `matrix - ANY, FIRST and LAST answer a tie by the record's key, the aggregate id first`() = blocking {
+        // Stored out of the key's order, one aggregate id in two tenants, every quantity tied.
+        val fixture = given(
+            listOf(
+                snapshot("c", """{"name":"A","status":"S3","quantity":5}"""),
+                snapshot("b", """{"name":"Z","status":"S2","quantity":5}"""),
+                snapshot("a", """{"name":"M","status":"S1","quantity":5}""", tenantId = OTHER_TENANT),
+                snapshot("a", """{"name":"M","status":"S0","quantity":5}"""),
+                snapshot("d", """{"name":"A","status":"S4","quantity":5}"""),
+            ),
+        )
+        cell(SnapshotMatrixKnown.TIES_BY_KEY) {
+            fixture.aggregate(
+                AggregationQuery(
+                    metrics = listOf(
+                        AggregationMetric.Any(NAME, "any"),
+                        AggregationMetric.First(STATUS, "first", orderBy = QUANTITY),
+                        AggregationMetric.Last(STATUS, "last", orderBy = QUANTITY),
+                    ),
+                ),
+            ).map(::canonical)
+        }
+    }
+
+    @Test
+    fun `matrix - ANY inside elements is the first element by the record's key`() = blocking {
+        val fixture = given(
+            listOf(
+                snapshot("c", """{"name":"C","lines":[{"sku":"P","price":1},{"sku":"P","price":1}]}"""),
+                snapshot("a", """{"name":"A","lines":[{"sku":"Q","price":1}]}"""),
+            ),
+        )
+        cell(SnapshotMatrixKnown.ANY_IN_ELEMENTS) {
+            fixture.aggregate(
+                AggregationQuery(
+                    elements = listOf(AggregationElement(QueryField("state.lines"))),
+                    metrics = listOf(AggregationMetric.Any(QueryField("sku"), "any")),
+                ),
+            ).map(::canonical)
+        }
+    }
+
+    @Test
+    fun `matrix - FIRST and LAST inside elements answer a tie by the record's key`() = blocking {
+        val fixture = given(
+            listOf(
+                snapshot("c", """{"name":"C","lines":[{"sku":"P","price":1}]}"""),
+                snapshot("a", """{"name":"A","lines":[{"sku":"Q","price":1}]}"""),
+            ),
+        )
+        // A nested document holds only its element's fields: no sort reaches the record's key (#8007).
+        val unordered = "a nested top_hits cannot sort by the record's key (#8007)"
+            .takeIf { matrixColumn == WowColumns.ELASTICSEARCH }
+        cell(SnapshotMatrixKnown.EDGE_TIES_IN_ELEMENTS, outOfContract = unordered) {
+            val price = QueryField("price")
+            fixture.aggregate(
+                AggregationQuery(
+                    elements = listOf(AggregationElement(QueryField("state.lines"))),
+                    metrics = listOf(
+                        AggregationMetric.First(QueryField("sku"), "first", orderBy = price),
+                        AggregationMetric.Last(QueryField("sku"), "last", orderBy = price),
+                    ),
+                ),
+            ).map(::canonical)
+        }
+    }
+
+    @Test
     fun `matrix - a histogram over a decimal field at a fractional interval`() = blocking {
         val fixture = given(
             listOf(
@@ -386,6 +454,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
 
     internal companion object {
         val NAME = QueryField("state.name")
+        const val OTHER_TENANT = "tenant2"
         val QUANTITY = QueryField("state.quantity")
         val STATUS = QueryField("state.status")
         val HTTP = QueryCaller(entry = QueryEntry.HTTP)

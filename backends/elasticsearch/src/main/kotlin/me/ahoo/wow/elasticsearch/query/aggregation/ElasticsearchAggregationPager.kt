@@ -15,6 +15,7 @@ package me.ahoo.wow.elasticsearch.query.aggregation
 
 import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
 import co.elastic.clients.elasticsearch._types.FieldValue
+import co.elastic.clients.elasticsearch._types.SortOptions
 import co.elastic.clients.elasticsearch._types.SortOrder
 import co.elastic.clients.elasticsearch._types.aggregations.Aggregation
 import co.elastic.clients.elasticsearch._types.query_dsl.Query
@@ -341,8 +342,10 @@ internal class ElasticsearchAggregationPager(
 
                 is ElasticsearchAggregationMetric.Any -> putMetricAggregations(
                     metric,
-                    metric.alias to Aggregation.of { builder ->
-                        builder.terms { terms -> terms.field(metric.field).size(1) }
+                    metric.alias to if (metric.tieKey.isEmpty()) {
+                        Aggregation.of { builder -> builder.terms { terms -> terms.field(metric.field).size(1) } }
+                    } else {
+                        firstHit(metric.field, metric.epochMillis, metric.tieKey.map { it to SortOrder.Asc })
                     },
                 )
 
@@ -476,17 +479,31 @@ private fun MutableMap<String, Aggregation>.putMetricAggregations(
     )
 }
 
-/** The single earliest (FIRST) or latest (LAST) hit by `orderBy`, carrying only the value's doc value. */
-private fun ElasticsearchAggregationMetric.Edge.topHit(): Aggregation = Aggregation.of { builder ->
-    builder.topHits { top ->
-        top.size(1)
-            .source { it.fetch(false) }
-            .sort { sort -> sort.field { it.field(orderBy).order(if (last) SortOrder.Desc else SortOrder.Asc) } }
-            .docvalueFields { docValue ->
-                docValue.field(field).apply { if (epochMillis) format("epoch_millis") }
-            }
-    }
+/**
+ * The single earliest (FIRST) or latest (LAST) hit by `orderBy`, then by the record's key in the same direction,
+ * carrying only the value's doc value.
+ */
+private fun ElasticsearchAggregationMetric.Edge.topHit(): Aggregation {
+    val order = if (last) SortOrder.Desc else SortOrder.Asc
+    return firstHit(field, epochMillis, (listOf(orderBy) + tieKey).map { it to order })
 }
+
+/** The first hit by [sorts], carrying only [field]'s doc value, as epoch milliseconds for a `date` ([epochMillis]). */
+private fun firstHit(field: String, epochMillis: Boolean, sorts: List<Pair<String, SortOrder>>): Aggregation =
+    Aggregation.of { builder ->
+        builder.topHits { top ->
+            top.size(1)
+                .source { it.fetch(false) }
+                .sort(
+                    sorts.map { (path, order) ->
+                        SortOptions.of { sort -> sort.field { it.field(path).order(order) } }
+                    },
+                )
+                .docvalueFields { docValue ->
+                    docValue.field(field).apply { if (epochMillis) format("epoch_millis") }
+                }
+        }
+    }
 
 /**
  * The `precision_threshold` of a distinct count: Elasticsearch's maximum, below which counts are close to exact. The

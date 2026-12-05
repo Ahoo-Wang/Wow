@@ -220,6 +220,7 @@ public abstract class me/ahoo/wow/query/tck/EventAnalyticsCases : me/ahoo/wow/qu
 }
 
 public abstract class me/ahoo/wow/query/tck/EventMatrixCases : me/ahoo/wow/query/tck/EventAnalyticsCases {
+	public final fun matrix - ANY, FIRST and LAST answer a tie across tenants by the aggregate id first ()V
 	public final fun matrix - exists and not-exists of a stream's owner, space, operator and access ()V
 	public final fun matrix - the known differences name its rows and this column, each an answer the rule refuses ()V
 }
@@ -446,6 +447,9 @@ public abstract class me/ahoo/wow/query/tck/SnapshotKeysetCases : me/ahoo/wow/qu
 }
 
 public abstract class me/ahoo/wow/query/tck/SnapshotMatrixCases : me/ahoo/wow/query/tck/SnapshotValueComparisonCases {
+	public final fun matrix - ANY inside elements is the first element by the record's key ()V
+	public final fun matrix - ANY, FIRST and LAST answer a tie by the record's key, the aggregate id first ()V
+	public final fun matrix - FIRST and LAST inside elements answer a tie by the record's key ()V
 	public final fun matrix - a HAVING at a sum past 2^53 and at a decimal boundary ()V
 	public final fun matrix - a NUL and an unpaired surrogate in a literal match ()V
 	public final fun matrix - a TERMS search with a leading minus and quoted text ()V

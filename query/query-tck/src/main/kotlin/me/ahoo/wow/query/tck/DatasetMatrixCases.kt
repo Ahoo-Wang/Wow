@@ -98,6 +98,41 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
     }
 
     @Test
+    fun `matrix - ANY, FIRST and LAST answer a tie by the dataset's identity`() = blocking {
+        // Inserted out of the identity's order, every rank tied.
+        val ties = DatasetTable(
+            name = "matrix_ties",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT, DatasetColumn.Type.STRING),
+                DatasetColumn(VALUE, DatasetColumn.Type.STRING),
+                DatasetColumn(RANK, DatasetColumn.Type.INTEGER),
+            ),
+            rows = listOf("r3" to "A", "r1" to "M", "r4" to "Z", "r2" to "B").map { (id, value) ->
+                mapOf(ID to id, TENANT to "t1", VALUE to value, RANK to 5L)
+            },
+        )
+        val target = target(ties)
+        val value = QueryField(VALUE)
+        val rank = QueryField(RANK)
+        matrixCell(TIES, matrixColumn, KNOWN, EXPECTED.getValue(TIES.key)) {
+            blocking {
+                answerOf {
+                    target.aggregate(
+                        AggregationQuery(
+                            metrics = listOf(
+                                AggregationMetric.Any(value, "any"),
+                                AggregationMetric.First(value, "first", orderBy = rank),
+                                AggregationMetric.Last(value, "last", orderBy = rank),
+                            ),
+                        ),
+                    ).map(::canonical)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `matrix - the null group of a histogram and an expression group over a nullable column`() = blocking {
         val nulls = DatasetTable(
             name = "matrix_null_groups",
@@ -149,6 +184,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
     internal companion object {
         private const val TENANT = "tenant_id"
         private const val VALUE = "value"
+        private const val RANK = "rank"
         private const val LIMIT = 10
 
         /** T-F11 (#7594) on a dataset's string column. */
@@ -160,7 +196,10 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         /** U-F3 (#7547): the NULL group of a HISTOGRAM and of an expression TERMS over a nullable column. */
         val NULL_GROUP = QueryMatrixRow("dataset-null-group")
 
-        val ROWS = listOf(LITERALS, HISTOGRAM, NULL_GROUP)
+        /** #7899 and #7933: ANY, FIRST and LAST answer a tie by the dataset's identity, its unique key. */
+        val TIES = QueryMatrixRow("dataset-ties-by-identity")
+
+        val ROWS = listOf(LITERALS, HISTOGRAM, NULL_GROUP, TIES)
 
         val EXPECTED: Map<String, QueryAnswer> = mapOf(
             LITERALS.key to SnapshotMatrixKnown.expected(SnapshotMatrixKnown.LITERAL_CONTROLS.key),
@@ -186,6 +225,8 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                     "terms {key:12,n:1}",
                 ),
             ),
+            // ANY and FIRST: r1's value, the least id; LAST: r4's, the greatest.
+            TIES.key to QueryAnswer.Rows(listOf("{any:\"M\",first:\"M\",last:\"Z\"}")),
         )
 
         /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */

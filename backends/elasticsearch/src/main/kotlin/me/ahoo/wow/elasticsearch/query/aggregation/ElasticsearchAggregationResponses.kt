@@ -93,7 +93,11 @@ internal fun ElasticsearchAggregationMetric.value(
         aggregations.getValue(alias).filter().docCount()
     }
 
-    is ElasticsearchAggregationMetric.Any -> aggregations.filtered(this).getValue(alias).anyValue(alias)
+    is ElasticsearchAggregationMetric.Any -> if (tieKey.isEmpty()) {
+        aggregations.filtered(this).getValue(alias).anyValue(alias)
+    } else {
+        aggregations.filtered(this).getValue(alias).firstHitValue(field, epochMillis)
+    }
     is ElasticsearchAggregationMetric.Numeric -> numericValue(aggregations.filtered(this))
     is ElasticsearchAggregationMetric.DistinctCount ->
         aggregations.filtered(this).getValue(alias).cardinality().value()
@@ -108,8 +112,12 @@ internal fun ElasticsearchAggregationMetric.value(
 }
 
 /** The first doc value of the top hit, or `null` when no document qualified. */
-internal fun ElasticsearchAggregationMetric.Edge.edgeValue(aggregations: Map<String, Aggregate>): Any? {
-    val hit = aggregations.getValue(alias).topHits().hits().hits().firstOrNull() ?: return null
+internal fun ElasticsearchAggregationMetric.Edge.edgeValue(aggregations: Map<String, Aggregate>): Any? =
+    aggregations.getValue(alias).firstHitValue(field, epochMillis)
+
+/** [field]'s first doc value on the top hit, or `null` when no document qualified. */
+private fun Aggregate.firstHitValue(field: String, epochMillis: Boolean): Any? {
+    val hit = topHits().hits().hits().firstOrNull() ?: return null
     val value = hit.fields()[field]?.to(List::class.java)?.firstOrNull() ?: return null
     return if (epochMillis) value.toString().toLong() else value
 }

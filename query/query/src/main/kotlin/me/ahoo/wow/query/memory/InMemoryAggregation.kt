@@ -55,6 +55,7 @@ internal class InMemoryAggregation(
     private val query = admitted.query
     private val filters = InMemoryFilters(admitted, access)
     private val buckets = HashMap<AggregationGroup.DateHistogram, DateBuckets>()
+    private val tieKey = admitted.aggregationTieKey
 
     /** How each output column reads, so a date group or metric is its instant when keyed or sorted. */
     private val readings = admitted.outputReadings()
@@ -178,9 +179,7 @@ internal class InMemoryAggregation(
                 metric.function,
                 members.mapNotNull { filters.expression(metric.expression, it) }
             )
-            is AggregationMetric.Any -> members.firstNotNullOfOrNull { scope ->
-                scope.values(admitted.field(metric.field)).firstOrNull()?.takeUnless(JsonNode::isNull)
-            } ?: nodes.nullNode()
+            is AggregationMetric.Any -> any(metric, members)
             is AggregationMetric.DistinctCount -> nodes.numberNode(distinct(metric, members).toLong())
             is AggregationMetric.Percentile -> {
                 val sorted = members.mapNotNull { filters.expression(metric.expression, it) }.sorted()
@@ -261,8 +260,22 @@ internal class InMemoryAggregation(
     }
 
     /**
+     * ANY: the value of the first member by the tie key ([AdmittedQuery.aggregationTieKey]) among those that hold one,
+     * a FIRST by the record's key (#7899). Members of one record (its elements) keep their order.
+     */
+    private fun any(metric: AggregationMetric.Any, members: List<RecordScope>): JsonNode {
+        val field = admitted.field(metric.field)
+        val candidates = members.mapNotNull { scope ->
+            scope.values(field).firstOrNull()?.takeUnless(JsonNode::isNull)?.let { scope to it }
+        }
+        return candidates.minWithOrNull { left, right -> tieOrder(left.first, right.first) }?.second ?: nodes.nullNode()
+    }
+
+    /**
      * FIRST / LAST: the value on the member with the least / greatest order value, among the members that hold both a
-     * value and an order value.
+     * value and an order value. Members tied on it are ordered by the tie key ([AdmittedQuery.aggregationTieKey]),
+     * ascending for FIRST and descending for LAST, as every backend orders them (#7933); members of one record keep
+     * their order, the first for FIRST and the last for LAST.
      */
     private fun edge(metric: AggregationMetric.Edge, members: List<RecordScope>): JsonNode {
         val field = admitted.field(metric.field)
@@ -270,18 +283,25 @@ internal class InMemoryAggregation(
         val candidates = members.mapNotNull { scope ->
             val position = scope.values(orderBy).singleOrNull()?.takeUnless(JsonNode::isNull)
             val value = scope.values(field).singleOrNull()?.takeUnless(JsonNode::isNull)
-            if (position == null || value == null) null else position to value
+            if (position == null || value == null) null else Triple(scope, position, value)
         }
-        val byPosition = Comparator<Pair<JsonNode, JsonNode>> { left, right ->
-            orderOf(left.first, right.first, orderBy.temporal)
+        val order = Comparator<Triple<RecordScope, JsonNode, JsonNode>> { left, right ->
+            orderOf(left.second, right.second, orderBy.temporal).takeIf { it != 0 } ?: tieOrder(left.first, right.first)
         }
         val chosen = if (metric is AggregationMetric.First) {
-            candidates.minWithOrNull(byPosition)
+            candidates.minWithOrNull(order)
         } else {
-            candidates.maxWithOrNull(byPosition)
+            // The last of the greatest: a member of one record after another keeps its place.
+            candidates.reduceOrNull { kept, next -> if (order.compare(next, kept) >= 0) next else kept }
         }
-        return chosen?.second ?: nodes.nullNode()
+        return chosen?.third ?: nodes.nullNode()
     }
+
+    /** The order of two members' records by the tie key; 0 for two members of one record. */
+    private fun tieOrder(left: RecordScope, right: RecordScope): Int = tieKey.firstNotNullOfOrNull { field ->
+        orderOf(left.record.valuesAt(field).firstOrNull(), right.record.valuesAt(field).firstOrNull(), null)
+            .takeIf { it != 0 }
+    } ?: 0
 
     private fun comparator(sort: List<Sort>): Comparator<ObjectNode> = Comparator { left, right ->
         sort.firstNotNullOfOrNull { order ->

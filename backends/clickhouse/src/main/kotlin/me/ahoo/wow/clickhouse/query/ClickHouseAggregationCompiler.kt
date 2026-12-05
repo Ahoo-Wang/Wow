@@ -63,6 +63,9 @@ internal class ClickHouseAggregationCompiler(
     private val groupNames: List<String> = query.groupBy.indices.map { table.ownName("__g$it", aliases) }
     private val metricNames: List<String> = query.metrics.indices.map { table.ownName("__m$it", aliases) }
 
+    /** The columns that order an ANY, FIRST or LAST tie: the dataset's identity, or none without one. */
+    private val tieKey: List<String> = admitted.aggregationTieKey.map { quoteIdentifier(it.path) }
+
     /** The inner column counting a group's rows, when a narrow integer sum needs its bound ([bounded]). */
     private val rowsName: String? = table.ownName("__rows", aliases).takeIf {
         query.metrics.any { it is AggregationMetric.Numeric && it.narrowSum() }
@@ -234,7 +237,7 @@ internal class ClickHouseAggregationCompiler(
                 val level = (metric.percentile / PERCENT).sqlLiteral()
                 aggregate("quantileTDigest($level)", filters.expression(metric.expression), condition)
             }
-            is AggregationMetric.Any -> aggregate("any", filters.column(metric.field), condition)
+            is AggregationMetric.Any -> any(metric, condition)
             is AggregationMetric.First -> positional("argMin", metric, condition)
             is AggregationMetric.Last -> positional("argMax", metric, condition)
             is AggregationMetric.Derived -> throw QueryExecutionException(
@@ -251,13 +254,31 @@ internal class ClickHouseAggregationCompiler(
         return if (condition == null) "${name}OrNull$levels($input)" else "${name}IfOrNull$levels($input, $condition)"
     }
 
-    /** FIRST/LAST: only records with both a value and an `orderBy` position (admission fills it in) take part. */
+    /**
+     * ANY: the value on the first record by the dataset's identity (#7899), a FIRST by the record's key, among the
+     * records with a value; the store's own pick for a dataset without an identity, whose records have no stated order.
+     */
+    private fun any(metric: AggregationMetric.Any, condition: String?): String {
+        val value = filters.column(metric.field)
+        val key = tieKey.ifEmpty { return aggregate("any", value, condition) }
+        val guard = listOfNotNull("isNotNull($value)", condition).joinToString(" AND ")
+        return "argMinIfOrNull($value, ${ordered(key)}, $guard)"
+    }
+
+    /**
+     * FIRST/LAST: only records with both a value and an `orderBy` position (admission fills it in) take part; records
+     * tied on the position are ordered by the dataset's identity, in the same direction (#7933).
+     */
     private fun positional(function: String, metric: AggregationMetric.Edge, condition: String?): String {
         val value = filters.column(metric.field)
         val position = filters.column(checkNotNull(metric.orderBy) { "Admission names every FIRST / LAST orderBy." })
         val guard = listOfNotNull("isNotNull($value)", "isNotNull($position)", condition).joinToString(" AND ")
-        return "${function}IfOrNull($value, $position, $guard)"
+        return "${function}IfOrNull($value, ${ordered(listOf(position) + tieKey)}, $guard)"
     }
+
+    /** One column, or a tuple of several, which ClickHouse orders column by column. */
+    private fun ordered(columns: List<String>): String =
+        columns.singleOrNull() ?: "tuple(${columns.joinToString(", ")})"
 
     /**
      * A Numeric metric's input: its [nativeInput], except that SUM and AVG of an integer column wider than

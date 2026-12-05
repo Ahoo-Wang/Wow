@@ -16,6 +16,8 @@ package me.ahoo.wow.query.tck
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.QueryField
@@ -68,11 +70,44 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
         }
     }
 
+    @Test
+    fun `matrix - ANY, FIRST and LAST answer a tie across tenants by the aggregate id first`() = blocking {
+        // Tied on the commit time: stream b of this tenant, stream a of another. The aggregate id orders them first.
+        val fixture = given(
+            listOf(
+                stream("b", 1, T0, listOf(event("OrderCreated", "{}"))),
+                stream("a", 1, T0, listOf(event("OrderCreated", "{}")), tenantId = OTHER_TENANT),
+            ),
+        )
+        matrixCell(TIES_ACROSS_TENANTS, matrixColumn, KNOWN, EXPECTED.getValue(TIES_ACROSS_TENANTS.key)) {
+            blocking {
+                answerOf {
+                    val command = QueryField(EventStreamFields.COMMAND_ID)
+                    val commitTime = QueryField(EventStreamFields.COMMIT_TIME)
+                    fixture.aggregate(
+                        AggregationQuery(
+                            metrics = listOf(
+                                AggregationMetric.Any(command, "any"),
+                                AggregationMetric.First(command, "first", orderBy = commitTime),
+                                AggregationMetric.Last(command, "last", orderBy = commitTime),
+                            ),
+                        ),
+                    ).map(::canonical)
+                }
+            }
+        }
+    }
+
     internal companion object {
         /** T-F3 (#7587, decided the reference's): every stream's record holds the four, null where it has none. */
         val STREAM_FIELDS = QueryMatrixRow("stream-fields-exists")
 
-        val ROWS = listOf(STREAM_FIELDS)
+        /** #7899 and #7933: a tie across tenants, ordered by the aggregate id before the tenant. */
+        val TIES_ACROSS_TENANTS = QueryMatrixRow("ties-across-tenants")
+
+        const val OTHER_TENANT = "tenant2"
+
+        val ROWS = listOf(STREAM_FIELDS, TIES_ACROSS_TENANTS)
 
         val FIELDS = listOf(
             EventStreamFields.OWNER_ID,
@@ -85,6 +120,10 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
         val EXPECTED: Map<String, QueryAnswer> = mapOf(
             STREAM_FIELDS.key to QueryAnswer.Rows(
                 FIELDS.flatMap { listOf("exists $it [all@1, none@1]", "not-exists $it []") },
+            ),
+            // a (the other tenant's) before b: ANY and FIRST answer a's command, LAST b's.
+            TIES_ACROSS_TENANTS.key to QueryAnswer.Rows(
+                listOf("{any:\"a-command-1\",first:\"a-command-1\",last:\"b-command-1\"}"),
             ),
         )
 

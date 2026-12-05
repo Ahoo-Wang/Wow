@@ -220,6 +220,18 @@ internal fun QueryModelSchema.uniqueKey(): List<QueryField<*>> {
     return profile.cursorUniqueKey.filter { it == identity || field(it) != null }
 }
 
+/**
+ * The order of the records an ANY, FIRST or LAST metric chooses among, after the metric's own order: the [uniqueKey]
+ * with the identity first (a snapshot's aggregate id, then tenant; a stream's aggregate id, tenant and version; a
+ * dataset's id); empty for a model without an identity. Not a cursor's order, which leads with the tenant: a cursor needs
+ * a total order and any total order will do, while this one is what every backend answers a tie by.
+ */
+internal fun QueryModelSchema.aggregationTieKey(): List<QueryField<*>> {
+    val key = uniqueKey()
+    val identity = profile?.identityField?.takeIf { it in key } ?: return key
+    return listOf(identity) + key.filterNot { it == identity }
+}
+
 /** The [uniqueKey] a cursor of this schema's model appends, rejecting custom models that define no identity. */
 internal fun QueryModelSchema.cursorUniqueKey(): List<QueryField<*>> {
     requireIdentityField()

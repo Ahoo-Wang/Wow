@@ -42,6 +42,15 @@ internal object SnapshotMatrixKnown {
      */
     val DECIMAL_HISTOGRAM = QueryMatrixRow("decimal-histogram-fractional")
 
+    /** #7899 and #7933: ANY, FIRST and LAST answer a tie by the record's key, the aggregate id first. */
+    val TIES_BY_KEY = QueryMatrixRow("ties-by-key")
+
+    /** #7899: ANY over elements, the first element of the first record by its key. */
+    val ANY_IN_ELEMENTS = QueryMatrixRow("any-in-elements")
+
+    /** #7933: FIRST and LAST over elements tied on `orderBy`, by the record's key. */
+    val EDGE_TIES_IN_ELEMENTS = QueryMatrixRow("edge-ties-in-elements")
+
     /** T-F6 (#7590, the reference's answer): HAVING a sum past 2^53, and an average of 1/3 equal to its double. */
     val HAVING_EXACTNESS = QueryMatrixRow("having-exactness")
 
@@ -71,6 +80,9 @@ internal object SnapshotMatrixKnown {
         NULL_GROUP,
         NULL_GROUP_DERIVED,
         DECIMAL_HISTOGRAM,
+        TIES_BY_KEY,
+        ANY_IN_ELEMENTS,
+        EDGE_TIES_IN_ELEMENTS,
         HAVING_EXACTNESS,
         SEARCH_TERMS,
         SEARCH_UNDER_OR,
@@ -122,6 +134,12 @@ internal object SnapshotMatrixKnown {
             "inner desc {bucket:20,d:2,n:1,sku:null,status:null}",
             "inner desc {bucket:0,d:2,n:1,sku:null,status:null}",
         ),
+        // ANY: a/tenant's name; FIRST: a/tenant (key a, then tenant before tenant2); LAST: d, the greatest key.
+        TIES_BY_KEY.key to rows("{any:\"M\",first:\"S0\",last:\"S4\"}"),
+        // Record a before c by its key: its one element's sku.
+        ANY_IN_ELEMENTS.key to rows("{any:\"Q\"}"),
+        // Tied on price: FIRST the element of a, LAST the element of c.
+        EDGE_TIES_IN_ELEMENTS.key to rows("{first:\"Q\",last:\"P\"}"),
         DECIMAL_HISTOGRAM.key to rows(
             "0.07 {bucket:0.28,n:1}",
             "0.07 {bucket:10.5,n:1}",
@@ -176,6 +194,9 @@ internal object SnapshotMatrixKnown {
 
     /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
     val ENTRIES: List<KnownDifference<QueryAnswer>> = listOf(
+        // Elasticsearch's ANY inside elements is the value most elements hold, the same on every run: a nested document
+        // holds only its element's fields, so no sort reaches the record's key.
+        KnownDifference(ANY_IN_ELEMENTS.key, WowColumns.ELASTICSEARCH, 8007, rows("{any:\"P\"}")),
         // PostgreSQL compares HAVING exactly: 2^53 + 1 is past 2^53, an average of 1/3 is not its double.
         KnownDifference(HAVING_EXACTNESS.key, WowColumns.POSTGRES, 7590, rows("past BIG")),
         // A NUL in a literal match fails the store: a 500.
