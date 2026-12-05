@@ -19,7 +19,7 @@ import me.ahoo.wow.manifest.ContractShapes.Shape
 /**
  * What an annotation does to the query paths the compiler names below a class, as the compiler reads it: the one
  * table of every annotation Wow's JSON mappers honour, by where it stands, each row with the shapes
- * ([ContractShapes.Shape]) it produces. `ContractShapesTableTest` (in `manifest-tools`) holds that it has a row for
+ * ([Shape]) it produces. `ContractShapesTableTest` (in `manifest-tools`) holds that it has a row for
  *
  * - every annotation class of Jackson's packages (`com.fasterxml.jackson.annotation`,
  *   `tools.jackson.databind.annotation`);

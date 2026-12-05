@@ -52,10 +52,10 @@ class ContractShapesInventoryTest {
         Shape.IGNORAL to listOf(CsIgnoral::class.java),
         Shape.INCLUSION to listOf(CsInclusion::class.java),
         Shape.ACCESS to listOf(CsAccess::class.java),
-        Shape.SCALAR to WireTypes.SCALARS.keys.toList(),
+        Shape.SCALAR to WireTypes.SCALARS.keys.toList() + CsAmount::class.java,
         Shape.ENUM to listOf(CsEnum::class.java),
-        Shape.CONTAINER to listOf(CsContainer::class.java),
-        Shape.REFERENCE to listOf(CsReference::class.java),
+        Shape.CONTAINER to listOf(CsContainer::class.java, CsTags::class.java),
+        Shape.REFERENCE to listOf(CsReference::class.java, CsHolder::class.java),
         Shape.UNION to listOf(CsUnion::class.java, CsByProperty::class.java),
         Shape.UNWRAPPED to listOf(CsUnwrapped::class.java),
         Shape.OPEN_OBJECT to listOf(CsOpenObject::class.java),
@@ -77,6 +77,7 @@ class ContractShapesInventoryTest {
     private data class Met(
         val serializers: Set<String>,
         val annotations: Set<String>,
+        val compiledAnnotations: Set<String>,
         val supertypes: Set<String>,
         val written: Set<Shape>,
         val compiled: Set<Shape>,
@@ -101,16 +102,16 @@ class ContractShapesInventoryTest {
             }
         }
         val annotations = annotationsOf(type)
-        // The compiler reads a field's class too, and its members, as it decides whether a path continues into it.
-        val fieldTypes = type.declaredFields.map { it.type }.filterNot { it.isPrimitive || isPlatform(it) }
-        val compiledAnnotations = annotations + fieldTypes.flatMap(::annotationsOf)
-        val supertypes = (sequenceOf(type) + type.declaredFields.asSequence().map { it.type }).flatMap(::hierarchy)
-            .map { it.canonicalName ?: it.name }.toSet()
+        // The compiler reads a field's class too, and its members, as it decides whether a path continues into it; a
+        // class of the platform it never enters, so no row of its supertypes decides for it (QueryBeans).
+        val read = (listOf(type) + type.declaredFields.map { it.type }).filterNot { it.isPrimitive || isPlatform(it) }
+        val compiledAnnotations = read.flatMap(::annotationsOf).toSet()
+        val supertypes = read.asSequence().flatMap(::hierarchy).map { it.canonicalName ?: it.name }.toSet()
         val written = classes.mapNotNull { WrittenShapes.SERIALIZERS[it] } +
             annotations.flatMap { WrittenShapes.ANNOTATIONS[it].orEmpty() }
         val compiled = compiledAnnotations.flatMap { JacksonAnnotationKinds.kindsOf(it)?.shapes.orEmpty() } +
             supertypes.mapNotNull { JacksonLeafTypes.LEAF_SUPERTYPES[it] ?: JacksonLeafTypes.WOW_WRITTEN[it] }
-        return Met(classes, annotations, supertypes, written.toSet(), compiled.toSet())
+        return Met(classes, annotations, compiledAnnotations, supertypes, written.toSet(), compiled.toSet())
     }
 
     /** The annotations on [type] and on its fields, methods and constructors' parameters, bundles opened. */
@@ -182,8 +183,15 @@ class ContractShapesInventoryTest {
         }
     }
 
+    /** The fixtures of [shape], and the shape of each fixture class. */
+    private val shapeOf: Map<Class<*>, Set<Shape>> = fixtures.flatMap { (shape, classes) -> classes.map { it to shape } }
+        .groupBy({ it.first }, { it.second }).mapValues { (_, shapes) -> shapes.toSet() }
+
+    /** The serializer rows no fixture of the row's own shape meets: the unknown one, which a fixture of none writes. */
+    private val serializersMetElsewhere = setOf("tools.jackson.databind.ser.impl.UnknownSerializer")
+
     @Test
-    fun `every serializer a fixture meets has a row, and every row is met by a fixture`() {
+    fun `every serializer a fixture meets has a row, and every row is met by a fixture of its own shape`() {
         val met = all.values.flatMap { it.serializers }.toSet()
         met.filter(::isSerializerKind).assert().allSatisfy { name ->
             WrittenShapes.SERIALIZERS.keys.assert().describedAs("a row of $name").contains(name)
@@ -191,6 +199,119 @@ class ContractShapesInventoryTest {
         WrittenShapes.SERIALIZERS.keys.assert().allSatisfy { name ->
             met.assert().describedAs("a fixture that meets $name").contains(name)
         }
+        WrittenShapes.SERIALIZERS.filter { (name, shape) ->
+            fixtures[shape].orEmpty().none { name in all.getValue(it).serializers }
+        }.keys.assert().containsExactlyInAnyOrderElementsOf(serializersMetElsewhere)
+    }
+
+    /**
+     * The fixtures that carry an annotation of another shape than their own: a bean's own name or class (a container's
+     * or a union's element), a Kotlin class's metadata, and what a fixture of a shape needs beside the annotation that
+     * makes it (a bundle's member).
+     */
+    private val annotationsOfOtherShapes = emptySet<String>()
+
+    @Test
+    fun `an annotation a fixture carries gives the fixture's own shape on each side, and the rows no fixture carries are listed`() {
+        val pairs = all.flatMap { (type, met) ->
+            val own = shapeOf.getValue(type)
+            // The Manifest tools class no shape their serializers cannot tell (a rename on CsRename's @JsonProperty).
+            val classed = own - WrittenShapes.UNCLASSED
+            val compiled = met.compiledAnnotations.filter { name ->
+                val shapes = JacksonAnnotationKinds.TABLE[name]?.shapes.orEmpty()
+                shapes.isNotEmpty() && shapes.none { it in own }
+            }.map { "compiler $it on ${type.simpleName}" }
+            val written = met.annotations.filter { name ->
+                val shapes = WrittenShapes.ANNOTATIONS[name].orEmpty()
+                shapes.isNotEmpty() && classed.isNotEmpty() && shapes.none { it in classed }
+            }.map { "tools $it on ${type.simpleName}" }
+            compiled + written
+        }
+        pairs.toSet().assert().isEqualTo(annotationsOfOtherShapes)
+        val carried = all.values.flatMap { it.compiledAnnotations }.toSet()
+        JacksonAnnotationKinds.TABLE.filter { (name, kinds) -> kinds.shapes.isNotEmpty() && name !in carried }.keys
+            .assert().isEqualTo(annotationsNoFixtureCarries)
+    }
+
+    /**
+     * The compiler's annotation rows of a shape that no fixture carries, so no fixture checks their shape: the gap the
+     * fixtures leave, which a fixture that carries one closes (and this list then names one fewer). A Kotlin value
+     * class's field is erased to its value's type, so no reflected field shows `@JvmInline`.
+     */
+    private val annotationsNoFixtureCarries = setOf(
+        "${A}JsonAnySetter",
+        "${A}JsonApplyView",
+        "${A}JsonAutoDetect",
+        "${A}JsonGetter",
+        "${A}JsonIdentityReference",
+        "${A}JsonIgnoreType",
+        "${A}JsonIncludeProperties",
+        "${A}JsonKey",
+        "${A}JsonRawValue",
+        "${A}JsonSerializeAs",
+        "${A}JsonSetter",
+        "${A}JsonSubTypes",
+        "${A}JsonTypeId",
+        "${A}JsonTypeName",
+        "${D}EnumNaming",
+        "${D}JsonSerialize",
+        "${D}JsonTypeIdResolver",
+        "${D}JsonTypeResolver",
+        "java.beans.Transient",
+        "kotlin.jvm.JvmInline",
+        "kotlin.jvm.JvmName",
+        "kotlin.jvm.JvmSynthetic",
+        "kotlin.jvm.Transient",
+    )
+
+    /**
+     * A leaf row a fixture reaches that gives another shape than the fixture's: a tree is also a class that serializes
+     * itself, whose serializer's row is a tree's (the follow-up's disagreement 9).
+     */
+    private val leafRowsOfOtherShapes = setOf("tools.jackson.databind.JacksonSerializable (VALUE) on CsTree")
+
+    /**
+     * The compiler's leaf rows no fixture reaches, so no fixture checks their shape: the compiler decides by them only
+     * for an application's class of these supertypes, and only a list, an atomic reference, a number and a tree are
+     * fixtures (a Kotlin supertype is named by its JVM class).
+     */
+    private val leafRowsNoFixtureReaches = setOf(
+        "kotlin.collections.Collection",
+        "kotlin.collections.Map",
+        "java.util.Map",
+        "kotlin.collections.Map.Entry",
+        "java.util.Map.Entry",
+        "kotlin.CharSequence",
+        "java.lang.CharSequence",
+        "kotlin.Number",
+        "kotlin.Throwable",
+        "java.lang.Throwable",
+        "java.util.Date",
+        "java.util.Calendar",
+        "java.util.TimeZone",
+        "java.util.stream.BaseStream",
+        "java.nio.ByteBuffer",
+        "java.nio.file.Path",
+        "java.nio.charset.Charset",
+        "java.net.InetAddress",
+        "java.net.InetSocketAddress",
+        "java.lang.ClassLoader",
+        "java.util.Optional",
+        "com.fasterxml.jackson.databind.JsonNode",
+        "com.fasterxml.jackson.core.TreeNode",
+        "com.fasterxml.jackson.databind.JsonSerializable",
+    )
+
+    @Test
+    fun `a leaf row a fixture reaches gives the fixture's own shape, and the rows no fixture reaches are listed`() {
+        val reached = all.flatMap { (type, met) ->
+            met.supertypes.mapNotNull { name -> JacksonLeafTypes.LEAF_SUPERTYPES[name]?.let { Triple(type, name, it) } }
+        }
+        reached.filterNot { (type, _, shape) -> shape in shapeOf.getValue(type) }
+            .map { (type, name, shape) -> "$name ($shape) on ${type.simpleName}" }.assert()
+            .containsExactlyInAnyOrderElementsOf(leafRowsOfOtherShapes)
+        (JacksonLeafTypes.LEAF_SUPERTYPES.keys - reached.map { it.second }.toSet()).assert()
+            .isEqualTo(leafRowsNoFixtureReaches)
     }
 
     private fun isJackson(name: String) = JacksonAnnotationKinds.JACKSON_PACKAGES.any { name.startsWith("$it.") }
@@ -201,7 +322,7 @@ class ContractShapesInventoryTest {
         // A nested annotation (JsonSubTypes.Type) is an argument's type, never a mark of its own.
         named.classes.filter { isJackson(it) && '$' !in it && Class.forName(it).isAnnotation }.assert()
             .containsExactlyInAnyOrderElementsOf(WrittenShapes.ANNOTATIONS.keys)
-        named.classes.filter { it.startsWith("tools.jackson.") }.filter(::isSerializerKind).assert()
+        named.classes.filter { it.startsWith("tools.jackson.") }.filter(::isSerializerKind).assert().isNotEmpty()
             .allSatisfy { name -> WrittenShapes.SERIALIZERS.keys.assert().describedAs("a row of $name").contains(name) }
     }
 
@@ -213,7 +334,9 @@ class ContractShapesInventoryTest {
             isJackson(name) && '$' !in name && name.substringAfterLast('.').firstOrNull()?.isUpperCase() == true &&
                 name.substringBeforeLast('.').substringAfterLast('.').first().isLowerCase()
         }
-        annotations.assert().isNotEmpty().allSatisfy { name ->
+        // The scan reads string constants: the table's own keys, folded into constants, are among what it finds.
+        annotations.assert().containsAll(JacksonAnnotationKinds.TABLE.keys.filter(::isJackson))
+        annotations.assert().allSatisfy { name ->
             JacksonAnnotationKinds.TABLE.keys.assert().describedAs("a row of $name").contains(name)
         }
     }
@@ -226,11 +349,10 @@ class ContractShapesInventoryTest {
     }
 
     @Test
-    fun `an annotation both sides read is read for shapes the compiler's row gives it`() {
+    fun `an annotation both sides read gives the same shapes on each, but those no serializer's class tells`() {
         WrittenShapes.ANNOTATIONS.forEach { (name, shapes) ->
-            val compiled = JacksonAnnotationKinds.TABLE[name]?.shapes
-            compiled.assert().describedAs("the compiler's row of $name").isNotNull()
-            shapes.assert().describedAs(name).isSubsetOf(compiled)
+            val compiled = requireNotNull(JacksonAnnotationKinds.TABLE[name]) { "the compiler's row of $name" }.shapes
+            shapes.assert().describedAs(name).isEqualTo(compiled - WrittenShapes.UNCLASSED)
         }
     }
 
@@ -241,5 +363,10 @@ class ContractShapesInventoryTest {
         (WrittenShapes.UNWALKED_PACKAGES - JacksonLeafTypes.PLATFORM_PACKAGES.toSet()).assert()
             .containsExactly("tools.jackson.")
         JacksonLeafTypes.LEAF_SUPERTYPES[WrittenShapes.JACKSON_2_TREE].assert().isEqualTo(Shape.UNKNOWN)
+    }
+
+    private companion object {
+        const val A = "com.fasterxml.jackson.annotation."
+        const val D = "tools.jackson.databind.annotation."
     }
 }

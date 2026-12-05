@@ -76,6 +76,28 @@ class CsContainer(
 
 class CsReference(val optional: Optional<String>, val atomic: AtomicReference<String>)
 
+// An application's class of a leaf supertype, which the compiler reads by its row: a platform class it never enters.
+
+class CsTags : ArrayList<String>()
+
+class CsHolder : AtomicReference<String>()
+
+class CsAmount(private val value: Long) : Number() {
+    override fun toByte(): Byte = value.toByte()
+
+    override fun toDouble(): Double = value.toDouble()
+
+    override fun toFloat(): Float = value.toFloat()
+
+    override fun toInt(): Int = value.toInt()
+
+    override fun toLong(): Long = value
+
+    override fun toShort(): Short = value.toShort()
+
+    override fun toString(): String = value.toString()
+}
+
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
 open class CsByProperty(val a: String = "")
 
