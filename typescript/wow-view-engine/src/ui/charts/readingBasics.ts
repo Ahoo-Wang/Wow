@@ -325,6 +325,7 @@ export function readWaterfall(
       decrease: ctx.messages.label('label.chart.waterfall.decrease'),
       running: ctx.messages.label('label.chart.column.running'),
       basis: ctx.messages.label('label.chart.waterfall.total-basis'),
+      measured: ctx.messages.label('label.chart.waterfall.measured'),
     },
   });
   return {
@@ -334,15 +335,17 @@ export function readWaterfall(
       ctx.messages.label('label.chart.column.change'),
       ctx.messages.label('label.chart.column.running'),
     ],
-    // A step with no number reads 「—」 in its place; a total of the steps
-    // measured says so beside its number, as its tooltip does.
-    rows: bars.map(bar => [
-      bar.name,
-      bar.kind === 'total' ? '' : bar.whole,
-      bar.basis === undefined
-        ? (bar.running ?? bar.whole)
-        : `${bar.whole} · ${bar.basis}`,
-    ]),
+    // A step with no number reads 「—」 in its place; a running total or a
+    // total of the steps measured says so beside its number, as its
+    // tooltip does.
+    rows: bars.map(bar => {
+      const total = bar.running ?? bar.whole;
+      return [
+        bar.name,
+        bar.kind === 'total' ? '' : bar.whole,
+        bar.basis === undefined ? total : `${total} · ${bar.basis}`,
+      ];
+    }),
   };
 }
 

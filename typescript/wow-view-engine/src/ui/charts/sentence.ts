@@ -262,6 +262,9 @@ export function riverSentence(
   if (count < 2) return undefined;
   const whole = ({ index }: { index: number }) =>
     (data.values[index] ?? []).reduce((sum, value) => sum + value, 0);
+  // A point the river drew at 0 for want of a number or a row (`uncertain`)
+  // is no measurement, and the data do not say which points they are: the
+  // way the whole went is not said rather than read off those zeros.
   return (
     ctx.messages.label('label.chart.sentence.themeRiver', {
       count,
@@ -269,7 +272,9 @@ export function riverSentence(
       first: ctx.label(river?.x, times[0].at),
       last: ctx.label(river?.x, times[count - 1].at),
       trend: ctx.messages.label(
-        `label.chart.sentence.${fittedDirection(times.map(whole))}`,
+        data.uncertain > 0
+          ? 'label.chart.sentence.uncertain'
+          : `label.chart.sentence.${fittedDirection(times.map(whole))}`,
       ),
     }) + unfinishedClause(ctx, data, river?.x)
   );
@@ -519,19 +524,19 @@ function unfinishedClause(
 
 /**
  * Where the chart stands at one point: these series added up — nothing
- * where none of them was measured there, which is no point of the trend
- * rather than one at 0 (`fittedDirection`).
+ * where any of them has no number there, which is no point of the trend
+ * rather than the parts that were measured, or 0 (`fittedDirection`). A
+ * filled part is a known 0 and adds as one.
  */
 function standing(
   values: Readonly<Record<string, number | null>>,
   series: readonly { key: string }[],
 ): number | null {
-  const measured = series
-    .map(entry => values[entry.key])
-    .filter((value): value is number => typeof value === 'number');
-  return measured.length === 0
-    ? null
-    : measured.reduce((sum, value) => sum + value, 0);
+  const parts = series.map(entry => values[entry.key]);
+  return parts.length > 0 &&
+    parts.every((value): value is number => typeof value === 'number')
+    ? parts.reduce((sum, value) => sum + value, 0)
+    : null;
 }
 
 /** A scatter: how many points, and the span each axis's metric runs over. */

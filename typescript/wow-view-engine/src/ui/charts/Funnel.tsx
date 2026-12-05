@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useMemo } from 'react';
+import { stageValue } from '../../analysis/funnel.js';
 import type { FunnelData } from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -181,7 +182,10 @@ export function Funnel({
       }
       data={{
         'data-chart': 'funnel',
-        'data-marks': data.stages.length,
+        // A stage with no number stands in its place filled with nothing
+        // (`funnelOption`): no mark.
+        'data-marks': data.stages.filter(stage => stageValue(stage) !== null)
+          .length,
         'data-orientation': spec?.funnel?.orientation ?? 'vertical',
         'data-cumulative': cumulative ? 'on' : 'off',
         'data-largest-drop': data.largestDrop,

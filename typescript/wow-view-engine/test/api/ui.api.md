@@ -2533,6 +2533,7 @@ const enCatalogue: {
     'label.chart.sentence.up': string;
     'label.chart.sentence.down': string;
     'label.chart.sentence.flat': string;
+    'label.chart.sentence.uncertain': string;
     'label.chart.ongoing': string;
     'label.chart.ongoing.band': string;
     'label.chart.sentence.unfinished': string;
@@ -2806,6 +2807,7 @@ const enCatalogue: {
     'label.chart.type.themeRiver': string;
     'label.chart.type.map': string;
     'label.chart.waterfall.total-basis': string;
+    'label.chart.waterfall.measured': string;
     'label.chart.waterfall.unmeasured': string;
     'label.chart.waterfall.unmeasured-one': string;
     'label.chart.waterfall.increase': string;

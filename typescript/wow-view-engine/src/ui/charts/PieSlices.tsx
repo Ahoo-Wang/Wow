@@ -43,9 +43,10 @@ import type { ChartTheme } from './theme.js';
  * it leads with what the slices measure, the column's own title, then each
  * slice with its share. The labels outside the slices are written whole or
  * not at all, as the plot's size allows (`pieFit`): the legend holds every
- * share either way. When the rows are the first groups of more
- * the lead also says the shares are of those groups: the remainder is not
- * on the pie, and a share read as of the whole would be wrong by exactly it.
+ * share either way. When the rows are the first groups of more, or some
+ * groups were left out for want of a number (`omitted`), the lead also says
+ * the shares are of the groups drawn: the rest is not on the pie, and a share
+ * read as of the whole would be wrong by exactly it.
  *
  * It is drawn only with a slice to draw: data of none is the empty state,
  * which `AnalysisChart` draws instead (`family`).
@@ -219,7 +220,7 @@ export function PieSlices({
                       data-slot="pie-measure"
                       className="fve:text-foreground fve:font-medium"
                     >
-                      {cutShort
+                      {cutShort || (data.omitted ?? 0) > 0
                         ? `${measure} · ${messages.label('label.chart.share-basis')}`
                         : measure}
                     </li>

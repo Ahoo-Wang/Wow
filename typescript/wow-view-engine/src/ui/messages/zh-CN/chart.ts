@@ -247,6 +247,7 @@ export const chartZhCN = {
   'label.chart.type.themeRiver': '河流图',
   'label.chart.type.map': '地图',
   'label.chart.waterfall.total-basis': '合计只含显示的组',
+  'label.chart.waterfall.measured': '只含有数值的步',
   'label.chart.waterfall.unmeasured':
     '{count} 步没有数值，没有画出；累计不含它们',
   'label.chart.waterfall.unmeasured-one': '1 步没有数值，没有画出；累计不含它',

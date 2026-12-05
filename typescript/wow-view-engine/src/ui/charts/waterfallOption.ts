@@ -38,8 +38,14 @@ export interface WaterfallWords {
   increase: string;
   decrease: string;
   running: string;
-  /** What the total is of, where that is not every step (`total-basis`). */
+  /** What the total is of over rows cut short: the groups shown (`total-basis`). */
   basis: string;
+  /**
+   * What a running total and the total are of past a step with no number:
+   * the steps measured (`measured`) — the step's group is still shown, on
+   * the axis.
+   */
+  measured: string;
 }
 
 /** What a bar with no number says where its number would be. */
@@ -67,8 +73,9 @@ interface DrawnBar {
   /** The running total after it, whole; a step only. */
   running?: string;
   /**
-   * What the total is of, said with it wherever it is read: past a step
-   * with no number it is the sum of the steps measured, not the whole.
+   * What its running total, or the total, is of, said with it wherever it
+   * is read: past a step with no number it is the sum of the steps
+   * measured, not the whole.
    */
   basis?: string;
 }
@@ -92,11 +99,17 @@ export function drawnBars(
   { spec, label, words }: Pick<WaterfallContext, 'spec' | 'label' | 'words'>,
 ): DrawnBar[] {
   const alias = spec?.waterfall?.value;
+  // Whether a step with no number came before: every running total from
+  // there on is of the steps measured, and says so as the total does.
+  let past = false;
   const bars: DrawnBar[] = data.steps.map(step => {
     const name = label(spec?.waterfall?.x, step.x);
-    const running = label(alias, step.end);
     const value = stepValue(step);
-    if (value === null)
+    // A step with no number has no running total of its own: the one it
+    // stands at is the one before it, and reads as a step that changed
+    // nothing (or as 0 before anything was measured).
+    if (value === null) {
+      past = true;
       return {
         name,
         from: step.start,
@@ -105,8 +118,9 @@ export function drawnBars(
         unmeasured: true,
         text: '',
         whole: NONE,
-        running,
+        running: NONE,
       };
+    }
     return {
       name,
       from: step.start,
@@ -114,7 +128,8 @@ export function drawnBars(
       kind: value < 0 ? 'down' : 'up',
       text: signed(value, label(alias, value, true)),
       whole: signed(value, label(alias, value)),
-      running,
+      running: label(alias, step.end),
+      ...(past ? { basis: words.measured } : {}),
     };
   });
   const partial =
@@ -128,7 +143,7 @@ export function drawnBars(
       kind: 'total',
       text: label(alias, data.total, true),
       whole: label(alias, data.total),
-      ...(partial ? { basis: words.basis } : {}),
+      ...(partial ? { basis: words.measured } : {}),
     });
   else if (data.totalUnmeasured === true)
     bars.push({

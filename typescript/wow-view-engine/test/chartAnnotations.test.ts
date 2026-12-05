@@ -279,12 +279,13 @@ describe('a long row of stacks writes its highest and lowest total', () => {
   });
 
   it('writes the one real stack among window-filled ones, and its part', () => {
-    // Thirty days of a window, one with a record: the rest filled with 0.
+    // Thirty days of a window, one with a record: the rest filled with 0,
+    // and the day's other part a known 0 too.
     const filled: CartesianData = {
       ...stacked(30),
       points: stacked(30).points.map((point, index) =>
         index === 29
-          ? { ...point, values: { a: 7, b: null } }
+          ? { ...point, values: { a: 7, b: 0 }, filled: ['b'] }
           : { ...point, values: { a: 0, b: 0 }, filled: ['a', 'b'] },
       ),
     };

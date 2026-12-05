@@ -104,6 +104,7 @@ const words = {
   decrease: '减少',
   running: '累计',
   basis: '合计只含显示的组',
+  measured: '只含有数值的步',
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

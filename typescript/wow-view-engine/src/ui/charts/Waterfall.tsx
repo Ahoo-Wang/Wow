@@ -55,6 +55,7 @@ export function Waterfall({
       decrease: messages.label('label.chart.waterfall.decrease'),
       running: messages.label('label.chart.column.running'),
       basis: messages.label('label.chart.waterfall.total-basis'),
+      measured: messages.label('label.chart.waterfall.measured'),
     }),
     [messages],
   );

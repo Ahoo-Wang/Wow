@@ -90,6 +90,29 @@ export function AnalysisEmpty({ wayOut, onAction }: AnalysisEmptyProps = {}) {
 }
 
 /**
+ * A result whose every group was left out of a pie for want of a number
+ * (#7900): there were groups, so the empty state's 「没有符合条件的组」 would
+ * be false, and a pie of no slice is no drawing. It says what the pie's own
+ * note over its legend says, and offers no way out: the range is not what
+ * left the pie empty.
+ */
+export function AnalysisUnmeasured({ count }: { count: number }) {
+  const messages = useViewMessages();
+  return (
+    <Empty data-slot="analysis-unmeasured">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <SigmaIcon />
+        </EmptyMedia>
+        <EmptyTitle>
+          {messages.label('label.chart.pie.omitted', { count })}
+        </EmptyTitle>
+      </EmptyHeader>
+    </Empty>
+  );
+}
+
+/**
  * What the sentence under the title says: the conditions left nothing to
  * group, the saved view itself has nothing right now, or the range — every
  * record, with no condition in force — holds nothing to group. The same three readings the record view gives, in the words of a

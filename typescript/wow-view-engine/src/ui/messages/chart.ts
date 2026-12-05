@@ -294,6 +294,10 @@ export const chartMessages = {
   // A waterfall's closing bar adds up the steps drawn: over rows cut short,
   // those are the groups shown and not every group.
   'label.chart.waterfall.total-basis': 'The total is of the groups shown',
+  // Past a step nothing measured, a running total and the total add up the
+  // steps that have a number (#7900); the step's group is still on the
+  // axis, so it is not "the groups shown".
+  'label.chart.waterfall.measured': 'Of the steps with a number only',
   // A step nothing measured is no bar, and the running total steps over it
   // (#7900): said over the drawing, as a map says the regions it left out.
   'label.chart.waterfall.unmeasured':

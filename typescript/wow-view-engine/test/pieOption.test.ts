@@ -197,6 +197,15 @@ describe('pieOption', () => {
       optionOf({ spec: spec({ donut: true }), adds: false }),
     ).not.toHaveProperty('graphic');
     expect(optionOf()).not.toHaveProperty('graphic');
+    // A group left out for want of a number: the slices add up to less than
+    // a whole nobody measured, and none is written (#7900).
+    expect(
+      pieOption(
+        { ...data, omitted: 1 },
+        context({ spec: spec({ donut: true }) }),
+        theme,
+      ),
+    ).not.toHaveProperty('graphic');
   });
 
   it('says a slice’s value whole in the tooltip, and its share', () => {

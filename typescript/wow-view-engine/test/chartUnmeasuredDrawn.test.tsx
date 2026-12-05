@@ -146,7 +146,10 @@ describe('a funnel stage nothing measured', () => {
       { st: 'shipped', a: 60 },
     ]);
 
-    const { reading } = await drawn(data, chart);
+    const { chart: drawing, reading } = await drawn(data, chart);
+    // Two bands are drawn: the stage with no number stands in its place
+    // filled with nothing, and is no mark.
+    expect(drawing.getAttribute('data-marks')).toBe('2');
     expect(reading).toEqual([
       ['placed', '100', '100.0%', '100.0%', '—'],
       ['paid', '—', '—', '—', '—'],
@@ -275,16 +278,20 @@ describe('a waterfall step nothing measured', () => {
     decrease: 'Decrease',
     running: 'Running total',
     basis: 'The total is of the groups shown',
+    measured: 'Of the steps with a number only',
   };
 
   it('is no bar, which the running total and the total step over', async () => {
     const data = shaped(config, ROWS);
     const { chart: frame, reading } = await drawn(data, chart);
+    // A step with no number has no running total of its own to read: the
+    // table says 「—」 there, and every running total past it and the total
+    // say what they are of.
     expect(reading).toEqual([
       ['north', '+3', '3'],
-      ['mid', '—', '3'],
-      ['south', '+5', '8'],
-      ['Total', '', '8 · The total is of the groups shown'],
+      ['mid', '—', '—'],
+      ['south', '+5', '8 · Of the steps with a number only'],
+      ['Total', '', '8 · Of the steps with a number only'],
     ]);
     expect(frame.getAttribute('data-marks')).toBe('3');
     expect(
@@ -310,11 +317,36 @@ describe('a waterfall step nothing measured', () => {
     expect(option.series[1].data[1].value).toBe('-');
     expect(option.tooltip.formatter({ dataIndex: 1 })).toBe('');
     expect(option.tooltip.formatter({ dataIndex: 3 })).toContain(
+      'Of the steps with a number only',
+    );
+    // A measured step past it: its running total is of the steps measured.
+    expect(option.tooltip.formatter({ dataIndex: 2 })).toContain(
+      'Of the steps with a number only',
+    );
+    // The group is still shown, on the axis: "of the groups shown" would be
+    // false of a total that left it out.
+    expect(option.tooltip.formatter({ dataIndex: 3 })).not.toContain(
       'The total is of the groups shown',
     );
     expect(option.tooltip.formatter({ dataIndex: 0 })).not.toContain(
-      'The total is of the groups shown',
+      'Of the steps with a number only',
     );
+  });
+
+  it('says both bases over rows cut short past a step with no number', async () => {
+    const { chart: frame, reading } = await drawn(
+      shaped(config, ROWS),
+      chart,
+      true,
+    );
+    expect(reading[reading.length - 1]).toEqual([
+      'Total',
+      '',
+      '8 · Of the steps with a number only',
+    ]);
+    expect(
+      frame.querySelector('[data-slot="waterfall-total-basis"]')?.textContent,
+    ).toBe('The total is of the groups shown');
   });
 
   it('closes on the whole the totals row measured, which needs no basis', async () => {
@@ -338,8 +370,8 @@ describe('a waterfall step nothing measured', () => {
     ]);
     const { chart: frame, reading } = await drawn(data, chart);
     expect(reading).toEqual([
-      ['north', '—', '0'],
-      ['south', '—', '0'],
+      ['north', '—', '—'],
+      ['south', '—', '—'],
       ['Total', '', '—'],
     ]);
     expect(frame.getAttribute('data-marks')).toBe('0');

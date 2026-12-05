@@ -244,8 +244,9 @@ describe('cartesianOption: a bar chart', () => {
     expect(sum.data).toEqual([0, 0]);
     expect(sum.label.position).toBe('top');
     expect(sum.label.formatter({ dataIndex: 0 })).toBe('short orders=32');
-    // Only the part that has a value adds to the total.
-    expect(sum.label.formatter({ dataIndex: 1 })).toBe('short orders=1');
+    // A part with no number leaves the stack's whole unknown: the part
+    // that has one is not its total, and none is written (#7900).
+    expect(sum.label.formatter({ dataIndex: 1 })).toBe('');
     expect(sum.label.formatter({ dataIndex: 7 })).toBe('');
   });
 

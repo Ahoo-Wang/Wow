@@ -43,7 +43,9 @@ export type Stackable = Pick<DrawnSeries, 'side' | 'configured' | 'kind'>;
  * Stacked to 100% (`percentStack`): a bar or an area chart only — a
  * combo's line would stand on a scale of shares — whose stacks are then
  * drawn as each part's share of its stack at that category, so every
- * stack reaches the top. The reading table says the same shares.
+ * stack reaches the top. The reading table says the same shares. A stack
+ * one of whose parts has no number there has no whole to share (#7900):
+ * the rest added up made each share too large, so none is drawn or said.
  */
 export function stackPlan(
   data: CartesianData,
@@ -80,14 +82,21 @@ export function stackPlan(
       ];
     }),
   );
+  // Each stack's whole at each point; `null` where a part has no number.
   const wholes = percent
     ? data.points.map(point => {
-        const sums = new Map<string, number>();
+        const sums = new Map<string, number | null>();
         for (const series of data.series) {
           const stack = stackByKey.get(series.key);
+          if (stack === undefined) continue;
           const value = point.values[series.key];
-          if (stack !== undefined && typeof value === 'number')
-            sums.set(stack, (sums.get(stack) ?? 0) + Math.abs(value));
+          const sum = sums.get(stack);
+          sums.set(
+            stack,
+            typeof value === 'number' && sum !== null
+              ? (sum ?? 0) + Math.abs(value)
+              : null,
+          );
         }
         return sums;
       })
@@ -100,7 +109,7 @@ export function stackPlan(
       const value = data.points[index]?.values[key];
       const whole =
         stack === undefined ? undefined : wholes?.[index]?.get(stack);
-      return typeof value === 'number' && whole !== undefined && whole > 0
+      return typeof value === 'number' && typeof whole === 'number' && whole > 0
         ? value / whole
         : undefined;
     },

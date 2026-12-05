@@ -259,8 +259,9 @@ export function pieFit(
  * rather than drawn over it. A label is never cut short: whether the plot
  * has room for them is `pieFit`'s to say. A donut writes its whole in the
  * hole — when the measure adds up, since the total of some averages is not
- * a number anyone asked for. The tooltip is the slice's value, whole, and
- * its share.
+ * a number anyone asked for, and when no group was left out for want of a
+ * number (`omitted`): the slices then add up to less than a whole nobody
+ * measured (#7900). The tooltip is the slice's value, whole, and its share.
  */
 export function pieOption(
   data: PieData,
@@ -352,7 +353,7 @@ export function pieOption(
         }),
       },
     ],
-    ...(donut && adds && whole > 0
+    ...(donut && adds && whole > 0 && !data.omitted
       ? {
           graphic: [
             {

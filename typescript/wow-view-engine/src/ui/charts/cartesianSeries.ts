@@ -120,21 +120,25 @@ export function drawnSeries(
 }
 
 /**
- * A stack's total at each point: the sum of its parts that measured
- * something. A stack made only of filled parts measured nothing: `null`.
+ * A stack's total at each point: the sum of its parts. One part with no
+ * number leaves the whole unknown — the rest added up is not the stack's
+ * total (#7900) — and a stack made only of filled parts measured nothing:
+ * `null` either way. A filled part is a known 0 and adds as one.
  */
 export function stackSums(
   members: readonly { key: string }[],
   points: CartesianData['points'],
 ): (number | null)[] {
   return points.map(point => {
-    const parts = members
-      .filter(member => !point.filled?.includes(member.key))
-      .map(member => point.values[member.key])
-      .filter((value): value is number => typeof value === 'number');
-    return parts.length > 0
-      ? parts.reduce((sum, value) => sum + value, 0)
-      : null;
+    let sum = 0;
+    let measured = false;
+    for (const member of members) {
+      const value = point.values[member.key];
+      if (typeof value !== 'number') return null;
+      sum += value;
+      if (!point.filled?.includes(member.key)) measured = true;
+    }
+    return measured ? sum : null;
   });
 }
 
