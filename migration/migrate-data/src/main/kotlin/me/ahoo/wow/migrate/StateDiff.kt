@@ -134,12 +134,16 @@ internal object StateDiff {
     private fun JsonNode?.present(): JsonNode? = this?.takeUnless { it.isNull || it.isMissingNode }
 
     /**
-     * Whether [left] and [right] are the same value: numbers by value, and a non-finite double (`NaN` or an infinity,
-     * which MongoDB stores and so a 9.x state can hold) as the double it is, since it has no decimal value.
+     * Whether [left] and [right] are the same value: numbers by value, and two non-finite doubles (`NaN` or an
+     * infinity, which MongoDB stores and so a 9.x state can hold) as the doubles they are, since they have no decimal
+     * value. A non-finite double is never a finite number, even a decimal past a double's range (`1e400`), which
+     * would read as an infinity.
      */
     private fun same(left: JsonNode?, right: JsonNode?): Boolean = when {
         left?.isNumber != true || right?.isNumber != true -> left == right
-        left.nonFinite() || right.nonFinite() -> left.doubleValue().equals(right.doubleValue())
+        left.nonFinite() || right.nonFinite() ->
+            left.nonFinite() && right.nonFinite() && left.doubleValue().equals(right.doubleValue())
+
         else -> left.decimalValue().compareTo(right.decimalValue()) == 0
     }
 

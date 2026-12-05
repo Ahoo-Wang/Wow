@@ -128,7 +128,7 @@ internal class TagsCheckTest : TagsMigrationFixtures() {
             )
         }
         check(untagged, store().first, store().second).problems.assert().contains(
-            "$order: the 9.x tags event ${MapDrafter.TAGS_EVENT} (2 events) is mapped without \"tags\": true, so the " +
+            "$order: the 9.x tags event ${MapDrafter.TAGS_EVENT}@0.0.1 (2 events) is mapped without \"tags\": true, so the " +
                 "tags it wrote would not reach the V10 attributes",
         )
     }
@@ -161,7 +161,7 @@ internal class TagsCheckTest : TagsMigrationFixtures() {
         }
         val report = MappingCheck(MigrationPlan(dropped, typed)).check(source.inventory(), tags = unsampled)
         report.problems.assert().contains(
-            "$order: the 9.x event ${MapDrafter.TAGS_EVENT} (2 events) writes tags and is dropped, so the attributes " +
+            "$order: the 9.x event ${MapDrafter.TAGS_EVENT}@0.0.1 (2 events) writes tags and is dropped, so the attributes " +
                 "[region, teams, flag, scores] would be lost: map it to the V10 event that sets them, with \"tags\": true",
             "$order: the 9.x tag key extra (1 tags events) has no tag mapping: map it to the V10 access attribute it " +
                 "becomes (source APPLIED), or leave it out with a reason",
@@ -171,7 +171,7 @@ internal class TagsCheckTest : TagsMigrationFixtures() {
                 "integer in 1 tags events",
         )
         report.warnings.assert().contains(
-            "$order: the 9.x event order_labelled (1 events) holds a tags object: if it implements " +
+            "$order: the 9.x event order_labelled@0.0.1 (1 events) holds a tags object: if it implements " +
                 "ResourceTagsApplied, map it with \"tags\": true",
         )
     }
@@ -182,6 +182,12 @@ internal class TagsCheckTest : TagsMigrationFixtures() {
         source.add(
             tagged(7, """{"region": ["east"]}""").let { stream ->
                 stream.copy(events = listOf(stream.events.single().copy(name = "address_changed")))
+            },
+        )
+        // An event no V10 event matches, holding tags: unmatched, so not reviewed for its tags.
+        source.add(
+            tagged(8, """{"region": ["east"]}""").let { stream ->
+                stream.copy(events = listOf(stream.events.single().copy(name = "order_vanished")))
             },
         )
         val draft = MapDrafter(manifestOf(tagging = false))
@@ -196,6 +202,9 @@ internal class TagsCheckTest : TagsMigrationFixtures() {
                 "TagOrder that emits the tags event, or name yours",
             "${MapDrafter.REVIEW} $order event address_changed: it holds a tags object; if it implements " +
                 "ResourceTagsApplied, set \"tags\": true on its mapping",
+        )
+        draft.exceptions.filter { "order_vanished" in it }.assert().containsExactly(
+            "${MapDrafter.UNMATCHED} $order event order_vanished: no V10 event of example.order matches it",
         )
         val events = listOf(
             EventMapping("order_archived", to = "OrderArchived", retire = true),

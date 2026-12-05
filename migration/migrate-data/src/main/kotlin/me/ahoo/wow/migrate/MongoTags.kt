@@ -18,12 +18,22 @@ import org.bson.Document
 /**
  * How the MongoDB sources count 9.x tags ([MongoNineXEventSource.tags], [MongoNineXSnapshotSource.tags]) in the store,
  * the same way [TagValueStats.of] counts one record's: a key's values are its array without nulls (a lone value as
- * one, null as none); an integer is a string of digits, signed or not; a boolean is `true` or `false` in any case.
+ * one, null as none); an integer is ASCII digits, signed or not, within a 64-bit integer's range, as
+ * [TagValues.integerOf] reads it; a boolean is `true` or `false` in any case.
  */
 internal object MongoTags {
-    private const val INTEGER = "^[+-]?[0-9]+$"
-    private const val BOOLEAN = "^(true|false)$"
+    /**
+     * An integer's sign and its digits without leading zeros, as captures; the whole value, to its very end (`\z`, where
+     * `$` would also match before a last line break, as the walk's whole-string match does not).
+     */
+    private const val INTEGER = "^([+-]?)0*([0-9]+)\\z"
+    private const val BOOLEAN = "^(true|false)\\z"
     private const val VALUES = "\$values"
+
+    /** The digits of a 64-bit integer's largest magnitude, and of its smallest, negative one. */
+    private const val LONG_DIGITS = 19
+    private const val MAX = "9223372036854775807"
+    private const val MIN_MAGNITUDE = "9223372036854775808"
 
     /**
      * The aggregation stages that count the tags object [tags] (a field expression, `$tags`) of each document: one
@@ -98,34 +108,73 @@ internal object MongoTags {
         TagValueProblem.MULTIPLE ->
             Document("\$gt", listOf(Document("\$size", Document("\$setUnion", listOf(VALUES, emptyList<Any>()))), 1))
 
-        TagValueProblem.NOT_INTEGER -> any(INTEGER, options = "")
-        TagValueProblem.NOT_BOOLEAN -> any(BOOLEAN, options = "i")
+        TagValueProblem.NOT_INTEGER -> anyNot(integer())
+        TagValueProblem.NOT_BOOLEAN ->
+            anyNot(Document("\$regexMatch", Document("input", text()).append("regex", BOOLEAN).append("options", "i")))
     }
 
-    /** Whether any of a key's values, as strings, does not match [regex]. */
-    private fun any(regex: String, options: String): Document = Document(
+    /** Whether any of a key's values, `$$this` each, is not [what]. */
+    private fun anyNot(what: Document): Document = Document(
         "\$anyElementTrue",
+        listOf(Document("\$map", Document("input", VALUES).append("in", Document("\$not", listOf(what))))),
+    )
+
+    /**
+     * A value, `$$this`, as a string, as the walk reads it ([NineXBson.toNode]): a date as its milliseconds, where
+     * `$toString` would give an ISO date.
+     */
+    private fun text(): Document = Document(
+        "\$cond",
         listOf(
-            Document(
-                "\$map",
-                Document("input", VALUES).append(
-                    "in",
-                    Document(
-                        "\$not",
-                        listOf(
-                            Document(
-                                "\$regexMatch",
-                                Document(
-                                    "input",
-                                    Document("\$toString", "\$\$this")
-                                ).append("regex", regex).append("options", options)
-                            )
-                        ),
-                    ),
-                ),
-            ),
+            Document("\$eq", listOf(Document("\$type", "\$\$this"), "date")),
+            Document("\$toString", Document("\$toLong", "\$\$this")),
+            Document("\$toString", "\$\$this"),
         ),
     )
+
+    /**
+     * Whether a value, `$$this` as a string, is an integer as [TagValues.integerOf] reads it. A double is none, even an
+     * integral one: the walk reads it with its decimal point (`3.0`).
+     */
+    private fun integer(): Document = Document(
+        "\$let",
+        Document("vars", Document("found", Document("\$regexFind", Document("input", text()).append("regex", INTEGER))))
+            .append(
+                "in",
+                and(
+                    Document("\$ne", listOf(Document("\$type", "\$\$this"), "double")),
+                    Document("\$ne", listOf("\$\$found", null)),
+                    withDigits(inRange()),
+                ),
+            ),
+    )
+
+    /** [expression] given `$$sign` and `$$digits`, the captures of `$$found`, each empty when there is none. */
+    private fun withDigits(expression: Document): Document = Document(
+        "\$let",
+        Document("vars", Document("sign", captured(0)).append("digits", captured(1))).append("in", expression),
+    )
+
+    private fun captured(index: Int): Document =
+        Document("\$ifNull", listOf(Document("\$arrayElemAt", listOf("\$\$found.captures", index)), ""))
+
+    /**
+     * Whether `$$digits` of the sign `$$sign` are within a 64-bit integer's range: fewer than 19, or 19 not beyond its
+     * largest magnitude of that sign. Strings of digits as long compare as strings in the order of their numbers.
+     */
+    private fun inRange(): Document {
+        val length = Document("\$strLenBytes", "\$\$digits")
+        val largest = Document("\$cond", listOf(Document("\$eq", listOf("\$\$sign", "-")), MIN_MAGNITUDE, MAX))
+        return Document(
+            "\$or",
+            listOf(
+                Document("\$lt", listOf(length, LONG_DIGITS)),
+                and(Document("\$eq", listOf(length, LONG_DIGITS)), Document("\$lte", listOf("\$\$digits", largest))),
+            ),
+        )
+    }
+
+    private fun and(vararg conditions: Document): Document = Document("\$and", conditions.toList())
 
     private fun counted(problem: TagValueProblem): Document =
         Document("\$sum", Document("\$cond", listOf(condition(problem), 1, 0)))

@@ -24,13 +24,11 @@ internal class TagsMigrationTest : TagsMigrationFixtures() {
     @Test
     fun `the tags event writes each applied attribute, an absent key as none, as 9x replaced the whole map`() {
         val converter = StreamConverter(MigrationPlan(map(), manifest))
-        // Derived (channel), applied and derived (level) and left out (legacy): none is written.
+        // Applied and derived (level) and left out (legacy): neither is written. A derived key a tags event holds
+        // fails the stream, as it fails the check (MapOneReadingTest).
         payloadOf(
             converter,
-            tagged(
-                5,
-                """{"region": ["east"], "team": ["b", "a", "b"], "level": ["3"], "channel": ["web"], "legacy": ["x"]}"""
-            ),
+            tagged(5, """{"region": ["east"], "team": ["b", "a", "b"], "level": ["3"], "legacy": ["x"]}"""),
         ).assert().isEqualTo(json("""{"region": "east", "teams": ["b", "a"]}"""))
         // A retag that leaves the region out clears it; an empty map clears every attribute.
         payloadOf(converter, tagged(6, """{"team": ["c"]}""")).assert()

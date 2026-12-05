@@ -145,6 +145,16 @@ internal class ValueOrderTest {
             Triple("a state: NaN against an infinity is one", { differ(Double.NaN, Double.POSITIVE_INFINITY) }, RATIO),
             Triple("a state: NaN against no field is one", { differ(Double.NaN, null) }, RATIO),
             Triple("a state: no field against 1 is one", { differ(null, 1) }, RATIO),
+            Triple(
+                "a state: a decimal past a double's range against the infinity it reads as is one",
+                { differ(BigDecimal("1e400"), Double.POSITIVE_INFINITY) },
+                RATIO,
+            ),
+            Triple(
+                "a state: an infinity against the decimal past a double's range that reads as it is one",
+                { differ(Double.NEGATIVE_INFINITY, BigDecimal("-1e400")) },
+                RATIO,
+            ),
             // What the comparison already answers, which the rows above hold to.
             Triple(
                 "a state: the 9.x 25.00, a Decimal128, against the V10 25.0 is none",

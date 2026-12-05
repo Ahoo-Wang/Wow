@@ -172,7 +172,8 @@ internal class MapDrafter(private val manifest: Manifest) {
                 exceptions += "$REVIEW $source: ${inventory.streamsWithoutCommand} streams record no command; set " +
                     "defaultCommand to the V10 command they stand for"
             }
-            tags.events.keys.filter { it != TAGS_EVENT && events.any { event -> event.from == it } }.sorted().forEach {
+            val tagged = tags.events.keys.map { it.name }.distinct()
+            tagged.filter { it != TAGS_EVENT && events.any { event -> event.from == it } }.sorted().forEach {
                 exceptions += "$REVIEW $source event $it: it holds a tags object; if it implements " +
                     "ResourceTagsApplied, set \"tags\": true on its mapping"
             }

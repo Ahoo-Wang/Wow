@@ -47,6 +47,9 @@ import tools.jackson.databind.node.ObjectNode
  *   [lifecycle][EventMapping.lifecycle] event follows its event, its payload the listed 9.x fields renamed; a 9.x
  *   payload without one fails the stream, naming the event's position.
  *
+ * - **Tags.** A stream's tags reach V10 as the map says, or the stream fails as the check fails the store
+ *   ([tagsProblem]): the tail converts with no check, so a key 9.x began to write since is never dropped unsaid.
+ *
  * Every failure is a [MigrationException] naming the stream: the mapping check passed, so one means the store changed
  * since, or a stream is malformed. A stream of an aggregate id V10 refuses ([RefusedIds]) fails too, naming the entry
  * that excludes it.
@@ -170,8 +173,9 @@ internal class StreamConverter(
         stream.events.mapIndexed { position, event ->
             val mapping = aggregate.eventOf(event.name, event.revision)
                 ?: throw MigrationException("$subject: the 9.x event ${event.name}@${event.revision} has no mapping.")
-            val to = mapping.to ?: return@mapIndexed event to emptyList()
             val at = "$subject, event $position"
+            tagsProblem(aggregate, event, mapping)?.let { throw MigrationException("$at (${event.name}): $it.") }
+            val to = mapping.to ?: return@mapIndexed event to emptyList()
             val payload = if (mapping.tags) tagged(event, mapping, aggregate, at) else payload(event, mapping, at)
             event to listOfNotNull(
                 EventRecord(aggregate.fullName(to), mapping.toRevision, payload),
@@ -214,6 +218,49 @@ internal class StreamConverter(
             payload.set(name, value)
         }
         return WowJson.mapper.writeValueAsString(payload)
+    }
+
+    /**
+     * Why [event]'s tags, the `tags` object it holds, would be lost unsaid, by the rules the check refuses the store
+     * with ([MappingCheck]), which counts the keys of every event that holds one: a dropped event holding tags while
+     * the aggregate writes attributes; a key of an event mapped with `"tags": true`, or of a dropped one, that has no
+     * tag mapping, or is mapped as derived, since the conversion writes the applied keys alone, and of a dropped event
+     * none; 9.x's tags event mapped without `"tags": true`. Null when none is, or it holds none: another event keeps
+     * its `tags` object as a field of its payload, unread.
+     */
+    private fun tagsProblem(aggregate: AggregatePlan, event: NineXEvent, mapping: EventMapping): String? {
+        val tags = event.body.get(TAGS)?.takeIf { it.isObject } ?: return null
+        val written = aggregate.mapping.tags.filter { it.written }
+        return when {
+            mapping.drop && written.isNotEmpty() ->
+                "the event writes tags and is dropped, so the attributes ${written.map { it.to }} would be lost: map " +
+                    "it to the V10 event that sets them, with \"tags\": true"
+
+            mapping.tags || mapping.drop -> tags.propertyNames().asSequence().firstNotNullOfOrNull {
+                keyProblem(aggregate, it)
+            }
+
+            event.name == MapDrafter.TAGS_EVENT ->
+                "9.x's tags event is mapped without \"tags\": true, so its tags would not reach the V10 attributes"
+
+            else -> null
+        }
+    }
+
+    /** Why the 9.x tag [key] an event holds would be dropped unsaid; null when the map writes or leaves it out. */
+    private fun keyProblem(aggregate: AggregatePlan, key: String): String? {
+        val tag = aggregate.mapping.tagOf(key)
+        return when {
+            tag == null ->
+                "the 9.x tag key $key has no tag mapping: map it to the V10 access attribute it becomes, or leave it " +
+                    "out with a reason"
+
+            tag.to != null && tag.source == TagSource.DERIVED ->
+                "the 9.x tag key $key is mapped as ${TagSource.DERIVED}, but the tags event wrote it: map it as " +
+                    "${TagSource.BOTH} or ${TagSource.APPLIED}"
+
+            else -> null
+        }
     }
 
     private fun payload(event: NineXEvent, mapping: EventMapping, at: String): String {
