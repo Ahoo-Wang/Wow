@@ -77,14 +77,28 @@ object ClickHouseClients {
         },
         settings[USERNAME.key]?.takeIf { it.isNotBlank() } ?: USERNAME.default,
         settings[PASSWORD.key] ?: PASSWORD.default,
+        key,
     )
 
-    /** A client of [endpoint], signed in as [username] with [password]. */
-    internal fun of(endpoint: String, username: String, password: String): Client = Client.Builder()
-        .addEndpoint(endpoint)
+    /** A client of [endpoint], `<key>.endpoint`, signed in as [username] with [password]. */
+    internal fun of(endpoint: String, username: String, password: String, key: String): Client = Client.Builder()
+        .withEndpoint(endpoint, key)
         .setUsername(username)
         .setPassword(password)
         .build()
+
+    /**
+     * This builder with [endpoint]; one the client refuses fails naming `<key>.endpoint`, and neither with the
+     * endpoint, which may hold a credential, nor with the client's message or its cause, which repeat it (#7640).
+     */
+    private fun Client.Builder.withEndpoint(endpoint: String, key: String): Client.Builder = try {
+        addEndpoint(endpoint)
+    } catch (_: IllegalArgumentException) {
+        throw IllegalArgumentException(
+            "$key.${ENDPOINT.key} is not a URL the ClickHouse client takes, such as http://localhost:8123; it is not " +
+                "shown, as it may hold a credential.",
+        )
+    }
 
     /**
      * The client of [what] (the Sink, the datasets): the application's among [resources], which the result does not
@@ -104,7 +118,7 @@ object ClickHouseClients {
             "$what needs a ClickHouse client: declare a ClickHouse Client bean, or set $key.${ENDPOINT.key} " +
                 "(with ${USERNAME.key} and ${PASSWORD.key})."
         }
-        val client = of(endpoint, checkNotNull(setting(USERNAME)), checkNotNull(setting(PASSWORD)))
+        val client = of(endpoint, checkNotNull(setting(USERNAME)), checkNotNull(setting(PASSWORD)), key)
         return OwnedClient(client, owned = true)
     }
 

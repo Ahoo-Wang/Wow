@@ -54,6 +54,24 @@ class ClickHouseClientsTest {
         }
     }
 
+    /** An endpoint may hold a credential: the refusal names its key, never it, in its message or a cause (#7640). */
+    @Test
+    fun `an endpoint the client refuses should fail naming its key and not the endpoint`() {
+        val endpoint = "http://admin:s3cret@[bad/"
+        listOf(
+            {
+                ClickHouseClients.clientOf(StoreResources.NONE, "wow.sink", "Sink", settings("endpoint" to endpoint))
+            },
+            { ClickHouseClients.of(mapOf("endpoint" to endpoint), "wow.sink") },
+        ).forEach { open ->
+            val refused = assertThrows<IllegalArgumentException> { open() }
+            refused.message.assert().startsWith("wow.sink.endpoint is not a URL the ClickHouse client takes")
+            generateSequence<Throwable>(refused) { it.cause }.forEach {
+                it.message.orEmpty().assert().doesNotContain("s3cret")
+            }
+        }
+    }
+
     @Test
     fun `neither the application's client nor an endpoint should fail, naming both ways`() {
         assertThrows<IllegalArgumentException> {

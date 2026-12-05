@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.cluster.NodeAddress
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
+import me.ahoo.wow.spi.config.shownAddress
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.config.DevelopmentMode
@@ -184,13 +185,18 @@ data class NodeIdentity(
          * literal (an underscore).
          */
         private fun checkAddress(address: String) {
+            // User info, a path or a query may hold a credential: such an address is refused without its value (#7640).
+            val shown = shownAddress(address)
             configCheck(
                 Origin.isAddress(address),
                 "wow.node.address",
-                address,
+                shown,
                 "Write host:port, the port the internal port listens on (1 to 65535), and an IPv6 host in brackets, " +
                     "such as [::1]:9191, as RFC 3986 does.",
-            ) { "wow.node.address [$address] is not a host and a port alone, the one address the other nodes take." }
+            ) {
+                "wow.node.address ${shown?.let { "[$it]" } ?: "(not shown, as it may hold a credential)"} is not " +
+                    "a host and a port alone, the one address the other nodes take."
+            }
         }
 
         /**
@@ -201,10 +207,12 @@ data class NodeIdentity(
          * A development profile's `127.0.0.1` is always one.
          */
         private fun checkHost(host: String, named: String?) {
+            // A host the operator named with user info, a path or a query is refused without it (#7640).
+            val shown = named?.let(::shownAddress)
             configCheck(
                 Origin.isAddress(NodeAddress.of(host, 1)),
                 "wow.internal.host",
-                named,
+                shown,
                 "Set wow.internal.host to a name or address the node's peers reach it by, or wow.node.address.",
             ) {
                 when (named) {
@@ -217,7 +225,9 @@ data class NodeIdentity(
                             "resolves to because wow.internal.host binds every interface and wow.node.address is not set; " +
                             "its peers cannot dial it."
 
-                    else -> "wow.internal.host [$named] is no host the node's peers can dial."
+                    else ->
+                        "wow.internal.host ${shown?.let { "[$it]" } ?: "(not shown, as it may hold a credential)"} " +
+                            "is no host the node's peers can dial."
                 }
             }
         }

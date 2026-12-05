@@ -93,7 +93,8 @@ class NodeIdentityTest {
         listOf("10.0.0.5:9191/", "10.0.0.9:6379/x?", "user@10.0.0.5:9191", "my_host:9191").forEach { address ->
             val failure = assertThrows<WowConfigurationException> { identity(address = address) }
             failure.key.assert().isEqualTo("wow.node.address")
-            failure.value.assert().isEqualTo(address)
+            // User info, a path or a query may hold a credential: such an address is refused without its value (#7640).
+            failure.value.assert().isEqualTo(address.takeIf { it == "my_host:9191" })
         }
     }
 

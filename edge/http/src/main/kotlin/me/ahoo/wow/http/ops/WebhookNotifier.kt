@@ -51,7 +51,9 @@ class WebhookNotifier(
     private val client: HttpClient = HttpClient.newBuilder().connectTimeout(timeout.toJavaDuration()).build(),
 ) : ParkedNotifier {
     init {
-        require(uri.scheme == "http" || uri.scheme == "https") { "A webhook is an http or https URL: $uri." }
+        require(uri.scheme == "http" || uri.scheme == "https") {
+            "A webhook is an http or https URL; it is not shown, as a URL may hold a credential."
+        }
         require(timeout.isPositive()) { "A webhook's timeout is positive." }
     }
 
