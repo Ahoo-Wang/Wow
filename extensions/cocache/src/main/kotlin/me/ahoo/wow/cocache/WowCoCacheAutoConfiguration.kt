@@ -17,6 +17,7 @@ import me.ahoo.cocache.core.CacheRuntime
 import me.ahoo.cocache.core.CoCacheFactory
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
@@ -45,8 +46,9 @@ import java.time.Duration
  * type.
  *
  * - **The readers**: a lazy `StateViewCache<V>` bean of each state view the peer contracts on the class path name
- *   ([StateViewCacheRegistrar]), from the service's [StateViewCaches], whose misses read through the node's
- *   [QueryApi]. Its caches are created at startup, through the starter's [CoCacheFactory] when the application has
+ *   ([StateViewCacheRegistrar]), from the service's [StateViewCaches], whose misses read through the application's
+ *   [QueryApi]: its only one or its `@Primary` one (the node's on a default host), else, among several, the node's
+ *   [NodeQueryApi]. Its caches are created at startup, through the starter's [CoCacheFactory] when the application has
  *   it, so CoCache's settings (`cocache.defaults.cache.*`, `cocache.caches.[wow.<context>.<aggregate>].*`) apply to
  *   them. They are created at startup even under `spring.main.lazy-initialization` (`@Lazy(false)`), so the starter's
  *   check that every `cocache.caches.[name]` names a cache, made once the singletons exist, finds them, and a name
@@ -69,9 +71,10 @@ class WowCoCacheAutoConfiguration {
         factories: ObjectProvider<CoCacheFactory>,
         beanFactory: ConfigurableListableBeanFactory,
         queries: ObjectProvider<QueryApi>,
+        nodeQueries: ObjectProvider<NodeQueryApi>,
     ): StateViewCaches {
         val factory = factories.ifAvailable ?: CoCacheFactory(runtime)
-        return StateViewCaches(factory) { queries.getObject() }.apply {
+        return StateViewCaches(factory) { queries.getIfUnique { nodeQueries.getObject() } }.apply {
             declare(ContractViews.onClassPath(classLoaderOf(beanFactory)).values)
         }
     }
