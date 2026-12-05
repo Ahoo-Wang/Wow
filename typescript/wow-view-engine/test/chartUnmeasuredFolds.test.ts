@@ -14,13 +14,14 @@
 /**
  * Where a value nothing measured meets a fold, a sum or the projection
  * (#7900): a scatter the projection shaped leaves the group out, a pie's
- * 「其他」 adds up only measured slices, and a split's 「其他」 is a known 0
- * only where every part of it was one. The family table is
- * test/chartUnmeasured.test.ts.
+ * 「其他」 adds up only measured slices, a split's 「其他」 is a known 0
+ * only where every part of it was one, and a funnel stage no row holds is
+ * 0 only where it is known to be. The family table is
+ * test/chartUnmeasured.test.ts; a bucket the source filled is
+ * test/chartUnmeasuredDense.test.ts.
  */
 
 import {
-  AggregationDateUnit,
   AggregationExpressionType,
   AggregationFunction,
   AggregationGroupType,
@@ -33,10 +34,12 @@ import {
   type AnalysisGroup,
   type AnalysisMetric,
   type AnalysisViewConfig,
+  type FunnelData,
   type RecordData,
 } from '../src/index.js';
 import { shapeChart } from '../src/analysis/chart.js';
 import { OTHER_SERIES_KEY } from '../src/analysis/chartRows.js';
+import { stageValue } from '../src/analysis/funnel.js';
 import { stepValue } from '../src/analysis/waterfall.js';
 import { analysisConfig } from './fixtures.js';
 import { analysisDefinition as definition } from './fixtures/analysis.js';
@@ -58,6 +61,10 @@ const sum = (alias: string): AnalysisMetric => ({
   function: AggregationFunction.SUM,
   expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
 });
+
+type FunnelStages = NonNullable<
+  AnalysisViewConfig['chart']['funnel']
+>['stages'];
 
 const shape = (
   chart: AnalysisViewConfig['chart'],
@@ -268,83 +275,70 @@ describe('a waterfall closing past a step nothing measured', () => {
 });
 
 /**
- * Over a histogram the source filled (`dense`), a sum that came back null is
- * a bucket the source cut with no records: a known 0, as the cartesian
- * projection reads it (`rowReader`) — not a value nothing measured.
+ * A funnel stage the rows do not hold is 0 only where the metric adds and
+ * the group is known to have had no records (`absenceReader`, the cartesian
+ * hole rule); otherwise it has no number. A stage that accumulates has none
+ * from the first later stage nothing measured.
  */
-describe('a bucket the source filled', () => {
-  const DENSE_DAY: AnalysisGroup = {
-    type: AggregationGroupType.DATE_HISTOGRAM,
-    field: 'createdAt',
-    alias: 'day',
-    unit: AggregationDateUnit.DAY,
-    timeZone: 'UTC',
-    dense: true,
-  };
-  const rows = [
-    { day: '2026-01-01T00:00:00.000Z', a: 4, n: 2 },
-    { day: '2026-01-02T00:00:00.000Z', a: null, n: 0 },
-  ];
-  const dense = (
-    chart: AnalysisViewConfig['chart'],
-    metrics: AnalysisMetric[] = [sum('a')],
-  ) =>
-    shapeChart(
+describe('a funnel stage no row holds', () => {
+  const funnel = (
+    stages: FunnelStages,
+    groups: AnalysisGroup[],
+    rows: RecordData[],
+    limit = 100,
+  ) => {
+    const data = shapeChart(
       analysisConfig({
-        groups: [DENSE_DAY],
-        metrics: metrics as [AnalysisMetric, ...AnalysisMetric[]],
+        groups,
+        metrics: [sum('a'), sum('b')],
         sort: [],
-        chart,
+        limit,
+        chart: { type: 'funnel', funnel: { stages } },
       }),
       rows,
       undefined,
       { timeZone: 'UTC' },
     );
-  const COUNT: AnalysisMetric = {
-    type: AggregationMetricType.COUNT,
-    alias: 'n',
+    expect(data?.type).toBe('funnel');
+    return (data as FunnelData).stages.map(stageValue);
+  };
+  const order: FunnelStages = {
+    from: 'group',
+    category: 'wh',
+    value: 'a',
+    order: ['north', 'south', 'east'],
   };
 
-  it('is a slice of 0, a point at 0 and a step of 0', () => {
+  it('is 0 for a question with no group that came back with no row', () => {
     expect(
-      dense({ type: 'pie', pie: { category: 'day', value: 'a' } }),
-    ).toEqual({
-      type: 'pie',
-      slices: [
-        { category: rows[0].day, value: 4 },
-        { category: rows[1].day, value: 0 },
-      ],
-    });
-    expect(
-      dense({ type: 'scatter', scatter: { category: 'day', x: 'n', y: 'a' } }, [
-        sum('a'),
-        COUNT,
-      ]),
-    ).toEqual({
-      type: 'scatter',
-      points: [
-        { category: rows[0].day, x: 2, y: 4 },
-        { category: rows[1].day, x: 0, y: 0 },
-      ],
-    });
-    const waterfall = dense({
-      type: 'waterfall',
-      waterfall: { x: 'day', value: 'a' },
-    });
-    expect(waterfall?.type).toBe('waterfall');
-    if (waterfall?.type !== 'waterfall') return;
-    expect(waterfall.steps.map(stepValue)).toEqual([4, 0]);
-    expect(waterfall.total).toBe(4);
-    expect(waterfall.totalWhole).toBeUndefined();
+      funnel(
+        { from: 'metrics', items: [{ metric: 'a' }, { metric: 'b' }] },
+        [],
+        [],
+      ),
+    ).toEqual([0, 0]);
   });
 
-  it('is still no number where the metric does not add up', () => {
-    const average = {
-      ...sum('a'),
-      function: AggregationFunction.AVG,
-    } as AnalysisMetric;
+  it('is 0 for a group known empty, and no number for one the limit cut', () => {
+    const rows = [
+      { wh: 'north', a: 5 },
+      { wh: 'south', a: 3 },
+    ];
+    expect(funnel(order, [WH], rows)).toEqual([5, 3, 0]);
+    expect(funnel(order, [WH], rows, 2)).toEqual([5, 3, null]);
+  });
+
+  it('accumulates to no number from the first later stage with none', () => {
     expect(
-      dense({ type: 'pie', pie: { category: 'day', value: 'a' } }, [average]),
-    ).toMatchObject({ omitted: 1 });
+      funnel(
+        { ...order, cumulative: true },
+        [WH],
+        [
+          { wh: 'north', a: 5 },
+          { wh: 'south', a: null },
+          { wh: 'east', a: 2 },
+        ],
+      ),
+    ).toEqual([null, null, 2]);
   });
 });

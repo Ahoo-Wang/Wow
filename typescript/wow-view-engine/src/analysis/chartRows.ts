@@ -18,8 +18,10 @@ import { narrowsGroups } from './top.js';
 /**
  * What every chart family reads its rows by: a group value as a key that
  * keeps apart what the query kept apart (`seriesKey`), a number off a row
- * (`measure`, which never reads "nothing measured" as 0), and whether a
- * group the rows lack is known to be empty (`absenceReader`).
+ * (`measure`, which never reads "nothing measured" as 0), whether a bucket
+ * the source answered is known to be empty (`answeredEmpty`, apart from a
+ * null the projection wrote), and whether a group the rows lack is known to
+ * be empty (`absenceReader`).
  */
 
 /**
@@ -87,23 +89,74 @@ export function measure(row: RecordData, alias: string): Measured {
 export type RowReader = (row: RecordData, alias: string) => Measured;
 
 /**
- * `measure`, for one question's rows. Where the source filled its one group
- * itself (`dense`, which stands alone), a metric that adds and came back
- * null is a known 0: Wow answers a bucket it cut with no records with
- * counts 0 and value metrics null (`EmptyAggregationValues`), and a sum over
- * records that are there is never null (kernels.md). The cartesian
- * projection and the card's trend read such a bucket so, and name the 0
- * filled; a family that reads through this reads it as 0 too, as it did
- * before nothing measured stopped being read as 0 (#7900).
+ * The nulls the projection wrote itself, by the row it wrote them in: the
+ * aliases of a metric out of the question's dates (`withoutOutOfReach`) and
+ * of a sum of several currencies (`settleRow`). Nothing measured those; the
+ * mark is what keeps one from reading as the null the source answers for a
+ * bucket with no records (`answeredEmpty`). By identity, as the card's
+ * `FILLED` is: the rows are the projection's own objects from the moment it
+ * writes the null to every shaper, and a copy made past them reads as a row
+ * the source answered.
  */
-export function rowReader(config: AnalysisViewConfig): RowReader {
+const PROJECTED_NULLS = new WeakMap<RecordData, ReadonlySet<string>>();
+
+/**
+ * `row` with each of `aliases` read as null by the projection, and marked
+ * so (`PROJECTED_NULLS`), with the marks `row` already carried; `row`
+ * itself when there are none.
+ */
+export function withProjectedNulls(
+  row: RecordData,
+  aliases: readonly string[],
+): RecordData {
+  if (aliases.length === 0) return row;
+  const nulled: RecordData = { ...row };
+  const marked = new Set(PROJECTED_NULLS.get(row));
+  for (const alias of aliases) {
+    nulled[alias] = null;
+    marked.add(alias);
+  }
+  PROJECTED_NULLS.set(nulled, marked);
+  return nulled;
+}
+
+/**
+ * Whether the source answered `row[alias]` for a bucket it cut with no
+ * records — so a metric that adds is a known 0 there. Only where it filled
+ * its one group itself (`dense`, a date histogram or a date part, which
+ * stands alone): Wow answers such a bucket with counts 0 and value metrics
+ * null (`EmptyAggregationValues`), and a sum over records that are there is
+ * at least 0 on Mongo and Elasticsearch, never null. So a null there is
+ * known empty when the metric adds, and the projection did not write it
+ * (`withProjectedNulls`): a sum out of the question's dates or of several
+ * currencies is a bucket with records nobody measured. What does not add —
+ * an average, a derived metric — has no number over no records.
+ *
+ * The one reading of such a bucket: the cartesian projection, the card's
+ * trend and its summed whole, and every family on `rowReader` read it so.
+ */
+export function answeredEmpty(
+  config: AnalysisViewConfig,
+): (row: RecordData, alias: string) => boolean {
   if (!config.groups.some(group => 'dense' in group && group.dense === true))
-    return measure;
+    return () => false;
   const adds = new Set(
     config.metrics.filter(isAdditiveMetric).map(metric => metric.alias),
   );
   return (row, alias) =>
-    row[alias] === null && adds.has(alias) ? 0 : measure(row, alias);
+    row[alias] === null &&
+    adds.has(alias) &&
+    PROJECTED_NULLS.get(row)?.has(alias) !== true;
+}
+
+/**
+ * `measure`, for one question's rows: a bucket the source answered as empty
+ * (`answeredEmpty`) reads as its known 0, as it did before nothing measured
+ * stopped being read as 0 (#7900); every other value as `measure` reads it.
+ */
+export function rowReader(config: AnalysisViewConfig): RowReader {
+  const empty = answeredEmpty(config);
+  return (row, alias) => (empty(row, alias) ? 0 : measure(row, alias));
 }
 
 /** A measured value as the families whose data hold "no number" as null. */
