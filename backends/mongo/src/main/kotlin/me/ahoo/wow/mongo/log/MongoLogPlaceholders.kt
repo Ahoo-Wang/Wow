@@ -16,6 +16,7 @@ package me.ahoo.wow.mongo.log
 import com.mongodb.ErrorCategory
 import com.mongodb.MongoBulkWriteException
 import com.mongodb.MongoException
+import com.mongodb.ReadConcern
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.InsertManyOptions
 import com.mongodb.client.model.Projections
@@ -24,9 +25,11 @@ import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_CLOSED
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_FAILED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_NODE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_SEALED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_TO
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_UNKNOWN
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.MAX_SEQUENCE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
@@ -34,6 +37,11 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE_BITS
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
 import org.bson.Document
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * The placeholders of a context's log on MongoDB: a document at each sequence no stream took, so the tail never waits
@@ -48,21 +56,53 @@ import org.bson.Document
  * One that a majority read does not find is left unfilled, and the tail fills it again after its grace, until it lands
  * or the document reaches the majority. A seal whose write was not acknowledged, or whose duplicates a majority does
  * not hold, keeps its block listed, and the tail seals it again.
+ *
+ * **A collection the store's account may not insert into** (#7598): a placeholder it refuses for that goes into
+ * another collection the log knows, which the tails read as well, when its sequence surely holds no stream: a closing,
+ * whose sequences were never given out, and a sequence whose stream's insert the server answered without writing it
+ * ([GAP_FAILED]), once no attempt of it can still apply and the collection holds nothing at it ([stays]). There the
+ * placeholder only lets the tails pass; in its own collection it also takes the position, so a stream that lands late
+ * meets a duplicate key. So a sequence whose stream may still land there is left to the tail, which waits at it, as is
+ * any placeholder no other collection takes. An append moves none, its round trips staying as they are: it leaves them
+ * to the tail, which moves them once its append's timeout has passed since the refusal. A seal, which must reach every
+ * collection its block names, keeps the block listed. Each refusal warns, naming the collection and the grant, and
+ * none ends a tail.
  */
 internal class MongoLogPlaceholders(
     private val sequencer: MongoSequencer,
     private val collections: MongoLogCollections,
 ) {
+    /** When this log last warned of each collection that refused a placeholder for want of a grant ([refused]). */
+    private val refusedWarned = ConcurrentHashMap<String, TimeMark>()
+
     /**
      * Writes a placeholder at each of [gaps] in [collection] with one unordered `insertMany`, and settles each that is
      * settled: written and acknowledged, or held by a majority after a duplicate key (a stream that landed there first).
-     * The others are left to the tail, as [fill] leaves one. An append writes them within its bound ([deadline]).
+     * The others are left to the tail, as [fill] leaves one. An append writes them within its bound ([deadline]). A
+     * collection that refuses them for want of a grant leaves them all to the tail, whose [fill] moves those it may.
      */
     fun fillAll(collection: AggregateCollection, gaps: List<Gap>, deadline: AppendDeadline?) {
         if (gaps.size == 1) {
             return gaps.single().let { fill(collection, it.partition, it.sequence, it.reason, deadline) }
         }
-        val unwritten: Set<Int> = try {
+        val unwritten = try {
+            fillAllIn(collection, gaps, deadline)
+        } catch (refusal: MongoException) {
+            later(collection, refusal, "the placeholders at ${positions(gaps.map { it.id })}")
+            gaps.indices.toSet()
+        }
+        gaps.forEachIndexed { at, gap ->
+            if (at in unwritten) {
+                sequencer.unfilled(gap.partition, gap.sequence, collection.name, gap.reason)
+            } else {
+                sequencer.settle(gap.partition, gap.sequence)
+            }
+        }
+    }
+
+    /** [fillAll] in [collection]: the indices of [gaps] not settled there. A refusal for a grant is thrown. */
+    private fun fillAllIn(collection: AggregateCollection, gaps: List<Gap>, deadline: AppendDeadline?): Set<Int> =
+        try {
             collection.writes(deadline).insertMany(
                 gaps.map { placeholder(it.partition, it.sequence, it.reason) },
                 InsertManyOptions().ordered(false),
@@ -77,6 +117,10 @@ internal class MongoLogPlaceholders(
                 val held = held(collection, duplicates.map { gaps[it].id }, deadline)
                 bulk.writeErrors.map { it.index }.filterTo(HashSet()) { gaps[it].id !in held }
             }
+        } catch (failure: MongoException) {
+            if (failure.isUnauthorized()) throw failure
+            // Each sequence is left to the tail, which fills it again.
+            gaps.indices.toSet()
         } catch (
             @Suppress("TooGenericExceptionCaught") // Whatever failed, the placeholders are left to the tail (#6747).
             failure: RuntimeException,
@@ -88,21 +132,46 @@ internal class MongoLogPlaceholders(
             }
             gaps.indices.toSet()
         }
-        gaps.forEachIndexed { at, gap ->
-            if (at in unwritten) {
-                sequencer.unfilled(gap.partition, gap.sequence, collection.name)
-            } else {
-                sequencer.settle(gap.partition, gap.sequence)
-            }
-        }
-    }
 
     /**
      * Writes a placeholder at [sequence] of [partition] in [collection] and settles the sequence when it is settled:
      * written and acknowledged, or, after a duplicate key, held by a majority ([taken]). A placeholder that cannot be
-     * written now is left to the tail. An append writes it within its bound ([deadline]), the tail without one.
+     * written now is left to the tail. An append writes it within its bound ([deadline]), the tail without one. A
+     * collection that refuses it for want of a grant has it written into another ([elsewhere]) by the tail, for a
+     * sequence left unfilled first [since], when no stream can land at it ([stays]); else, and within an append, it is
+     * left to the tail.
      */
     fun fill(
+        collection: AggregateCollection,
+        partition: Int,
+        sequence: Long,
+        reason: String,
+        deadline: AppendDeadline?,
+        since: TimeMark? = null,
+    ) {
+        try {
+            fillIn(collection, partition, sequence, reason, deadline)
+        } catch (refusal: MongoException) {
+            val what = "the placeholder at ${positions(listOf(positionId(partition, sequence)))}"
+            val staying = if (deadline == null) stays(collection, partition, sequence, reason, since) else null
+            when {
+                deadline != null -> later(collection, refusal, what)
+                // A wait that only lasts until the append's timeout has its own warning: it hides no lasting one.
+                staying != null ->
+                    waits(collection, refusal, what, staying, if (staying == APPLYING) APPLIES else WAITS)
+                else -> return elsewhere(
+                    collection,
+                    refusal,
+                    { what },
+                    { sequencer.unfilled(partition, sequence, collection.name, reason) },
+                ) { fillIn(it, partition, sequence, reason, deadline) }
+            }
+            sequencer.unfilled(partition, sequence, collection.name, reason)
+        }
+    }
+
+    /** [fill] in [collection]. A refusal for a grant is thrown. */
+    private fun fillIn(
         collection: AggregateCollection,
         partition: Int,
         sequence: Long,
@@ -112,10 +181,10 @@ internal class MongoLogPlaceholders(
         try {
             collection.writes(deadline).insertOne(placeholder(partition, sequence, reason))
         } catch (failure: MongoException) {
-            if (failure.isDuplicateKey()) {
-                taken(collection, partition, sequence, deadline)
-            } else {
-                sequencer.unfilled(partition, sequence, collection.name)
+            when {
+                failure.isDuplicateKey() -> taken(collection, partition, sequence, deadline, reason)
+                failure.isUnauthorized() -> throw failure
+                else -> sequencer.unfilled(partition, sequence, collection.name, reason)
             }
             return
         } catch (
@@ -127,7 +196,7 @@ internal class MongoLogPlaceholders(
                     "failed with an error that is not MongoDB's; it is left to the tail, which fills it again after " +
                     "its grace."
             }
-            sequencer.unfilled(partition, sequence, collection.name)
+            sequencer.unfilled(partition, sequence, collection.name, reason)
             return
         }
         sequencer.settle(partition, sequence)
@@ -135,14 +204,21 @@ internal class MongoLogPlaceholders(
 
     /**
      * [sequence] of [partition], whose write in [collection] met a duplicate key at its position: settled when a
-     * majority holds a stream or placeholder there, else left unfilled, for the tail to fill again. An append reads it
-     * within its bound ([deadline]).
+     * majority holds a stream or placeholder there, else left unfilled, for the tail to fill again, with [reason]: an
+     * unknown write's unless the fill that met it was for a stream that surely did not land. An append reads it within
+     * its bound ([deadline]).
      */
-    fun taken(collection: AggregateCollection, partition: Int, sequence: Long, deadline: AppendDeadline?) {
+    fun taken(
+        collection: AggregateCollection,
+        partition: Int,
+        sequence: Long,
+        deadline: AppendDeadline?,
+        reason: String = GAP_UNKNOWN,
+    ) {
         if (positionId(partition, sequence) in held(collection, listOf(positionId(partition, sequence)), deadline)) {
             sequencer.settle(partition, sequence)
         } else {
-            sequencer.unfilled(partition, sequence, collection.name)
+            sequencer.unfilled(partition, sequence, collection.name, reason)
         }
     }
 
@@ -151,14 +227,33 @@ internal class MongoLogPlaceholders(
      * acknowledged, or, after a duplicate key at its first sequence, every sequence of it held by a majority (an
      * earlier closing of it, or a seal). A closing that is not settled is left to the tail, which closes the block
      * again ([MongoSequencer.resolve]). An append writes it within its bound ([deadline]), the tail and a hand-off
-     * without one.
+     * without one. A collection that refuses it for want of a grant has it written into another ([elsewhere]), its
+     * sequences never given out, by the tail, a hand-off and a block another node overtook; an append leaves it to the
+     * tail.
      */
     fun close(closing: MongoSequencer.Closing, deadline: AppendDeadline?) {
         val collection = collections.named(closing.collection)
+        try {
+            closeIn(collection, closing, deadline)
+        } catch (refusal: MongoException) {
+            // Within an append it is left to the tail, which closes the block again after its grace, elsewhere then.
+            if (deadline != null) return later(collection, refusal, "the closing of partition ${closing.partition}")
+            elsewhere(
+                collection,
+                refusal,
+                { "the closing of partition ${closing.partition}, sequences ${closing.from}..${closing.to}" },
+                {},
+            ) { closeIn(it, closing, deadline) }
+        }
+    }
+
+    /** [close] in [collection]. A refusal for a grant is thrown. */
+    private fun closeIn(collection: AggregateCollection, closing: MongoSequencer.Closing, deadline: AppendDeadline?) {
         val placeholder = placeholder(closing.partition, closing.from, GAP_CLOSED).append(GAP_TO, closing.to)
         try {
             collection.writes(deadline).insertOne(placeholder)
         } catch (failure: MongoException) {
+            if (failure.isUnauthorized()) throw failure
             if (!failure.isDuplicateKey() || !covered(collection, closing, deadline)) return
         }
         sequencer.settle(closing)
@@ -201,6 +296,14 @@ internal class MongoLogPlaceholders(
             if (failure.writeErrors.any { it.category != ErrorCategory.DUPLICATE_KEY }) throw failure
             val duplicates = failure.writeErrors.map { ids[it.index] }
             failure.writeConcernError == null && held(collection, duplicates, deadline = null).size == duplicates.size
+        } catch (failure: MongoException) {
+            if (!failure.isUnauthorized()) throw failure
+            // A seal must reach every collection the block names: the block stays listed, and the tail seals it again.
+            refused(collection, failure, SEALS) {
+                "the seal of partition $partition, sequences $from..$to, cannot reach it: the block stays listed, " +
+                    "and every tail of the partition waits at it until the grant is given"
+            }
+            false
         }
 
     /** Whether every sequence of [closing] is held by a majority in [collection]: one range, or each sequence. */
@@ -250,6 +353,136 @@ internal class MongoLogPlaceholders(
     }
 
     /**
+     * [write] of a placeholder that [collection] refused with [refusal], for want of a grant (#7598), run in the first
+     * other collection that takes it, in the order the log knows them ([candidates]): the tails read every collection
+     * the log knows, and the caller has made sure no stream can land at its sequences. [write] throws that refusal
+     * ([fillIn], [closeIn]), and a candidate that refuses it too is passed over; or, from [closeIn], a failure that is
+     * not MongoDB's (a closed client), which ends the move as it ends the first write. Warns of [refusal],
+     * naming the collection and the grant; [refused] when no candidate takes [what], which is then left to the tail, as
+     * on a collection that refused it alone.
+     */
+    private fun <T> elsewhere(
+        collection: AggregateCollection,
+        refusal: MongoException,
+        what: () -> String,
+        refused: () -> T,
+        write: (AggregateCollection) -> T,
+    ): T {
+        for (other in candidates(collection)) {
+            val written = try {
+                write(other)
+            } catch (_: MongoException) {
+                continue
+            }
+            refused(collection, refusal, MOVES) {
+                "${what()} is sent to ${other.name} instead, which the tails read as well"
+            }
+            return written
+        }
+        refused(collection, refusal, NONE_TOOK) {
+            "no other log collection took ${what()}, which is left to the tail, to be written again after its grace"
+        }
+        return refused()
+    }
+
+    /**
+     * Why the placeholder at [sequence] of [partition], which [collection] refused for want of a grant, stays there for
+     * the tail, which waits at it; null when it may go into another collection, no stream being able to land at it:
+     * its stream surely did not land ([GAP_FAILED]), the stream's append, which left it unfilled first [since], has
+     * run past its timeout, so no attempt of its insert can still apply (each carries what is left of that timeout as
+     * its bound on the server, `maxTimeMS`, which the server enforces where it can interrupt the write: a bound as
+     * good as the server keeps it), and [collection] holds nothing at its position, read on its primary as it stands
+     * there (`local`). The server's last answer alone is not enough: a retried insert whose first attempt was applied
+     * answers with the retry's refusal, the driver keeping the later failure. A read that fails moves nothing.
+     */
+    private fun stays(
+        collection: AggregateCollection,
+        partition: Int,
+        sequence: Long,
+        reason: String,
+        since: TimeMark?,
+    ): String? {
+        if (reason != GAP_FAILED) return "its stream's write is unknown"
+        if (since == null || since.elapsedNow() < collections.appendMillis.milliseconds) {
+            return APPLYING
+        }
+        val id = positionId(partition, sequence)
+        val found = try {
+            collection.log.withReadConcern(ReadConcern.LOCAL)
+                .find(Filters.and(Filters.eq(PARTITION, partition), Filters.eq(ID, id)))
+                .projection(Projections.include(ID))
+                .first()
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // A read that fails, whatever the failure, moves nothing.
+            failure: RuntimeException,
+        ) {
+            unexpected(failure) {
+                "The read of ${positions(listOf(id))} in ${collection.name} failed with an error that is not " +
+                    "MongoDB's; its placeholder stays there for the tail."
+            }
+            return "the read of the collection at it failed"
+        }
+        return found?.let { "the collection holds a document at it" }
+    }
+
+    /**
+     * Warns that [collection] refused [what] for want of a grant ([refusal]), which stays there for the tail, which
+     * waits at it, [because] a stream may still land there or that could not be told, under [kind].
+     */
+    private fun waits(
+        collection: AggregateCollection,
+        refusal: MongoException,
+        what: String,
+        because: String,
+        kind: String,
+    ) =
+        refused(collection, refusal, kind) {
+            "$what is left to the tail, which waits at it while a stream may still land there: $because"
+        }
+
+    /**
+     * Warns that [collection] refused [what] within an append ([refusal]): the tail writes it again after its grace,
+     * elsewhere once no stream can land there.
+     */
+    private fun later(collection: AggregateCollection, refusal: MongoException, what: String) =
+        refused(collection, refusal, LATER) {
+            "$what is left to the tail, which writes it again after its grace, and into another collection only " +
+                "where no stream can still land there"
+        }
+
+    /**
+     * The collections other than [collection] that this log knows and a placeholder may go into, in the order it
+     * knows them: under `ddl: none`, only one that exists with its unique keys, since an insert would create a missing
+     * one without them (#7545).
+     */
+    private fun candidates(collection: AggregateCollection): Sequence<AggregateCollection> =
+        collections.known().asSequence().filter { it.name != collection.name && collections.mayInsert(it.name) }
+
+    /**
+     * Warns that the server refused a placeholder in [collection] for want of a grant ([failure]), and
+     * [consequence]: at most once every [REFUSED_REPEAT] a collection and [kind], since the tail meets the refusal
+     * again at each grace.
+     */
+    private fun refused(
+        collection: AggregateCollection,
+        failure: MongoException,
+        kind: String,
+        consequence: () -> String,
+    ) {
+        val name = collection.name
+        val key = "$name $kind"
+        if (refusedWarned[key]?.let { it.elapsedNow() < REFUSED_REPEAT } == true) return
+        refusedWarned[key] = TimeSource.Monotonic.markNow()
+        logger.warn {
+            "The store's account may not insert into the log collection $name (${failure.message}): " +
+                "${consequence()}. Grant the store's account insert on $name."
+        }
+    }
+
+    /** Whether the server refused this write for want of a grant. */
+    private fun MongoException.isUnauthorized(): Boolean = code == MongoFailures.UNAUTHORIZED
+
+    /**
      * Warns of [failure], with [message], when it is neither MongoDB's nor this node's closed client
      * ([MongoFailures.isClientClosed]), both of which leave a sequence to the tail as they should. Any other failure is
      * a defect, which the tail's own fill may meet too; without this line, the only trace would be the tail's warning
@@ -277,6 +510,22 @@ internal class MongoLogPlaceholders(
     fun placeholder(partition: Int, sequence: Long, reason: String): Document =
         Document(ID, positionId(partition, sequence)).append(PARTITION, partition).append(SEQUENCE, sequence)
             .append(GAP, reason).append(GAP_NODE, sequencer.node)
+
+    private companion object {
+        /** How long a warning of a collection that refused a placeholder for want of a grant holds: a minute. */
+        val REFUSED_REPEAT = 1.minutes
+
+        /** The kinds of warning [refused] gives, each with its own minute: one never hides another. */
+        const val MOVES = "moves"
+        const val NONE_TOOK = "none-took"
+        const val WAITS = "waits"
+        const val LATER = "later"
+        const val SEALS = "seals"
+        const val APPLIES = "applies"
+
+        /** Why a placeholder waits only until its append's timeout has passed ([stays]). */
+        const val APPLYING = "its stream's append may still be applying an attempt"
+    }
 
     /** A sequence of [partition] that holds no stream, and why. */
     class Gap(val partition: Int, val sequence: Long, val reason: String) {

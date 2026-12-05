@@ -109,7 +109,8 @@ internal class MongoLogCollections(
     private val countersName: String,
     private val ddl: Ddl,
     private val sharded: Boolean,
-    private val appendMillis: Long,
+    /** How long an append may take, in milliseconds: the bound each attempt of its stream's write carries. */
+    val appendMillis: Long,
 ) {
     /** The aggregate collections whose creation and registration this log has made sure of, each once. */
     private val ensured = EnsuredOnce<String, AggregateCollection>()
@@ -288,6 +289,19 @@ internal class MongoLogCollections(
                 failure,
             )
         }
+    }
+
+    /**
+     * Whether a placeholder may be inserted into the collection named [name]: under `ddl: none`, only one that exists
+     * with its unique keys ([sealRefusal]); a failure of that check answers no.
+     */
+    fun mayInsert(name: String): Boolean = try {
+        sealRefusal(listOf(name)) == null
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Whatever failed the check, the collection is not written.
+        failure: RuntimeException,
+    ) {
+        false
     }
 
     /** The aggregate collections this log knows: the registry as last read, and the ones it made sure of since. */
