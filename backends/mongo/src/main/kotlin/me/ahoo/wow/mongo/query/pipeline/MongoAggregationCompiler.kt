@@ -18,6 +18,7 @@ import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.BsonField
 import com.mongodb.client.model.Field
 import com.mongodb.client.model.Filters
+import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
@@ -138,7 +139,19 @@ internal object MongoAggregationCompiler {
                     is AggregationMetric.Numeric -> {
                         val nullGuarded = metric.function == AggregationFunction.MIN ||
                             metric.function == AggregationFunction.MAX
-                        val (input, contributes) = numericParticipation(metric.expression, nullGuarded, admitted)
+                        val (participation, contributes) =
+                            numericParticipation(metric.expression, nullGuarded, admitted)
+                        // A plain field's average is exact: `$avg` of integers alone (a whole decimal is stored as
+                        // one) is a double, of Decimal128s a Decimal128 (#7590). Only an integer is made a decimal:
+                        // a legacy double would keep 15 digits.
+                        val input = if (
+                            metric.function == AggregationFunction.AVG &&
+                            metric.expression is AggregationExpression.Field
+                        ) {
+                            Document("\$cond", listOf(contributes, integerAsDecimal(participation), null))
+                        } else {
+                            participation
+                        }
                         add(metric.function.accumulate(metric.alias, guard.wrapParticipation(input)))
                         add(
                             Accumulators.sum(
@@ -307,4 +320,14 @@ internal object MongoAggregationCompiler {
     }
 
     private const val PERCENT = 100.0
+
+    /** [value] as a Decimal128 when it is a BSON integer, else as it is: `$toDecimal` of a double keeps 15 digits. */
+    private fun integerAsDecimal(value: Any): Document = Document(
+        "\$cond",
+        listOf(
+            Document("\$in", listOf(Document("\$type", value), listOf("int", "long"))),
+            Document("\$toDecimal", value),
+            value,
+        ),
+    )
 }

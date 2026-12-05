@@ -164,9 +164,19 @@ const lines = (
   rows: RecordData[],
 ): CartesianData => project(metric, line, rows).chart as CartesianData;
 
-/** The rows with the line the source computed beside the metric, 1, 2, 3. */
+/**
+ * The rows with the line the source computed beside the metric, 1, 2, 3;
+ * an earlier period of money with its own companion beside it, each bucket
+ * in one currency (`previousCompanion`).
+ */
 const computed = (rows: RecordData[], metric: string, suffix: string) =>
-  rows.map((row, index) => ({ ...row, [`${metric}__${suffix}`]: index + 1 }));
+  rows.map((row, index) => ({
+    ...row,
+    [`${metric}__${suffix}`]: index + 1,
+    ...(suffix.startsWith('previous') && `${metric}__currencies` in row
+      ? { [`${metric}__${suffix}__currencies`]: 1 }
+      : {}),
+  }));
 
 const without = (data: CartesianData) => ({
   drawn: data.derived?.length ?? 0,

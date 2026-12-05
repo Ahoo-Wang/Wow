@@ -31,10 +31,12 @@ import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EndsWithFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.RunningFunction
 import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StartsWithFilter
@@ -314,11 +316,16 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
                 snapshot("b", """{"name":"B","status":"THIRD","quantity":1,"amount":1}"""),
                 snapshot("c", """{"name":"C","status":"THIRD","quantity":1,"amount":0}"""),
                 snapshot("d", """{"name":"D","status":"THIRD","quantity":1,"amount":0}"""),
+                snapshot("e", """{"name":"E","status":"TENTH","quantity":1,"amount":0.1}"""),
+                snapshot("f", """{"name":"F","status":"FIFTH","quantity":1,"amount":0.2}"""),
             ),
         )
         val row = SnapshotMatrixKnown.HAVING_EXACTNESS
         val status = listOf(AggregationGroup.Terms(QueryField("state.status"), "status"))
-        cell(row) {
+        // Elasticsearch computes a plain field's sum and average in doubles, and compares them so by design (#7590).
+        val doubles = "a state number is a double to the store (#7590)"
+            .takeIf { EXACT_PLAIN_AGGREGATE in semanticDivergences }
+        cell(row, outOfContract = doubles) {
             val pastDouble = AggregationQuery(
                 groupBy = status,
                 metrics = listOf(
@@ -333,9 +340,53 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
             )
             // The groups each HAVING keeps: the comparison is the question, not how a metric is printed.
             fixture.aggregate(pastDouble).map { "past " + it.path("status").asString() }.sorted() +
-                fixture.aggregate(third).map { "third " + it.path("status").asString() }.sorted()
+                fixture.aggregate(third).map { "third " + it.path("status").asString() }.sorted() +
+                fixture.aggregate(tripled(status)).map { "derived " + it.path("status").asString() }.sorted() +
+                fixture.aggregate(windows(status)).map { group ->
+                    listOf("status", "total", "running").joinToString(" ", "window ") { group.path(it).asString() }
+                }.sorted()
         }
     }
+
+    /** THIRD's mean tripled, at least 1: a derived metric reads an exact metric as a double, as the core does. */
+    private fun tripled(status: List<AggregationGroup>) = AggregationQuery(
+        groupBy = status,
+        metrics = listOf(
+            numeric(AggregationFunction.AVG, "mean"),
+            AggregationMetric.Derived(
+                "d",
+                DerivedExpression.Binary(
+                    AggregationExpressionOperator.MULTIPLY,
+                    DerivedExpression.MetricRef("mean"),
+                    DerivedExpression.Constant(3.0),
+                ),
+            ),
+        ),
+        having = HavingExpression.Condition("d", ComparisonOperator.GTE, 1.0),
+    )
+
+    /**
+     * FIFTH (0.2) then TENTH (0.1): the total of their sums and the running average of their means, in doubles; the
+     * total, a double metric, meets the operand's double, never its decimal text.
+     */
+    private fun windows(status: List<AggregationGroup>) = AggregationQuery(
+        filter = InFilter(STATUS, listOf("TENTH", "FIFTH")),
+        groupBy = status,
+        metrics = listOf(
+            numeric(AggregationFunction.SUM, "sum"),
+            numeric(AggregationFunction.AVG, "mean"),
+            AggregationMetric.Derived("total", DerivedExpression.Total("sum")),
+            AggregationMetric.Derived(
+                "running",
+                DerivedExpression.Running(
+                    "mean",
+                    Sort(QueryField("status"), Sort.Direction.ASC),
+                    function = RunningFunction.AVG,
+                ),
+            ),
+        ),
+        having = HavingExpression.Condition("total", ComparisonOperator.EQ, 0.30000000000000004),
+    )
 
     @Test
     fun `matrix - a TERMS search with a leading minus and quoted text`() = blocking {

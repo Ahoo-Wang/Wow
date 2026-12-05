@@ -34,6 +34,7 @@ import {
   WindowFunctions,
 } from '../model/index.js';
 import { isAdditiveMetric } from './additive.js';
+import { companionAliases } from './currency.js';
 import { timeGroup } from './timeAxis.js';
 
 /*
@@ -84,11 +85,22 @@ const NEEDS = {
  * `MAX_WINDOWS`. `offeredWindows` are the functions the source lists
  * (`AnalysisCapability.windows`); `windowOf` is the moving average's window
  * (`movingWindow`).
+ *
+ * An earlier period of money in a currency each record holds (`money`, the
+ * metrics with currency companions) is asked with its companion's earlier
+ * period beside it (`previousCompanion`): the bucket it reads lies outside
+ * the rows the companions were asked over, and a bucket of several
+ * currencies is no amount. The companion spends a window of its own, in
+ * the one count below; where the two would pass `MAX_WINDOWS`, the line is
+ * asked for neither, and reads as one the source does not compute. The
+ * lines are counted in the order the chart lists them: a line that would
+ * pass the limit is left out, and the ones after it still count.
  */
 export function serverLineMetrics(
   offeredWindows: readonly string[],
   config: AnalysisViewConfig,
   windowOf: (line: DerivedSeries) => number,
+  money: ReadonlySet<string> = new Set(),
 ): AggregationMetric[] {
   const offered = new Set<string>(offeredWindows);
   const spec = config.chart.cartesian;
@@ -112,6 +124,11 @@ export function serverLineMetrics(
     const needs = NEEDS[line.kind];
     const window = line.kind === 'moving-average' ? windowOf(line) : undefined;
     const alias = serverLineAlias(line, window);
+    const companion =
+      isPrevious(line.kind) && money.has(line.metric)
+        ? previousCompanion(alias)
+        : undefined;
+    const spends = needs.length + (companion ? 1 : 0);
     const order = orderOf(config, line, time);
     const reads =
       line.kind === 'moving-average' || isPrevious(line.kind)
@@ -122,16 +139,36 @@ export function serverLineMetrics(
       order === undefined ||
       !needs.every(fn => offered.has(fn)) ||
       taken.has(alias) ||
-      windows + needs.length > AGGREGATION_LIMITS.MAX_WINDOWS
+      (companion !== undefined && taken.has(companion)) ||
+      windows + spends > AGGREGATION_LIMITS.MAX_WINDOWS
     )
       continue;
     taken.add(alias);
-    windows += needs.length;
+    windows += spends;
     metrics.push(
       aggregation.derived(d => expressionOf(d, line, order, window), alias),
     );
+    if (companion !== undefined) {
+      const count = companionAliases(line.metric).count;
+      taken.add(companion);
+      metrics.push(
+        aggregation.derived(
+          d => expressionOf(d, { ...line, metric: count }, order, window),
+          companion,
+        ),
+      );
+    }
   }
   return metrics;
+}
+
+/**
+ * The alias of the hidden metric that counts the currencies of the bucket
+ * an earlier-period line `alias` reads: the companion's count
+ * (`currencyCompanions`), asked for the same earlier period.
+ */
+export function previousCompanion(alias: string): string {
+  return companionAliases(alias).count;
 }
 
 /**
@@ -175,6 +212,7 @@ export function cardLineMetrics(
   offeredWindows: readonly string[],
   config: AnalysisViewConfig,
   moments: ReadonlySet<string> = new Set(),
+  money: ReadonlySet<string> = new Set(),
 ): AggregationMetric[] {
   const spec = config.chart.type === 'metric' ? config.chart.metric : undefined;
   const trend = spec?.trend;
@@ -188,18 +226,32 @@ export function cardLineMetrics(
   )
     return [];
   const alias = yearAgoAlias(spec.metric);
+  // Money in each record's own currency: the year-ago bucket's currencies
+  // beside it, as an earlier-period line asks them (`serverLineMetrics`).
+  const asked = money.has(spec.metric)
+    ? [
+        { metric: spec.metric, alias },
+        {
+          metric: companionAliases(spec.metric).count,
+          alias: previousCompanion(alias),
+        },
+      ]
+    : [{ metric: spec.metric, alias }];
   if (
-    config.groups.some(group => group.alias === alias) ||
-    config.metrics.some(metric => metric.alias === alias)
+    asked.some(
+      one =>
+        config.groups.some(group => group.alias === one.alias) ||
+        config.metrics.some(metric => metric.alias === one.alias),
+    )
   )
     return [];
-  return [
+  return asked.map(one =>
     aggregation.derived(
       d =>
-        d.previous(spec.metric, trend.x, { period: AggregationDateUnit.YEAR }),
-      alias,
+        d.previous(one.metric, trend.x, { period: AggregationDateUnit.YEAR }),
+      one.alias,
     ),
-  ];
+  );
 }
 
 /**
@@ -213,10 +265,11 @@ export function hiddenMetrics(
   config: AnalysisViewConfig,
   windowOf: (line: DerivedSeries) => number,
   moments: ReadonlySet<string> = new Set(),
+  money: ReadonlySet<string> = new Set(),
 ): AggregationMetric[] {
   return [
-    ...serverLineMetrics(offeredWindows, config, windowOf),
-    ...cardLineMetrics(offeredWindows, config, moments),
+    ...serverLineMetrics(offeredWindows, config, windowOf, money),
+    ...cardLineMetrics(offeredWindows, config, moments, money),
   ];
 }
 

@@ -959,11 +959,13 @@ describe('what stays as it was', () => {
     expect([data.derived?.length, data.gaps]).toEqual([1, undefined]);
   });
 
-  it('leaves a year-ago line cut short as uncut: neither the rows nor the whole read it', () => {
-    // A year ago is records the projection never read (see #7978).
+  it('leaves a year-ago line cut short as uncut: its own companion reads the year-ago bucket', () => {
+    // A year ago is records the projection never read; the companion's
+    // year-ago count says each is in one currency (#7978).
     const yearAgo = ONE_EACH.map(row => ({
       ...row,
       total__previousYear: 3,
+      total__previousYear__currencies: 1,
     }));
     const line: DerivedSeries = { kind: 'previous-year', metric: 'total' };
     expect(sourceLine(undefined, false, yearAgo, line)).toEqual({
