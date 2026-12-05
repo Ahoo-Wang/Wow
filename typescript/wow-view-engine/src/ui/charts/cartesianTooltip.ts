@@ -12,6 +12,7 @@
  */
 
 import { bucketChange, type BucketChange } from '../../analysis/index.js';
+import { crossesCurrencies } from '../../analysis/currency.js';
 import { formatChange, formatShare } from './axis.js';
 import type { CartesianPlan, DrawnSeries } from './cartesianPlan.js';
 import type { ChartTheme } from './theme.js';
@@ -106,7 +107,7 @@ export function cartesianTooltip(
                     line.kind === 'cumulative-share'
                       ? formatShare(value, locale)
                       : label(line.metric, value),
-                  ...earlierChange(line, value, point.values[line.metric]),
+                  ...earlierChange(line, value, index),
                 },
               ]
             : [];
@@ -139,12 +140,22 @@ export function cartesianTooltip(
   function earlierChange(
     line: CartesianPlan['derived'][number],
     was: number,
-    value: number | null | undefined,
+    index: number,
   ): Pick<TooltipRow, 'note'> {
+    const point = data.points[index];
+    const value = point?.values[line.metric];
+    // The period before is the point before, on consecutive buckets: a
+    // dollar day after a yen day is two amounts, and no difference. The
+    // first point's bucket before is no row here, and a year back none is.
+    const before = data.points[index - 1];
     if (
       (line.kind !== 'previous' && line.kind !== 'previous-year') ||
       typeof value !== 'number' ||
-      !context.words?.changeFrom
+      !context.words?.changeFrom ||
+      (line.kind === 'previous' &&
+        data.timeline === true &&
+        before !== undefined &&
+        crossesCurrencies(data.points, line.metric, [before.x, point.x]))
     )
       return {};
     const delta = value - was;
