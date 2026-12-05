@@ -69,10 +69,13 @@ internal enum class AnnotationPlace {
     /** The property, its field, its getter, the primary constructor's parameter, a Java getter: names are read here. */
     NAMED,
 
-    /** A setter, Kotlin's or a Java bean's. */
+    /** A setter, Kotlin's or a bean setter function (a Java bean's `setCity`), and its parameter. */
     SETTER,
 
-    /** A parameter of a constructor or a function, other than the primary constructor's of the property. */
+    /**
+     * A parameter of a constructor or a function, other than the primary constructor's of the class declaring the
+     * property, that Jackson may link to the property of its name as a creator's (`parameterSites`, `annotationSites`).
+     */
     PARAMETER,
 
     /** A function. */
@@ -95,7 +98,7 @@ internal enum class AnnotationPlace {
  *
  * A member keeps its own constant when its annotations change how its value is written ([AnnotationKind.VALUE]), and
  * none when they hide or rename it as the compiler cannot tell ([AnnotationKind.SKIP]: `@JsonUnwrapped`, a name on
- * the setter, `@get:JvmName`).
+ * the setter or on another creator's parameter, `@get:JvmName`).
  */
 internal object QueryBeans {
     /**
@@ -293,12 +296,7 @@ internal object QueryBeans {
         place: AnnotationPlace,
         bundled: Boolean,
     ): AnnotationKind = when (name) {
-        // A name the compiler reads at the property, its getter, its field and its primary constructor parameter.
-        JSON_PROPERTY -> if (named(annotation) && (bundled || place in UNREAD_NAME_PLACES)) {
-            AnnotationKind.SKIP
-        } else {
-            AnnotationKind.READ
-        }
+        JSON_PROPERTY -> onJsonProperty(annotation, place, bundled)
         JSON_SETTER -> if (named(annotation)) AnnotationKind.SKIP else row.onMember
         JSON_UNWRAPPED -> if (annotation.argument(ENABLED) == false) AnnotationKind.NEUTRAL else row.onMember
         BEANS_TRANSIENT -> if (annotation.argument(VALUE) == false) AnnotationKind.NEUTRAL else row.onMember
@@ -306,6 +304,18 @@ internal object QueryBeans {
         JVM_SYNTHETIC -> if (place == AnnotationPlace.SETTER) AnnotationKind.NEUTRAL else row.onMember
         else -> row.onMember
     }
+
+    /**
+     * The kind of a member's `@JsonProperty` [annotation] at [place]: a name the compiler reads at the property, its
+     * getter, its field and its primary constructor parameter, and its access where it reads names
+     * (`jsonWriteOnlyIn`), not at another creator's parameter.
+     */
+    private fun onJsonProperty(annotation: KSAnnotation, place: AnnotationPlace, bundled: Boolean): AnnotationKind =
+        when {
+            named(annotation) && (bundled || place in UNREAD_NAME_PLACES) -> AnnotationKind.SKIP
+            place == AnnotationPlace.PARAMETER && annotation.enumArgument(ACCESS) == WRITE_ONLY -> AnnotationKind.SKIP
+            else -> AnnotationKind.READ
+        }
 
     /** Whether this `@JsonProperty` or `@JsonSetter` names its member: a value not empty, or one KSP did not read. */
     private fun named(annotation: KSAnnotation): Boolean = when (val value = annotation.argument(VALUE)) {
@@ -328,6 +338,8 @@ internal object QueryBeans {
     private const val VALUE = "value"
     private const val ENABLED = "enabled"
     private const val INCLUDE = "include"
+    private const val ACCESS = "access"
+    private val WRITE_ONLY = JsonProperty.Access.WRITE_ONLY.name
     private val JSON_PROPERTY = JsonProperty::class.java.name
     private val JSON_SETTER = JsonSetter::class.java.name
     private val JSON_UNWRAPPED = JsonUnwrapped::class.java.name

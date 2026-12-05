@@ -20,6 +20,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.google.devtools.ksp.getDeclaredProperties
+import com.google.devtools.ksp.isConstructor
 import com.google.devtools.ksp.isPublic
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSAnnotated
@@ -28,6 +29,7 @@ import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
+import com.google.devtools.ksp.symbol.KSValueParameter
 import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Origin
 import tools.jackson.databind.PropertyNamingStrategies
@@ -123,7 +125,8 @@ internal fun KSPropertyDeclaration.jsonIgnored(problems: MutableList<String>): B
 }
 
 /**
- * The declaration whose mark makes this property of the state [owner] write-only (#7828), itself or one it overrides;
+ * The declaration whose mark makes this property of [owner], a state or a class its query paths walk into, write-only
+ * (#7828), itself or one it overrides;
  * null when none does. A mark is the `access` of a `@JsonProperty` ([accessMark]), and each accessor's is the nearest
  * along the declarations, as [jsonIgnored] weighs them: the getter's and the setter's along every declaration, the
  * field's along those whose field it is. The property is write-only when the first accessor that says anything but
@@ -161,7 +164,7 @@ internal fun KSFunctionDeclaration.jsonWriteOnlyIn(
     val getter = overriddenChain().accessMark(problems) { it }
     val property = jsonBeanProperty(owner) ?: return getter?.takeIf { (_, access) -> access == WRITE_ONLY }?.first
     val name = property.simpleName.asString()
-    val setter = owner.getAllFunctions().firstOrNull { it.parameters.size == 1 && it.beanName(SET) == name }
+    val setter = owner.beanSetter(name)
         ?.overriddenChain()?.accessMark(problems) { it }?.let { (_, access) -> property to access }
     return property.declarations().toList().writeOnlyIn(owner, getter, setter, problems)
 }
@@ -310,15 +313,54 @@ internal fun KSClassDeclaration.selfAndSupertypes(): Sequence<KSClassDeclaration
 private val OBJECTS = setOf("kotlin.Any", "java.lang.Object")
 
 /**
- * Where an annotation of this property stands, as Jackson reads a member with those it overrides ([declarations]), each
- * with what the compiler reads there: the property, its field, its getter and its primary constructor parameter, where
- * it reads a name ([AnnotationPlace.NAMED]), and its setter ([AnnotationPlace.SETTER]).
+ * Where an annotation of this property stands when Jackson writes the class [owner], as Jackson reads a member with
+ * those it overrides ([declarations]), each with what the compiler reads there: the property, its field, its getter
+ * and its primary constructor parameter, where it reads a name ([AnnotationPlace.NAMED]); its setter
+ * ([AnnotationPlace.SETTER]); and, for a property [owner] inherits, [owner]'s primary constructor parameter of its
+ * name ([AnnotationPlace.PARAMETER]). Jackson links that parameter to the property as the creator's and writes the
+ * property under a name there, where the state's schema describes it under the name its declaring class gives it.
  */
-internal fun KSPropertyDeclaration.annotationSites(): List<Pair<KSAnnotated, AnnotationPlace>> =
-    declarations().flatMap { declaration ->
-        declaration.ownHolders().map { it to AnnotationPlace.NAMED } +
+internal fun KSPropertyDeclaration.annotationSites(
+    owner: KSClassDeclaration,
+): List<Pair<KSAnnotated, AnnotationPlace>> {
+    val holders = jacksonHolders()
+    val inherited = owner.constructorParameter(simpleName.asString())?.takeIf { it !in holders }
+    return holders.map { it to AnnotationPlace.NAMED } +
+        listOfNotNull(inherited).map { it to AnnotationPlace.PARAMETER } +
+        declarations().flatMap { declaration ->
             listOfNotNull(declaration.setter, declaration.setter?.parameter).map { it to AnnotationPlace.SETTER }
-    }.toList()
+        }
+}
+
+/**
+ * The parameters of the creators Jackson may take for this class other than its primary constructor, by name
+ * ([AnnotationPlace.PARAMETER]): its other constructors, its static functions (a Java class's) and its companion
+ * object's functions. Jackson links a constructor's parameter to the property of its name, a constructor marked
+ * `@JsonCreator` or not, and a factory's (`@JsonCreator`, a companion's `@JvmStatic` one), and takes its marks as the
+ * property's: a name there renames the property, which the compiler does not read. Every static and companion
+ * function is counted, a factory's among them: a mark on a parameter of no creator costs at most a constant. An
+ * instance function is never a creator, a data class's `copy` among them, whose parameters carry the primary
+ * constructor's marks.
+ */
+internal fun KSClassDeclaration.parameterSites(): Map<String, List<KSValueParameter>> {
+    val own = declarations.filterIsInstance<KSFunctionDeclaration>()
+        .filter { it != primaryConstructor && (it.isConstructor() || Modifier.JAVA_STATIC in it.modifiers) }
+    val companion = declarations.filterIsInstance<KSClassDeclaration>().filter { it.isCompanionObject }
+        .flatMap { it.declarations.filterIsInstance<KSFunctionDeclaration>() }
+        .filterNot { it.isConstructor() }
+    return (own + companion)
+        .flatMap { it.parameters.asSequence() }
+        .mapNotNull { parameter -> parameter.name?.asString()?.let { name -> name to parameter } }
+        .groupBy({ it.first }, { it.second })
+}
+
+/**
+ * The bean setter of the property [name] this class has, its own or inherited: a function of one parameter named
+ * `set` and the name (`setCity`), as Jackson's default takes it, whatever its visibility (a Java bean's, or a Kotlin
+ * class's beside a `val`); null when it has none. A Kotlin property's own setter is no function KSP lists here.
+ */
+internal fun KSClassDeclaration.beanSetter(name: String): KSFunctionDeclaration? =
+    getAllFunctions().firstOrNull { it.parameters.size == 1 && it.beanName(SET) == name }
 
 private const val GETTER = "getter"
 private const val SETTER = "setter"

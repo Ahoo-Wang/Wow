@@ -893,6 +893,174 @@ class QueryPathShapesTest {
                 listOf("state.id", "state.ref"),
                 "a class Wow's JSON writes by a serializer of its own is a leaf",
             ),
+            // Where Jackson reads a member's marks and the compiler read none (the review of #7943).
+            Row(
+                "WriteOnlyState",
+                """
+                @Target(AnnotationTarget.FIELD, AnnotationTarget.PROPERTY_GETTER, AnnotationTarget.ANNOTATION_CLASS)
+                @Retention(AnnotationRetention.RUNTIME)
+                @JacksonAnnotationsInside
+                @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+                annotation class WriteOnlyMark
+                class WriteOnlyState(val id: String) {
+                    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) var pinHash: String = ""
+                    @get:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) var code: String = ""
+                    @WriteOnlyMark var token: String = ""
+                    @JsonProperty(access = JsonProperty.Access.READ_ONLY) var shown: String = ""
+                    ON_SOURCING
+                }
+                """,
+                // The schema holds a write-only property's path, so only the compiler keeps it out.
+                listOf("state.id", "state.shown"),
+                "a property Jackson reads and does not write, @JsonProperty(access = WRITE_ONLY) on its field, its " +
+                    "getter or in a bundle, has no constant (#7828)",
+            ),
+            Row(
+                "JavaWriteOnlyState",
+                "",
+                listOf("state.id", "state.shown"),
+                "a Java bean's getter that says WRITE_ONLY leaves its property no constant",
+                java = """
+                package sample;
+
+                import com.fasterxml.jackson.annotation.JsonProperty;
+
+                public class JavaWriteOnlyState {
+                    public String id = "";
+                    private String pin = "";
+                    private String shown = "";
+
+                    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+                    public String getPin() { return pin; }
+                    public void setPin(String pin) { this.pin = pin; }
+                    public String getShown() { return shown; }
+
+                    public void onSourcing(JavaWriteOnlyStateDone event) { }
+                }
+                """,
+            ),
+            Row(
+                "CreatorNamedState",
+                """
+                class CreatorNamedLine(val city: String) {
+                    val zip: String = ""
+                    @JsonCreator constructor(@JsonProperty("town") city: String, n: Int) : this(city)
+                }
+                class CreatorNamedFactory(val city: String) {
+                    val zip: String = ""
+                    companion object {
+                        @JvmStatic @JsonCreator
+                        fun of(@JsonProperty("town") city: String): CreatorNamedFactory = CreatorNamedFactory(city)
+                    }
+                }
+                // An instance function is no creator: a data class's copy carries the primary parameter's name.
+                data class CreatorNamedData(@JsonProperty("town") val city: String) {
+                    fun moved(@JsonProperty("zone") city: String): CreatorNamedData = copy(city = city)
+                }
+                class CreatorNamedState(val id: String) {
+                    var line: CreatorNamedLine = CreatorNamedLine("l")
+                    var factory: CreatorNamedFactory = CreatorNamedFactory("f")
+                    var data: CreatorNamedData = CreatorNamedData("d")
+                    ON_SOURCING
+                }
+                """,
+                listOf(
+                    "state.id",
+                    "state.line",
+                    "state.line.zip",
+                    "state.factory",
+                    "state.factory.zip",
+                    "state.data",
+                    "state.data.town",
+                ),
+                "a name on a parameter of a creator other than the primary constructor renames the property the " +
+                    "parameter's name links to, as the compiler does not read: that property has no constant; an " +
+                    "instance function is no creator",
+                absent = listOf("state.line.city", "state.factory.city"),
+            ),
+            Row(
+                "JavaSetterState",
+                "",
+                listOf("state.id", "state.shown"),
+                "a Java bean's setter is a site: a name on it, or @JsonIgnore, leaves its property no constant",
+                absent = listOf("state.city", "state.zip", "state.secret"),
+                java = """
+                package sample;
+
+                import com.fasterxml.jackson.annotation.JsonIgnore;
+                import com.fasterxml.jackson.annotation.JsonProperty;
+                import com.fasterxml.jackson.annotation.JsonSetter;
+
+                public class JavaSetterState {
+                    public String id = "";
+                    private String city = "";
+                    private String zip = "";
+                    private String secret = "";
+                    private String shown = "";
+
+                    public String getCity() { return city; }
+                    @JsonProperty("town")
+                    public void setCity(String city) { this.city = city; }
+                    public String getZip() { return zip; }
+                    @JsonSetter("zone")
+                    public void setZip(String zip) { this.zip = zip; }
+                    public String getSecret() { return secret; }
+                    @JsonIgnore
+                    public void setSecret(String secret) { this.secret = secret; }
+                    public String getShown() { return shown; }
+                    public void setShown(String shown) { this.shown = shown; }
+
+                    public void onSourcing(JavaSetterStateDone event) { }
+                }
+                """,
+            ),
+            Row(
+                "InheritedNameState",
+                """
+                open class InheritedNameBase(@JsonProperty("town") val city: String)
+                class InheritedNameLine(city: String) : InheritedNameBase(city)
+                open class InheritedNamePlain(val city: String)
+                class InheritedNameRenamed(@JsonProperty("zone") city: String) : InheritedNamePlain(city)
+                class InheritedNameState(val id: String) {
+                    var base: InheritedNameBase = InheritedNameBase("b")
+                    var line: InheritedNameLine = InheritedNameLine("l")
+                    var renamed: InheritedNameRenamed = InheritedNameRenamed("r")
+                    ON_SOURCING
+                }
+                """,
+                // Jackson writes renamed's property as zone, where the state's schema describes it as city.
+                listOf("state.id", "state.base", "state.base.town", "state.line", "state.line.town", "state.renamed"),
+                "a name on a superclass's constructor parameter names the property where a subclass is written too; " +
+                    "a name on the written class's own parameter, for a property it inherits, leaves it no constant",
+                absent = listOf("state.line.city"),
+            ),
+            Row(
+                "JavaInterfaceFormatState",
+                "class JavaInterfaceFormatPoint(val x: Int, val y: Int)",
+                listOf("state.id", "state.point"),
+                "a Java interface's getter is read with the getter that overrides it: its @JsonFormat ends the path",
+                refusal = ARRAY_FORMAT,
+                java = """
+                package sample;
+
+                import com.fasterxml.jackson.annotation.JsonFormat;
+
+                interface JavaInterfaceFormatView {
+                    @JsonFormat(shape = JsonFormat.Shape.ARRAY)
+                    JavaInterfaceFormatPoint getPoint();
+                }
+
+                public class JavaInterfaceFormatState implements JavaInterfaceFormatView {
+                    public String id = "";
+                    private JavaInterfaceFormatPoint point = new JavaInterfaceFormatPoint(0, 0);
+
+                    @Override
+                    public JavaInterfaceFormatPoint getPoint() { return point; }
+
+                    public void onSourcing(JavaInterfaceFormatStateDone event) { }
+                }
+                """,
+            ),
         )
     }
 }

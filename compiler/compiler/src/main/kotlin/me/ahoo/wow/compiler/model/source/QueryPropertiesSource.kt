@@ -21,6 +21,7 @@ import com.google.devtools.ksp.processing.Resolver
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFile
+import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeAlias
@@ -36,6 +37,7 @@ import me.ahoo.wow.compiler.model.symbol.QueryBeans
 import me.ahoo.wow.compiler.model.symbol.QueryLeaves
 import me.ahoo.wow.compiler.model.symbol.aliased
 import me.ahoo.wow.compiler.model.symbol.annotationSites
+import me.ahoo.wow.compiler.model.symbol.beanSetter
 import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
@@ -47,7 +49,9 @@ import me.ahoo.wow.compiler.model.symbol.jsonIgnored
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredAt
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
+import me.ahoo.wow.compiler.model.symbol.jsonWriteOnlyIn
 import me.ahoo.wow.compiler.model.symbol.overriddenChain
+import me.ahoo.wow.compiler.model.symbol.parameterSites
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.compiler.model.symbol.wireName
@@ -84,8 +88,10 @@ import tools.jackson.databind.PropertyNamingStrategies
  * the classes of `wow { schemaOverrides }`). The state itself is one, or it has no constant of its own. A class already
  * on the path is a leaf too. A property whose annotations change how its value is written (a `@JsonFormat`, a
  * `@JsonSerialize`, ... on it), or that the module names a query leaf (`<class>#<property>`), keeps its own constant
- * and ends its path; one they hide or rename as the compiler cannot tell (`@JsonUnwrapped`, a name on its setter,
- * `@get:JvmName`), and one of a type marked `@JsonIgnoreType`, has none.
+ * and ends its path; one they hide or rename as the compiler cannot tell (`@JsonUnwrapped`, a name on its setter, a
+ * Java bean's setter included, or on the parameter of another creator Jackson links to it, the primary constructor's
+ * of a subclass among them, `@get:JvmName`), one of a type marked `@JsonIgnoreType`, and one Jackson reads and does
+ * not write (`@JsonProperty(access = WRITE_ONLY)`, #7828), has none.
  * Each constant is named after its path, as
  * `wow-manifest`'s [QueryFieldNames] names it, the same function the api module's generated `<Context>Contract` names
  * the state schema's paths with: the JSON property names in upper snake case, a nested one after
@@ -216,10 +222,8 @@ internal object QueryPropertiesSource {
         // Its own properties and its supertypes', each of a file of its own.
         (sequenceOf(owner) + owner.getAllSuperTypes().map { it.declaration })
             .mapNotNull { it.containingFile }.forEach(origins::add)
-        val ignored = owner.jsonIgnoredProperties(problems)
-        val naming = owner.jsonNaming(problems)
-        val members = fieldsOf(owner, ignored, naming, leaves, problems, origins) +
-            gettersOf(owner, ignored, naming, leaves, problems, origins)
+        val written = Written(owner, owner.jsonIgnoredProperties(problems), owner.jsonNaming(problems), leaves)
+        val members = fieldsOf(written, problems, origins) + gettersOf(written, problems, origins)
         // An any-getter function takes the place of the property of its name, whose key Jackson does not write.
         val anyGetters = owner.jsonAnyGetterNames(problems)
         members.forEach { (wireName, type, leaf) ->
@@ -239,68 +243,95 @@ internal object QueryPropertiesSource {
     }
 
     /**
-     * The properties of [owner] Jackson writes, each under its name, with its type. A Java bean's private field is
-     * written through its public getter, whose annotations count too (#6839), a base class's as the class's own
-     * (#6974). One whose annotations hide or rename it as the compiler cannot tell, or of an ignored type, is none
+     * What a class's members are read against: its [owner], the names its `@JsonIgnoreProperties` lists ([ignored]),
+     * its [naming] strategy, the module's query [leaves], and the parameters Jackson may link to its properties as a
+     * creator's ([parameters]).
+     */
+    private class Written(
+        val owner: KSClassDeclaration,
+        val ignored: Set<String>,
+        val naming: PropertyNamingStrategies.NamingBase?,
+        val leaves: QueryLeaves,
+    ) {
+        val parameters = owner.parameterSites()
+
+        /**
+         * Where an annotation of the property [name] stands beyond its declarations: the bean setter of its name
+         * ([setter], a Java bean's `setCity` and the setters it overrides, with their parameters), and the parameters
+         * of another creator of that name, each as the compiler reads it there.
+         */
+        fun sitesOf(name: String, setter: List<KSFunctionDeclaration>): List<Pair<KSAnnotated, AnnotationPlace>> =
+            setter.flatMap { function ->
+                (listOf(function) + function.parameters).map { it to AnnotationPlace.SETTER }
+            } + parameters[name].orEmpty().map { it to AnnotationPlace.PARAMETER }
+    }
+
+    /**
+     * The properties of [written]'s owner Jackson writes, each under its name, with its type. A Java bean's private
+     * field is written through its public getter, whose annotations count too (#6839), a base class's as the class's
+     * own (#6974), and its setter's (`setCity`). One whose annotations hide or rename it as the compiler cannot tell,
+     * one of an ignored type, one whose bean setter is ignored, and one Jackson reads and does not write
+     * (`@JsonProperty(access = WRITE_ONLY)`, #7828, whose path the state's schema holds all the same), is none
      * ([member]).
      */
-    private fun fieldsOf(
-        owner: KSClassDeclaration,
-        ignored: Set<String>,
-        naming: PropertyNamingStrategies.NamingBase?,
-        leaves: QueryLeaves,
-        problems: MutableList<String>,
-        origins: MutableSet<KSFile>,
-    ): List<Member> = owner.hierarchyProperties()
-        .distinctBy { it.simpleName.asString() }
-        .mapNotNull { property ->
-            val getter = JavaBeans.getterOf(property, owner)
-            val wireName = if (getter == null) {
-                property.wireName(problems, naming)
-            } else {
-                wireNameAt(property.simpleName.asString(), listOf(property, getter), problems, naming)
-            }
-            val getterIgnored = getter != null && jsonIgnoredAt(listOf(getter), problems)
-            // The any-getter's entries are written in its property's place, and no key of it (#7761): a getter's under
-            // any name, a field's under its own alone.
-            val anyGetter = property.jsonAnyGetterByGetter(problems) ||
-                getter != null && jsonAnyGetterAt(getter.overriddenChain(), problems) ||
-                property.jsonAnyGetterByField(problems) && wireName == property.simpleName.asString()
-            val sites = property.annotationSites() +
-                getter?.overriddenChain().orEmpty().map { it to AnnotationPlace.NAMED }
-            val declaring = property.declarations().mapNotNull { it.parentDeclaration }.toList() + owner
-            val named = leaves.named(declaring, property.simpleName.asString())
-            member(wireName, property.type.resolve(), sites, named, origins)
-                ?.takeIf {
-                    property.isQueryable(getter != null, wireName, ignored, problems) && !getterIgnored && !anyGetter &&
-                        !QueryBeans.transientField(property)
+    private fun fieldsOf(written: Written, problems: MutableList<String>, origins: MutableSet<KSFile>): List<Member> {
+        val owner = written.owner
+        return owner.hierarchyProperties()
+            .distinctBy { it.simpleName.asString() }
+            .mapNotNull { property ->
+                val name = property.simpleName.asString()
+                val getter = JavaBeans.getterOf(property, owner)
+                val wireName = if (getter == null) {
+                    property.wireName(problems, written.naming)
+                } else {
+                    wireNameAt(name, listOf(property, getter), problems, written.naming)
                 }
-        }.toList()
+                val getterIgnored = getter != null && jsonIgnoredAt(listOf(getter), problems)
+                // A bean setter Jackson ignores drops the property (when nothing else names it, which is not read here).
+                val setter = owner.beanSetter(name)?.overriddenChain().orEmpty()
+                val setterIgnored = jsonIgnoredAt(setter, problems)
+                val writeOnly = getter?.jsonWriteOnlyIn(owner, problems) ?: property.jsonWriteOnlyIn(owner, problems)
+                // The any-getter's entries are written in its property's place, and no key of it (#7761): a getter's
+                // under any name, a field's under its own alone.
+                val anyGetter = property.jsonAnyGetterByGetter(problems) ||
+                    getter != null && jsonAnyGetterAt(getter.overriddenChain(), problems) ||
+                    property.jsonAnyGetterByField(problems) && wireName == name
+                val sites = property.annotationSites(owner) +
+                    getter?.overriddenChain().orEmpty().map { it to AnnotationPlace.NAMED } +
+                    written.sitesOf(name, setter)
+                val declaring = property.declarations().mapNotNull { it.parentDeclaration }.toList() + owner
+                val named = written.leaves.named(declaring, name)
+                member(wireName, property.type.resolve(), sites, named, origins)
+                    ?.takeIf {
+                        property.isQueryable(getter != null, wireName, written.ignored, problems) && !getterIgnored &&
+                            !setterIgnored && writeOnly == null && !anyGetter && !QueryBeans.transientField(property)
+                    }
+            }.toList()
+    }
 
-    /** The getters of a Java bean [owner] that read no field of their name, which Jackson writes all the same. */
-    private fun gettersOf(
-        owner: KSClassDeclaration,
-        ignored: Set<String>,
-        naming: PropertyNamingStrategies.NamingBase?,
-        leaves: QueryLeaves,
-        problems: MutableList<String>,
-        origins: MutableSet<KSFile>,
-    ): List<Member> {
+    /**
+     * The getters of a Java bean, [written]'s owner, that read no field of their name, which Jackson writes all the
+     * same, read as [fieldsOf] reads a property.
+     */
+    private fun gettersOf(written: Written, problems: MutableList<String>, origins: MutableSet<KSFile>): List<Member> {
+        val owner = written.owner
         val fields = owner.hierarchyProperties().mapTo(HashSet()) { it.simpleName.asString() }
         return JavaBeans.computed(owner, fields).mapNotNull { (name, getter) ->
-            val wireName = wireNameAt(name, listOf(getter), problems, naming)
+            val wireName = wireNameAt(name, listOf(getter), problems, written.naming)
             val chain = getter.overriddenChain()
+            val setter = owner.beanSetter(name)?.overriddenChain().orEmpty()
             val declaring = chain.mapNotNull { it.parentDeclaration } + owner
             member(
                 wireName,
                 getter.returnType!!.resolve(),
-                chain.map { it to AnnotationPlace.NAMED },
-                leaves.named(declaring, name),
+                chain.map { it to AnnotationPlace.NAMED } + written.sitesOf(name, setter),
+                written.leaves.named(declaring, name),
                 origins,
             )
                 ?.takeIf {
-                    name !in ignored && wireName !in ignored && !jsonIgnoredAt(listOf(getter), problems) &&
-                        !jsonAnyGetterAt(chain, problems)
+                    name !in written.ignored && wireName !in written.ignored &&
+                        !jsonIgnoredAt(listOf(getter), problems) && !jsonIgnoredAt(setter, problems) &&
+                        getter.jsonWriteOnlyIn(owner, problems) == null && !jsonAnyGetterAt(chain, problems)
                 }
         }
     }
