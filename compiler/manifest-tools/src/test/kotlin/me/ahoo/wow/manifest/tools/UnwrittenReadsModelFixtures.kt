@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
+import tools.jackson.databind.annotation.JsonAppend
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
 import tools.jackson.databind.annotation.JsonSerialize
@@ -246,3 +247,103 @@ abstract class UrWrittenAs(@param:JsonProperty(access = WRITE_ONLY) val pin: Str
 class UrWrittenAsImpl(pin: String) : UrWrittenAs(pin)
 
 class UrHoldsWrittenAs(val held: UrWrittenAs)
+
+// The declared type's own reading, which `OWN_DECLARATIONS` asks of Jackson: not the class the type is read `as`.
+
+/** A concrete class read `as` a subclass a builder builds, whose builder reads a value the declared type does not. */
+@JsonDeserialize(`as` = UrBuiltSub::class)
+open class UrBuiltBase(val note: String)
+
+@JsonDeserialize(builder = UrBuiltSub.Builder::class)
+class UrBuiltSub(note: String, val extra: String) : UrBuiltBase(note) {
+    @JsonPOJOBuilder
+    class Builder {
+        private var note = ""
+        private var extra = ""
+
+        fun withNote(note: String): Builder = apply { this.note = note }
+
+        fun withExtra(extra: String): Builder = apply { this.extra = extra }
+
+        fun build(): UrBuiltSub = UrBuiltSub(note, extra)
+    }
+}
+
+class UrHoldsBuiltAs(val sku: String, val held: UrBuiltBase)
+
+/** A concrete class read `as` a subclass with an `@JsonAnySetter` of its own. */
+@JsonDeserialize(`as` = UrBagSub::class)
+open class UrBagBase(val note: String)
+
+class UrBagSub(note: String) : UrBagBase(note) {
+    @JsonAnySetter
+    fun put(@Suppress("UNUSED_PARAMETER") key: String, @Suppress("UNUSED_PARAMETER") value: Any?) = Unit
+}
+
+class UrHoldsBagAs(val sku: String, val held: UrBagBase)
+
+/** A concrete class read `as` a subclass that overrides the write-only property the declared type declares. */
+@JsonDeserialize(`as` = UrPinSub::class)
+open class UrPinBase {
+    @get:JsonProperty(access = WRITE_ONLY)
+    @set:JsonProperty(access = WRITE_ONLY)
+    open var pin: String = ""
+}
+
+class UrPinSub : UrPinBase() {
+    override var pin: String = ""
+}
+
+class UrHoldsPinAs(val sku: String, val held: UrPinBase)
+
+/** An abstract class read `as` a class that a payload also holds itself, after it. */
+@JsonDeserialize(`as` = UrSecretImpl::class)
+abstract class UrSecretHeld
+
+class UrSecretImpl(@param:JsonProperty(access = WRITE_ONLY) val secret: String) : UrSecretHeld()
+
+class UrTwiceHeld(val a: UrSecretHeld, val b: UrSecretImpl)
+
+/** The same, the class read as holding a value whose class reads one no getter writes. */
+@JsonDeserialize(`as` = UrKnockImpl::class)
+abstract class UrKnockHeld
+
+class UrKnockImpl(val knock: UnwrittenReadsTest.Knock) : UrKnockHeld()
+
+class UrTwiceHeldKnock(val a: UrKnockHeld, val b: UrKnockImpl)
+
+/**
+ * An interface written as itself and read `as` a class, whose getter writes a value the class's creator reads: the walk
+ * below it follows the declared type's getter, as `main`'s walk of what the type writes did.
+ */
+@JsonDeserialize(`as` = UrKnockCard::class)
+interface UrKnockFace {
+    val knock: UnwrittenReadsTest.Knock
+}
+
+data class UrKnockCard(override val knock: UnwrittenReadsTest.Knock, val number: String) : UrKnockFace
+
+class UrStaticKnock(@get:JsonSerialize(typing = JsonSerialize.Typing.STATIC) val held: UrKnockFace)
+
+/** Reads a parameter `pin` no getter writes, under the name of an attribute a writer appends. */
+@JsonAppend(attrs = [JsonAppend.Attr(value = "pin")])
+class UrAppendedPin(val sku: String, @Suppress("UNUSED_PARAMETER") pin: String?)
+
+/** A listing that names its own supertype back: the base lists the leaf, and the leaf lists the base. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+@JsonSubTypes(JsonSubTypes.Type(UrLoopLeaf::class))
+abstract class UrLoopBase
+
+@JsonSubTypes(JsonSubTypes.Type(UrLoopBase::class))
+class UrLoopLeaf(val sku: String, val knock: UnwrittenReadsTest.Knock) : UrLoopBase()
+
+class UrHoldsLoop(val sku: String, val held: UrLoopBase)
+
+/** An unwrapped value holding a value only written and a value unwrapped in its turn. */
+class UrUnwrappedNested(val sku: String, @field:JsonUnwrapped val inner: UrInnerHolder)
+
+class UrInnerHolder(val note: String, @field:JsonUnwrapped val deeper: UrDeeper) {
+    val computed: String get() = "c"
+}
+
+class UrDeeper(val city: String)

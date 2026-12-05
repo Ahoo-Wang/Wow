@@ -126,6 +126,11 @@ internal object UnwrittenReadsModelMainRows {
         WmTwo::class.java,
         WmUnwrappedField::class.java,
         WmUnwrappedVar::class.java,
+        // Read `as` a subclass whose builder or any-setter reads what the declared type does not (`STEP_4`), and an
+        // unwrapped value holding a value only written and an unwrapped value of its own.
+        UrHoldsBuiltAs::class.java,
+        UrHoldsBagAs::class.java,
+        UrUnwrappedNested::class.java,
     )
 
     /** `main`'s answers that stand. */
@@ -303,5 +308,14 @@ internal object UnwrittenReadsModelMainRows {
         Row(UrField::class.java, WOW_JSON, listOf("kept, a setter of UrField")),
         Row(UrHoldsField::class.java, WOW_JSON, listOf("field.kept, a setter of UrField")),
         Row(UrHoldsBareFieldAs::class.java, WOW_JSON, listOf("field.kept, a setter of UrBareField")),
+        // A class read as, held itself after: checked there in its own terms. And below a value written as its declared
+        // type, the declared type's getter decides the walk.
+        Row(UrTwiceHeld::class.java, WOW_JSON, listOf("b.secret, a constructor parameter of UrSecretImpl")),
+        Row(UrTwiceHeldKnock::class.java, COMMAND_BODY, listOf("b.knock.pin, $KNOCK")),
+        Row(UrTwiceHeldKnock::class.java, WOW_JSON, listOf("b.knock.pin, $KNOCK")),
+        Row(UrStaticKnock::class.java, COMMAND_BODY, listOf("held.knock.pin, $KNOCK")),
+        Row(UrStaticKnock::class.java, WOW_JSON, listOf("held.knock.pin, $KNOCK")),
+        // An appended attribute of the read name: the body writes no such attribute, Wow's JSON's model counts it.
+        Row(UrAppendedPin::class.java, COMMAND_BODY, listOf("pin, a constructor parameter of UrAppendedPin")),
     )
 }

@@ -17,6 +17,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.json.JsonMapper
 import me.ahoo.wow.manifest.tools.WrittenNode as Node
 
@@ -40,8 +41,9 @@ import me.ahoo.wow.manifest.tools.WrittenNode as Node
  * What neither can say passes, named here: a class a writer cannot say the properties of (a serializer of its own,
  * `@JsonValue`, a value class, an `@JsonAnyGetter`'s entries beside its properties), nor anything below it; one read
  * otherwise than property by property (a deserializer or a converter of its own, a delegating creator), which the
- * writer writes whole and cannot see into; and one whose reader Jackson refuses to build, which reads nothing. A state
- * is not held here: a snapshot that does not read back as written is replayed instead.
+ * writer writes whole and cannot see into. One whose reader Jackson refuses to build reads nothing in the model either,
+ * and passes until the schema check tells it apart from one read whole and refuses it: Jackson fails every read of it.
+ * A state is not held here: a snapshot that does not read back as written is replayed instead.
  *
  * Where the model finds more than this check refused before it read the model, that earlier answer is kept until the
  * schema check refuses what the model cannot describe, each place named and held once in the walk ([KeptAtMain]).
@@ -124,12 +126,12 @@ internal object UnwrittenReads {
         UNKNOWN_ARGUMENTS,
 
         /**
-         * An object is held to, and walked below, only what its declared type declares, as before: not what the class
-         * it is read as reads beyond that (the one class an abstract type is read `as`, or a concrete class's own
-         * `as`), nor the entries its builder's `@JsonAnySetter` reads. A property is held as read by the member that
-         * reads it, not the one that writes it: one the declared type writes and the class it is read as reads (an
-         * abstract type written as itself, `@JsonSerialize(typing = STATIC)`, and read `as` another class) is that
-         * class's read, not the declared type's.
+         * An object is held to, and walked below, only what its declared type declares, as before: what Jackson's
+         * description of the declared type itself reads ([JacksonReads.reading]: its creator's parameters, setters and
+         * fields, its builder's properties when a builder builds it, its own `@JsonAnySetter`), not what the class it
+         * is read as reads (the one class an abstract type is read `as`, a concrete class's own `as`, an abstract type
+         * written as itself and read `as` another class), by its own members, its builder or its any-setter. The
+         * model's object holds the reader of the class read as; the declared type's own reading is asked of Jackson.
          */
         OWN_DECLARATIONS,
 
@@ -195,15 +197,21 @@ internal object UnwrittenReads {
         private val kept: Set<KeptAtMain>
     ) {
         val found = mutableListOf<String>()
-        private val checked = HashSet<Class<*>>()
-        private val walked = HashSet<Pair<WrittenModel, Int>>()
+
+        // A class is checked, and a bean walked, once per declared type it is held to: the class an abstract type is
+        // read as, checked in that type's terms, is checked again where a payload holds it itself.
+        private val checked = HashSet<Pair<Class<*>, Class<*>?>>()
+        private val walked = HashSet<Triple<WrittenModel, Int, Class<*>?>>()
+        private val ownReads = HashMap<Class<*>, OwnRead>()
         private val unwrapped = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Node.Object, Boolean>())
 
         fun walk(model: WrittenModel, path: String) = walk(model, model.root, path)
 
         private fun walk(model: WrittenModel, node: Node, path: String, declared: Class<*>? = null) {
             when (node) {
-                is Node.Bean -> if (walked.add(model to node.ref)) objectAt(model, model.objectOf(node), path, declared)
+                is Node.Bean -> if (walked.add(Triple(model, node.ref, declared))) {
+                    objectAt(model, model.objectOf(node), path, declared)
+                }
                 is Node.Object -> objectAt(model, node, path, declared)
                 is Node.Array -> walk(model, node.element, "$path[]")
                 is Node.Map -> walk(model, node.value, "$path{}")
@@ -242,10 +250,10 @@ internal object UnwrittenReads {
             return PolymorphicTypes.subtypesOf(type).flatMapTo(HashSet()) { ownLeavesOf(it, seen) + it }
         }
 
-        private fun objectAt(model: WrittenModel, owner: Node.Object, path: String, declared: Class<*>? = null) {
+        private fun objectAt(model: WrittenModel, owner: Node.Object, path: String, declared: Class<*>?) {
             val own = declared ?: owner.type.rawClass
             val platform = isPlatform(owner.type.rawClass)
-            if (!platform && checked.add(owner.type.rawClass)) found += unwritten(owner, path, own)
+            if (!platform && checked.add(owner.type.rawClass to declared)) found += unwritten(owner, path, own)
             model.writtenOf(owner).filter { it.kind == Node.Placed.Kind.PROPERTY }.forEach { placed ->
                 val inner = placed.owner
                 val property = checkNotNull(placed.property)
@@ -270,17 +278,32 @@ internal object UnwrittenReads {
 
         /**
          * Whether [type]'s own declaration holds [owner]'s [property] (its `@JsonAnySetter`, for none), where
-         * [KeptAtMain.OWN_DECLARATIONS] keeps to it: a builder's property where [type] is the class built, no
-         * builder's any-setter, and, of a property held as read ([read]), the class of the member that reads it, not
-         * of the one that writes it.
+         * [KeptAtMain.OWN_DECLARATIONS] keeps to it: of a property held as read ([read]) and of the any-setter, what
+         * Jackson's description of [type] itself reads ([ownReadOf]); of a property walked below, the class of the
+         * member that writes it, or the class its builder builds.
          */
         private fun declares(type: Class<*>, owner: Node.Object, property: Node.Property?, read: Boolean = false) =
             KeptAtMain.OWN_DECLARATIONS !in kept || when {
-                property == null -> owner.properties.none { it.read == Node.Read.BUILDER }
+                property == null -> ownReadOf(type).anySetter
+                read -> JacksonReads.reads(ownReadOf(type).description, property.internalName, writer.reader)
                 property.read == Node.Read.BUILDER -> owner.type.rawClass == type
-                read -> property.reading?.isAssignableFrom(type) != false
                 else -> property.declaring?.isAssignableFrom(type) != false
             }
+
+        /**
+         * What [type] itself reads, as Jackson describes the type and not the class it is read `as`: its builder's
+         * properties where a builder builds it, else its own; and whether it has an `@JsonAnySetter` of its own.
+         */
+        private fun ownReadOf(type: Class<*>): OwnRead = ownReads.getOrPut(type) {
+            val config = writer.reader.deserializationConfig()
+            val description = JacksonReads.reading(type, writer.reader)
+            val builder = config.annotationIntrospector.findPOJOBuilder(config, description.classInfo)
+            val read = builder?.let {
+                config.classIntrospectorInstance()
+                    .introspectForDeserializationWithBuilder(config.constructType(it), description)
+            } ?: description
+            OwnRead(read, description.findAnySetterAccessor() != null)
+        }
 
         /** What an unwrapped value's object, written in its owner's place at [path], reads and that place leaves out. */
         private fun unwrittenInPlace(inner: Node.Object, path: String): List<String> {
@@ -334,6 +357,9 @@ internal object UnwrittenReads {
             }
         }
     }
+
+    /** Jackson's [description] of what a declared type itself reads, and whether it has an [anySetter] of its own. */
+    private class OwnRead(val description: BeanDescription, val anySetter: Boolean)
 
     /** Whether [type] is a platform class, whose object this check walks at its holder's path and does not hold. */
     private fun isPlatform(type: Class<*>): Boolean = UNWALKED.any { type.name.startsWith(it) }

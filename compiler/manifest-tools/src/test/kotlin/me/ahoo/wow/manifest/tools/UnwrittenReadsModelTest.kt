@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import tools.jackson.databind.DatabindException
 import tools.jackson.databind.json.JsonMapper
 
 /**
@@ -47,6 +48,8 @@ class UnwrittenReadsModelTest {
         private const val PACKAGE = "me.ahoo.wow.manifest.tools."
         internal const val KNOCK = "a constructor parameter of UnwrittenReadsTest\$Knock"
         private const val CARD = "a constructor parameter of WoCard"
+        private const val KNOCK_CARD = "a constructor parameter of UrKnockCard"
+        private const val SECRET = "a constructor parameter of UrSecretImpl"
 
         /**
          * The abstract `WoHeld`, read `as` `WoCard`, written as itself (`@JsonSerialize(typing = STATIC)`, by the property
@@ -323,6 +326,11 @@ class UnwrittenReadsModelTest {
             // Two getters under one name: the writer finds no serializer of it (`Unknown`).
             Row(WoConflicting::class.java, COMMAND_BODY, listOf("THROWS InvalidDefinitionException"), emptyList()),
             Row(WoConflicting::class.java, WOW_JSON, listOf("THROWS InvalidDefinitionException"), emptyList()),
+            // The class read as overrides the declared type's write-only setter: named by the override Jackson uses.
+            Row(UrHoldsPinAs::class.java, WOW_JSON, listOf("held.pin, a setter of UrPinBase"), listOf("held.pin, a setter of UrPinSub")),
+            // A listing that names its own supertype back, which `main`'s walk could not resolve: walked once.
+            Row(UrHoldsLoop::class.java, COMMAND_BODY, listOf("THROWS IllegalArgumentException"), listOf("held<UrLoopLeaf>.knock.pin, $KNOCK")),
+            Row(UrHoldsLoop::class.java, WOW_JSON, listOf("THROWS IllegalArgumentException"), listOf("held<UrLoopLeaf>.knock.pin, $KNOCK")),
         ) + (GROWING + listOf(UrAbstractDeep::class.java, UrHoldsSerializedDeep::class.java)).flatMap { type ->
             Writer.entries.map { Row(type, it, listOf("THROWS StackOverflowError"), now = emptyList()) }
         }
@@ -375,13 +383,35 @@ class UnwrittenReadsModelTest {
                 listOf(
                     Row(UrHoldsNarrowed::class.java, it, emptyList(), listOf("held.extra, a constructor parameter of UrNarrowedSub")),
                     Row(UrBag::class.java, it, emptyList(), listOf("the entries the @JsonAnySetter of UrBag reads")),
+                    Row(UrHoldsBuiltAs::class.java, it, emptyList(), listOf("held.extra, a property of its builder UrBuiltSub\$Builder")),
+                    Row(UrHoldsBagAs::class.java, it, emptyList(), listOf("held, the entries the @JsonAnySetter of UrBagBase reads")),
+                    Row(UrTwiceHeldKnock::class.java, it, emptyList(), listOf("a.knock.pin, $KNOCK")),
                 )
-            },
+            } + listOf(
+                Row(UrTwiceHeld::class.java, WOW_JSON, emptyList(), listOf("a.secret, $SECRET", "b.secret, $SECRET")),
+                Row(UrStaticKnock::class.java, COMMAND_BODY, emptyList(), listOf("held.knock, $KNOCK_CARD", "held.number, $KNOCK_CARD", "held.knock.pin, $KNOCK")),
+                Row(UrStaticKnock::class.java, WOW_JSON, emptyList(), listOf("held.number, $KNOCK_CARD", "held.knock.pin, $KNOCK")),
+            ),
             // A subtype only a supertype's `@JsonSubTypes` lists, which reads a write-only value.
             KeptAtMain.OWN_SUBTYPES to listOf(
                 Row(UrPaid::class.java, WOW_JSON, emptyList(), listOf("card<UrVisa>.cvv, a constructor parameter of UrVisa")),
             ),
         )
+
+        /**
+         * Rows that pass now where `main` refused, which no mechanism keeps and step 4 refuses: Jackson fails every read
+         * of each at runtime, for another reason than the one `main` gave (the value read and never written). Each with
+         * what the model says, which step 4 refuses: a growing type's `Unknown`, or a reader Jackson refuses to build.
+         */
+        private val STEP_4_REFUSED: List<Pair<Row, String>> = listOf(
+            Row(UrAbstractTargetImpl::class.java, WOW_JSON, emptyList()) to READER_REFUSED,
+            Row(UrAsUnrelatedImpl::class.java, WOW_JSON, emptyList()) to READER_REFUSED,
+        ) + Writer.entries.flatMap {
+            listOf(Row(GtThroughCreator::class.java, it, emptyList()) to GROWS, Row(GtBuilt::class.java, it, emptyList()) to GROWS)
+        }
+
+        private const val READER_REFUSED = "a reader Jackson refuses to build"
+        private const val GROWS = "a type whose arguments grow at each level"
 
         @JvmStatic
         fun rows(): List<Arguments> {
@@ -478,6 +508,31 @@ class UnwrittenReadsModelTest {
         // `main` refused `deep`. Its reader overflows and reads no property; step 4 tells that apart from a value read
         // whole. Not in the table: on a command, the body's own mapper overflows in `CommandBodyJson`, as on `main`.
         UnwrittenReads.problems("x", UrHoldsDeepWriteOnly::class.java, WOW_JSON, WrittenModels()).assert().isEmpty()
+    }
+
+    @Test
+    fun `each row that passes until step 4 refuses it fails every read at runtime, and the model says why`() {
+        val table = rows().map { it.get()[0] as Row }
+        val differ = STEP_4_REFUSED.mapNotNull { (row, why) ->
+            val listed = table.single { it.type == row.type && it.writer == row.writer }
+            val mapper = if (row.writer == COMMAND_BODY) body else StateJson.mapper
+            val said = onSmallStack {
+                val model = WrittenModel.of(row.type, mapper, row.writer.reader)
+                when (val root = model.root) {
+                    is WrittenNode.Unknown -> root.reason
+                    else -> READER_REFUSED.takeIf { model.objectOf(root)?.readsProperties == false }
+                }
+            }
+            val read = onSmallStack { runCatching { row.writer.reader.readValue("{}", row.type) }.exceptionOrNull() }
+            StateJson.mapper.clearCaches()
+            WowJson.mapper.clearCaches()
+            body.clearCaches()
+            val failed = read is DatabindException || read is StackOverflowError
+            "$row: model says $said, a read throws $read".takeUnless {
+                listed.main.isNotEmpty() && listed.now.isEmpty() && said == why && failed
+            }
+        }
+        differ.assert().isEmpty()
     }
 
     @Test
