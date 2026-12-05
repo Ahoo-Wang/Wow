@@ -122,9 +122,17 @@ describe('a group with nothing measured', () => {
 
     const keyed = draw(data, pie());
     const withLegend = await frame(keyed.container, 'pie');
+    // No column names the measure, so the legend has no lead to say the
+    // share basis in: it is a note, as with no legend at all.
     expect(
-      withLegend.querySelector('[data-slot="pie-notes"]')?.textContent,
-    ).toBe('2 groups without a number are not drawn');
+      [
+        ...(withLegend.querySelector('[data-slot="pie-notes"]')?.children ??
+          []),
+      ].map(note => note.textContent),
+    ).toEqual([
+      'Shares of the groups shown',
+      '2 groups without a number are not drawn',
+    ]);
     expect(readingRows(keyed.container).map(row => row[0])).toEqual([
       'south',
       'east',
@@ -133,9 +141,16 @@ describe('a group with nothing measured', () => {
 
     const bare = draw(data, pie('none'));
     const withoutLegend = await frame(bare.container, 'pie');
+    // With no legend's lead to say it in, the share basis is a note too.
     expect(
-      withoutLegend.querySelector('[data-slot="pie-notes"]')?.textContent,
-    ).toBe('2 groups without a number are not drawn');
+      [
+        ...(withoutLegend.querySelector('[data-slot="pie-notes"]')?.children ??
+          []),
+      ].map(note => note.textContent),
+    ).toEqual([
+      'Shares of the groups shown',
+      '2 groups without a number are not drawn',
+    ]);
   });
 
   it('says a pie’s shares are of the groups drawn when it left some out', async () => {

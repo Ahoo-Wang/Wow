@@ -183,11 +183,22 @@ export function PieSlices({
     [onPick, data, spec],
   );
   const listed = legendAt(spec?.legend, true, 'right');
+  const measure = column(measured);
+  // The shares are of the slices drawn when rows were cut or groups left
+  // out: said in the legend's lead, or — with no lead to say it in — as a
+  // note, so the slices' shares never go without their basis (#7970).
+  const partBasis = cutShort === true || (data.omitted ?? 0) > 0;
+  const leadSays = listed !== undefined && measure !== undefined;
   // The groups left out for want of a number are said above the legend, as
   // a cartesian chart's gaps are, and above the plot when there is none.
-  const notes = data.omitted
-    ? [messages.label('label.chart.pie.omitted', { count: data.omitted })]
-    : [];
+  const notes = [
+    ...(partBasis && !leadSays
+      ? [messages.label('label.chart.share-basis')]
+      : []),
+    ...(data.omitted
+      ? [messages.label('label.chart.pie.omitted', { count: data.omitted })]
+      : []),
+  ];
   const at = listed ?? (notes.length > 0 ? 'top' : undefined);
   const entries = slices.map(slice => ({
     key: slice.key,
@@ -197,7 +208,6 @@ export function PieSlices({
       ? {}
       : { value: formatShare(slice.share, locale) }),
   }));
-  const measure = column(measured);
   return (
     <EChart
       name={name}
@@ -220,7 +230,7 @@ export function PieSlices({
                       data-slot="pie-measure"
                       className="fve:text-foreground fve:font-medium"
                     >
-                      {cutShort || (data.omitted ?? 0) > 0
+                      {partBasis
                         ? `${measure} · ${messages.label('label.chart.share-basis')}`
                         : measure}
                     </li>

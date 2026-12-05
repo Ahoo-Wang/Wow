@@ -63,6 +63,7 @@ export function Hierarchy({
         animate,
         pickable,
         highlight,
+        basis: messages.label('label.chart.treemap.measured'),
       };
       return data.type === 'sankey'
         ? sankeyOption(data, context, theme)
@@ -70,7 +71,7 @@ export function Hierarchy({
           ? sunburstOption(data, context, theme)
           : treeOption(data, context, theme);
     },
-    [data, spec, label, column, locale, animate, pickable, highlight],
+    [data, spec, label, column, locale, animate, pickable, highlight, messages],
   );
   const onClick = useMemo(
     () =>
@@ -96,14 +97,24 @@ export function Hierarchy({
       }),
     [onPick, data, spec, label, locale],
   );
+  // A group left out — not above zero, or with no number — leaves the
+  // shares of the parts drawn, as a cut does; each cause is said apart.
+  const unmeasured = data.unmeasured ?? 0;
   const notes = [
-    ...(cutShort && data.type !== 'sankey'
+    ...((cutShort || data.omitted > 0) && data.type !== 'sankey'
       ? [messages.label('label.chart.share-basis')]
       : []),
-    ...(data.omitted > 0
+    ...(unmeasured > 0
+      ? [
+          messages.label('label.chart.treemap.unmeasured', {
+            count: unmeasured,
+          }),
+        ]
+      : []),
+    ...(data.omitted > unmeasured
       ? [
           messages.label('label.chart.treemap.omitted', {
-            count: data.omitted,
+            count: data.omitted - unmeasured,
           }),
         ]
       : []),

@@ -234,7 +234,14 @@ export function readFlow(
       ctx.column(sankey?.value) ??
         ctx.messages.label('label.chart.column.value'),
     ],
-    rows: bands.map(band => [band.from, band.to, band.text]),
+    // A band that leaves out a group with no number says so (#7970).
+    rows: bands.map(band => [
+      band.from,
+      band.to,
+      band.partial
+        ? `${band.text} · ${ctx.messages.label('label.chart.treemap.measured')}`
+        : band.text,
+    ]),
   };
 }
 

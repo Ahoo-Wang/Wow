@@ -33,6 +33,11 @@ export interface HierarchyNode {
   path: RecordData;
   /** Its parts, on the next level; left out on the innermost one. */
   children?: HierarchyNode[];
+  /**
+   * A parent one of whose rows had no number (`unmeasured`): its number is
+   * the sum of its parts drawn, not of all its groups (#7970).
+   */
+  partial?: true;
 }
 
 /** What a sunburst or tree chart draws: the nested groups and their values. */
@@ -44,9 +49,12 @@ export interface HierarchyData {
   depth: number;
   /**
    * How many rows have no size to draw: a number that is not above zero,
-   * which no part of a whole can be. They stay in the table.
+   * which no part of a whole can be, or no number at all. They stay in the
+   * table.
    */
   omitted: number;
+  /** How many of `omitted` had no number at all; absent when none (#7970). */
+  unmeasured?: number;
 }
 
 /**
@@ -57,15 +65,26 @@ export interface HierarchyData {
 function sized(
   spec: { levels: readonly string[]; value: string },
   rows: readonly RecordData[],
-): { drawn: { row: RecordData; value: number }[]; omitted: number } {
+): {
+  drawn: { row: RecordData; value: number }[];
+  omitted: number;
+  unmeasured: RecordData[];
+} {
   let omitted = 0;
   const drawn: { row: RecordData; value: number }[] = [];
+  const unmeasured: RecordData[] = [];
   for (const row of rows) {
     const value = measure(row, spec.value);
+    if (value === UNMEASURED) unmeasured.push(row);
     if (value === UNMEASURED || !(value > 0)) omitted += 1;
     else drawn.push({ row, value });
   }
-  return { drawn, omitted };
+  return { drawn, omitted, unmeasured };
+}
+
+/** `unmeasured` as the data's optional count: absent when none. */
+function counted(unmeasured: readonly RecordData[]): { unmeasured?: number } {
+  return unmeasured.length > 0 ? { unmeasured: unmeasured.length } : {};
 }
 
 /**
@@ -79,7 +98,7 @@ export function shapeHierarchy(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
 ): HierarchyData {
-  const { drawn, omitted } = sized(spec, rows);
+  const { drawn, omitted, unmeasured } = sized(spec, rows);
   type Building = HierarchyNode & { parts?: Map<string, Building> };
   const roots = new Map<string, Building>();
   for (const { row, value } of drawn) {
@@ -102,6 +121,16 @@ export function shapeHierarchy(
       }
     });
   }
+  // Every parent a row with no number would have been part of.
+  for (const row of unmeasured) {
+    let level: Map<string, Building> | undefined = roots;
+    for (const alias of spec.levels) {
+      const node: Building | undefined = level?.get(seriesKey(row[alias]));
+      if (!node) break;
+      node.partial = true;
+      level = node.parts;
+    }
+  }
   const ordered = (level: Map<string, Building>, depth: number) => {
     const alias = spec.levels[depth];
     const nodes = [...level.values()];
@@ -118,6 +147,7 @@ export function shapeHierarchy(
     nodes: ordered(roots, 0),
     depth: spec.levels.length,
     omitted,
+    ...counted(unmeasured),
   };
 }
 
@@ -129,6 +159,8 @@ export interface SankeyNode {
   group: unknown;
   /** Its size: the larger of what flows in and what flows out. */
   value: number;
+  /** A row through it had no number: its size leaves that row out (#7970). */
+  partial?: true;
 }
 
 /** One band of a sankey, between two nodes of neighbouring levels. */
@@ -138,6 +170,8 @@ export interface SankeyLink {
   /** Index into `nodes`: where it flows to. */
   to: number;
   value: number;
+  /** A row along it had no number: its value leaves that row out (#7970). */
+  partial?: true;
 }
 
 /** What a sankey chart draws: its nodes and the links between them. */
@@ -147,7 +181,10 @@ export interface SankeyData {
   nodes: SankeyNode[];
   /** Largest first. */
   links: SankeyLink[];
+  /** How many rows are no band: not above zero, or no number at all. */
   omitted: number;
+  /** How many of `omitted` had no number at all; absent when none (#7970). */
+  unmeasured?: number;
 }
 
 /**
@@ -162,7 +199,7 @@ export function shapeSankey(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
 ): SankeyData {
-  const { drawn, omitted } = sized(spec, rows);
+  const { drawn, omitted, unmeasured } = sized(spec, rows);
   const levels = spec.levels.map(
     () => new Map<string, { group: unknown; into: number; out: number }>(),
   );
@@ -194,6 +231,18 @@ export function shapeSankey(
       }
       levels[level].set(key, node);
     });
+  // The nodes and bands a row with no number would have flowed through.
+  const touchedNodes = new Set<string>();
+  const touchedBands = new Set<string>();
+  for (const row of unmeasured)
+    spec.levels.forEach((alias, level) => {
+      const key = seriesKey(row[alias]);
+      touchedNodes.add(`${level}:${key}`);
+      if (level < spec.levels.length - 1) {
+        const next = seriesKey(row[spec.levels[level + 1]]);
+        touchedBands.add(`${level}:${key.length}:${key}${next}`);
+      }
+    });
   const nodes: SankeyNode[] = [];
   const at = new Map<string, number>();
   levels.forEach((level, index) => {
@@ -208,17 +257,23 @@ export function shapeSankey(
       : entries.sort((a, b) => b.value - a.value);
     for (const entry of sorted) {
       at.set(`${index}:${entry.key}`, nodes.length);
-      nodes.push({ level: index, group: entry.group, value: entry.value });
+      nodes.push({
+        level: index,
+        group: entry.group,
+        value: entry.value,
+        ...(touchedNodes.has(`${index}:${entry.key}`) ? { partial: true } : {}),
+      });
     }
   });
-  const links = [...bands.values()]
-    .map(band => ({
+  const links = [...bands.entries()]
+    .map(([key, band]) => ({
       from: at.get(`${band.level}:${band.from}`)!,
       to: at.get(`${band.level + 1}:${band.to}`)!,
       value: band.value,
+      ...(touchedBands.has(key) ? { partial: true as const } : {}),
     }))
     .sort((a, b) => b.value - a.value);
-  return { type: 'sankey', nodes, links, omitted };
+  return { type: 'sankey', nodes, links, omitted, ...counted(unmeasured) };
 }
 
 /**

@@ -25,6 +25,12 @@ export interface TreemapTile {
   value: number;
   /** The tiles inside an outer one; left out on the innermost level. */
   tiles?: TreemapTile[];
+  /**
+   * An outer tile one of whose rows had no number (`TreemapData.unmeasured`):
+   * its number is the sum of its tiles drawn, not of all its groups, and a
+   * drawing says so where it shows the number (#7970).
+   */
+  partial?: true;
 }
 
 /** What a treemap draws: its tiles and their sizes. */
@@ -39,8 +45,15 @@ export interface TreemapData {
    * a sum that came out negative, a group with nothing — which no tile can
    * be the size of. They stay in the reading table and in the table, and a
    * drawing says how many it left out rather than lying about the whole.
+   * A row with no number is left out and counted here too.
    */
   omitted: number;
+  /**
+   * How many of `omitted` had no number at all — nothing measured them —
+   * rather than one not above zero; absent when none. A drawing names the
+   * two causes apart (#7970).
+   */
+  unmeasured?: number;
 }
 
 /**
@@ -56,11 +69,15 @@ export function shapeTreemap(
 ): TreemapData {
   let omitted = 0;
   const drawn: { row: RecordData; value: number }[] = [];
+  const unmeasured: RecordData[] = [];
   for (const row of rows) {
     const value = measure(row, spec.value);
+    if (value === UNMEASURED) unmeasured.push(row);
     if (value === UNMEASURED || !(value > 0)) omitted += 1;
     else drawn.push({ row, value });
   }
+  const counted =
+    unmeasured.length > 0 ? { unmeasured: unmeasured.length } : {};
   const largestFirst = (a: TreemapTile, b: TreemapTile) => b.value - a.value;
   const leaf = ({ row, value }: (typeof drawn)[number]): TreemapTile => ({
     group: row[spec.category],
@@ -73,6 +90,7 @@ export function shapeTreemap(
       tiles: drawn.map(leaf).sort(largestFirst),
       nested: false,
       omitted,
+      ...counted,
     };
   // Keyed by the one spelling that keeps apart what the query kept apart.
   const blocks = new Map<string, TreemapTile & { tiles: TreemapTile[] }>();
@@ -84,6 +102,10 @@ export function shapeTreemap(
     block.tiles.push(leaf(entry));
     blocks.set(key, block);
   }
+  for (const row of unmeasured) {
+    const block = blocks.get(seriesKey(row[parent]));
+    if (block) block.partial = true;
+  }
   return {
     type: 'treemap',
     tiles: [...blocks.values()]
@@ -91,5 +113,6 @@ export function shapeTreemap(
       .sort(largestFirst),
     nested: true,
     omitted,
+    ...counted,
   };
 }

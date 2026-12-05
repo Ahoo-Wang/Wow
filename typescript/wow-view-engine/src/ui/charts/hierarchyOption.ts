@@ -42,6 +42,11 @@ interface HierarchyContext {
   pickable: boolean;
   /** The group a press set the board's filter to (D22 I): the rest faint. */
   highlight?: (row: RecordData) => boolean;
+  /**
+   * The words under a number that leaves out a group with no number (a
+   * parent, a node or a band the kernel marks `partial`, #7970).
+   */
+  basis?: string;
 }
 
 /** One drawn part: where it sits, what it is called, and its share. */
@@ -60,6 +65,8 @@ interface DrawnPart {
   /** How deep, from 0; a leaf is at `depth - 1`. */
   level: number;
   leaf: boolean;
+  /** Its number leaves out a group with no number (`HierarchyNode.partial`). */
+  partial: boolean;
 }
 
 /** The levels of a sunburst or a tree, by the spec of its own type. */
@@ -93,6 +100,7 @@ export function drawnParts(
       share: formatShare(whole > 0 ? node.value / whole : 0, locale),
       level,
       leaf: node.children === undefined,
+      partial: node.partial === true,
     });
     for (const child of node.children ?? []) walk(child, level + 1, names);
   };
@@ -168,22 +176,30 @@ function nodesOf(
   );
 }
 
-/** A part's tooltip: its path, its number and its share of the whole. */
+/**
+ * A part's tooltip: its path, its number and its share of the whole, and
+ * the basis under a parent's number that leaves out a group with none.
+ */
 function partTooltip(
   parts: readonly DrawnPart[],
   place: number | undefined,
   measured: string,
   fill: (place: number) => string,
+  basis: string | undefined,
 ): string {
   const part = place === undefined ? undefined : parts[place];
   if (!part || place === undefined) return '';
-  return tooltipHtml(part.path, [
-    {
-      color: fill(place),
-      name: measured,
-      value: `${part.text} · ${part.share}`,
-    },
-  ]);
+  return tooltipHtml(
+    part.path,
+    [
+      {
+        color: fill(place),
+        name: measured,
+        value: `${part.text} · ${part.share}`,
+      },
+    ],
+    part.partial ? basis : undefined,
+  );
 }
 
 /**
@@ -216,7 +232,13 @@ export function sunburstOption(
       ...tooltipFrame(theme),
       trigger: 'item',
       formatter: ({ data: datum }: { data?: { id?: string } }) =>
-        partTooltip(parts, partOf(datum), measured, at => fills[at] ?? ''),
+        partTooltip(
+          parts,
+          partOf(datum),
+          measured,
+          at => fills[at] ?? '',
+          context.basis,
+        ),
     },
     series: [
       {
@@ -272,7 +294,13 @@ export function treeOption(
       ...tooltipFrame(theme),
       trigger: 'item',
       formatter: ({ data: datum }: { data?: { id?: string } }) =>
-        partTooltip(parts, partOf(datum), measured, at => fills[at] ?? ''),
+        partTooltip(
+          parts,
+          partOf(datum),
+          measured,
+          at => fills[at] ?? '',
+          context.basis,
+        ),
     },
     series: [
       {
@@ -349,6 +377,8 @@ interface DrawnBand {
   to: string;
   value: number;
   text: string;
+  /** Its value leaves out a group with no number (`SankeyLink.partial`). */
+  partial: boolean;
 }
 
 /** The names of a sankey's nodes and its bands, in the kernel's order. */
@@ -372,6 +402,7 @@ export function drawnFlow(
       to: nodes[link.to],
       value: link.value,
       text: label(spec?.sankey?.value, link.value),
+      partial: link.partial === true,
     };
   });
   return { nodes, bands };
@@ -432,24 +463,32 @@ export function sankeyOption(
         if (dataType === 'edge') {
           const band = bands[dataIndex];
           return band
-            ? tooltipHtml(`${band.from} → ${band.to}`, [
-                {
-                  color: fills[data.links[dataIndex].from] ?? '',
-                  name: measured,
-                  value: band.text,
-                },
-              ])
+            ? tooltipHtml(
+                `${band.from} → ${band.to}`,
+                [
+                  {
+                    color: fills[data.links[dataIndex].from] ?? '',
+                    name: measured,
+                    value: band.text,
+                  },
+                ],
+                band.partial ? context.basis : undefined,
+              )
             : '';
         }
         const node = data.nodes[dataIndex];
         return node
-          ? tooltipHtml(names[dataIndex] ?? '', [
-              {
-                color: fills[dataIndex] ?? '',
-                name: column(levels[node.level]) ?? measured,
-                value: label(spec?.sankey?.value, node.value),
-              },
-            ])
+          ? tooltipHtml(
+              names[dataIndex] ?? '',
+              [
+                {
+                  color: fills[dataIndex] ?? '',
+                  name: column(levels[node.level]) ?? measured,
+                  value: label(spec?.sankey?.value, node.value),
+                },
+              ],
+              node.partial ? context.basis : undefined,
+            )
           : '';
       },
     },
