@@ -25,7 +25,8 @@ import {
   type ViewConfig,
   type ViewScope,
 } from '../model/index.js';
-import { issue } from '../filter/index.js';
+import { shape } from '../dashboard/shape.js';
+import { isPlainObject, issue } from '../filter/index.js';
 import { stopsSave } from './dashboardRuntime.js';
 import { comparePending } from './pending.js';
 import { hasError } from './runtimeStore.js';
@@ -78,6 +79,27 @@ export function requireStorable<C extends ViewConfig>(config: C): C {
         max: MAX_VIEW_CONFIG_BYTES / 1024,
       }),
     );
+  return config;
+}
+
+/**
+ * A stored config a command reads with no runtime and no admission over it
+ * (`publishAsSystem`, `addToDashboard`), read as the untrusted thing a
+ * stored config is (#7897): one that is no object cannot be read
+ * (`config.invalid`), and a board whose panels are not a list is refused
+ * as admission refuses it on `open` (`dashboard.shape.invalid`), never
+ * walked into a `TypeError`. `board` says whether it is read as a board:
+ * by its own `kind` unless the caller knows.
+ */
+export function requireReadable<C extends ViewConfig>(
+  config: C,
+  board?: boolean,
+): C {
+  const read: unknown = config;
+  if (!isPlainObject(read))
+    throw new ViewCommandError(issue('config.invalid', []));
+  if ((board ?? read.kind === 'dashboard') && !Array.isArray(read.panels))
+    throw new ViewCommandError(shape(['panels'], 'array'));
   return config;
 }
 
