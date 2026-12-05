@@ -50,7 +50,8 @@ sealed interface Decision {
 
         override fun hashCode(): Int = valueFields().hashCode()
 
-        override fun toString(): String = "Events(events=$events)"
+        // The events named by their classes: they hold the domain's data.
+        override fun toString(): String = "Events(events=${events.map { it.javaClass.name }})"
 
         private fun valueFields(): List<Any?> = listOf(events)
 
@@ -78,7 +79,8 @@ sealed interface Decision {
 
         override fun hashCode(): Int = valueFields().hashCode()
 
-        override fun toString(): String = "Rejected(rejection=$rejection, events=$events)"
+        // The rejection as it is answered, and the events named by their classes: they hold the domain's data.
+        override fun toString(): String = "Rejected(rejection=$rejection, events=${events.map { it.javaClass.name }})"
 
         private fun valueFields(): List<Any?> = listOf(rejection, events)
 

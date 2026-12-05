@@ -177,11 +177,20 @@ data class CommitView(
     val access: Map<String, Any?>,
     val state: JsonNode,
     val operator: Operator? = null,
-)
+) {
+    // The state left out: it holds the domain's data.
+    override fun toString(): String =
+        "CommitView(version=$version, commitTime=$commitTime, commandId=$commandId, requestId=$requestId, " +
+            "commandType=$commandType, events=$events, scope=$scope, deleted=$deleted, access=$access, " +
+            "operator=$operator)"
+}
 
 /** An event of a commit: its [name] and [body] as the model reads it now, upgraded to [revision]. */
 @InternalWowApi
-data class EventView(val name: String, val revision: Int, val body: JsonNode)
+data class EventView(val name: String, val revision: Int, val body: JsonNode) {
+    // Its name and revision alone: the body holds the domain's data.
+    override fun toString(): String = "EventView(name=$name, revision=$revision)"
+}
 
 /**
  * [StateReads] of the contexts a node serves: the latest state is the snapshot ([SnapshotStore], the default read

@@ -121,6 +121,20 @@ class NineXStreamTest {
     }
 
     @Test
+    fun `an event's text and its stream's leave the body out (#7658)`() {
+        val event = NineXEvent("e-1", "locked", "0.0.1", WowJson.mapper.readTree("""{"pin":"1234"}"""))
+        event.toString().assert().isEqualTo("NineXEvent(id=e-1, name=locked, revision=0.0.1)")
+        val stream = NineXStream(
+            "s-1", NineXAggregate("c", "a"), NineXAggregateId("o-1", "t"), "", "", "c-1", "r-1", 1, emptyMap(),
+            listOf(event), 7,
+        )
+        stream.toString().assert().doesNotContain("1234")
+        NineXInstance(stream.aggregateId, listOf(stream), true).toString().assert().doesNotContain("1234")
+        // Equal by its body still: the text alone changed.
+        event.assert().isNotEqualTo(event.copy(body = WowJson.mapper.readTree("""{"pin":"4321"}""")))
+    }
+
+    @Test
     fun `a stream is a JSON object`() {
         assertThrows<IllegalArgumentException> { NineXStream.parse("[]") }
     }

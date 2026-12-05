@@ -49,7 +49,7 @@ class Snapshot<out S : Any> @InternalWowApi constructor(
 
     override fun toString(): String =
         "Snapshot(ref=$ref, version=$version, scope=$scope, access=$access, deleted=$deleted, operator=$operator, " +
-            "firstEventTime=$firstEventTime, lastEventTime=$lastEventTime, state=$state, " +
+            "firstEventTime=$firstEventTime, lastEventTime=$lastEventTime, state=${state.javaClass.name}, " +
             "firstOperator=$firstOperator, schedules=$schedules)"
 
     private fun valueFields(): List<Any?> =
@@ -162,7 +162,8 @@ class CommittedEvent @InternalWowApi constructor(val name: String, val revision:
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "CommittedEvent(name=$name, revision=$revision, body=$body)"
+    // Its name and revision alone: the body holds the domain's data.
+    override fun toString(): String = "CommittedEvent(name=$name, revision=$revision)"
 
     private fun valueFields(): List<Any?> = listOf(name, revision, body)
 
@@ -185,7 +186,8 @@ class Positioned<out R : Any> @InternalWowApi constructor(val row: R, val positi
 
     override fun hashCode(): Int = listOf(row, position).hashCode()
 
-    override fun toString(): String = "Positioned(row=$row, position=$position)"
+    // The row named by its class: a state or a dataset row holds the domain's data.
+    override fun toString(): String = "Positioned(row=${row.javaClass.name}, position=$position)"
 
     companion object {
         /** A Positioned of the given fields; parameters added later come last, with a default. */

@@ -37,7 +37,8 @@ class PublishedEvent @InternalWowApi constructor(val name: String, val revision:
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "PublishedEvent(name=$name, revision=$revision, body=$body)"
+    // Its name and revision alone: the body holds the domain's data.
+    override fun toString(): String = "PublishedEvent(name=$name, revision=$revision)"
 
     private fun valueFields(): List<Any?> = listOf(name, revision, body)
 

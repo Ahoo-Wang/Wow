@@ -101,7 +101,10 @@ internal object RefusedIds {
 }
 
 /** One event of a 9.x stream: its [name] and 9.x [revision] (`0.0.1` unless `@Event` said otherwise), and [body]. */
-internal data class NineXEvent(val id: String, val name: String, val revision: String, val body: JsonNode)
+internal data class NineXEvent(val id: String, val name: String, val revision: String, val body: JsonNode) {
+    // Its id, name and revision alone: the body holds the domain's data.
+    override fun toString(): String = "NineXEvent(id=$id, name=$name, revision=$revision)"
+}
 
 /**
  * One 9.x event stream, as the 9.x `EventStreamJsonSerializer` writes it and its event stores keep it: a MongoDB

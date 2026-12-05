@@ -30,6 +30,16 @@ class PagedListTest {
     }
 
     @Test
+    fun `should count its rows in a text, never show them (#7658)`() {
+        val rows = listOf(mapOf("pin" to "1234"), mapOf("pin" to "4321"))
+        PagedList(150, rows).toString().assert().isEqualTo("PagedList(total=150, size=2, exact=true)")
+        CursorPage(rows, "next").toString().assert().isEqualTo("CursorPage(size=2, nextCursor=next)")
+        // Equal by their rows still: the text alone changed.
+        PagedList(150, rows).assert().isNotEqualTo(PagedList(150, rows.reversed()))
+        CursorPage(rows, "next").assert().isNotEqualTo(CursorPage(rows.reversed(), "next"))
+    }
+
+    @Test
     fun `should reject a negative total and an exact uncounted total`() {
         assertThrows<IllegalArgumentException> { PagedList(-1, emptyList<String>()) }
         assertThrows<IllegalArgumentException> { PagedList(null, emptyList<String>(), exact = true) }

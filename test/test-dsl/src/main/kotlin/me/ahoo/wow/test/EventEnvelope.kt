@@ -32,7 +32,8 @@ class EventEnvelope<E : Any> internal constructor(
     val operator: Operator?,
     val commitTime: Long,
 ) {
+    // The body named by its class: it holds the domain's data.
     override fun toString(): String =
-        "EventEnvelope(body=$body, ref=$ref, version=$version, " +
+        "EventEnvelope(body=${body.javaClass.name}, ref=$ref, version=$version, " +
             "commandId=$commandId, requestId=$requestId, headers=$headers, operator=$operator, commitTime=$commitTime)"
 }

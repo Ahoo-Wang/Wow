@@ -143,6 +143,13 @@ class WowServerTest {
         Answer(200, emptyMap(), "").header("missing").assert().isNull()
     }
 
+    @Test
+    fun `an answer's text should measure its body, never show it (#7658)`() {
+        Answer(200, mapOf("Content-Type" to listOf("application/json")), """{"results":{"pin":"1234"}}""")
+            .toString().assert().isEqualTo("Answer(status=200, contentType=application/json, length=26)")
+        Answer(204, emptyMap(), "").toString().assert().isEqualTo("Answer(status=204, contentType=null, length=0)")
+    }
+
     private companion object {
         /**
          * A name of the test's own, serving the teller alone ([TellerModels]), which no build names: the quickstart's
