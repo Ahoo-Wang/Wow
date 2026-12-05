@@ -23,9 +23,9 @@ package me.ahoo.wow.spring.boot.config
  *
  * A Service named `wow-<group>` gives variables a Wow group's (`WOW_KAFKA_SERVICE_HOST`). They are told from a
  * setting by their names and values together: a group is one only when every variable it needs is there and every
- * value but one at most agrees with the others. The one that does not is the container's own, which replaces the
- * kubelet's (`WOW_INTERNAL_PORT=9090` for the key `wow.internal.port`): configuration, checked as any other, while the
- * rest of its group is still the Service's. Two that do not, or a group missing one, are no group.
+ * value but one at most agrees with the others. The one that does not is configuration, checked as any other: as a
+ * rule the container's own, which replaces the kubelet's (`WOW_INTERNAL_PORT=9090` for the key `wow.internal.port`),
+ * while the rest of its group is still the Service's. Two that do not, or a group missing one, are no group.
  */
 internal class ServiceLinks private constructor(val services: Map<String, Set<String>>) {
     /** The variables of the services' groups. */
@@ -52,27 +52,36 @@ internal class ServiceLinks private constructor(val services: Map<String, Set<St
         /**
          * The variables of the Service whose variables start [prefix] that agree, when they make a complete group:
          * every variable there, all but [OWN] at most agreeing on one cluster IP and first port, each taken from
-         * whichever variable gives it, the variable that does not agree left out.
+         * whichever variable gives it, the variable that does not agree left out. A port whose values disagree in more
+         * than [OWN] place is beside the group, not of it. When two readings disagree each in [OWN] place, the
+         * variables either one disagrees with are left out: both are checked.
          */
         private fun groupOf(prefix: String, variables: Map<String, String>): Set<String>? {
             val ports = variables.keys.mapNotNull { LINK.matchEntire(it) }
                 .filter { it.groupValues[1] == prefix }
                 .map { Port(it.groupValues[2], it.groupValues[3]) }
-                .distinctBy { it.number to it.protocol }
+                .distinct()
                 // A port is the Service's only with its four variables there: a lone one beside them is configuration.
-                .filter { port -> port.values(prefix, "").all { (name, _) -> name in variables } }
+                .filter { port -> port.names(prefix).all { it in variables } }
             val ips = (listOf(variables.getValue(prefix + HOST)) + ports.mapNotNull { variables[it.addr(prefix)] })
                 .filter { isIp(it) }.distinct()
             val firsts = listOfNotNull(
                 variables["${prefix}_SERVICE_PORT"],
                 variables["${prefix}_PORT"]?.let { URL_PORT.matchEntire(it)?.groupValues?.get(1) },
             ).distinct()
-            val group = ips.flatMap { ip -> firsts.mapNotNull { expected(prefix, ip, it, ports) } }
-                .filter { expected -> expected.keys.all { it in variables } }
-                .minByOrNull { expected -> expected.count { (name, value) -> variables[name] != value } }
-                ?: return null
-            val agreeing = group.filter { (name, value) -> variables[name] == value }.keys
-            if (group.size - agreeing.size > OWN) return null
+            val readings = ips.flatMap { ip ->
+                val linked = ports.filter { port ->
+                    port.values(prefix, ip).count { (name, value) -> variables[name] != value } <= OWN
+                }
+                firsts.flatMap { first ->
+                    linked.filter { it.number == first }.map { expected(prefix, ip, it, linked) }
+                }
+            }.filter { expected -> expected.keys.all { it in variables } }
+                .map { expected -> expected.filter { (name, value) -> variables[name] == value }.keys to expected.size }
+                .filter { (agreeing, size) -> size - agreeing.size <= OWN }
+            val best = readings.maxOfOrNull { (agreeing, _) -> agreeing.size } ?: return null
+            val agreeing = readings.filter { it.first.size == best }.map { it.first }
+                .reduce { all, one -> all intersect one }
             val named = variables.filter { (name, value) ->
                 name.startsWith("${prefix}_SERVICE_PORT_") && ports.any { it.number == value }
             }.keys
@@ -80,17 +89,15 @@ internal class ServiceLinks private constructor(val services: Map<String, Set<St
         }
 
         /** The variables a Service of [ports] at [ip] whose first port is [first] has, and their values. */
-        private fun expected(prefix: String, ip: String, first: String, ports: List<Port>): Map<String, String>? {
-            val port = ports.firstOrNull { it.number == first } ?: return null
-            return mapOf(prefix + HOST to ip, "${prefix}_SERVICE_PORT" to first, "${prefix}_PORT" to port.url(ip)) +
+        private fun expected(prefix: String, ip: String, first: Port, ports: List<Port>): Map<String, String> =
+            mapOf(prefix + HOST to ip, "${prefix}_SERVICE_PORT" to first.number, "${prefix}_PORT" to first.url(ip)) +
                 ports.flatMap { it.values(prefix, ip) }
-        }
 
         private fun isIp(value: String): Boolean = IPV4.matches(value) || value.contains(':') && IPV6.matches(value)
     }
 
     /** A port of a Service, its [number] and its protocol as the variables' names write it ([protocol]). */
-    private class Port(val number: String, val protocol: String) {
+    private data class Port(val number: String, val protocol: String) {
         /** The URL the variables give it at [ip]. */
         fun url(ip: String): String {
             val host = if (ip.contains(':')) "[$ip]" else ip
@@ -99,6 +106,9 @@ internal class ServiceLinks private constructor(val services: Map<String, Set<St
 
         /** The name of its variable that gives its address. */
         fun addr(prefix: String): String = "${prefix}_PORT_${number}_${protocol}_ADDR"
+
+        /** The names of its four variables. */
+        fun names(prefix: String): List<String> = values(prefix, "").map { it.first }
 
         /** Its four variables, and their values at [ip]. */
         fun values(prefix: String, ip: String): List<Pair<String, String>> {

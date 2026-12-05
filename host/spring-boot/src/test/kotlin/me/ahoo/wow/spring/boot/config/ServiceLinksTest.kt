@@ -148,8 +148,41 @@ class ServiceLinksTest {
         keys.unknown(environment(named)).assert().containsExactly("WOW_KAFKA_SERVICE_PORT_ADMIN")
     }
 
-    /** A [value] the container set itself for the Service's variable [name]. */
-    class Own(private val label: String, val name: String, val value: String) {
+    @Test
+    fun `a group should be read whatever its ports, a port beside it left out and one missing variable no group`() {
+        // Two ports of one number, of two protocols, the second listed first: the first port is the one _PORT names.
+        val both = service("wow-kafka", "10.96.0.12", Port(9092, "UDP"), Port(9092))
+        val reordered = LinkedHashMap(both.filterKeys { it.contains("_TCP") }).apply { putAll(both) }
+        ServiceLinks.of(reordered).variables.assert().isEqualTo(both.keys)
+        val own = reordered + ("WOW_KAFKA_SERVICE_HOST" to "10.0.0.9")
+        ServiceLinks.of(own).variables.assert().isEqualTo(both.keys - "WOW_KAFKA_SERVICE_HOST")
+        // A port written beside the group, its values another address's: checked, the group still the Service's.
+        val links = service("wow-kafka", "10.96.0.12", Port(9092))
+        val beside = mapOf(
+            "WOW_KAFKA_PORT_9093_TCP" to "tcp://10.0.0.1:9093",
+            "WOW_KAFKA_PORT_9093_TCP_PROTO" to "tcp",
+            "WOW_KAFKA_PORT_9093_TCP_PORT" to "9093",
+            "WOW_KAFKA_PORT_9093_TCP_ADDR" to "10.0.0.1",
+        )
+        ServiceLinks.of(links + beside).variables.assert().isEqualTo(links.keys)
+        keys.unknown(environment(links + beside)).assert().containsExactlyInAnyOrderElementsOf(beside.keys)
+        // A group missing _SERVICE_PORT or _PORT is no group, whatever else agrees.
+        listOf("WOW_KAFKA_SERVICE_PORT", "WOW_KAFKA_PORT").forEach { missing ->
+            ServiceLinks.of(links - missing).variables.assert().isEmpty()
+        }
+        // On IPv6, the container's own _PORT.
+        val cosec = service("wow-cosec", "fd00:10:96::a", Port(8080))
+        val ownPort = cosec + ("WOW_COSEC_PORT" to "8080")
+        ServiceLinks.of(ownPort).variables.assert().isEqualTo(cosec.keys - "WOW_COSEC_PORT")
+    }
+
+    /** A [value] the container set itself for the Service's variable [name], the Service's variables [checked] then. */
+    class Own(
+        private val label: String,
+        val name: String,
+        val value: String,
+        val checked: Set<String> = setOf(name),
+    ) {
         override fun toString(): String = "$label the container sets $name"
     }
 
@@ -159,7 +192,7 @@ class ServiceLinksTest {
         val (name, value) = own.name to own.value
         val links = service("wow-internal", "10.96.0.5", Port(9090, name = "internal"), Port(9091, "UDP"))
         val variables = links + (name to value)
-        ServiceLinks.of(variables).variables.assert().isEqualTo(links.keys - name)
+        ServiceLinks.of(variables).variables.assert().isEqualTo(links.keys - own.checked)
         val environment = environment(variables)
         if (name == "WOW_INTERNAL_PORT") {
             // The key wow.internal.port, its value one it takes: nothing to refuse.
@@ -168,6 +201,12 @@ class ServiceLinksTest {
             keys.check(environment)
         } else {
             keys.unknown(environment).assert().containsExactly(name)
+        }
+        if ("WOW_INTERNAL_PORT" !in own.checked) {
+            // The kubelet's WOW_INTERNAL_PORT, still the Service's, is refused naming the Service.
+            keys.refused(environment).assert().contains("WOW_INTERNAL_PORT")
+            assertThrows<WowConfigurationException> { keys.check(environment) }.message.assert()
+                .contains("WOW_INTERNAL_PORT (${ConfigurationKeys.serviceLink("wow-internal")})")
         }
     }
 
@@ -203,6 +242,15 @@ class ServiceLinksTest {
             Own("#7638", "WOW_INTERNAL_PORT_9090_TCP_ADDR", "10.96.0.13"),
             Own("#7638", "WOW_INTERNAL_PORT_9091_UDP", "udp://10.96.0.5:9090"),
             Own("#7638", "WOW_INTERNAL_PORT_9091_UDP_ADDR", "10.96.0.13"),
+            Own("#7638", "WOW_INTERNAL_PORT_9091_UDP_PROTO", "tcp"),
+            Own("#7638", "WOW_INTERNAL_PORT_9091_UDP_PORT", "9090"),
+            // Another port's number: two readings, each disagreeing in one place, so neither variable is left alone.
+            Own(
+                "a tie on the first port:",
+                "WOW_INTERNAL_SERVICE_PORT",
+                "9091",
+                setOf("WOW_INTERNAL_SERVICE_PORT", "WOW_INTERNAL_PORT"),
+            ),
         )
     }
 }

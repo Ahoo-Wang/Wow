@@ -170,8 +170,8 @@ chart 默认的 `javaOpts` 是 `-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemory
 
 chart 设置了 `enableServiceLinks: false`，所以它的 pod 没有这些变量。chart 之外的 pod，在有这样的 Service 的命名空间里，会看到它们：
 
-- 一个 Service 的变量齐全、彼此一致，如 Kubernetes 所写时，宿主不检查它们，并记录一次不检查的是哪些 Service。
-- 形如这些变量、值却不一致的变量（`WOW_KAFKA_PORT=9092`）是配置，照常检查，所以拼错的设置无法冒充 Service 链接变量。它是容器自己设置的，取代了 Kubernetes 写的那个，所以该 Service 的其他变量仍不检查。有两个不一致时，这些变量都要检查。
+- 一个 Service 的变量齐全、除至多一个外彼此一致，如 Kubernetes 所写时，宿主不检查它们，并记录一次不检查的是哪些 Service。
+- 形如这些变量、值却不一致的变量（`WOW_KAFKA_PORT=9092`）是配置，照常检查，所以拼错的设置无法冒充 Service 链接变量。容器自己设置了某个 Service 的一个变量、取代了 Kubernetes 写的那个时，该 Service 的其他变量仍不检查。有两个不一致时，该 Service 的每个变量都要检查，并作为未知的键被拒绝：请在这样的 pod 上设置 `enableServiceLinks: false`。
 - 若某个 Service 的变量被 Spring 读作一个键，启动会被拒绝：`wow-internal` 给出 `WOW_INTERNAL_PORT=tcp://10.96.0.5:9090`，Spring 把它读作 `wow.internal.port`。Spring Boot 在配置键检查运行之前就绑定这个设置，所以日志里是它的失败分析 `Failed to bind properties under 'wow.internal.port' to int`，带有 `Origin: System Environment Property "WOW_INTERNAL_PORT"`。检查之前没有任何绑定遇到的 Service 变量由检查拒绝，在 `Wow configuration keys read wrongly` 下，并指明这个 Service。在这样的 pod 上设置 `enableServiceLinks: false`，或给 Service 换个名字。
 
 ## 节点 {#the-nodes}
