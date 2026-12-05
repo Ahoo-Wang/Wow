@@ -38,7 +38,8 @@ class SettingCredentialsTest {
         output: CapturedOutput,
     ) {
         assertThrows<Exception> { startHost(key to value) }
-        output.out.assert().contains(*analysis.toTypedArray())
+        // The whole capture, standard error included: what prints the exception, if anything does, prints there.
+        output.all.assert().contains(*analysis.toTypedArray())
             .doesNotContain(SECRET)
     }
 
@@ -80,16 +81,22 @@ class SettingCredentialsTest {
             Arguments.of(
                 "wow.ops.webhook.url",
                 "ftp://admin:$SECRET@hooks.example.com",
-                listOf(FAILED, "Property: wow.ops.webhook", "A webhook is an http or https URL; it is not shown"),
+                // WebhookNotifier knows no key: the host names the group whose settings opened it.
+                listOf(FAILED, "Property: wow.ops.webhook\n", "A webhook is an http or https URL; it is not shown"),
             ),
             Arguments.of(
                 "wow.peers.ordering.url",
                 "ftp://admin:$SECRET@ordering:9090",
-                listOf("The URL of context ordering is http or https; it is not shown"),
+                listOf("wow.peers.ordering.url is not an http or https URL; it is not shown"),
             ),
             Arguments.of(
                 "wow.node.address",
                 "admin:$SECRET@node:9191",
+                listOf(FAILED, "Property: wow.node.address", "wow.node.address (not shown, as it holds user info)"),
+            ),
+            Arguments.of(
+                "wow.node.address",
+                "admin:p@$SECRET@node:9191",
                 listOf(FAILED, "Property: wow.node.address", "wow.node.address (not shown, as it holds user info)"),
             ),
             Arguments.of(

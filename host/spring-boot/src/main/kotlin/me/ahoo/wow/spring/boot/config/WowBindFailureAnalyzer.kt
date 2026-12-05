@@ -14,15 +14,19 @@
 package me.ahoo.wow.spring.boot.config
 
 import org.springframework.boot.context.properties.bind.BindException
+import me.ahoo.wow.spi.causesOf
 import org.springframework.boot.context.properties.bind.UnboundConfigurationPropertiesException
+import org.springframework.boot.context.properties.bind.validation.BindValidationException
 import org.springframework.boot.context.properties.source.ConfigurationProperty
 import org.springframework.boot.context.properties.source.ConfigurationPropertyName
 import org.springframework.boot.diagnostics.AbstractFailureAnalyzer
 import org.springframework.boot.diagnostics.FailureAnalysis
+import org.springframework.boot.origin.Origin
 import org.springframework.core.Ordered
 import org.springframework.core.convert.ConversionFailedException
 import org.springframework.util.ClassUtils
 import org.springframework.util.unit.DataSize
+import org.springframework.validation.FieldError
 import java.time.Duration
 import java.time.Period
 
@@ -31,8 +35,8 @@ import java.time.Period
  * value whole and again in the converter's reason, so a peer's or a webhook's URL went to the log with its credentials
  * (#7640). It names the key, where it was set and the type it takes; the value, and the reason that repeats it, only
  * when that type cannot hold a credential ([showsValue]): a number, a boolean, an enum, a duration, a period or a data
- * size. A setting under another prefix is left to Spring Boot's analyzers, as is a failed validation, which no
- * `wow.*` class asks for.
+ * size. An element left unbound has no type and never shows its value; a failed validation shows a rejected value of
+ * such a type alone. A setting under another prefix is left to Spring Boot's analyzers.
  */
 internal class WowBindFailureAnalyzer :
     AbstractFailureAnalyzer<BindException>(),
@@ -43,21 +47,19 @@ internal class WowBindFailureAnalyzer :
         if (WOW != cause.name && !WOW.isAncestorOf(cause.name)) {
             return null
         }
-        val unbound = cause.cause as? UnboundConfigurationPropertiesException
-        return when {
-            unbound != null -> unbound(cause, unbound)
-            cause.cause?.javaClass?.name == BIND_VALIDATION -> null
+        return when (val reason = cause.cause) {
+            is UnboundConfigurationPropertiesException -> unbound(cause, reason)
+            is BindValidationException -> invalid(cause, reason)
             else -> refused(cause)
         }
     }
 
     /** A setting whose value does not convert to the type it takes, or that binding refused for another reason. */
     private fun refused(cause: BindException): FailureAnalysis {
-        val conversion = generateSequence<Throwable>(cause) { it.cause }.filterIsInstance<ConversionFailedException>()
-            .firstOrNull()
+        val conversion = causesOf(cause).filterIsInstance<ConversionFailedException>().firstOrNull()
         val type = conversion?.targetType?.objectType ?: cause.target.type.resolve()
         val shows = type != null && showsValue(type)
-        val root = generateSequence<Throwable>(cause) { it.cause }.last().takeIf { it !== cause }
+        val root = causesOf(cause).last().takeIf { it !== cause }
         val reason = buildString {
             if (conversion != null) {
                 append("failed to convert ${conversion.sourceType} to ${conversion.targetType}")
@@ -95,6 +97,22 @@ internal class WowBindFailureAnalyzer :
         return FailureAnalysis(description, ACTION, cause)
     }
 
+    /** A validation that refused bound values: each field named with where it was set, its value only if shown. */
+    private fun invalid(cause: BindException, validation: BindValidationException): FailureAnalysis {
+        val description = buildString {
+            appendLine("Binding to target ${cause.target} failed:")
+            validation.validationErrors.allErrors.forEach { error ->
+                if (error is FieldError) {
+                    append("\n    Property: ${error.objectName}.${error.field}")
+                    error.rejectedValue?.takeIf { showsValue(it.javaClass) }?.let { append("\n    Value: \"$it\"") }
+                    Origin.from(error)?.let { append("\n    Origin: $it") }
+                }
+                append("\n    Reason: ${error.defaultMessage}\n")
+            }
+        }
+        return FailureAnalysis(description, ACTION, cause)
+    }
+
     private fun StringBuilder.described(property: ConfigurationProperty, shows: Boolean) {
         append("\n    Property: ${property.name}")
         if (shows) {
@@ -110,8 +128,6 @@ internal class WowBindFailureAnalyzer :
     companion object {
         private val WOW: ConfigurationPropertyName = ConfigurationPropertyName.of("wow")
         private const val ACTION: String = "Update your application's configuration"
-        private const val BIND_VALIDATION: String =
-            "org.springframework.boot.context.properties.bind.validation.BindValidationException"
 
         /** The types whose values cannot hold a credential, which the analysis shows. */
         private val SHOWN: Set<Class<*>> =

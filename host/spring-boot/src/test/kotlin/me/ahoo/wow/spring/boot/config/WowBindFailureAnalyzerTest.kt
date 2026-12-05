@@ -20,11 +20,15 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import org.springframework.boot.context.properties.bind.BindException
+import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.context.properties.bind.validation.ValidationBindHandler
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource
 import org.springframework.boot.diagnostics.FailureAnalyzer
 import org.springframework.core.annotation.AnnotationAwareOrderComparator
 import org.springframework.util.unit.DataSize
+import org.springframework.validation.Errors
+import org.springframework.validation.Validator
 import java.net.InetAddress
 import java.net.URI
 import java.net.URL
@@ -52,6 +56,33 @@ class WowBindFailureAnalyzerTest {
         WowBindFailureAnalyzer().analyze(refused("spring.x")).assert().isNull()
         WowBindFailureAnalyzer().analyze(refused("wowx.url")).assert().isNull()
         WowBindFailureAnalyzer().analyze(refused("wow.x")).assert().isNotNull()
+    }
+
+    /** A bean a validator refuses: Spring Boot's analysis prints each rejected value; Wow's, those of a shown type. */
+    @Test
+    fun `a failed validation should name each field and show no value that may hold a credential`() {
+        val refuse = object : Validator {
+            override fun supports(clazz: Class<*>): Boolean = clazz == Validated::class.java
+
+            override fun validate(target: Any, errors: Errors) {
+                errors.rejectValue("url", "refused", "is refused")
+                errors.rejectValue("port", "refused", "is refused")
+            }
+        }
+        val source = MapConfigurationPropertySource(mapOf("wow.x.url" to "http://admin:s3cret@node", "wow.x.port" to "9"))
+        val refused = assertThrows<BindException> {
+            Binder(source).bind("wow.x", Bindable.of(Validated::class.java), ValidationBindHandler(refuse))
+        }
+        val analysis = WowBindFailureAnalyzer().analyze(refused)!!.description
+        analysis.assert()
+            .contains("Property: wow.x.url", "Property: wow.x.port", "Value: \"9\"", "Reason: is refused")
+            .doesNotContain("s3cret")
+    }
+
+    /** A bean of a URL and a port, which a validator checks. */
+    class Validated {
+        var url: URI? = null
+        var port: Int = 0
     }
 
     @ParameterizedTest(name = "{0}: {1}")

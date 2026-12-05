@@ -68,14 +68,18 @@ fun interface EndpointResolver {
         @JvmStatic
         @JvmOverloads
         fun of(publicUrls: Map<String, URI>, internalUrls: Map<String, URI> = emptyMap()): EndpointResolver {
-            val urls = mapOf(Port.PUBLIC to checked(publicUrls), Port.INTERNAL to checked(internalUrls))
+            val urls = mapOf(
+                Port.PUBLIC to checked(publicUrls, "public-url"),
+                Port.INTERNAL to checked(internalUrls, "url"),
+            )
             return EndpointResolver { context, port -> urls.getValue(port)[context] }
         }
 
-        private fun checked(urls: Map<String, URI>): Map<String, URI> = urls.onEach { (context, uri) ->
-            require(
-                uri.scheme == "http" || uri.scheme == "https"
-            ) { "The URL of context $context is http or https; it is not shown, as a URL may hold a credential." }
+        /** [urls], each checked `http` or `https`; one that is not fails naming `wow.peers.<context>.<key>` alone. */
+        private fun checked(urls: Map<String, URI>, key: String): Map<String, URI> = urls.onEach { (context, uri) ->
+            require(uri.scheme == "http" || uri.scheme == "https") {
+                "wow.peers.$context.$key is not an http or https URL; it is not shown, as a URL may hold a credential."
+            }
         }
     }
 }
