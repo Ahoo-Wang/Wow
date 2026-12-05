@@ -96,7 +96,17 @@ export type RowReader = (row: RecordData, alias: string) => Measured;
  * bucket with no records (`answeredEmpty`). By identity, as the card's
  * `FILLED` is: the rows are the projection's own objects from the moment it
  * writes the null to every shaper, and a copy made past them reads as a row
- * the source answered.
+ * the source answered — a known 0 where nothing was measured.
+ *
+ * Two sites shape a chart from those rows, and both rely on that identity:
+ * `projectAnalysis`'s own `shapeChart` over the rows it kept, and
+ * `useAnalysisResult`'s over the `view.rows` the runtime stored, which is
+ * the chart every surface draws. Nothing between the projection and either
+ * copies a row: `cutShort` copies the array, `undatedLast` filters it, and
+ * the runtime stores the projection as it came. Two tests hold them, and a
+ * row copied on either path fails one: the first site is held by
+ * test/chartUnmeasuredProjected.test.ts, the second by
+ * test/chartUnmeasuredHook.test.tsx.
  */
 const PROJECTED_NULLS = new WeakMap<RecordData, ReadonlySet<string>>();
 
