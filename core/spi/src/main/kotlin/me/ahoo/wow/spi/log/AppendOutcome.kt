@@ -174,7 +174,8 @@ sealed interface AppendOutcome {
 /**
  * The outcome of a stream that came after [failed], of the same aggregate, in one [EventLog.appendAll], when [failed]
  * did not commit ([outcome]): not appended, a conflict at the version [outcome] leaves the aggregate at, the
- * conflict's own when [outcome] is one, else the version before [failed]'s.
+ * conflict's own when [outcome] is one, else the version before [failed]'s. Only for a stream that no write may have
+ * carried: one that a write may have carried keeps its own outcome ([EventLog.appendAll]).
  */
 @WowSpi
 fun notAppendedAfter(failed: EventStreamRecord, outcome: AppendOutcome): AppendOutcome.Conflict =

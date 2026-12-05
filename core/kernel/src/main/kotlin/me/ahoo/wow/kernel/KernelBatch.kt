@@ -385,12 +385,14 @@ private val logger = KotlinLogging.logger(Kernel::class.java.name)
 
 /**
  * [own], the outcome of a stream behind one of its batch that did not commit, when it may have committed with it: own
- * unknown, behind streams none of which [surely] did not commit. A stream that may have committed is never undone, as on
- * the single path: it is answered unknown, as execute answers it, not read again, since the read that left the one
- * before it unknown failed or found nothing. Null when it surely was not appended.
+ * unknown, behind streams none of which [surely] did not commit, or committed, which the log holds whatever came
+ * before it (a write that carried it, the one before it left unknown by a read that failed). A stream that may have
+ * committed is never undone, as on the single path: an unknown one is answered unknown, as execute answers it, not read
+ * again, since the read that left the one before it unknown failed or found nothing. Null when it surely was not
+ * appended.
  */
 private fun behindStopped(own: AppendOutcome, surely: Boolean): AppendOutcome? =
-    own.takeIf { !surely && it is AppendOutcome.Unknown }
+    own.takeIf { it is AppendOutcome.Committed || !surely && it is AppendOutcome.Unknown }
 
 /**
  * Throws [failure], which abandons this attempt of [command] while it is decided in a batch, once it is compensated:
