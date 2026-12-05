@@ -228,7 +228,7 @@ class FilterOperatorSpecTest {
     }
 
     @Test
-    fun `a rewritten node costs no less than any node it is lowered to`() {
+    fun `a rewritten node costs no less and asks no less than the nodes it is lowered to`() {
         // A node each rewriting operator changes, keyed by operator: a new rewrite must name one here.
         val rewritten = mapOf(
             FilterOperator.EQ to EqualFilter(F, null),
@@ -245,16 +245,13 @@ class FilterOperatorSpecTest {
             // The entry budget judges the node as submitted, and the store runs what it is lowered to.
             node.spec.cost(node).assert().describedAs("${node.operator} cost, lowered to $lowered")
                 .isGreaterThanOrEqualTo(nodes.maxOf { it.spec.cost(it) })
-            node.operator to (node.spec.requiredCapability(node) to nodes.mapNotNull { it.spec.requiredCapability(it) })
+            node.operator to (node.spec.requiredCapabilities(node) to nodes.mapNotNull { it.spec.requiredCapability(it) })
         }
-        // What a submitted node asks of its field against what its lowered nodes ask. Reported, not decided here:
-        // IS_NOT_EMPTY_STRING asks EXACT_MATCH, and the IS_NOT_NULL it is lowered to asks PRESENCE besides.
-        capabilities.filterValues { (asked, lowered) -> lowered.toSet() != setOfNotNull(asked) }.assert().isEqualTo(
-            mapOf(
-                FilterOperator.IS_NOT_EMPTY_STRING to
-                    (QueryCapability.EXACT_MATCH to listOf(QueryCapability.PRESENCE, QueryCapability.EXACT_MATCH)),
-            ),
-        )
+        // A submitted node asks of its field what its lowered nodes ask (#7635), so the description offers an operator
+        // only where admission takes it.
+        capabilities.filterValues { (asked, lowered) -> lowered.toSet() != asked }.assert().isEmpty()
+        FilterOperator.IS_NOT_EMPTY_STRING.spec.baseCapabilities.assert()
+            .isEqualTo(setOf(QueryCapability.EXACT_MATCH, QueryCapability.PRESENCE))
     }
 
     /** [node] and, under a logical node, every node beneath it. */
