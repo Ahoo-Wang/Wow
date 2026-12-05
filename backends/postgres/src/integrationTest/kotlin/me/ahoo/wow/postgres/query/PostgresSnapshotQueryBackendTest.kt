@@ -36,6 +36,7 @@ import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.OUT_OF_RANGE_REFUSED
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_UNIT
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_START
+import me.ahoo.wow.query.tck.SnapshotMatrixCases
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
@@ -56,6 +57,10 @@ class PostgresSnapshotQueryBackendTest : QueryBackendSpec() {
         GAP_MID_UNIT,
         // float8 fails the statement on an overflow or an underflow: the query is refused (wow.query.out-of-range).
         OUT_OF_RANGE_REFUSED,
+        // A statement binds at most 65,535 values, and a containment of a collection binds one per value.
+        SnapshotMatrixCases.MANY_LONG_LIST_REFUSED,
+        // Its text holds no NUL, so a group keyed by one cannot be answered.
+        SnapshotMatrixCases.NUL_TEXT_REFUSED,
     )
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =

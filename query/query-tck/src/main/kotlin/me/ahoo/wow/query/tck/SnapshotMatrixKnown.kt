@@ -63,14 +63,17 @@ internal object SnapshotMatrixKnown {
     /** T-F7 (#7591, decided plain terms): `-word` and quoted text in a TERMS search. */
     val SEARCH_TERMS = QueryMatrixRow("search-terms-operators")
 
-    /** T-F8 (#7592, decided: rows, or a refusal at admission where the store cannot plan it). */
+    /** T-F8 (#7592, decided: rows, or refused before any request where the store cannot plan it). */
     val SEARCH_UNDER_OR = QueryMatrixRow("search-under-or")
 
     /** T-F11 (#7594): a NUL and an unpaired surrogate in `contains`, `starts-with` and `ends-with`. */
     val LITERAL_CONTROLS = QueryMatrixRow("literal-nul-surrogate")
 
-    /** #7915 and #7934: an `in` and an `ids` of more values than a store's request holds. */
+    /** #7915 and #7934: an `in`, an `ids` and a `contains-all` of more values than a store's request holds. */
     val LONG_LISTS = QueryMatrixRow("long-lists")
+
+    /** A NUL in a group's `missingKey`, a key the store answers with. */
+    val NUL_MISSING_KEY = QueryMatrixRow("nul-missing-key")
 
     /** #7594: a NUL in the operand of an equality, a membership and a range of a text field. */
     val NUL_OPERANDS = QueryMatrixRow("nul-operands")
@@ -102,6 +105,7 @@ internal object SnapshotMatrixKnown {
         LITERAL_CONTROLS,
         NUL_OPERANDS,
         LONG_LISTS,
+        NUL_MISSING_KEY,
         KEYSET_NULLS,
         UNINDEXED_SORT,
         EQ_NULL,
@@ -200,9 +204,10 @@ internal object SnapshotMatrixKnown {
         SEARCH_UNDER_OR.key to rows("beta", "delta"),
         // The reference's: a NUL matches nothing; an unpaired surrogate, which is no text, is refused at admission.
         LITERAL_CONTROLS.key to literals("[]"),
-        // Rows where the store takes the lists; refused before any request where it cannot
-        // (`SnapshotMatrixCases.LONG_LIST_REFUSED`, Elasticsearch's terms query, #7915): [longListRefused].
-        LONG_LISTS.key to rows("in [beta]", "ids [beta]"),
+        // Rows where the store takes the lists; refused before any request where it cannot: [longLists].
+        LONG_LISTS.key to longLists(emptySet()),
+        // The reference keys the record without a status by the missing key, NUL and all.
+        NUL_MISSING_KEY.key to rows("""{n:1,status:"a\u0000b"}""", """{n:2,status:"NEW"}"""),
         // Text compares by code point, a NUL the least: "a" < "a\u0000b" < "ab". No stored name holds a NUL.
         NUL_OPERANDS.key to rows(
             "eq []",
@@ -225,11 +230,19 @@ internal object SnapshotMatrixKnown {
         OFFSET_PAST_CLOCK.key to QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.VALUE_MISMATCH),
     )
 
-    /** [LONG_LISTS] where the store refuses both lists (Elasticsearch's snapshot id is a keyword: a terms query too). */
-    val longListRefused = rows(
-        "in refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}",
-        "ids refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}",
-    )
+    /**
+     * [LONG_LISTS] with the lists labelled in [refused] refused before any request (`SnapshotMatrixCases`'s
+     * `LONG_LIST_REFUSED`: Elasticsearch's terms query, its snapshot id a keyword; `MANY_LONG_LIST_REFUSED`:
+     * PostgreSQL's bound values).
+     */
+    fun longLists(refused: Set<String>): QueryAnswer {
+        val answers = listOf("in" to "[beta]", "ids" to "[beta]", "tags-in" to "[tagged]", "contains-all" to "[]")
+        return QueryAnswer.Rows(
+            answers.map { (label, answer) ->
+                if (label in refused) "$label refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}" else "$label $answer"
+            },
+        )
+    }
 
     /** The answers of [LITERAL_CONTROLS]: [nul] for each NUL operand, a refusal at admission for each surrogate. */
     private fun literals(nul: String) = QueryAnswer.Rows(

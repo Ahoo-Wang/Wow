@@ -188,6 +188,7 @@ internal object ElasticsearchFilterCompiler {
             }
         }
         is ContainsAllFilter -> {
+            requireClauseCount(filter.values.size, filter.field)
             val values = filter.values.map { admitted.operand(filter.field, it).fieldValue() }
             termsSet {
                 it.field(admitted.physicalPath(filter.field))
@@ -294,6 +295,27 @@ internal object ElasticsearchFilterCompiler {
             ).rejection()
         }
     }
+
+    /**
+     * Refuses a `terms_set` of more than [MAX_CLAUSE_COUNT] values here, before any request, as the storage's limit
+     * ([QueryViolation.StorageUnsupported]): each of its terms is a clause, and a node fails a query of more clauses
+     * than its `maxClauseCount` (`query_shard_exception`). Several `contains-all` of one query add up on the node and
+     * are not bounded together.
+     */
+    private fun requireClauseCount(count: Int, field: QueryField<*>) {
+        if (count > MAX_CLAUSE_COUNT) {
+            throw QueryViolation.StorageUnsupported(
+                "a contains-all of $count values, past the $MAX_CLAUSE_COUNT clauses every Elasticsearch node takes",
+                field,
+            ).rejection()
+        }
+    }
+
+    /**
+     * The most values a `terms_set` takes: the least `maxClauseCount` an Elasticsearch node sets, which it derives from
+     * its heap and its search threads and never sets below 1,024. Fixed, as [MAX_TERMS_COUNT] is.
+     */
+    const val MAX_CLAUSE_COUNT: Int = 1_024
 
     /**
      * The most values a `terms` query takes: Elasticsearch's default `index.max_terms_count`. The bound is fixed: an

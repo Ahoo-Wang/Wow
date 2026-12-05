@@ -26,6 +26,7 @@ import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.ContainsFilter
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.DerivedExpression
@@ -446,20 +447,37 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     }
 
     @Test
-    fun `matrix - an in and an ids of more values than a store's request holds`() = blocking {
-        val fixture = given(names("Beta", "Delta"))
-        val row = SnapshotMatrixKnown.LONG_LISTS
-        val expected = if (LONG_LIST_REFUSED in semanticDivergences) {
-            SnapshotMatrixKnown.longListRefused
-        } else {
-            SnapshotMatrixKnown.expected(row.key)
+    fun `matrix - an in, an ids and a contains-all of more values than a store's request holds`() = blocking {
+        val fixture = given(names("Beta", "Delta") + snapshot("tagged", """{"name":"Tagged","probeTags":["Beta"]}"""))
+        val refused = buildSet {
+            if (LONG_LIST_REFUSED in semanticDivergences) addAll(listOf("in", "ids", "tags-in", "contains-all"))
+            if (MANY_LONG_LIST_REFUSED in semanticDivergences) addAll(listOf("tags-in", "contains-all"))
         }
         val values = longList("Beta")
-        cell(row, expected) {
+        val tags = QueryField("state.probeTags")
+        cell(SnapshotMatrixKnown.LONG_LISTS, SnapshotMatrixKnown.longLists(refused)) {
             listOf(
                 "in" to InFilter(NAME, values),
                 "ids" to IdsFilter(values.map(String::lowercase)),
+                // A collection: one containment of each value on PostgreSQL, a value of its own each.
+                "tags-in" to InFilter(tags, values),
+                "contains-all" to ContainsAllFilter(tags, values),
             ).map { (label, filter) -> "$label ${outcome(answerOf { fixture.ids(filter).sorted() })}" }
+        }
+    }
+
+    @Test
+    fun `matrix - a NUL in a group's missing key`() = blocking {
+        val fixture = given(names("Beta", "Delta") + snapshot("bare", """{"name":"Bare"}"""))
+        val row = SnapshotMatrixKnown.NUL_MISSING_KEY
+        val expected = SnapshotMatrixKnown.STORAGE_REFUSED.takeIf { NUL_TEXT_REFUSED in semanticDivergences }
+        cell(row, expected ?: SnapshotMatrixKnown.expected(row.key)) {
+            fixture.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(STATUS, "status", missingKey = "a\u0000b")),
+                    metrics = listOf(AggregationMetric.Count("n")),
+                ),
+            ).map(::canonical).sorted()
         }
     }
 
@@ -586,6 +604,19 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
          * statement, #7934).
          */
         const val LONG_LIST_REFUSED: String = "filter.long-list-refused"
+
+        /**
+         * For [semanticDivergences]: a store that refuses an `in` or a `contains-all` of [LONG_LIST] values on a
+         * collection before any request (`storage-unsupported`), past the values one statement binds (PostgreSQL's
+         * 65,535, a containment of each value).
+         */
+        const val MANY_LONG_LIST_REFUSED: String = "filter.collection-long-list-refused"
+
+        /**
+         * For [semanticDivergences]: a store whose text cannot hold a NUL, which refuses before any request a query it
+         * would have to answer with one (`storage-unsupported`; PostgreSQL, a group's `missingKey`).
+         */
+        const val NUL_TEXT_REFUSED: String = "text.nul-refused"
 
         /** The values of a long list: past Elasticsearch's 65,536 terms and ClickHouse's 262,144-byte statement. */
         internal const val LONG_LIST = 70_000

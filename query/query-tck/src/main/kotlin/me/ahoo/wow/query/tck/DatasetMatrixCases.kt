@@ -79,19 +79,26 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
     fun `matrix - an in of more values than a store's request holds`() = blocking {
         val target = target(table("matrix_long_list", DatasetColumn.Type.STRING, "Beta", "Delta"))
         val expected = if (SnapshotMatrixCases.LONG_LIST_REFUSED in semanticDivergences) {
-            QueryAnswer.Rows(listOf("in refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}"))
+            QueryAnswer.Rows(listOf("in", "wide in").map { "$it refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}" })
         } else {
             EXPECTED.getValue(LONG_LIST.key)
         }
-        val values = SnapshotMatrixCases.longList("Beta")
+        // Many short values; and a few long ones, each within a parameter's bound and the statement short, their
+        // parameters past the request URI ClickHouse reads.
+        val lists = listOf(
+            "in" to SnapshotMatrixCases.longList("Beta"),
+            "wide in" to listOf("Beta") + (1..WIDE_VALUES).map { "w$it".padEnd(WIDE_VALUE_LENGTH, 'w') },
+        )
         matrixCell(LONG_LIST, matrixColumn, KNOWN, expected) {
             blocking {
                 answerOf {
-                    val ids = answerOf {
-                        target.list(ListQuery(InFilter(QueryField(VALUE), values), limit = LIMIT))
-                            .map { it.path(ID).asString() }
+                    lists.map { (label, values) ->
+                        val ids = answerOf {
+                            target.list(ListQuery(InFilter(QueryField(VALUE), values), limit = LIMIT))
+                                .map { it.path(ID).asString() }
+                        }
+                        "$label ${outcome(ids)}"
                     }
-                    listOf("in ${outcome(ids)}")
                 }
             }
         }
@@ -343,6 +350,10 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         /** #7934 and #7915: an `in` of more values than a store's request holds. */
         val LONG_LIST = QueryMatrixRow("dataset-long-list")
 
+        /** The long values of the wide list: 9 of 120,000 characters, past 1 MiB in all. */
+        private const val WIDE_VALUES = 9
+        private const val WIDE_VALUE_LENGTH = 120_000
+
         /** #7590 (decided exact): a HAVING over a decimal column's sum a double cannot hold. */
         val HAVING = QueryMatrixRow("dataset-having-exactness")
         const val TEN_POW_16 = 1.0E16
@@ -366,8 +377,9 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                     "expression 0.07 {bucket:10.430000000000001,n:1}",
                 ),
             ),
-            // Rows where the store takes the list; refused before any request where it cannot (ClickHouse's statement).
-            LONG_LIST.key to QueryAnswer.Rows(listOf("in [r1]")),
+            // Rows where the store takes the lists; refused before any request where it cannot (ClickHouse's statement
+            // and request URI).
+            LONG_LIST.key to QueryAnswer.Rows(listOf("in [r1]", "wide in [r1]")),
             // 9999999999999999.99 is below 10^16, and not equal to it.
             HAVING.key to QueryAnswer.Rows(
                 listOf(

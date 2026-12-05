@@ -270,6 +270,24 @@ class ClickHouseDatasetStorageParsingTest {
     }
 
     @Test
+    fun `a statement should be refused past the text, a parameter or the parameters ClickHouse reads (#7934)`() {
+        fun refusal(block: SqlParameters.() -> Unit): String {
+            val refused = assertThrows<QuerySchemaValidationException> { SqlParameters().apply(block).statement("") }
+            refused.violation.assert().isInstanceOf(QueryViolation.StorageUnsupported::class.java)
+            return refused.violation!!.message
+        }
+        assertThrows<QuerySchemaValidationException> { SqlParameters().statement("x".repeat(MAX_QUERY_BYTES + 1)) }
+        SqlParameters().statement("x".repeat(MAX_QUERY_BYTES)).sql.length.assert().isEqualTo(MAX_QUERY_BYTES)
+        // A value bound by any caller, a group's missing key too: a space is percent-encoded, three bytes.
+        refusal { bind(" ".repeat(ClickHouseFilterCompiler.MAX_PARAMETER_BYTES / 3 + 1), "String") }
+            .assert().contains("a ClickHouse query parameter holds")
+        // Nine values each within a parameter's bound, past 1 MiB in all.
+        refusal { repeat(9) { bind("w".repeat(120_000), "String") } }.assert().contains("in the request's URI")
+        val within = SqlParameters().apply { repeat(7) { bind("w".repeat(120_000), "String") } }.statement("")
+        within.parameters.size.assert().isEqualTo(7)
+    }
+
+    @Test
     fun `the metadata should be read again only once its time to live has passed`() = runBlocking {
         var now = 0L
         var reads = 0
