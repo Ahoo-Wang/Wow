@@ -100,8 +100,9 @@ class Expectations<S : Any> @InternalWowApi constructor(
         val results = results
         if (results[key] != value) {
             // Named as Wow's JSON writes them, as a node answers them: never a write-only value.
+            val got = StructuralDiff.json(results[key])
             throw AssertionError(
-                "Expected the result $key = ${StructuralDiff.json(value)} but got ${StructuralDiff.json(results[key])} " +
+                "Expected the result $key = ${StructuralDiff.json(value)} but got $got " +
                     "(results: ${StructuralDiff.json(results)}).",
             )
         }
