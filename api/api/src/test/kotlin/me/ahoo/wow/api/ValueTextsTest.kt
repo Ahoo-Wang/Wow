@@ -87,6 +87,15 @@ class ValueTextsTest {
         val snapshot = Snapshot.of(ref, 1, Scope.NONE, emptyMap(), false, null, 1, 2, Locker("l-1", secret))
         listOf(stream, snapshot, Positioned.of(snapshot, "p-1")).map { it.toString() }.forEach { it.holdsNoValue() }
         snapshot.toString().assert().contains("state=${Locker::class.java.name}")
+        // A dataset's or a dynamic query's row, any type, named by its class.
+        val row = mapOf("pin" to secret)
+        Positioned.of(row, "p-1").toString().assert().isEqualTo("Positioned(row=${row.javaClass.name}, position=p-1)")
+        // Equal by every member still: the text alone changed.
+        val other = Locker("l-1", "4321")
+        PublishedEvent.of("locked", 1, "{}").assert().isNotEqualTo(PublishedEvent.of("locked", 1, """{"pin":1}"""))
+        event.assert().isNotEqualTo(CommittedEvent.of("locked", 1, Locked("l-1", "4321")))
+        snapshot.assert().isNotEqualTo(Snapshot.of(ref, 1, Scope.NONE, emptyMap(), false, null, 1, 2, other))
+        Positioned.of(row, "p-1").assert().isNotEqualTo(Positioned.of(mapOf("pin" to "4321"), "p-1"))
     }
 
     @Test
@@ -98,6 +107,9 @@ class ValueTextsTest {
                 "Rejected(rejection=Rejection(code=shop.locker.closed, message=closed, extensions={}), " +
                     "events=[${Locked::class.java.name}])",
             )
+        // Equal by its events still: the text alone changed.
+        Decision.Events.of(listOf(Locked("l-1", secret))).assert()
+            .isNotEqualTo(Decision.Events.of(listOf(Locked("l-1", "4321"))))
     }
 
     @Test
@@ -115,5 +127,7 @@ class ValueTextsTest {
         listOf(result(), WaitSignal(waitId = "w-1", result = result()), receipt).map { it.toString() }.forEach {
             it.holdsNoValue().contains("results=[pin, slot]")
         }
+        // Equal by the results' values still: the text alone changed.
+        result().assert().isNotEqualTo(result().copyWith(results = mapOf("pin" to "4321", "slot" to 3)))
     }
 }

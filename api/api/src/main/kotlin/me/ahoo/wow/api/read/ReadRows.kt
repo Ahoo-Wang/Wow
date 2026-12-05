@@ -186,7 +186,8 @@ class Positioned<out R : Any> @InternalWowApi constructor(val row: R, val positi
 
     override fun hashCode(): Int = listOf(row, position).hashCode()
 
-    override fun toString(): String = "Positioned(row=$row, position=$position)"
+    // The row named by its class: a state or a dataset row holds the domain's data.
+    override fun toString(): String = "Positioned(row=${row.javaClass.name}, position=$position)"
 
     companion object {
         /** A Positioned of the given fields; parameters added later come last, with a default. */
