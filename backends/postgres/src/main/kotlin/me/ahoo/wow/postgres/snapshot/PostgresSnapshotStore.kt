@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres.snapshot
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -32,6 +33,7 @@ import me.ahoo.wow.postgres.inTransaction
 import me.ahoo.wow.postgres.jdbc
 import me.ahoo.wow.postgres.jdbcRead
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
@@ -136,6 +138,16 @@ class PostgresSnapshotStore(
         }
     }
 
+    /**
+     * [failure], making sure of one aggregate type's tables in a batch ([saveAll]), translated ([PostgresFailures]), as
+     * that type's own: a schema the store refuses (a missing table under `ddl: validate`, a format it does not hold)
+     * fails the type's snapshots, as each one's [save] would. PostgreSQL unavailable fails the whole call instead.
+     */
+    private fun typeOwn(failure: Exception): Exception {
+        if (failure is CancellationException || failure is StorageUnavailableException) throw failure
+        return failure
+    }
+
     /** Whether [aggregateName]'s table was removed under its record ([SnapshotTable.removed]): it is not indexed. */
     internal fun removed(aggregateName: String): Boolean = tables(aggregateName).let { aggregateName in removed }
 
@@ -203,7 +215,12 @@ class PostgresSnapshotStore(
      * nothing: the rounds run again statement by statement in autocommit, where such a statement's snapshots are saved
      * one by one, so the one refused is [SnapshotSaveOutcome.Failed] alone. Any other failure is thrown, and nothing of
      * the batch was written.
+     *
+     * A type whose tables cannot be made sure of (missing under `ddl: validate`, a format the store does not hold)
+     * fails its own snapshots, each as its [save] would, before any write; the batch's other types are written, and a
+     * batch of only such types takes no connection. PostgreSQL unavailable is thrown for the whole call.
      */
+    @Suppress("TooGenericExceptionCaught") // Whatever making sure of one type's schema throws is that type's (typeOwn).
     override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
         // A write the snapshot subscription clocks: marked from its entry to its connection given back, the commit's
         // round trip and a refusal's mark among the release.
@@ -211,15 +228,27 @@ class PostgresSnapshotStore(
         return dispatcher.jdbc {
             marks?.onThread()
             snapshots.forEach { require(it.ref.type.context == context) { "${it.ref} is not in context $context." } }
-            val tablesOf = snapshots.map { it.ref.type.name }.distinct().associateWith(::tables)
-            if (snapshots.isEmpty()) {
-                emptyList()
+            val tablesOf = HashMap<String, PostgresSnapshotTables>()
+            val refused = HashMap<String, Exception>()
+            snapshots.map { it.ref.type.name }.distinct().forEach { aggregate ->
+                // A type whose tables this call could not make sure of fails alone, as its save would.
+                try {
+                    tablesOf[aggregate] = tables(aggregate)
+                } catch (failure: SQLException) {
+                    refused[aggregate] = typeOwn(PostgresFailures.translate(failure))
+                } catch (failure: RuntimeException) {
+                    refused[aggregate] = typeOwn(failure)
+                }
+            }
+            if (tablesOf.isEmpty()) {
+                // Empty, or every type refused: answered without a connection.
+                snapshots.map { SnapshotSaveOutcome.Failed(refused.getValue(it.ref.type.name)) }
             } else {
                 dataSource.autoCommitted { connection ->
                     marks?.acquired()
                     try {
                         inTransaction(connection, asynchronous = covered) { bound ->
-                            saveRounds(bound, tablesOf, snapshots, alone = false, marks)
+                            saveRounds(bound, tablesOf, refused, snapshots, alone = false, marks)
                         }
                     } catch (failure: SQLException) {
                         // A table dropped under a running node, its record kept, was removed: the rounds run again,
@@ -227,7 +256,7 @@ class PostgresSnapshotStore(
                         val missed = failure.sqlState == UNDEFINED_TABLE &&
                             tablesOf.keys.count { removed.missed(connection, it) } > 0
                         if (!missed) PostgresFailures.refusedOrThrow(failure)
-                        saveRounds(connection, tablesOf, snapshots, alone = true, marks)
+                        saveRounds(connection, tablesOf, refused, snapshots, alone = true, marks)
                     }
                 }.also { marks?.released() }
             }
@@ -241,6 +270,7 @@ class PostgresSnapshotStore(
     private fun saveRounds(
         connection: Connection,
         tablesOf: Map<String, PostgresSnapshotTables>,
+        refused: Map<String, Exception>,
         snapshots: List<SnapshotRecord>,
         alone: Boolean,
         marks: StoreCallMarks?,
@@ -248,6 +278,10 @@ class PostgresSnapshotStore(
         val outcomes = arrayOfNulls<SnapshotSaveOutcome>(snapshots.size)
         SnapshotSaveOutcome.rounds(snapshots).forEach { round ->
             round.groupBy { snapshots[it].ref.type.name }.toSortedMap().forEach { (aggregate, indexes) ->
+                refused[aggregate]?.let { failure ->
+                    indexes.forEach { outcomes[it] = SnapshotSaveOutcome.Failed(failure) }
+                    return@forEach
+                }
                 if (aggregate in removed) {
                     indexes.forEach { outcomes[it] = SnapshotSaveOutcome.of(false) }
                     return@forEach

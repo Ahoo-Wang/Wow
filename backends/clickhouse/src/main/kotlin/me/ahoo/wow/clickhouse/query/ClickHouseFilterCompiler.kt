@@ -409,13 +409,18 @@ internal class ClickHouseFilterCompiler(
         private const val ENCODED_BYTE = 3
 
         /**
-         * The length of [value] in the form field the client sends a parameter in: an unreserved ASCII character
-         * (a letter, a digit, `-._~`) as it is, every other byte of its UTF-8 percent-encoded, `%XX`.
+         * The length of [value] in the form field the client sends a parameter in. The client escapes a text first
+         * (`\` as `\\`, a tab as `\t`, a newline as `\n`), then sends an unreserved ASCII character (a letter, a
+         * digit, `-._~`) as it is and every other byte of its UTF-8 percent-encoded, `%XX`.
          */
-        fun encodedLength(value: String): Int = value.toByteArray(Charsets.UTF_8).sumOf { byte ->
+        fun encodedLength(value: String): Int = escaped(value).toByteArray(Charsets.UTF_8).sumOf { byte ->
             val char = byte.toInt().toChar()
             if (byte >= 0 && (char.isLetterOrDigit() || char in UNRESERVED)) 1 else ENCODED_BYTE
         }
+
+        /** [value] as the client escapes a text parameter before it encodes it. */
+        private fun escaped(value: String): String =
+            value.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n")
 
         private const val NANO_DIGITS = 9
         private const val MILLI_DIGITS = 3

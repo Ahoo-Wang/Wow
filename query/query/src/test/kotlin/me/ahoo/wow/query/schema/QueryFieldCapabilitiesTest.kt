@@ -125,6 +125,16 @@ class QueryFieldCapabilitiesTest {
     }
 
     @Test
+    fun `an operator lowered to a presence check is offered only where the field grants presence`() {
+        // A ClickHouse column that is not Nullable grants EXACT_MATCH without PRESENCE (#7635).
+        val exactOnly = compile(boundSchemaFixture(root, fieldCapabilities = setOf(QueryCapability.EXACT_MATCH)))
+        val name = effective("name", exactOnly)
+        name.operators.assert().contains(FilterOperator.EQ, FilterOperator.IS_EMPTY_STRING)
+            .doesNotContain(FilterOperator.IS_NOT_EMPTY_STRING, FilterOperator.IS_NOT_NULL)
+        effective("name").operators.assert().contains(FilterOperator.IS_NOT_EMPTY_STRING)
+    }
+
+    @Test
     fun `an element scope is an array of objects whose fields lie in it`() {
         val items = effective("items")
         items.granted.assert().contains(QueryCapability.ELEMENT_SCOPE)

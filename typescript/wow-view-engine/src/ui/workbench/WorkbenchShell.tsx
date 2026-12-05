@@ -212,7 +212,8 @@ export interface WorkbenchShellProps {
   resultPending?: boolean;
   /**
    * The warnings to show. Left out, every one the view reports, plus what
-   * this result says about itself (`resultIssues`): a summary row that fell
+   * this result says about itself, judged for the chart the draft draws
+   * (`drawnResultIssues`): a summary row that fell
    * back to the page, a grouping that filled its limit, are facts about the
    * numbers below, and they outlive the next keystroke because they ride
    * with the result rather than with the draft's admission.

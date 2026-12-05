@@ -259,7 +259,7 @@ internal class AttemptScope(
  * Whether [failure] is a fatal error of the JVM, the node's to handle rather than the attempt's: a [VirtualMachineError]
  * but a [StackOverflowError], which unwinds its own thread alone (the runtime's `NodeFatals.isFatal`).
  */
-private fun isFatal(failure: Throwable): Boolean = failure is VirtualMachineError && failure !is StackOverflowError
+internal fun isFatal(failure: Throwable): Boolean = failure is VirtualMachineError && failure !is StackOverflowError
 
 /** The kernel's logger: an attempt's warnings are the kernel's. */
 private val logger = KotlinLogging.logger(Kernel::class.java.name)

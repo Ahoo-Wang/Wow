@@ -176,6 +176,8 @@ class RejectedStreamHopsTest {
                 derived = listOf(command.id),
                 signalTime = NOW,
             )
+            val place = FunctionInfo(FunctionKind.COMMAND, "shop", "order", "Place")
+            state.offer(root.copyWith(hop = Hop.committed("shop"), function = place))!!.assert().isEmpty()
             state.offer(root)!!.assert().containsExactly(root)
             state.offer(first)!!.assert().containsExactly(first)
             state.offer(second).assert().isNull()

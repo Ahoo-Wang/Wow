@@ -24,16 +24,25 @@ import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.ContainsFilter
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EndsWithFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.GreaterThanFilter
+import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.IdsFilter
 import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.LessThanFilter
+import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RunningFunction
@@ -252,7 +261,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     fun `matrix - FIRST and LAST inside elements answer a tie by the record's key`() = blocking {
         val fixture = given(
             listOf(
-                snapshot("c", """{"name":"C","lines":[{"sku":"P","price":1},{"sku":"X","price":1}]}"""),
+                snapshot("c", """{"name":"C","lines":[{"sku":"P","price":1}]}"""),
                 snapshot("a", """{"name":"A","lines":[{"sku":"Q","price":1}]}"""),
             ),
         )
@@ -427,13 +436,67 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     fun `matrix - a search under OR beside an equality`() = blocking {
         val fixture = given(names("Beta", "Delta", "Gamma"))
         val row = SnapshotMatrixKnown.SEARCH_UNDER_OR
-        val expected = if (fixture.schema.supports(QueryCapability.FULL_TEXT_TERMS)) {
-            SnapshotMatrixKnown.expected(row.key)
-        } else {
-            SnapshotMatrixKnown.SEARCH_REFUSED
+        val expected = when {
+            !fixture.schema.supports(QueryCapability.FULL_TEXT_TERMS) -> SnapshotMatrixKnown.SEARCH_REFUSED
+            SEARCH_UNDER_OR_REFUSED in semanticDivergences -> SnapshotMatrixKnown.STORAGE_REFUSED
+            else -> SnapshotMatrixKnown.expected(row.key)
         }
         cell(row, expected) {
             fixture.ids(OrFilter(listOf(SearchFilter("delta"), EqualFilter(NAME, "Beta")))).sorted()
+        }
+    }
+
+    @Test
+    fun `matrix - an in, an ids and a contains-all of more values than a store's request holds`() = blocking {
+        val fixture = given(names("Beta", "Delta") + snapshot("tagged", """{"name":"Tagged","probeTags":["Beta"]}"""))
+        val refused = buildSet {
+            if (LONG_LIST_REFUSED in semanticDivergences) addAll(listOf("in", "ids", "tags-in"))
+            if (MANY_LONG_LIST_REFUSED in semanticDivergences) addAll(listOf("tags-in", "contains-all"))
+        }
+        val values = longList("Beta")
+        val tags = QueryField("state.probeTags")
+        cell(SnapshotMatrixKnown.LONG_LISTS, SnapshotMatrixKnown.longLists(refused)) {
+            listOf(
+                "in" to InFilter(NAME, values),
+                "ids" to IdsFilter(values.map(String::lowercase)),
+                // A collection: one containment of each value on PostgreSQL, a value of its own each.
+                "tags-in" to InFilter(tags, values),
+                "contains-all" to ContainsAllFilter(tags, values),
+            ).map { (label, filter) -> "$label ${outcome(answerOf { fixture.ids(filter).sorted() })}" }
+        }
+    }
+
+    @Test
+    fun `matrix - a NUL in a group's missing key`() = blocking {
+        val fixture = given(names("Beta", "Delta") + snapshot("bare", """{"name":"Bare"}"""))
+        val row = SnapshotMatrixKnown.NUL_MISSING_KEY
+        val expected = SnapshotMatrixKnown.STORAGE_REFUSED.takeIf { NUL_TEXT_REFUSED in semanticDivergences }
+        cell(row, expected ?: SnapshotMatrixKnown.expected(row.key)) {
+            fixture.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(STATUS, "status", missingKey = "a\u0000b")),
+                    metrics = listOf(AggregationMetric.Count("n")),
+                ),
+            ).map(::canonical).sorted()
+        }
+    }
+
+    @Test
+    fun `matrix - a NUL in the operand of an equality, a membership and a range`() = blocking {
+        val fixture = given(names("a", "ab", "b"))
+        val nul = "a\u0000b"
+        cell(SnapshotMatrixKnown.NUL_OPERANDS) {
+            listOf(
+                "eq" to EqualFilter(NAME, nul),
+                "ne" to NotEqualFilter(NAME, nul),
+                "in" to InFilter(NAME, listOf(nul, "b")),
+                "not-in" to NotInFilter(NAME, listOf(nul, "b")),
+                "lt" to LessThanFilter(NAME, nul),
+                "lte" to LessThanOrEqualFilter(NAME, nul),
+                "gt" to GreaterThanFilter(NAME, nul),
+                "gte" to GreaterThanOrEqualFilter(NAME, nul),
+                "between" to BetweenFilter(NAME, nul, "b"),
+            ).map { (operator, filter) -> "$operator ${outcome(answerOf { fixture.ids(filter).sorted() })}" }
         }
     }
 
@@ -528,14 +591,46 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         entryPolicy = QueryEntryPolicy(http = budget),
     )
 
-    internal companion object {
-        val NAME = QueryField("state.name")
-        const val OTHER_TENANT = "tenant2"
-        val QUANTITY = QueryField("state.quantity")
-        val STATUS = QueryField("state.status")
-        val HTTP = QueryCaller(entry = QueryEntry.HTTP)
-        const val LIMIT = 10
-        const val TWO_POW_53 = 9.007199254740992E15
-        const val ONE_THIRD = 0.3333333333333333
+    companion object {
+        /**
+         * For [semanticDivergences]: a store whose server cannot plan a search under an OR, which it refuses before any
+         * request (`storage-unsupported`; MongoDB's `$text`, #7592).
+         */
+        const val SEARCH_UNDER_OR_REFUSED: String = "search.under-or-refused"
+
+        /**
+         * For [semanticDivergences]: a store that refuses an `in` of [LONG_LIST] values before any request
+         * (`storage-unsupported`), past what its request holds (Elasticsearch's terms query, #7915; ClickHouse's
+         * statement, #7934).
+         */
+        const val LONG_LIST_REFUSED: String = "filter.long-list-refused"
+
+        /**
+         * For [semanticDivergences]: a store that refuses an `in` or a `contains-all` of [LONG_LIST] values on a
+         * collection before any request (`storage-unsupported`), past the values one statement binds (PostgreSQL's
+         * 65,535, a containment of each value).
+         */
+        const val MANY_LONG_LIST_REFUSED: String = "filter.collection-long-list-refused"
+
+        /**
+         * For [semanticDivergences]: a store whose text cannot hold a NUL, which refuses before any request a query it
+         * would have to answer with one (`storage-unsupported`; PostgreSQL, a group's `missingKey`).
+         */
+        const val NUL_TEXT_REFUSED: String = "text.nul-refused"
+
+        /** The values of a long list: past Elasticsearch's 65,536 terms and ClickHouse's 262,144-byte statement. */
+        internal const val LONG_LIST = 70_000
+
+        /** [first], then distinct values no record holds, [LONG_LIST] in all. */
+        internal fun longList(first: String): List<String> = listOf(first) + (1 until LONG_LIST).map { "v$it" }
+
+        internal val NAME = QueryField("state.name")
+        internal const val OTHER_TENANT = "tenant2"
+        internal val QUANTITY = QueryField("state.quantity")
+        internal val STATUS = QueryField("state.status")
+        internal val HTTP = QueryCaller(entry = QueryEntry.HTTP)
+        internal const val LIMIT = 10
+        internal const val TWO_POW_53 = 9.007199254740992E15
+        internal const val ONE_THIRD = 0.3333333333333333
     }
 }

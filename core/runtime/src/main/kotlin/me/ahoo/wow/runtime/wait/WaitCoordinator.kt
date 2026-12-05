@@ -66,7 +66,9 @@ import kotlin.coroutines.CoroutineContext
  *   subscription it names, which finds the wait context on the log entry.
  * - The results the decide function put come with the command's commit, at COMMITTED, from this node's
  *   execution or the owner's forward reply; each later hop's result of that command carries them, whichever node's
- *   subscription signalled it, so the default wait ends with them at the snapshot (see [WaitState]).
+ *   subscription signalled it, so the default wait ends with them at the snapshot (see [WaitState]). A later hop
+ *   whose signal comes before its command's commit waits for that commit, for [HOLD_GRACE_MILLIS] at most: one whose
+ *   commit does not reach the wait by then is answered as reached, as it would have been at once.
  * - A rejection or failure ends the wait at once. A command that changed nothing reaches its later hops at once:
  *   there is no entry for a subscription to handle.
  * - A duplicate request cannot be signalled again: its later hops happened, or will, under the first
@@ -298,7 +300,9 @@ class WaitCoordinator(
         val timeout = minOf(command.wait.timeout, options.maxTimeout)
         val deadline = clock.millis() + timeout.inWholeMilliseconds
         val waitId = waitIds()
-        val waiting = registry.register(waitId, chain.hops, command.id, options.maxRegistered)
+        // A hold for a commit ends at its grace, or at the deadline when that comes first (WaitState.holders).
+        val grace = Grace(deadlines, deadline, clock)
+        val waiting = registry.register(waitId, chain.hops, command.id, options.maxRegistered, grace)
         if (waiting == null) {
             // Over the node's waits: refused before it runs, as a busy node refuses it.
             observer.observed(ObservedEvent.Refused(command.ref.type, ResultCodes.BUSY))
@@ -470,9 +474,9 @@ class WaitCoordinator(
             waiting.expire(clock.millis(), ::timedOut)
             return
         }
-        // The later hops it reached at once first: a duplicate's commit then ends the wait (WaitState).
-        settlement.reached.forEach { waiting.offer(it) }
-        waiting.offer(settlement.committed)
+        // The later hops it reached at once first: a duplicate's commit then ends the wait (WaitState). As one, so the
+        // hop that the commit lets apply is not held for its grace in between.
+        waiting.offerAll(settlement.reached + settlement.committed)
     }
 
     /**

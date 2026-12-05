@@ -79,7 +79,7 @@ class LocalSignalSender(
 
     override suspend fun sendAll(origin: Origin, signals: List<WaitSignal>, deadline: Long) {
         if (isHere(origin)) {
-            signals.forEach { registry.signal(it) }
+            registry.signalAll(signals)
         } else {
             remote.sendAll(origin, signals, deadline)
         }

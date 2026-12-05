@@ -167,6 +167,7 @@ internal object ElasticsearchFilterCompiler {
             if (field.addressesDocumentId(nested)) {
                 ids { it.values(filter.values.map { value -> value.requiredOperandValue().toString() }) }
             } else {
+                requireTermsCount(filter.values.size, filter.field)
                 terms {
                     it.field(field).terms { terms ->
                         terms.value(
@@ -276,8 +277,29 @@ internal object ElasticsearchFilterCompiler {
         if (path.addressesDocumentId(nested)) {
             ids { it.values(values) }
         } else {
+            requireTermsCount(values.size, null)
             terms { it.field(path).terms { terms -> terms.value(values.map(FieldValue::of)) } }
         }
+
+    /**
+     * Refuses a `terms` query of more than [MAX_TERMS_COUNT] values here, before any request, as the storage's limit
+     * ([QueryViolation.StorageUnsupported]), where Elasticsearch would fail the search (`query_shard_exception`, #7915).
+     * An `ids` query has no such limit.
+     */
+    private fun requireTermsCount(count: Int, field: QueryField<*>?) {
+        if (count > MAX_TERMS_COUNT) {
+            throw QueryViolation.StorageUnsupported(
+                "a list of $count values, past the $MAX_TERMS_COUNT an Elasticsearch terms query holds",
+                field,
+            ).rejection()
+        }
+    }
+
+    /**
+     * The most values a `terms` query takes: Elasticsearch's default `index.max_terms_count`. The bound is fixed: an
+     * index whose setting is raised does not raise it, since a query is compiled without reading its index's settings.
+     */
+    const val MAX_TERMS_COUNT: Int = 65_536
 
     private const val DOCUMENT_ID_FIELD = "_id"
     private const val DATE_BEYOND_MILLIS = "date operands beyond the epoch milliseconds a long holds"

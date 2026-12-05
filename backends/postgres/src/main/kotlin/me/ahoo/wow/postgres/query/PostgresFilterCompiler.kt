@@ -143,10 +143,13 @@ internal class PostgresFilterCompiler(
         expressions.value(query.systemField(filter).physicalField, PostgresQueryType.TEXT)
 
     private fun system(filter: FilterExpression, value: String): String =
-        "${systemColumn(filter)} = ${parameters.bind(SqlParameter.Text(value))}"
+        if (value.holdsNul()) FALSE else "${systemColumn(filter)} = ${parameters.bind(SqlParameter.Text(value))}"
 
-    private fun systemIn(filter: FilterExpression, values: List<String>): String =
-        "${systemColumn(filter)} = ANY(${parameters.bind(SqlParameter.Array(TEXT_ARRAY, values))})"
+    private fun systemIn(filter: FilterExpression, values: List<String>): String {
+        val held = values.filterNot { it.holdsNul() }
+        if (held.isEmpty()) return FALSE
+        return "${systemColumn(filter)} = ANY(${parameters.bind(SqlParameter.Array(TEXT_ARRAY, held))})"
+    }
 
     private fun deletion(filter: DeletionFilter): String {
         val column = expressions.value(
@@ -183,6 +186,7 @@ internal class PostgresFilterCompiler(
     @Suppress("CyclomaticComplexMethod")
     private fun predicate(filter: FieldPredicate): String {
         val field = query.field(filter.field)
+        nulPredicate(field, filter)?.let { return it }
         return when (filter) {
             is EqualFilter -> equal(field, filter.value.json())
             is NotEqualFilter -> notEqual(field, filter.value.json())
@@ -210,6 +214,54 @@ internal class PostgresFilterCompiler(
     }
 
     private fun isNull(field: ResolvedField): String = "coalesce(jsonb_typeof(${node(field)}), 'null') = 'null'"
+
+    /**
+     * [filter] where an operand holds a NUL, which PostgreSQL's `text` and `jsonb` refuse (`22P05`), so none is bound
+     * (#7594). No stored text holds one either, and text compares by code point (`COLLATE "C"`), where a NUL is the
+     * least: an equality, a containment or a literal match of such an operand matches nothing, its negation matches
+     * as no equality would, a membership drops it, and a range compares with what precedes the first NUL (`< "a\u0000b"`
+     * is `<= "a"`, `> "a\u0000b"` is `> "a"`). `null` where no operand holds a NUL.
+     */
+    @Suppress("CyclomaticComplexMethod")
+    private fun nulPredicate(field: ResolvedField, filter: FieldPredicate): String? = when (filter) {
+        is EqualFilter -> FALSE.takeIf { filter.value.json().holdsNul() }
+        is NotEqualFilter -> TRUE.takeIf { filter.value.json().holdsNul() }
+        is InFilter -> heldMembers(filter.values)?.let { held ->
+            if (held.isEmpty()) FALSE else member(field, held)
+        }
+        is NotInFilter -> heldMembers(filter.values)?.let { held ->
+            if (held.isEmpty()) TRUE else "(${member(field, held)}) IS NOT TRUE"
+        }
+        is ContainsAllFilter -> FALSE.takeIf { filter.values.any { it.json().holdsNul() } }
+        is GreaterThanFilter -> nulRange(field, ">", filter.value)
+        is GreaterThanOrEqualFilter -> nulRange(field, ">", filter.value)
+        is LessThanFilter -> nulRange(field, "<=", filter.value)
+        is LessThanOrEqualFilter -> nulRange(field, "<=", filter.value)
+        is BetweenFilter -> if (filter.lowerBound.json().holdsNul() || filter.upperBound.json().holdsNul()) {
+            "(" + (nulRange(field, ">", filter.lowerBound) ?: range(field, ">=", filter.lowerBound.json())) +
+                " AND " + (nulRange(field, "<=", filter.upperBound) ?: range(field, "<=", filter.upperBound.json())) +
+                ")"
+        } else {
+            null
+        }
+        is ContainsFilter -> FALSE.takeIf { filter.value.holdsNul() }
+        is StartsWithFilter -> FALSE.takeIf { filter.value.holdsNul() }
+        is EndsWithFilter -> FALSE.takeIf { filter.value.holdsNul() }
+        else -> null
+    }
+
+    /** The operands of a membership without those holding a NUL, or `null` where none holds one. */
+    private fun heldMembers(values: List<Any?>): List<JsonNode>? {
+        val operands = values.map { it.json() }
+        return operands.filterNot { it.holdsNul() }.takeIf { it.size != operands.size }
+    }
+
+    /** A range on a text [operand] holding a NUL, as [operator] on what precedes the NUL; `null` for any other. */
+    private fun nulRange(field: ResolvedField, operator: String, operand: Any?): String? {
+        val node = operand.json()
+        if (!node.isString || !node.holdsNul()) return null
+        return range(field, operator, nodes.textNode(node.stringValue().substringBefore(NUL)))
+    }
 
     /** Admission lowers an `EQ` or `NE` of `null` to `IS_NULL` / `IS_NOT_NULL`, so [operand] is never null here. */
     private fun equal(field: ResolvedField, operand: JsonNode): String = when {
@@ -427,6 +479,19 @@ internal class PostgresFilterCompiler(
             ComparisonOperator.GTE -> ">="
             ComparisonOperator.LT -> "<"
             ComparisonOperator.LTE -> "<="
+        }
+
+        /** The character PostgreSQL's `text` and `jsonb` refuse (#7594). */
+        private const val NUL = '\u0000'
+
+        /** Whether this text holds a NUL. */
+        fun String.holdsNul(): Boolean = indexOf(NUL) >= 0
+
+        /** Whether this operand holds a NUL, in a text or in an element of an array. */
+        fun JsonNode.holdsNul(): Boolean = when {
+            isString -> stringValue().holdsNul()
+            isArray -> values().any { it.holdsNul() }
+            else -> false
         }
 
         /** A filter operand as the JSON a record stores it as. */

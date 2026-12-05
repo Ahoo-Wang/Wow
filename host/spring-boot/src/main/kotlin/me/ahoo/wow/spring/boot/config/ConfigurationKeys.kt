@@ -120,7 +120,9 @@ class ConfigurationKeys(
         val kinds = refusals.groupBy { it.kind }
         val message = listOfNotNull(
             kinds[Kind.UNKNOWN]?.let { "Unknown Wow configuration keys: ${linesOf(it)}. Nothing reads them." },
-            kinds[Kind.UNREADABLE]?.let { "Wow configuration values that cannot be read: ${linesOf(it)}." },
+            kinds[Kind.UNREADABLE]?.let {
+                "Wow configuration values that cannot be read: ${linesOf(it)}. $CONVERSIONS"
+            },
             kinds[Kind.MISREAD]?.let { "Wow configuration keys read wrongly: ${linesOf(it)}." },
             kinds[Kind.EMPTIED]?.let {
                 "Wow configuration keys under an entry given an empty value: ${linesOf(it)}. Nothing reads them: " +
@@ -430,6 +432,13 @@ class ConfigurationKeys(
 
         /** The root of Wow's keys: only the metadata's keys under it are bound, never Spring Boot's own. */
         private val WOW = ConfigurationPropertyName.of("wow")
+
+        /**
+         * Why a value an application's converter may read is refused all the same: the conditions, the environment
+         * post-processors and this check read the settings before any bean exists (#7639).
+         */
+        private const val CONVERSIONS = "Wow reads its settings with Spring Boot's conversions alone; an " +
+            "application's converters do not reach them."
 
         /** Why a variable of the application's own under a Wow group is refused too, and what to do. */
         const val VARIABLES: String = "An environment variable under a Wow group is read as configuration; rename a " +
