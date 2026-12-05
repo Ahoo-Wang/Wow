@@ -27,22 +27,32 @@ internal class PeerDiscoveryDuplicate(
     val found: List<PeerDiscovery>,
     val used: PeerDiscovery,
 ) {
-    /** What the node says of it: the type, each discovery found with its source, and the one used. */
+    /**
+     * What the node says of it: the type, each discovery found with its source, and the one used: the last of them,
+     * or one of another source in their place.
+     */
     val message: String
         get() = "The ${source}s ${found.map(::nameOf)} are all peer discoveries of the type $type; " +
-            "${nameOf(used)} is used, the last one found. Keep one of them."
+            if (used in found) {
+                "${nameOf(used)} is used, the last one found. Keep one of them."
+            } else {
+                "${nameOf(used)} is used in their place."
+            }
 
     companion object {
         private val logger = KotlinLogging.logger {}
 
-        /** The duplicates among [providers] of [source], each type once, the one used of each from [used]. */
+        /**
+         * The duplicates among [providers] of [source], each type once, the one used of each from [used]. A type
+         * [used] does not hold (a provider whose type changed between two reads) is passed over: this only reports.
+         */
         fun of(
             providers: List<PeerDiscovery>,
             source: String,
             used: Map<String, PeerDiscovery>,
         ): List<PeerDiscoveryDuplicate> = providers.groupBy { it.type }
             .filterValues { it.size > 1 }
-            .map { (type, found) -> PeerDiscoveryDuplicate(type, source, found, used.getValue(type)) }
+            .mapNotNull { (type, found) -> used[type]?.let { PeerDiscoveryDuplicate(type, source, found, it) } }
 
         /**
          * The one place that decides what a duplicate does: a WARN for each, the node going on with the one used

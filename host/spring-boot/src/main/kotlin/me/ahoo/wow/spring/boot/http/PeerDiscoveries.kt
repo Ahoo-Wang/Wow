@@ -87,7 +87,7 @@ internal class PeerDiscoveries(
                 (listOf(DnsPeerDiscovery(), StaticPeerDiscovery) + classpath + beans).associateBy { it.type }
             return PeerDiscoveries(
                 discoveries,
-                PeerDiscoveryDuplicate.of(classpath, "classpath", discoveries) +
+                PeerDiscoveryDuplicate.of(classpath, "classpath provider", discoveries) +
                     PeerDiscoveryDuplicate.of(beans, "bean", discoveries),
             )
         }

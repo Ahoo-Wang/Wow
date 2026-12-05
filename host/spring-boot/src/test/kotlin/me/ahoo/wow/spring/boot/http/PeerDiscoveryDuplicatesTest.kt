@@ -69,6 +69,19 @@ class PeerDiscoveryDuplicatesTest {
         )
     }
 
+    @Test
+    fun `a discovery whose type changes between two reads should be loaded as before, and not warned of`(
+        output: CapturedOutput,
+    ) {
+        val first = Shifting("a")
+        val second = Shifting("b")
+        val discoveries = PeerDiscoveries.load(javaClass.classLoader, listOf(first, second))
+        discoveries.discoveries["a"].assert().isSameAs(first)
+        discoveries.discoveries["b"].assert().isSameAs(second)
+        endpointsOf(discoveries)
+        output.out.assert().doesNotContain("are all peer discoveries")
+    }
+
     private fun endpointsOf(discoveries: PeerDiscoveries) {
         val properties = WowProperties().apply { peer.discovery = "static" }
         PeerEndpoints.of(properties, discoveries, providerSettings(), emptySet()) { null }.close()
@@ -100,6 +113,16 @@ class PeerDiscoveryDuplicatesTest {
 
     class OwnDns : Discovery("dns")
 
+    /** A discovery of [first] when its type is first read, of `k` after. */
+    class Shifting(private val first: String) : PeerDiscovery {
+        private var reads = 0
+
+        override val type: String
+            get() = if (reads++ == 0) first else "k"
+
+        override fun open(config: PeerDiscoveryConfig): PeerTargets = error("not opened")
+    }
+
     companion object {
         private val X1 = FirstX::class.java.name
         private val X2 = SecondX::class.java.name
@@ -107,10 +130,10 @@ class PeerDiscoveryDuplicatesTest {
         private val Y1 = FirstY::class.java.name
         private val Y2 = SecondY::class.java.name
 
-        /** The warning of [found] of [source], all of [type], [used] the one used. */
+        /** The warning of [found] of [source], all of [type], [used] the one used: the last of them, or another. */
         private fun warning(source: String, type: String, used: String, vararg found: String): String =
-            "${source}s ${found.toList()} are all peer discoveries of the type $type; $used is used, the last one " +
-                "found. Keep one of them."
+            "${source}s ${found.toList()} are all peer discoveries of the type $type; $used is used" +
+                if (used in found) ", the last one found. Keep one of them." else " in their place."
 
         @JvmStatic
         fun arrangements(): List<Arguments> = listOf(
@@ -126,14 +149,14 @@ class PeerDiscoveryDuplicatesTest {
                 listOf(FirstX::class.java, SecondX::class.java),
                 emptyList<PeerDiscovery>(),
                 mapOf("x" to SecondX::class.java),
-                listOf(warning("classpath", "x", X2, X1, X2)),
+                listOf(warning("classpath provider", "x", X2, X1, X2)),
             ),
             Arguments.of(
                 "two classpath providers and a bean of one type: the bean used, the classpath's warned of",
                 listOf(FirstX::class.java, SecondX::class.java),
                 listOf(ThirdX()),
                 mapOf("x" to ThirdX::class.java),
-                listOf(warning("classpath", "x", X3, X1, X2)),
+                listOf(warning("classpath provider", "x", X3, X1, X2)),
             ),
             Arguments.of(
                 "two types each twice, from either source: one warning a type",
@@ -141,7 +164,7 @@ class PeerDiscoveryDuplicatesTest {
                 listOf(FirstX(), SecondX()),
                 mapOf("x" to SecondX::class.java, "y" to SecondY::class.java),
                 listOf(
-                    warning("classpath", "y", Y2, Y1, Y2),
+                    warning("classpath provider", "y", Y2, Y1, Y2),
                     warning("bean", "x", X2, X1, X2),
                 ),
             ),
