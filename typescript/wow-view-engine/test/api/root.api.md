@@ -3826,6 +3826,7 @@ export interface WaterfallData {
     // (undocumented)
     steps: WaterfallStep[];
     total?: number;
+    totalPartial?: true;
     totalUnmeasured?: true;
     totalWhole?: true;
     // (undocumented)

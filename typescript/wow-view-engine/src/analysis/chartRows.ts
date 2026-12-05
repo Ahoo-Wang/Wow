@@ -11,7 +11,9 @@
  * limitations under the License.
  */
 
+import { readInstant } from '../filter/index.js';
 import type { AnalysisViewConfig, RecordData } from '../model/index.js';
+import { AggregationGroupTypes, SortDirections } from '../model/index.js';
 import { isAdditiveMetric } from './additive.js';
 import { narrowsGroups } from './top.js';
 
@@ -208,9 +210,17 @@ export function measuredRows(
  * cuts the rows at the end of the view's sort: a result shorter than the
  * limit is every group there is, and one that fills it may have lost rows —
  * but only past its last row in the sort's leading dimension, so a group
- * whose leading value comes before that row's is still whole. Sorted by day,
- * newest first, thirty days of a longer history are thirty whole days, and
- * a day between two of them with no row is a day with no records.
+ * whose leading value comes before that row's, in the sort's own direction,
+ * is still whole. Sorted by day, newest first, thirty days of a longer
+ * history are thirty whole days, and a day between two of them with no row
+ * is a day with no records.
+ *
+ * "Before" is the source's order. A leading value some row holds is before
+ * the last row's exactly when it is not that row's: the rows came back in
+ * that order. One no row holds — a stage the funnel names, a hole the time
+ * axis places — is before it only where the engine knows how the source
+ * orders the two (`sourceOrder`): a day's, not a warehouse name's, whose
+ * collation is the source's. Where it cannot tell, it is not known.
  */
 export function absenceReader(
   config: AnalysisViewConfig,
@@ -219,11 +229,43 @@ export function absenceReader(
   if (narrowsGroups(config)) return () => false;
   const limit = config.limit;
   if (Number.isInteger(limit) && rows.length < limit) return () => true;
-  const lead = config.sort[0]?.alias;
+  const sort = config.sort[0];
   const last = rows[rows.length - 1];
-  if (lead === undefined || last === undefined) return () => false;
+  if (sort === undefined || last === undefined) return () => false;
+  const lead = sort.alias;
   const edge = seriesKey(last[lead]);
-  return at => owns(at, lead) && seriesKey(at[lead]) !== edge;
+  const held = new Set(rows.map(row => seriesKey(row[lead])));
+  const order = sourceOrder(config, lead);
+  const edgeAt = order(last[lead]);
+  const descending = sort.direction === SortDirections.DESC;
+  return at => {
+    if (!owns(at, lead)) return false;
+    const key = seriesKey(at[lead]);
+    if (held.has(key)) return key !== edge;
+    const place = order(at[lead]);
+    if (place === undefined || edgeAt === undefined) return false;
+    return descending ? place > edgeAt : place < edgeAt;
+  };
+}
+
+/**
+ * Where a value of the group `alias` names stands in the order the source
+ * sorts it, where the engine knows that order: a date bucket's instant
+ * (`readInstant`, as the time axis reads it). Any other value — a name,
+ * whose collation is the source's; a calendar part, which an engine may
+ * number its own way before Wow names it — has no place the engine can
+ * vouch for.
+ */
+function sourceOrder(
+  config: AnalysisViewConfig,
+  alias: string,
+): (value: unknown) => number | undefined {
+  const dated = config.groups.some(
+    group =>
+      group.alias === alias &&
+      group.type === AggregationGroupTypes.DATE_HISTOGRAM,
+  );
+  return dated ? value => readInstant(value)?.ms : () => undefined;
 }
 
 /**

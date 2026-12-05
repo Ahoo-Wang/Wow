@@ -22,6 +22,8 @@
  */
 
 import {
+  AggregationDatePart,
+  AggregationDateUnit,
   AggregationExpressionType,
   AggregationFunction,
   AggregationGroupType,
@@ -223,6 +225,7 @@ describe('a waterfall closing past a step nothing measured', () => {
     return {
       total: data.total,
       totalWhole: data.totalWhole,
+      totalPartial: data.totalPartial,
       totalUnmeasured: data.totalUnmeasured,
     };
   };
@@ -232,20 +235,49 @@ describe('a waterfall closing past a step nothing measured', () => {
     { wh: 'south', a: 5 },
   ];
 
+  it('stands a step with no number where the running total is, and the next on it', () => {
+    const data = shapeChart(
+      analysisConfig({ groups: [WH], metrics: [sum('a')], sort: [], chart }),
+      [{ wh: 'first', a: null }, ...ROWS],
+      undefined,
+      { timeZone: 'UTC' },
+    );
+    if (data?.type !== 'waterfall') throw new Error('not a waterfall');
+    // [start, end] of each: a step with no number changes nothing it can
+    // say, first or between, and the step after it starts where it stands.
+    expect(data.steps.map(step => [step.start, step.end])).toEqual([
+      [0, 0],
+      [0, 3],
+      [3, 3],
+      [3, 8],
+    ]);
+    expect(data.steps.map(step => step.unmeasured)).toEqual([
+      true,
+      undefined,
+      true,
+      undefined,
+    ]);
+  });
+
   it('is the whole the totals row measured', () => {
     expect(total(ROWS, { a: 10 })).toEqual({
       total: 10,
       totalWhole: true,
+      totalPartial: undefined,
       totalUnmeasured: undefined,
     });
   });
 
-  it('is the sum of the steps measured where the whole has no number', () => {
-    expect(total(ROWS, { a: null })).toEqual({
-      total: 8,
-      totalWhole: undefined,
-      totalUnmeasured: undefined,
-    });
+  it('is the sum of the steps measured where the whole has no number, and says so', () => {
+    // The data alone tell a sum of some steps from the total: a reader of
+    // `total` is not left to scan the steps for one with no number.
+    for (const totals of [{ a: null }, undefined])
+      expect(total(ROWS, totals)).toEqual({
+        total: 8,
+        totalWhole: undefined,
+        totalPartial: true,
+        totalUnmeasured: undefined,
+      });
   });
 
   it('is none where nothing measured a step or the whole', () => {
@@ -257,6 +289,7 @@ describe('a waterfall closing past a step nothing measured', () => {
     ).toEqual({
       total: undefined,
       totalWhole: undefined,
+      totalPartial: undefined,
       totalUnmeasured: true,
     });
   });
@@ -270,7 +303,12 @@ describe('a waterfall closing past a step nothing measured', () => {
         ],
         { a: 10 },
       ),
-    ).toEqual({ total: 8, totalWhole: undefined, totalUnmeasured: undefined });
+    ).toEqual({
+      total: 8,
+      totalWhole: undefined,
+      totalPartial: undefined,
+      totalUnmeasured: undefined,
+    });
   });
 });
 
@@ -286,12 +324,13 @@ describe('a funnel stage no row holds', () => {
     groups: AnalysisGroup[],
     rows: RecordData[],
     limit = 100,
+    sort: AnalysisViewConfig['sort'] = [],
   ) => {
     const data = shapeChart(
       analysisConfig({
         groups,
         metrics: [sum('a'), sum('b')],
-        sort: [],
+        sort,
         limit,
         chart: { type: 'funnel', funnel: { stages } },
       }),
@@ -326,6 +365,117 @@ describe('a funnel stage no row holds', () => {
     ];
     expect(funnel(order, [WH], rows)).toEqual([5, 3, 0]);
     expect(funnel(order, [WH], rows, 2)).toEqual([5, 3, null]);
+  });
+
+  const DAY: AnalysisGroup = {
+    type: AggregationGroupType.DATE_HISTOGRAM,
+    field: 'createTime',
+    alias: 'day',
+    unit: AggregationDateUnit.DAY,
+    timeZone: 'UTC',
+  };
+  const by = (alias: string, direction: SortDirection) => [
+    { alias, direction },
+  ];
+
+  // The limit cuts the rows at the end of the sort's leading dimension: a
+  // stage no row holds is whole only where it sorts before the last row in
+  // the sort's own direction, and only where the engine knows the source's
+  // order of the two — a day's, not a warehouse name's, whose collation is
+  // the source's.
+  it.each([
+    // [direction, rows in the sort's order, stage order, stages]
+    [
+      'ascending, a day before the edge and one past it',
+      SortDirection.ASC,
+      [
+        { day: '2026-01-01', a: 5 },
+        { day: '2026-01-03', a: 3 },
+      ],
+      ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04'],
+      [5, 0, 3, null],
+    ],
+    [
+      'descending, a day before the edge and one past it',
+      SortDirection.DESC,
+      [
+        { day: '2026-01-04', a: 3 },
+        { day: '2026-01-02', a: 5 },
+      ],
+      ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04'],
+      [null, 5, 0, 3],
+    ],
+  ])('over a limit filled %s', (_name, direction, rows, keys, stages) => {
+    expect(
+      funnel(
+        { from: 'group', category: 'day', value: 'a', order: keys },
+        [DAY],
+        rows,
+        2,
+        by('day', direction),
+      ),
+    ).toEqual(stages);
+  });
+
+  it.each([
+    ['ascending', SortDirection.ASC, ['north', 'south']],
+    ['descending', SortDirection.DESC, ['south', 'north']],
+  ])(
+    'has no number past a filled limit sorted %s by a name',
+    (_name, direction, held) => {
+      const rows = held.map(wh => ({ wh, a: wh === 'north' ? 5 : 3 }));
+      // `west` sorts past `south`, `east` before `north`: either may be a
+      // group the limit cut, as far as the engine can tell.
+      expect(
+        funnel(
+          { ...order, order: ['north', 'south', 'west', 'east'] },
+          [WH],
+          rows,
+          2,
+          by('wh', direction),
+        ),
+      ).toEqual([5, 3, null, null]);
+    },
+  );
+
+  it('leaves an hour no row holds with no number past a filled limit', () => {
+    // A calendar part's cycle is filled whole (`alongPart`), but an engine
+    // may number a part its own way before Wow names it, so where an hour
+    // sorts in the source is not the engine's to say: past a filled limit,
+    // an hour the rows lack is no known 0, before the last row or after.
+    const HOUR: AnalysisGroup = {
+      type: AggregationGroupType.DATE_PART,
+      field: 'createdAt',
+      alias: 'hour',
+      part: AggregationDatePart.HOUR_OF_DAY,
+      timeZone: 'UTC',
+    };
+    const bars = (limit: number) => {
+      const data = shapeChart(
+        analysisConfig({
+          groups: [HOUR],
+          metrics: [sum('a')],
+          sort: by('hour', SortDirection.ASC),
+          limit,
+          chart: {
+            type: 'bar',
+            cartesian: { x: 'hour', series: [{ metric: 'a' }] },
+          },
+        }),
+        [
+          { hour: 0, a: 1 },
+          { hour: 2, a: 2 },
+          { hour: 3, a: 3 },
+        ],
+        undefined,
+        { timeZone: 'UTC' },
+      );
+      if (data?.type !== 'cartesian') throw new Error('not cartesian');
+      return [1, 4].map(hour => data.points[hour]?.values.a);
+    };
+    expect(bars(3)).toEqual([null, null]);
+    // Short of the limit, every group there is came back.
+    expect(bars(4)).toEqual([0, 0]);
   });
 
   it('accumulates to no number from the first later stage with none', () => {
