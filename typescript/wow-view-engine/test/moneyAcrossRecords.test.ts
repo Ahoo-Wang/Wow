@@ -148,7 +148,7 @@ function definition(): DataViewDefinition {
 
 const lines = (
   derived: DerivedSeries[],
-  metrics: AnalysisMetric[] = [TOTAL],
+  metrics: AnalysisViewConfig['metrics'] = [TOTAL],
 ): AnalysisViewConfig =>
   analysisConfig({
     groups: [DAY],
