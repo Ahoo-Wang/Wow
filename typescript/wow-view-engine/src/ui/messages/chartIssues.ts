@@ -63,7 +63,7 @@ export const chartIssueMessages = {
   'chart.as-table':
     'The chosen chart cannot draw this result; it shows as a table.',
   'chart.cartesian.percent-not-additive':
-    'A stack adds up its segments, so it needs numbers that add up (a record count, or a sum in one currency), and {metric} here is not.',
+    'This stack adds up its segments, so {metric} and what it stacks with need to be numbers that add up (a record count, or sums in one currency), and here they are not.',
   'chart.combo.series-type-missing':
     'Every series of a combo chart needs its own type.',
   'chart.colors.invalid': 'This is not a colour the chart can paint with.',

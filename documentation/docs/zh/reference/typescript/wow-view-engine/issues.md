@@ -185,7 +185,7 @@ export type IssuePath = (string | number)[];
 | `chart.calendar.needs-day` | 日历热力图按天排：维度要是按日的日期。 |
 | `chart.candlestick.needs-date` | K 线图沿日期维度排。 |
 | `chart.candlestick.not-ohlc` | K 线图要同一字段、同一条件下的期初值、最大值、最小值与期末值。 |
-| `chart.cartesian.percent-not-additive` | 堆叠要把各段加起来，要能相加的数（记录数，或同一币种的总和），这里的「{metric}」不是。 |
+| `chart.cartesian.percent-not-additive` | 这个堆叠要把各段加起来，「{metric}」和与它堆在一起的数都得是能相加的数（记录数，或同一币种的总和），这里不是。 |
 | `chart.colors.invalid` | 这不是图表画得出的颜色。 |
 | `chart.colors.malformed` | 钉住的图表颜色要按系列或类别逐个列出。 |
 | `chart.combo.series-type-missing` | 组合图的每个系列都要有自己的类型。 |

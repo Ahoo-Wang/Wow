@@ -185,7 +185,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `chart.calendar.needs-day` | A calendar lays out days: its dimension must be a date by day. |
 | `chart.candlestick.needs-date` | A candlestick runs along a date dimension. |
 | `chart.candlestick.not-ohlc` | A candlestick needs one field’s opening value, maximum, minimum and closing value, under one condition. |
-| `chart.cartesian.percent-not-additive` | A stack adds up its segments, so it needs numbers that add up (a record count, or a sum in one currency), and {metric} here is not. |
+| `chart.cartesian.percent-not-additive` | This stack adds up its segments, so {metric} and what it stacks with need to be numbers that add up (a record count, or sums in one currency), and here they are not. |
 | `chart.colors.invalid` | This is not a colour the chart can paint with. |
 | `chart.colors.malformed` | The pinned chart colours must be listed one per series or category. |
 | `chart.combo.series-type-missing` | Every series of a combo chart needs its own type. |

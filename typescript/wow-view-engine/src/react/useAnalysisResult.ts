@@ -271,13 +271,12 @@ export function useAnalysisResult(
   // shape to judge. So is a share of a whole over rows in different
   // currencies (`shareRefusals`), which the runtime says why of beside the
   // result (`drawnResultIssues`); the table reads each row in its own.
-  const drawable =
-    (!question || fits[chart.type]?.available !== false) &&
-    !(
-      view &&
-      ran &&
-      shareRefusals({ ...ran, chart, layout: 'chart' }, view.rows).length > 0
-    );
+  const fitting = !question || fits[chart.type]?.available !== false;
+  const refused =
+    view !== null &&
+    ran !== undefined &&
+    shareRefusals({ ...ran, chart, layout: 'chart' }, view.rows).length > 0;
+  const drawable = fitting && !refused;
   // Shaped as the runtime shaped it (`projectAnalysis`): day buckets stepped
   // in the engine's zone rather than the browser's, and a trend card's last
   // period the last one over when the question was asked — which is when
@@ -305,8 +304,11 @@ export function useAnalysisResult(
         : undefined,
     [view, ran, chart, drawable, timeZone, askedAt, definition],
   );
+  // A refused share of a whole stays the chart picked: its options — the
+  // stack, the 100% box, the value — are how it is put right, and the
+  // picker shows the chart it is set to, though the table is drawn.
   const picked: Picked =
-    analysis.layout === 'table' || !drawable ? 'table' : chart.type;
+    analysis.layout === 'table' || !fitting ? 'table' : chart.type;
 
   // A chart that headlines the whole — a metric card over a trend — is one
   // the rows cannot draw alone: the buckets are only the groups that fit the

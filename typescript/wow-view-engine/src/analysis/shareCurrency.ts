@@ -158,7 +158,8 @@ function stackRefusals(
   return [
     refusal(
       'chart.cartesian.percent-not-additive',
-      isPercentStacked(spec, type)
+      // A combo never draws to 100% (`stackPlan`): its stack is its series'.
+      type !== 'combo' && isPercentStacked(spec, type)
         ? ['cartesian', 'percentStack']
         : ['cartesian', 'series', first, 'stack'],
       spec.series[first].metric,

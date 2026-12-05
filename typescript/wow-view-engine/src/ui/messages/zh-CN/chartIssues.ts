@@ -43,7 +43,7 @@ export const chartIssuesZhCN = {
   'chart.fit.needs-map': '这里没有可用的地图',
   'chart.as-table': '选定的图型画不了这个结果，先以表格显示。',
   'chart.cartesian.percent-not-additive':
-    '堆叠要把各段加起来，要能相加的数（记录数，或同一币种的总和），这里的「{metric}」不是。',
+    '这个堆叠要把各段加起来，「{metric}」和与它堆在一起的数都得是能相加的数（记录数，或同一币种的总和），这里不是。',
   'chart.combo.series-type-missing': '组合图的每个系列都要有自己的类型。',
   'chart.colors.invalid': '这不是图表画得出的颜色。',
   'chart.colors.malformed': '钉住的图表颜色要按系列或类别逐个列出。',

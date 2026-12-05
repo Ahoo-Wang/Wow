@@ -28,8 +28,15 @@ import {
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  waitFor,
+} from '@testing-library/react';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -42,7 +49,14 @@ import {
   type ChartSpec,
   type DataViewDefinition,
   type RecordData,
+  type ViewRuntime,
 } from '../src/index.js';
+import {
+  useAnalysisEditor,
+  useAnalysisResult,
+  useOpenView,
+  useViewRuntime,
+} from '../src/react/index.js';
 import { drawnResultIssues } from '../src/runtime/execute.js';
 import { DataWorkbench } from '../src/ui/index.js';
 import {
@@ -493,21 +507,66 @@ describe('a stack is judged at each point', () => {
 
 describe('a stack crossing at a point', () => {
   it('is refused where only some series stack, as the chart stacks those', () => {
+    // The panel offers one stack for the whole chart; a host's spec may
+    // stack some series and not others, and the chart stacks those.
     const partly = config(
-      [DAY, SHOP],
-      stacked({
-        series: [{ metric: 'total', stack: 'all' }, { metric: 'orders' }],
-      }),
+      [DAY],
+      {
+        type: 'bar',
+        cartesian: {
+          x: 'day',
+          series: [
+            { metric: 'total', stack: 'all' },
+            { metric: 'fee', stack: 'all' },
+            { metric: 'orders' },
+          ],
+        },
+      },
+      [TOTAL, FEE, ORDERS],
     );
-    const rows = [
-      row({ day: D1, shop: 'A' }, 'USD', 10),
-      row({ day: D1, shop: 'B' }, 'JPY', 2000),
-    ];
+    const rows = [withFee(row({ day: D1 }, 'USD', 10), 'EUR', 1)];
     expect(projected(partly, rows).chart).toBeUndefined();
     expect(said(partly, partly, rows)).toEqual([
       {
         code: 'chart.cartesian.percent-not-additive',
         path: ['chart', 'cartesian', 'series', 0, 'stack'],
+        params: { metric: 'total' },
+        severity: 'warning',
+      },
+    ]);
+  });
+
+  it.each([
+    { name: 'a stacked area chart', type: 'area' as const },
+    { name: 'a combo’s stacked bars', type: 'combo' as const },
+  ])('is refused as $name', ({ type }) => {
+    // A combo never draws to 100%, so its refusal is its series' stack,
+    // though the box is ticked.
+    const spec = config([DAY, SHOP], {
+      type,
+      cartesian: {
+        x: 'day',
+        splitBy: 'shop',
+        percentStack: true,
+        series: [
+          type === 'combo'
+            ? { metric: 'total', type: 'bar', stack: 'all' }
+            : { metric: 'total', stack: 'all' },
+        ],
+      },
+    });
+    const rows = [
+      row({ day: D1, shop: 'A' }, 'USD', 10),
+      row({ day: D1, shop: 'B' }, 'JPY', 2000),
+    ];
+    expect(projected(spec, rows).chart).toBeUndefined();
+    expect(said(spec, spec, rows)).toEqual([
+      {
+        code: 'chart.cartesian.percent-not-additive',
+        path:
+          type === 'combo'
+            ? ['chart', 'cartesian', 'series', 0, 'stack']
+            : ['chart', 'cartesian', 'percentStack'],
         params: { metric: 'total' },
         severity: 'warning',
       },
@@ -541,6 +600,139 @@ describe('the result in its table', () => {
     expect(said(BARS, PIE, ROWS).map(found => found.code)).toEqual([
       'chart.pie.not-additive',
     ]);
+  });
+
+  it('judges the groups cut short as the table drawn in the pie’s place', () => {
+    // A pie ranked by its total and cut at two: as a pie, its slices are
+    // shares of what is shown, a warning; refused, it is the ranked table,
+    // which asked for its top two and is told nothing.
+    const ranked = {
+      ...PIE,
+      sort: [{ alias: 'total', direction: SortDirection.DESC }],
+      limit: 2,
+    };
+    const cut = (rows: RecordData[]) =>
+      drawnResultIssues({
+        draft: ranked,
+        result: {
+          config: ranked,
+          data: {
+            kind: 'analysis',
+            view: { ...projected(ranked, rows), truncated: true },
+            issues: [],
+          },
+        },
+      }).map(found => found.code);
+    expect(cut(ROWS)).toEqual(['chart.pie.not-additive']);
+    expect(
+      cut([row({ shop: 'A' }, 'USD', 10), row({ shop: 'B' }, 'USD', 20)]),
+    ).toEqual(['analysis.result.more-groups']);
+  });
+
+  it('is not said again where the draft’s own validation refuses the shape', async () => {
+    const source = testSource({
+      aggregate: vi.fn(() => Promise.resolve(ROWS)),
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition()], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'shops-1',
+            definitionId: definition().id,
+            title: 'Sales by shop',
+            scope: 'personal',
+            revision: '1',
+            config: BARS,
+          },
+        ],
+      }),
+    });
+    const runtime = await engine.open('shops-1');
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+    // The total made an average in the draft, and the bars a pie of it:
+    // the draft's pie is refused as an error about its metric, which says
+    // the sentence; the rows that ran a sum say nothing more.
+    runtime.edit({
+      metrics: [{ ...TOTAL, function: AggregationFunction.AVG }, ORDERS, MEAN],
+      chart: PIE.chart,
+    });
+    const snapshot = runtime.getSnapshot();
+    expect(
+      snapshot.issues
+        .filter(found => found.severity === 'error')
+        .map(found => found.code),
+    ).toContain('chart.pie.not-additive');
+    expect(drawnResultIssues(snapshot).map(found => found.code)).not.toContain(
+      'chart.pie.not-additive',
+    );
+  });
+
+  it('keeps the refused chart picked, so its options can put it right', async () => {
+    const STACK = config([DAY, SHOP], stacked());
+    const rows = [
+      row({ day: D1, shop: 'A' }, 'USD', 10),
+      row({ day: D1, shop: 'B' }, 'JPY', 2000),
+    ];
+    const source = testSource({
+      aggregate: vi.fn(() => Promise.resolve(rows)),
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition()], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'days-1',
+            definitionId: definition().id,
+            title: 'Sales by day',
+            scope: 'personal',
+            revision: '1',
+            config: STACK,
+          },
+        ],
+      }),
+    });
+    const { result } = renderHook(() => {
+      const open = useOpenView(engine, 'days-1');
+      const runtime = open.runtime as ViewRuntime<AnalysisViewConfig> | null;
+      const state = useViewRuntime(runtime);
+      const analysis = useAnalysisEditor(runtime);
+      return {
+        runtime,
+        result: useAnalysisResult(runtime, {
+          analysis,
+          workbench: {
+            state,
+            canDrill: false,
+            drill: () => {},
+            follow: () => {},
+          },
+        }),
+      };
+    });
+    await waitFor(() => expect(result.current.result.view).not.toBeNull());
+    // Drawn as the table, the stack still the chart picked: the options
+    // panel shows the bars' own pages, where the stack is turned off.
+    expect(result.current.result.chartData).toBeUndefined();
+    expect(result.current.result.picked).toBe('bar');
+    const calls = vi.mocked(source.aggregate).mock.calls.length;
+    act(() =>
+      result.current.runtime?.edit({
+        chart: {
+          type: 'bar',
+          cartesian: {
+            x: 'day',
+            splitBy: 'shop',
+            series: [{ metric: 'total' }],
+          },
+        },
+      }),
+    );
+    await waitFor(() => expect(result.current.result.chartData).toBeDefined());
+    expect(result.current.result.picked).toBe('bar');
+    expect(vi.mocked(source.aggregate).mock.calls).toHaveLength(calls);
   });
 
   it('is a warning about the rows: the view still runs and still saves', async () => {

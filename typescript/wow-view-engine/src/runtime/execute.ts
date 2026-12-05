@@ -450,12 +450,11 @@ async function executeAnalysis(
             ),
           ]
         : []),
-      ...cutShortIssues(config, view),
       ...currencyIssues(definition, config, [
         ...view.rows,
         ...(view.overall ? [view.overall] : []),
       ]),
-      ...shareRefusals(config, view.rows),
+      ...howDrawn(config, view),
       ...outOfReachIssues(config, filterContext),
     ],
   };
@@ -555,7 +554,9 @@ function cutShortIssues(
  * opened again, then went on warning as the table (second review
  * R2-P1-1). So is a share of a whole the rows' currencies refuse
  * (`shareRefusals`): bars redrawn as a pie over a yen shop and a dollar
- * shop say why the pie is a table. The facts are the run's (`truncated`,
+ * shop say why the pie is a table, and the groups cut short are judged as
+ * the table drawn in its place; a refusal the draft's own validation makes
+ * as an error is not said again. The facts are the run's (`truncated`,
  * `atLimit`, its sort and limit, its rows); only how the rows are drawn is
  * the draft's.
  */
@@ -564,6 +565,7 @@ export function drawnResultIssues(
     | {
         draft: ViewConfig;
         result: { config: ViewConfig; data: ProjectedView } | null;
+        issues?: readonly Issue[];
       }
     | null
     | undefined,
@@ -579,14 +581,41 @@ export function drawnResultIssues(
   )
     return found;
   const drawn = { ...ran, layout: draft.layout, chart: draft.chart };
+  // A shape the draft's own validation refuses already says so, as an
+  // error about its metric: said again as a warning about the rows, it
+  // would be the same sentence twice.
+  const refusedByDraft = (state?.issues ?? []).filter(
+    one => one.severity === 'error',
+  );
   return [
     ...found.filter(
       one =>
         !CUT_SHORT_CODES.includes(one.code) &&
         !SHARE_REFUSAL_CODES.includes(one.code),
     ),
-    ...cutShortIssues(drawn, data.view),
-    ...shareRefusals(drawn, data.view.rows),
+    ...howDrawn(drawn, data.view).filter(
+      one => !refusedByDraft.some(error => error.code === one.code),
+    ),
+  ];
+}
+
+/**
+ * What the result says about how `config` draws its rows: a share of a
+ * whole the rows' currencies refuse (`shareRefusals`), and the groups cut
+ * short (`cutShortIssues`) — judged as the table where the chart is
+ * refused, since the table is what is drawn.
+ */
+function howDrawn(
+  config: AnalysisViewConfig,
+  view: Pick<AnalysisProjection, 'truncated' | 'atLimit' | 'rows'>,
+): Issue[] {
+  const refused = shareRefusals(config, view.rows);
+  return [
+    ...cutShortIssues(
+      refused.length > 0 ? { ...config, layout: 'table' } : config,
+      view,
+    ),
+    ...refused,
   ];
 }
 
