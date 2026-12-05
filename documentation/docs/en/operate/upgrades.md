@@ -393,6 +393,8 @@ CoSec's device id, `CoSec-Device-Id`, is no longer recorded in a command's reque
 
 A creation without an id is authorized and validated on `<aggregate>/(none)`: a `CommandAuthorizer`, a validator or a CoSec policy that matched the id a node drew for it changes ([Action names](./security#action-names)).
 
+A view store caller acting as the system owner (`Wow-Scope` naming the tenant `(platform)` and the owner `(system)`, which any caller may name) reads only the system views by id. A view the platform tenant shares (`(shared)`) is answered `view-store.not-found` to it now.
+
 A node now refuses to start when a type's events queries would be served by a store that cannot keep the history's access attributes current, naming the type, the store and the missing capability. Wow's own backends all keep them current, so no deployment on them is affected. A log written outside Wow cannot keep them current in 10.0, so its store does not serve events queries: a node whose events model it would serve does not start.
 
 **An access attribute is never a sensitive value.** The compiler refuses an `@Access` member that is `@Sensitive`, overrides a member that is (a Java method's `@Sensitive` included), is the getter Jackson joins to a `@Sensitive` field (`getPhone()` of a field `phone`, as a Java state's attribute reads a field), or whose values are of a `@Sensitive` type, naming the member: an access attribute is answered raw on every read of the state and on its published stream, and queries compare and group it. Remove `@Access` from such a member, or derive the attribute from a value that is not sensitive. What another computed member derives from a sensitive field the compiler cannot see: derive attributes from values that are not sensitive.
