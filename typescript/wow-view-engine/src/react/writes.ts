@@ -32,13 +32,15 @@
  * themselves by it and the leave guard asks {@link blocksNewIntent}, rather
  * than either of them listing the kinds again.
  *
- * Everything here is pure and React-free, so each rule is a question a test
+ * Everything here is React-free, and all but
+ * {@link settleFailedPreferenceWrite} pure, so each rule is a question a test
  * can put directly.
  */
 
 import type { Issue, ViewInstance, ViewPreferences } from '../model/index.js';
 import {
   isViewWriteError,
+  type ViewEngine,
   type WriteAction,
   type WriteHandle,
   type WritePayload,
@@ -234,4 +236,50 @@ export function mayReplace(
   incoming: SettledWrite,
 ): boolean {
   return incoming.handle !== null || mayRefuse(existing);
+}
+
+/**
+ * A preferences write's failure, said where nothing on screen can retry,
+ * overwrite or abandon it — the tray's auto-run switch, in the workbench and
+ * in the new-analysis dialog. Its outcome is let go and the preferences are
+ * read again, so the control shows what the store holds and nothing stays in
+ * `engine.pendingWrites()` to refuse the manager's reorder and set-default
+ * (`view.write.unknown-pending`). The read refreshes what the next write
+ * starts from (`PreferenceCache`), so that write carries the stored revision.
+ *
+ * Letting an unknown outcome go is right here only because the write sets a
+ * value and creates nothing: sent twice, it leaves the store as once. A write
+ * that creates is retried or abandoned by the user, never let go of here.
+ *
+ * Throws {@link PreferencesUnread} when the read fails too: the control then
+ * keeps the value it had before the press, and says it could not be read.
+ */
+export async function settleFailedPreferenceWrite(
+  engine: Pick<ViewEngine, 'abandonWrite' | 'preferences'>,
+  definitionId: string,
+  error: unknown,
+): Promise<ViewPreferences> {
+  // A failure before anything was sent (the preferences could not be read
+  // to write over) leaves no outcome to let go.
+  if (isViewWriteError(error)) engine.abandonWrite(error.handle);
+  try {
+    return await engine.preferences(definitionId);
+  } catch (unread) {
+    throw new PreferencesUnread(error, unread);
+  }
+}
+
+/**
+ * A preferences write that failed, and the read after it that failed too
+ * (see {@link settleFailedPreferenceWrite}): what the store holds is not
+ * known. `written` is the write's failure; `read`, the read's.
+ */
+export class PreferencesUnread extends Error {
+  constructor(
+    readonly written: unknown,
+    readonly read: unknown,
+  ) {
+    super('The preferences were not written, and could not be read again');
+    this.name = 'PreferencesUnread';
+  }
 }

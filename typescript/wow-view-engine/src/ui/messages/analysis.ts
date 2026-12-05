@@ -302,6 +302,13 @@ export const analysisMessages = {
   // until Apply, however the question changes.
   'label.analysis.auto-run-held':
     'The range has conditions not applied (or not filled in); nothing runs until Apply.',
+  // The switch's write failed (`useAutoRunSwitch`). The store was read again,
+  // so the switch shows what it holds; or that read failed too, and it shows
+  // what it showed before the press.
+  'label.analysis.auto-run-unsaved':
+    'Run automatically was not saved. The switch shows the saved setting.',
+  'label.analysis.auto-run-unread':
+    'Run automatically was not saved, and the saved setting could not be read. The switch shows it as before.',
   // `{name}` is the field's display name, never its alias: a control that
   // says "Remove dimension amount_1" names the query, not the column.
   'label.analysis.grouping-of': 'Dimension settings for {name}',

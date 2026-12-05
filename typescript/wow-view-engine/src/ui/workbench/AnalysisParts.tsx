@@ -55,6 +55,7 @@ import {
 } from '../analysis/SkeletonResult.js';
 import { wayOutOf } from '../record/emptyWayOut.js';
 import { useAnnouncer, useSentence } from '../kit/Announcer.js';
+import { useAutoRunSwitch } from './autoRunSwitch.js';
 import { NoteStrip, WarningStrip } from '../kit/StatusStrip.js';
 import { featuresOf, type WorkbenchFeatures } from '../kit/features.js';
 import type { ViewMessages } from '../kit/messages.js';
@@ -194,6 +195,7 @@ export function AnalysisParts({
   const { region: announcement, ...voice } = useAnnouncer(
     'analysis-announcement',
   );
+  const autoRunSwitch = useAutoRunSwitch(workbench);
   const querying = state?.query.status === 'loading';
   // Without a dimension the answer is one row that is the whole range: no
   // groups to count, so neither the footer nor the announcement counts
@@ -279,11 +281,7 @@ export function AnalysisParts({
         filter={filter}
         analysis={analysis}
         optionsFor={optionsFor}
-        autoRun={{
-          on: workbench.autoRun,
-          // The write's outcome reaches the list's reload, not this switch.
-          set: on => void workbench.setAutoRun(on),
-        }}
+        autoRun={autoRunSwitch}
       />
     ),
     // The way out of a config that will not run: wherever the finding is
