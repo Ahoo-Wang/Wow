@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.kernel
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -85,17 +86,18 @@ internal class Batching(
     private val observer: Observer,
 ) {
     /**
-     * The batch [queued] starts: the stream of each command it takes, decided in order on the state the ones before
-     * it left. Empty when the first command cannot start one: its state, if loaded, is cached again unchanged.
+     * The batch [queued] starts, into [members]: the stream of each command it takes, decided in order on the state the
+     * ones before it left. Empty when the first command cannot start one: its state, if loaded, is cached again
+     * unchanged. When it throws, [members] holds the members decided, which [abandon] compensates.
      */
     internal suspend fun <S : Any> membersOf(
         model: AggregateModel<S>,
         queued: List<QueuedCommand>,
         appending: ((EventStreamRecord, CachedState) -> Unit)?,
         leading: Observation,
-    ): BatchMembers {
+        members: BatchMembers,
+    ) {
         val lease = currentCoroutineContext()[ExecutionLease]
-        val members = BatchMembers()
         var state: CachedState? = null
         var caching = false
         // The first command's execution is observed from the start of the batch; any other's from its decision.
@@ -125,7 +127,23 @@ internal class Batching(
         if (members.streams.isEmpty() && caching) {
             putBackUnchanged(members, queued.first().command.ref, state)
         }
-        return members
+    }
+
+    /**
+     * Compensates every member [members] decided, its batch abandoned before its append by [abandoned] ([membersOf]
+     * threw it): nothing of the batch is appended. The first is compensated with what its caller is answered, its own;
+     * the others, which the lane runs again, logged. A fatal error of the JVM compensates nothing more: the node is
+     * going down, as when a compensation meets one.
+     */
+    internal suspend fun abandon(members: BatchMembers, abandoned: Throwable) {
+        if (isFatal(abandoned)) return
+        members.streams.forEachIndexed { at, member ->
+            if (at == 0) {
+                member.attempt.compensate(abandoned)
+            } else {
+                member.attempt.compensateLogged(member.command, abandoned)
+            }
+        }
     }
 
     /** A command with I/O to decide, or sent for a schedule, runs alone: it ends the batch, or is the first. */
@@ -185,13 +203,15 @@ internal class Batching(
                 )
             }
         } catch (cancelled: CancellationException) {
-            attempt.compensate(cancelled)
-            throw cancelled
+            attempt.abandoned(command, leading = executing != null, cancelled)
         } catch (
             @Suppress("TooGenericExceptionCaught") // Decided again alone, where it fails as execute fails it.
-            failure: Exception,
+            failure: Throwable,
         ) {
-            attempt.compensate(failure)
+            // A fatal error of the JVM is the node's: it abandons the batch. Any other failure is this command's own,
+            // answered to nobody here, so what its compensations meet is logged.
+            if (isFatal(failure)) attempt.abandoned(command, leading = executing != null, failure)
+            attempt.compensateLogged(command, failure)
             members.tainted = true
             return null
         }
@@ -237,24 +257,26 @@ internal class Batching(
             @Suppress("TooGenericExceptionCaught") // Compensates whatever failed; each command fails with it.
             failure: Exception,
         ) {
-            batch.forEachIndexed { at, member ->
-                member.attempt.compensate(failure)
-                observations[at].ended(failure)
-                member.executing.ended(failure)
-            }
-            states.take(batch.first().stream.ref)
-            return@withContext batch.map { BatchOutcome.Failed(failure) }
+            return@withContext failedAppend(batch, observations, failure)
         }
+        // Whether a stream before did not commit, and whether surely not: then none after it was appended either.
         var stopped = false
+        var surely = false
         batch.mapIndexed { at, member ->
-            if (stopped) {
+            val settled = if (stopped) {
                 // Not appended: handed back, and observed by the run that settles it.
-                member.attempt.compensate()
-                return@mapIndexed BatchOutcome.Again
+                behindStopped(appended[at], surely) ?: run {
+                    surely = true
+                    member.attempt.compensate()
+                    return@mapIndexed BatchOutcome.Again
+                }
+            } else {
+                appends.settled(member.stream, appended[at])
             }
-            val settled = appends.settled(member.stream, appended[at])
+            // Behind a stream that stayed unknown, an unknown one leaves both as they are.
             if (settled !is AppendOutcome.Committed) {
                 stopped = true
+                surely = settled !is AppendOutcome.Unknown
             }
             // A stream that conflicts is decided again: the first command's at once, alone, in the same execution's
             // observation (an attempt that conflicted, as a command alone's), any other's handed back.
@@ -286,6 +308,69 @@ internal class Batching(
             if (stopped) states.take(batch.first().stream.ref)
         }
     }
+
+    /**
+     * The outcomes of [batch], whose append threw [failure]: each command fails with it, compensated, and the
+     * observations of its execution and of its append, [observations], end with it.
+     */
+    private suspend fun failedAppend(
+        batch: List<BatchMember>,
+        observations: List<Observation>,
+        failure: Exception,
+    ): List<BatchOutcome> {
+        batch.forEachIndexed { at, member ->
+            // Every command is answered with this one instance: what a compensation meets joins it only when it is a
+            // single command's, and is logged otherwise, so no command's answer carries another's.
+            if (batch.size == 1) {
+                member.attempt.compensate(failure)
+            } else {
+                member.attempt.compensateLogged(member.command, failure)
+            }
+            observations[at].ended(failure)
+            member.executing.ended(failure)
+        }
+        states.take(batch.first().stream.ref)
+        return batch.map { BatchOutcome.Failed(failure) }
+    }
+}
+
+/**
+ * Compensates this attempt of [command] where no answer is what its compensations meet can join: their failures are
+ * logged at the level of a compensation's failure without a cause ([AttemptScope.compensate]), in one line that names
+ * the command, with each failure's stack trace and the [cause] it was compensated for; an attempt whose compensations
+ * all ran logs nothing.
+ */
+private suspend fun AttemptScope.compensateLogged(command: Command<*>, cause: Throwable) {
+    val failures = CompensationFailures(command, cause)
+    compensate(failures)
+    if (failures.suppressed.isNotEmpty()) logger.warn(failures) { failures.message }
+}
+
+/**
+ * What the compensations of [command] met, each suppressed in it, compensated for [cause]: a carrier, without a stack
+ * trace of its own. A fatal error a compensation meets carries it, and [cause] with it.
+ */
+private class CompensationFailures(command: Command<*>, cause: Throwable) :
+    Exception("The compensations of ${command.ref}'s command ${command.id} failed.", cause, true, false)
+
+private val logger = KotlinLogging.logger(Kernel::class.java.name)
+
+/**
+ * [own], the outcome of a stream behind one of its batch that did not commit, when it may have committed with it: own
+ * unknown, behind streams none of which [surely] did not commit. A stream that may have committed is never undone, as on
+ * the single path: it is answered unknown, as execute answers it, not read again, since the read that left the one
+ * before it unknown failed or found nothing. Null when it surely was not appended.
+ */
+private fun behindStopped(own: AppendOutcome, surely: Boolean): AppendOutcome? =
+    own.takeIf { !surely && it is AppendOutcome.Unknown }
+
+/**
+ * Throws [failure], which abandons this attempt of [command] while it is decided in a batch, once it is compensated:
+ * with [failure] when it is the [leading] command's, whose caller is answered with it; logged otherwise.
+ */
+private suspend fun AttemptScope.abandoned(command: Command<*>, leading: Boolean, failure: Throwable): Nothing {
+    if (leading) compensate(failure) else compensateLogged(command, failure)
+    throw failure
 }
 
 /**
