@@ -143,23 +143,33 @@ export function projectedNull(row: RecordData, alias: string): boolean {
 
 /**
  * Whether the source answered `row[alias]` for a bucket it cut with no
- * records — so a metric that adds is a known 0 there. Only where it filled
- * its one group itself (`dense`, a date histogram or a date part, which
- * stands alone): Wow answers such a bucket with counts 0 and value metrics
- * null (`EmptyAggregationValues`), and a sum over records that are there is
- * at least 0 on Mongo and Elasticsearch, never null. So a null there is
- * known empty when the metric adds, and the projection did not write it
- * (`withProjectedNulls`): a sum out of the question's dates or of several
- * currencies is a bucket with records nobody measured. What does not add —
- * an average, a derived metric — has no number over no records.
+ * records — so a metric that adds is a known 0 there. Only where it says
+ * what it answers over no records (`EmptyAggregationValues`: counts 0,
+ * value metrics null), in two places. A group it filled itself (`dense`,
+ * a date histogram or a date part, which stands alone): it answers an
+ * empty bucket so. An ungrouped question: Wow always answers its one
+ * summary row, and over no records it answers it so (the core's
+ * `QueryBackend.aggregate`, and `summarise` of `/testing`). A sum over
+ * records that are there is at least 0 on Mongo and Elasticsearch, never
+ * null. So a null there is known empty when the metric adds, and the
+ * projection did not write it (`withProjectedNulls`): a sum out of the
+ * question's dates or of several currencies is a bucket with records
+ * nobody measured. What does not add — an average, a derived metric — has
+ * no number over no records.
  *
  * The one reading of such a bucket: the cartesian projection, the card's
- * trend and its summed whole, and every family on `rowReader` read it so.
+ * trend, its headline and its summed whole, and every family on
+ * `rowReader` read it so; the totals row, the ungrouped answer of the
+ * whole, by `wholeReader`.
  */
 export function answeredEmpty(
-  config: AnalysisViewConfig,
+  config: Pick<AnalysisViewConfig, 'groups' | 'metrics'>,
 ): (row: RecordData, alias: string) => boolean {
-  if (!config.groups.some(group => 'dense' in group && group.dense === true))
+  const summary = config.groups.length === 0;
+  if (
+    !summary &&
+    !config.groups.some(group => 'dense' in group && group.dense === true)
+  )
     return () => false;
   const adds = new Set(
     config.metrics.filter(isAdditiveMetric).map(metric => metric.alias),
@@ -173,9 +183,22 @@ export function answeredEmpty(
  * (`answeredEmpty`) reads as its known 0, as it did before nothing measured
  * stopped being read as 0 (#7900); every other value as `measure` reads it.
  */
-export function rowReader(config: AnalysisViewConfig): RowReader {
+export function rowReader(
+  config: Pick<AnalysisViewConfig, 'groups' | 'metrics'>,
+): RowReader {
   const empty = answeredEmpty(config);
   return (row, alias) => (empty(row, alias) ? 0 : measure(row, alias));
+}
+
+/**
+ * How the totals row is read: the ungrouped question's own summary row,
+ * so an additive metric it answered null over no records is its known 0
+ * (`answeredEmpty`), as on the rows of a question with no groups.
+ */
+export function wholeReader(
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+): RowReader {
+  return rowReader({ groups: [], metrics: config.metrics });
 }
 
 /** A measured value as the families whose data hold "no number" as null. */

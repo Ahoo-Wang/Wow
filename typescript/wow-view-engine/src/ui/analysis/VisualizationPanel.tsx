@@ -166,6 +166,7 @@ export function visualizationPanel({
           cutShort,
           windows,
           view?.rows ?? NO_ROWS,
+          view?.overall,
         );
         return gap && { gap, limit: drafted.limit };
       });

@@ -12,7 +12,7 @@
  */
 
 import type { GaugeSpec, RecordData } from '../model/index.js';
-import { measure, orNull } from './chartRows.js';
+import { measure, orNull, type RowReader } from './chartRows.js';
 
 /** What a gauge draws: one value against its range. */
 export interface GaugeData {
@@ -39,14 +39,17 @@ export interface GaugeData {
  * and the two ends — the spec's where it pins them, otherwise from 0 (or
  * the value, when it is below 0) to a round number at or past the value
  * and the target (`roundUp`), so a needle left to the kernel never runs
- * off its dial and the target always stands on it.
+ * off its dial and the target always stands on it. `read` is the
+ * question's (`rowReader`): over no records the ungrouped row's additive
+ * metric is its known 0.
  */
 export function shapeGauge(
   spec: GaugeSpec,
   rows: readonly RecordData[],
+  read: RowReader = measure,
 ): GaugeData {
   const row = rows[0];
-  const value = row === undefined ? null : orNull(measure(row, spec.metric));
+  const value = row === undefined ? null : orNull(read(row, spec.metric));
   const target = spec.target;
   const reached =
     value !== null && target !== undefined && target > 0

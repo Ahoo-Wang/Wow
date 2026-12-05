@@ -30,6 +30,7 @@ import {
 } from './chartRows.js';
 import { zonedDay } from './buckets.js';
 import { forwardInTime, timeGroup, withoutHoles } from './timeAxis.js';
+import { bucketReach } from './metricWindow.js';
 
 /** One day of a calendar: its bucket, its date in the zone, its number. */
 export interface CalendarDay {
@@ -117,6 +118,14 @@ export interface ThemeRiverData {
    */
   uncertain: number;
   /**
+   * Which points `uncertain` counts: `guessed[time][stream]` is set where
+   * the river drew a 0 it had no number for, a folded 「其他」 that adds
+   * one in included — so the words beside the river (its tooltip, its
+   * reading table) can say 「—」 there instead of a 0 nothing measured
+   * (#7949). Absent when no point was guessed.
+   */
+  guessed?: boolean[][];
+  /**
    * The period still under way at the axis's end (`unfinishedBucket`): drawn
    * and marked, and left out of what the chart is read to say. Absent when
    * every period had ended, or when the question carries no `now`.
@@ -131,7 +140,9 @@ export interface ThemeRiverData {
  * counted as `uncertain` unless the group is known to have had no records
  * (`absenceReader`); so is a row whose number nothing measured (an average
  * of no records, a sum the projection could not put one number on): drawn
- * 0 where the stream cannot break, and counted, never read as a 0 (#7900). Past the palette the smallest streams are folded into
+ * 0 where the stream cannot break, and counted, never read as a 0 (#7900),
+ * and marked where (`guessed`). Past the palette the smallest streams are
+ * folded into
  * one grey 「其他」, their numbers added — the metric adds up, or the river
  * refuses it, and every row of the folded streams is on hand.
  */
@@ -140,6 +151,8 @@ export function shapeThemeRiver(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
   timeZone: string,
+  /** When the question was asked: the moment its conditions resolved at. */
+  now?: Date,
 ): ThemeRiverData {
   const group = timeGroup(config, spec.x);
   const same = (key: unknown) => key;
@@ -153,6 +166,8 @@ export function shapeThemeRiver(
   );
   if (group) times = withoutHoles(times, same, group, timeZone, same);
   const known = absenceReader(config, rows);
+  // A bucket the metric's own dates miss is no known 0 (`bucketReach`).
+  const outAt = bucketReach(config, { now, timeZone });
   const totals = new Map<string, { value: unknown; total: number }>();
   const cells = new Map<string, Measured>();
   for (const row of rows) {
@@ -170,27 +185,41 @@ export function shapeThemeRiver(
   const kept = folds ? ranked.slice(0, CHART_COLOR_SLOTS - 1) : ranked;
   const rest = folds ? ranked.slice(CHART_COLOR_SLOTS - 1) : [];
   let uncertain = 0;
-  const at = (time: unknown, key: string, value: unknown): number => {
+  /** A point's number, or the 0 a stream is drawn at and whether guessed. */
+  const at = (
+    time: unknown,
+    key: string,
+    value: unknown,
+  ): { value: number; guessed: boolean } => {
     const cell = cells.get(`${seriesKey(time)}\u0000${key}`);
     if (cell === UNMEASURED) {
       uncertain += 1;
-      return 0;
+      return { value: 0, guessed: true };
     }
-    if (cell !== undefined) return cell;
-    if (!known({ [spec.x]: time, [spec.splitBy]: value })) uncertain += 1;
-    return 0;
+    if (cell !== undefined) return { value: cell, guessed: false };
+    const at = { [spec.x]: time, [spec.splitBy]: value };
+    const guessed = !known(at) || outAt(at).includes(spec.value);
+    if (guessed) uncertain += 1;
+    return { value: 0, guessed };
   };
-  const values = times.map(time => [
+  const points = times.map(time => [
     ...kept.map(([key, entry]) => at(time, key, entry.value)),
     ...(folds
       ? [
           rest.reduce(
-            (sum, [key, entry]) => sum + at(time, key, entry.value),
-            0,
+            (sum, [key, entry]) => {
+              const point = at(time, key, entry.value);
+              return {
+                value: sum.value + point.value,
+                guessed: sum.guessed || point.guessed,
+              };
+            },
+            { value: 0, guessed: false },
           ),
         ]
       : []),
   ]);
+  const values = points.map(row => row.map(point => point.value));
   return {
     type: 'themeRiver',
     times,
@@ -200,5 +229,8 @@ export function shapeThemeRiver(
     ],
     values,
     uncertain,
+    ...(uncertain > 0
+      ? { guessed: points.map(row => row.map(point => point.guessed)) }
+      : {}),
   };
 }

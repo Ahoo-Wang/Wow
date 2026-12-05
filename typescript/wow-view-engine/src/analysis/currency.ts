@@ -182,6 +182,31 @@ export function derivedOperands(
   });
 }
 
+/**
+ * Whether `metric` is money whose currency each record holds — its rows
+ * carry the companions (`currencyCompanions`), its operands' for a derived
+ * one — and `whole`, the totals row, does not vouch for one currency over
+ * every group. Then a group the rows lack (cut by the limit, dropped by
+ * 「只保留」 or the top N) may have added unlike amounts, which the
+ * projection never saw to read as no number (`settleRow`); a line the
+ * source computed across every group holds that sum (#7970).
+ */
+export function currencyUnseen(
+  metric: string,
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  rows: readonly RecordData[],
+  whole: RecordData | undefined,
+): boolean {
+  const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
+  const own = byAlias.get(metric);
+  const companions = (own ? derivedOperands(own, byAlias) : [metric])
+    .map(companionAliases)
+    .filter(companion => rows.some(row => companion.count in row));
+  return companions.some(
+    companion => companionReading(whole, companion)?.type !== 'one',
+  );
+}
+
 /** Readings of several companions, joined: see `joinCurrencies`. */
 export function companionsReading(
   row: RecordData | undefined,

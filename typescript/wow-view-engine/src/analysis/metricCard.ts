@@ -29,6 +29,8 @@ import {
   measure,
   orNull,
   rowReader,
+  type RowReader,
+  wholeReader,
   UNMEASURED,
 } from './chartRows.js';
 import {
@@ -40,7 +42,7 @@ import {
   withoutHoles,
   type DateGroup,
 } from './timeAxis.js';
-import { metricReach } from './metricWindow.js';
+import { bucketReach, metricReach } from './metricWindow.js';
 import { isAdditiveMetric, readsOffSums } from './additive.js';
 import { yearAgoAlias } from './serverLines.js';
 import { narrowsGroups } from './top.js';
@@ -226,9 +228,17 @@ export function metricCard(
         ? (totals ?? (wholeUnknown ? {} : summed(config, rows)))
         : (last?.row ?? {});
 
-  const value = orNull(measure(headline, spec.metric));
+  // The ungrouped answer — the one row without a trend, the totals row
+  // over one — reads an additive metric it answered null over no records
+  // as its known 0 (`answeredEmpty`).
+  const read: RowReader = !trend
+    ? rowReader(config)
+    : totals !== undefined && headline === totals
+      ? wholeReader(config)
+      : measure;
+  const value = orNull(read(headline, spec.metric));
   const compare = spec.compare
-    ? orNull(measure(headline, spec.compare.metric))
+    ? orNull(read(headline, spec.compare.metric))
     : null;
   const reach = spec.compare
     ? metricReach(config, context)
@@ -353,6 +363,7 @@ function trendRows(
     return forward.map(row => knownEmpty(row, config, empty));
   }
   const absent = absenceReader(config, rows);
+  const outAt = bucketReach(config, context);
   return withoutHoles(
     forward,
     row => row[x],
@@ -360,10 +371,13 @@ function trendRows(
     timeZone,
     key => {
       const empty = absent({ [x]: key });
+      // Nor where the metric's own dates miss the bucket (`bucketReach`).
+      const out = outAt({ [x]: key });
       const hole: RecordData = { [x]: key };
       const filled = new Set<string>();
       for (const metric of config.metrics) {
-        const zero = empty && isAdditiveMetric(metric);
+        const zero =
+          empty && isAdditiveMetric(metric) && !out.includes(metric.alias);
         hole[metric.alias] = zero ? 0 : null;
         if (zero) filled.add(metric.alias);
       }

@@ -31,6 +31,7 @@ import {
 } from './serverLines.js';
 import { narrowsGroups } from './top.js';
 import { projectedNull } from './chartRows.js';
+import { currencyUnseen } from './currency.js';
 
 /**
  * Why a derived series cannot be computed over this result. Wow's
@@ -239,7 +240,8 @@ function trendLine(values: readonly number[]): number[] {
  * Why `derived` cannot be drawn, judged before the query that would compute
  * it (the options page's boxes): as `derivedGap`, but a line the source
  * would compute (`windows`) is judged as computed by it, over the rows on
- * screen (`rows`), as `deriveLines` judges it once computed.
+ * screen (`rows`) and the totals row (`whole`), as `deriveLines` judges it
+ * once computed.
  */
 export function draftGap(
   config: AnalysisViewConfig,
@@ -248,6 +250,7 @@ export function draftGap(
   cutShort: boolean,
   windows: readonly string[],
   rows: readonly RecordData[] = [],
+  whole?: RecordData,
 ): DerivedGap | undefined {
   const spec = config.chart.cartesian;
   const asked =
@@ -269,8 +272,8 @@ export function draftGap(
     : undefined;
   return (
     derivedGap(config, data, derived, cutShort, served) ??
-    (served && readsProjectedNull(derived, data, rows, spec?.x)
-      ? 'holes'
+    (served
+      ? serverGap(config, data, derived, cutShort, rows, whole)
       : undefined)
   );
 }
@@ -301,14 +304,41 @@ function readsProjectedNull(
 }
 
 /**
+ * Why a line the source computed over every group (D87) holds a number
+ * nothing measured, or `undefined` when it holds none: a number the
+ * projection read as null in `rows` (`readsProjectedNull`, `holes`); or,
+ * over rows that are not every group, money whose currency each record
+ * holds and that `whole` does not vouch is in one (`currencyUnseen`) — a
+ * group the rows lack may add unlike amounts, which the line holds and
+ * nothing read (`narrowed`, `cut-short`).
+ */
+function serverGap(
+  config: AnalysisViewConfig,
+  data: CartesianData,
+  derived: Pick<DerivedSeries, 'kind' | 'metric'>,
+  cutShort: boolean,
+  rows: readonly RecordData[],
+  whole: RecordData | undefined,
+): DerivedGap | undefined {
+  const x = config.chart.cartesian?.x;
+  if (readsProjectedNull(derived, data, rows, x)) return 'holes';
+  const narrowed = narrowsGroups(config);
+  if (!narrowed && !cutShort) return undefined;
+  if (!currencyUnseen(derived.metric, config, rows, whole)) return undefined;
+  return narrowed ? 'narrowed' : 'cut-short';
+}
+
+/**
  * Each asked-for line computed, or the reason it is not (`shapeCartesian`).
- * A line Wow computed (D87) is read off `rows`, where it is a hidden metric.
+ * A line Wow computed (D87) is read off `rows`, where it is a hidden metric;
+ * `whole` is the totals row, when it ran (`serverGap`).
  */
 export function deriveLines(
   config: AnalysisViewConfig,
   data: CartesianData,
   cutShort: boolean,
   rows: readonly RecordData[] = [],
+  whole?: RecordData,
 ): { lines: DerivedLine[]; gaps: CartesianGap[] } {
   const lines: DerivedLine[] = [];
   const gaps: CartesianGap[] = [];
@@ -327,8 +357,8 @@ export function deriveLines(
     // moving average would refuse (#7967).
     const gap =
       derivedGap(config, data, derived, cutShort, server) ??
-      (server && readsProjectedNull(derived, data, rows, x)
-        ? 'holes'
+      (server
+        ? serverGap(config, data, derived, cutShort, rows, whole)
         : undefined);
     if (gap) {
       gaps.push({
