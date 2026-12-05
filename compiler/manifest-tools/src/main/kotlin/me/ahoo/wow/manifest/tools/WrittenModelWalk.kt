@@ -481,7 +481,9 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             read = readOf(settable, builder),
             required = settable.isRequired,
             suppressed = Node.Suppressed.NEVER,
-            unwrapped = null,
+            // Read in its owner's place where its reader unwraps it, though no writer writes it there.
+            unwrapped = member?.getAnnotation(JsonUnwrapped::class.java)?.takeIf { it.enabled }
+                ?.let { Node.Unwrapping(it.prefix, it.suffix) },
             ownSerializer = null,
             sensitive = isSensitive(member, settable.type),
             writeOnlyMark = writeOnlyMarked(internalName, writes, reads),

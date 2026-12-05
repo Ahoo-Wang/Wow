@@ -129,7 +129,8 @@ internal sealed interface WrittenNode {
      * the [node] of its value. [written] whether the writer writes it, [read] how the reader reads it (null for not at
      * all) and [required] whether the reader requires it; [suppressed] the values it is not written for; [unwrapped]
      * the prefix and suffix its `@JsonUnwrapped` gives, when it is unwrapped, its [node] then the object written in its
-     * owner's place under the names written there ([WrittenModel.writtenOf] places them); [ownSerializer] the class
+     * owner's place under the names written there ([WrittenModel.writtenOf] places them), or, for a value only read,
+     * read there (a write-only one, which nothing places); [ownSerializer] the class
      * of the serializer it is written by when that is not the one its value's type has (a property's `@JsonSerialize` or `@JsonFormat`, a module's choice);
      * [sensitive] whether it carries `@Sensitive`, itself, through an annotation class or on its value's class;
      * [writeOnlyMark] whether a member Jackson holds for it says `WRITE_ONLY`; [shapes] the shapes its writer's or
