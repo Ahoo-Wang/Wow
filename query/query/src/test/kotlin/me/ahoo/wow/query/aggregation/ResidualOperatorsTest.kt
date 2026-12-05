@@ -196,6 +196,20 @@ class ResidualOperatorsTest {
     }
 
     @Test
+    fun `HAVING ranges and lists an exact metric exactly and a double metric in doubles`() {
+        // 2^53 + 1 and a third to 19 digits, exactly: neither is the double it rounds to (#7590).
+        val exact = json("""{"sum":9007199254740993,"mean":0.3333333333333333333}""")
+        exact.matchesHaving(HavingExpression.Between("sum", 0.0, 9007199254740992.0)).assert().isFalse()
+        exact.matchesHaving(HavingExpression.In("sum", listOf(9007199254740992.0))).assert().isFalse()
+        exact.matchesHaving(HavingExpression.Between("mean", 0.0, 1.0 / 3)).assert().isFalse()
+        exact.matchesHaving(HavingExpression.In("mean", listOf(1.0 / 3))).assert().isFalse()
+        // A double metric meets the operand's double: 0.1 + 0.2 is the double 0.30000000000000004.
+        val double = WowJson.mapper.createObjectNode().put("total", 0.1 + 0.2)
+        double.matchesHaving(HavingExpression.In("total", listOf(0.30000000000000004))).assert().isTrue()
+        double.matchesHaving(HavingExpression.Between("total", 0.30000000000000004, 1.0)).assert().isTrue()
+    }
+
+    @Test
     fun `metric sort should retain exact bounded top N with complete tie sort`() {
         val rows = listOf(
             mapOf("product" to "c", "total" to 7.0).toObjectNode(),

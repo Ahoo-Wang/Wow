@@ -511,6 +511,8 @@ class ClickHouseSqlCompilerTest {
             .contains("`total` = toDecimal256('0.25', 2)")
         aggregate(metrics, HavingExpression.Condition("total", ComparisonOperator.LT, 1e75)).assert()
             .contains("`total` < toFloat64(1")
+        aggregate(metrics, HavingExpression.Condition("total", ComparisonOperator.LT, 1e73)).assert()
+            .contains("`total` < toDecimal256('1${"0".repeat(73)}.00', 2)")
         // An average is a Float64 to ClickHouse: the operand is the double, never a Decimal it would round again.
         aggregate(metrics, HavingExpression.Condition("mean", ComparisonOperator.EQ, 90.33333333333333)).assert()
             .contains("`mean` = toFloat64(90.33333333333333)")

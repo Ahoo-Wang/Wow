@@ -299,6 +299,8 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
                         ),
                     ),
                 ),
+                // A double metric meets the operand's double, never its decimal text.
+                having = HavingExpression.Condition("total", ComparisonOperator.EQ, 0.30000000000000004),
             )
             // The groups each HAVING keeps: the comparison is the question, not how a metric is printed.
             fixture.aggregate(pastDouble).map { "past " + it.path("status").asString() }.sorted() +
