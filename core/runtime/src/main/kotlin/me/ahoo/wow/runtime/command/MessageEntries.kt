@@ -52,9 +52,10 @@ import me.ahoo.wow.spi.transport.SourceMessage
  * by the offset. A park records it ([sourcePosition]); a retry re-scans the aggregate's partition from it, keeping
  * the messages keyed by the aggregate; an offset no longer retained is unrecoverable.
  *
- * - A message of another kind, format or shape is reported to [observer] and logged: when its key
- *   names an aggregate, it is the entry of an [UndecodableMessage] there, on which the aggregate's subscription fails
- *   and parks it at its offset; otherwise it is passed over, the checkpoint moving past it.
+ * - A message of another kind, format or shape, or one whose entry cannot be built from it (a command of a blank
+ *   type, #8127), is reported to [observer] and logged: when its key names an aggregate, it is the entry of an
+ *   [UndecodableMessage] there, on which the aggregate's subscription fails and parks it at its offset; otherwise it
+ *   is passed over, the checkpoint moving past it.
  * - [repeats] is false: a copy of a command is not decided twice by the kernel (its request id), and a copy of a
  *   receipt is dropped by its command id, so the subscriptions need not drop copies themselves.
  * - A subscription starts at the beginning of the topic, or at its end; a start at an instant cannot be searched
@@ -130,23 +131,25 @@ internal class MessageEntries private constructor(
 
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? = null
 
-    @Suppress("TooGenericExceptionCaught") // Whatever cannot be decoded is passed over.
-    private fun entryOf(partition: Int, message: SourceMessage): SourcedEntry? {
-        val (envelope, decoded) = try {
-            val envelope = EnvelopeCodec.decode(message.value)
-            require(envelope.kind == kind) { "It holds a ${envelope.kind}, not a $kind." }
-            envelope to decode(envelope)
-        } catch (failure: Exception) {
-            val ref = UndecodableMessage.refOf(message.key)
-            observer.observed(ObservedEvent.Undecodable(topic, partition, message.offset, parked = ref != null))
-            val at = "offset ${message.offset} of partition $partition of $topic"
-            if (ref == null) {
-                logger.error(failure) { "Passing over $at: it holds no $kind this version reads, nor a key." }
-                return null
-            }
-            logger.error(failure) { "Parking $ref at $at: it holds no $kind this version reads." }
-            return UndecodableMessage.entryOf(ref, LogPosition(partition, message.offset + 1), failure)
-        }
+    /**
+     * The entry [message] holds, or what a message this version cannot read is: the entry of an [UndecodableMessage]
+     * when its key names an aggregate, else null. Building the entry is part of reading it (#8127): a field the
+     * entry's stream refuses (a blank command type) makes it undecodable, never a failure of the partition's read.
+     */
+    @Suppress("TooGenericExceptionCaught") // Whatever cannot be decoded is parked, or passed over.
+    private fun entryOf(partition: Int, message: SourceMessage): SourcedEntry? = try {
+        val envelope = EnvelopeCodec.decode(message.value)
+        require(envelope.kind == kind) { "It holds a ${envelope.kind}, not a $kind." }
+        built(partition, message, envelope, decode(envelope))
+    } catch (failure: Exception) {
+        undecodable(partition, message, failure)
+    }
+
+    /**
+     * The entry of [decoded], read from [envelope] at [message]'s offset of [partition]. Its stream refuses a blank
+     * command type, which nothing before it checks on the command topic: the only field of the record it can throw on.
+     */
+    private fun built(partition: Int, message: SourceMessage, envelope: Envelope, decoded: Decoded): SourcedEntry {
         val stream = EventStreamRecord(
             ref = decoded.ref,
             version = 1,
@@ -166,6 +169,19 @@ internal class MessageEntries private constructor(
             },
             message = decoded.message,
         )
+    }
+
+    /** The entry of an undecodable [message] when its key names an aggregate; null when it is passed over. */
+    private fun undecodable(partition: Int, message: SourceMessage, failure: Exception): SourcedEntry? {
+        val ref = UndecodableMessage.refOf(message.key)
+        observer.observed(ObservedEvent.Undecodable(topic, partition, message.offset, parked = ref != null))
+        val at = "offset ${message.offset} of partition $partition of $topic"
+        if (ref == null) {
+            logger.error(failure) { "Passing over $at: it holds no $kind this version reads, nor a key." }
+            return null
+        }
+        logger.error(failure) { "Parking $ref at $at: it holds no $kind this version reads." }
+        return UndecodableMessage.entryOf(ref, LogPosition(partition, message.offset + 1), failure)
     }
 
     companion object {
