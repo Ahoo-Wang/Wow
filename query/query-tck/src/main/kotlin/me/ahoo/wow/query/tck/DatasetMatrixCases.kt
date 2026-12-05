@@ -79,7 +79,9 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
     fun `matrix - an in of more values than a store's request holds`() = blocking {
         val target = target(table("matrix_long_list", DatasetColumn.Type.STRING, "Beta", "Delta"))
         val expected = if (SnapshotMatrixCases.LONG_LIST_REFUSED in semanticDivergences) {
-            QueryAnswer.Rows(listOf("in", "wide in").map { "$it refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}" })
+            QueryAnswer.Rows(
+                listOf("in", "wide in", "backslash in").map { "$it refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}" },
+            )
         } else {
             EXPECTED.getValue(LONG_LIST.key)
         }
@@ -88,6 +90,8 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         val lists = listOf(
             "in" to SnapshotMatrixCases.longList("Beta"),
             "wide in" to listOf("Beta") + (1..WIDE_VALUES).map { "w$it".padEnd(WIDE_VALUE_LENGTH, 'w') },
+            // One value of backslashes, each two characters once the client escapes it: past a parameter's bound.
+            "backslash in" to listOf("Beta", "\\".repeat(BACKSLASHES)),
         )
         matrixCell(LONG_LIST, matrixColumn, KNOWN, expected) {
             blocking {
@@ -354,6 +358,9 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         private const val WIDE_VALUES = 9
         private const val WIDE_VALUE_LENGTH = 120_000
 
+        /** The backslashes of one value: 120,000 bytes as written, 240,000 as the client sends them. */
+        private const val BACKSLASHES = 40_000
+
         /** #7590 (decided exact): a HAVING over a decimal column's sum a double cannot hold. */
         val HAVING = QueryMatrixRow("dataset-having-exactness")
         const val TEN_POW_16 = 1.0E16
@@ -379,7 +386,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
             ),
             // Rows where the store takes the lists; refused before any request where it cannot (ClickHouse's statement
             // and request URI).
-            LONG_LIST.key to QueryAnswer.Rows(listOf("in [r1]", "wide in [r1]")),
+            LONG_LIST.key to QueryAnswer.Rows(listOf("in [r1]", "wide in [r1]", "backslash in [r1]")),
             // 9999999999999999.99 is below 10^16, and not equal to it.
             HAVING.key to QueryAnswer.Rows(
                 listOf(

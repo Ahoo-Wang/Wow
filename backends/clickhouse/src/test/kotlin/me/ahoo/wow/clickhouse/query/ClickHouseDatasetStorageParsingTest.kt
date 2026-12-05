@@ -285,6 +285,9 @@ class ClickHouseDatasetStorageParsingTest {
         refusal { repeat(9) { bind("w".repeat(120_000), "String") } }.assert().contains("in the request's URI")
         val within = SqlParameters().apply { repeat(7) { bind("w".repeat(120_000), "String") } }.statement("")
         within.parameters.size.assert().isEqualTo(7)
+        // The client escapes a backslash, a tab and a newline before it percent-encodes them.
+        ClickHouseFilterCompiler.encodedLength("\\\t\na").assert().isEqualTo(6 + 4 + 4 + 1)
+        refusal { bind("\\".repeat(40_000), "String") }.assert().contains("a ClickHouse query parameter holds")
     }
 
     @Test

@@ -313,9 +313,10 @@ internal object ElasticsearchFilterCompiler {
 
     /**
      * The most values a `terms_set` takes: the least `maxClauseCount` an Elasticsearch node sets, which it derives from
-     * its heap and its search threads and never sets below 1,024. Fixed, as [MAX_TERMS_COUNT] is.
+     * its heap and its search threads and never sets below 1,024, less 24 for the query's other clauses (the tenant,
+     * the deletion mark, the caller's access). Fixed, as [MAX_TERMS_COUNT] is.
      */
-    const val MAX_CLAUSE_COUNT: Int = 1_024
+    const val MAX_CLAUSE_COUNT: Int = 1_000
 
     /**
      * The most values a `terms` query takes: Elasticsearch's default `index.max_terms_count`. The bound is fixed: an
