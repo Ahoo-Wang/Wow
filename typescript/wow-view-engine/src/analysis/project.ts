@@ -320,10 +320,7 @@ export function projectAnalysis(
       : undefined;
   // How the table and its file read these rows: as the charts read them.
   readWith(cut.rows, rowReader(config));
-  readWith(
-    [...(overall ? [overall] : []), ...(whole ? [whole] : [])],
-    wholeReader(config),
-  );
+  if (whole) readWith([whole], wholeReader(config));
   const splitWhole = context.splitWhole && settle(context.splitWhole);
   const withCurrency = (
     alias: string,

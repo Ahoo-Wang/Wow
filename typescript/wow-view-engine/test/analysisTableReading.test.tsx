@@ -243,6 +243,22 @@ const CASES: Case[] = [
     file: { rows: ['0', '0'], totals: '0' },
   },
   {
+    name: 'the totals row is the whole, read as an ungrouped answer: a null sum is 0 under groups the source cut over records',
+    config: {
+      groups: [WAREHOUSE],
+      metrics: [TOTAL],
+      table: { columns: [], totals: true },
+    },
+    result: [
+      { warehouse: 'A', total: 5 },
+      { warehouse: 'B', total: null },
+    ],
+    totals: [{ total: null }],
+    alias: 'total',
+    table: { rows: ['5', ''], totals: '0' },
+    file: { rows: ['5', ''], totals: '0' },
+  },
+  {
     name: 'a dense bucket whose records mix currencies has no amount, never a 0',
     definition: money(),
     config: { groups: [DAY], metrics: [TOTAL] },
@@ -316,7 +332,9 @@ function fileCells(view: AnalysisProjection, alias: string, totals: boolean) {
     0,
   );
   const rows = file.rows.map(row => row[at]);
-  return totals ? { rows: rows.slice(0, -1), totals: rows.at(-1) } : { rows };
+  return totals
+    ? { rows: rows.slice(0, -1), totals: rows[rows.length - 1] }
+    : { rows };
 }
 
 describe('the table, its totals row and its file read a number as the chart does', () => {

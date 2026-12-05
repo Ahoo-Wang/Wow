@@ -208,7 +208,10 @@ export function wholeReader(
  * — the result table, the file it exports (`analysisCellValue`) — reads
  * it here, so one number has one reading on the chart and in the table.
  * By identity, as `PROJECTED_NULLS` is, and for the same reason: the rows
- * are the projection's own objects all the way to the surface.
+ * are the projection's own objects all the way to the surface. A row the
+ * projection wrote no null in is the source's own object, so a host that
+ * projects one answer twice under two configs reads both with the later
+ * one's reader; the engine projects an answer under one config only.
  */
 const READERS = new WeakMap<RecordData, RowReader>();
 
