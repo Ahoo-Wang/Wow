@@ -50,6 +50,7 @@ class UnwrittenReadsModelTest {
         private const val CARD = "a constructor parameter of WoCard"
         private const val KNOCK_CARD = "a constructor parameter of UrKnockCard"
         private const val SECRET = "a constructor parameter of UrSecretImpl"
+        private const val BUILT_CARD = "a property of its builder UrBuiltCard\$Builder"
 
         /**
          * The abstract `WoHeld`, read `as` `WoCard`, written as itself (`@JsonSerialize(typing = STATIC)`, by the property
@@ -352,6 +353,22 @@ class UnwrittenReadsModelTest {
                         "plain<WmPlainA>.a, a constructor parameter of WmPlainA",
                     ),
                 ),
+                // Walked as the position writes, not below the value it leaves out; on a command the body is the class's,
+                // so nothing is found there (for step 4).
+                Row(UrHoldsIgnoredAt::class.java, COMMAND_BODY, emptyList(), emptyList()),
+                Row(
+                    UrHoldsIgnoredAt::class.java,
+                    WOW_JSON,
+                    emptyList(),
+                    listOf("inner.knock, a constructor parameter of UrIgnoredInner")
+                ),
+                Row(UrHoldsWrittenAsSuper::class.java, COMMAND_BODY, emptyList(), emptyList()),
+                Row(
+                    UrHoldsWrittenAsSuper::class.java,
+                    WOW_JSON,
+                    emptyList(),
+                    listOf("card.knock, a constructor parameter of UrKnockingCard")
+                ),
             ),
             // The body writes `knock`, and `Knock` reads a parameter no getter writes.
             KeptAtMain.BODY_ONLY_VALUES to listOf(
@@ -382,15 +399,18 @@ class UnwrittenReadsModelTest {
             } + Writer.entries.flatMap {
                 listOf(
                     Row(UrHoldsNarrowed::class.java, it, emptyList(), listOf("held.extra, a constructor parameter of UrNarrowedSub")),
-                    Row(UrBag::class.java, it, emptyList(), listOf("the entries the @JsonAnySetter of UrBag reads")),
+                    Row(UrBag::class.java, it, emptyList(), listOf("the entries the @JsonAnySetter of UrBag\$Builder reads")),
                     Row(UrHoldsBuiltAs::class.java, it, emptyList(), listOf("held.extra, a property of its builder UrBuiltSub\$Builder")),
-                    Row(UrHoldsBagAs::class.java, it, emptyList(), listOf("held, the entries the @JsonAnySetter of UrBagBase reads")),
+                    Row(UrHoldsBagAs::class.java, it, emptyList(), listOf("held, the entries the @JsonAnySetter of UrBagSub reads")),
                     Row(UrTwiceHeldKnock::class.java, it, emptyList(), listOf("a.knock.pin, $KNOCK")),
                 )
             } + listOf(
                 Row(UrTwiceHeld::class.java, WOW_JSON, emptyList(), listOf("a.secret, $SECRET", "b.secret, $SECRET")),
                 Row(UrStaticKnock::class.java, COMMAND_BODY, emptyList(), listOf("held.knock, $KNOCK_CARD", "held.number, $KNOCK_CARD", "held.knock.pin, $KNOCK")),
                 Row(UrStaticKnock::class.java, WOW_JSON, emptyList(), listOf("held.number, $KNOCK_CARD", "held.knock.pin, $KNOCK")),
+                // `UrBuiltFace` written as itself and read as `UrBuiltCard`, which its builder builds.
+                Row(UrStaticBuilt::class.java, COMMAND_BODY, emptyList(), listOf("held.note, $BUILT_CARD", "held.extra, $BUILT_CARD")),
+                Row(UrStaticBuilt::class.java, WOW_JSON, emptyList(), listOf("held.extra, $BUILT_CARD")),
             ),
             // A subtype only a supertype's `@JsonSubTypes` lists, which reads a write-only value.
             KeptAtMain.OWN_SUBTYPES to listOf(

@@ -113,8 +113,9 @@ internal sealed interface WrittenNode {
 
     /**
      * A bean written as an object of its [properties], those written and those only read, in the order the writer
-     * writes them, the read ones last. [open] says what it writes beside its properties; [anySetter] whether it reads
-     * names it has no property of; [readsProperties] whether its reader reads it property by property (false for a
+     * writes them, the read ones last. [open] says what it writes beside its properties; [anySetter] the class whose
+     * `@JsonAnySetter` reads the names it has no property of (the class its reader reads, or that class's builder; null
+     * for none); [readsProperties] whether its reader reads it property by property (false for a
      * deserializer, a converter or a delegating creator of its own, which reads it whole); [shapes] the shapes its
      * writer's or reader's state shows that no node kind tells: an object identity, a filter, an array shape, a
      * managed reference's back side.
@@ -123,7 +124,7 @@ internal sealed interface WrittenNode {
         override val type: JavaType,
         val properties: List<Property>,
         val open: Open?,
-        val anySetter: Boolean,
+        val anySetter: Class<*>?,
         val readsProperties: Boolean,
         val shapes: Set<Shape>,
     ) : WrittenNode {
@@ -226,14 +227,17 @@ internal sealed interface WrittenNode {
 
     /**
      * A polymorphic value: its [typeId] (null for a sealed type with none, written as its subclass without an id) and
-     * the [branches] a value is written as; [readAs] where its one branch is the class the reader reads an abstract type
-     * as (`@JsonDeserialize(as = …)`), which no type id names: the writer writes each value as its own class, which may
+     * the [branches] a value is written as; [listed] the subtypes the property holding it lists itself (`@JsonSubTypes`
+     * on the property, of its value or of its container's elements or values), whose leaves are among the branches
+     * beside its type's own; [readAs] where its one branch is the class the reader reads an abstract type as
+     * (`@JsonDeserialize(as = …)`), which no type id names: the writer writes each value as its own class, which may
      * be another, so the branch says what the reader reads and needs, not what every value writes.
      */
     data class Union(
         override val type: JavaType,
         val typeId: TypeId?,
         val branches: List<Branch>,
+        val listed: List<Class<*>> = emptyList(),
         val readAs: Boolean = false,
     ) : WrittenNode
 

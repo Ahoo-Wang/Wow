@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.COMMAND_BODY
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.WOW_JSON
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.KNOCK
@@ -131,6 +132,8 @@ internal object UnwrittenReadsModelMainRows {
         UrHoldsBuiltAs::class.java,
         UrHoldsBagAs::class.java,
         UrUnwrappedNested::class.java,
+        // An interface written as itself and read `as` a class a builder builds: judged by its own declaration.
+        UrStaticBuilt::class.java,
     )
 
     /** `main`'s answers that stand. */
@@ -317,5 +320,15 @@ internal object UnwrittenReadsModelMainRows {
         Row(UrStaticKnock::class.java, WOW_JSON, listOf("held.knock.pin, $KNOCK")),
         // An appended attribute of the read name: the body writes no such attribute, Wow's JSON's model counts it.
         Row(UrAppendedPin::class.java, COMMAND_BODY, listOf("pin, a constructor parameter of UrAppendedPin")),
-    )
+    ) + Writer.entries.flatMap {
+        listOf(
+            // Below a value its position writes less of than its class (`CLASS_WRITES`, `STEP_4`): walked as the
+            // class writes it.
+            Row(UrHoldsIgnoredAt::class.java, it, listOf("inner.knock.pin, $KNOCK")),
+            Row(UrHoldsWrittenAsSuper::class.java, it, listOf("card.knock.pin, $KNOCK")),
+            // A subtype only the property lists, on the value and on a list's elements.
+            Row(UrHoldsListedNote::class.java, it, listOf("purse<UrNote>.knock.pin, $KNOCK")),
+            Row(UrHoldsListedNotes::class.java, it, listOf("purses[]<UrNote>.knock.pin, $KNOCK")),
+        )
+    }
 }

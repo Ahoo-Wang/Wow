@@ -102,8 +102,9 @@ internal object UnwrittenReads {
      */
     enum class KeptAtMain {
         /**
-         * An event's object is held to what Wow's JSON writes of its class, as before, not of its position: a
-         * property's own `@JsonIgnoreProperties` drops a value at its position that the class writes.
+         * An object is held to, and walked below, what Wow's JSON writes of its class where nothing holds it, as before,
+         * not of its position: a property's own `@JsonIgnoreProperties` or `@JsonSerialize(as = …)` drops at its
+         * position a value the class writes.
          */
         CLASS_WRITES,
 
@@ -136,8 +137,9 @@ internal object UnwrittenReads {
         OWN_DECLARATIONS,
 
         /**
-         * A union's branches are walked only where this check found subtypes before ([PolymorphicTypes.subtypesOf]: a
-         * sealed type's, and those the type's own `@JsonSubTypes` lists), not those it inherits from a supertype's.
+         * A union's branches are walked only where this check found subtypes before: those the property lists itself
+         * ([WrittenNode.Union.listed]), and, of its type and of each listed one, a sealed type's and those its own
+         * `@JsonSubTypes` lists ([PolymorphicTypes.subtypesOf]); not those a type inherits from a supertype's listing.
          */
         OWN_SUBTYPES,
     }
@@ -232,7 +234,11 @@ internal object UnwrittenReads {
          */
         private fun unionAt(model: WrittenModel, union: Node.Union, path: String) {
             val readAs = union.readAs
-            val own = if (KeptAtMain.OWN_SUBTYPES in kept) ownLeavesOf(union.type.rawClass) else null
+            val own = if (KeptAtMain.OWN_SUBTYPES in kept) {
+                (listOf(union.type.rawClass) + union.listed).flatMapTo(HashSet()) { ownLeavesOf(it) } + union.listed
+            } else {
+                null
+            }
             union.branches.forEach { branch ->
                 val leaf = branch.node.type.rawClass
                 val unnamed = leaf == union.type.rawClass || readAs
@@ -253,15 +259,17 @@ internal object UnwrittenReads {
         private fun objectAt(model: WrittenModel, owner: Node.Object, path: String, declared: Class<*>?) {
             val own = declared ?: owner.type.rawClass
             val platform = isPlatform(owner.type.rawClass)
-            if (!platform && checked.add(owner.type.rawClass to declared)) found += unwritten(owner, path, own)
-            model.writtenOf(owner).filter { it.kind == Node.Placed.Kind.PROPERTY }.forEach { placed ->
+            // What is written of it, and walked below it: of its class, where it stands alone, or of its position.
+            val (below, written) = if (KeptAtMain.CLASS_WRITES in kept) classModelOf(model, owner) else model to owner
+            if (!platform && checked.add(owner.type.rawClass to declared)) found += unwritten(owner, written, path, own)
+            below.writtenOf(written).filter { it.kind == Node.Placed.Kind.PROPERTY }.forEach { placed ->
                 val inner = placed.owner
                 val property = checkNotNull(placed.property)
-                if (KeptAtMain.UNWRAPPED_OBJECTS !in kept && inner !== owner && unwrapped.add(inner)) {
+                if (KeptAtMain.UNWRAPPED_OBJECTS !in kept && inner !== written && unwrapped.add(inner)) {
                     found += unwrittenInPlace(inner, path)
                 }
-                if (inner !== owner || declares(own, owner, property)) {
-                    walk(model, property.node, if (platform) path else at(path, placed.name))
+                if (inner !== written || declares(own, written, property)) {
+                    walk(below, property.node, if (platform) path else at(path, placed.name))
                 }
             }
             if (KeptAtMain.BODY_ONLY_VALUES !in kept && writer == Writer.COMMAND_BODY) {
@@ -314,12 +322,12 @@ internal object UnwrittenReads {
         }
 
         /**
-         * What [owner], at [path], reads and the writer leaves out: each property, and its any-setter's entries; of
-         * what [declared]'s own declaration holds, where [KeptAtMain.OWN_DECLARATIONS] keeps to it.
+         * What [owner], at [path], reads and the writer leaves out of [judged] (its class's object, or itself): each
+         * property, and its any-setter's entries; of what [declared]'s own declaration holds, where
+         * [KeptAtMain.OWN_DECLARATIONS] keeps to it.
          */
-        private fun unwritten(owner: Node.Object, path: String, declared: Class<*>): List<String> {
+        private fun unwritten(owner: Node.Object, judged: Node.Object, path: String, declared: Class<*>): List<String> {
             // A writer that cannot say the object's properties writes it as it says, and one read whole is read so.
-            val judged = if (KeptAtMain.CLASS_WRITES in kept) classObjectOf(owner) else owner
             val written = writer.written(judged) ?: return emptyList()
             if (!owner.readsProperties) return emptyList()
             // An unwrapped value's properties are written in place, and its value is walked as any value's.
@@ -327,8 +335,9 @@ internal object UnwrittenReads {
                 .filter { it.read != null && it.name !in written && it.unwrapped == null }
                 .filter { declares(declared, owner, it, read = true) }
                 .map { "${at(path, it.name)}, ${siteOf(it)}" }
-            val entries = if (owner.anySetter && declares(declared, owner, null)) {
-                val reads = "the entries the @JsonAnySetter of ${owner.type.rawClass.name} reads"
+            val anySetter = owner.anySetter
+            val entries = if (anySetter != null && declares(declared, owner, null)) {
+                val reads = "the entries the @JsonAnySetter of ${anySetter.name} reads"
                 if (path.isEmpty()) reads else "$path, $reads"
             } else {
                 null
@@ -336,11 +345,16 @@ internal object UnwrittenReads {
             return properties + listOfNotNull(entries)
         }
 
-        /** [owner]'s class's own object, as Wow's JSON writes the class where nothing holds it. */
-        private fun classObjectOf(owner: Node.Object): Node.Object {
-            val type = owner.type.rawClass
-            return models.of(type, StateJson.mapper, writer.reader).objects.firstOrNull { it.type.rawClass == type }
-                ?: owner
+        /**
+         * [owner]'s type's own object and its model, as Wow's JSON writes the type where nothing holds it, its
+         * arguments bound (the root's, or a branch's where the type is a union); [owner] in [model] where the type has
+         * none (an abstract type written as itself).
+         */
+        private fun classModelOf(model: WrittenModel, owner: Node.Object): Pair<WrittenModel, Node.Object> {
+            val own = models.of(owner.type, StateJson.mapper, writer.reader)
+            val found = own.objects.firstOrNull { it.type == owner.type }
+                ?: own.objects.firstOrNull { it.type.rawClass == owner.type.rawClass }
+            return found?.let { own to it } ?: (model to owner)
         }
 
         /**

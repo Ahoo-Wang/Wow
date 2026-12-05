@@ -131,7 +131,8 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             else -> hierarchies.readClassesOf(type, property, holder)
         }
         if (leaves.isEmpty()) return null
-        return Node.Union(type, null, branchesOf(type, leaves, null, property), readAs = named.isEmpty())
+        val branches = branchesOf(type, leaves, null, property)
+        return Node.Union(type, null, branches, hierarchies.listedOf(type.rawClass, property), readAs = named.isEmpty())
     }
 
     private fun isPlain(serializer: ValueSerializer<*>, type: JavaType) =
@@ -285,7 +286,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         } ?: JsonTypeInfo.As.WRAPPER_ARRAY
         val typeId =
             Node.TypeId(Node.TypeIdInclusion.valueOf(inclusion.name), property, Node.TypeIdKind.valueOf(kind.name))
-        return Node.Union(type, typeId, branches)
+        return Node.Union(type, typeId, branches, hierarchies.listedOf(type.rawClass, owner))
     }
 
     private fun branchesOf(
@@ -342,8 +343,9 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         // What the reader sets under a name no writer is paired with, though it may share a written one's member.
         settable.values.filter { it.name !in paired }.forEach { properties += readOf(it, builder, writes, reads) }
         val open = if (anyGetter != null || appended.isNotEmpty()) Node.Open(anyGetter, appended) else null
-        objects[ref] =
-            Node.Object(type, properties, open, deserializer?.hasAnySetter() == true, readsProperties(deserializer), shapes)
+        // A builder's reader handles the builder, whose any-setter reads the names.
+        val anySetter = deserializer?.takeIf { it.hasAnySetter() }?.handledType()
+        objects[ref] = Node.Object(type, properties, open, anySetter, readsProperties(deserializer), shapes)
         return Node.Bean(type, ref)
     }
 

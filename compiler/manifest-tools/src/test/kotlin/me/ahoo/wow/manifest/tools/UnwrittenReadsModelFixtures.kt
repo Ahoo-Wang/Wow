@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY
 import com.fasterxml.jackson.annotation.JsonSubTypes
@@ -347,3 +348,55 @@ class UrInnerHolder(val note: String, @field:JsonUnwrapped val deeper: UrDeeper)
 }
 
 class UrDeeper(val city: String)
+
+/** A value whose class writes `knock`, held where its property's own `@JsonIgnoreProperties` leaves `knock` out. */
+class UrIgnoredInner(val note: String, val knock: UnwrittenReadsTest.Knock? = null)
+
+class UrHoldsIgnoredAt(val sku: String, @field:JsonIgnoreProperties("knock") val inner: UrIgnoredInner)
+
+/** The same, the value written `as` a superclass that writes no `knock` (the property's `@JsonSerialize(as = …)`). */
+open class UrPlainCard(val number: String)
+
+class UrKnockingCard(number: String, val knock: UnwrittenReadsTest.Knock? = null) : UrPlainCard(number)
+
+class UrHoldsWrittenAsSuper(val sku: String, @get:JsonSerialize(`as` = UrPlainCard::class) val card: UrKnockingCard)
+
+/** A property that lists a subtype its type does not list, whose class reads a value no getter writes. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+@JsonSubTypes(JsonSubTypes.Type(UrCoin::class))
+abstract class UrPurse
+
+class UrCoin(val amount: Int) : UrPurse()
+
+class UrNote(val knock: UnwrittenReadsTest.Knock) : UrPurse()
+
+class UrHoldsListedNote(val sku: String, @get:JsonSubTypes(JsonSubTypes.Type(UrNote::class)) val purse: UrPurse)
+
+/** The same listing on a list's property, which Jackson applies to each element. */
+class UrHoldsListedNotes(
+    val sku: String,
+    @get:JsonSubTypes(JsonSubTypes.Type(UrNote::class)) val purses: List<UrPurse>,
+)
+
+/** An interface written as itself and read `as` a class a builder builds, whose builder reads `extra` too. */
+@JsonDeserialize(`as` = UrBuiltCard::class)
+interface UrBuiltFace {
+    val note: String
+}
+
+@JsonDeserialize(builder = UrBuiltCard.Builder::class)
+class UrBuiltCard(override val note: String, val extra: String) : UrBuiltFace {
+    @JsonPOJOBuilder
+    class Builder {
+        private var note = ""
+        private var extra = ""
+
+        fun withNote(note: String): Builder = apply { this.note = note }
+
+        fun withExtra(extra: String): Builder = apply { this.extra = extra }
+
+        fun build(): UrBuiltCard = UrBuiltCard(note, extra)
+    }
+}
+
+class UrStaticBuilt(@get:JsonSerialize(typing = JsonSerialize.Typing.STATIC) val held: UrBuiltFace)
