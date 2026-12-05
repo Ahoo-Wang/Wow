@@ -106,8 +106,9 @@ class HttpCommandCaller internal constructor(
     /**
      * The caller of the contexts' internal ports [endpoints] finds, as the service named [service], each call answered
      * within its context's timeout of [timeouts], else [timeout], and routed as [contracts] list its command. A call
-     * that goes on with no wait waits [defaultWait], the calling node's `wow.wait.default-timeout`. It builds what the
-     * internal constructor takes: the transport from the endpoints, and the command index from the contracts.
+     * waits [defaultWait], the calling node's `wow.wait.default-timeout`, unless the wait it goes on with has longer
+     * left, at most its context's timeout. It builds what the internal constructor takes: the transport from the
+     * endpoints, and the command index from the contracts.
      */
     constructor(
         endpoints: EndpointResolver,

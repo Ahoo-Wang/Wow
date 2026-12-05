@@ -114,6 +114,10 @@ class OwnSourcedHopsTest {
         check(Hop.committed(SHOP), board).assert().isEqualTo(
             "Hop handled(shop/StockBoard.onStock) names an unknown subscription.",
         )
+        // Followed by more hops, it is refused as unknown too, before its kind is asked to be a saga's.
+        check(board, Hop.committed("inventory")).assert().isEqualTo(
+            "Hop handled(shop/StockBoard.onStock) names an unknown subscription.",
+        )
         check(Hop.handled("CartSaga.onCart", SHOP), board).assert().isNull()
     }
 

@@ -66,6 +66,7 @@ class OwnSourcedWaitTest {
     private val channel = LoopbackClusterChannel()
     private val nodes = CopyOnWriteArrayList<ServiceNode>()
     private val boarded = CopyOnWriteArrayList<String>()
+    private val items = StockItems().apply { broken = false }
 
     /** The stock context's view of a published order. */
     data class OrderView(val quantity: Int)
@@ -138,7 +139,7 @@ class OwnSourcedWaitTest {
         STOCK_SERVICE,
         "stock-1",
         "stock-1.internal:9090",
-        listOf(StockItems().apply { broken = false }.model),
+        listOf(items.model),
         stockManifest,
         InMemoryBackends(PARTITIONS),
         channel,
@@ -206,6 +207,7 @@ class OwnSourcedWaitTest {
         result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
         result.error!!.code.assert().isEqualTo(ResultCodes.WAIT_INVALID)
         result.error!!.message.assert().isEqualTo("Hop handled(stock/Board.onOrder) names an unknown subscription.")
+        items.decided.assert().isEmpty()
     }
 
     @Test

@@ -190,14 +190,23 @@ internal class InheritedWaits(
         }
         val handled = wait.remaining.getOrNull(leading.size)
         val subscription = handled?.subscription
-        if (subscription != null && handled.context == context && directory.kindOf(context, subscription) == null) {
+        if (subscription != null && handled.context == context && neverHandles(context, subscription)) {
             logger.warn {
                 "Wait ${wait.waitId} of ${wait.origin.node} names hop $handled, a subscription context $context does " +
-                    "not have: it is never reached, and the wait times out at the hop it reached last."
+                    "not have, or has only as a reader of another context's published streams: it is never reached, " +
+                    "and the wait times out at the hop it reached last."
             }
         }
         return true
     }
+
+    /**
+     * Whether [subscription] of [context] never handles a command of [context]: the node does not know it, or knows
+     * it only as a sourced subscription ([SourcedHops]), which reads another context's published streams.
+     */
+    private fun neverHandles(context: String, subscription: String): Boolean =
+        directory.kindOf(context, subscription) == null ||
+            (directory as? SourcedHops)?.isSourcedOnly(context, subscription) == true
 
     /**
      * Signals [results] to the node that waits on [wait], together and in their order ([SignalSender.sendAll]), best

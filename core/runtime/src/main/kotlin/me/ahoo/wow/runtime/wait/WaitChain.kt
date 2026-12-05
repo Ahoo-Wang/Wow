@@ -98,8 +98,8 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
         }
 
         /**
-         * Why the HANDLED [hop] cannot be reached, or null: it names a known subscription, a saga's when [followed],
-         * and not one [ownSourcedProblem] refuses after [saga] in the command's [context]; or, when [unknownContexts]
+         * Why the HANDLED [hop] cannot be reached, or null: it names a known subscription, not one [ownSourcedProblem]
+         * refuses after [saga] in the command's [context], and a saga's when [followed]; or, when [unknownContexts]
          * allows it, any subscription of a context [directory] does not know.
          */
         private fun handledProblem(
@@ -116,10 +116,10 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
             }
             val kind = directory.kindOf(of, hop.subscription!!)
                 ?: return "Hop $hop names an unknown subscription."
-            if (followed && kind != FunctionKind.SAGA) {
-                return "Only a saga's hop may be followed by more hops; $hop is a $kind."
+            ownSourcedProblem(hop, saga, context, directory)?.let { return it }
+            return "Only a saga's hop may be followed by more hops; $hop is a $kind.".takeIf {
+                followed && kind != FunctionKind.SAGA
             }
-            return ownSourcedProblem(hop, saga, context, directory)
         }
 
         /**
