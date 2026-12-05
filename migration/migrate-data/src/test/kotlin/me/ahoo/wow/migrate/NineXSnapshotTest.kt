@@ -54,6 +54,16 @@ class NineXSnapshotTest {
     }
 
     @Test
+    fun `a snapshot's text leaves its state out (#7658)`() {
+        val snapshot = NineXSnapshot.parse(
+            """{"_id":"o-1","contextName":"c","aggregateName":"a","tenantId":"t","version":2,"state":{"pin":"1234"}}""",
+        )
+        snapshot.toString().assert().doesNotContain("1234").doesNotContain("state=").startsWith("NineXSnapshot(")
+        // Equal by its state still: the text alone changed.
+        snapshot.assert().isNotEqualTo(snapshot.copy(state = WowJson.mapper.readTree("""{"pin":"4321"}""")))
+    }
+
+    @Test
     fun `a snapshot without what it needs is refused, naming the field`() {
         val whole = """"contextName":"c","aggregateName":"a","tenantId":"t","version":2,"state":{}"""
         assertThrows<MigrationException> { NineXSnapshot.parse("{$whole}") }.message!!.assert()

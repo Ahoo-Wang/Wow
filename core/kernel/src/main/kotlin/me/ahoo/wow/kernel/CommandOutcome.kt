@@ -43,7 +43,12 @@ sealed interface CommandOutcome {
         val first: FirstCommit? = null,
         /** The rejection whose events [stream] commits; null for a commit of the command's events. */
         val rejection: Rejection? = null,
-    ) : CommandOutcome
+    ) : CommandOutcome {
+        // The state named by its class and the results by their keys: their values are the domain's data.
+        override fun toString(): String =
+            "Committed(stream=$stream, position=$position, state=${state.javaClass.name}, results=${results.keys}, " +
+                "deleted=$deleted, schedules=$schedules, first=$first, rejection=$rejection)"
+    }
 
     /** The same command was already committed as [stream]: it was not decided again. */
     @InternalWowApi

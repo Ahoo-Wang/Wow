@@ -343,7 +343,9 @@ class Answer(val status: Int, val headers: Map<String, List<String>>, val text: 
     fun header(name: String): String? =
         headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.firstOrNull()
 
-    override fun toString(): String = "Answer($status, $text)"
+    // The body measured, never shown: it holds a result's, a state's or an event's values.
+    override fun toString(): String =
+        "Answer(status=$status, contentType=${header(CONTENT_TYPE)}, length=${text.length})"
 
     private fun problemOf(): Problem {
         val read = Problems.read(status, HttpHeaders.of(headers) { _, _ -> true }, text.toByteArray())

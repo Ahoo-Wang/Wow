@@ -48,6 +48,17 @@ class KernelValuesTest {
     }
 
     @Test
+    fun `a commit's outcome should name its state by class and its results by their keys (#7658)`() {
+        data class Locker(val pin: String)
+        val committed = CommandOutcome.Committed(stream, LogPosition(0, 1), Locker("1234"), mapOf("pin" to "1234"))
+        committed.toString().assert().doesNotContain("1234")
+            .contains("state=${Locker::class.java.name}, results=[pin], ")
+        // Equal by every member still: the text alone changed.
+        committed.assert().isNotEqualTo(committed.copy(state = Locker("4321")))
+            .isNotEqualTo(committed.copy(results = mapOf("pin" to "4321")))
+    }
+
+    @Test
     fun `an event type should be equal by what it names and reads, not by its upgrade functions`() {
         val placed = EventType("Placed", 2, String::class.java, mapOf(1 to EventUpgrade { it }))
         val same = EventType("Placed", 2, String::class.java, mapOf(1 to EventUpgrade { it.deepCopy() }))
