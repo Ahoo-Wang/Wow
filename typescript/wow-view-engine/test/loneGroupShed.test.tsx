@@ -42,6 +42,7 @@ import {
 import { shedOnApply, shedsWrapper } from '../src/filter/search.js';
 import { useFilterEditor } from '../src/react/index.js';
 import { useSearchBox } from '../src/react/useSearchBox.js';
+import { lastFirst } from '../src/react/filterTree.js';
 import { useHandedRemoval } from '../src/react/workbench/handOver.js';
 import { withHandedFilter } from '../src/runtime/navigation.js';
 import { comparePending } from '../src/runtime/pending.js';
@@ -186,6 +187,24 @@ describe('shedsWrapper: by shape and place', () => {
 
   it.each(rows)('%s', (_, before, after, sheds) => {
     expect(shedsWrapper(before, after)).toBe(sheds);
+  });
+});
+
+describe('lastFirst', () => {
+  it('orders paths last in document order first, a node after what it holds', () => {
+    expect(lastFirst([[0], [2], [0, 1], [1, 0], [0, 1, 3]])).toEqual([
+      [2],
+      [1, 0],
+      [0, 1, 3],
+      [0, 1],
+      [0],
+    ]);
+  });
+
+  it('leaves the paths it was given as they were', () => {
+    const paths = [[0], [1]];
+    lastFirst(paths);
+    expect(paths).toEqual([[0], [1]]);
   });
 });
 
