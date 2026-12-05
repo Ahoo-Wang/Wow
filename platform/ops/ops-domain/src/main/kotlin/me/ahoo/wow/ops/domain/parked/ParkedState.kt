@@ -124,10 +124,12 @@ class ParkedState {
         lastRetryAt, retrySpec, recoverable, request, status, nextRetryAt,
     )
 
-    /** Whether [record] is of the entry this state records: its service, subscription and aggregate. */
-    fun names(record: ParkedEntry): Boolean =
-        listOf(record.service, record.context, record.subscription, record.aggregate) ==
-            listOf(service, context, subscription, aggregate)
+    /**
+     * Whether a record of [service]'s [subscription] of [context] on [aggregate] is of the entry this state records.
+     */
+    fun names(service: String, context: String, subscription: String, aggregate: EntryAggregate): Boolean =
+        listOf(service, context, subscription, aggregate) ==
+            listOf(this.service, this.context, this.subscription, this.aggregate)
 
     /** The fields of [record] this state keeps, in the order [holds] compares them; it never builds an entry. */
     private fun heldFields(record: ParkedEntry): List<Any?> = with(record) {

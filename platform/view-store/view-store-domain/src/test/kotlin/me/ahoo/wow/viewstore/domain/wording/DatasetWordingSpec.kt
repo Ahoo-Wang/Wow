@@ -22,10 +22,12 @@ import me.ahoo.wow.viewstore.api.wording.ClearDatasetWording
 import me.ahoo.wow.viewstore.api.wording.DatasetWordingCleared
 import me.ahoo.wow.viewstore.api.wording.DatasetWordingSet
 import me.ahoo.wow.viewstore.api.wording.SetDatasetWording
+import me.ahoo.wow.viewstore.domain.ScopedIds
 import me.ahoo.wow.viewstore.domain.ViewFixtures.ALICE
 import me.ahoo.wow.viewstore.domain.ViewFixtures.APP
 import me.ahoo.wow.viewstore.domain.ViewFixtures.BOB
 import me.ahoo.wow.viewstore.domain.ViewFixtures.OTHER_APP
+import me.ahoo.wow.viewstore.domain.ViewFixtures.TENANT
 import me.ahoo.wow.viewstore.domain.ViewFixtures.nobody
 import me.ahoo.wow.viewstore.domain.ViewFixtures.user
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
@@ -39,7 +41,7 @@ class DatasetWordingSpec {
 
     /** The wording, written by no user from the application by default: it is the tenant's. */
     private fun spec(block: AggregateSpec<DatasetWordingState>.() -> Unit) =
-        aggregateSpec(model, caller = nobody(), block = block)
+        aggregateSpec(model, id = ID, caller = nobody(), block = block)
 
     @Test
     fun `the wording should be set, read by anyone of the tenant, and cleared`() = spec {
@@ -120,5 +122,10 @@ class DatasetWordingSpec {
         whenCommand(SetDatasetWording("x".repeat(ViewConfigs.MAX_ID_LENGTH + 1))) {
             expectRejected(ViewStoreRejections.INVALID)
         }
+    }
+
+    companion object {
+        /** The id the service derives for the tenant's wording over `orders` in [APP]. */
+        val ID = ScopedIds.wording(TENANT, APP, "orders")
     }
 }
