@@ -17,18 +17,18 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
  * The one rule of closing what an owner opened: in reverse order of opening, every one even when another fails to
- * close, the first failure thrown once all were tried with the later ones suppressed by it. The host closes the stores
+ * close, an `Error` included, the first failure thrown once all were tried with the later ones suppressed by it. The host closes the stores
  * it opened by it, and a store the ports it opened.
  */
 @InternalWowApi
 object Closing {
     /** Closes [closeables], given in the order they were opened, in reverse, as the rule says. */
     fun inReverse(closeables: Collection<AutoCloseable>) {
-        var failure: Exception? = null
+        var failure: Throwable? = null
         closeables.reversed().forEach { closeable ->
             try {
                 closeable.close()
-            } catch (@Suppress("TooGenericExceptionCaught") failed: Exception) {
+            } catch (@Suppress("TooGenericExceptionCaught") failed: Throwable) {
                 failure?.addSuppressed(failed) ?: run { failure = failed }
             }
         }
@@ -44,7 +44,7 @@ object Closing {
     } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
         try {
             inReverse(closeables)
-        } catch (@Suppress("TooGenericExceptionCaught") failed: Exception) {
+        } catch (@Suppress("TooGenericExceptionCaught") failed: Throwable) {
             failure.addSuppressed(failed)
         }
         throw failure

@@ -47,6 +47,7 @@ class ProvidedSinksOpeningTest {
         } else {
             // The provider's own failure, as it was thrown, a failure to close suppressed by it.
             val failure = opening.exceptionOrNull()!!
+            failure.assert().isInstanceOf(IllegalStateException::class.java)
             failure.message.assert().isEqualTo("$failing cannot open")
             val closeFailures = listOfNotNull(closeFailing?.let { "$it cannot close" })
             failure.suppressed.map { it.message }.assert().isEqualTo(closeFailures)

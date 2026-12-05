@@ -26,6 +26,35 @@ class ClosingTest {
         check(!fails) { "$name fails to close." }
     }
 
+    /** A closeable whose close throws an `Error`, as an unimplemented member or a class that cannot be loaded does. */
+    private fun erring(name: String) = AutoCloseable {
+        closed += name
+        throw NotImplementedError("$name cannot close.")
+    }
+
+    @Test
+    fun `an Error from one close should close the others still, suppressed by the first failure`() {
+        val failure = assertThrows<IllegalStateException> {
+            Closing.inReverse(listOf(closeable("a"), erring("b"), closeable("c", fails = true)))
+        }
+        closed.assert().containsExactly("c", "b", "a")
+        failure.suppressed.map { it.message }.assert().containsExactly("b cannot close.")
+        // An Error alone is thrown once the others were closed.
+        closed.clear()
+        assertThrows<NotImplementedError> { Closing.inReverse(listOf(closeable("a"), erring("b"))) }
+        closed.assert().containsExactly("b", "a")
+    }
+
+    @Test
+    fun `an Error from a close should not replace the failure, and the ones opened before it close still`() {
+        val opened = listOf(closeable("a"), erring("b"))
+        val failure = assertThrows<IllegalArgumentException> {
+            Closing.onFailure(opened) { throw IllegalArgumentException("the next one failed") }
+        }
+        closed.assert().containsExactly("b", "a")
+        failure.suppressed.map { it.message }.assert().containsExactly("b cannot close.")
+    }
+
     @Test
     fun `every one should be closed in reverse, the first failure thrown and the later ones suppressed`() {
         val failure = assertThrows<IllegalStateException> {
