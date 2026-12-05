@@ -24,7 +24,7 @@ import {
 } from '../model/index.js';
 import { issue } from '../filter/index.js';
 import type { InstancePermissions, ViewStore } from '../store/ViewStore.js';
-import { requireTitle } from './commandChecks.js';
+import { requireReadable, requireTitle } from './commandChecks.js';
 import type { PermissionGuard } from './permissions.js';
 import type { ManagedViewRuntime } from './viewRuntimeTypes.js';
 import { ViewCommandError, type WritePayload } from './write.js';
@@ -116,8 +116,10 @@ export class InstanceWrites {
       throw new ViewCommandError(issue('view.addToDashboard.unsaved', []));
     const board = runtime?.getSnapshot().saved ?? (await store.get(boardId));
     const view = await store.get(instanceId);
+    // A board saved and not opened, or opened and refused by its admission,
+    // is read as it was stored (#7897).
     const added = addPanel(
-      board.config as DashboardViewConfig,
+      requireReadable(board.config, true) as DashboardViewConfig,
       { kind: 'view', instanceId },
       { view: view.config, max },
     );

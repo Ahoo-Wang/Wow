@@ -17,7 +17,6 @@ import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.Filters
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineDispatcher
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_UNKNOWN
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.STALL_GRACE
 import me.ahoo.wow.mongo.mongo
@@ -120,8 +119,9 @@ internal class MongoMissingSequences(
                     collections.named(resolution.collection),
                     partition,
                     sequence,
-                    GAP_UNKNOWN,
-                    deadline = null
+                    resolution.reason,
+                    deadline = null,
+                    since = resolution.since,
                 )
 
             is MongoSequencer.Resolution.Seal -> sealListed(sequence, resolution.block)
