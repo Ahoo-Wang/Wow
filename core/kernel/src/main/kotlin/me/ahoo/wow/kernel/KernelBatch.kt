@@ -86,34 +86,16 @@ internal class Batching(
     private val observer: Observer,
 ) {
     /**
-     * The batch [queued] starts: the stream of each command it takes, decided in order on the state the ones before
-     * it left. Empty when the first command cannot start one: its state, if loaded, is cached again unchanged.
+     * The batch [queued] starts, into [members]: the stream of each command it takes, decided in order on the state the
+     * ones before it left. Empty when the first command cannot start one: its state, if loaded, is cached again
+     * unchanged. When it throws, [members] holds the members decided, which [abandon] compensates.
      */
     internal suspend fun <S : Any> membersOf(
         model: AggregateModel<S>,
         queued: List<QueuedCommand>,
         appending: ((EventStreamRecord, CachedState) -> Unit)?,
         leading: Observation,
-    ): BatchMembers {
-        val members = BatchMembers()
-        try {
-            decideInto(members, model, queued, appending, leading)
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // Whatever abandons the batch, its members are compensated first.
-            abandoned: Throwable,
-        ) {
-            abandon(members, abandoned)
-        }
-        return members
-    }
-
-    /** Decides the commands of [queued] the batch takes into [members], as [membersOf] says. */
-    private suspend fun <S : Any> decideInto(
         members: BatchMembers,
-        model: AggregateModel<S>,
-        queued: List<QueuedCommand>,
-        appending: ((EventStreamRecord, CachedState) -> Unit)?,
-        leading: Observation,
     ) {
         val lease = currentCoroutineContext()[ExecutionLease]
         var state: CachedState? = null
@@ -148,13 +130,13 @@ internal class Batching(
     }
 
     /**
-     * Throws [abandoned], which abandons [members]' batch before its append, once every member decided is compensated:
-     * nothing of the batch is appended. The first is compensated with what its caller is answered, its own; the others,
-     * which the lane runs again, logged. A fatal error of the JVM compensates nothing more.
+     * Compensates every member [members] decided, its batch abandoned before its append by [abandoned] ([membersOf]
+     * threw it): nothing of the batch is appended. The first is compensated with what its caller is answered, its own;
+     * the others, which the lane runs again, logged. A fatal error of the JVM compensates nothing more: the node is
+     * going down, as when a compensation meets one.
      */
-    private suspend fun abandon(members: BatchMembers, abandoned: Throwable): Nothing {
-        // A fatal error of the JVM ends it at once, as one a compensation meets does: the node is going down.
-        if (isFatal(abandoned)) throw abandoned
+    internal suspend fun abandon(members: BatchMembers, abandoned: Throwable) {
+        if (isFatal(abandoned)) return
         members.streams.forEachIndexed { at, member ->
             if (at == 0) {
                 member.attempt.compensate(abandoned)
@@ -162,7 +144,6 @@ internal class Batching(
                 member.attempt.compensateLogged(member.command, abandoned)
             }
         }
-        throw abandoned
     }
 
     /** A command with I/O to decide, or sent for a schedule, runs alone: it ends the batch, or is the first. */
