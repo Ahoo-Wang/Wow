@@ -25,13 +25,18 @@ import { timeGroup } from './timeAxis.js';
 import { isAdditiveMetric } from './additive.js';
 import {
   isPrevious,
+  previousCompanion,
   serverLineAlias,
   serverLineMetrics,
   serverLineValues,
 } from './serverLines.js';
 import { narrowsGroups } from './top.js';
 import { projectedNull } from './chartRows.js';
-import { currencyUnseen } from './currency.js';
+import {
+  companionAliases,
+  currenciesAcross,
+  currencyUnseen,
+} from './currency.js';
 
 /**
  * Why a derived series cannot be computed over this result. Wow's
@@ -55,7 +60,11 @@ import { currencyUnseen } from './currency.js';
  * - `holes`: the axis has a gap nobody can put a number on — a bucket the
  *   rows lack that is not known to be empty, or buckets the zone could not
  *   step (`CartesianData.timeline` absent).
- * - `not-additive`: a running total of an average is no total of anything.
+ * - `not-additive`: a running total of an average is no total of anything,
+ *   and a line that adds amounts across rows in different currencies — a
+ *   running total, a share, a moving average, a trend over money whose
+ *   currency each record holds, a yen day beside a dollar day — adds what
+ *   does not add (`currenciesAcross`).
  * - `too-few`: fewer measured points than the line needs (two for a trend,
  *   the window for a moving average).
  * - `unsupported`: an earlier period's value (D88) the source does not
@@ -253,6 +262,11 @@ export function draftGap(
   whole?: RecordData,
 ): DerivedGap | undefined {
   const spec = config.chart.cartesian;
+  const money = new Set(
+    config.metrics
+      .map(metric => metric.alias)
+      .filter(alias => carriesCompanion(rows, alias)),
+  );
   const asked =
     spec !== undefined &&
     serverLineMetrics(
@@ -262,6 +276,7 @@ export function draftGap(
         chart: { ...config.chart, cartesian: { ...spec, derived: [derived] } },
       },
       line => movingWindow(config, line),
+      money,
     ).length > 0;
   const served = asked
     ? new Map<unknown, number | null>(
@@ -270,11 +285,70 @@ export function draftGap(
           .map(point => [point.x, null]),
       )
     : undefined;
+  return lineGap(config, data, derived, cutShort, served, rows, whole);
+}
+
+/**
+ * Why a line cannot be drawn, over the rows it would be read off: the
+ * chart's and the result's reasons (`derivedGap`); a line that adds amounts
+ * across rows in different currencies (`not-additive`); and a line the
+ * source computed that holds a number nothing measured (`serverGap`).
+ */
+function lineGap(
+  config: AnalysisViewConfig,
+  data: CartesianData,
+  derived: Pick<DerivedSeries, 'kind' | 'metric' | 'window'>,
+  cutShort: boolean,
+  server: ReadonlyMap<unknown, number | null> | undefined,
+  rows: readonly RecordData[],
+  whole: RecordData | undefined,
+): DerivedGap | undefined {
   return (
-    derivedGap(config, data, derived, cutShort, served) ??
-    (served
+    derivedGap(config, data, derived, cutShort, server) ??
+    (!isPrevious(derived.kind) && currenciesAcross(derived.metric, config, rows)
+      ? 'not-additive'
+      : undefined) ??
+    (server
       ? serverGap(config, data, derived, cutShort, rows, whole)
       : undefined)
+  );
+}
+
+/** Whether `rows` carry the currency companions of the metric `alias`. */
+function carriesCompanion(rows: readonly RecordData[], alias: string): boolean {
+  const { count } = companionAliases(alias);
+  return rows.some(row => count in row);
+}
+
+/**
+ * A line the source computed (D87, D88), by x, as `rows` carry it. An
+ * earlier period of money whose currency each record holds reads a bucket
+ * the companions were never asked over, so its own companion comes beside
+ * it (`previousCompanion`): a point whose bucket holds several currencies
+ * has no number, and a line without its companion is one the source did
+ * not compute.
+ */
+function servedLine(
+  rows: readonly RecordData[],
+  x: string,
+  derived: Pick<DerivedSeries, 'kind' | 'metric'>,
+  window: number | undefined,
+): Map<unknown, number | null> | undefined {
+  const alias = serverLineAlias(derived, window);
+  const server = serverLineValues(rows, x, alias);
+  if (
+    !server ||
+    !isPrevious(derived.kind) ||
+    !carriesCompanion(rows, derived.metric)
+  )
+    return server;
+  const counts = serverLineValues(rows, x, previousCompanion(alias));
+  if (!counts) return undefined;
+  return new Map(
+    [...server].map(([at, value]) => [
+      at,
+      (counts.get(at) ?? 0) > 1 ? null : value,
+    ]),
   );
 }
 
@@ -346,7 +420,9 @@ function serverGap(
 ): DerivedGap | undefined {
   const x = config.chart.cartesian?.x;
   if (readsProjectedNull(derived, data, rows, x)) return 'holes';
-  if (derived.kind === 'previous-year') return undefined;
+  // Each point's earlier bucket is read with its own currencies
+  // (`servedLine`), cut or narrowed alike.
+  if (isPrevious(derived.kind)) return undefined;
   const narrowed = narrowsGroups(config);
   if (!narrowed && (!cutShort || readsKept(config, derived))) return undefined;
   if (!currencyUnseen(derived.metric, config, rows, whole)) return undefined;
@@ -376,15 +452,11 @@ export function deriveLines(
     const server =
       derived.kind === 'trend' || x === undefined
         ? undefined
-        : serverLineValues(rows, x, serverLineAlias(derived, window));
+        : servedLine(rows, x, derived, window);
     // What the projection declares of a metric it declares of the lines
     // the source drew from it: the hole the kernel's own running line and
     // moving average would refuse (#7967).
-    const gap =
-      derivedGap(config, data, derived, cutShort, server) ??
-      (server
-        ? serverGap(config, data, derived, cutShort, rows, whole)
-        : undefined);
+    const gap = lineGap(config, data, derived, cutShort, server, rows, whole);
     if (gap) {
       gaps.push({
         kind: derived.kind,

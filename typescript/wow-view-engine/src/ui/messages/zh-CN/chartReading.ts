@@ -30,7 +30,8 @@ export const chartReadingZhCN = {
   'label.chart.gap.narrowed': '「只保留」筛掉了一些组，算出的线会不完整。',
   'label.chart.gap.cut-short': '结果只显示了前 {limit} 组，算出的线会不完整。',
   'label.chart.gap.holes': '时间轴上有不确知的空缺，算出的线会不准。',
-  'label.chart.gap.not-additive': '累计只对可累加的指标成立（记录数或总和）。',
+  'label.chart.gap.not-additive':
+    '这条线要把数相加，可这些数加不起来：只有记录数、同一币种的总和能相加。',
   'label.chart.gap.too-few': '点太少，算不出。',
   'label.chart.gap.unsupported':
     '数据源算不了上一期（或按周分组时的去年同期）。',

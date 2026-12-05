@@ -52,7 +52,8 @@ interface CurrencyCompanion {
 }
 
 /** A companion's aliases, derived from the metric's own. */
-function companionAliases(alias: string): {
+/** The aliases of the companions of the metric `alias` (`currencyCompanions`). */
+export function companionAliases(alias: string): {
   code: string;
   count: string;
 } {
@@ -109,6 +110,22 @@ export function currencyCompanions(
     else unchecked.push(metric.alias);
   }
   return { companions, unchecked };
+}
+
+/**
+ * The metrics of a config whose currency each record holds and that the
+ * source is asked about (`currencyCompanions`): an earlier period of one
+ * is asked with its companion's (`serverLineMetrics`).
+ */
+export function checkedMoney(
+  definition: DataViewDefinition,
+  config: Pick<AnalysisViewConfig, 'metrics' | 'elements'>,
+): ReadonlySet<string> {
+  return new Set(
+    currencyCompanions(definition, config).companions.map(
+      companion => companion.metric,
+    ),
+  );
 }
 
 /** Whether a metric's value is in its field's unit, and so in its currency. */
@@ -206,6 +223,30 @@ export function currencyUnseen(
   return companions.some(
     companion => companionReading(whole, companion)?.type !== 'one',
   );
+}
+
+/**
+ * Whether the rows that measured `metric` are in different currencies:
+ * money whose currency each record holds, each row in one currency, yet
+ * not all in the same one — a yen day beside a dollar day. No row is a sum
+ * of unlike amounts (`settleRow`), but a line that adds across the rows is.
+ */
+export function currenciesAcross(
+  metric: string,
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  rows: readonly RecordData[],
+): boolean {
+  const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
+  const measured = rows.filter(row => typeof row[metric] === 'number');
+  return config.metrics
+    .filter(entry => entry.alias === metric)
+    .flatMap(entry => derivedOperands(entry, byAlias))
+    .map(companionAliases)
+    .some(
+      companion =>
+        joinCurrencies(measured.map(row => companionReading(row, companion)))
+          ?.type === 'mixed',
+    );
 }
 
 /** Readings of several companions, joined: see `joinCurrencies`. */
