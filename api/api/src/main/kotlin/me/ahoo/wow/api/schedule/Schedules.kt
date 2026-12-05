@@ -387,12 +387,16 @@ class ScheduleContext @InternalWowApi constructor(
         @JvmField
         val HEADERS: Set<String> = setOf(TIMER, KEY, SLOT, DUE, SKIPPED)
 
-        /** The context [headers] carry, or null when they are not a scheduled command's. */
+        /**
+         * The context [headers] carry, or null when they are not a scheduled command's: a header missing, a blank
+         * timer or key, a slot or due time that is no number, or a slot below 1. It never throws, since a command is
+         * built from its headers wherever it is read, a record a producer wrote on a command topic included (#7909).
+         */
         @JvmStatic
         fun of(headers: Map<String, String>): ScheduleContext? {
-            val timer = headers[TIMER] ?: return null
-            val key = headers[KEY] ?: return null
-            val slot = headers[SLOT]?.toLongOrNull() ?: return null
+            val timer = headers[TIMER]?.takeIf { it.isNotBlank() } ?: return null
+            val key = headers[KEY]?.takeIf { it.isNotBlank() } ?: return null
+            val slot = headers[SLOT]?.toLongOrNull()?.takeIf { it >= 1 } ?: return null
             val due = headers[DUE]?.toLongOrNull() ?: return null
             val skipped = headers[SKIPPED]?.toLongOrNull()?.takeIf { it in 0 until slot } ?: 0
             return ScheduleContext(timer, key, slot, due, skipped)

@@ -1,0 +1,132 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.command
+
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.WaitSignal
+import me.ahoo.wow.api.schedule.EnableJob
+import me.ahoo.wow.api.schedule.ScheduleContext
+import me.ahoo.wow.api.schedule.ScheduleJobs
+import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.api.schedule.TickJob
+import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.kernel.schedule.ScheduleJob
+import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.admission.admissionOf
+import me.ahoo.wow.runtime.binding.AddItems
+import me.ahoo.wow.runtime.binding.CART
+import me.ahoo.wow.runtime.binding.SHOP
+import me.ahoo.wow.runtime.binding.SHOP_SERVICE
+import me.ahoo.wow.runtime.binding.TENANT
+import me.ahoo.wow.runtime.binding.cartModel
+import me.ahoo.wow.runtime.clockOf
+import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.node.SourceTopics
+import me.ahoo.wow.runtime.wait.SignalSender
+import me.ahoo.wow.runtime.wait.SubscriptionDirectory
+import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.runtime.wait.WaitOptions
+import me.ahoo.wow.runtime.wait.WaitRegistry
+import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.spi.wait.WaitContext
+import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * #7909 on the command topic, executed by the intake directly: a record a producer wrote with a malformed schedule
+ * header (a blank timer or key, a slot below 1) is a command no schedule sent. It is decided at once, with no due wait,
+ * and settles as any other command: it never fails the build of the command, which the intake's subscription would
+ * retry and then park, holding the aggregate's later commands.
+ */
+class MalformedScheduleHeadersTest {
+    private val cart = cartModel()
+    private val jobs = ScheduleJobModel.model(SHOP, listOf(ScheduleJob(JOB, ScheduleRule.Cron("0 0 3 * * *"))))
+    private val log = InMemoryEventLog()
+    private val origin = Origin(SHOP_SERVICE, "node-0", "node-0:9090")
+    private val signalled = CopyOnWriteArrayList<WaitSignal>()
+    private val coordinator = WaitCoordinator(
+        Executor(Kernel(log)),
+        WaitRegistry(),
+        SubscriptionDirectory.NONE,
+        SignalSender { _, signal, _ -> signalled += signal },
+        Origin(SHOP_SERVICE, "node-1", "node-1:9090"),
+        WaitOptions(),
+    )
+    private val topics = InMemoryTopics(1)
+    private val intake = CommandIntake(
+        SHOP,
+        listOf(cart, jobs),
+        coordinator,
+        SourceTopics(topics, "", topics, intake = true),
+        admissionOf(),
+        clock = clockOf { NOW },
+    )
+
+    /** Well-formed, the slot would wait for its due time, an hour on. */
+    private val slot = ScheduleContext("timer-1", "release", 1, NOW + 3_600_000)
+
+    private val malformed = listOf(
+        ScheduleContext.TIMER to "",
+        ScheduleContext.TIMER to " ",
+        ScheduleContext.KEY to "",
+        ScheduleContext.SLOT to "0",
+        ScheduleContext.SLOT to "-1",
+    )
+
+    @Test
+    fun `a command with a malformed schedule header is decided as a plain command, and the next one commits`(): Unit =
+        runBlocking {
+            val ref = CART.ref(TENANT, "alice")
+            malformed.forEachIndexed { index, header ->
+                val command = Command("c-$index", "r-$index", ref, AddItems(listOf("apple")))
+                val wire = ClusterCodec.wire(cart, command).copyWith(headers = slot.headers() + header)
+                intake.execute(wire, null)
+                log.findByRequestId(ref, "r-$index")!!.version.assert().describedAs("$header").isEqualTo(index + 1)
+            }
+            val next = Command("c-next", "r-next", ref, AddItems(listOf("pear")))
+            intake.execute(ClusterCodec.wire(cart, next), null)
+            log.findByRequestId(ref, "r-next")!!.version.assert().isEqualTo(malformed.size + 1)
+        }
+
+    @Test
+    fun `a tick with a malformed schedule header is rejected as no schedule's, and settles`(): Unit = runBlocking {
+        val ref = ScheduleJobModel.refOf(SHOP, JOB)
+        val enable = Command("c-enable", "r-enable", ref, EnableJob(JOB))
+        intake.execute(ClusterCodec.wire(jobs, enable), null)
+        log.findByRequestId(ref, "r-enable")!!.version.assert().isEqualTo(1)
+        val tickSlot = ScheduleContext("timer-1", ScheduleJobs.TICK_KEY, 1, NOW)
+        malformed.forEachIndexed { index, header ->
+            val tick = Command("c-tick-$index", "r-tick-$index", ref, TickJob())
+            val wire = ClusterCodec.wire(jobs, tick).copyWith(headers = tickSlot.headers() + header)
+            intake.execute(wire, WaitContext("w-$index", origin, listOf(Hop.committed(SHOP)), NOW + 1_000))
+            val result = signalled.last().result
+            result.status.assert().describedAs("$header").isEqualTo(CommandResult.Status.REJECTED)
+            result.error!!.message.assert().describedAs("$header").isEqualTo("A tick is sent by the instance's schedule.")
+            log.findByRequestId(ref, "r-tick-$index").assert().describedAs("$header").isNull()
+        }
+        signalled.size.assert().isEqualTo(malformed.size)
+    }
+
+    private companion object {
+        const val NOW = 1_000_000L
+        const val JOB = "nightly"
+    }
+}
