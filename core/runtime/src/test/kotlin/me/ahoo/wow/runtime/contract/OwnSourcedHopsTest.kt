@@ -23,6 +23,7 @@ import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionSource
 import me.ahoo.wow.runtime.contract.ContractFixtures.shop
 import me.ahoo.wow.runtime.contract.ContractFixtures.subscription
+import me.ahoo.wow.runtime.wait.SourcedHops
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitChain
 import org.junit.jupiter.api.Test
@@ -119,6 +120,25 @@ class OwnSourcedHopsTest {
             "Hop handled(shop/StockBoard.onStock) names an unknown subscription.",
         )
         check(Hop.handled("CartSaga.onCart", SHOP), board).assert().isNull()
+    }
+
+    @Test
+    fun `the node should know a subscription only as sourced when it reads another context and its runtime does not`() {
+        // A runtime that answers for one of the names: its answer comes first, as it does for the kind.
+        val runtime = object : SubscriptionDirectory by SubscriptionDirectory.NONE {
+            override fun kindOf(context: String, subscription: String): FunctionKind? =
+                FunctionKind.SAGA.takeIf { context == SHOP && subscription == "OrderSaga.onStock" }
+        }
+        val node = ContractDirectory(manifest, ContractFixtures.peers).over(runtime, SHOP) as SourcedHops
+        val rows = listOf(
+            Triple(SHOP, "StockBoard.onStock", true),
+            Triple(SHOP, "OrderSaga.onStock", false),
+            Triple(SHOP, "CartProjector.onCart", false),
+            Triple(SHOP, "Unknown.onStock", false),
+            Triple("inventory", "StockBoard.onStock", false),
+        )
+        rows.map { (context, subscription, _) -> "$context/$subscription" to node.isSourcedOnly(context, subscription) }
+            .assert().isEqualTo(rows.map { (context, subscription, sourced) -> "$context/$subscription" to sourced })
     }
 
     @Test
