@@ -215,6 +215,10 @@ class PostgresSnapshotStore(
      * nothing: the rounds run again statement by statement in autocommit, where such a statement's snapshots are saved
      * one by one, so the one refused is [SnapshotSaveOutcome.Failed] alone. Any other failure is thrown, and nothing of
      * the batch was written.
+     *
+     * A type whose tables cannot be made sure of (missing under `ddl: validate`, a format the store does not hold)
+     * fails its own snapshots, each as its [save] would, before any write; the batch's other types are written, and a
+     * batch of only such types takes no connection. PostgreSQL unavailable is thrown for the whole call.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever making sure of one type's schema throws is that type's (typeOwn).
     override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
@@ -236,8 +240,9 @@ class PostgresSnapshotStore(
                     refused[aggregate] = typeOwn(failure)
                 }
             }
-            if (snapshots.isEmpty()) {
-                emptyList()
+            if (tablesOf.isEmpty()) {
+                // Empty, or every type refused: answered without a connection.
+                snapshots.map { SnapshotSaveOutcome.Failed(refused.getValue(it.ref.type.name)) }
             } else {
                 dataSource.autoCommitted { connection ->
                     marks?.acquired()

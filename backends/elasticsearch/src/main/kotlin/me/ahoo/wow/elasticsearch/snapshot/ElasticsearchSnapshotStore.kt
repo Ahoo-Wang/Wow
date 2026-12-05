@@ -205,7 +205,9 @@ class ElasticsearchSnapshotStore internal constructor(
      * round trips a batch instead of two a snapshot. The writes another one beat (`409`) are read, decided and written
      * again together. A write Elasticsearch refuses alone is [SnapshotSaveOutcome.Failed]: refused as a value (`400`)
      * with an [IllegalArgumentException], as a save would throw, and one the cluster cannot take now (`429`, `503`)
-     * with a [me.ahoo.wow.spi.StorageUnavailableException].
+     * with a [me.ahoo.wow.spi.StorageUnavailableException]. A type whose index cannot be made sure of (missing under
+     * `ddl: validate`, a mapping the store does not hold) fails its own snapshots, each as its [save] would; the cluster
+     * unavailable or at its capacity is thrown for the whole call.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever making sure of one type's schema throws is that type's (typeOwn).
     override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
@@ -232,6 +234,7 @@ class ElasticsearchSnapshotStore internal constructor(
         }
         // A write that missed its index, found removed under its table's record, wrote nothing the log does not hold.
         snapshots.indices.filter { (outcomes[it] as? SnapshotSaveOutcome.Failed)?.cause is MissingAliasException }
+            .filter { snapshots[it].ref.type.name !in refused }
             .groupBy { snapshots[it].ref.type.name }
             .forEach { (aggregate, positions) ->
                 if (missed(aggregate)) positions.forEach { outcomes[it] = SnapshotSaveOutcome.of(false) }

@@ -79,6 +79,27 @@ class PostgresSaveAllRefusedTypeTest {
         assertThrows<StorageUnavailableException> { runBlocking { store.saveAll(listOf(snapshot(served, "a", 1))) } }
     }
 
+    @Test
+    fun `a batch of only refused types is answered without a connection for the write`(): Unit = runBlocking {
+        val context = PostgresFixture.newContext("refused")
+        val forgotten = AggregateType(context, "refund")
+        PostgresFixture.snapshotStore(context)
+        // The first connection makes sure of the type's tables and finds them missing; any later one fails.
+        val handedOut = AtomicBoolean()
+        val type = DataSource::class.java
+        val firstOnly = Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
+            if (method.name == "getConnection" && !handedOut.compareAndSet(false, true)) {
+                throw SQLTransientConnectionException("no connection")
+            }
+            method.invoke(PostgresFixture.dataSource, *args.orEmpty())
+        } as DataSource
+        val store = PostgresSnapshotStore(firstOnly, context, ddl = Ddl.VALIDATE)
+        val outcomes = store.saveAll(listOf(snapshot(forgotten, "a", 1), snapshot(forgotten, "b", 1)))
+        outcomes.forEach { outcome ->
+            (outcome as SnapshotSaveOutcome.Failed).cause.assert().isInstanceOf(IllegalStateException::class.java)
+        }
+    }
+
     private fun snapshot(type: AggregateType, id: String, version: Int) = SnapshotRecord(
         ref = type.ref("tenant", id),
         version = version,

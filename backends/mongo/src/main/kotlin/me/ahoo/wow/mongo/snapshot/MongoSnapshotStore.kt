@@ -226,7 +226,9 @@ class MongoSnapshotStore(
      * ([conditionalUpsert]), which tells the three apart: it writes over a stale mark and clears one of a version up to
      * its own, and marks a higher state revision stale. So a batch that all lands is one round trip; a marked document,
      * during a rebuild, costs its save alone; one the server refused with another error, or whose state cannot be BSON,
-     * is [SnapshotSaveOutcome.Failed] alone.
+     * is [SnapshotSaveOutcome.Failed] alone. A type whose collection cannot be made sure of (missing under
+     * `ddl: validate`, a format or an index the store does not hold) fails its own snapshots, each as its [save] would;
+     * MongoDB unavailable, or this node's client closed, is thrown for the whole call.
      *
      * A write the snapshot subscription clocks ([StoreCallMarks] in its context) is marked from its entry to its work
      * done: sent at its first `bulkWrite`, its documents built, and read after its last round. The driver checks a
