@@ -57,9 +57,13 @@ import kotlin.time.TimeSource
 
 /**
  * The peer discoveries a node can open: Wow's `dns` and `static`, then those found on the classpath
- * (`ServiceLoader`) and among the application's beans, a bean taking the place of a provider of its type.
+ * (`ServiceLoader`) and among the application's beans, a bean taking the place of a provider of its type. Of several
+ * of one type, the last found is kept; two of one type from one source are its [duplicates].
  */
-internal class PeerDiscoveries(val discoveries: Map<String, PeerDiscovery>) {
+internal class PeerDiscoveries(
+    val discoveries: Map<String, PeerDiscovery>,
+    val duplicates: List<PeerDiscoveryDuplicate> = emptyList(),
+) {
     /** The `wow.<prefix>.<key>` of each option the discoveries declare, for the host to know them at startup. */
     val declared: List<Pair<String, List<ProviderOption<*>>>>
         get() = discoveries.values.map { "$PREFIX.${it.type}" to it.options }
@@ -75,12 +79,17 @@ internal class PeerDiscoveries(val discoveries: Map<String, PeerDiscovery>) {
         /** The key under `wow` a discovery's settings are under, `wow.peer.<type>`. */
         const val PREFIX: String = "peer"
 
-        /** Wow's discoveries, the classpath's and [beans], by type. */
+        /** Wow's discoveries, the classpath's and [beans], by type, the last found of each kept. */
         fun load(classLoader: ClassLoader?, beans: List<PeerDiscovery> = emptyList()): PeerDiscoveries {
             val loader = classLoader ?: PeerDiscoveries::class.java.classLoader
-            val found = listOf(DnsPeerDiscovery(), StaticPeerDiscovery) +
-                ServiceLoader.load(PeerDiscovery::class.java, loader).toList() + beans
-            return PeerDiscoveries(found.associateBy { it.type })
+            val classpath = ServiceLoader.load(PeerDiscovery::class.java, loader).toList()
+            val discoveries =
+                (listOf(DnsPeerDiscovery(), StaticPeerDiscovery) + classpath + beans).associateBy { it.type }
+            return PeerDiscoveries(
+                discoveries,
+                PeerDiscoveryDuplicate.of(classpath, "classpath", discoveries) +
+                    PeerDiscoveryDuplicate.of(beans, "bean", discoveries),
+            )
         }
     }
 }
@@ -525,7 +534,8 @@ internal class PeerEndpoints(
          * [discoveries], [serviceOf] each context. A peer of `wow.peers` called in service mode that nothing can find
          * (no `url`, and either the `static` discovery or no service name for it) refuses the start; an entry for one
          * of [localContexts], the contexts the node serves and never calls over HTTP, is not checked: several services
-         * share one file of peers.
+         * share one file of peers. Two discoveries of one type from one source are warned of here, once, by the node
+         * that uses them ([PeerDiscoveryDuplicate.report]).
          */
         fun of(
             properties: WowProperties,
@@ -534,6 +544,7 @@ internal class PeerEndpoints(
             localContexts: Set<String>,
             serviceOf: (context: String) -> String?,
         ): PeerEndpoints {
+            PeerDiscoveryDuplicate.report(discoveries.duplicates)
             val type = properties.peer.discovery.trim().lowercase()
             val discovery = discoveries.of(type)
             val discovers = discovery !== StaticPeerDiscovery
