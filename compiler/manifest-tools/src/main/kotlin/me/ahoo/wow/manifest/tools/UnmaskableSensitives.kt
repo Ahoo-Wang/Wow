@@ -16,6 +16,8 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaDialect
+import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.SensitiveSchemas
 
 /**
@@ -46,7 +48,7 @@ internal object UnmaskableSensitives {
     private const val PROPERTIES = "properties"
     private val NESTED = SchemaShapes.CONTAINED.keys
     private val BRANCHES = SchemaShapes.BRANCHES
-    private val ALTERNATIVES = listOf("anyOf", "oneOf")
+    internal val ALTERNATIVES = SchemaDialect.keywords(Role.ALTERNATIVE)
     private const val STATE = "state"
     private const val BODY = "body"
 

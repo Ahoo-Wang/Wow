@@ -1,0 +1,11 @@
+{
+  "me.ahoo.wow.manifest.tools.CsInclusion" : {
+    "type" : "object",
+    "properties" : {
+      "a" : {
+        "type" : [ "string", "null" ]
+      }
+    },
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsInclusion"
+  }
+}

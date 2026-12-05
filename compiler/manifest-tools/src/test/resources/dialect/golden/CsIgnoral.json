@@ -1,0 +1,12 @@
+{
+  "me.ahoo.wow.manifest.tools.CsIgnoral" : {
+    "type" : "object",
+    "properties" : {
+      "a" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "a" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsIgnoral"
+  }
+}

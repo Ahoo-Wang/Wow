@@ -1,0 +1,14 @@
+{
+  "me.ahoo.wow.manifest.tools.CsEnum" : {
+    "type" : "object",
+    "properties" : {
+      "letter" : {
+        "type" : "string",
+        "enum" : [ "A", "B" ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.CsLetter"
+      }
+    },
+    "required" : [ "letter" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsEnum"
+  }
+}

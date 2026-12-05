@@ -1,0 +1,16 @@
+{
+  "me.ahoo.wow.manifest.tools.CsBean" : {
+    "type" : "object",
+    "properties" : {
+      "a" : {
+        "type" : "string"
+      },
+      "b" : {
+        "type" : "integer",
+        "format" : "int32"
+      }
+    },
+    "required" : [ "a", "b" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsBean"
+  }
+}

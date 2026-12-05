@@ -123,6 +123,16 @@ class CsUnion(
     val external: CsBean,
 )
 
+/** A union the writer describes: a sealed type, its subtypes named by a property. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
+sealed interface CsShape
+
+data class CsCircle(val radius: Int) : CsShape
+
+data class CsSquare(val side: Int) : CsShape
+
+class CsSealedUnion(val shape: CsShape)
+
 class CsUnwrapped(@JsonUnwrapped(prefix = "p_") val inner: CsBean, val own: String)
 
 @JsonAppend(attrs = [JsonAppend.Attr("version")])

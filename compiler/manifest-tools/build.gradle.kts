@@ -34,6 +34,8 @@ dependencies {
     testImplementation(libs.ksp.symbol.processing)
     // Only to show that the fingerprint it writes is the one the kernel checks a snapshot against.
     testImplementation(project(":kernel"))
+    // Only to validate what the writer writes in $defs against the meta-schema of the dialect (SchemaDialectTest).
+    testImplementation(libs.json.schema.validator)
 }
 
 // The compile-testing harness (kctfork) brings the KSP it was built against; every KSP artifact is the catalog's, so

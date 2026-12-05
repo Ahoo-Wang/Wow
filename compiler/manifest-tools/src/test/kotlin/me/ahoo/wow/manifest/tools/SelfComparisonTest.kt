@@ -26,13 +26,6 @@ import java.io.File
 
 /** A Manifest compared with itself reports no change: the property every comparison rests on. */
 class SelfComparisonTest {
-    /** A Manifest JSON file of the repository: a service's baseline, a module's fragment, a peer contract. */
-    private fun isManifest(file: File): Boolean = file.isFile && file.extension == "json" && (
-        file.name == "baseline.json" && file.parentFile.name == "manifest" ||
-            file.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) ||
-            file.invariantSeparatorsPath.endsWith(CONTRACT)
-        )
-
     @TestFactory
     fun `every Manifest of the repository should have no change against itself`(): List<DynamicTest> {
         val root = File(requireNotNull(System.getProperty(ROOT)) { "System property $ROOT is not set." })
@@ -88,5 +81,12 @@ class SelfComparisonTest {
         const val ROOT = "wow-test.repository.root"
         const val CONTRACT = "META-INF/wow/contract.json"
         val SKIPPED = setOf("build", "node_modules", ".git", ".gradle", ".claude", ".idea", "dist")
+
+        /** A Manifest JSON file of the repository: a service's baseline, a module's fragment, a peer contract. */
+        fun isManifest(file: File): Boolean = file.isFile && file.extension == "json" && (
+            file.name == "baseline.json" && file.parentFile.name == "manifest" ||
+                file.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) ||
+                file.invariantSeparatorsPath.endsWith(CONTRACT)
+            )
     }
 }

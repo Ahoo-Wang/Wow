@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:wow:manifest:defs:meta-schema",
+  "title": "A definition of the Manifest's $defs, as the Manifest's writer writes it",
+  "description": "Test data of manifest-tools (SchemaDialectTest), not a contract: the keywords are SchemaDialect's, each with the values the writer gives it. Nothing reads it at build time or at run time.",
+  "$ref": "#/$defs/schema",
+  "$defs": {
+    "schema": {
+      "type": ["object", "boolean"],
+      "properties": {
+        "$ref": { "type": "string", "pattern": "^#/\\$defs/" },
+        "type": {
+          "anyOf": [
+            { "$ref": "#/$defs/typeName" },
+            { "type": "array", "items": { "$ref": "#/$defs/typeName" }, "minItems": 1, "uniqueItems": true }
+          ]
+        },
+        "enum": { "type": "array", "minItems": 1 },
+        "const": true,
+        "properties": { "type": "object", "additionalProperties": { "$ref": "#/$defs/schema" } },
+        "items": { "$ref": "#/$defs/schema" },
+        "additionalProperties": { "$ref": "#/$defs/schema" },
+        "prefixItems": { "$ref": "#/$defs/schemas" },
+        "allOf": { "$ref": "#/$defs/schemas" },
+        "anyOf": { "$ref": "#/$defs/schemas" },
+        "oneOf": { "$ref": "#/$defs/schemas" },
+        "required": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "$comment": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "default": true,
+        "examples": { "type": "array" },
+        "deprecated": { "type": "boolean" },
+        "readOnly": { "type": "boolean" },
+        "writeOnly": { "type": "boolean" },
+        "minLength": { "$ref": "#/$defs/count" },
+        "minItems": { "$ref": "#/$defs/count" },
+        "minProperties": { "$ref": "#/$defs/count" },
+        "minimum": { "type": "number" },
+        "exclusiveMinimum": { "type": "number" },
+        "maxLength": { "$ref": "#/$defs/count" },
+        "maxItems": { "$ref": "#/$defs/count" },
+        "maxProperties": { "$ref": "#/$defs/count" },
+        "maximum": { "type": "number" },
+        "exclusiveMaximum": { "type": "number" },
+        "pattern": { "type": "string" },
+        "multipleOf": { "type": "number", "exclusiveMinimum": 0 },
+        "format": { "type": "string" },
+        "uniqueItems": { "type": "boolean" },
+        "x-wow-class": { "type": "string", "minLength": 1 },
+        "x-wow-sensitive": {
+          "type": "object",
+          "properties": { "level": { "enum": ["display", "confidential"] } },
+          "required": ["level"],
+          "additionalProperties": false
+        },
+        "x-wow-mask": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": { "keepPrefix": { "$ref": "#/$defs/count" }, "keepSuffix": { "$ref": "#/$defs/count" } },
+              "required": ["keepPrefix", "keepSuffix"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": { "strategy": { "type": "string", "minLength": 1 } },
+              "required": ["strategy"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "x-wow-temporal": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": { "unit": { "$ref": "#/$defs/timeUnit" } },
+              "required": ["unit"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": { "pattern": { "type": "string", "minLength": 1 } },
+              "required": ["pattern"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "x-wow-decimal": {
+          "type": "object",
+          "properties": { "scale": { "type": "integer" } },
+          "required": ["scale"],
+          "additionalProperties": false
+        },
+        "x-wow-money": {
+          "type": "object",
+          "properties": {
+            "currency": { "type": "string" },
+            "currencyField": { "type": "string" },
+            "scale": { "type": "integer" }
+          },
+          "oneOf": [{ "required": ["currency"] }, { "required": ["currencyField"] }],
+          "additionalProperties": false
+        },
+        "x-wow-duration": {
+          "type": "object",
+          "properties": { "unit": { "$ref": "#/$defs/timeUnit" } },
+          "required": ["unit"],
+          "additionalProperties": false
+        },
+        "x-wow-reference": {
+          "type": "object",
+          "properties": { "aggregate": { "type": "string", "minLength": 1 }, "context": { "type": "string", "minLength": 1 } },
+          "required": ["aggregate"],
+          "additionalProperties": false
+        },
+        "x-wow-alias": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 },
+        "x-wow-text": { "type": "object", "maxProperties": 0 },
+        "x-wow-index": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "keys": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 }
+            },
+            "required": ["name", "keys"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "schemas": { "type": "array", "items": { "$ref": "#/$defs/schema" }, "minItems": 1 },
+    "typeName": { "enum": ["null", "boolean", "object", "array", "number", "integer", "string"] },
+    "count": { "type": "integer", "minimum": 0 },
+    "timeUnit": { "enum": ["nanoseconds", "microseconds", "milliseconds", "seconds", "minutes", "hours", "days"] }
+  }
+}

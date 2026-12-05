@@ -13,12 +13,13 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.manifest.SchemaDialect
+import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.SchemaShapes.ANY_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.BRANCHES
 import me.ahoo.wow.manifest.tools.SchemaShapes.CONTAINED
 import me.ahoo.wow.manifest.tools.SchemaShapes.NULL_SCHEMA
-import me.ahoo.wow.manifest.tools.SchemaShapes.ONE_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.PREFIX_ITEMS
 import me.ahoo.wow.manifest.tools.SchemaShapes.PROPERTIES
 import me.ahoo.wow.manifest.tools.SchemaShapes.REF
@@ -130,7 +131,7 @@ internal class SensitiveLeaves(private val defs: Map<String, Any?>) {
 
     private fun join(path: String, name: String) = if (path.isEmpty()) name else "$path.$name"
 
-    private companion object {
-        val ALTERNATIVES = setOf(ANY_OF, ONE_OF)
+    internal companion object {
+        val ALTERNATIVES = SchemaDialect.keywords(Role.ALTERNATIVE).toSet()
     }
 }

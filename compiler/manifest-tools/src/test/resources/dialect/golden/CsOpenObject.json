@@ -1,0 +1,13 @@
+{
+  "me.ahoo.wow.manifest.tools.CsOpenObject" : {
+    "type" : "object",
+    "properties" : {
+      "a" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "a" ],
+    "additionalProperties" : true,
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsOpenObject"
+  }
+}

@@ -1,0 +1,68 @@
+{
+  "me.ahoo.wow.manifest.tools.CsBean" : {
+    "type" : "object",
+    "properties" : {
+      "a" : {
+        "type" : "string"
+      },
+      "b" : {
+        "type" : "integer",
+        "format" : "int32"
+      }
+    },
+    "required" : [ "a", "b" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsBean"
+  },
+  "me.ahoo.wow.manifest.tools.CsContainer" : {
+    "type" : "object",
+    "properties" : {
+      "array" : {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.CsBean"
+        }
+      },
+      "beans" : {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.CsBean"
+        }
+      },
+      "counts" : {
+        "type" : "object",
+        "additionalProperties" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "indexed" : {
+        "type" : "array",
+        "items" : {
+          "type" : "string"
+        }
+      },
+      "ints" : {
+        "type" : "array",
+        "items" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "names" : {
+        "type" : "array",
+        "items" : {
+          "type" : "string"
+        }
+      },
+      "tags" : {
+        "type" : "array",
+        "items" : {
+          "type" : "string"
+        },
+        "uniqueItems" : true
+      }
+    },
+    "required" : [ "array", "beans", "counts", "indexed", "ints", "names", "tags" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsContainer"
+  }
+}
