@@ -46,6 +46,31 @@ class MongoNineXTagsTest {
         .replace("0VY3GwaK4OmV00E", aggregateId)
         .replace("\"tags\":{}", "\"tags\":$tags")
 
+    /**
+     * Tag values by key, each with whether it is no integer as [TagValues.integerOf] reads it (#7879): ASCII digits,
+     * signed or not, within a 64-bit integer's range, leading zeros left out. Each is a string, as 9.x wrote them, but
+     * the double.
+     */
+    private val integers = mapOf(
+        "small" to ("-0" to 0L),
+        "padded" to ("+0009223372036854775807" to 0L),
+        "max" to ("9223372036854775807" to 0L),
+        "min" to ("-9223372036854775808" to 0L),
+        "beyond" to ("9223372036854775808" to 1L),
+        "below" to ("-9223372036854775809" to 1L),
+        "huge" to ("12345678901234567890123" to 1L),
+        "longer" to ("10000000000000000000" to 1L),
+        "arabic" to ("\u0663" to 1L),
+        "sign" to ("+" to 1L),
+        "empty" to ("" to 1L),
+        "double" to ("3.0" to 1L),
+    )
+    private val integerTags = integers.entries.joinToString(",", "{", "}") { (key, value) ->
+        // A number 9.x never wrote, a double read as one: integral, yet no integer to the walk, which reads `3.0`.
+        if (key == "double") "\"$key\":[${value.first}]" else "\"$key\":[\"${value.first}\"]"
+    }
+    private val integerOrder = NineXAggregate("integer-service", "order")
+
     private val texts = listOf(
         stream("tags-5", "0VY3GwaK4OmV00E", 5, tagsEvent("e-5", """{"region":["west"],"team":["a","b"]}""")),
         // A retag: 9.x replaced the whole map.
@@ -67,12 +92,15 @@ class MongoNineXTagsTest {
         // Another context's, in the same collection.
         stream("other-tags", "other-order", 5, tagsEvent("e-o", """{"region":["east","west"]}"""))
             .replace("example-service", "other-service"),
+        stream("integer-tags", "integer-order", 5, tagsEvent("e-i", integerTags))
+            .replace("example-service", "integer-service"),
     )
 
     private val snapshotTexts = listOf(
         snapshot("tagged-order", """{"region":["west","east"],"channel":["web"],"level":"7"}"""),
         snapshot("z-tagged", """{"channel":["app"],"region":null}"""),
         snapshot("other-order", """{"region":["south","north"]}""").replace("example-service", "other-service"),
+        snapshot("integer-order", integerTags).replace("example-service", "integer-service"),
     )
 
     init {
@@ -114,6 +142,18 @@ class MongoNineXTagsTest {
             ),
         )
         inMemorySnapshots.tags(order).assert().isEqualTo(tags)
+    }
+
+    @Test
+    fun `an integer is counted as the walk and the import read it, in a tags event and in a snapshot`() {
+        val expected = integers.mapValues { (_, value) -> value.second }
+        streams.tags(integerOrder).applied.mapValues { it.value.notInteger }.assert().isEqualTo(expected)
+        snapshots.tags(integerOrder).mapValues { it.value.notInteger }.assert().isEqualTo(expected)
+        inMemoryStreams.tags(integerOrder).assert().isEqualTo(streams.tags(integerOrder))
+        inMemorySnapshots.tags(integerOrder).assert().isEqualTo(snapshots.tags(integerOrder))
+        integers.forEach { (key, value) ->
+            (TagValues.integerOf(value.first) == null).assert().describedAs(key).isEqualTo(value.second == 1L)
+        }
     }
 
     @Test

@@ -58,10 +58,11 @@ import tools.jackson.databind.json.JsonMapper
  * ```
  *
  * - [aggregates] maps each 9.x aggregate, `contextName.aggregateName` as the 9.x stream records them, to its V10
- *   aggregate type, `context.aggregate`.
- * - [headers] lists the 9.x stream headers kept as request facts, by their 9.x key, with their V10 name. Every other
- *   header is dropped: 9.x framework headers ([NineXHeaders.FRAMEWORK]) become fields of their own or go,
- *   and a request fact not listed here is not recorded.
+ *   aggregate type, `context.aggregate`: one entry each, as two would leave one of them unread.
+ * - [headers] lists the 9.x stream headers kept as request facts, by their 9.x key, with their V10 name, one 9.x key
+ *   each, as two would keep one value of a stream recording both. Every other header is dropped: 9.x framework
+ *   headers ([NineXHeaders.FRAMEWORK]) become fields of their own or go, and a request fact not listed here is not
+ *   recorded.
  * - [subscriptions] maps the 9.x processors whose failed executions the 9.x compensation service still holds to the
  *   V10 subscriptions that park them ([SubscriptionMapping]).
  * - [exceptions] are what `draft-map` could not match ([MapDrafter]), one line each, for a person to resolve and then
@@ -92,6 +93,12 @@ internal data class MigrationMap(
             "migration-map.json keeps the 9.x framework headers $framework as request facts."
         }
         require(headers.values.none { it.isBlank() }) { "migration-map.json renames a header to a blank name." }
+        // Two entries that become one would leave one unread, whichever every command took: refused, as the tag keys.
+        val twice = aggregates.groupBy { it.source() }.filterValues { it.size > 1 }.keys
+        require(twice.isEmpty()) { "migration-map.json maps the 9.x aggregates $twice twice: one entry each." }
+        require(headers.merged().isEmpty()) {
+            "migration-map.json renames several 9.x headers to one request fact: ${headers.merged()}."
+        }
     }
 
     companion object {

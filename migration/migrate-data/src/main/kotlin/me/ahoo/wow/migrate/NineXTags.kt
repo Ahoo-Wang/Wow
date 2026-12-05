@@ -82,7 +82,7 @@ internal data class TagValueStats(
         fun of(values: List<String>): TagValueStats = TagValueStats(
             count = 1,
             multiple = if (values.distinct().size > 1) 1 else 0,
-            notInteger = if (values.any { it.toLongOrNull() == null }) 1 else 0,
+            notInteger = if (values.any { TagValues.integerOf(it) == null }) 1 else 0,
             notBoolean = if (values.any { TagValues.booleanOf(it) == null }) 1 else 0,
         )
     }
@@ -141,6 +141,9 @@ internal data class NineXTags(
  *   does not read as its type. The check reports each with its count; the import fails the stream that holds one.
  */
 internal object TagValues {
+    /** An integer's text: ASCII digits, signed or not ([integerOf] also holds it within a 64-bit integer's range). */
+    private val INTEGER = Regex("[+-]?[0-9]+")
+
     /** [values] as [attribute] holds them; [TagValueException] when it cannot. An absent key is no values. */
     fun valueOf(attribute: AccessAttributeManifest, values: List<String>?): Any? {
         val read = values.orEmpty().distinct().map { valueOf(attribute, it) }
@@ -185,9 +188,15 @@ internal object TagValues {
     /** Whether [values] hold [problem]. */
     fun holds(problem: TagValueProblem, values: List<String>): Boolean = when (problem) {
         TagValueProblem.MULTIPLE -> values.distinct().size > 1
-        TagValueProblem.NOT_INTEGER -> values.any { it.toLongOrNull() == null }
+        TagValueProblem.NOT_INTEGER -> values.any { integerOf(it) == null }
         TagValueProblem.NOT_BOOLEAN -> values.any { booleanOf(it) == null }
     }
+
+    /**
+     * [value] read as an integer: ASCII digits, signed or not, within a 64-bit integer's range (leading zeros left
+     * out); null for any other. The MongoDB sources count by the same rule ([MongoTags]).
+     */
+    fun integerOf(value: String): Long? = value.takeIf { INTEGER.matches(it) }?.toLongOrNull()
 
     /** [value] read as `true` or `false`, in any case; null for any other. */
     fun booleanOf(value: String): Boolean? = when {
@@ -198,7 +207,7 @@ internal object TagValues {
 
     private fun valueOf(attribute: AccessAttributeManifest, value: String): Any = when (attribute.type) {
         AccessAttributeManifest.Type.INTEGER ->
-            value.toLongOrNull() ?: throw TagValueException("holds $value, which the integer attribute ${attribute.name} cannot")
+            integerOf(value) ?: throw TagValueException("holds $value, which the integer attribute ${attribute.name} cannot")
 
         AccessAttributeManifest.Type.BOOLEAN ->
             booleanOf(value) ?: throw TagValueException("holds $value, which the boolean attribute ${attribute.name} cannot")
