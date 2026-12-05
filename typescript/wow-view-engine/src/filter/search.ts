@@ -18,6 +18,8 @@ import type {
   FilterTree,
 } from '../model/index.js';
 import { FilterOperators } from '../model/index.js';
+import { withoutBlankLeaves } from './compile.js';
+import type { FieldKindRegistry } from './fieldKind.js';
 import { isFilterGroup, isNegation, sameFilterTree } from './tree.js';
 
 /**
@@ -167,6 +169,11 @@ export function shedsWrapper(before: FilterTree, after: FilterTree): boolean {
  * both stay as they are. The one rule every way a filter is put in force
  * goes through (`DataViewRuntime.apply`, which writes both in one change).
  *
+ * Both filters are read as they ask (`withoutBlankLeaves`), as `isDirty`
+ * reads them: a blank condition beside the group — a search left blank by
+ * a config saved before the search was taken out — is no sibling, and a
+ * filter that differs from the saved one only by it is the saved one.
+ *
  * Both trees shed together or neither does, so what compares them path by
  * path (the pending count, an applied condition's ✕) still finds every
  * condition where it is: a draft that cannot shed its own wrapper — a
@@ -186,11 +193,15 @@ export function shedOnApply<C extends { filter: FilterTree }>(
   before: C,
   after: C,
   draft: C,
-  saved?: object | null,
+  saved: object | null | undefined,
+  view: AskedFilters,
 ): { inForce: C; draft: C } | null {
-  if (!shedsWrapper(before.filter, after.filter)) return null;
+  const asked = (tree: FilterTree) =>
+    withoutBlankLeaves(view.fields, tree, view.kinds);
+  if (!shedsWrapper(asked(before.filter), after.filter)) return null;
   const kept = saved && 'filter' in saved ? saved.filter : null;
-  if (isFilterGroup(kept) && sameFilterTree(after.filter, kept)) return null;
+  if (isFilterGroup(kept) && sameFilterTree(asked(after.filter), asked(kept)))
+    return null;
   const drafted = unwrapLoneGroup(draft.filter);
   return drafted === draft.filter
     ? null
@@ -198,6 +209,12 @@ export function shedOnApply<C extends { filter: FilterTree }>(
         inForce: { ...after, filter: unwrapLoneGroup(after.filter) },
         draft: { ...draft, filter: drafted },
       };
+}
+
+/** What reads a filter as it asks: the view's fields and their kinds. */
+export interface AskedFilters {
+  readonly fields: readonly FieldDefinition[];
+  readonly kinds: FieldKindRegistry;
 }
 
 /** A group `unwrapLoneGroup` sheds a root `and` around. */

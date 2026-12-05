@@ -51,7 +51,11 @@ import {
 } from '../runtime/pending.js';
 import { useViewRuntime } from './useViewRuntime.js';
 import { useReferenceNamer } from './referenceNames.js';
-import { treeController, type FilterTreeController } from './filterTree.js';
+import {
+  lastFirst,
+  treeController,
+  type FilterTreeController,
+} from './filterTree.js';
 
 /**
  * One view's filter editor: a tree to edit, plus the things that belong to
@@ -523,16 +527,11 @@ export function useFilterEditor(
           onChange: next => (inForce = next),
           searchField,
         });
-        const named = paths.map(path => nodeAt(inForce!, path));
-        // The last first: a root search is taken out, not blanked, and a
-        // path after it would point one place too far.
-        const order = paths
-          .map((_, at) => at)
-          .sort((a, b) => comparePaths(paths[b], paths[a]));
-        order.forEach(at => {
-          const path = paths[at];
+        // The last first: the root search is taken out, not blanked.
+        lastFirst(paths).forEach(path => {
+          const named = nodeAt(applied.tree, path);
           const draft = ownFilter(runtime.getSnapshot().draft);
-          const mine = draft && draftPathOf(draft, named[at], path);
+          const mine = draft && draftPathOf(draft, named, path);
           if (mine) base.clearValue(mine);
           applied.clearValue(path);
         });
@@ -551,11 +550,4 @@ export function useFilterEditor(
     focus: useCallback(() => runtime?.setEditing(true), [runtime]),
     blur: useCallback(() => runtime?.setEditing(false), [runtime]),
   };
-}
-
-/** Document order of two paths into one tree: negative when `a` comes first. */
-function comparePaths(a: FilterPath, b: FilterPath): number {
-  for (let i = 0; i < Math.min(a.length, b.length); i += 1)
-    if (a[i] !== b[i]) return a[i] - b[i];
-  return a.length - b.length;
 }

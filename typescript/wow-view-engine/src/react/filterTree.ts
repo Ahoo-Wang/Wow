@@ -223,6 +223,19 @@ function isRootSearchAt(
   );
 }
 
+/**
+ * Paths into one tree, last in document order first: a condition taken out
+ * (`clearValue` on the root search) moves only the paths after it, which
+ * have gone by then.
+ */
+export function lastFirst(paths: readonly FilterPath[]): FilterPath[] {
+  return [...paths].sort((a, b) => {
+    for (let i = 0; i < Math.min(a.length, b.length); i += 1)
+      if (a[i] !== b[i]) return b[i] - a[i];
+    return b.length - a.length;
+  });
+}
+
 /** The tree with the node at `path` set to say nothing; see `clearValue`. */
 function blankAt(
   tree: FilterTree,

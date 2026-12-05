@@ -324,7 +324,7 @@ export class DataViewRuntime<
     // A removal's wrapper around a lone `or` goes from both trees, in the
     // same change, so the draft still equals what is in force (#7992).
     const { applied, draft, saved } = this.state;
-    const shed = shedOnApply(applied, asked, draft, saved?.config);
+    const shed = shedOnApply(applied, asked, draft, saved?.config, this);
     const next = shed?.inForce ?? asked;
     // A config the rows on screen already answer lands with no fetch
     // (`restyle`); what still waits keeps its own timer (`syncAutoApply`).

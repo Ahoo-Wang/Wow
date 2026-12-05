@@ -189,19 +189,22 @@ describe('shedsWrapper: by shape and place', () => {
 });
 
 describe('shedOnApply', () => {
+  const VIEW = { fields: definition().fields, kinds: builtinFieldKindRegistry };
   const of = (filter: FilterTree) => ({ filter, sort: [] });
   const before = of(group('and', EITHER, PAID));
   const after = of(group('and', EITHER));
 
   it('sheds in force and in the draft together, the rest kept', () => {
-    expect(shedOnApply(before, after, after, null)).toEqual({
+    expect(shedOnApply(before, after, after, null, VIEW)).toEqual({
       inForce: of(EITHER),
       draft: of(EITHER),
     });
   });
 
   it('sheds a draft that is the group edited', () => {
-    expect(shedOnApply(before, after, of(group('and', EDITED)), null)).toEqual({
+    expect(
+      shedOnApply(before, after, of(group('and', EDITED)), null, VIEW),
+    ).toEqual({
       inForce: of(EITHER),
       draft: of(EDITED),
     });
@@ -209,21 +212,51 @@ describe('shedOnApply', () => {
 
   it('sheds neither while the draft holds a condition beside the group', () => {
     expect(
-      shedOnApply(before, after, of(group('and', EITHER, OVER_TEN)), null),
+      shedOnApply(
+        before,
+        after,
+        of(group('and', EITHER, OVER_TEN)),
+        null,
+        VIEW,
+      ),
     ).toBeNull();
   });
 
   it('keeps a filter put in force that is the saved one', () => {
-    expect(shedOnApply(before, after, after, after)).toBeNull();
-    expect(shedOnApply(before, after, after, of(EITHER))).toEqual({
+    expect(shedOnApply(before, after, after, after, VIEW)).toBeNull();
+    expect(shedOnApply(before, after, after, of(EITHER), VIEW)).toEqual({
       inForce: of(EITHER),
       draft: of(EITHER),
     });
+    // A saved filter that differs only by a blank leaf is the saved one.
+    expect(
+      shedOnApply(
+        before,
+        after,
+        after,
+        of(group('and', EITHER, search(''))),
+        VIEW,
+      ),
+    ).toBeNull();
     // A saved config with no filter of its own keeps nothing.
-    expect(shedOnApply(before, after, after, { kind: 'dashboard' })).toEqual({
+    expect(
+      shedOnApply(before, after, after, { kind: 'dashboard' }, VIEW),
+    ).toEqual({
       inForce: of(EITHER),
       draft: of(EITHER),
     });
+  });
+
+  it('reads a blank sibling as none: nothing beside the group asked anything', () => {
+    expect(
+      shedOnApply(
+        of(group('and', EITHER, search(''))),
+        after,
+        after,
+        null,
+        VIEW,
+      ),
+    ).toBeNull();
   });
 
   it('compiles the shed tree as it compiled the wrapped one', () => {
@@ -445,6 +478,31 @@ describe('a handed condition taken back', () => {
 
     expectOne(runtime, group('or', PAID), true);
   });
+  it('takes a search and a handed condition off in one ✕, the later path first', async () => {
+    const { runtime } = await opened(EITHER);
+    const handed = group('and', OVER_TEN);
+    act(() =>
+      runtime.edit({ filter: group('and', EITHER, search('late'), OVER_TEN) }),
+    );
+    act(() => runtime.apply());
+    const base = renderHook(() => useFilterEditor(runtime)).result;
+    const editor = renderHook(() =>
+      useHandedRemoval(base.current, {
+        handed: {
+          kind: 'view',
+          definitionId: 'orders',
+          instanceId: 'mine',
+          scopeFilter: null,
+          filter: handed,
+        },
+        runtime,
+      }),
+    ).result;
+
+    act(() => editor.current.unset([[1], [2]]));
+
+    expectOne(runtime, EITHER, false);
+  });
 });
 
 describe('the unavailable fix', () => {
@@ -497,5 +555,46 @@ describe('the unavailable fix', () => {
     const state = runtime.getSnapshot();
     expect(state.applied.filter).toEqual(either);
     expect(state.draft.filter).toEqual(either);
+  });
+});
+
+describe('the lone group is told by its shape and place, not by which it is', () => {
+  // The old group and its sibling gone and another group put there, in one
+  // Apply: shed, as for the old group edited. Kept would match the same
+  // records one level deeper; shed is the shape the editor's own removal
+  // gives, and the rule reads no identity a tree does not carry.
+  it('sheds another group put in the place of the old group and its sibling', async () => {
+    const { runtime } = await opened(group('and', EITHER, OVER_TEN));
+    act(() => runtime.edit({ filter: group('and', NEITHER) }));
+    act(() => runtime.apply());
+    expectOne(runtime, NEITHER, true);
+  });
+});
+
+describe('a config saved by main with a blank root search beside an or', () => {
+  const saved = group('and', EITHER, search(''));
+
+  it('opens clean, and keeps its and when the blank search goes by the pill ✕', async () => {
+    const { runtime } = await opened(saved);
+    expect(runtime.getSnapshot().dirty).toBe(false);
+    const editor = renderHook(() => useFilterEditor(runtime)).result;
+    act(() => editor.current.remove([1]));
+    act(() => editor.current.submit());
+    expectOne(runtime, group('and', EITHER), false);
+  });
+
+  it('keeps its and, clean, when a search typed there is cleared', async () => {
+    const { runtime } = await opened(saved);
+    const box = renderHook(() => useSearchBox(runtime)).result;
+    const editor = renderHook(() => useFilterEditor(runtime)).result;
+    act(() => box.current!.set('late'));
+    act(() => box.current!.submit());
+    act(() => editor.current.unset([[1]]));
+    expectOne(runtime, group('and', EITHER), false);
+
+    act(() => box.current!.set('late'));
+    act(() => box.current!.submit());
+    act(() => box.current!.clear());
+    expectOne(runtime, group('and', EITHER), false);
   });
 });
