@@ -300,7 +300,7 @@ class WaitCoordinator(
         val timeout = minOf(command.wait.timeout, options.maxTimeout)
         val deadline = clock.millis() + timeout.inWholeMilliseconds
         val waitId = waitIds()
-        // A hold for a commit ends at its grace, or at the deadline when that comes first (WaitState.holding).
+        // A hold for a commit ends at its grace, or at the deadline when that comes first (WaitState.holders).
         val grace = Grace(deadlines, deadline, clock)
         val waiting = registry.register(waitId, chain.hops, command.id, options.maxRegistered, grace)
         if (waiting == null) {
@@ -474,9 +474,9 @@ class WaitCoordinator(
             waiting.expire(clock.millis(), ::timedOut)
             return
         }
-        // The later hops it reached at once first: a duplicate's commit then ends the wait (WaitState).
-        settlement.reached.forEach { waiting.offer(it) }
-        waiting.offer(settlement.committed)
+        // The later hops it reached at once first: a duplicate's commit then ends the wait (WaitState). As one, so the
+        // hop that the commit lets apply is not held for its grace in between.
+        waiting.offerAll(settlement.reached + settlement.committed)
     }
 
     /**

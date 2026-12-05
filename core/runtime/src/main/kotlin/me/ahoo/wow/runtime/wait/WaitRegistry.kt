@@ -71,6 +71,14 @@ class WaitRegistry {
     fun signal(signal: WaitSignal): Boolean = waits[signal.waitId]?.offer(signal.result) ?: false
 
     /**
+     * Applies [signals], sent together ([SignalSender.sendAll]), each wait's in their order and as one
+     * ([Waiting.offerAll]).
+     */
+    internal fun signalAll(signals: List<WaitSignal>) {
+        signals.groupBy { it.waitId }.forEach { (waitId, own) -> waits[waitId]?.offerAll(own.map { it.result }) }
+    }
+
+    /**
      * Registers the wait [waitId] unless [max] waits are registered already: null then. [grace] schedules the end of a
      * hold for a commit ([Waiting]); without it, a hold ends at the deadline only.
      */
@@ -143,9 +151,9 @@ internal class Waiting(private val waitId: String, private val state: WaitState,
     /** Whether a result reached the wait ([WaitState.heard]). */
     val heard: Boolean get() = synchronized(this) { state.heard }
 
-    // Under the monitor: when each held command's hold began; the task that ends the earliest, the hold it ends, and
-    // its token, which a task replaced or cancelled no longer holds.
-    private val holdSince = HashMap<String, Long>()
+    // Under the monitor: when each held command's hold began (made on first use, as most waits hold nothing); the
+    // task that ends the earliest, the hold it ends, and its token, which a task replaced or cancelled no longer holds.
+    private var holdSince: MutableMap<String, Long>? = null
     private var holdEnd: Future<*>? = null
     private var holdFrom = 0L
     private var holdToken = 0L
@@ -154,20 +162,34 @@ internal class Waiting(private val waitId: String, private val state: WaitState,
     fun offer(result: CommandResult): Boolean = synchronized(this) { publish(state.offer(result)).also { hold() } }
 
     /**
+     * Offers [results] in their order, as one: a settlement's hops reached at once and its commit, or the signals of
+     * one request. What a later one of them lets apply is not held for its grace in between ([hold] runs once, at the
+     * end). True when the wait took any of them.
+     */
+    fun offerAll(results: List<CommandResult>): Boolean = synchronized(this) {
+        var took = false
+        results.forEach { took = publish(state.offer(it)) || took }
+        hold()
+        took
+    }
+
+    /**
      * Follows the commands held now: notes when each new hold began, and keeps one task scheduled for the earliest
      * hold's end; cancels it when nothing is held any more, the wait ended, or it was closed. Under the monitor.
      */
     private fun hold() {
         val holders = if (closed || state.outcome != null) emptySet() else state.holders()
-        holdSince.keys.retainAll(holders)
         val grace = grace
         if (holders.isEmpty() || grace == null) {
+            holdSince?.clear()
             cancelHoldEnd()
             return
         }
+        val since = holdSince ?: HashMap<String, Long>().also { holdSince = it }
+        since.keys.retainAll(holders)
         val now = grace.now()
-        holders.forEach { holdSince.putIfAbsent(it, now) }
-        val earliest = holdSince.values.min()
+        holders.forEach { since.putIfAbsent(it, now) }
+        val earliest = since.values.min()
         if (holdEnd != null && earliest == holdFrom) {
             return
         }
@@ -199,7 +221,7 @@ internal class Waiting(private val waitId: String, private val state: WaitState,
             }
             holdEnd = null
             atDeadline = checkNotNull(grace).endsAtDeadline(holdFrom)
-            released = holdSince.filterValues { atDeadline || it <= holdFrom }.keys.toSet()
+            released = holdSince.orEmpty().filterValues { atDeadline || it <= holdFrom }.keys.toSet()
             publish(state.release(released))
             hold()
         }

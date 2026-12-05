@@ -32,6 +32,7 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
+import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
@@ -56,6 +57,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.FutureTask
 import kotlin.time.Duration.Companion.seconds
 
@@ -140,6 +142,20 @@ class WaitHandedResultsTest {
         /** The node's own settlement, which offers its results itself. */
         fun settle(vararg results: CommandResult) {
             results.forEach { waiting.offer(it) }
+            drain()
+        }
+
+        /** The node's own settlement as the coordinator hands it over: its results as one ([Waiting.offerAll]). */
+        fun settleAsOne(vararg results: CommandResult) {
+            waiting.offerAll(results.toList())
+            drain()
+        }
+
+        /** Signals sent together to this node, as an inherited command's commit and its hop go ([SignalSender.sendAll]). */
+        fun signalAll(vararg results: CommandResult) {
+            val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+            val signals = results.map { WaitSignal(waitId = "w-1", result = it) }
+            runBlocking { LocalSignalSender(origin.node, registry).sendAll(origin, signals, Long.MAX_VALUE) }
             drain()
         }
 
@@ -342,6 +358,18 @@ class WaitHandedResultsTest {
             wait.grace()
             wait.now.assert().isEqualTo(1_300L)
             wait.emitted.map { it.commandId }.assert().containsExactly("root", "d-1", "d-2")
+        },
+        Row("a hop handed over with its commit, by a settlement or one request's signals, schedules no grace") {
+            val unchanged = Wait(listOf(snapshot))
+            unchanged.settle(result("root", accepted))
+            unchanged.settleAsOne(result("root", snapshot), result("root", committed, results = put))
+            unchanged.emitted.single().results.assert().isEqualTo(put)
+            val duplicate = Wait(listOf(snapshot))
+            duplicate.settle(result("root", accepted))
+            val twice = result("root", snapshot).copyWith(duplicate = true)
+            duplicate.signalAll(twice, result("root", committed).copyWith(duplicate = true))
+            duplicate.emitted.single().assert().isEqualTo(twice)
+            (unchanged.holdEnds + duplicate.holdEnds).assert().describedAs("no grace scheduled").isEmpty()
         },
         Row("a wait registered without a grace holds until its deadline, then answers what main answered") {
             val wait = Wait(listOf(snapshot), graced = false)
@@ -610,8 +638,53 @@ class WaitHandedResultsTest {
             }
         }
 
+    /**
+     * The coordinator hands a settlement's hops reached at once and its commit to the wait as one: a command that
+     * changed nothing, and a duplicate whose subscription is past it, end their wait at that hop without a grace
+     * scheduled in between. The deadlines are recorded and never pass.
+     */
+    @Test
+    fun `a settlement of an unchanged command, and of a duplicate with its handled hop, schedules no grace`(): Unit =
+        runBlocking {
+            val delays = CopyOnWriteArrayList<Long>()
+            val recorded = WaitDeadlines { delay, task -> FutureTask(task, Unit).also { delays += delay } }
+            val order = aggregate<Order>("shop", "order") {
+                initial { Order(it.id) }
+                decide<Place>(Creation.ALLOWED) { _, body -> Decision.events(Placed(body.items)) }
+                decide<Touch>(Creation.NONE) { _, _ -> Decision.NoOp }
+                evolve<Placed> { items = it.items }
+            }
+            val directory = object : SubscriptionDirectory {
+                override fun kindOf(context: String, subscription: String): FunctionKind? =
+                    FunctionKind.SYSTEM.takeIf { subscription == SystemSubscriptions.SNAPSHOT }
+
+                override suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean = true
+            }
+            val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+            val registry = WaitRegistry()
+            val coordinator = WaitCoordinator(
+                Executor(Kernel(InMemoryEventLog(partitions = 2))),
+                registry,
+                directory,
+                LocalSignalSender(origin.node, registry),
+                origin,
+                deadlines = recorded,
+            )
+            val ref = order.type.ref("t", "o-1")
+            val placed = Command("c-1", "r-1", ref, Place(3), wait = WaitPlan.of(committed))
+            coordinator.execute(order, placed).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            val touched = coordinator.execute(order, Command("c-2", "r-2", ref, Touch, wait = WaitPlan.of(snapshot)))
+            touched.hop.assert().isEqualTo(snapshot)
+            val again = coordinator.execute(order, Command("c-3", "r-1", ref, Place(3), wait = WaitPlan.of(snapshot)))
+            again.hop.assert().isEqualTo(snapshot)
+            again.duplicate.assert().isTrue()
+            delays.assert().describedAs("each wait's deadline only, no grace").hasSize(3)
+                .allSatisfy { it.assert().isGreaterThan(HOLD_GRACE_MILLIS) }
+        }
+
     data class Place(val items: Int)
     data class Placed(val items: Int)
+    data object Touch
 
     class Order(val id: String) {
         var items = 0
