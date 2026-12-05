@@ -3203,6 +3203,7 @@ export type TextResolver = (key: string) => string | undefined;
 
 // @public
 export interface ThemeRiverData {
+    guessed?: boolean[][];
     streams: RiverStream[];
     times: unknown[];
     // (undocumented)

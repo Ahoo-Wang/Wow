@@ -6179,6 +6179,7 @@ type TextResolver = (key: string) => string | undefined;
 
 // @public
 interface ThemeRiverData {
+    guessed?: boolean[][];
     streams: RiverStream[];
     times: unknown[];
     // (undocumented)
