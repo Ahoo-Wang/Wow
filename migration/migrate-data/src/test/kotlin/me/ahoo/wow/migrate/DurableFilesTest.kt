@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.reservation.ReservationScope
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -28,6 +29,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 
@@ -161,10 +163,39 @@ internal class DurableFilesTest {
         platforms.map(::opensDirectories).assert().containsExactly(false, true, true)
     }
 
+    /**
+     * #7958's review: `draft-map` writes the map a person on the host then resolves, so the map is readable as they
+     * made it: a new map gets what a plain create gives in its directory (the umask's), and `--force` keeps the
+     * permissions of the map it replaces. A checkpoint stays its owner's alone.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("mapPermissions")
+    fun `the map draft is readable as a plain create, or as the map it replaces`(case: String, before: String?) {
+        assumeTrue("posix" in directory.fileSystem.supportedFileAttributeViews())
+        val map = directory.resolve("migration-map.json")
+        val expected = if (before == null) {
+            PosixFilePermissions.toString(Files.getPosixFilePermissions(Files.createFile(directory.resolve("plain"))))
+        } else {
+            Files.setPosixFilePermissions(Files.createFile(map), PosixFilePermissions.fromString(before))
+            before
+        }
+        DurableFiles().write(map, "{\"drafted\": true}")
+        PosixFilePermissions.toString(Files.getPosixFilePermissions(map)).assert().describedAs(case).isEqualTo(expected)
+        checkpoints(directory).save(ImportCheckpoints())
+        PosixFilePermissions.toString(Files.getPosixFilePermissions(directory.resolve("checkpoint.json"))).assert()
+            .isEqualTo("rw-------")
+    }
+
     private fun leftovers(): List<String> =
         directory.listDirectoryEntries().map { it.name }.filter { it.endsWith(".tmp") }
 
     companion object {
+        @JvmStatic
+        fun mapPermissions(): List<Arguments> = listOf(
+            Arguments.of("a new map", null),
+            Arguments.of("--force over a map of rw-rw-r--", "rw-rw-r--"),
+        )
+
         private val owner = AggregateType("example", "order").ref("(0)", "o-1")
         private val scope = ReservationScope.of(owner.type, ReservationScope.SYSTEM_TENANT, "order.no")
         private val aggregate = NineXAggregate("example-service", "order")
