@@ -23,6 +23,7 @@ import type { ViewEngine, ViewRuntime } from '../../runtime/index.js';
 import { stopsSave } from '../../runtime/dashboard/panels.js';
 import { toIssue } from '../../runtime/failure/issues.js';
 import { useFilterEditor, useViewRuntime } from '../../react/index.js';
+import { settleOpenConditions } from '../../react/openConditions.js';
 import { analysisReading } from '../analysis/AnalysisToolbar.js';
 import { ignore } from '../analysis/VisualizationPanel.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -232,8 +233,15 @@ function NewAnalysisForm({
     !blocked &&
     title.trim().length > 0;
   const add = () => {
-    if (!ready || !definitionId || !draft) return;
-    setFull(!onAdd({ definitionId, config: draft, title: title.trim() }));
+    if (!ready || !definitionId || !runtime) return;
+    // Adding stores the draft on the board, so a condition block open and
+    // naming nothing settles first, and admission refuses it (#7918).
+    settleOpenConditions(runtime);
+    const settled = runtime.getSnapshot();
+    if (stopsSave('analysis', settled.issues)) return;
+    setFull(
+      !onAdd({ definitionId, config: settled.draft, title: title.trim() }),
+    );
   };
 
   return (

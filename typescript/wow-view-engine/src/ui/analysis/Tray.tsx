@@ -13,7 +13,6 @@
 
 import { useId, useState } from 'react';
 import type { FieldOption } from '../../model/index.js';
-import { AggregationMetricTypes } from '../../model/index.js';
 import type {
   AnalysisEditorController,
   FilterEditorController,
@@ -29,7 +28,6 @@ import { DimensionSlot } from './DimensionCard.js';
 import { DroppedNotice } from './DroppedNotice.js';
 import { ElementsSlot } from './ElementsSlot.js';
 import { MetricSlot } from './MetricSlot.js';
-import { isEmptyTree } from './MetricCondition.js';
 import { RangeSlot } from './RangeSlot.js';
 import { ResultSlot } from './ResultSlot.js';
 import { TermTip } from './TermTip.js';
@@ -84,8 +82,7 @@ export function Tray({
   const autoRunId = useId();
   const autoRunHintId = useId();
   const heldId = useId();
-  // Which metric card has its conditions open (`MetricSlot`), held here so
-  // Apply can see a condition the analyst opened and left empty.
+  // Which metric card has its conditions open (`MetricSlot`): one at a time.
   const [conditioning, setConditioning] = useState<string | null>(null);
   // What Apply still has to do. With auto-run on, a question that is due to
   // run on its own (`stale`) waits for nothing, so the button rests; the
@@ -99,28 +96,6 @@ export function Tray({
   // the range is applied by Apply — so the sentence says so rather than
   // promising a run the switch will not make.
   const held = autoRun?.on === true && filter.conditionsPending;
-  /**
-   * Apply, with one thing settled first: a metric whose conditions are open
-   * with nothing in them. Opening them writes nothing (`MetricCard`), so an
-   * analyst who opened the block meaning to narrow the number and pressed
-   * Apply would get the whole number back without a word. The empty group
-   * is written now, which is the moment it becomes true that it is empty
-   * (`analysis.metricFilter.empty`): the draft refuses itself, the block
-   * says why, and the analyst either fills it in or takes it away.
-   */
-  const apply = () => {
-    const index = analysis.metrics.findIndex(
-      metric => metric.alias === conditioning,
-    );
-    const open = analysis.metrics[index];
-    if (
-      open &&
-      open.type !== AggregationMetricTypes.DERIVED &&
-      isEmptyTree(open.filter)
-    )
-      analysis.setMetricFilter(index, { op: 'and', children: [] });
-    filter.submit();
-  };
   return (
     <section
       data-slot="analysis-tray"
@@ -241,7 +216,6 @@ export function Tray({
           // nothing new.
           quiet={autoRun?.on === true}
           words="range"
-          onApply={apply}
         />
       </div>
     </section>

@@ -11,8 +11,9 @@
  * limitations under the License.
  */
 
+import { useEffect, useState } from 'react';
 import { FunnelIcon, XIcon } from 'lucide-react';
-import type { FilterSummaryItem } from '../../filter/index.js';
+import { countLeaves, type FilterSummaryItem } from '../../filter/index.js';
 import type {
   AnalysisMetric,
   FieldDefinition,
@@ -133,6 +134,9 @@ export function ConditionLine({
   );
 }
 
+/** The group a block opens on. */
+const NO_CONDITION: FilterTree = { op: 'and', children: [] };
+
 /**
  * Conditions edited in place under a card — a metric's, or an expansion
  * level's: the same group block the range is built of, over the fields the
@@ -140,12 +144,29 @@ export function ConditionLine({
  * belongs to its card, so it grows there rather than in a dialog; a
  * condition left unfinished keeps the query from running and says so, as
  * the range's do.
+ *
+ * Both trees are optional, and an empty one is refused (#7918), so the
+ * draft holds one only once it names something. Opening the block writes
+ * nothing; a tree with no condition in it — the block as opened, a group
+ * added and not filled in, the last condition taken out — is held here and
+ * the draft holds none. One source at a time: the draft's tree while it
+ * names a condition, else the one held here, else what the draft holds.
+ * The held tree belongs to the card's metric or level as it stood when it
+ * was last written (`owner`): an edit of that card's own, a revert or
+ * another view gives the card another object, and the held tree goes. A
+ * press that puts the draft in force or stores it settles the block first
+ * (`openConditions.ts`): open and naming nothing, it writes the empty
+ * group, and admission says why the draft does not run. Closing it over
+ * no condition leaves none, the empty group a press wrote included: the
+ * owner of the open state does that, however the block closes
+ * (`MetricSlot`, `ElementCard`).
  */
 export function ConditionsBlock({
   name,
   title,
   label,
   tree,
+  owner,
   fields,
   issues,
   at,
@@ -162,7 +183,10 @@ export function ConditionsBlock({
   title: string;
   /** The block's accessible name. */
   label: string;
-  tree: FilterTree;
+  /** The draft's tree here; `undefined` when it holds none. */
+  tree: FilterTree | undefined;
+  /** The metric or level the tree belongs to, as the draft holds it. */
+  owner: object;
   fields: readonly FieldDefinition[];
   /** The draft's findings; the ones under `at` address this tree. */
   issues: readonly Issue[];
@@ -170,22 +194,59 @@ export function ConditionsBlock({
   analysis: AnalysisEditorController;
   disabled?: boolean;
   optionsFor?(remote: string): FieldOption[] | undefined;
-  onChange(tree: FilterTree): void;
+  /** Writes the tree into the draft; `undefined` leaves no condition. */
+  onChange(tree: FilterTree | undefined): void;
   /** Takes the conditions away altogether. */
   onClear(): void;
   onClose(): void;
 }) {
   const messages = useViewMessages();
+  // The tree that names nothing yet, and the card it was held for; `null`
+  // while the write that took it out of the draft has not landed, and the
+  // card's next object is adopted on the render after.
+  const [held, setHeld] = useState<{
+    tree: FilterTree;
+    owner: object | null;
+  } | null>(null);
+  if (held && held.owner !== owner)
+    setHeld(held.owner === null ? { tree: held.tree, owner } : null);
+  const named = tree !== undefined && countLeaves(tree) > 0;
+  const shown = named
+    ? tree
+    : held && (held.owner === null || held.owner === owner)
+      ? held.tree
+      : (tree ?? NO_CONDITION);
+  const write = (next: FilterTree) => {
+    if (countLeaves(next) > 0) {
+      setHeld(null);
+      onChange(next);
+    } else {
+      setHeld({ tree: next, owner: null });
+      onChange(undefined);
+    }
+  };
+  // Open and naming nothing when the draft is put in force or stored: the
+  // empty group, refused, whatever groups are held, so the block says why.
+  const { openCondition } = analysis;
+  useEffect(
+    () =>
+      openCondition(() => {
+        if (tree !== undefined) return;
+        setHeld(current => current && { tree: current.tree, owner: null });
+        onChange({ op: 'and', children: [] });
+      }),
+    [openCondition, tree, onChange],
+  );
   // Built on every render, as the nested predicate's is: a controller is a
   // plain object over the values in hand, and every action writes the next
   // tree back.
   const filter = treeController({
-    tree,
+    tree: shown,
     fields,
     fieldGroups: analysis.fieldGroups,
     kinds: analysis.kinds,
     issues: issuesAt(issues, at),
-    onChange,
+    onChange: write,
     ...(analysis.optionSource ? { optionSource: analysis.optionSource } : {}),
   });
   return (
@@ -229,11 +290,6 @@ export function ConditionsBlock({
   );
 }
 
-/** A tree with nothing in it: a group of no children. */
-export function isEmptyTree(tree: FilterTree | undefined): boolean {
-  return tree === undefined || tree.children.length === 0;
-}
-
 /** A metric's own conditions, over the scalar fields of the scope. */
 export function ConditionBlock({
   analysis,
@@ -259,19 +315,15 @@ export function ConditionBlock({
       name={name}
       title={messages.label('label.analysis.condition-title')}
       label={messages.label('label.analysis.condition-of', { name })}
-      tree={metric.filter ?? { op: 'and', children: [] }}
+      tree={metric.filter}
+      owner={metric}
       fields={analysis.conditionFields}
       issues={analysis.issues}
       at={['metrics', index, 'filter']}
       analysis={analysis}
       disabled={disabled}
       optionsFor={optionsFor}
-      // The last condition taken out leaves no condition rather than an
-      // empty one, which is what opening the block left too: an empty
-      // group is only ever written when Apply runs past it (`Tray`).
-      onChange={next =>
-        analysis.setMetricFilter(index, isEmptyTree(next) ? undefined : next)
-      }
+      onChange={next => analysis.setMetricFilter(index, next)}
       onClear={() => {
         analysis.setMetricFilter(index, undefined);
         onClose();

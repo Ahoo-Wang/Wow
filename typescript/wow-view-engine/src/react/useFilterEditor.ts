@@ -50,6 +50,7 @@ import {
   type PendingReport,
 } from '../runtime/pending.js';
 import { useViewRuntime } from './useViewRuntime.js';
+import { settleOpenConditions } from './openConditions.js';
 import { useReferenceNamer } from './referenceNames.js';
 import {
   lastFirst,
@@ -512,7 +513,10 @@ export function useFilterEditor(
       [owner],
     ),
     clear: useCallback(() => change(clearFilter), [change]),
-    submit: useCallback(() => runtime?.apply(), [runtime]),
+    submit: useCallback(() => {
+      settleOpenConditions(runtime);
+      runtime?.apply();
+    }, [runtime]),
     unset: useCallback(
       (paths: readonly FilterPath[]) => {
         let inForce = ownFilter(runtime?.getSnapshot().applied);

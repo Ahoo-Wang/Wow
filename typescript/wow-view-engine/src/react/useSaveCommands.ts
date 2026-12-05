@@ -42,6 +42,7 @@ import {
   UNRECOVERED,
   type RecoveredWrite,
 } from './writes.js';
+import { settleOpenConditions } from './openConditions.js';
 
 export type { RecoveredWrite } from './writes.js';
 
@@ -325,24 +326,29 @@ export function useSaveCommands(
   const createSystem =
     state !== null && permissions !== null && mayCreate(permissions, 'system');
 
-  const save = useCallback(
-    () =>
-      runtime
-        ? run('view.save.failed', () => engine.save(runtime), null, landedSave)
-        : Promise.resolve(null),
-    [engine, runtime, run],
-  );
+  // A new path that stores or runs an analysis's draft settles first: a
+  // condition block open and naming nothing writes the empty group, and
+  // admission refuses what would otherwise count every record
+  // (`openConditions.ts`, #7918).
+  const save = useCallback(() => {
+    settleOpenConditions(runtime);
+    return runtime
+      ? run('view.save.failed', () => engine.save(runtime), null, landedSave)
+      : Promise.resolve(null);
+  }, [engine, runtime, run]);
 
   const saveAs = useCallback(
-    (input: SaveAsInput) =>
-      runtime
+    (input: SaveAsInput) => {
+      settleOpenConditions(runtime);
+      return runtime
         ? run(
             'view.save-as.failed',
             () => engine.saveAs(runtime, input),
             null,
             landedSave,
           )
-        : Promise.resolve(null),
+        : Promise.resolve(null);
+    },
     [engine, runtime, run],
   );
 
