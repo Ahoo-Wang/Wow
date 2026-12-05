@@ -30,6 +30,7 @@ import com.mongodb.client.model.Sorts
 import com.mongodb.client.model.UpdateOneModel
 import com.mongodb.client.model.UpdateOptions
 import com.mongodb.client.model.Updates
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import me.ahoo.wow.api.aggregate.AggregateRef
@@ -53,6 +54,7 @@ import me.ahoo.wow.mongo.mongo
 import me.ahoo.wow.mongo.mongoRead
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageRefusedException
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.schema.EnsuredOnce
@@ -178,6 +180,19 @@ class MongoSnapshotStore(
             }
         }
 
+    /**
+     * [failure], making sure of one aggregate type's collection in a batch ([saveAll]), as that type's own: a schema
+     * the store refuses (a missing collection under `ddl: validate`, a format or an index it does not hold) fails the
+     * type's snapshots, as each one's [save] would. MongoDB unavailable, or this node's client closed, fails the
+     * whole call instead, thrown as [MongoFailures.translate] names it.
+     */
+    private fun typeOwn(failure: RuntimeException): RuntimeException {
+        if (failure is CancellationException) throw failure
+        val translated = MongoFailures.translate(failure)
+        if (translated is StorageUnavailableException) throw translated
+        return failure
+    }
+
     override suspend fun save(snapshot: SnapshotRecord): Boolean = dispatcher.mongo {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
         val snapshots = collectionOf(snapshot.ref.type.name) ?: return@mongo false
@@ -217,6 +232,7 @@ class MongoSnapshotStore(
      * done: sent at its first `bulkWrite`, its documents built, and read after its last round. The driver checks a
      * connection out within each command, so the call has none of its own: it is marked acquired once on its thread.
      */
+    @Suppress("TooGenericExceptionCaught") // Whatever making sure of one type's schema throws is that type's (typeOwn).
     override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
         val marks = currentCoroutineContext()[StoreCallMarks]?.apply { entered() }
         return dispatcher.mongo {
@@ -224,11 +240,20 @@ class MongoSnapshotStore(
             marks?.acquired()
             snapshots.forEach { require(it.ref.type.context == context) { "${it.ref} is not in context $context." } }
             val outcomes = arrayOfNulls<SnapshotSaveOutcome>(snapshots.size)
+            val refused = HashMap<String, RuntimeException>()
             HeldStoreCallMarks.hold(marks)
             try {
                 SnapshotSaveOutcome.rounds(snapshots).forEach { round ->
                     round.groupBy { snapshots[it].ref.type.name }.forEach { (aggregate, indexes) ->
-                        val collection = collectionOf(aggregate)
+                        // A type whose collection this call could not make sure of fails alone, as its save would.
+                        val collection = try {
+                            refused[aggregate]?.let { throw it }
+                            collectionOf(aggregate)
+                        } catch (failure: RuntimeException) {
+                            refused[aggregate] = typeOwn(failure)
+                            indexes.forEach { outcomes[it] = SnapshotSaveOutcome.Failed(failure) }
+                            return@forEach
+                        }
                         if (collection == null) {
                             indexes.forEach { outcomes[it] = SnapshotSaveOutcome.of(false) }
                         } else {

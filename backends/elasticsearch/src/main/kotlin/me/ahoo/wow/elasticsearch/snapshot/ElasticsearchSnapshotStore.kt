@@ -24,6 +24,7 @@ import co.elastic.clients.elasticsearch.core.BulkRequest
 import co.elastic.clients.elasticsearch.core.SearchRequest
 import co.elastic.clients.elasticsearch.core.bulk.BulkOperation
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -39,6 +40,7 @@ import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.TENANT_
 import me.ahoo.wow.elasticsearch.whenShardReady
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.StorageRefusedException
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -205,12 +207,22 @@ class ElasticsearchSnapshotStore internal constructor(
      * with an [IllegalArgumentException], as a save would throw, and one the cluster cannot take now (`429`, `503`)
      * with a [me.ahoo.wow.spi.StorageUnavailableException].
      */
+    @Suppress("TooGenericExceptionCaught") // Whatever making sure of one type's schema throws is that type's (typeOwn).
     override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
         snapshots.forEach { checkContext(it.ref) }
         val outcomes = arrayOfNulls<SnapshotSaveOutcome>(snapshots.size)
+        val refused = HashMap<String, Exception>()
         SnapshotSaveOutcome.rounds(snapshots).forEach { round ->
             round.groupBy { snapshots[it].ref.type.name }.forEach { (aggregate, positions) ->
-                val index = indexes.of(aggregate)
+                // A type whose index this call could not make sure of fails alone, as its save would.
+                val index = try {
+                    refused[aggregate]?.let { throw it }
+                    indexes.of(aggregate)
+                } catch (failure: Exception) {
+                    refused[aggregate] = typeOwn(failure)
+                    positions.forEach { outcomes[it] = SnapshotSaveOutcome.Failed(failure) }
+                    return@forEach
+                }
                 if (index == null) {
                     positions.forEach { outcomes[it] = SnapshotSaveOutcome.of(false) }
                 } else {
@@ -225,6 +237,19 @@ class ElasticsearchSnapshotStore internal constructor(
                 if (missed(aggregate)) positions.forEach { outcomes[it] = SnapshotSaveOutcome.of(false) }
             }
         return outcomes.map { checkNotNull(it) }
+    }
+
+    /**
+     * [failure], making sure of one aggregate type's index in a batch ([saveAll]), as that type's own: a schema the
+     * store refuses (a missing index under `ddl: validate`, a mapping it does not hold) fails the type's snapshots, as
+     * each one's [save] would. The cluster unavailable or at its capacity fails the whole call instead, thrown as
+     * [ElasticsearchFailures.translate] names it.
+     */
+    private fun typeOwn(failure: Exception): Exception {
+        if (failure is CancellationException) throw failure
+        val translated = ElasticsearchFailures.translate(failure)
+        if (translated is StorageUnavailableException) throw translated
+        return failure
     }
 
     /** Saves the [indexes] of [batch], of distinct refs of [index], into [outcomes]. */
