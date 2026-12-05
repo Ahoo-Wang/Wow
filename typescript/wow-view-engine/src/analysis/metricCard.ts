@@ -49,7 +49,9 @@ import {
   amountCurrency,
   companionAliases,
   currenciesAcross,
+  derivedOperands,
 } from './currency.js';
+import { companionReading, joinCurrencies } from '../model/currency.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -623,6 +625,9 @@ export function periodRollover(
  * sum that read the bucket as 0 would be a number of something else. So is
  * a sum over buckets each in one currency but not the same one — a yen day
  * beside a dollar day (`currenciesAcross`): it adds what does not add. A
+ * sum in one currency carries it beside itself, as a row the source
+ * answered does, and a metric computed from sums in different currencies
+ * has no number (`settleRow`). A
  * bucket the source answered as empty is its known 0 (`rowReader`). A
  * bucket the metric's own dates miss adds nothing to it (`bucketReach`):
  * its records are not the metric's, so its whole is the other buckets'.
@@ -636,21 +641,47 @@ function summed(
   const read = rowReader(config);
   const metricOf = (alias: string) =>
     config.metrics.find(metric => metric.alias === alias);
+  const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
   // In declaration order, so a ratio reads operands already summed.
   for (const metric of config.metrics) {
-    if (isAdditiveMetric(metric))
-      row[metric.alias] = currenciesAcross(metric.alias, config, rows)
-        ? null
-        : rows.reduce<number | null>((sum, bucket) => {
-            if (outAt(bucket).includes(metric.alias)) return sum;
-            const value = read(bucket, metric.alias);
-            return sum === null || value === UNMEASURED ? null : sum + value;
-          }, 0);
-    else if (
+    if (isAdditiveMetric(metric)) {
+      if (currenciesAcross(metric.alias, config, rows)) {
+        row[metric.alias] = null;
+        continue;
+      }
+      row[metric.alias] = rows.reduce<number | null>((sum, bucket) => {
+        if (outAt(bucket).includes(metric.alias)) return sum;
+        const value = read(bucket, metric.alias);
+        return sum === null || value === UNMEASURED ? null : sum + value;
+      }, 0);
+      // The one currency its buckets are in, written beside it as the
+      // source writes it beside a row (`currencyCompanions`): what tells a
+      // difference from another amount (`apartIn`) and a metric computed
+      // from it (below) that the two are apart.
+      const companion = companionAliases(metric.alias);
+      const currency = joinCurrencies(
+        rows
+          .map(bucket => companionReading(bucket, companion))
+          .filter(reading => reading !== undefined),
+      );
+      if (currency?.type === 'one') {
+        row[companion.count] = 1;
+        row[companion.code] = currency.code;
+      }
+    } else if (
       metric.type === AggregationMetricTypes.DERIVED &&
       readsOffSums(metric, metricOf)
     )
-      row[metric.alias] = evaluate(metric.expression, row);
+      // Computed from operands in different currencies — dollars less yen
+      // — it is no amount, as a row the source answered is not (`settleRow`).
+      row[metric.alias] =
+        joinCurrencies(
+          derivedOperands(metric, byAlias)
+            .map(alias => companionReading(row, companionAliases(alias)))
+            .filter(reading => reading !== undefined),
+        )?.type === 'mixed'
+          ? null
+          : evaluate(metric.expression, row);
   }
   return row;
 }
