@@ -254,6 +254,9 @@ internal class InstanceAppends(
                     "9.x stream ${stream.id}: the log refuses ${attempt.ref} v${attempt.version}: " +
                         "${outcome.cause.message}",
                 ).apply { initCause(outcome.cause) }
+
+                // What the log throws for that stream alone: the import fails with it, as an append that threw.
+                is AppendOutcome.Unwritable -> throw outcome.cause
             }
         }
     }
