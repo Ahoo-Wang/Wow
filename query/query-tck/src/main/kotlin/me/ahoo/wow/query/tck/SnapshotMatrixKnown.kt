@@ -60,7 +60,10 @@ internal object SnapshotMatrixKnown {
      */
     val HAVING_DECIMAL_OPERAND = QueryMatrixRow("having-decimal-operand")
 
-    /** T-F7 (#7591, decided plain terms): `-word` and quoted text in a TERMS search. */
+    /**
+     * T-F7 (#7591, decided plain terms): `-word`, quoted text, a hyphenated word, an escaped quote and a backslash in a
+     * TERMS search, and one of only operators, which has no term.
+     */
     val SEARCH_TERMS = QueryMatrixRow("search-terms-operators")
 
     /** T-F8 (#7592, decided: rows, or refused before any request where the store cannot plan it). */
@@ -198,7 +201,14 @@ internal object SnapshotMatrixKnown {
         ),
         // A sum of 0.1 equals the operand 0.1, exact or in doubles, and a sum of 0.2 is past it.
         HAVING_DECIMAL_OPERAND.key to rows("eq 0.1 TENTH", "gt 0.1 FIFTH"),
-        SEARCH_TERMS.key to rows("beta -delta [beta, delta]", "\"delta\" beta [beta, delta]"),
+        SEARCH_TERMS.key to rows(
+            "beta -delta [beta, delta]",
+            "\"delta\" beta [beta, delta]",
+            "beta-delta [beta, delta]",
+            "-\"delta\" [delta]",
+            "\\\"delta\\\" \\beta [beta, delta]",
+            "- \"\" []",
+        ),
         // Rows where the store plans a search under OR; refused before any request where it cannot
         // (`SnapshotMatrixCases.SEARCH_UNDER_OR_REFUSED`, MongoDB's, #7592).
         SEARCH_UNDER_OR.key to rows("beta", "delta"),
@@ -261,8 +271,6 @@ internal object SnapshotMatrixKnown {
         // Elasticsearch's ANY inside elements is the value most elements hold, the same on every run: a nested document
         // holds only its element's fields, so no sort reaches the record's key.
         KnownDifference(ANY_IN_ELEMENTS.key, WowColumns.ELASTICSEARCH, 8007, rows("{any:\"P\"}")),
-        // MongoDB's $text reads a leading minus as a negation and quoted text as a phrase.
-        KnownDifference(SEARCH_TERMS.key, WowColumns.MONGO, 7591, rows("beta -delta [beta]", "\"delta\" beta [delta]")),
         // Elasticsearch's node fails a contains-all past its maxClauseCount, which no bound before the request knows.
         KnownDifference(
             LONG_LISTS.key,

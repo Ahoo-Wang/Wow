@@ -428,7 +428,16 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
             SnapshotMatrixKnown.SEARCH_REFUSED
         }
         cell(row, expected) {
-            listOf("beta -delta", "\"delta\" beta").map { text -> "$text " + fixture.ids(SearchFilter(text)).sorted() }
+            listOf(
+                "beta -delta",
+                "\"delta\" beta",
+                "beta-delta",
+                "-\"delta\"",
+                "\\\"delta\\\" \\beta",
+                "- \"\"",
+            ).map { text ->
+                "$text " + fixture.ids(SearchFilter(text)).sorted()
+            }
         }
     }
 

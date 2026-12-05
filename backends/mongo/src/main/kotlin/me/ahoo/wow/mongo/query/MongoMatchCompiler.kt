@@ -233,12 +233,19 @@ internal object MongoMatchCompiler {
                 }
                 "\"${filter.query}\""
             } else {
-                filter.query
+                plainTerms(filter.query)
             },
         )
         is ExpressionFilter -> Filters.expr(expressionComparison(filter, admitted))
         else -> throw QueryExecutionException("Filter [${filter.operator}] must be normalized before compilation.")
     }
+
+    /**
+     * A TERMS search's [query] as plain terms: `$text` reads a `-` after a space as "without this term" and a quoted
+     * run as a phrase, and the query language defines neither (#7591). Both are delimiters to `$text`, as to the
+     * reference and Elasticsearch, so a space in their place leaves the same terms and no operator.
+     */
+    private fun plainTerms(query: String): String = query.replace('-', ' ').replace('"', ' ')
 
     private fun system(admitted: AdmittedQuery<*>, filter: FilterExpression): String =
         MongoSnapshotDocuments.checked(admitted.systemPath(filter))

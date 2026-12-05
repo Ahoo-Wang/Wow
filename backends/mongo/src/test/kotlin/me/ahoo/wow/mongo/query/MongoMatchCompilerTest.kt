@@ -271,6 +271,9 @@ class MongoMatchCompilerTest {
         )
         compile(SearchFilter("wow"), text).toJson().assert()
             .isEqualTo("""{"${'$'}text": {"${'$'}search": "wow"}}""")
+        // #7591: a leading minus and quotes are plain terms, never $text's negation or phrase.
+        compile(SearchFilter("a -b \"c d\""), text).toJson().assert()
+            .isEqualTo("""{"${'$'}text": {"${'$'}search": "a  b  c d "}}""")
         compile(SearchFilter("wow now", mode = SearchMode.PHRASE), text).toJson().assert()
             .isEqualTo("""{"${'$'}text": {"${'$'}search": "\"wow now\""}}""")
         violation { compile(SearchFilter("say \"wow\"", mode = SearchMode.PHRASE), text) }.assert()
