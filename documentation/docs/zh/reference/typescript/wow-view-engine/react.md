@@ -149,6 +149,8 @@ export declare function useDashboard(runtime: DashboardRuntime | null): Dashboar
 
 `useSaveCommands` 是一个打开视图的写入命令，连同决定哪些按钮可用的权限。每个命令都 resolve：结局落进 `state`。
 
+有些写入的结局，视图自己的结局栏不显示。放进仪表盘是一种，因为它写的是看板的保存。视图持着自己的结局时发出的改名、改受众或删除，也是一种。这样的结局在 `aside` 里。`unknown` 一直留在那里，带着 `retry` 与 `abandon`；它还在的时候，下一次放进仪表盘要等它。拒绝或冲突在说出来之后，就在引擎里结清，`abandon` 只把那句话撤下。不读 `aside` 的宿主，照样能在 `engine.pendingWrites()` 里找到这个结局和它的 handle。
+
 ```ts
 export declare function useSaveCommands(engine: ViewEngine, runtime: ViewRuntime | null): SaveCommands;
 ```

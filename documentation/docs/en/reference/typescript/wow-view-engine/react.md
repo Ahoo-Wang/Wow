@@ -149,6 +149,8 @@ export declare function useDashboard(runtime: DashboardRuntime | null): Dashboar
 
 `useSaveCommands` is the write commands of one open view, with the permissions that decide which buttons are live. Every command resolves: the outcome lands in `state`.
 
+Some writes of the view have an outcome its own band does not show. 放进仪表盘 is one, because it is the board's save. A rename, a change of audience or a delete is another, when it is sent while the view holds an outcome of its own. Such an outcome is `aside`. An `unknown` stays there, with `retry` and `abandon`, and while it does, another add waits for it. A refusal or a conflict is let go of in the engine once it has been said, and `abandon` takes its sentence down. A host that never reads `aside` still finds the outcome in `engine.pendingWrites()`, with its handle.
+
 ```ts
 export declare function useSaveCommands(engine: ViewEngine, runtime: ViewRuntime | null): SaveCommands;
 ```
