@@ -38,6 +38,7 @@ import { stickyBand, stickyPort } from '../record/sticky.js';
 import { onlyWhereText } from '../kit/summary.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
 import type { AnalysisProjection } from '../../analysis/index.js';
+import { analysisCellValue } from '../../analysis/chartRows.js';
 import {
   isApproximate,
   AggregationMetricTypes,
@@ -203,11 +204,19 @@ export function AnalysisTable({
   // A number band reads as the band it is; a group key or an ANY shows as
   // its field's values do; the rest, and anything the field's kind has
   // nothing to say about, as before.
-  // The one reading the exported file shares (`analysisCellText`).
+  // The one reading the exported file shares (`analysisCellText`), of the
+  // value as the charts read it (`analysisCellValue`).
   const show = (
     row: RecordData,
     column: AnalysisProjection['columns'][number],
-  ) => analysisCellText(row[column.alias], column, messages, display, row);
+  ) =>
+    analysisCellText(
+      analysisCellValue(row, column.alias),
+      column,
+      messages,
+      display,
+      row,
+    );
   const titled = view.columns.map(column => ({
     column,
     title: columnTitle(column, messages, view.approximate),
