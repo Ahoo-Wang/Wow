@@ -45,7 +45,11 @@ import {
 import { bucketReach, metricReach } from './metricWindow.js';
 import { isAdditiveMetric, readsOffSums } from './additive.js';
 import { previousCompanion, yearAgoAlias } from './serverLines.js';
-import { companionAliases } from './currency.js';
+import {
+  amountCurrency,
+  companionAliases,
+  currenciesAcross,
+} from './currency.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -153,8 +157,9 @@ export interface MetricPeriod {
   /**
    * The headline against `previous`, or the same period a year earlier:
    * the difference, and the difference as a share of the earlier value —
-   * null when either number is missing, or the share when the earlier
-   * value is 0. Absent where there is nothing to measure against.
+   * null when either number is missing or the two are amounts in different
+   * currencies, or the share when the earlier value is 0. Absent where
+   * there is nothing to measure against.
    */
   change?: { delta: number; ratio: number | null } | null;
   /**
@@ -206,7 +211,7 @@ export function metricCard(
     !latestFirst(config, trend.x);
   const lastBefore =
     trend && axis && !whole && !cut
-      ? lastPeriod(spec.metric, trend.x, axis, buckets, {
+      ? lastPeriod(spec.metric, trend.x, axis, buckets, config, {
           ...context,
           window: askedWindow(config, axis.field, context),
         })
@@ -260,7 +265,15 @@ export function metricCard(
             ? { value: compare, delta: null, unmatched: true as const }
             : {
                 value: compare,
-                delta: deltaOf(value, compare, spec.compare.mode),
+                // Two amounts in different currencies have no difference.
+                delta: apartIn(
+                  config,
+                  headline,
+                  spec.metric,
+                  spec.compare.metric,
+                )
+                  ? null
+                  : deltaOf(value, compare, spec.compare.mode),
               },
         }
       : {}),
@@ -436,6 +449,7 @@ function lastPeriod(
   x: string,
   axis: DateGroup,
   buckets: readonly RecordData[],
+  config: Pick<AnalysisViewConfig, 'metrics'>,
   context: MetricContext & {
     window: { from: number | null; to: number | null } | undefined;
   },
@@ -462,6 +476,11 @@ function lastPeriod(
   const matched = adjacent && sameCut(adjacent, at) ? adjacent : undefined;
   const value = orNull(measure(at.row, metric));
   const was = matched ? orNull(measure(matched.row, metric)) : null;
+  // A dollar month after a yen month: each is an amount, their difference
+  // is none.
+  const across =
+    matched !== undefined &&
+    currenciesAcross(metric, config, [matched.row, at.row]);
   const { span } = at;
   return {
     row: at.row,
@@ -479,7 +498,7 @@ function lastPeriod(
       ...(matched
         ? {
             previous: { at: matched.row[x], value: was },
-            change: changeOf(value, was),
+            change: across ? null : changeOf(value, was),
           }
         : {}),
     },
@@ -601,7 +620,9 @@ export function periodRollover(
  * as null rather than as a number that means nothing. So is a sum one of
  * whose buckets nothing measured — a sum of several currencies, a metric out
  * of the question's dates: the whole it would add up to is not known, and a
- * sum that read the bucket as 0 would be a number of something else. A
+ * sum that read the bucket as 0 would be a number of something else. So is
+ * a sum over buckets each in one currency but not the same one — a yen day
+ * beside a dollar day (`currenciesAcross`): it adds what does not add. A
  * bucket the source answered as empty is its known 0 (`rowReader`). A
  * bucket the metric's own dates miss adds nothing to it (`bucketReach`):
  * its records are not the metric's, so its whole is the other buckets'.
@@ -618,11 +639,13 @@ function summed(
   // In declaration order, so a ratio reads operands already summed.
   for (const metric of config.metrics) {
     if (isAdditiveMetric(metric))
-      row[metric.alias] = rows.reduce<number | null>((sum, bucket) => {
-        if (outAt(bucket).includes(metric.alias)) return sum;
-        const value = read(bucket, metric.alias);
-        return sum === null || value === UNMEASURED ? null : sum + value;
-      }, 0);
+      row[metric.alias] = currenciesAcross(metric.alias, config, rows)
+        ? null
+        : rows.reduce<number | null>((sum, bucket) => {
+            if (outAt(bucket).includes(metric.alias)) return sum;
+            const value = read(bucket, metric.alias);
+            return sum === null || value === UNMEASURED ? null : sum + value;
+          }, 0);
     else if (
       metric.type === AggregationMetricTypes.DERIVED &&
       readsOffSums(metric, metricOf)
@@ -662,6 +685,18 @@ function evaluate(
     default:
       return null;
   }
+}
+
+/** Whether metrics `a` and `b` on `row` are amounts in different currencies. */
+function apartIn(
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  row: RecordData,
+  a: string,
+  b: string,
+): boolean {
+  const one = amountCurrency(a, config, row);
+  const other = amountCurrency(b, config, row);
+  return one !== undefined && other !== undefined && one !== other;
 }
 
 function deltaOf(

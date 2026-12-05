@@ -25,6 +25,7 @@ import {
   measure,
   orNull,
   owns,
+  OTHER_SERIES_KEY,
   seriesKey,
 } from './chartRows.js';
 import {
@@ -48,6 +49,7 @@ import {
 import { peaksOnlyLabels } from './chartFamilies.js';
 import { bySize, foldOther, splitFoldable } from './splitOther.js';
 import { isAdditiveMetric } from './additive.js';
+import { currenciesAcross, registerCrossings } from './currency.js';
 
 /**
  * What a bar, line, area or combo chart draws: the categories, each series'
@@ -185,6 +187,9 @@ export function shapeCartesian(
     string,
     { label: string; metric: string; value?: unknown }
   >();
+  // Each series' row at each x, for what compares two points
+  // (`registerCrossings`).
+  const readOff = new Map<string, Map<string, RecordData>>();
 
   for (const row of rows) {
     const x = row[spec.x];
@@ -199,6 +204,8 @@ export function shapeCartesian(
         ...(spec.splitBy === undefined ? {} : { value: split }),
       });
       values[key] = orNull(measure(row, series.metric));
+      const along = readOff.get(key) ?? new Map<string, RecordData>();
+      readOff.set(key, along.set(seriesKey(x), row));
       if (answered(row, series.metric))
         emptyAt.set(x, (emptyAt.get(x) ?? new Set()).add(key));
     }
@@ -295,6 +302,22 @@ export function shapeCartesian(
       ? foldOther(shaped, config, splitWhole)
       : shaped;
   const crowded = data.series.length > CHART_COLOR_SLOTS;
+  // 「其他」 is each category's whole less the series kept: read off the
+  // whole's row, which says its currencies as any row does.
+  const wholeAt =
+    data !== shaped && splitWhole
+      ? new Map(splitWhole.map(row => [seriesKey(row[spec.x]), row] as const))
+      : undefined;
+  registerCrossings(data.points, (key, at) => {
+    const other = key === OTHER_SERIES_KEY;
+    const metric = other ? spec.series[0]?.metric : seriesKeys.get(key)?.metric;
+    const along = other ? wholeAt : readOff.get(key);
+    const read = at.flatMap((x): RecordData[] => {
+      const row = along?.get(seriesKey(x));
+      return row === undefined ? [] : [row];
+    });
+    return metric !== undefined && currenciesAcross(metric, config, read);
+  });
   return {
     ...data,
     ...drawnOver(config, data, cutShort, rows, whole),

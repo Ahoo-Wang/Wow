@@ -13,6 +13,7 @@
 
 import { readInstant } from '../filter/index.js';
 import type { CartesianData } from './chart.js';
+import { crossesCurrencies } from './currency.js';
 
 /**
  * How one bucket's number moved from the bucket right before it: the
@@ -34,7 +35,8 @@ export interface BucketChange {
  * category axis, where the point before is no earlier period; not on a time
  * axis with a bucket skipped; not for the first bucket, nor for the missing
  * value's bucket or the one after it; and not where either number is missing
- * — a hole the kernel could not tell was empty, or `missing: 'gap'`. A 0 the
+ * — a hole the kernel could not tell was empty, or `missing: 'gap'` — nor
+ * where the two are amounts in different currencies (`crossesCurrencies`). A 0 the
  * kernel filled in is a known 0 (`absenceReader`), and is compared like any.
  */
 export function bucketChange(
@@ -50,6 +52,8 @@ export function bucketChange(
   const value = at.values[key];
   const was = before.values[key];
   if (typeof value !== 'number' || typeof was !== 'number') return undefined;
+  // A dollar day after a yen day: two amounts, and no difference.
+  if (crossesCurrencies(data.points, key, [before.x, at.x])) return undefined;
   const delta = value - was;
   return { delta, ratio: was === 0 ? null : delta / Math.abs(was) };
 }

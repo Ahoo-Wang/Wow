@@ -51,7 +51,6 @@ interface CurrencyCompanion {
   count: string;
 }
 
-/** A companion's aliases, derived from the metric's own. */
 /** The aliases of the companions of the metric `alias` (`currencyCompanions`). */
 export function companionAliases(alias: string): {
   code: string;
@@ -252,6 +251,63 @@ export function currenciesAcross(
             .filter(reading => reading !== undefined),
         )?.type === 'mixed',
     );
+}
+
+/**
+ * The one currency `metric`'s amount on `row` is in — its operands' for a
+ * metric computed from money — or none: no money, several currencies, or
+ * none anybody could read. What compares two amounts read off different
+ * rows or metrics (a funnel's stages) asks it of each.
+ */
+export function amountCurrency(
+  metric: string,
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  row: RecordData | undefined,
+): string | undefined {
+  const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
+  const reading = joinCurrencies(
+    config.metrics
+      .filter(entry => entry.alias === metric)
+      .flatMap(entry => derivedOperands(entry, byAlias))
+      .map(companionAliases)
+      .map(companion => companionReading(row, companion))
+      .filter(found => found !== undefined),
+  );
+  return reading?.type === 'one' ? reading.code : undefined;
+}
+
+/**
+ * Per drawn points (`CartesianData.points`, kept by every copy of the data
+ * that spreads it): whether a series' amounts at some points of the axis
+ * are in different currencies (`currenciesAcross` over the rows they were
+ * read off). Kept beside the points rather than on them, since the shape is
+ * public and frozen; a reading that compares two points (`bucketChange`,
+ * a tooltip's change against an earlier period) asks it.
+ */
+const CROSSINGS = new WeakMap<
+  object,
+  (key: string, at: readonly unknown[]) => boolean
+>();
+
+/** Registers what `crossesCurrencies` answers for `points`. */
+export function registerCrossings(
+  points: object,
+  crosses: (key: string, at: readonly unknown[]) => boolean,
+): void {
+  CROSSINGS.set(points, crosses);
+}
+
+/**
+ * Whether series `key`'s amounts at the points `at` (their `x`) are in
+ * different currencies; false where nothing registered says so (no money,
+ * or points no projection drew).
+ */
+export function crossesCurrencies(
+  points: object,
+  key: string,
+  at: readonly unknown[],
+): boolean {
+  return CROSSINGS.get(points)?.(key, at) === true;
 }
 
 /** Readings of several companions, joined: see `joinCurrencies`. */
