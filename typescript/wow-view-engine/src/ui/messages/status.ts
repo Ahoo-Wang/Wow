@@ -72,6 +72,8 @@ export const statusMessages = {
   'label.write.action.changeAudience': 'Changing who can see it',
   'label.write.action.delete': 'Deleting',
   'label.write.action.preferences': 'Saving your preferences',
+  'label.write.action.addToDashboard': 'Adding to a dashboard',
+  'label.write.action.addToBoard': 'Adding to “{board}”',
   'label.image.failed': 'This image could not be loaded',
   // An image that is a link and has no words of its own still needs a name.
   'label.image.link': 'Open the linked page',

@@ -13,7 +13,11 @@
 
 import type { ReactNode } from 'react';
 import type { Issue } from '../../model/index.js';
-import type { WriteAction, WriteState } from '../../runtime/index.js';
+import type {
+  WriteAction,
+  WritePayload,
+  WriteState,
+} from '../../runtime/index.js';
 import { LineAlert, type AlertTone } from './alerts.js';
 import {
   AlertAction,
@@ -82,6 +86,12 @@ interface OutcomeActionsProps {
    */
   pending?: boolean;
   surface?: OutcomeSurface;
+  /**
+   * What the write was, said where the line has to name it among others
+   * (「放进「看板」」 in the dialog that sent it). An unknown is then said
+   * by it, and the store's own sentence goes under it.
+   */
+  what?: string;
 }
 
 /**
@@ -98,6 +108,7 @@ export function OutcomeActions({
   actions,
   pending = false,
   surface = 'view',
+  what,
 }: OutcomeActionsProps) {
   const messages = useViewMessages();
   const word = useKindWord();
@@ -165,22 +176,35 @@ export function OutcomeActions({
       </OutcomeLine>
     );
 
-  if (state.kind === 'unknown')
+  if (state.kind === 'unknown') {
+    // 放进仪表盘 is written as the board's save, but it is not a save of
+    // anything on screen: it is named as what it is, and keeps no edits.
+    const added = isAdd(state.payload);
+    const named =
+      what ??
+      (added ? messages.label('label.write.action.addToDashboard') : null);
     return (
       <OutcomeLine surface={surface} tone="warning">
         <AlertTitle>
-          {state.issue
-            ? messages.issue(state.issue)
-            : messages.label('label.write.unknown', {
-                what: messages.label(
-                  `label.write.action.${state.payload.action}`,
-                ),
-              })}
+          {named !== null
+            ? messages.label('label.write.unknown', { what: named })
+            : state.issue
+              ? messages.issue(state.issue)
+              : messages.label('label.write.unknown', {
+                  what: messages.label(
+                    `label.write.action.${state.payload.action}`,
+                  ),
+                })}
         </AlertTitle>
+        {named !== null && state.issue && (
+          <AlertDescription data-slot="write-unknown-reason">
+            {messages.issue(state.issue)}
+          </AlertDescription>
+        )}
         {actions.retry && (
           <AlertDescription data-slot="write-unknown-hint">
             {messages.label(
-              actions.leave && KEEPS_EDITS.has(state.payload.action)
+              actions.leave && !added && KEEPS_EDITS.has(state.payload.action)
                 ? 'label.unknown.hint.keeps'
                 : 'label.unknown.hint',
             )}
@@ -205,6 +229,7 @@ export function OutcomeActions({
         </AlertAction>
       </OutcomeLine>
     );
+  }
 
   // A refusal has nothing to retry, but it is not nothing to settle: the
   // engine may still be holding the write it refused, and the line goes on
@@ -287,6 +312,11 @@ export function RefusalLine({
  * wears no frame at all. The tone decides the rest — a conflict and a
  * refusal interrupt a reader, a write that may yet have landed does not.
  */
+/** A save that puts one more panel on a board: 放进仪表盘. */
+function isAdd(payload: WritePayload): boolean {
+  return payload.action === 'save' && payload.addedPanel !== undefined;
+}
+
 function OutcomeLine({
   surface,
   tone,

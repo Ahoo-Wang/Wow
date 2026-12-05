@@ -177,7 +177,12 @@ export function MoreViewActions({
         <AddToDashboardDialog
           open={placing}
           onOpenChange={setPlacing}
-          commands={{ dashboards, addToDashboard, state }}
+          commands={{
+            dashboards,
+            addToDashboard,
+            state,
+            aside: commands.aside,
+          }}
           title={title}
           onAdded={board =>
             say(

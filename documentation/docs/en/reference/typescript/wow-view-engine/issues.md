@@ -575,6 +575,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | Code | Default wording |
 |---|---|
 | `view.abandon.failed` | That write could not be set aside. |
+| `view.addToDashboard.conflict` | Someone else saved that dashboard meanwhile. Add it again to put it on the dashboard as it is now. |
 | `view.addToDashboard.failed` | It could not be added to the dashboard. |
 | `view.addToDashboard.full` | The dashboard already holds {max} panels. |
 | `view.addToDashboard.not-board` | That is not a dashboard. |

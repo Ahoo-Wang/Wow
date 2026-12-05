@@ -27,6 +27,7 @@ import type { SaveCommands } from '../../react/index.js';
 import { ConflictConfirm } from './ConflictConfirm.js';
 import { OutcomeActions, RefusalLine } from '../kit/OutcomeActions.js';
 import { SaveAsDialog } from './SaveAsDialog.js';
+import { AsideOutcome } from './AsideOutcome.js';
 
 /**
  * What a host is told about the writes of one open view.
@@ -98,7 +99,30 @@ function remoteConfig(
  * what lives here is the part only an open view has — a conflict it can make
  * a copy out of, and the landing a recovered write has to be reported as.
  */
-export function WriteOutcome({
+export function WriteOutcome(props: WriteOutcomeProps) {
+  const { commands, onRenamed, onDeleted, onRecovered } = props;
+  return (
+    <>
+      <OwnOutcome {...props} />
+      {commands.aside && (
+        <AsideOutcome
+          aside={commands.aside}
+          pending={commands.state.pending}
+          onRecovered={(result, write) => {
+            const action = write.payload.action;
+            if (action === 'rename' && result.instance)
+              onRenamed?.(result.instance);
+            if (action === 'delete') onDeleted?.();
+            onRecovered?.(action);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** The view's own outcome: what the runtime reports. */
+function OwnOutcome({
   commands,
   title,
   onSaved,
@@ -271,5 +295,6 @@ export function WriteOutcome({
 
   // A command the engine refused before dispatching holds nothing to settle,
   // so it is the one line with no way out and needs none.
-  return error ? <RefusalLine issue={error} /> : null;
+  // A failure of a write kept aside is said by that line, not twice.
+  return error && !commands.aside ? <RefusalLine issue={error} /> : null;
 }

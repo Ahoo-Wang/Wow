@@ -575,6 +575,7 @@ export type IssuePath = (string | number)[];
 | 代码 | 默认措辞 |
 |---|---|
 | `view.abandon.failed` | 无法放弃那次写入。 |
+| `view.addToDashboard.conflict` | 这个仪表盘刚被别人保存过。再放一次，就放进它现在的样子里。 |
 | `view.addToDashboard.failed` | 没能放进仪表盘。 |
 | `view.addToDashboard.full` | 这个仪表盘已经有 {max} 块面板了。 |
 | `view.addToDashboard.not-board` | 那不是一个仪表盘。 |

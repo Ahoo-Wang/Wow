@@ -569,6 +569,13 @@ type AnalysisViewRuntime = ViewRuntime<AnalysisViewConfig>;
 type AnyViewRuntime = RecordViewRuntime | AnalysisViewRuntime | DashboardRuntime;
 
 // @public
+export interface AsideWrite {
+    abandon(): void;
+    retry(): Promise<RecoveredWrite>;
+    readonly state: WriteState;
+}
+
+// @public
 type Availability = true | string;
 
 // @public
@@ -3660,6 +3667,7 @@ interface SaveAsInput {
 export interface SaveCommands {
     abandon(write?: WriteState): void;
     addToDashboard?(dashboardId: string): Promise<ViewInstance | null>;
+    aside: AsideWrite | null;
     // (undocumented)
     can: SaveAbilities;
     changeAudience?(audience: ViewAudience): Promise<ViewInstance | null>;

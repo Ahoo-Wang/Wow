@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-view-engine/react exports, generated fro
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-view-engine test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-view-engine/react` exports — 103 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 23 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/react.api.md). This index is English only.
+Every name `@ahoo-wang/wow-view-engine/react` exports — 104 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 23 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-view-engine/test/api/react.api.md). This index is English only.
 
 ::: v-pre
 
@@ -22,6 +22,7 @@ Every name `@ahoo-wang/wow-view-engine/react` exports — 103 — with its kind 
 | `AnalysisResultController` | interface | What `useAnalysisResult` answers: the result on screen, its chart and the follow-ups a group offers. | — |
 | `AnalysisResultInput` | type | What of the analysis editor the result reads and drives: the draft's shape and look, and the commands a chart pick and a repair call. | — |
 | `AnalysisResultOptions` | interface | Options of `useAnalysisResult`: the draft it reads the result through, and where a follow-up opens. | — |
+| `AsideWrite` | interface | A write of this entrance whose outcome the view's own band does not show. | — |
 | `BulkActionView` | interface | One action as the selection's bar draws it. | — |
 | `BulkFailure` | interface | One record the command did not take, and the reason why: the source's words, or the action's own refusal as written (a key stays a key). | — |
 | `BulkOutcome` | interface | What one command came to, once every record it started has settled. | — |

@@ -259,6 +259,8 @@ export const viewMessages = {
   // it — with its reason, which names the shared boards showing the view.
   'view.changeAudience.failed': 'Who this view is for could not be changed.',
   // 放进仪表盘 (R2-98): a save of the board, refused before it is sent.
+  'view.addToDashboard.conflict':
+    'Someone else saved that dashboard meanwhile. Add it again to put it on the dashboard as it is now.',
   'view.addToDashboard.failed': 'It could not be added to the dashboard.',
   'view.addToDashboard.not-board': 'That is not a dashboard.',
   'view.addToDashboard.unsaved':

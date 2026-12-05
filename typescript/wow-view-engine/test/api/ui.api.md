@@ -466,6 +466,13 @@ export interface AppliedBarProps {
 }
 
 // @public
+interface AsideWrite {
+    abandon(): void;
+    retry(): Promise<RecoveredWrite>;
+    readonly state: WriteState;
+}
+
+// @public
 type Availability = true | string;
 
 // @public
@@ -1886,6 +1893,8 @@ const enCatalogue: {
     'label.write.action.changeAudience': string;
     'label.write.action.delete': string;
     'label.write.action.preferences': string;
+    'label.write.action.addToDashboard': string;
+    'label.write.action.addToBoard': string;
     'label.image.failed': string;
     'label.image.link': string;
     'label.dataset.picker': string;
@@ -3279,6 +3288,7 @@ const enCatalogue: {
     'view.definition.invalid': string;
     'view.definition.not-found': string;
     'view.changeAudience.failed': string;
+    'view.addToDashboard.conflict': string;
     'view.addToDashboard.failed': string;
     'view.addToDashboard.not-board': string;
     'view.addToDashboard.unsaved': string;
@@ -6029,6 +6039,7 @@ interface SaveAsInput {
 interface SaveCommands {
     abandon(write?: WriteState): void;
     addToDashboard?(dashboardId: string): Promise<ViewInstance | null>;
+    aside: AsideWrite | null;
     // (undocumented)
     can: SaveAbilities;
     changeAudience?(audience: ViewAudience): Promise<ViewInstance | null>;

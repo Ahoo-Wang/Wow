@@ -18,11 +18,12 @@ import {
   type ViewAudience,
   type ViewInstance,
 } from '../model/index.js';
-import type {
-  ConflictChoice,
-  ViewEngine,
-  ViewRuntime,
-  WriteState,
+import {
+  ViewCommandError,
+  type ConflictChoice,
+  type ViewEngine,
+  type ViewRuntime,
+  type WriteState,
 } from '../runtime/index.js';
 import type { SaveAsInput } from '../runtime/viewRuntimeTypes.js';
 import { stopsSave } from '../runtime/dashboard/panels.js';
@@ -43,6 +44,11 @@ import {
   type RecoveredWrite,
 } from './writes.js';
 import { settleOpenConditions } from './openConditions.js';
+import {
+  useAsideWrite,
+  type AsideWrite,
+  type AsideWrites,
+} from './asideWrite.js';
 
 export type { RecoveredWrite } from './writes.js';
 
@@ -197,6 +203,12 @@ export interface SaveCommands {
   abandon(write?: WriteState): void;
   /** Resolves a conflict and reports what the choice answered. */
   resolveConflict(choice: ConflictChoice): Promise<RecoveredWrite>;
+  /**
+   * A write of this view whose outcome its own band does not show: 放进仪表盘,
+   * or a rename, change of audience or delete sent while the view holds an
+   * outcome of its own (#8104).
+   */
+  aside: AsideWrite | null;
   can: SaveAbilities;
   state: SaveCommandState;
 }
@@ -352,8 +364,10 @@ export function useSaveCommands(
     [engine, runtime, run],
   );
 
+  const forget = useForgetError(setProgress, runtime);
+  const asides = useAsideWrite(engine, runtime, instanceId, run, forget);
   const { rename, changeAudience, remove, addToDashboard, dashboards } =
-    useInstanceWrites(engine, instanceId, run);
+    useInstanceWrites(engine, runtime, instanceId, run, asides);
 
   const retry = useCallback(() => {
     if (!runtime) return Promise.resolve(UNRECOVERED);
@@ -457,6 +471,7 @@ export function useSaveCommands(
     retry,
     abandon,
     resolveConflict,
+    aside: asides.aside,
     can: {
       // An unsaved view needs the create permission for its own scope; a saved
       // one needs the permission that belongs to the instance.
@@ -522,6 +537,20 @@ function wroteStore(write: RecoveredWrite): boolean {
   return write.written;
 }
 
+/** Takes the last failure down, where it is still this view's to say. */
+function useForgetError(
+  setProgress: (update: (current: CommandProgress) => CommandProgress) => void,
+  runtime: ViewRuntime | null,
+): () => void {
+  return useCallback(
+    () =>
+      setProgress(current =>
+        current.runtime === runtime ? { ...current, error: null } : current,
+      ),
+    [runtime, setProgress],
+  );
+}
+
 /** The run every command goes through (`useSaveCommands`'s `run`). */
 type Run = <T>(
   code: string,
@@ -535,9 +564,29 @@ type Run = <T>(
  */
 function useInstanceWrites(
   engine: ViewEngine,
+  runtime: ViewRuntime | null,
   instanceId: string | null,
   run: Run,
+  { keepAside, waits }: AsideWrites,
 ) {
+  // A write whose outcome the band will not show needs the aside slot: an
+  // add always, the others while the view holds an outcome of its own
+  // (`WriteLedger.mayShow`). While the slot holds an `unknown`, such a write
+  // waits, said in the slot's own terms, rather than pushing that one off
+  // the screen.
+  const aside = useCallback(
+    <T>(always: boolean, command: () => Promise<T>) =>
+      keepAside(() => {
+        const shown = runtime?.getSnapshot().write;
+        const refusal = waits(
+          always ||
+            (shown != null && engine.pendingWrites().has(shown.requestId)),
+        );
+        if (refusal) throw new ViewCommandError(refusal);
+        return command();
+      }),
+    [engine, keepAside, runtime, waits],
+  );
   const rename = useCallback(
     (title: string) =>
       instanceId
@@ -576,11 +625,11 @@ function useInstanceWrites(
       instanceId
         ? run(
             'view.addToDashboard.failed',
-            () => engine.addToDashboard(dashboardId, instanceId),
+            aside(true, () => engine.addToDashboard(dashboardId, instanceId)),
             null,
           )
         : Promise.resolve(null),
-    [engine, instanceId, run],
+    [aside, engine, instanceId, run],
   );
   const dashboards = useCallback(() => boardsOf(engine), [engine]);
   return { rename, changeAudience, remove, addToDashboard, dashboards };

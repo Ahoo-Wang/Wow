@@ -49,6 +49,8 @@ export const statusZhCN = {
   'label.write.action.changeAudience': '更改可见范围',
   'label.write.action.delete': '删除',
   'label.write.action.preferences': '保存个人偏好',
+  'label.write.action.addToDashboard': '放进仪表盘',
+  'label.write.action.addToBoard': '放进「{board}」',
   'label.image.failed': '图片加载失败',
   'label.image.link': '打开链接的页面',
 } satisfies Record<keyof typeof statusMessages, string>;

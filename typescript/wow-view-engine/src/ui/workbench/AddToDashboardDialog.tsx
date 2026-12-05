@@ -25,6 +25,8 @@ import {
 import { Spinner } from '../components/spinner.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { DialogContent } from '../kit/popups.js';
+import type { WriteState } from '../../runtime/index.js';
+import { AsideOutcome } from './AsideOutcome.js';
 
 /**
  * 「放进仪表盘…」: the boards this reader may change, and a press on
@@ -43,7 +45,7 @@ export function AddToDashboardDialog({
   open: boolean;
   onOpenChange(open: boolean): void;
   commands: Required<Pick<SaveCommands, 'dashboards' | 'addToDashboard'>> &
-    Pick<SaveCommands, 'state'>;
+    Pick<SaveCommands, 'state' | 'aside'>;
   /** The open view's title, in the heading. */
   title: string;
   /** Told the board it went on, once it landed. */
@@ -87,6 +89,13 @@ export function AddToDashboardDialog({
   };
   // A board is named with its definition where there is more than one.
   const several = new Set(boards?.map(board => board.definitionId)).size > 1;
+  // An add whose answer never came back stays here, named by its board, with
+  // 重试 and 放弃: another add would push it off the screen, so the boards
+  // wait for it (#8104).
+  const { aside } = commands;
+  const held = aside?.state.kind === 'unknown' ? aside : null;
+  const heldBoard =
+    aside && boards?.find(board => board.id === targetOf(aside.state));
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -118,7 +127,7 @@ export function AddToDashboardDialog({
                 <Button
                   variant="outline"
                   className="fve:w-full fve:justify-start"
-                  disabled={adding !== null}
+                  disabled={adding !== null || held !== null}
                   onClick={() => add(board)}
                 >
                   {adding === board.id && <Spinner />}
@@ -133,10 +142,29 @@ export function AddToDashboardDialog({
             ))}
           </ul>
         )}
-        {failed && commands.state.error && (
-          <p role="alert" className="fve:text-sm fve:text-destructive">
-            {messages.issue(commands.state.error)}
-          </p>
+        {aside ? (
+          <AsideOutcome
+            aside={aside}
+            pending={commands.state.pending}
+            what={
+              heldBoard
+                ? messages.label('label.write.action.addToBoard', {
+                    board: heldBoard.title,
+                  })
+                : undefined
+            }
+            onRecovered={() => {
+              onOpenChange(false);
+              if (heldBoard) onAdded(heldBoard);
+            }}
+          />
+        ) : (
+          failed &&
+          commands.state.error && (
+            <p role="alert" className="fve:text-sm fve:text-destructive">
+              {messages.issue(commands.state.error)}
+            </p>
+          )
         )}
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />}>
@@ -146,4 +174,9 @@ export function AddToDashboardDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** The board an add was putting the view on. */
+function targetOf(state: WriteState): string | null {
+  return state.payload.action === 'save' ? state.payload.id : null;
 }

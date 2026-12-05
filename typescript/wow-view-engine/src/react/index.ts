@@ -157,6 +157,7 @@ export {
 // The outcome of a write, as the save commands' state names it; the rules
 // that read one stay behind the entry (`/ui` imports them from `writes.ts`).
 export type { RecoveredWrite, SettledWrite } from './writes.js';
+export type { AsideWrite } from './asideWrite.js';
 export {
   type LeaveGuard,
   type LeaveGuardOptions,

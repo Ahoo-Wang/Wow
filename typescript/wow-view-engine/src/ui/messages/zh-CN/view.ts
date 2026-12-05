@@ -197,6 +197,8 @@ export const viewZhCN = {
   'view.definition.invalid': '{id} 定义有 {issues} 个问题，无法打开。',
   'view.definition.not-found': '没有名为 {id} 的定义。',
   'view.changeAudience.failed': '没能改变这个视图的可见范围。',
+  'view.addToDashboard.conflict':
+    '这个仪表盘刚被别人保存过。再放一次，就放进它现在的样子里。',
   'view.addToDashboard.failed': '没能放进仪表盘。',
   'view.addToDashboard.not-board': '那不是一个仪表盘。',
   'view.addToDashboard.unsaved':

@@ -1,4 +1,4 @@
-# Message keys — 2237.
+# Message keys — 2240.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -2075,6 +2075,8 @@ label.workbench.expand-sidebar
 label.workbench.expand-view
 label.workbench.opening
 label.workbench.switch-view
+label.write.action.addToBoard
+label.write.action.addToDashboard
 label.write.action.changeAudience
 label.write.action.create
 label.write.action.delete
@@ -2173,6 +2175,7 @@ runtime.query.unreachable
 runtime.source.unresolved
 runtime.summary.page-only
 view.abandon.failed
+view.addToDashboard.conflict
 view.addToDashboard.failed
 view.addToDashboard.full
 view.addToDashboard.not-board
