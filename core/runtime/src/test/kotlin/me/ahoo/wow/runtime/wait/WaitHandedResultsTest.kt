@@ -276,6 +276,14 @@ class WaitHandedResultsTest {
             wait.expire()
             wait.emitted.single().assert().isEqualTo(signalled)
             wait.scheduled.assert().isZero()
+            val expiredFirst = Wait(listOf(snapshot), deadlineIn = 300)
+            expiredFirst.settle(result("root", accepted))
+            expiredFirst.signal(signalled)
+            val end = expiredFirst.holdEnds.single()
+            expiredFirst.expire()
+            expiredFirst.runLate(end)
+            expiredFirst.emitted.single().assert().isEqualTo(signalled)
+            expiredFirst.scheduled.assert().isZero()
         },
         Row("each held command has its own grace: one held later is not released with an earlier one") {
             val wait = Wait(listOf(saga, snapshot))
@@ -319,6 +327,21 @@ class WaitHandedResultsTest {
             wait.grace()
             wait.emitted.map { it.commandId }.assert().containsExactly("root", "d-1", "d-2")
             wait.holdEnds.size.assert().isEqualTo(1)
+        },
+        Row("holds that end on both sides of the deadline: the earlier at its grace, the later at the deadline") {
+            val wait = Wait(listOf(saga, snapshot), deadlineIn = 1_300)
+            wait.settle(result("root", accepted), result("root", committed))
+            wait.signal(result("root", saga, sagaFunction, derived = listOf("d-1", "d-2")))
+            wait.now = 200
+            wait.signal(result("d-1", snapshot, snapshotFunction))
+            wait.now = 600
+            wait.signal(result("d-2", snapshot, snapshotFunction))
+            wait.grace()
+            wait.now.assert().isEqualTo(200 + HOLD_GRACE_MILLIS)
+            wait.emitted.map { it.commandId }.assert().containsExactly("root", "d-1")
+            wait.grace()
+            wait.now.assert().isEqualTo(1_300L)
+            wait.emitted.map { it.commandId }.assert().containsExactly("root", "d-1", "d-2")
         },
         Row("a wait registered without a grace holds until its deadline, then answers what main answered") {
             val wait = Wait(listOf(snapshot), graced = false)
@@ -379,9 +402,11 @@ class WaitHandedResultsTest {
                 expired.expire()
                 logged.messages.map { it.substringBefore(";") }.assert().containsExactly(
                     "Wait w-1 held the later hops of commands [root] for their commits, which did not come by its " +
-                        "grace: they are reached without the results the commands' decide functions put",
+                        "grace: they no longer wait for them, and are answered without the results the commands' decide " +
+                        "functions put",
                     "Wait w-1 held the later hops of commands [d-1] for their commits, which did not come by its " +
-                        "deadline: they are reached without the results the commands' decide functions put",
+                        "deadline: they no longer wait for them, and are answered without the results the commands' decide " +
+                        "functions put",
                 )
             }
             logger.level = level
@@ -502,6 +527,9 @@ class WaitHandedResultsTest {
     fun `a wait answers from everything it was handed, whatever order it arrives in`(): List<DynamicTest> =
         rows.map { DynamicTest.dynamicTest(it.name, it.run) }
 
+    /** Deadlines that never pass: neither a grace nor the deadline ends the wait, whatever the machine's pace. */
+    private val held = WaitDeadlines { _, task -> FutureTask(task, Unit) }
+
     /**
      * #7896 end to end: the owning node's log hands its commit to the snapshot subscription inside the append, so the
      * snapshot's signal reaches the wait while the settlement is still in the kernel. The append stays there until
@@ -509,9 +537,6 @@ class WaitHandedResultsTest {
      * that signal released the append only once its collector had that result (what the old order emitted, without
      * the results); a wait that holds the signal for the commit releases it at once. No sleep decides either order.
      */
-    /** Deadlines that never pass: neither a grace nor the deadline ends the wait, whatever the machine's pace. */
-    private val held = WaitDeadlines { _, task -> FutureTask(task, Unit) }
-
     @Test
     fun `a streamed wait whose snapshot signal beats the settlement ends with the results the decide put`(): Unit =
         runBlocking {

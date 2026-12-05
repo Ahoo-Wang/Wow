@@ -26,7 +26,7 @@ import me.ahoo.wow.api.result.Stage
  * fast or was answered busy: the first 50 ms after the failure, the fifth and last after 750 ms of backoff in all. A
  * commit not there by then is late (a connect timeout of 1 s before a retry, a slow origin, a backlog in the sender's
  * queue, a slow forward reply) or lost: the held hop is answered as reached, without the commit's results, as it was
- * before the hold, and a commit that comes later changes nothing.
+ * before the hold, and a commit that comes later changes nothing the release applied.
  */
 internal const val HOLD_GRACE_MILLIS: Long = 1_000
 

@@ -177,29 +177,33 @@ internal class Waiting(private val waitId: String, private val state: WaitState,
         holdEnd = grace.schedule(earliest) { endHold(token) }
     }
 
+    /** Cancels the task, if any; one that runs all the same no longer holds the token, and does nothing. */
     private fun cancelHoldEnd() {
-        holdEnd?.cancel(false)
+        holdEnd?.let {
+            it.cancel(false)
+            holdToken++
+        }
         holdEnd = null
     }
 
     /**
-     * The task of [token] ran: unless it was replaced since, applies the hops of the commands whose grace is up, as
-     * reached ([WaitState.release]), every held one when it ran at the deadline. One cancelled since finds none: what
-     * cancels it ([hold]) forgets every hold.
+     * The task of [token] ran: unless it was replaced or cancelled since, releases the commands whose grace is up
+     * ([WaitState.release]), every held one when it ran at the deadline.
      */
     private fun endHold(token: Long) {
         var released: Set<String> = emptySet()
+        var atDeadline = false
         synchronized(this) {
             if (token != holdToken) {
                 return
             }
             holdEnd = null
-            val cutoff = if (checkNotNull(grace).endsAtDeadline(holdFrom)) Long.MAX_VALUE else holdFrom
-            released = holdSince.filterValues { it <= cutoff }.keys.toSet()
+            atDeadline = checkNotNull(grace).endsAtDeadline(holdFrom)
+            released = holdSince.filterValues { atDeadline || it <= holdFrom }.keys.toSet()
             publish(state.release(released))
             hold()
         }
-        logReleased(released, "its grace")
+        logReleased(released, if (atDeadline) "its deadline" else "its grace")
     }
 
     /**
@@ -243,8 +247,8 @@ internal class Waiting(private val waitId: String, private val state: WaitState,
         val count = held.incrementAndGet()
         val message = {
             "Wait $waitId held the later hops of commands ${released.sorted()} for their commits, which did not come " +
-                "by $end: they are reached without the results the commands' decide functions put; $count such " +
-                "holds so far."
+                "by $end: they no longer wait for them, and are answered without the results the commands' decide " +
+                "functions put; $count such holds so far."
         }
         if (count == 1L || count % LOG_EVERY == 0L) logger.info(message) else logger.debug(message)
     }
