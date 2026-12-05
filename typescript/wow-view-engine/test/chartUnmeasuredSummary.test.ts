@@ -931,6 +931,34 @@ describe('what stays as it was', () => {
     ).toEqual(['cut-short']);
   });
 
+  it('draws a Pareto line cut short: the cut keeps the first groups of its own order', () => {
+    const pareto = analysisConfig({
+      groups: [REGION],
+      metrics: [sum('total')],
+      sort: [{ alias: 'total', direction: SortDirection.DESC }],
+      limit: 2,
+      layout: 'chart',
+      chart: {
+        type: 'bar',
+        cartesian: {
+          x: 'region',
+          series: [{ metric: 'total' }],
+          derived: [CUMULATIVE],
+        },
+      },
+    });
+    const rows = [
+      { region: 'e', total: 6, total__cumulative: 6 },
+      { region: 'w', total: 4, total__cumulative: 10 },
+    ].map(row => ({ ...row, total__currencies: 1, total__currency: 'USD' }));
+    const data = shapeChart(pareto, rows, undefined, {
+      timeZone: 'UTC',
+      now: NOW,
+      cutShort: true,
+    }) as CartesianData;
+    expect([data.derived?.length, data.gaps]).toEqual([1, undefined]);
+  });
+
   it('leaves a year-ago line cut short as uncut: neither the rows nor the whole read it', () => {
     // A year ago is records the projection never read (see #7978).
     const yearAgo = ONE_EACH.map(row => ({
@@ -943,6 +971,34 @@ describe('what stays as it was', () => {
       gaps: undefined,
       draft: undefined,
     });
+  });
+
+  it('fills a known 0 of a metric whose own conditions name no date', () => {
+    const eastern: AnalysisMetric = {
+      ...sum('east'),
+      filter: {
+        op: 'and',
+        children: [
+          { field: 'region', operator: FilterOperator.EQ, value: 'e' },
+        ],
+      },
+    };
+    const data = shaped<'cartesian'>(
+      {
+        filter: { op: 'and', children: [between('2026-09-01', '2026-09-03')] },
+        groups: [DAY],
+        metrics: [eastern],
+        chart: {
+          type: 'line',
+          cartesian: { x: 'day', series: [{ metric: 'east' }] },
+        },
+      },
+      [
+        { day: D1, east: 3 },
+        { day: D3, east: 4 },
+      ],
+    );
+    expect(data.points.map(point => point.values.east)).toEqual([3, 0, 4]);
   });
 
   it('keeps a bucket the metric’s own dates only cut short measured', () => {
