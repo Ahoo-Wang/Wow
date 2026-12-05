@@ -32,6 +32,7 @@ import {
   nodeAt,
   sameFilterNode,
   sameFilterTree,
+  searchFieldOf,
   unmarkedErrors,
   walkFilter,
   type FilterPath,
@@ -173,8 +174,10 @@ export interface FilterEditorController extends FilterTreeController {
   /**
    * Takes conditions that are in force out of force, now, and nothing else
    * with them (the ✕ on a badge of the applied summary): each is set back
-   * to "nothing said" (`clearValue`) in the draft and in what is in force,
-   * and only that is applied — an edit still waiting elsewhere in the draft
+   * to "nothing said" (`clearValue`; the root search is taken out) in the
+   * draft and in what is in force, and only that is applied — the root
+   * `and` a removal leaves around an `or` going from both where `apply`
+   * sheds it (`shedOnApply`) — an edit still waiting elsewhere in the draft
    * goes on waiting. It used to apply the whole draft: a ✕ that also ran a
    * condition the reader had not yet decided on.
    *
@@ -331,6 +334,12 @@ export function useFilterEditor(
   // The runtime whose conditions are edited here: none on a dashboard.
   const owner = runtime?.kind === 'dashboard' ? null : runtime;
   const tree = ownFilter(state?.draft) ?? EMPTY_TREE;
+  // The search box's field: its root search is taken out, not blanked.
+  const definition = owner?.definition;
+  const searchField =
+    definition?.kind === 'data'
+      ? searchFieldOf(definition.fields)?.name
+      : undefined;
   // The budget findings of this filter alone. An analysis metric's or a
   // dashboard panel's own filter reports the very same codes, so the code
   // alone would let an oversized tree the editor does not draw switch off
@@ -391,8 +400,9 @@ export function useFilterEditor(
         onChange: next => owner?.edit({ filter: next }),
         optionSource: remote => runtime?.optionSource(remote) ?? null,
         valueCandidates: field => runtime?.valueCandidates(field) ?? null,
+        searchField,
       }),
-    [tree, fields, fieldGroups, kinds, issues, runtime, owner],
+    [tree, fields, fieldGroups, kinds, issues, runtime, owner, searchField],
   );
 
   // What "not applied yet" is measured against is the tree `apply` promoted,
@@ -511,9 +521,16 @@ export function useFilterEditor(
           issues: [],
           current: () => inForce!,
           onChange: next => (inForce = next),
+          searchField,
         });
         const named = paths.map(path => nodeAt(inForce!, path));
-        paths.forEach((path, at) => {
+        // The last first: a root search is taken out, not blanked, and a
+        // path after it would point one place too far.
+        const order = paths
+          .map((_, at) => at)
+          .sort((a, b) => comparePaths(paths[b], paths[a]));
+        order.forEach(at => {
+          const path = paths[at];
           const draft = ownFilter(runtime.getSnapshot().draft);
           const mine = draft && draftPathOf(draft, named[at], path);
           if (mine) base.clearValue(mine);
@@ -521,7 +538,7 @@ export function useFilterEditor(
         });
         runtime.apply({ filter: inForce });
       },
-      [runtime, base, fields, kinds],
+      [runtime, base, fields, kinds, searchField],
     ),
     // Read off the snapshot rather than off `inForce`, for the same reason
     // every other command here does: `edit` is synchronous, so the tree put
@@ -534,4 +551,11 @@ export function useFilterEditor(
     focus: useCallback(() => runtime?.setEditing(true), [runtime]),
     blur: useCallback(() => runtime?.setEditing(false), [runtime]),
   };
+}
+
+/** Document order of two paths into one tree: negative when `a` comes first. */
+function comparePaths(a: FilterPath, b: FilterPath): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i += 1)
+    if (a[i] !== b[i]) return a[i] - b[i];
+  return a.length - b.length;
 }

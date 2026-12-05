@@ -18,7 +18,7 @@ import type {
   FilterTree,
 } from '../model/index.js';
 import { FilterOperators } from '../model/index.js';
-import { isFilterGroup, isNegation } from './tree.js';
+import { isFilterGroup, isNegation, sameFilterTree } from './tree.js';
 
 /**
  * The search a view keeps on hand: the text of the search condition on the
@@ -55,11 +55,10 @@ export function rootSearch(tree: FilterTree, field: string): string {
  * `or` searched and cleared is the `or` again.
  *
  * The cost: a tree cannot say who built that `and`. One built by hand around
- * an `or` — `{ and: [or] }`, which removing the last condition beside the
- * group in the editor leaves — comes back from a cleared search as the bare
- * `or`: the same question, one level shallower, and a draft and a filter
- * in force that differ from the saved config in shape (dirty, and an empty
- * result offers to restore the saved conditions).
+ * an `or` — `{ and: [or] }`, saved that way — comes back from this function
+ * as the bare `or`: the same question, one level shallower. The search box
+ * does not pay it, because it does not clear a search through this
+ * function (below).
  *
  * A negation (`nor` over one condition) left alone under the root `and` is
  * the same question from the other side: `{ and: [not x] }` may have been a
@@ -73,8 +72,10 @@ export function rootSearch(tree: FilterTree, field: string): string {
  * as. Neither choice changes what the filter matches.
  *
  * This answers for one tree. The search box holds two, the draft and the
- * filter in force, and takes the pieces (`withoutSearchLeaf`,
- * `unwrapLoneGroup`) so that both shed the wrapper together or neither does.
+ * filter in force: it takes the search leaf out of each (`withoutSearchLeaf`)
+ * and puts the filter in force through the rule every apply goes through
+ * (`shedOnApply`), so both shed the wrapper together or neither does, and a
+ * view saved as `{ and: [or] }` keeps it.
  */
 export function withRootSearch(
   tree: FilterTree,
@@ -132,11 +133,81 @@ export function unwrapLoneGroup(tree: FilterTree): FilterTree {
   const [only] = tree.children;
   return tree.op === FilterOperators.AND &&
     tree.children.length === 1 &&
-    isFilterGroup(only) &&
-    (only.op === FilterOperators.OR || only.op === FilterOperators.NOR) &&
-    !isNegation(only)
+    isShedGroup(only)
     ? only
     : tree;
+}
+
+/**
+ * Whether putting `after` in force where `before` was sheds the root `and`
+ * around a lone group (`unwrapLoneGroup`): `before`'s root `and` held such a
+ * group beside at least one sibling, and `after`'s root `and` holds exactly
+ * one child, such a group — the same one edited or not, or another: the
+ * group is told by its shape and its place, never by equality.
+ *
+ * That is the wrapper a removal leaves: the last condition beside the group
+ * taken out — by the editor's ✕, by the applied bar's ✕ on a search, by the
+ * unavailable fix, by a handed condition taken back. A root `and` that held
+ * no such group beside a sibling is kept: the reader built that `and` around
+ * the group, or opened a view saved that way. A negation is never shed
+ * (`{ and: [not x] }` is a simple tree).
+ */
+export function shedsWrapper(before: FilterTree, after: FilterTree): boolean {
+  return (
+    before.op === FilterOperators.AND &&
+    before.children.length > 1 &&
+    before.children.some(isShedGroup) &&
+    unwrapLoneGroup(after) !== after
+  );
+}
+
+/**
+ * `after` as it goes into force where `before` was, and the draft with it:
+ * both with their filter's wrapper shed (`shedsWrapper`), or `null` when
+ * both stay as they are. The one rule every way a filter is put in force
+ * goes through (`DataViewRuntime.apply`, which writes both in one change).
+ *
+ * Both trees shed together or neither does, so what compares them path by
+ * path (the pending count, an applied condition's ✕) still finds every
+ * condition where it is: a draft that cannot shed its own wrapper — a
+ * condition still waiting beside the group — keeps the filter in force
+ * wrapped too. A filter put in force that is the `saved` one is never shed:
+ * a view put back as it was saved (a revert, a handed condition taken back
+ * to the saved tree) stays as it was saved, and clean.
+ *
+ * Shed only in force, never in the draft alone: the pending conditions are
+ * read against what is in force, and a draft one level shallower would show
+ * every condition of the group as changed. Never every apply either: a
+ * saved `{ and: [or] }` would read changed after an apply that changed
+ * nothing. Neither tree matches other records for it: a group of one
+ * compiles as the group alone.
+ */
+export function shedOnApply<C extends { filter: FilterTree }>(
+  before: C,
+  after: C,
+  draft: C,
+  saved?: object | null,
+): { inForce: C; draft: C } | null {
+  if (!shedsWrapper(before.filter, after.filter)) return null;
+  const kept = saved && 'filter' in saved ? saved.filter : null;
+  if (isFilterGroup(kept) && sameFilterTree(after.filter, kept)) return null;
+  const drafted = unwrapLoneGroup(draft.filter);
+  return drafted === draft.filter
+    ? null
+    : {
+        inForce: { ...after, filter: unwrapLoneGroup(after.filter) },
+        draft: { ...draft, filter: drafted },
+      };
+}
+
+/** A group `unwrapLoneGroup` sheds a root `and` around. */
+function isShedGroup(node: FilterNode | undefined): node is FilterTree {
+  return (
+    node !== undefined &&
+    isFilterGroup(node) &&
+    (node.op === FilterOperators.OR || node.op === FilterOperators.NOR) &&
+    !isNegation(node)
+  );
 }
 
 /**
