@@ -191,6 +191,22 @@ class HttpClusterChannelTest {
             received.assert().isEmpty()
         }
 
+    /** #8133: its sender surely did not run it, so it is the sender's to answer, never a 500 or a decided command. */
+    @Test
+    fun `a forward whose reply cannot name its execution is refused as malformed, and runs nothing`(): Unit =
+        runBlocking {
+            val reply = """{"context": "sales", "subscription": "OrderSaga.onOrderPlaced",""" +
+                """ "ref": {"type": {"context": "sales", "name": "order"}, "tenantId": "t", "id": "o-1"}, "version": 1}"""
+            val written = HttpJson.mapper.readTree(ClusterCodec.encode(forwardCommand())) as ObjectNode
+            listOf("context" to "\"sales.x\"", "version" to "0").forEach { (field, value) ->
+                val replyTo = HttpJson.mapper.readTree(reply) as ObjectNode
+                replyTo.set(field, HttpJson.mapper.readTree(value))
+                (written["command"] as ObjectNode).set("replyTo", replyTo)
+                refusalOf(post(InternalHttp.FORWARD_PATH, written.toString())).assert().isEqualTo(Refusal.MALFORMED)
+            }
+            received.assert().isEmpty()
+        }
+
     @Test
     fun `a forward of another format is refused, never read as this one`(): Unit = runBlocking {
         val later = (HttpJson.mapper.readTree(ClusterCodec.encode(forwardCommand())) as ObjectNode).put("format", 2)

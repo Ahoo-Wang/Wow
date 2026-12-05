@@ -218,7 +218,8 @@ class CommandIntake internal constructor(
      */
     internal suspend fun execute(wire: CommandWire, wait: WaitContext?, at: LogPosition? = null): HandledEntry {
         if (wire.type.startsWith(LEDGER_PREFIX)) {
-            ledger.execute(wire)?.let { reply(wire, it, null) }
+            // A refusal of a record with a blank id is settled with nothing answered, as on the command branch (#8133).
+            ledger.execute(wire)?.let { if (unkeyed(wire, at, it) == null) reply(wire, it, null) }
             return HandledEntry.NOTHING
         }
         if (ledgerOnly) {

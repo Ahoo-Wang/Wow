@@ -257,6 +257,11 @@ class CallerWire(
  * [committed] (an addition within format 1) asks for the success receipt too: the saga has an
  * `@OnCommitted` handler of the command, so the target sends the receipt of its commit there as well. A reader of an
  * older version ignores it and sends none; one reading an older writer's reply has it false.
+ *
+ * A reply that cannot name its execution does not exist (#8133): its fields are those of an [ExecutionId], built once
+ * here, so a context holding `.`, `:` or `%`, or a version below 1, is refused where the reply is read (inside a command
+ * record's decode, which parks the record by its key, or a forward's, which is refused as malformed), never when a
+ * receipt is built after the command was decided.
  */
 @InternalWowApi
 class ReplyTo(
@@ -271,8 +276,11 @@ class ReplyTo(
         require(subscription.isNotBlank()) { "A reply names its subscription." }
     }
 
+    // Its execution's own rules, not restated: a field written nowhere, and read by neither equals nor the JSON.
+    private val execution = ExecutionId(context, subscription, ref, version)
+
     /** The saga's execution that derived the command. */
-    fun executionId(): ExecutionId = ExecutionId(context, subscription, ref, version)
+    fun executionId(): ExecutionId = execution
 
     override fun equals(other: Any?): Boolean =
         this === other || other is ReplyTo && valueFields() == other.valueFields()
