@@ -392,6 +392,45 @@ describe('the V10 WowViewStore', () => {
         code: WowViewStoreErrorCodes.NOT_FOUND,
       });
     });
+
+    it('is no shared view to a development caller acting as a reserved owner, and a stored system view in its system form', async () => {
+      const fake = installFake();
+      const shared = await storeOf().create(
+        { definitionId: 'orders', title: 'Ours', scope: 'shared', config },
+        write(),
+      );
+      const asOwner = (owner: string) => ({
+        [DevelopmentCallerHeaders.USER]: 'bob',
+        [DevelopmentCallerHeaders.TENANT]: SYSTEM_TENANT_ID,
+        [DevelopmentCallerHeaders.OWNER]: owner,
+        [DevelopmentCallerHeaders.APP]: 'console',
+      });
+      for (const owner of ['(system)', '(x)']) {
+        const read = await fake.fetch(
+          `${BASE_URL}view-store/views/${shared.id}`,
+          { headers: asOwner(owner) },
+        );
+        expect(read.status).toBe(404);
+      }
+      const stored = await storeOf().create(
+        { definitionId: 'orders', title: 'Everyone', scope: 'system', config },
+        write(),
+      );
+      const read = await fake.fetch(
+        `${BASE_URL}view-store/views/${stored.id}`,
+        {
+          headers: {
+            ...asOwner('bob'),
+            [WowHeaders.SCOPE]: `tenant="${SYSTEM_TENANT_ID}", owner="(system)"`,
+          },
+        },
+      );
+      expect(await read.json()).toMatchObject({
+        id: stored.id,
+        scope: 'system',
+        source: 'stored',
+      });
+    });
   });
 
   describe('a view another tab moved', () => {

@@ -1314,11 +1314,16 @@ export function fakeViewStore(
         'view-store.app-required',
         "The request's CoSec scope has no application.",
       );
-    const owners = caller.reserved
-      ? caller.ownerId === SHARED
+    // As `ViewStoreContext.isReserved`: by the owner id's shape, however the
+    // caller came to act as it (`Wow-Scope`, or a development `Wow-Owner`).
+    const owner = caller.ownerId;
+    const reserved =
+      owner !== null && owner.startsWith('(') && owner.endsWith(')');
+    const owners = reserved
+      ? owner === SHARED
         ? [SHARED]
         : []
-      : [caller.ownerId, SHARED];
+      : [owner, SHARED];
     const saved = aggregates.get(keyOf('view', caller.tenantId, id));
     if (
       saved &&

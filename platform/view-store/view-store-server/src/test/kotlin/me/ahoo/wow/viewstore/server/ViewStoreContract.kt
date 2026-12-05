@@ -168,6 +168,9 @@ abstract class ViewStoreContract {
         val definition = definition()
         val sharing = Who.user("pat", ViewStoreContext.SYSTEM_TENANT_ID, ViewStoreRoles.SHARED_WRITER)
         val platformShared = create(sharing.shared, definition)
+        // A caller of the platform's tenant reads it, as any tenant's caller reads its tenant's shared views.
+        store.get("$VIEW_BY_ID/$platformShared", sharing).assertOk().json["scope"].asString().assert()
+            .isEqualTo("shared")
         store.get("$VIEW_BY_ID/$platformShared", ALICE.system).assertProblem(NOT_FOUND, ViewStoreRejections.NOT_FOUND)
         val stored = create(ADMIN.system, definition)
         store.get("$VIEW_BY_ID/$stored", ALICE.system).assertOk().json.let { view ->

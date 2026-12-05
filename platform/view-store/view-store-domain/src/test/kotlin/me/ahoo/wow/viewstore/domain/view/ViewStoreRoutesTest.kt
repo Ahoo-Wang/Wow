@@ -148,6 +148,9 @@ class ViewStoreRoutesTest {
             val reads = Reads(mapOf(ViewStoreContext.SHARED_OWNER_ID to shared, owner to personal))
             refusal { ViewStoreRoutes(reads).view(call(owner), ID) }.assert().isEqualTo(ViewStoreRejections.NOT_FOUND)
             reads.asked.assert().isEmpty()
+            // The system view of its tenant is still what it reads.
+            ViewStoreRoutes(Reads(mapOf(ViewStoreContext.SHARED_OWNER_ID to shared), listOf(system)))
+                .view(call(owner), ID).scope.assert().isEqualTo(ViewAudience.SYSTEM)
         }
     }
 
