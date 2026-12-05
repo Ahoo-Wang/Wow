@@ -826,9 +826,11 @@ describe('shapeChart', () => {
       });
 
       it('adds the buckets up when no totals row came back', () => {
-        const data = shapeChart(trend, buckets) as MetricCardData;
+        // Measured buckets only: one nothing measured leaves the whole
+        // unknown (test/chartUnmeasured.test.ts).
+        const data = shapeChart(trend, buckets.slice(0, 2)) as MetricCardData;
         expect(data.value).toBe(60);
-        expect(data.trend).toEqual(points);
+        expect(data.trend).toEqual(points.slice(0, 2));
       });
 
       it('compares and targets the headline as a single value is', () => {
@@ -845,12 +847,12 @@ describe('shapeChart', () => {
           [GROUPS.month],
           [METRICS.orders, METRICS.total],
         );
-        expect(shapeChart(compared, buckets)).toEqual({
+        expect(shapeChart(compared, buckets.slice(0, 2))).toEqual({
           type: 'metric',
           value: 60,
           compare: { value: 500, delta: -440 },
           target: 100,
-          trend: points,
+          trend: points.slice(0, 2),
           whole: true,
         });
 

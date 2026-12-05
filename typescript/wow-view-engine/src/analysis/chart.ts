@@ -94,6 +94,12 @@ export interface PieSlice {
 export interface PieData {
   type: 'pie';
   slices: PieSlice[];
+  /**
+   * How many rows have no number: a group with nothing measured is no
+   * slice, and is left out rather than drawn as 0. Absent when every row
+   * has one.
+   */
+  omitted?: number;
 }
 
 /** What a heatmap draws: a value per cell of two groups. */
@@ -115,6 +121,12 @@ export interface HeatmapData {
 export interface ScatterData {
   type: 'scatter';
   points: { category: unknown; x: number; y: number; size?: number }[];
+  /**
+   * How many rows lack a number the point is placed or sized by: a group
+   * with nothing measured on an axis is no point, and is left out rather
+   * than drawn at 0. Absent when every row has them all.
+   */
+  omitted?: number;
 }
 
 /** What shaping reads besides the config and the rows. */
@@ -158,9 +170,10 @@ export interface ShapeContext {
 }
 
 /**
- * `totals` is the one row of the ungrouped totals query, when it ran. Only
- * the metric card reads it: over a trend read as the whole, it is the
- * headline for any metric.
+ * `totals` is the one row of the ungrouped totals query, when it ran. The
+ * metric card reads it — over a trend read as the whole, it is the headline
+ * for any metric — and so does a waterfall one of whose steps had no
+ * number, whose total is then the whole it measured (`WaterfallData`).
  *
  * Every time axis — a cartesian chart's x, a heatmap's rows or columns, the
  * card's sparkline — and a series split by time run earliest first

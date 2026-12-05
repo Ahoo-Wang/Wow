@@ -13,6 +13,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FunnelData } from '../src/index.js';
 import { shapeFunnel } from '../src/analysis/funnel.js';
+import { analysisConfig } from './fixtures.js';
 import {
   fitName,
   funnelFit,
@@ -120,6 +121,7 @@ describe('shapeFunnel', () => {
           items: values.map((_, index) => ({ metric: `m${index}` })),
         },
       },
+      analysisConfig(),
       [Object.fromEntries(values.map((value, index) => [`m${index}`, value]))],
     );
 

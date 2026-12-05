@@ -23,7 +23,7 @@ import {
   DerivedExpressionTypes,
   SortDirections,
 } from '../model/index.js';
-import { absenceReader, num } from './chartRows.js';
+import { absenceReader, measure, orNull, UNMEASURED } from './chartRows.js';
 import {
   appliedWindow,
   bucketSpan,
@@ -197,8 +197,10 @@ export function metricCard(
         ? (totals ?? summed(config, rows))
         : (last?.row ?? {});
 
-  const value = num(headline, spec.metric);
-  const compare = spec.compare ? num(headline, spec.compare.metric) : null;
+  const value = orNull(measure(headline, spec.metric));
+  const compare = spec.compare
+    ? orNull(measure(headline, spec.compare.metric))
+    : null;
   const reach = spec.compare
     ? metricReach(config, context)
     : new Map<string, unknown>();
@@ -223,7 +225,7 @@ export function metricCard(
     ...(trend
       ? {
           trend: buckets.map(bucket => {
-            const value = num(bucket, spec.metric);
+            const value = orNull(measure(bucket, spec.metric));
             return FILLED.has(bucket) && value !== null
               ? { x: bucket[trend.x], value, filled: true as const }
               : { x: bucket[trend.x], value };
@@ -384,8 +386,8 @@ function lastPeriod(
   const adjacent =
     before && before.whole.to === at.whole.from ? before : undefined;
   const matched = adjacent && sameCut(adjacent, at) ? adjacent : undefined;
-  const value = num(at.row, metric);
-  const was = matched ? num(matched.row, metric) : null;
+  const value = orNull(measure(at.row, metric));
+  const was = matched ? orNull(measure(matched.row, metric)) : null;
   const { span } = at;
   return {
     row: at.row,
@@ -428,8 +430,8 @@ function yearAgo(
   delete period.change;
   delete period.unmatched;
   const alias = yearAgoAlias(metric);
-  const value = num(row, metric);
-  const was = alias in row ? num(row, alias) : undefined;
+  const value = orNull(measure(row, metric));
+  const was = alias in row ? orNull(measure(row, alias)) : undefined;
   return {
     row,
     period: {
@@ -512,7 +514,10 @@ export function periodRollover(
  * The buckets added up, per additive metric, and a ratio of sums computed
  * from those sums as the source computes it from a row's (D38) — never the
  * buckets' ratios added. A metric that is neither is left out, so it reads
- * as null rather than as a number that means nothing.
+ * as null rather than as a number that means nothing. So is a sum one of
+ * whose buckets nothing measured — a sum of several currencies, a metric out
+ * of the question's dates: the whole it would add up to is not known, and a
+ * sum that read the bucket as 0 would be a number of something else.
  */
 function summed(
   config: AnalysisViewConfig,
@@ -524,9 +529,9 @@ function summed(
   // In declaration order, so a ratio reads operands already summed.
   for (const metric of config.metrics) {
     if (isAdditiveMetric(metric))
-      row[metric.alias] = rows.reduce((sum, bucket) => {
-        const value = num(bucket, metric.alias);
-        return value === null ? sum : sum + value;
+      row[metric.alias] = rows.reduce<number | null>((sum, bucket) => {
+        const value = measure(bucket, metric.alias);
+        return sum === null || value === UNMEASURED ? null : sum + value;
       }, 0);
     else if (
       metric.type === AggregationMetricTypes.DERIVED &&
@@ -544,7 +549,7 @@ function evaluate(
 ): number | null {
   switch (expression.type) {
     case DerivedExpressionTypes.METRIC_REF:
-      return num(row, expression.metric);
+      return orNull(measure(row, expression.metric));
     case DerivedExpressionTypes.CONSTANT:
       return expression.value;
     case DerivedExpressionTypes.BINARY: {

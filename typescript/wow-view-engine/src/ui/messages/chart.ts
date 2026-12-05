@@ -337,9 +337,9 @@ export const chartMessages = {
   'label.chart.map.omitted': '{count} regions without a number are not drawn',
   'label.chart.map.omitted-one': '1 region without a number is not drawn',
   'label.chart.themeRiver.uncertain':
-    '{count} points have no row and are drawn as 0; the rows may be cut short',
+    '{count} points have no number and are drawn as 0; the result may be incomplete',
   'label.chart.themeRiver.uncertain-one':
-    '1 point has no row and is drawn as 0; the rows may be cut short',
+    '1 point has no number and is drawn as 0; the result may be incomplete',
   // A funnel's key, over the drawing: what its percentages are, what the
   // words between two stages are, and the whole funnel's conversion.
   'label.chart.funnel.key':

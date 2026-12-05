@@ -12,7 +12,7 @@
  */
 
 import type { GaugeSpec, RecordData } from '../model/index.js';
-import { num } from './chartRows.js';
+import { measure, orNull } from './chartRows.js';
 
 /** What a gauge draws: one value against its range. */
 export interface GaugeData {
@@ -46,7 +46,7 @@ export function shapeGauge(
   rows: readonly RecordData[],
 ): GaugeData {
   const row = rows[0];
-  const value = row === undefined ? null : num(row, spec.metric);
+  const value = row === undefined ? null : orNull(measure(row, spec.metric));
   const target = spec.target;
   const reached =
     value !== null && target !== undefined && target > 0

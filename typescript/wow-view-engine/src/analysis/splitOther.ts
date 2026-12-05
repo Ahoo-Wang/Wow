@@ -20,7 +20,7 @@ import {
   type RuntimeLimits,
 } from '../model/index.js';
 import type { CartesianData } from './cartesian.js';
-import { num, OTHER_SERIES_KEY, seriesKey } from './chartRows.js';
+import { measure, orNull, OTHER_SERIES_KEY, seriesKey } from './chartRows.js';
 import { limitBounds } from './limitBounds.js';
 import { isAdditiveMetric } from './additive.js';
 import { narrowsGroups } from './top.js';
@@ -165,8 +165,8 @@ export function bySize(
  * at each category the axis's whole (`whole`, rows of `splitWholeConfig`)
  * less the seven. Where that cannot be known — a kept value not measured,
  * a category the whole did not answer — the rest is drawn as nothing,
- * never as a guess; a category with nothing measured at all is 0, filled
- * in as the kernel fills any known-empty group.
+ * never as a guess; a category every series of which the kernel filled in
+ * as known to be empty is 0, filled in too.
  */
 export function foldOther(
   data: CartesianData,
@@ -198,19 +198,23 @@ export function foldOther(
   const series = data.series.filter((_, index) => kept.has(index));
   const keys = new Set(series.map(entry => entry.key));
   const totals = new Map(
-    whole.map(row => [seriesKey(row[x]), num(row, metric)] as const),
+    whole.map(
+      row => [seriesKey(row[x]), orNull(measure(row, metric))] as const,
+    ),
   );
   const points = data.points.map(point => {
     const values: Record<string, number | null> = {};
     for (const entry of series) values[entry.key] = point.values[entry.key];
-    const measured = data.series.some(
-      entry =>
-        typeof point.values[entry.key] === 'number' &&
-        point.filled?.includes(entry.key) !== true,
+    // Known to have had no records in every series — each one's 0 filled
+    // in by the kernel — the rest is 0 too. A series nothing measured there
+    // (null, and no word that it was empty) leaves the rest unknown, as a
+    // kept value not measured does: drawn as nothing, never as a 0.
+    const empty = data.series.every(
+      entry => point.filled?.includes(entry.key) === true,
     );
     const total = totals.get(seriesKey(point.x));
     const parts = series.map(entry => point.values[entry.key]);
-    values[OTHER_SERIES_KEY] = !measured
+    values[OTHER_SERIES_KEY] = empty
       ? 0
       : typeof total === 'number' &&
           parts.every(part => typeof part === 'number')
@@ -218,7 +222,7 @@ export function foldOther(
         : null;
     const filled = [
       ...(point.filled ?? []).filter(key => keys.has(key)),
-      ...(measured ? [] : [OTHER_SERIES_KEY]),
+      ...(empty ? [OTHER_SERIES_KEY] : []),
     ];
     return filled.length > 0
       ? { x: point.x, values, filled }

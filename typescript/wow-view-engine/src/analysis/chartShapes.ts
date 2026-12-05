@@ -23,7 +23,13 @@ import type {
   ScatterData,
   ShapeContext,
 } from './chart.js';
-import { num, seriesKey } from './chartRows.js';
+import {
+  measure,
+  measuredRows,
+  orNull,
+  seriesKey,
+  type RowReader,
+} from './chartRows.js';
 import {
   alongPart,
   forwardInTime,
@@ -61,6 +67,11 @@ export function withUnfinished<T extends { unfinished?: { at: unknown } }>(
 }
 
 /**
+ * A pie's slices, one per row with a number: a group nothing measured — a
+ * sum the projection read as null, out of the question's dates or of
+ * several currencies — is no slice, and is counted rather than drawn as 0
+ * (`PieData.omitted`), as a map's region is.
+ *
  * A pie folds its tail into "other" at `maxSlices`, and at the palette's size
  * when nothing says otherwise — and never past it. The palette holds
  * `CHART_COLOR_SLOTS` colours and a ninth slice would wear the first one
@@ -74,13 +85,16 @@ export function withUnfinished<T extends { unfinished?: { at: unknown } }>(
 export function shapePie(
   spec: NonNullable<AnalysisViewConfig['chart']['pie']>,
   rows: readonly RecordData[],
+  read: RowReader,
 ): PieData {
-  const slices: PieSlice[] = rows.map(row => ({
+  const measured = measuredRows(rows, [spec.value], read);
+  const slices: PieSlice[] = measured.drawn.map(({ row, values }) => ({
     category: row[spec.category],
-    value: num(row, spec.value) ?? 0,
+    value: values[0],
   }));
+  const omitted = withOmitted(measured.omitted);
   const cap = Math.min(spec.maxSlices ?? CHART_COLOR_SLOTS, CHART_COLOR_SLOTS);
-  if (slices.length <= cap) return { type: 'pie', slices };
+  if (slices.length <= cap) return { type: 'pie', slices, ...omitted };
 
   const sorted = [...slices].sort((a, b) => b.value - a.value);
   const kept = sorted.slice(0, cap - 1);
@@ -90,7 +104,16 @@ export function shapePie(
   return {
     type: 'pie',
     slices: [...kept, { category: null, value: other, other: true }],
+    ...omitted,
   };
+}
+
+/**
+ * The count of rows a family left out for want of a number, named only when
+ * there are some: a shape every row measured reads as it always has.
+ */
+function withOmitted(omitted: number): { omitted?: number } {
+  return omitted > 0 ? { omitted } : {};
 }
 
 /**
@@ -117,7 +140,7 @@ export function shapeHeatmap(
     const y = row[spec.y];
     if (!xs.includes(x)) xs.push(x);
     if (!ys.includes(y)) ys.push(y);
-    cells.set(cellKey(y, x), num(row, spec.value));
+    cells.set(cellKey(y, x), orNull(measure(row, spec.value)));
   }
   // Columns run left to right and rows top to bottom, so either one over
   // time reads forward; the cells follow, being looked up by key.
@@ -189,17 +212,32 @@ function inListedOrder(
     .map(({ key }) => key);
 }
 
+/**
+ * A scatter's points, one per row whose numbers place it — and size it, when
+ * the spec asks for a size. A row that lacks one of them — an average over
+ * no record, a metric the projection read as null — is no point: drawn at 0
+ * it would claim a measurement at the one place every reader takes as
+ * "zero". It is counted instead (`ScatterData.omitted`), as a boxplot counts
+ * a row that lacks one of its five numbers.
+ */
 export function shapeScatter(
   spec: NonNullable<AnalysisViewConfig['chart']['scatter']>,
   rows: readonly RecordData[],
+  read: RowReader,
 ): ScatterData {
+  const measured = measuredRows(
+    rows,
+    spec.size === undefined ? [spec.x, spec.y] : [spec.x, spec.y, spec.size],
+    read,
+  );
   return {
     type: 'scatter',
-    points: rows.map(row => ({
+    points: measured.drawn.map(({ row, values: [x, y, size] }) => ({
       category: row[spec.category],
-      x: num(row, spec.x) ?? 0,
-      y: num(row, spec.y) ?? 0,
-      ...(spec.size === undefined ? {} : { size: num(row, spec.size) ?? 0 }),
+      x,
+      y,
+      ...(spec.size === undefined ? {} : { size }),
     })),
+    ...withOmitted(measured.omitted),
   };
 }

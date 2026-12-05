@@ -1889,7 +1889,7 @@ export interface FunnelStage {
     // (undocumented)
     label: string;
     share?: number;
-    // (undocumented)
+    unmeasured?: true;
     value: number;
 }
 
@@ -2528,6 +2528,7 @@ export type Picked = ChartType | 'table';
 
 // @public
 export interface PieData {
+    omitted?: number;
     // (undocumented)
     slices: PieSlice[];
     // (undocumented)
@@ -3068,6 +3069,7 @@ export interface SavedViewTarget extends HandOver {
 
 // @public
 export interface ScatterData {
+    omitted?: number;
     // (undocumented)
     points: {
         category: unknown;
@@ -3824,6 +3826,8 @@ export interface WaterfallData {
     // (undocumented)
     steps: WaterfallStep[];
     total?: number;
+    totalUnmeasured?: true;
+    totalWhole?: true;
     // (undocumented)
     type: 'waterfall';
 }
@@ -3839,6 +3843,7 @@ export interface WaterfallSpec {
 export interface WaterfallStep {
     end: number;
     start: number;
+    unmeasured?: true;
     value: number;
     x: unknown;
 }

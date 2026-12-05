@@ -12,13 +12,14 @@
  */
 
 import type { AnalysisViewConfig, RecordData } from '../model/index.js';
+import { isAdditiveMetric } from './additive.js';
 import { narrowsGroups } from './top.js';
 
 /**
  * What every chart family reads its rows by: a group value as a key that
  * keeps apart what the query kept apart (`seriesKey`), a number off a row
- * (`num`), and whether a group the rows lack is known to be empty
- * (`absenceReader`).
+ * (`measure`, which never reads "nothing measured" as 0), and whether a
+ * group the rows lack is known to be empty (`absenceReader`).
  */
 
 /**
@@ -56,9 +57,82 @@ export function seriesKey(value: unknown): string {
  */
 export const OTHER_SERIES_KEY = `${TYPE_TAG}o`;
 
-export function num(row: RecordData, alias: string): number | null {
+/**
+ * What a metric no row measured reads as: not a number, and not one a
+ * shaper can stand in for one by accident (#7900). It is a symbol, not
+ * null, so `measure(row, alias) ?? 0` keeps it and is no `number`: every
+ * family has to say, in its own code, what it draws where nothing was
+ * measured — leaves the row out and counts it, keeps its place empty, or
+ * holds a null its own type names.
+ */
+export const UNMEASURED: unique symbol = Symbol('unmeasured');
+
+/** A metric as one row measured it: its number, or `UNMEASURED`. */
+export type Measured = number | typeof UNMEASURED;
+
+/**
+ * The number a row holds for a metric — the one way a family reads a value
+ * it turns into a mark. Anything but a number is `UNMEASURED`: the null the
+ * kernel answers for an average of no records (kernels.md Q14), the null
+ * the projection writes for a metric out of the question's dates
+ * (`withoutOutOfReach`) or a sum of several currencies (`settleRow`), a
+ * metric the row does not carry. None of them is 0.
+ */
+export function measure(row: RecordData, alias: string): Measured {
   const value = row[alias];
-  return typeof value === 'number' ? value : null;
+  return typeof value === 'number' ? value : UNMEASURED;
+}
+
+/** How a family reads a metric off a row: `measure`, or `rowReader`'s. */
+export type RowReader = (row: RecordData, alias: string) => Measured;
+
+/**
+ * `measure`, for one question's rows. Where the source filled its one group
+ * itself (`dense`, which stands alone), a metric that adds and came back
+ * null is a known 0: Wow answers a bucket it cut with no records with
+ * counts 0 and value metrics null (`EmptyAggregationValues`), and a sum over
+ * records that are there is never null (kernels.md). The cartesian
+ * projection and the card's trend read such a bucket so, and name the 0
+ * filled; a family that reads through this reads it as 0 too, as it did
+ * before nothing measured stopped being read as 0 (#7900).
+ */
+export function rowReader(config: AnalysisViewConfig): RowReader {
+  if (!config.groups.some(group => 'dense' in group && group.dense === true))
+    return measure;
+  const adds = new Set(
+    config.metrics.filter(isAdditiveMetric).map(metric => metric.alias),
+  );
+  return (row, alias) =>
+    row[alias] === null && adds.has(alias) ? 0 : measure(row, alias);
+}
+
+/** A measured value as the families whose data hold "no number" as null. */
+export function orNull(value: Measured): number | null {
+  return value === UNMEASURED ? null : value;
+}
+
+/**
+ * The rows that measured every one of `aliases`, each with its numbers in
+ * that order, and how many did not: a family that draws one mark per row
+ * from several numbers (a scatter's point, a box, a candle, a profile)
+ * leaves out a row that lacks one and counts it, rather than draw it at 0.
+ */
+export function measuredRows(
+  rows: readonly RecordData[],
+  aliases: readonly string[],
+  read: RowReader = measure,
+): { drawn: { row: RecordData; values: number[] }[]; omitted: number } {
+  const drawn: { row: RecordData; values: number[] }[] = [];
+  for (const row of rows) {
+    const values: number[] = [];
+    for (const alias of aliases) {
+      const value = read(row, alias);
+      if (value === UNMEASURED) break;
+      values.push(value);
+    }
+    if (values.length === aliases.length) drawn.push({ row, values });
+  }
+  return { drawn, omitted: rows.length - drawn.length };
 }
 
 /**

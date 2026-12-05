@@ -12,7 +12,7 @@
  */
 
 import type { RecordData, TreemapSpec } from '../model/index.js';
-import { num, seriesKey } from './chartRows.js';
+import { measure, seriesKey, UNMEASURED } from './chartRows.js';
 
 /**
  * One tile: a group value and its number. An outer tile — a value of the
@@ -57,8 +57,8 @@ export function shapeTreemap(
   let omitted = 0;
   const drawn: { row: RecordData; value: number }[] = [];
   for (const row of rows) {
-    const value = num(row, spec.value);
-    if (value === null || !(value > 0)) omitted += 1;
+    const value = measure(row, spec.value);
+    if (value === UNMEASURED || !(value > 0)) omitted += 1;
     else drawn.push({ row, value });
   }
   const largestFirst = (a: TreemapTile, b: TreemapTile) => b.value - a.value;

@@ -21,7 +21,8 @@ import {
 import {
   absenceReader,
   groupKeyText,
-  num,
+  measure,
+  orNull,
   owns,
   seriesKey,
 } from './chartRows.js';
@@ -186,7 +187,7 @@ export function shapeCartesian(
         metric: series.metric,
         ...(spec.splitBy === undefined ? {} : { value: split }),
       });
-      values[key] = num(row, series.metric);
+      values[key] = orNull(measure(row, series.metric));
     }
     byX.set(x, values);
   }

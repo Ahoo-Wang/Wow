@@ -4491,7 +4491,7 @@ interface FunnelStage {
     // (undocumented)
     label: string;
     share?: number;
-    // (undocumented)
+    unmeasured?: true;
     value: number;
 }
 
@@ -5116,6 +5116,7 @@ export type PickAnchor = Element | {
 
 // @public
 interface PieData {
+    omitted?: number;
     // (undocumented)
     slices: PieSlice[];
     // (undocumented)
@@ -6055,6 +6056,7 @@ export type Say = (value: string) => string;
 
 // @public
 interface ScatterData {
+    omitted?: number;
     // (undocumented)
     points: {
         category: unknown;
@@ -8311,6 +8313,8 @@ interface WaterfallData {
     // (undocumented)
     steps: WaterfallStep[];
     total?: number;
+    totalUnmeasured?: true;
+    totalWhole?: true;
     // (undocumented)
     type: 'waterfall';
 }
@@ -8326,6 +8330,7 @@ interface WaterfallSpec {
 interface WaterfallStep {
     end: number;
     start: number;
+    unmeasured?: true;
     value: number;
     x: unknown;
 }
