@@ -15,8 +15,11 @@ package me.ahoo.wow.spring.boot.http
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -192,8 +195,11 @@ data class SrvRecord(val priority: Int, val weight: Int, val port: Int, val targ
  * node's own, needed only when a lookup's name has one.
  *
  * A lookup blocks (the JDK's DNS provider), so it runs on [blocking], off the caller's thread (a server's event loop
- * for a route's peer call), and is given up after [lookupTimeout]: a resolver that does not answer costs the caller
- * that long at most, and the peer answers what was last found, as a lookup that fails does.
+ * for a route's peer call), and its caller leaves it after [lookupTimeout], whether or not it ever ends: a resolver
+ * that does not answer costs a lookup's caller that long at most, and the peer answers what was last found, as a
+ * lookup that fails does, until [REFRESH] is past. A lookup left running is not started again: the peer's next lookup
+ * waits for it, so a peer holds one blocked thread at most, and a peer not reached while it runs is not looked up
+ * again at once.
  */
 internal class DnsPeerTargets(
     private val template: String,
@@ -205,6 +211,9 @@ internal class DnsPeerTargets(
     private val lookupTimeout: Duration = LOOKUP_TIMEOUT,
 ) : PeerTargets {
     private val peers = ConcurrentHashMap<String, Peer>()
+
+    /** Where lookups run, apart from their callers: a caller that leaves one does not end it. */
+    private val lookups = CoroutineScope(SupervisorJob() + blocking)
 
     /** One peer service's records, and when they were looked up. */
     private class Peer {
@@ -222,6 +231,13 @@ internal class DnsPeerTargets(
         @Volatile
         var warned: Boolean = false
 
+        @Volatile
+        var slowWarned: Boolean = false
+
+        /** The lookup under way, or the last one; under [lock]. */
+        @Volatile
+        var underWay: Deferred<List<SrvRecord>>? = null
+
         /** The generation of [targets], counted by the lookups that found the nodes; under [lock]. */
         var generation: Long = 0
 
@@ -234,14 +250,17 @@ internal class DnsPeerTargets(
         peer.lock.withLock {
             if (peer.fresh()) return peer.targets
             val name = nameOf(service, context)
-            val found = try {
-                withTimeoutOrNull(lookupTimeout) { runInterruptible(blocking) { lookup.srv(name) } } ?: run {
-                    logger.debug { "The SRV lookup of $name did not answer within $lookupTimeout." }
-                    emptyList()
+            val found = lookUp(peer, name) ?: run {
+                if (!peer.slowWarned) {
+                    peer.slowWarned = true
+                    logger.warn {
+                        "The SRV lookup of $name, the internal port of peer $service (context $context), did " +
+                            "not answer within $lookupTimeout: the peer keeps the ${peer.targets.size} targets found " +
+                            "last and is looked up again in $REFRESH."
+                    }
                 }
-            } catch (failure: NamingException) {
-                logger.debug(failure) { "The SRV lookup of $name failed." }
-                emptyList()
+                peer.looked = clock.markNow()
+                return peer.targets
             }
             val targets = found.sortedWith(compareBy<SrvRecord> { it.priority }.thenByDescending { it.weight })
                 .map { URI.create("http://${NodeAddress.of(it.target.trimEnd('.'), it.port)}") }
@@ -261,8 +280,25 @@ internal class DnsPeerTargets(
         }
     }
 
+    /**
+     * The records of [name], as [peer]'s lookup under way finds them, else a new one's; none when it fails, null when
+     * it does not answer within [lookupTimeout], left running for the peer's next lookup.
+     */
+    private suspend fun lookUp(peer: Peer, name: String): List<SrvRecord>? {
+        val running = peer.underWay?.takeIf { it.isActive }
+            ?: lookups.async { lookup.srv(name) }.also { peer.underWay = it }
+        return try {
+            withTimeoutOrNull(lookupTimeout) { running.await() }
+        } catch (failure: NamingException) {
+            logger.debug(failure) { "The SRV lookup of $name failed." }
+            emptyList()
+        }
+    }
+
     override fun unreachable(service: String, context: String) {
         val peer = peers[service] ?: return
+        // A lookup under way is waited for, not started again: forcing one would cost the next request its bound.
+        if (peer.underWay?.isActive == true) return
         if (peer.forced?.let { it.elapsedNow() < REFRESH } == true) return
         peer.forced = clock.markNow()
         peer.looked = null
