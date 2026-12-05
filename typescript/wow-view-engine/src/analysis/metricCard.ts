@@ -654,10 +654,11 @@ function summed(
         const value = read(bucket, metric.alias);
         return sum === null || value === UNMEASURED ? null : sum + value;
       }, 0);
-      // The one currency its buckets are in, written beside it as the
-      // source writes it beside a row (`currencyCompanions`): what tells a
-      // difference from another amount (`apartIn`) and a metric computed
-      // from it (below) that the two are apart.
+      // The one currency its buckets are in, as far as anybody could read
+      // them (a bucket nobody could read says nothing), written beside it
+      // as the source writes it beside a row (`currencyCompanions`): what
+      // tells a difference from another amount (`apartIn`) and a metric
+      // computed from it (below) that the two are apart.
       const companion = companionAliases(metric.alias);
       const currency = joinCurrencies(
         rows
