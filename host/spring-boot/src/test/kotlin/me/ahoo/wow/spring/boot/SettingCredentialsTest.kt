@@ -41,6 +41,10 @@ class SettingCredentialsTest {
         // A peer the public URL's row needs a URL of; each row's own setting comes after, and wins.
         assertThrows<Exception> { startHost(PEER to "http://127.0.0.1:1", key to value, DEBUG to "debug") }
         // The whole capture, standard error included: what prints the exception, if anything does, prints there.
+        if (FAILED in analysis) {
+            // The DEBUG line of the analysis' cause was printed, and holds no credential either.
+            output.all.assert().contains("Application failed to start due to an exception")
+        }
         output.all.assert().contains(*analysis.toTypedArray())
             .doesNotContain(SECRET)
     }

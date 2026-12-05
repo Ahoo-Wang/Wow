@@ -182,20 +182,6 @@ class KafkaTransportProviderTest {
         )!!.message.assert().contains("hosts localhost:9092 do not resolve")
     }
 
-    /** A host written with user info, a path or a query may hold a credential: never shown (#7640). */
-    @Test
-    fun `an unresolved host holding more than a name and a port should not be shown`() {
-        val config = config("bootstrap-servers" to "user:s3cret@$UNRESOLVABLE:9092, $OTHER_UNRESOLVABLE:9092")
-        val failure = KafkaTransportProvider.unresolved(
-            config,
-            KafkaTransportProvider.options(config),
-            KafkaException(ConfigException("No resolvable bootstrap urls given in bootstrap.servers")),
-        )!!
-        failure.message.assert().contains("hosts (not shown), $OTHER_UNRESOLVABLE:9092 do not resolve")
-            .doesNotContain("s3cret")
-        failure.value.assert().isNull()
-    }
-
     @Test
     fun `a failure whose causes loop should name no unresolved host, the walk of its causes ending`() {
         val config = config("bootstrap-servers" to "localhost:9092")

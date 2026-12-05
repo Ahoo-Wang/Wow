@@ -41,6 +41,10 @@ import java.time.temporal.ChronoUnit
 
 /** What [WowBindFailureAnalyzer] reports, and that Spring Boot asks it before its own analyzer (#7640). */
 class WowBindFailureAnalyzerTest {
+    /** The messages of [failure], its causes and the failures each suppressed: what a logged stack prints. */
+    private fun messagesOf(failure: Throwable?): List<String> = generateSequence(failure) { it.cause }.take(16)
+        .flatMap { sequenceOf(it) + it.suppressed.asSequence() }.map { it.message.orEmpty() }.toList()
+
     private fun refused(key: String): BindException = assertThrows<BindException> {
         Binder(MapConfigurationPropertySource(mapOf(key to "http://admin:s3cret@[bad/"))).bind(key, URI::class.java)
     }
@@ -58,7 +62,9 @@ class WowBindFailureAnalyzerTest {
     fun `a setting under another prefix should be left to Spring Boot's analyzers`() {
         WowBindFailureAnalyzer().analyze(refused("spring.x")).assert().isNull()
         WowBindFailureAnalyzer().analyze(refused("wowx.url")).assert().isNull()
-        WowBindFailureAnalyzer().analyze(refused("wow.x")).assert().isNotNull()
+        // A hidden value's conversion failure: the cause Spring Boot logs at DEBUG holds no value either.
+        val hidden = WowBindFailureAnalyzer().analyze(refused("wow.x"))!!
+        messagesOf(hidden.cause).forEach { it.assert().doesNotContain("s3cret") }
         WowBindFailureAnalyzer().analyze(refused("wow"))!!.description.assert().contains("Property: wow\n")
     }
 
@@ -83,7 +89,7 @@ class WowBindFailureAnalyzerTest {
         val analysis = WowBindFailureAnalyzer().analyze(refused)!!
         analysis.description.assert().contains("Property: wow.x", "java.lang.IllegalStateException")
             .doesNotContain("s3cret")
-        generateSequence(analysis.cause) { it.cause }.forEach { it.message.orEmpty().assert().doesNotContain("s3cret") }
+        messagesOf(analysis.cause).forEach { it.assert().doesNotContain("s3cret") }
     }
 
     /** A bean a validator refuses: Spring Boot's analysis prints each rejected value; Wow's, those of a shown type. */
@@ -103,7 +109,9 @@ class WowBindFailureAnalyzerTest {
         val refused = assertThrows<BindException> {
             Binder(source).bind("wow.x", Bindable.of(Validated::class.java), ValidationBindHandler(refuse))
         }
-        val analysis = WowBindFailureAnalyzer().analyze(refused)!!.description
+        val analyzed = WowBindFailureAnalyzer().analyze(refused)!!
+        messagesOf(analyzed.cause).forEach { it.assert().doesNotContain("s3cret") }
+        val analysis = analyzed.description
         analysis.assert()
             .contains("Property: wow.x.url", "Property: wow.x.port", "Value: \"9\"", "Reason: is refused")
             .doesNotContain("s3cret")

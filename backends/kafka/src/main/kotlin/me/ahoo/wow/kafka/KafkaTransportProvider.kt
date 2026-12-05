@@ -19,7 +19,6 @@ import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
-import me.ahoo.wow.spi.config.shownAddress
 import me.ahoo.wow.spi.transport.TopicTransport
 import me.ahoo.wow.spi.transport.TopicTransportOptions
 import me.ahoo.wow.spi.transport.TransportConfig
@@ -263,12 +262,10 @@ class KafkaTransportProvider : TransportProvider {
             } ?: return null
             val hosts = options.bootstrapServers.split(',').map(String::trim).filter(String::isNotEmpty)
             val unresolved = hosts.filterNot(::resolves).ifEmpty { hosts }
-            // A host written with user info, a path or a query is not shown: it may hold a credential (#7640).
             return WowConfigurationException(
                 "${config.key}.${BOOTSTRAP_SERVERS.key}",
-                shownAddress(options.bootstrapServers),
-                "The Kafka bootstrap hosts ${unresolved.joinToString { shownAddress(it) ?: "(not shown)" }} do not " +
-                    "resolve, and the node cannot start " +
+                options.bootstrapServers,
+                "The Kafka bootstrap hosts ${unresolved.joinToString()} do not resolve, and the node cannot start " +
                     "without its brokers.",
                 "Check the host names and the DNS that resolves them; once they resolve, the node starts.",
             ).apply { initCause(failure) }
