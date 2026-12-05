@@ -62,6 +62,35 @@ class MalformedForwardTest : ClusterTestCase() {
         }
 
     @Test
+    fun `the owner refuses a forward whose command or caller its own type refuses, and runs nothing (#8089)`(): Unit =
+        runBlocking {
+            val (owner) = cluster.start("node-1")
+            cluster.awaitStable()
+            val endpoint = ForwardEndpoint(owner.coordinator, listOf(owner.model), listOf(owner.ownership))
+            val wire = ClusterCodec.wire(owner.model, owner.command("acc-1"))
+            val later = System.currentTimeMillis() + 10_000
+            // Command's own rules, and its caller's, which the codec does not restate.
+            val refused = mapOf(
+                wire.copyWith(requestId = "") to "A command needs a request id.",
+                wire.copyWith(expectedVersion = -1) to "An expected version is never negative.",
+                wire.copyWith(caller = CallerWire(tenantId = " ")) to "A caller's tenant is not blank.",
+            )
+            // No result can name a command with a blank id: the forward is refused as one the owner could not read.
+            endpoint.forward(ForwardCommand(command = wire.copyWith(id = ""), deadline = later)).refused.assert()
+                .isEqualTo(Refusal.MALFORMED)
+            refused.forEach { (command, message) ->
+                val reply = endpoint.forward(ForwardCommand(command = command, deadline = later))
+
+                reply.refused.assert().isNull()
+                val result = reply.result!!
+                result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+                result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+                result.error!!.message.assert().isEqualTo(message)
+            }
+            owner.decided.assert().isEmpty()
+        }
+
+    @Test
     fun `the sender's settlement is the owner's refusal, and it does not run the command in the owner's place`(): Unit =
         runBlocking {
             val (one, two) = cluster.start("node-1", "node-2")
