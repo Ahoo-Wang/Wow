@@ -21,6 +21,9 @@ import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spring.boot.WowProperties
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.bind.BindException
 import org.springframework.boot.context.properties.bind.Binder
@@ -108,17 +111,25 @@ class ServiceLinksTest {
     }
 
     @Test
-    fun `a variable of a link's shape whose value does not agree is configuration, and its group is no group`() {
+    fun `a variable of a link's shape whose value does not agree is configuration, its group the rest`() {
         val links = service("wow-kafka", "10.96.0.12", Port(9092))
-        // A bare port where the kubelet writes a URL, a link to another port, an address where it writes the cluster IP,
-        // a host name.
+        // A bare port where the kubelet writes a URL, a link to another port, an address where it writes the cluster IP:
+        // the container's own value, its group still the Service's.
+        listOf(
+            "WOW_KAFKA_PORT" to "9092",
+            "WOW_KAFKA_PORT_9092_TCP" to "tcp://10.96.0.12:9093",
+            "WOW_KAFKA_PORT_9092_TCP_PORT" to "9093",
+            "WOW_KAFKA_PORT_9092_TCP_ADDR" to "10.96.0.13",
+        ).forEach { own ->
+            val variables = links + own
+            ServiceLinks.of(variables).variables.assert().isEqualTo(links.keys - own.first)
+            keys.unknown(environment(variables)).assert().containsExactly(own.first)
+        }
         val disagreeing = listOf(
-            links + ("WOW_KAFKA_PORT" to "9092"),
-            links + ("WOW_KAFKA_PORT_9092_TCP" to "tcp://10.96.0.12:9093"),
-            links + ("WOW_KAFKA_PORT_9092_TCP_PORT" to "9093"),
-            // Every value agreeing, around a host that is no IP address though it holds a colon.
+            // Two values that do not agree.
+            links + ("WOW_KAFKA_PORT" to "9092") + ("WOW_KAFKA_PORT_9092_TCP_ADDR" to "10.96.0.13"),
+            // Every value agreeing, around a host that is no IP address though it holds a colon, or a host name.
             service("wow-kafka", "kafka:local", Port(9092)),
-            links + ("WOW_KAFKA_PORT_9092_TCP_ADDR" to "10.96.0.13"),
             links.mapValues { (_, value) -> value.replace("10.96.0.12", "kafka.local") },
         )
         disagreeing.forEach { variables ->
@@ -138,6 +149,26 @@ class ServiceLinksTest {
         keys.unknown(environment(named)).assert().containsExactly("WOW_KAFKA_SERVICE_PORT_ADMIN")
     }
 
+    @ParameterizedTest(name = "#7638 the container sets {0}")
+    @MethodSource("own")
+    fun `a Service's group whose variable the container set itself should be the rest of it`(
+        name: String,
+        value: String,
+    ) {
+        val links = service("wow-internal", "10.96.0.5", Port(9090, name = "internal"), Port(9091, "UDP"))
+        val variables = links + (name to value)
+        ServiceLinks.of(variables).variables.assert().isEqualTo(links.keys - name)
+        val environment = environment(variables)
+        if (name == "WOW_INTERNAL_PORT") {
+            // The key wow.internal.port, its value one it takes: nothing to refuse.
+            keys.unknown(environment).assert().isEmpty()
+            keys.refused(environment).assert().isEmpty()
+            keys.check(environment)
+        } else {
+            keys.unknown(environment).assert().containsExactly(name)
+        }
+    }
+
     @Test
     fun `a Service whose variable Spring reads as a key refuses the start, naming the Service's way out`() {
         val variables = service("wow-internal", "10.96.0.5", Port(9090))
@@ -154,5 +185,22 @@ class ServiceLinksTest {
             .contains("Wow configuration keys read wrongly: WOW_INTERNAL_PORT ($note).")
             .doesNotContain("Unknown Wow configuration keys")
         failure.message.assert().contains("enableServiceLinks: false")
+    }
+
+    companion object {
+        /** Each of a Service's variables in turn, with a value the container set itself. */
+        @JvmStatic
+        fun own(): List<Arguments> = listOf(
+            Arguments.of("WOW_INTERNAL_PORT", "9090"),
+            Arguments.of("WOW_INTERNAL_SERVICE_HOST", "10.0.0.9"),
+            Arguments.of("WOW_INTERNAL_SERVICE_PORT", "9999"),
+            Arguments.of("WOW_INTERNAL_SERVICE_PORT_INTERNAL", "9999"),
+            Arguments.of("WOW_INTERNAL_PORT_9090_TCP", "tcp://10.96.0.5:9091"),
+            Arguments.of("WOW_INTERNAL_PORT_9090_TCP_PROTO", "udp"),
+            Arguments.of("WOW_INTERNAL_PORT_9090_TCP_PORT", "9091"),
+            Arguments.of("WOW_INTERNAL_PORT_9090_TCP_ADDR", "10.96.0.13"),
+            Arguments.of("WOW_INTERNAL_PORT_9091_UDP", "udp://10.96.0.5:9090"),
+            Arguments.of("WOW_INTERNAL_PORT_9091_UDP_ADDR", "10.96.0.13"),
+        )
     }
 }

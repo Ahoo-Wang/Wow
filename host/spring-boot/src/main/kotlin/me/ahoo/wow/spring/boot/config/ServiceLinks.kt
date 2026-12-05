@@ -23,8 +23,9 @@ package me.ahoo.wow.spring.boot.config
  *
  * A Service named `wow-<group>` gives variables a Wow group's (`WOW_KAFKA_SERVICE_HOST`). They are told from a
  * setting by their names and values together: a group is one only when every variable it needs is there and every
- * value agrees with the others, so a variable of that shape whose value does not is configuration, checked as any
- * other.
+ * value but one at most agrees with the others. The one that does not is the container's own, which replaces the
+ * kubelet's (`WOW_INTERNAL_PORT=9090` for the key `wow.internal.port`): configuration, checked as any other, while the
+ * rest of its group is still the Service's. Two that do not, or a group missing one, are no group.
  */
 internal class ServiceLinks private constructor(val services: Map<String, Set<String>>) {
     /** The variables of the services' groups. */
@@ -32,7 +33,11 @@ internal class ServiceLinks private constructor(val services: Map<String, Set<St
 
     companion object {
         private const val HOST = "_SERVICE_HOST"
-        private val LINK = Regex("""^(.+)_PORT_(\d+)_([A-Z]+)$""")
+        private val LINK = Regex("""^(.+)_PORT_(\d+)_([A-Z]+)(_PROTO|_PORT|_ADDR)?$""")
+        private val URL_PORT = Regex("""^[a-z]+://.+:(\d+)$""")
+
+        /** How many of a group's values may disagree with the others: the one a container set itself. */
+        private const val OWN = 1
         private val IPV4 = Regex("""^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$""")
         private val IPV6 = Regex("""^[0-9A-Fa-f:.]+$""")
 
@@ -44,22 +49,41 @@ internal class ServiceLinks private constructor(val services: Map<String, Set<St
             }.toMap(),
         )
 
-        /** The variables of the Service whose variables start [prefix], when they make a complete group. */
+        /**
+         * The variables of the Service whose variables start [prefix] that agree, when they make a complete group:
+         * every variable there, all but [OWN] at most agreeing on one cluster IP and first port, each taken from
+         * whichever variable gives it, the variable that does not agree left out.
+         */
         private fun groupOf(prefix: String, variables: Map<String, String>): Set<String>? {
-            val ip = variables.getValue(prefix + HOST).takeIf { isIp(it) } ?: return null
             val ports = variables.keys.mapNotNull { LINK.matchEntire(it) }
                 .filter { it.groupValues[1] == prefix }
                 .map { Port(it.groupValues[2], it.groupValues[3]) }
-                .filter { it.isLinked(prefix, ip, variables) }
-            val first = variables["${prefix}_SERVICE_PORT"]
-            if (ports.none { it.number == first && variables["${prefix}_PORT"] == it.url(ip) }) {
-                return null
-            }
+                .distinctBy { it.number to it.protocol }
+                // A port is the Service's only with its four variables there: a lone one beside them is configuration.
+                .filter { port -> port.values(prefix, "").all { (name, _) -> name in variables } }
+            val ips = (listOf(variables.getValue(prefix + HOST)) + ports.mapNotNull { variables[it.addr(prefix)] })
+                .filter { isIp(it) }.distinct()
+            val firsts = listOfNotNull(
+                variables["${prefix}_SERVICE_PORT"],
+                variables["${prefix}_PORT"]?.let { URL_PORT.matchEntire(it)?.groupValues?.get(1) },
+            ).distinct()
+            val group = ips.flatMap { ip -> firsts.mapNotNull { expected(prefix, ip, it, ports) } }
+                .filter { expected -> expected.keys.all { it in variables } }
+                .minByOrNull { expected -> expected.count { (name, value) -> variables[name] != value } }
+                ?: return null
+            val agreeing = group.filter { (name, value) -> variables[name] == value }.keys
+            if (group.size - agreeing.size > OWN) return null
             val named = variables.filter { (name, value) ->
                 name.startsWith("${prefix}_SERVICE_PORT_") && ports.any { it.number == value }
             }.keys
-            return setOf(prefix + HOST, "${prefix}_SERVICE_PORT", "${prefix}_PORT") + named +
-                ports.flatMap { it.variables(prefix) }
+            return agreeing + named
+        }
+
+        /** The variables a Service of [ports] at [ip] whose first port is [first] has, and their values. */
+        private fun expected(prefix: String, ip: String, first: String, ports: List<Port>): Map<String, String>? {
+            val port = ports.firstOrNull { it.number == first } ?: return null
+            return mapOf(prefix + HOST to ip, "${prefix}_SERVICE_PORT" to first, "${prefix}_PORT" to port.url(ip)) +
+                ports.flatMap { it.values(prefix, ip) }
         }
 
         private fun isIp(value: String): Boolean = IPV4.matches(value) || value.contains(':') && IPV6.matches(value)
@@ -73,19 +97,18 @@ internal class ServiceLinks private constructor(val services: Map<String, Set<St
             return "${protocol.lowercase()}://$host:$number"
         }
 
-        /** Its four variables. */
-        fun variables(prefix: String): List<String> {
-            val name = "${prefix}_PORT_${number}_$protocol"
-            return listOf(name, "${name}_PROTO", "${name}_PORT", "${name}_ADDR")
-        }
+        /** The name of its variable that gives its address. */
+        fun addr(prefix: String): String = "${prefix}_PORT_${number}_${protocol}_ADDR"
 
-        /** Whether its four variables are all there and agree with [ip]. */
-        fun isLinked(prefix: String, ip: String, variables: Map<String, String>): Boolean {
+        /** Its four variables, and their values at [ip]. */
+        fun values(prefix: String, ip: String): List<Pair<String, String>> {
             val name = "${prefix}_PORT_${number}_$protocol"
-            return variables[name] == url(ip) &&
-                variables["${name}_PROTO"] == protocol.lowercase() &&
-                variables["${name}_PORT"] == number &&
-                variables["${name}_ADDR"] == ip
+            return listOf(
+                name to url(ip),
+                "${name}_PROTO" to protocol.lowercase(),
+                "${name}_PORT" to number,
+                "${name}_ADDR" to ip,
+            )
         }
     }
 }
