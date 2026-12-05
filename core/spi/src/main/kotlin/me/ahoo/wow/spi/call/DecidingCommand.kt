@@ -21,7 +21,8 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.json.CommandBodyJson
-import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.json.CommandTexts
+import tools.jackson.core.JacksonException
 import tools.jackson.databind.JsonNode
 import java.util.ServiceLoader
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -89,8 +90,9 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
             first.command.javaClass.simpleName == call.command.javaClass.simpleName
         val sent = describe(call, full)
         val earlier = describe(first, full)
-        // Two calls that differ only in a write-only value, which the descriptions leave out, read alike.
-        val hidden = if (sent == earlier && treeOf(first.command) != treeOf(call.command)) {
+        // Two calls that differ only in a write-only value, which the descriptions leave out, read alike. Two bodies
+        // its target cannot read as JSON are compared no further: the message names their classes.
+        val hidden = if (sent == earlier && differInWritten(first.command, call.command)) {
             " (the two differ in a write-only value, which is not shown)"
         } else {
             ""
@@ -153,6 +155,13 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
                 first.targetScope == call.targetScope &&
                 (first.command == call.command || treeOf(first.command) == treeOf(call.command))
 
+        /** Whether [first] and [call] differ as their target reads them; false when either cannot be written. */
+        private fun differInWritten(first: Any, call: Any): Boolean = try {
+            treeOf(first) != treeOf(call)
+        } catch (_: JacksonException) {
+            false
+        }
+
         /** [body] as its target reads it ([CommandBodyJson]): a write-only value counts, a computed one does not. */
         private fun treeOf(body: Any): JsonNode = CommandBodyJson.tree(body)
 
@@ -160,12 +169,8 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
             val target = call.type?.let { type -> call.aggregateId?.let { "$type/$it" } ?: "$type" }
                 ?: call.aggregateId
                 ?: "its aggregate"
-            // Wow's JSON, as every message writes a value: a write-only one, which a client sends and no read answers,
-            // stays out of it.
-            val body = WowJson.mapper.valueToTree<JsonNode>(call.command)
             val scope = call.targetScope?.let { " in the target scope $it" }.orEmpty()
-            val name = if (fullName) call.command.javaClass.name else call.command.javaClass.simpleName
-            return "$name $body to $target$scope"
+            return "${CommandTexts.describe(call.command, fullName)} to $target$scope"
         }
     }
 }

@@ -40,6 +40,12 @@ import org.junit.jupiter.api.Test
 
 /** Commands named by their type, to a peer described by its Manifest alone (decision D257). */
 class NamedCommandTest {
+    @Test
+    fun `a named command's text names its type, never its body (#7658)`() {
+        val command = NamedCommand("shop.locker.Unlock", WowJson.mapper.readTree("""{"locker":"l-9","pin":"1234"}"""))
+        command.toString().assert().isEqualTo("NamedCommand(type=shop.locker.Unlock)")
+    }
+
     private val peer = FakePeer()
 
     @AfterEach

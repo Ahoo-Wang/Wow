@@ -188,7 +188,7 @@ class FailureMessagesTest {
             ),
             Row(
                 "a missing command Wow's JSON cannot write, named by its class",
-                listOf("missing Unwritable (not writable as Wow's JSON"),
+                listOf("missing ${Unwritable::class.java.name}"),
                 SECRETS,
                 handled { expectCommands(Unlock("l-1", "1234"), Unwritable()) },
             ),

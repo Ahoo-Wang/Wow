@@ -94,8 +94,9 @@ class CommandRequest<C : Any> @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // The command named by its class alone: its body holds the command's write-only values and the domain's data.
     override fun toString(): String =
-        "CommandRequest(command=$command, aggregateId=$aggregateId, type=$type, targetScope=$targetScope, " +
+        "CommandRequest(command=${command.javaClass.name}, aggregateId=$aggregateId, type=$type, targetScope=$targetScope, " +
             "wait=$wait, timeout=$timeout, requestId=$requestId, expectedVersion=$expectedVersion)"
 
     private fun valueFields(): List<Any?> =

@@ -20,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FunctionInfo
@@ -30,12 +31,18 @@ import me.ahoo.wow.api.schedule.EnableJob
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.node.ServiceNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.id.GlobalIdGenerator
+import me.ahoo.wow.spi.json.CommandTexts
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
@@ -85,6 +92,21 @@ class PartitionJobsTest {
         )
     }
 
+    private fun committed(command: Command<*>): CommandOutcome = CommandOutcome.Committed(
+        EventStreamRecord(
+            command.ref,
+            1,
+            command.id,
+            command.requestId,
+            ScheduleJobs.ENABLE_JOB,
+            0L,
+            listOf(EventRecord("JobEnabled", 1, "{}")),
+            Scope.NONE,
+        ),
+        LogPosition(0, 1),
+        Any(),
+    )
+
     @Test
     fun `each partition sends the commands of its own instances, a SHARDED job's in each`(): Unit =
         runBlocking {
@@ -107,6 +129,21 @@ class PartitionJobsTest {
                 .assert().isEqualTo(EnableJob("sweep", partition = other))
             inLine.partitions.assert().isEmpty()
         }
+
+    @Test
+    fun `an instance brought in line is logged with its definition as Wow's JSON writes it`(): Unit = runBlocking {
+        LoggedEvents.of<PartitionJobs>().use { logged ->
+            val home = Partitioner.partitionOf(ScheduleJobModel.refOf("shop", "nightly"), PARTITIONS)
+            // Only a commit is logged: an instance already in line is not.
+            val inLine = checkNotNull(of(listOf(nightly)) { settled(it).copy(outcome = committed(it)) })
+            inLine.startPartition(home)
+            eventually { logged.messages.isNotEmpty() }
+            inLine.stop()
+            logged.messages.single().assert()
+                .endsWith("acquired partition $home of shop: ${CommandTexts.describe(EnableJob("nightly"))}.")
+                .contains("EnableJob {")
+        }
+    }
 
     @Test
     fun `a job the configuration disables is sent DisableJob, and TENANT jobs alone send nothing`(): Unit =
