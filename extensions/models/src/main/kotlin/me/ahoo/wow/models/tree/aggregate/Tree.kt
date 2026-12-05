@@ -79,7 +79,7 @@ abstract class Tree<T : TreeState<*, *, *, *, *>, C : Create<*>, U : Update<*>, 
         "Tree node has children. code:${treeCoded.code}"
 
     protected open fun invalidMoveErrorMessage(command: M): String =
-        "Only existing sibling nodes can be moved, each once. codes:${command.codes}"
+        "A move names every child of one parent, each once, in their new order. codes:${command.codes}"
 
     /** Rejects a creation the tree's rules allow; null accepts it. */
     protected open suspend fun verifyCreate(command: C, scope: DecideScope): Rejection? = null
@@ -152,16 +152,18 @@ abstract class Tree<T : TreeState<*, *, *, *, *>, C : Create<*>, U : Update<*>, 
         return Decision.events(command.toEvent(previous))
     }
 
-    /** Orders sibling nodes: each code must be of an existing node, given once, and all of them of one parent. */
+    /**
+     * Orders the children of one parent: the codes name each of them once, in their new order. A list that leaves a
+     * child out, names one twice, or names a node that is not a child of that parent is rejected: a child left out
+     * would keep its sort id, and the order kept would not be the one asked for.
+     */
     @OnCommand
     open fun onMove(command: M): Decision {
         val codes = command.codes
-        val existing = state.children.mapTo(HashSet()) { it.code }
-        val valid = codes.isNotEmpty() &&
-            codes.toSet().size == codes.size &&
-            codes.all { it in existing } &&
-            codes.map { it.parentCode() }.distinct().size == 1
-        if (!valid) {
+        val siblings = codes.map { it.parentCode() }.distinct().singleOrNull()?.let { parent ->
+            state.children.filter { parent.isDirectChild(it.code) }.mapTo(HashSet()) { it.code }
+        }
+        if (siblings == null || codes.size != siblings.size || codes.toSet() != siblings) {
             return reject(TreeRejections.INVALID_MOVE, invalidMoveErrorMessage(command), CODES to codes)
         }
         return Decision.events(command.toEvent())

@@ -50,5 +50,7 @@ data class CreateCategory(
 - A broken rule is a rejection with a `TreeRejections` code (`tree.name-blank`, `tree.parent-not-found`,
   `tree.max-level-exceeded`, `tree.node-not-found`, `tree.node-has-children`, `tree.invalid-move`). The compiler lists only your module's
   `@ErrorCode` constants in its Manifest; declare the ones you want with a status there, with the same literal.
+- A `Move` names every child of one parent, each once, in their new order (`tree.invalid-move` otherwise): a child
+  left out would keep its sort id, and the tree would keep another order than the one asked for.
 - Override `verifyCreate`, `verifyUpdate` or `verifyDelete` to add rules of your domain (they suspend, so they may do
   I/O), and the `...ErrorMessage` functions to change the messages.

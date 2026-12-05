@@ -17,7 +17,7 @@ import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.Summary
 
 @Summary("Order sibling categories")
-@Description("Only sibling moves are allowed.")
+@Description("Names every child of one parent, each once, in their new order.")
 data class MoveCategory(override val codes: List<String>) : Move<CategoryMoved> {
     override fun toEvent(): CategoryMoved = CategoryMoved(codes = codes)
 }

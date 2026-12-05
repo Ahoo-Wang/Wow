@@ -16,16 +16,23 @@ package me.ahoo.wow.models.tree.command
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.Summary
 
-/** Orders sibling nodes: [codes], in their new order, take the sort ids 0, 1, 2… */
+/**
+ * Orders the children of one parent: [codes] names each of them once, in their new order, and they take the sort ids
+ * 0, 1, 2… A list that leaves a child out, names one twice, or names a node that is not a child of that parent is
+ * rejected (`tree.invalid-move`).
+ */
 @Summary("Move tree node order")
-@Description("Only sibling moves are allowed.")
+@Description("Names every child of one parent, each once, in their new order.")
 interface Move<E : Moved> {
     val codes: List<String>
 
     fun toEvent(): E
 }
 
-/** Sibling nodes were ordered as [codes]. */
+/**
+ * The children of one parent were ordered as [codes], each named once, as [Move] requires. An event stored before that
+ * rule may name only some of them; it replays as stored.
+ */
 interface Moved {
     val codes: List<String>
 }
