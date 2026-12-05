@@ -23,6 +23,7 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
@@ -546,9 +547,25 @@ object ClusterCodec {
      */
     fun command(type: CommandType, wire: CommandWire): WireCommand.Read =
         when (val read = bodies.decode(CommandBody.Tree(wire.body), type.type)) {
-            is Decoded -> WireCommand.Of(commandOf(wire, read.value))
+            is Decoded -> built(wire, read.value)
             is Undecodable -> WireCommand.Malformed(read.error(type.name))
         }
+
+    /**
+     * The command [wire] holds with [body], or [WireCommand.Malformed] when a type it is built into refuses one of its
+     * fields: the command's own (a blank id or request id, a negative expected version) or its caller's (#8089). The
+     * sender's mistake, which no retry mends, refused with that type's own message: the rules stay the types', so one
+     * they gain is refused here too. Only the building is caught.
+     */
+    private fun built(wire: CommandWire, body: Any): WireCommand.Read {
+        val command = try {
+            commandOf(wire, body)
+        } catch (refused: IllegalArgumentException) {
+            val message = refused.message ?: "Its fields are refused."
+            return WireCommand.Malformed(ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, message))
+        }
+        return WireCommand.Of(command)
+    }
 
     /**
      * The command [wire] holds when it is [model]'s context's own stored data, its body read leniently: a timer's
@@ -600,6 +617,7 @@ sealed interface WireCommand {
     /**
      * The body is not of its command type: a property the type does not have, or a value it cannot take. [error] is
      * what admission refuses such a body with on a port: `wow.command.malformed`, its violation naming the property.
+     * Or a field the command or its caller refuses (#8089): `wow.command.malformed` with that type's message.
      */
     @InternalWowApi
     class Malformed(val error: ErrorInfo) : Read

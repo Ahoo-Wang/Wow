@@ -16,6 +16,8 @@ package me.ahoo.wow.runtime.command
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.Kernel
@@ -30,6 +32,7 @@ import me.ahoo.wow.runtime.binding.SHOP_SERVICE
 import me.ahoo.wow.runtime.binding.TENANT
 import me.ahoo.wow.runtime.binding.cartModel
 import me.ahoo.wow.runtime.clockOf
+import me.ahoo.wow.runtime.cluster.CallerWire
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
@@ -40,6 +43,8 @@ import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
+import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
@@ -80,14 +85,58 @@ class RefusedCommandWireTest {
     )
     private val wait = WaitContext("w-1", origin, listOf(Hop.committed(SHOP)), NOW + 1_000)
 
+    private fun receipts() = topics.messages(sourceTopics.receiptsOf("sales"))
+
     @Test
     fun `a record with a blank command id is settled, answering nothing it could not key`(): Unit = runBlocking {
         intake.execute(wire.copyWith(id = ""), wait).assert().isEqualTo(HandledEntry.UNRECORDED)
 
         signalled.assert().isEmpty()
-        topics.messages(sourceTopics.receiptsOf("sales")).assert().isEmpty()
+        receipts().assert().isEmpty()
         log.findByRequestId(command.ref, command.requestId).assert().isNull()
+        // Nothing is parked: the aggregate's next command is executed.
+        intake.execute(wire, null)
+        log.findByRequestId(command.ref, command.requestId)!!.version.assert().isEqualTo(1)
     }
+
+    @Test
+    fun `a record with a blank request id is settled the same way`(): Unit = runBlocking {
+        intake.execute(wire.copyWith(requestId = " "), wait, LogPosition(0, 8)).assert()
+            .isEqualTo(HandledEntry.UNRECORDED)
+
+        signalled.assert().isEmpty()
+        receipts().assert().isEmpty()
+        log.findByRequestId(command.ref, " ").assert().isNull()
+    }
+
+    @Test
+    fun `a negative expected version is refused to its wait and sender as malformed, committing nothing`(): Unit =
+        runBlocking {
+            intake.execute(wire.copyWith(expectedVersion = -1), wait).assert().isEqualTo(HandledEntry.UNRECORDED)
+
+            val result = signalled.single().result
+            result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            result.error!!.message.assert().isEqualTo("An expected version is never negative.")
+            val receipt = CommandMessages.rejectedOf(EnvelopeCodec.decode(receipts().single().value))
+            receipt.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            log.findByRequestId(command.ref, command.requestId).assert().isNull()
+        }
+
+    @Test
+    fun `a caller its own type refuses is refused as malformed, a rule neither the codec nor admission states`(): Unit =
+        runBlocking {
+            // The caller's subject is blank: Caller's own rule, which nothing on the intake's path restates.
+            intake.execute(wire.copyWith(caller = CallerWire(tenantId = TENANT, subject = " ")), wait)
+                .assert().isEqualTo(HandledEntry.UNRECORDED)
+
+            val error = signalled.single().result.error!!
+            error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            error.message.assert().isEqualTo("A caller's subject, when present, is not blank.")
+            CommandMessages.rejectedOf(EnvelopeCodec.decode(receipts().single().value)).error.code.assert()
+                .isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            log.findByRequestId(command.ref, command.requestId).assert().isNull()
+        }
 
     private companion object {
         const val NOW = 1_000_000L
