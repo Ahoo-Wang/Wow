@@ -233,7 +233,7 @@ describe('the tooltip on a time axis', () => {
       against: 'the day before',
       words: {
         derived: () => 'computed',
-        changeFrom: (kind, change) => `${kind} ${change}`,
+        changeFrom: (kind: string, change: string) => `${kind} ${change}`,
       } as unknown as CartesianContext['words'],
     };
     const { tooltip } = cartesianOption(
@@ -374,5 +374,39 @@ describe('the funnel', () => {
         { ...row, refund: 9, refund__currency: 'USD' },
       ]).stages.map(stage => stage.conversion),
     ).toEqual([1, 0.09]);
+  });
+});
+
+describe('a split folded past the palette', () => {
+  // Ten values of a split, five in dollars and five in yen, on one day: the
+  // seven largest are drawn and 「其他」 is the day's whole less them. The
+  // whole comes from a second query with its own currency companions, and a
+  // day whose whole holds several currencies has no rest.
+  const config = analysisConfig({
+    groups: [DAY, STATUS],
+    metrics: [TOTAL],
+    layout: 'chart',
+    chart: {
+      type: 'bar',
+      cartesian: { x: 'day', series: [{ metric: 'total' }], splitBy: 'status' },
+    },
+  });
+  const rows = Array.from({ length: 10 }, (_, index) => ({
+    ...money('status', `s${index}`, index + 1, index < 5 ? 'USD' : 'JPY'),
+    day: D1,
+  }));
+  const rest = (whole: RecordData, read: RecordData[] = rows) => {
+    const data = projectAnalysis(definition(), config, read, {
+      context: { ...CONTEXT, splitWhole: [whole] },
+    }).chart as CartesianData;
+    const other = data.series.find(entry => entry.other === true);
+    return other && data.points[0].values[other.key];
+  };
+
+  it('has no rest on a day whose whole is in several currencies', () => {
+    expect(rest({ day: D1, total: 55, total__currencies: 2 })).toBeNull();
+    // Every value in dollars: the rest is the whole less the seven.
+    const dollars = rows.map(row => ({ ...row, total__currency: 'USD' }));
+    expect(rest(money('day', D1, 55, 'USD'), dollars)).toBe(6);
   });
 });

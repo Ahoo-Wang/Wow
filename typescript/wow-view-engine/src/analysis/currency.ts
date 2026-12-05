@@ -51,7 +51,6 @@ interface CurrencyCompanion {
   count: string;
 }
 
-/** A companion's aliases, derived from the metric's own. */
 /** The aliases of the companions of the metric `alias` (`currencyCompanions`). */
 export function companionAliases(alias: string): {
   code: string;
