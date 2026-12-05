@@ -95,7 +95,7 @@ class ReservationImporterTest {
         imported,
     )
 
-    private fun comparison() = ReservationComparison(events, keys, plan, { store }, 2, imported) { reports += it }
+    private fun comparison() = ReservationComparison(events, keys, plan, { store }, 2, imported, { reports += it })
 
     @Test
     fun `confirmed keys are reserved for their owners in their tenants, pending and expired ones skipped`(): Unit =

@@ -207,7 +207,7 @@ internal class MigrateData(
                 ImportPasses(out, running).tail(plan, config, connections, repository, ONCE in options)
             }
             COMPARE -> checkpoints.holding(setOf(CheckpointRole.COMPARE)) { repository, keys ->
-                CompareCommand(out, models)
+                CompareCommand(out, models, running)
                     .compare(plan, config, connections, repository, keys, sample ?: CompareOptions.ALL, restart)
             }
             // The export writes into the 9.x store the import and the tail read, so it never runs beside them.
@@ -226,10 +226,15 @@ internal class MigrateData(
 
     /**
      * Runs [step]; a [MigrationException] it throws is printed as `FAILED`, and fails the run: with [UNAVAILABLE] when
-     * a store or the network caused it ([retryable]), such as an append whose outcome stayed unknown, else [FAILED].
+     * a store or the network caused it ([retryable]), such as an append whose outcome stayed unknown, else [FAILED]. A
+     * stop at a settled page ([RunStopped]) is printed as `STOPPED`, where it stopped and where the next run resumes,
+     * and answered as a stopped tail is.
      */
     private inline fun reported(step: () -> Int): Int = try {
         step()
+    } catch (stopped: RunStopped) {
+        out.println("STOPPED ${stopped.where}")
+        OK
     } catch (failure: MigrationException) {
         out.println("FAILED ${failure.message}")
         if (retryable(failure)) UNAVAILABLE else FAILED
@@ -408,6 +413,7 @@ internal class MigrateData(
             options = config.options(restart = restart),
             progress = { out.println(it.render()) },
             report = out::println,
+            running = running,
         )
         val written = plan.aggregates.keys.map { writer.writeAll(it) }
         writer.recordWalks(written)
@@ -441,6 +447,7 @@ internal class MigrateData(
             checkpoints = checkpoints,
             options = ExportOptions(config.pageSize, config.concurrency, dryRun, restart),
             progress = { out.println(it.render()) },
+            running = running,
         )
         val scans = plan.contexts.map { exporter.scan(it).also { scan -> out.println(scan.render()) } }
         if (scans.any { !it.passed }) {
@@ -541,7 +548,11 @@ internal class MigrateData(
     }
 }
 
-/** Runs the command line; a stop signal (Ctrl-C) ends a tail after its current pass. */
+/**
+ * Runs the command line; a stop signal (Ctrl-C, a `SIGTERM`) ends a tail after its current pass, and `import`,
+ * `compare`, `snapshot` and `export` at their next settled page, where their checkpoint is recorded. The JVM then ends
+ * the process with the signal's code (143, 130), whatever the run answers.
+ */
 fun main(args: Array<String>) {
     val stopping = AtomicBoolean()
     val finished = CountDownLatch(1)

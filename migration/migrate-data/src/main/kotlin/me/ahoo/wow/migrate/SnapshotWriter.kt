@@ -132,6 +132,7 @@ internal class SnapshotWriter(
     private val report: (String) -> Unit = {},
     /** The most streams one stamp of an instance's history writes. */
     private val batch: Int = AccessStampOptions.DEFAULT_STAMP_BATCH,
+    private val running: () -> Boolean = { true },
 ) {
     /**
      * Writes the snapshots of [aggregate]'s instances not yet written, and marks its snapshot writing complete, unless
@@ -154,7 +155,10 @@ internal class SnapshotWriter(
         val saved = checkpoints.load().snapshotsOf(aggregate)?.takeUnless { options.restart }
         val heads = saved?.heads
         if (saved?.completed == true && heads != null && saved.failedInstances != null) {
-            return catchUp(target, saved, heads).also(progress)
+            // A catch-up records where it stands once, at its end: it stops there.
+            return catchUp(target, saved, heads).also(progress).also { caught ->
+                stopIfAsked(running) { "$aggregate's snapshots caught up and recorded: ${caughtUpNext(caught)}" }
+            }
         }
         var checkpoint = walkFrom(aggregate, saved) ?: target.log.heads().let { SnapshotCheckpoint(heads = it) }
         val permits = Semaphore(options.concurrency)
@@ -179,6 +183,10 @@ internal class SnapshotWriter(
                 )
                 checkpoints.update { it.with(aggregate, checkpoint) }
                 progress(progressOf(aggregate, checkpoint))
+                stopIfAsked(running) {
+                    "$aggregate's snapshots written up to ${checkpoint.after?.id}, " +
+                        resumes("snapshot run", options.restart)
+                }
             }
         }
         return progressOf(aggregate, checkpoint).also(progress)

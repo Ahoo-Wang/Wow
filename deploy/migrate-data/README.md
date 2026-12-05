@@ -65,6 +65,7 @@ kubectl logs -f job/migrate-data-check
 | `2` | Usage error. | Fails at once. |
 | `3` | The JVM's, on an `OutOfMemoryError` (the image's `-XX:+ExitOnOutOfMemoryError`). | Runs a new Pod, which resumes from the checkpoint. |
 | `4` | `compare` or `export` found differences. | Fails at once. |
+| `143` | The JVM's for the stop signal (`SIGTERM`, a deleted or evicted Pod): the run stopped where it recorded its checkpoint (`STOPPED`). | Runs a new Pod, which resumes from the checkpoint; a drained node's is not counted against the retries. |
 | `5` | A store or the network was unavailable or timed out: a dropped or refused connection, a timeout, a store the driver could not reach. | Runs a new Pod, which resumes from the checkpoint. |
 
 A Pod lost to its node or killed for its memory limit is run again too, and a drained node or a preempted Pod is not counted against the retries (`backoffLimit: 3`). A store named wrongly reads as one that is down, since a driver reports both as unreachable: it is tried three more times before the Job fails.

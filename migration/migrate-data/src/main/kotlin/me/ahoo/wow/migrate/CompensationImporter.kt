@@ -278,6 +278,7 @@ internal class CompensationImporter(
     private val options: ImportOptions = ImportOptions(),
     private val progress: (CompensationProgress) -> Unit = {},
     private val report: (String) -> Unit = {},
+    private val running: () -> Boolean = { true },
 ) {
     /** Imports the unresolved executions not yet imported, and marks the import complete. */
     suspend fun importAll(): CompensationProgress {
@@ -307,6 +308,10 @@ internal class CompensationImporter(
             checkpoints.update { it.with(checkpoint) }
             if (!checkpoint.completed) {
                 progress(checkpoint.progress())
+                stopIfAsked(running) {
+                    "the 9.x compensation imported up to the execution ${checkpoint.after}, " +
+                        importResumes(options.dryRun, options.restart)
+                }
             }
         }
         return checkpoint.progress().also(progress)
@@ -406,6 +411,7 @@ internal class CompensationComparison(
     private val ledger: suspend () -> FailureLedger,
     private val pageSize: Int,
     private val report: (String) -> Unit = {},
+    private val running: () -> Boolean = { true },
 ) {
     suspend fun compare(): CompensationComparisonResult {
         var result = CompensationComparisonResult(0, 0, 0)
@@ -414,6 +420,12 @@ internal class CompensationComparison(
             val page = blocking { source.unresolved(after, pageSize) }
             page.filter { plan.compensation.covers(it.function) }.forEach { result = compare(it, result) }
             after = page.lastOrNull()?.id
+            if (page.isNotEmpty()) {
+                stopIfAsked(running) {
+                    "the 9.x compensation compared up to the execution $after: its comparison records no position, so " +
+                        "the next compare compares it again from the first execution"
+                }
+            }
         } while (page.isNotEmpty())
         var stale = 0L
         plan.compensation.importedEntries(ledger(), source, pageSize) { entry, execution ->
