@@ -118,6 +118,20 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
         }
 
     @Test
+    fun `a group whose first chunk fails before it is sent, whatever it throws, is thrown`(): Unit = runBlocking {
+        // Nothing of the call was sent: its failure is thrown, of any class.
+        val context = PostgresFixture.newContext()
+        val defect = RuntimeException("The pool's hook failed.")
+        PostgresFixture.log(1, context, listOf("order"))
+        val source = connections(PostgresFixture.dataSource, AtomicInteger(), failing = 1, defect)
+        val log = PostgresEventLog(source, context, 1)
+        val order = AggregateType(context, "order")
+        val streams = (1..3).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) }
+        // Coroutines' stack-trace recovery may throw a copy: its message is the failure's.
+        assertThrownBy<RuntimeException> { runBlocking { log.appendAll(streams) } }.hasMessage(defect.message)
+    }
+
+    @Test
     fun `a group whose statement fails once sent, whatever it throws, is unknown for every stream`(): Unit =
         runBlocking {
             // Not an SQLException, in the call's first chunk: once its statement was sent it may have committed.

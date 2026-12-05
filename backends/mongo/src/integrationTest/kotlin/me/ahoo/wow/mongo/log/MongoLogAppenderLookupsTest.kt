@@ -33,11 +33,12 @@ class MongoLogAppenderLookupsTest : MongoLogFixtures() {
     fun `a lookup of whether a stream landed that fails leaves it unknown, and the call goes on`(): Unit =
         runBlocking {
             // The driver refuses the oversized document as it reaches it, after the batches before it went: whether
-            // each stream landed is looked up, and the first lookup fails. A batch before it may have gone, so the
-            // stream is unknown, never thrown over what that batch committed.
+            // the streams landed is looked up, and the lookup fails, read again a stream at a time, and the first
+            // stream's fails. A batch before it may have gone, so it is unknown, never thrown over what that batch
+            // committed.
             val context = MongoLogFixture.newContext()
             var wrote = false
-            var failed = false
+            var failed = 0
             val client = faulty(
                 many = { documents, insert ->
                     try {
@@ -47,8 +48,8 @@ class MongoLogAppenderLookupsTest : MongoLogFixtures() {
                     }
                 },
                 find = {
-                    if (wrote && !failed) {
-                        failed = true
+                    if (wrote && failed < 2) {
+                        failed++
                         throw MongoException(QUOTA_EXCEEDED, "failed once after a write")
                     }
                 },
@@ -62,7 +63,7 @@ class MongoLogAppenderLookupsTest : MongoLogFixtures() {
             val outcomes = log.appendAll(
                 listOf(Append.of(before), Append.of(big), Append.of(stream(type.ref("tenant", "after")))),
             )
-            failed.assert().isTrue()
+            failed.assert().isEqualTo(2)
             outcomes[0].assert().isInstanceOf(AppendOutcome.Unknown::class.java)
             outcomes[1].assert().isInstanceOf(AppendOutcome.Rejected::class.java)
             outcomes[2].assert().isInstanceOf(AppendOutcome.Committed::class.java)

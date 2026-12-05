@@ -248,12 +248,13 @@ internal class MongoLogAppender(
         ) {
             // The insert that failed wrote nothing: no member without an outcome lands now. Those already in [gaps]
             // (held behind one of their aggregate that did not commit, or read as not landed) no write carried: they
-            // keep no outcome, answered as such ([appendGroup]); the others, not tried, are unknown.
+            // keep no outcome, answered as such ([appendGroup]). Of the others, not tried or their position taken,
+            // each aggregate's first is unknown and its later ones keep no outcome, answered behind it.
             val untried = members.filter { outcomes[it.index] == null && it !in gaps }
             untried.forEach { gaps.add(it, GAP_FAILED) }
             gaps.write()
             if (outcomes.none { it.mayHaveCommitted() }) throw failure
-            untried.forEach { outcomes[it.index] = AppendOutcome.Unknown(failure) }
+            untried.distinctBy { it.stream.ref }.forEach { outcomes[it.index] = AppendOutcome.Unknown(failure) }
             return
         }
         gaps.write()
@@ -324,6 +325,12 @@ internal class MongoLogAppender(
             // A later batch's failure, thrown alone, leaves the batches before it written (#8068).
             if (!maySplit(collection, members)) throw failure
             return landedOf(collection, members, gaps, deadline, thrown = failure)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // A later batch's step may fail outside the driver's own errors.
+            failure: RuntimeException,
+        ) {
+            if (!maySplit(collection, members)) throw failure
+            return landedOf(collection, members, gaps, deadline, thrown = failure)
         }
         // Ordered, the insert stopped at its first failure: the members after it were not tried.
         val reached = if (ordered) (failures.keys.minOrNull()?.plus(1) ?: members.size) else members.size
@@ -335,20 +342,29 @@ internal class MongoLogAppender(
     /**
      * The outcomes of [members] after an `insertMany` the driver may have sent in several batches failed part way, the
      * batches before the failure written: a member that landed is committed, the others are appended again alone, and
-     * one whose read fails is unknown. [thrown], when a batch failed rather than a document the driver refused before
-     * sending it, is thrown again when no member landed: no batch wrote one.
+     * one whose read fails is unknown. Their positions are read with one `find`, and only when it fails one a member,
+     * so that a read that fails leaves unknown only its own member. [thrown], when a batch failed rather than a
+     * document the driver refused before sending it, is thrown again when no member landed: no batch wrote one.
      */
     private fun landedOf(
         collection: AggregateCollection,
         members: List<Member>,
         gaps: Gaps,
         deadline: AppendDeadline,
-        thrown: MongoException?,
+        thrown: RuntimeException?,
     ): List<Pair<Member, AppendOutcome?>> {
+        val read = try {
+            landed(collection, members, deadline)
+        } catch (
+            @Suppress("TooGenericExceptionCaught", "SwallowedException") // Read again, a member at a time.
+            failure: RuntimeException,
+        ) {
+            null
+        }
         var written = false
         val outcomes = members.map { member ->
             val landed = try {
-                landed(collection, member, deadline)
+                read?.contains(member.index) ?: landed(collection, member, deadline)
             } catch (
                 @Suppress("TooGenericExceptionCaught") // A member before it may have committed: never thrown.
                 failure: RuntimeException,
@@ -451,6 +467,18 @@ internal class MongoLogAppender(
                 deadline,
             )
         }
+
+    /** The indexes of [members] whose streams are at their positions, read with one `find`. */
+    private fun landed(collection: AggregateCollection, members: List<Member>, deadline: AppendDeadline): Set<Int> {
+        val positions = members.associateBy { positionId(lookups.partitionOf(it.stream.ref), it.sequence) }
+        val partitions = members.map { lookups.partitionOf(it.stream.ref) }.distinct()
+        val found = deadline.of(collection.committed)
+            .find(Filters.and(Filters.`in`(PARTITION, partitions), Filters.`in`(ID, positions.keys)))
+            .projection(Projections.include(REQUEST_ID))
+            .associate { it.getLong(ID) to it.getString(REQUEST_ID) }
+        return positions.filter { (id, member) -> found[id] == member.stream.requestId }.values
+            .mapTo(HashSet()) { it.index }
+    }
 
     /** Whether [member]'s stream is at its position: the document there has its request. */
     private fun landed(collection: AggregateCollection, member: Member, deadline: AppendDeadline): Boolean {

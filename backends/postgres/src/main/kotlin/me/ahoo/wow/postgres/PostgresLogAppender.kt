@@ -243,9 +243,9 @@ internal class PostgresLogAppender(
 
     /**
      * The outcomes of [group]'s streams whose type is not in [refusals], in one statement ([appendGroupsIn]), [sending]
-     * told before it is sent; null for the refused streams, and no statement when every stream is.
+     * told as it is sent; null for the refused streams, and no statement when every stream is.
      */
-    private inline fun appendTaken(
+    private fun appendTaken(
         connection: Connection,
         parts: List<Int>,
         group: List<Append>,
@@ -256,8 +256,7 @@ internal class PostgresLogAppender(
         val outcomes = arrayOfNulls<AppendOutcome>(group.size)
         val taken = group.indices.filter { group[it].stream.ref.type !in refusals }
         if (taken.isNotEmpty()) {
-            sending()
-            appendGroupsIn(connection, taken.map { parts[it] }, taken.map { group[it] }, marks)
+            appendGroupsIn(connection, taken.map { parts[it] }, taken.map { group[it] }, marks, sending)
                 .forEachIndexed { at, outcome -> outcomes[taken[at]] = outcome }
         }
         return outcomes.asList()
@@ -290,6 +289,7 @@ internal class PostgresLogAppender(
         parts: List<Int>,
         group: List<Append>,
         marks: StoreCallMarks?,
+        sending: () -> Unit,
     ): List<AppendOutcome> {
         val across = parts.distinct().size > 1
         val tablesOf = group.map { catalog.tableOf(connection, it.stream.ref.type) }
@@ -299,14 +299,15 @@ internal class PostgresLogAppender(
         val arrays = across && group.size > arraysAbove
         val rows = try {
             if (arrays) {
-                runGroupArrays(connection, this.tables.appendGroupAcrossArrays(tables), branches, parts, group, marks)
+                val sql = this.tables.appendGroupAcrossArrays(tables)
+                runGroupArrays(connection, sql, branches, parts, group, marks, sending)
             } else {
                 val sql = if (across) {
                     this.tables.appendGroupAcross(tables, branches)
                 } else {
                     this.tables.appendGroup(parts[0], tables, branches)
                 }
-                runGroup(connection, sql, across, parts, group, marks)
+                runGroup(connection, sql, across, parts, group, marks, sending)
             }
         } catch (failure: PSQLException) {
             if (arrays) unbound(failure, group.size)
@@ -315,6 +316,8 @@ internal class PostgresLogAppender(
             val definite = PostgresFailures.isRefused(failure) || failure.sqlState == DEADLOCK_DETECTED ||
                 tables.any { constraint == it.versionKey || constraint == it.requestKey }
             if (!definite) throw failure
+            // Its streams are appended again by statements of their own, sent at once.
+            sending()
             return if (across) {
                 appendByPartition(connection, parts, group, marks)
             } else {
@@ -358,6 +361,7 @@ internal class PostgresLogAppender(
         parts: List<Int>,
         group: List<Append>,
         marks: StoreCallMarks?,
+        sending: () -> Unit,
     ): List<Pair<Int, Long?>> = connection.prepareStatement(sql).use { statement ->
         group.forEachIndexed { index, entry ->
             if (across) {
@@ -373,6 +377,7 @@ internal class PostgresLogAppender(
                 )
             }
         }
+        sending()
         marks?.sent()
         statement.executeQuery().use { rows ->
             rows.map { it.getInt("version") to it.getLong("sequence").takeUnless { _ -> it.wasNull() } }
@@ -399,10 +404,12 @@ internal class PostgresLogAppender(
         parts: List<Int>,
         group: List<Append>,
         marks: StoreCallMarks?,
+        sending: () -> Unit,
     ): List<Pair<Int, Long?>> = connection.prepareStatement(sql).use { statement ->
         statement.setArray(1, connection.createArrayOf("int4", branches.toTypedArray()))
         statement.setArray(2, connection.createArrayOf("int4", parts.toTypedArray()))
         logRows.bindStreamArrays(statement, connection, 3, group)
+        sending()
         marks?.sent()
         statement.executeQuery().use { rows ->
             rows.map { it.getInt("version") to it.getLong("sequence").takeUnless { _ -> it.wasNull() } }
@@ -419,7 +426,8 @@ internal class PostgresLogAppender(
         val outcomes = arrayOfNulls<AppendOutcome>(group.size)
         group.indices.groupBy { parts[it] }.values.forEach { indexes ->
             val partition = indexes.map { group[it] }
-            appendGroupsIn(connection, indexes.map { parts[it] }, partition, marks).forEachIndexed { at, outcome ->
+            // Told sent already, before the group's statements a partition at a time.
+            appendGroupsIn(connection, indexes.map { parts[it] }, partition, marks) {}.forEachIndexed { at, outcome ->
                 outcomes[indexes[at]] = outcome
             }
         }

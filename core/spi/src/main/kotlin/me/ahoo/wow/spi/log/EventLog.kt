@@ -89,9 +89,9 @@ interface EventLog {
      * outcomes do not depend on another's: a stream that does not commit stops only its own aggregate's later streams.
      *
      * A failure of the store is thrown only while nothing of the call may have been written. Once any stream of the
-     * call may have committed, the call returns an outcome for every stream: a stream whose write failed, and those
-     * after it that were not tried, are [AppendOutcome.Unknown], so that a caller never answers a committed stream as
-     * one that wrote nothing.
+     * call may have committed, the call returns an outcome for every stream: a stream whose write failed, and the other
+     * aggregates' streams after it that were not tried, are [AppendOutcome.Unknown], so that a caller never answers a
+     * committed stream as one that wrote nothing.
      */
     suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         val failed = HashMap<AggregateRef, AppendOutcome>()
@@ -100,7 +100,10 @@ interface EventLog {
         return streams.map { next ->
             val stream = next.stream
             failed[stream.ref]?.let { return@map it }
-            stopped?.let { return@map AppendOutcome.Unknown(it) }
+            stopped?.let { cause ->
+                // Not tried: its aggregate's later streams, which no write carries either, follow it.
+                return@map AppendOutcome.Unknown(cause).also { failed[stream.ref] = notAppendedAfter(stream, it) }
+            }
             val outcome = try {
                 append(stream, next.transport)
             } catch (cancelled: CancellationException) {

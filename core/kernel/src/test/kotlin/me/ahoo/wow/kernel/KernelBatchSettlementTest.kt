@@ -466,6 +466,16 @@ class KernelBatchSettlementTest {
         }
 
     @Test
+    fun `a command behind a stream that surely did not commit, committed itself, is answered committed`() = runTest {
+        // A log that holds the second stream though it refused the first: what it holds is never compensated.
+        create()
+        log.script = { streams -> listOf(AppendOutcome.Conflict(1)) + log.commit(streams).drop(1) }
+        val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+        outcomes[1].outcome().assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        undone.assert().describedAs("an undo for a stream the log holds").doesNotContain("b")
+    }
+
+    @Test
     fun `behind a committed stream, an unknown one stops the batch and the unknown after it is answered unknown`() =
         runTest {
             create()
