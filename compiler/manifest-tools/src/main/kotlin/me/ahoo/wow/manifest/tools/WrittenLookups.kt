@@ -83,10 +83,11 @@ internal class WrittenLookups(
      * half built. The reader's, because without it a run of this module's tests, which overflows many times, ran out
      * of its heap; Jackson's deserializer cache drops a half-built deserializer itself.
      */
-    // The one error caught, at every call that builds. The walk itself never recurses without end: it answers a type
-    // whose arguments grow ([GrowingTypes]) before it goes on to it, so an overflow met here is Jackson's own.
+    // The one error caught, at every call that builds, [GrowingTypes]' own serializers included. The walk itself never
+    // recurses without end: it answers a type whose arguments grow ([GrowingTypes]) before it goes on to its
+    // properties, so an overflow met here is Jackson's own.
     @Suppress("SwallowedException")
-    private inline fun <T> built(block: () -> T): T? = try {
+    fun <T> built(block: () -> T): T? = try {
         attempt(block)
     } catch (refused: StackOverflowError) {
         overflows++

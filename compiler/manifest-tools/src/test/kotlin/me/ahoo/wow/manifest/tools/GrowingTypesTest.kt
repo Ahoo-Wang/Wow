@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAutoDetect
+import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonIgnoreType
@@ -35,7 +36,10 @@ import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.module.SimpleModule
 import tools.jackson.databind.ser.std.ToStringSerializer
+import tools.jackson.databind.util.StdConverter
+import java.util.Optional
 
 /** Its arguments grow through its supertype, which holds it back under the supertype's argument. */
 class GtThroughSuper<T> : GtSuper<List<T>>()
@@ -213,6 +217,88 @@ class GtWholeReader : ValueDeserializer<GtWrittenWhole<*>>() {
         GtWrittenWhole<String>(null, null).also { p.skipChildren() }
 }
 
+/** Written whole by a serializer of its property's own, read by the reader's own reader of its type: grown so. */
+class GtWrittenOnlyWhole<T>(
+    val value: T?,
+    @get:JsonSerialize(using = ToStringSerializer::class)
+    val next: GtWrittenOnlyWhole<List<T>>?,
+)
+
+/** A concrete class read `as` its subclass, through which it grows: the walk never takes the class it is read as. */
+@JsonDeserialize(`as` = GtReadAsSub.Sub::class)
+open class GtReadAsSub<T>(val value: T?) {
+    class Sub<T>(value: T?, val next: GtReadAsSub<List<T>>?) : GtReadAsSub<T>(value)
+}
+
+/** Grown through an `Optional` only read, whose content its property reads by a deserializer of its own. */
+class GtReadRefWhole<T>(val value: T?) {
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @set:JsonDeserialize(contentUsing = GtRefReader::class)
+    var next: Optional<GtReadRefWhole<List<T>>> = Optional.empty()
+}
+
+class GtRefReader : ValueDeserializer<GtReadRefWhole<*>>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): GtReadRefWhole<*> =
+        GtReadRefWhole<String>(null).also { p.skipChildren() }
+}
+
+/** A list Jackson writes and reads as a bean (`Shape.POJO`): its arguments grow through its own property. */
+@JsonFormat(shape = JsonFormat.Shape.POJO)
+open class GtPage<T> : ArrayList<T>() {
+    var next: GtPage<List<T>>? = null
+}
+
+/** A concrete class that lists a subtype but has no type id: the walk never takes the subtype it would grow through. */
+@JsonSubTypes(JsonSubTypes.Type(GtSubNode::class))
+open class GtBaseNode<T>(val value: T?)
+
+class GtSubNode<T>(value: T?, val next: GtBaseNode<List<T>>?) : GtBaseNode<T>(value)
+
+/** Grown only through properties written and read by converters of their own: a value's, a list's elements'. */
+class GtConverted<T>(
+    val value: T?,
+    @get:JsonSerialize(converter = GtToText::class)
+    @param:JsonDeserialize(converter = GtFromText::class)
+    val next: GtConverted<List<T>>?,
+    @get:JsonSerialize(contentConverter = GtToText::class)
+    @param:JsonDeserialize(contentConverter = GtFromText::class)
+    val nexts: List<GtConverted<List<T>>>,
+)
+
+class GtToText : StdConverter<Any, String>() {
+    override fun convert(value: Any): String = "converted"
+}
+
+class GtFromText : StdConverter<String, GtConverted<*>>() {
+    override fun convert(value: String): GtConverted<*> = GtConverted<String>(null, null, emptyList())
+}
+
+/** Grown only through the class its property is read `as`, a subclass nothing else names. */
+class GtReadRefined<T>(
+    val value: T?,
+    @param:JsonDeserialize(`as` = GtReadRefined::class)
+    val next: GtReadRefinedBase<List<T>>?,
+) : GtReadRefinedBase<T>
+
+interface GtReadRefinedBase<T>
+
+/** Grown only through a property of a type a mapper's configuration may ignore ([GtOverriddenKind]). */
+class GtHoldsOverridden<T>(val value: T?) {
+    val deeper: GtOverriddenKind<GtHoldsOverridden<List<T>>>? = null
+}
+
+class GtOverriddenKind<X>(val value: X?)
+
+/** Grown through an `Optional` whose content its property writes by a serializer of its own, read nowhere. */
+class GtRefWhole<T>(val value: T?) {
+    @get:JsonSerialize(contentUsing = ToStringSerializer::class)
+    val next: Optional<GtRefWhole<List<T>>>
+        get() = Optional.empty()
+}
+
+/** Grown through a creator parameter of an ignored type: the writer leaves it out, the reader reads it. */
+class GtCreatesIgnoredType<T>(val value: T?, val deeper: GtIgnoredKind<GtCreatesIgnoredType<List<T>>>?)
+
 abstract class GtMixedInMixIn {
     @field:JsonProperty("next")
     private val next: Any? = null
@@ -241,6 +327,23 @@ class GrowingTypesTest {
     }
 
     @Test
+    fun `a class a module of the writer's writes whole does not grow, and grows without that module`() {
+        val written = StateJson.mapper.rebuild()
+            .addModule(SimpleModule().addSerializer(GtAutoDetected::class.java, ToStringSerializer.instance))
+            .build()
+        growingTypes(written).isGrowing(GtAutoDetected::class.java).assert().isFalse()
+        growingTypes().isGrowing(GtAutoDetected::class.java).assert().isTrue()
+    }
+
+    @Test
+    fun `a property of a type the mappers' configuration ignores grows no class`() {
+        val ignoring = StateJson.mapper.rebuild()
+            .withConfigOverride(GtOverriddenKind::class.java) { it.setIsIgnoredType(true) }
+            .build()
+        growingTypes(ignoring).isGrowing(GtHoldsOverridden::class.java).assert().isFalse()
+    }
+
+    @Test
     fun `a class judged after another that reaches it gets the same answer`() {
         val types = growingTypes()
         types.isGrowing(WoDeepHolder::class.java).assert().isFalse()
@@ -254,8 +357,8 @@ class GrowingTypesTest {
         internal fun growingTypes(writer: JsonMapper = StateJson.mapper, reader: JsonMapper = writer): GrowingTypes {
             val writing = writer._serializationContext()
             val reading = reader._deserializationContext()
-            val factory = writer.rebuild().serializerFactory()
-            return GrowingTypes(writing, reading, WrittenHierarchies(writing, reading), factory)
+            val lookups = WrittenLookups(writer, reader, writing, reading)
+            return GrowingTypes(writing, reading, WrittenHierarchies(writing, reading), writer, lookups)
         }
 
         @JvmStatic
@@ -297,15 +400,29 @@ class GrowingTypesTest {
             GtBuilt::class.java to true,
             GtRefined::class.java to true,
             GtListed::class.java to true,
+            GtReadRefined::class.java to true,
+            // Through a list's own property where Jackson writes the list as a bean; a reference's content, which the
+            // walk reads as the content's own type though the property writes it by a serializer of its own.
+            GtPage::class.java to true,
+            GtRefWhole::class.java to true,
+            GtReadRefWhole::class.java to true,
+            // Through a property read by the reader's own reader of its type, though written whole.
+            GtWrittenOnlyWhole::class.java to true,
+            GtHoldsOverridden::class.java to true,
+            // Not through a subtype of a class without a type id, which the walk never takes.
+            GtBaseNode::class.java to false,
+            GtReadAsSub::class.java to false,
             GtSecondary::class.java to false,
             GtFieldIgnored::class.java to false,
             GtClassIgnored::class.java to false,
             GtOnlyValue::class.java to false,
             GtHoldsIgnoredType::class.java to false,
+            GtCreatesIgnoredType::class.java to true,
             GtIncluded::class.java to false,
             // Written whole: by serializers of a property's own (writer and reader), or by its class's own.
             GtWrittenWhole::class.java to false,
             GtElementsWhole::class.java to false,
+            GtConverted::class.java to false,
             WoCoded::class.java to false,
             WoValued::class.java to false,
             JavaSupplied::class.java to false,

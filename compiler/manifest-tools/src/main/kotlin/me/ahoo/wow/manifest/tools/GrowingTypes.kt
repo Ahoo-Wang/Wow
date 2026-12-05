@@ -20,7 +20,7 @@ import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.BeanPropertyDefinition
-import tools.jackson.databind.ser.SerializerFactory
+import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.ser.bean.BeanSerializerBase
 import tools.jackson.databind.type.PlaceholderForType
 import tools.jackson.databind.util.IgnorePropertiesUtil
@@ -41,19 +41,24 @@ import tools.jackson.databind.util.IgnorePropertiesUtil
  * What a class holds is what the walk goes on to: Jackson's own introspection of the class with each parameter bound to
  * a placeholder, through [writing]'s and [reading]'s configurations, so their visibility, ignorals, creators, mix-ins
  * and `@JsonAutoDetect` decide it, and a supertype's members come with the class's arguments. That is a container's or
- * a reference's content; else the types of the members of each property the writer writes, unless whole (by a
- * serializer of the property's own, a container's elements by its `contentUsing`), and of each the reader reads (a
- * builder's, where the reader builds the class) under a name no writer writes, each also as its annotations refine it,
- * with the subtypes a property lists, none where the writer writes the class whole; and the classes a value of it is
- * written and read as ([WrittenHierarchies]), bound as the walk binds a branch. A type a class holds is read at any
- * depth, an argument of an argument included.
+ * a reference's content, unless the writer writes it as a bean (`Shape.POJO`); else the types of the members of each
+ * property the writer writes and of each the reader reads (a builder's, where the reader builds the class), unless the
+ * property writes or reads it whole ([isWrittenWhole], [isReadWhole]), each also as its annotations refine it, with the
+ * subtypes a property lists, none where the writer writes the class whole; and, where the walk takes a union (an open
+ * type, a type id), the classes a value of it is written and read as ([WrittenHierarchies]), bound as the walk binds a
+ * branch. A type a class holds is read at any depth, an argument of an argument included. What Jackson builds here, it
+ * builds under [lookups]' guard.
  */
 internal class GrowingTypes(
     private val writing: SerializationContext,
     private val reading: DeserializationContext,
     private val hierarchies: WrittenHierarchies,
-    private val factory: SerializerFactory,
+    writer: JsonMapper,
+    private val lookups: WrittenLookups,
 ) {
+    /** The writer's serializer factory, its modules' serializers and modifiers applied. */
+    private val factory = writer.rebuild().apply { saveStateApplyModules() }.serializerFactory()
+
     private val growing = HashMap<Class<*>, Boolean>()
 
     /** Whether Jackson would build an ever deeper type of [type] as it resolves it, judged once and kept. */
@@ -61,15 +66,6 @@ internal class GrowingTypes(
         if (type !in growing) analyse(type)
         return growing.getValue(type)
     }
-
-    /**
-     * Whether the writer writes a value of [type] property by property, building its properties' types: by the
-     * serializer its factory creates for the type, not yet resolved. A value written whole (by a serializer of its
-     * class's own, a module's, a converter, its `@JsonValue`) builds none of them.
-     */
-    private fun isWrittenByProperties(type: JavaType): Boolean =
-        attempt { factory.createSerializer(writing, type, writing.lazyIntrospectBeanDescription(type), null) }
-            .let { it == null || it is BeanSerializerBase }
 
     /** A class's type parameter: a node of the graph. */
     private data class Parameter(val owner: Class<*>, val index: Int)
@@ -86,8 +82,8 @@ internal class GrowingTypes(
             // A class judged before had every class it reaches judged with it, so no cycle passes through it now.
             if (type in growing || !reached.add(type) || isPlatform(type)) continue
             // Each parameter bound to a placeholder of its own: where it stands in a type the class holds is an edge.
-            val own = type.typeParameters.indices.map(::PlaceholderForType)
-            heldBy(boundBy(type, own)).forEach { occurrences(it, type, own, edges, pending) }
+            val own = attempt { type.typeParameters.indices.map(::PlaceholderForType) }.orEmpty()
+            attempt { heldBy(boundBy(type, own)) }.orEmpty().forEach { occurrences(it, type, own, edges, pending) }
         }
         val grown = grownOf(edges)
         reached.forEach { growing[it] = it in grown }
@@ -103,31 +99,44 @@ internal class GrowingTypes(
 
     /** The types the walk goes on to from a value of [type], as Jackson reads them. */
     private fun heldBy(type: JavaType): List<JavaType> = buildList {
-        if (type.isContainerType || type.isReferenceType) {
+        // The serializer the writer's factory creates for the type, not yet resolved: by properties, or whole (a
+        // serializer of its class's own, a module's, a converter, its `@JsonValue`), which builds none of them.
+        val serializer = lookups.built {
+            factory.createSerializer(writing, type, writing.lazyIntrospectBeanDescription(type), null)
+        }
+        if ((type.isContainerType || type.isReferenceType) && serializer !is BeanSerializerBase) {
             addAll(listOfNotNull(type.keyType, type.contentType))
             return@buildList
         }
-        // A value written whole holds no property the walk goes on to, only the classes it is written and read as.
-        if (isWrittenByProperties(type)) addAll(propertiesHeldBy(type))
-        // The classes it is written and read as, bound as the walk binds a branch.
-        (hierarchies.leavesOf(type.rawClass, null) + hierarchies.readClassesOf(type, null, null)).distinct()
+        // One refused is taken as written by properties: the walk may yet find its serializer at a position.
+        if (serializer == null || serializer is BeanSerializerBase) addAll(propertiesHeldBy(type))
+        // The classes it is written and read as, where the walk takes a union, bound as the walk binds a branch.
+        val open = hierarchies.isOpen(type)
+        val leaves = if (open || attempt { writing.findTypeSerializer(type) } != null) {
+            hierarchies.leavesOf(type.rawClass, null)
+        } else {
+            emptyList()
+        }
+        (leaves + if (open) hierarchies.readClassesOf(type, null, null) else emptyList()).distinct()
             .filter { it != type.rawClass }
             .forEach { leaf -> attempt { typeFactory.constructSpecializedType(type, leaf) }?.let(::add) }
     }
 
     /**
-     * The types of [type]'s properties the walk goes on to: each the writer writes, unless by a serializer of the
-     * property's own (written whole), and each the reader reads under a name no writer writes (one it writes is walked
-     * as written); each also as its annotations refine it, with the subtypes the property lists.
+     * The types of [type]'s properties the walk goes on to: each the writer writes and each the reader reads, unless
+     * the property writes or reads it whole; each also as its annotations refine it, with the subtypes the property
+     * lists. A property read under a written name is read too: at a position whose writer leaves the name out (a
+     * property's `@JsonIgnoreProperties`), the walk goes on to it as only read.
      */
     private fun propertiesHeldBy(type: JavaType): List<JavaType> = buildList {
         val writes = attempt { writing.introspectBeanDescription(type) }
             ?.let { keptOf(it, writing, forWriter = true) }.orEmpty()
-        val written = writes.mapTo(HashSet()) { it.name }
+            .filterNot { isWrittenWhole(writing, it.accessor) }
         val description = attempt { reading.introspectBeanDescription(type) }
         val reads = (listOfNotNull(description) + listOfNotNull(description?.let(::builderOf)))
-            .flatMap { keptOf(it, reading, forWriter = false) }.filter { it.name !in written }
-        (writes.filterNot(::isWrittenWhole) + reads).flatMap(::membersOf).forEach { (member, held) ->
+            .flatMap { keptOf(it, reading, forWriter = false) }
+            .filterNot { isReadWhole(reading, it.primaryMember, it.primaryType) }
+        (writes + reads).flatMap(::membersOf).forEach { (member, held) ->
             add(held)
             attempt { writing.annotationIntrospector.refineSerializationType(writing.config, member, held) }?.let(::add)
             attempt { reading.annotationIntrospector.refineDeserializationType(reading.config, member, held) }
@@ -135,18 +144,6 @@ internal class GrowingTypes(
             addAll(listedAt(held, member))
         }
     }
-
-    /**
-     * Whether the writer writes [definition]'s value by a serializer of the property's own, or each element of its
-     * container by the property's `contentUsing`, building none of it. Not a reference's content: the walk reads it as
-     * the content's own type.
-     */
-    private fun isWrittenWhole(definition: BeanPropertyDefinition): Boolean = attempt {
-        val accessor = definition.accessor ?: return@attempt null
-        val introspector = writing.annotationIntrospector
-        introspector.findSerializer(writing.config, accessor)
-            ?: introspector.findContentSerializer(writing.config, accessor)?.takeIf { accessor.type.isContainerType }
-    } != null
 
     /** The builder the reader builds a value of [reads]' class with, bound by its arguments as Jackson binds it. */
     private fun builderOf(reads: BeanDescription): BeanDescription? {
@@ -158,7 +155,8 @@ internal class GrowingTypes(
 
     /**
      * The properties of [description] the writer ([forWriter]) or the reader keeps, as its factory does: not those its
-     * class's ignorals or inclusions leave out, nor one of a type [context]'s configuration ignores.
+     * class's ignorals or inclusions leave out, nor one of a type [context]'s configuration ignores, but for the
+     * reader's creator parameter, which its factory keeps of any type (`filterBeanProps`).
      */
     private fun keptOf(
         description: BeanDescription,
@@ -176,7 +174,7 @@ internal class GrowingTypes(
         // Jackson refuses a class whose properties conflict as it collects them: it holds none it goes on to.
         return attempt { description.findProperties() }.orEmpty().filterNot { property ->
             IgnorePropertiesUtil.shouldIgnore(property.name, ignored, included) ||
-                attempt { property.rawPrimaryType }?.let { raw ->
+                (forWriter || !property.hasConstructorParameter()) && attempt { property.rawPrimaryType }?.let { raw ->
                     config.getConfigOverride(raw).isIgnoredType ?: attempt {
                         config.annotationIntrospector.isIgnorableType(config, context.introspectClassAnnotations(raw))
                     }
