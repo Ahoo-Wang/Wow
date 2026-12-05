@@ -3736,6 +3736,7 @@ const enCatalogue: {
     'label.record.detail.loading': string;
     'label.record.detail.missing': string;
     'label.record.detail.partial': string;
+    'label.record.detail.other-running': string;
     'label.record.detail.other': string;
     'label.record.detail.element': string;
     'label.record.detail.retry': string;
