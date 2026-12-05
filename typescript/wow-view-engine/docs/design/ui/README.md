@@ -109,7 +109,7 @@
 
 ## 输入法组字的键不是命令
 
-组字期间，Enter 接受读音、Esc 撤掉候选、方向键在候选里走，这些键归输入法，不归它所在的字段：在键上提交、取消或挪焦点的处理，先问 `isComposingKey`（`ui/kit/composing.ts`），是就不动（#7922）。判定是 `isComposing || keyCode === 229`，两个信号缺一不可：Chrome 与 Firefox 发确认那一下时 `isComposing` 为真；WebKit（Safari）先结束组字、在 `compositionend` 之后才发确认的 keydown，此时 `isComposing` 已为假，只剩 `keyCode` 还是 229。只读 `isComposing` 会放过 Safari 的确认键。React 的合成事件没有 `isComposing`，读它的 `nativeEvent`。问它的有：`isPlainEnter`（筛选编辑器、数值列表、候选输入、检索框）、动作对话框、新建分析与另存为的标题、就地改名（`RenameInput`）、卡片改名、列宽、跳页、字段选择器的检索（Enter 勾选唯一一项，↓ 进列表）、铺满视图的 Esc。按钮、行、单选格、分隔条上的键不问：那里没有组字。原生 `<form>` 的隐式提交是浏览器的，由 keypress 触发，组字的键不发 keypress。（见 test/imeKeys.test.tsx）
+组字期间，Enter 接受读音、Esc 撤掉候选、方向键在候选里走，这些键归输入法，不归它所在的字段：在键上提交、取消或挪焦点的处理，先问 `isComposingKey`（`ui/kit/composing.ts`），是就不动（#7922）。判定是 `isComposing || keyCode === 229`，两个信号缺一不可：Chrome 与 Firefox 发确认那一下时 `isComposing` 为真；WebKit（Safari）先结束组字、在 `compositionend` 之后才发确认的 keydown，此时 `isComposing` 已为假，只剩 `keyCode` 还是 229。只读 `isComposing` 会放过 Safari 的确认键。React 的合成事件没有 `isComposing`，读它的 `nativeEvent`。问它的有：`isPlainEnter`（筛选编辑器、数值列表、候选输入、检索框）、动作对话框、新建分析与另存为的标题、就地改名（`RenameInput`）、卡片改名、列宽、跳页、字段选择器的检索（Enter 勾选唯一一项，↓ 进列表）、时刻的小时格（打满一个小时就跳到分钟，在数字抬起时）、铺满视图的 Esc。按钮、行、单选格、分隔条上的键不问：那里没有组字。对话框自己的 Esc 与下拉框（`Combobox`）自己的键归 Base UI，它们已经认组字（对话框的关闭连 Safari 迟到的 `compositionend` 也认，下拉框的输入跳过 229）。代价：组字之外送 `keyCode` 229 的 Enter（个别 Android 软键盘可能如此）也不算命令，要按按钮——Base UI 的下拉框本来就是这样。原生 `<form>` 的隐式提交是浏览器的，由 keypress 触发，组字的键不发 keypress。（见 test/imeKeys.test.tsx）
 
 ## 版式：三块、一套间距、一种选项控件
 

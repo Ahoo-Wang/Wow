@@ -42,6 +42,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryViewStore, ViewEngine } from '../src/index.js';
 import { useFilterEditor } from '../src/react/index.js';
 import { FilterPanel } from '../src/ui/index.js';
+import { FilterValueEditor } from '../src/ui/filter/FilterValueEditor.js';
+import type { FilterValue, ValueCandidateSource } from '../src/index.js';
+import userEvent from '@testing-library/user-event';
 import { CardName } from '../src/ui/analysis/CardMenu.js';
 import { WidthInput } from '../src/ui/columns/WidthInput.js';
 import { NewAnalysisDialog } from '../src/ui/dashboard/NewAnalysisDialog.js';
@@ -114,6 +117,8 @@ describe('isPlainEnter, which the filter editor and the search box ask', () => {
 interface Place {
   field: HTMLElement;
   acted(): number;
+  /** The event the field acts on; a keydown unless it says otherwise. */
+  on?: 'keyDown' | 'keyUp';
 }
 
 function Dialog(props: Omit<ComponentProps<typeof NewAnalysisDialog>, 'open'>) {
@@ -291,6 +296,80 @@ function fieldSearch(key: 'Enter' | 'ArrowDown'): () => Promise<Place> {
   };
 }
 
+/**
+ * The hour of a time of day: a whole hour typed moves the keyboard on to
+ * the minutes, on the digit's way up.
+ */
+async function timeHour(): Promise<Place> {
+  function Host() {
+    const [value, setValue] = useState<FilterValue>({
+      type: 'absolute',
+      from: '2026-09-20',
+    } as never);
+    return (
+      <ViewSurface>
+        <FilterValueEditor
+          kind="datetime"
+          editor={{ input: 'date', withTime: true }}
+          value={value}
+          label="Signed"
+          onChange={setValue}
+        />
+      </ViewSurface>
+    );
+  }
+  render(<Host />);
+  fireEvent.click(screen.getByRole('button', { name: /^Signed: / }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Set a time' }));
+  const field = screen.getByRole('textbox', { name: 'Time hour' });
+  fireEvent.change(field, { target: { value: '12' } });
+  const minute = screen.getByRole('textbox', { name: 'Time minute' });
+  return {
+    field,
+    on: 'keyUp',
+    acted: () => (document.activeElement === minute ? 1 : 0),
+  };
+}
+
+/**
+ * A list of values typed in as chips, with the list shut: Enter adds what
+ * was typed. Written by hand, or over the field's own values.
+ */
+function chips(over: 'typed' | 'suggested'): () => Promise<Place> {
+  return async () => {
+    const changes: FilterValue[] = [];
+    const candidates: ValueCandidateSource = {
+      field: 'processor',
+      search: () => Promise.resolve({ values: [], complete: true }),
+    };
+    function Host() {
+      const [value, setValue] = useState<FilterValue>([]);
+      return (
+        <ViewSurface>
+          <FilterValueEditor
+            kind="string"
+            editor={{ input: 'text', multiple: true }}
+            value={value}
+            label="processor"
+            {...(over === 'suggested' ? { candidates } : {})}
+            onChange={next => {
+              changes.push(next);
+              setValue(next);
+            }}
+          />
+        </ViewSurface>
+      );
+    }
+    render(<Host />);
+    const user = userEvent.setup();
+    const field = screen.getByRole('combobox');
+    await user.type(field, 'RareSaga');
+    // The list shut: Enter is the box's own, not the list's.
+    await user.keyboard('{Escape}');
+    return { field, acted: () => changes.length };
+  };
+}
+
 const PLACES: [string, string, () => Promise<Place>][] = [
   ['the new analysis’s title (#7922)', 'Enter', newAnalysisTitle],
   ['the save-as title', 'Enter', saveAsTitle],
@@ -306,21 +385,24 @@ const PLACES: [string, string, () => Promise<Place>][] = [
     'ArrowDown',
     fieldSearch('ArrowDown'),
   ],
+  ['the hour of a time of day, moving on', '2', timeHour],
+  ['a value typed as a chip', 'Enter', chips('typed')],
+  ['a value typed beside the field’s own', 'Enter', chips('suggested')],
 ];
 
 describe.each(PLACES)('%s', (_name, key, open) => {
   it.each(COMPOSING)(
     `leaves ${key} to the input method %s`,
     async (_, init) => {
-      const { field, acted } = await open();
+      const { field, acted, on = 'keyDown' } = await open();
       await act(async () => {
-        fireEvent.keyDown(field, { key, ...init });
+        fireEvent[on](field, { key, ...init });
       });
       expect(acted()).toBe(0);
 
       // Outside a composition the same key is the field's.
       await act(async () => {
-        fireEvent.keyDown(field, { key });
+        fireEvent[on](field, { key });
       });
       await waitFor(() => expect(acted()).toBe(1));
     },
