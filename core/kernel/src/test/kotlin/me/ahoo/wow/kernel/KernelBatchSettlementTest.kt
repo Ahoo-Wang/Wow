@@ -1,0 +1,319 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.kernel
+
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
+import java.io.IOException
+
+/**
+ * Each command of a kernel batch is settled by its own fate (#7891, #7506, #7925): one whose stream is surely not
+ * appended runs its compensations, one whose stream may have committed does not, and what a command's compensations
+ * meet reaches its own answer or the log, never another command's answer.
+ */
+class KernelBatchSettlementTest {
+    /** The products whose undo ran, in order. */
+    private val undone = mutableListOf<String>()
+
+    /** What a product's undo throws, when it fails. */
+    private val undoFailures = HashMap<String, Throwable>()
+
+    /** What a product's decide function does once it registered its undo, before it decides. */
+    private val onDecide = HashMap<String, () -> Unit>()
+
+    private val model = aggregate<CartState>("example", "cart") {
+        initial { CartState(it.id) }
+        decide<CreateCart>(Creation.REQUIRED) { _, command -> Decision.events(CartCreated(command.owner)) }
+        decide<AddItem> { _, command ->
+            val product = command.productId
+            onAppendFailure {
+                undone += product
+                undoFailures[product]?.let { throw it }
+            }
+            onDecide[product]?.invoke()
+            Decision.events(ItemAdded(product, command.quantity))
+        }
+        evolve<CartCreated> { owner = it.owner }
+        evolve<ItemAdded> { items[it.productId] = (items[it.productId] ?: 0) + it.quantity }
+    }
+
+    private val ref = model.type.ref("tenant", "cart-1")
+    private val log = ScriptedLog()
+    private val kernel = Kernel(log, options = KernelOptions(recentRequests = 256))
+    private var sequence = 0
+
+    private fun queued(product: String, requestId: String = "request-${++sequence}") =
+        QueuedCommand(Command("command-${++sequence}", requestId, ref, AddItem(product, 1)))
+
+    private suspend fun create() {
+        kernel.execute(model, Command("create", "create", ref, CreateCart("alice")))
+    }
+
+    private fun BatchOutcome.outcome(): CommandOutcome = (this as BatchOutcome.Done).outcome
+
+    private suspend fun versions(): List<Int> = log.versions(ref)
+
+    @Test
+    fun `a batch cancelled between two decisions compensates every command it decided`() = runTest {
+        create()
+        val outcome = CompletableDeferred<Result<List<BatchOutcome>>>()
+        var lane: Job? = null
+        launch {
+            lane = coroutineContext[Job]
+            outcome.complete(
+                runCatching {
+                    kernel.executeBatch(
+                        model,
+                        listOf(queued("a"), queued("b"), queued("c")),
+                        // Cancelled once the second is decided: the cancellation lands in the third's preparation.
+                        appending = { stream, _ -> if (stream.version == 3) lane?.cancel() },
+                    )
+                },
+            )
+        }
+        outcome.await().exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+        versions().assert().containsExactly(1)
+        // The third was not decided, so it registered nothing.
+        undone.assert().containsExactly("a", "b")
+    }
+
+    @Test
+    fun `a batch abandoned between two decisions answers the first command with its own undo's failure alone`() =
+        runTest {
+            create()
+            undoFailures["a"] = IllegalStateException("undo-a")
+            undoFailures["b"] = IllegalStateException("undo-b")
+            val abort = IllegalStateException("abort")
+            val logged = kernelWarnings {
+                val thrown = assertThrows<IllegalStateException> {
+                    kernel.executeBatch(
+                        model,
+                        listOf(queued("a"), queued("b"), queued("c")),
+                        appending = { stream, _ -> if (stream.version == 3) throw abort },
+                    )
+                }
+                thrown.assert().isSameAs(abort)
+                thrown.suppressed.map { it.message }.assert().containsExactly("undo-a")
+            }
+            undone.assert().containsExactly("a", "b")
+            logged.assert().contains("undo-b")
+            versions().assert().containsExactly(1)
+        }
+
+    @Test
+    fun `a command cancelled while deciding in a batch logs its undo's failure, not the first command's answer`() =
+        runTest {
+            create()
+            undoFailures["c"] = IllegalStateException("undo-c")
+            var lane: Job? = null
+            onDecide["c"] = {
+                lane?.cancel()
+                throw CancellationException("lane stopped")
+            }
+            val outcome = CompletableDeferred<Result<List<BatchOutcome>>>()
+            val logged = kernelWarnings {
+                launch {
+                    lane = coroutineContext[Job]
+                    outcome.complete(runCatching { kernel.executeBatch(model, listOf(queued("a"), queued("c"))) })
+                }.join()
+            }
+            outcome.await().exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+            undone.assert().containsExactlyInAnyOrder("a", "c")
+            logged.assert().contains("undo-c")
+            versions().assert().containsExactly(1)
+        }
+
+    @Test
+    fun `an error deciding a command of a batch compensates it and every command decided before it`() = runTest {
+        create()
+        onDecide["c"] = { throw AssertionError("decide-c") }
+        assertThrows<AssertionError> { kernel.executeBatch(model, listOf(queued("a"), queued("b"), queued("c"))) }
+        undone.assert().containsExactlyInAnyOrder("a", "b", "c")
+        versions().assert().containsExactly(1)
+    }
+
+    @Test
+    fun `a command that fails deciding in a batch logs its undo's failure, which nobody is answered with`() =
+        runTest {
+            create()
+            undoFailures["b"] = IllegalStateException("undo-b")
+            onDecide["b"] = { throw UnsupportedOperationException("decide-b") }
+            val logged = kernelWarnings {
+                val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+                (outcomes[0].outcome() as CommandOutcome.Committed).stream.version.assert().isEqualTo(2)
+                outcomes[1].assert().isEqualTo(BatchOutcome.Again)
+            }
+            undone.assert().containsExactly("b")
+            logged.assert().contains("undo-b")
+        }
+
+    @Test
+    fun `an append that throws answers each command with the append's failure, no other command's undo in it`() =
+        runTest {
+            create()
+            undoFailures["a"] = IllegalStateException("undo-a")
+            undoFailures["b"] = IllegalStateException("undo-b")
+            log.failure = IOException("unreachable")
+            val logged = kernelWarnings {
+                val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+                outcomes.forEach { outcome ->
+                    val failure = (outcome as BatchOutcome.Failed).failure
+                    failure.message.assert().isEqualTo("unreachable")
+                    failure.suppressed.assert().describedAs("another command's undo").isEmpty()
+                }
+            }
+            undone.assert().containsExactly("a", "b")
+            logged.assert().contains("undo-a", "undo-b")
+        }
+
+    @Test
+    fun `an append of one command that throws answers it with its own undo's failure`() = runTest {
+        create()
+        undoFailures["a"] = IllegalStateException("undo-a")
+        log.failure = IOException("unreachable")
+        // The same request ends the batch: the batch appends the first command's stream alone.
+        val outcomes = kernel.executeBatch(model, listOf(queued("a", "same"), queued("b", "same")))
+        val failure = (outcomes[0] as BatchOutcome.Failed).failure
+        failure.message.assert().isEqualTo("unreachable")
+        failure.suppressed.map { it.message }.assert().containsExactly("undo-a")
+        outcomes[1].assert().isEqualTo(BatchOutcome.Again)
+    }
+
+    @Test
+    fun `a fatal error of one command's undo leaves no other command uncompensated`() = runTest {
+        create()
+        undoFailures["a"] = OutOfMemoryError("fatal")
+        log.failure = IOException("unreachable")
+        assertThrows<OutOfMemoryError> { kernel.executeBatch(model, listOf(queued("a"), queued("b"))) }
+        undone.assert().containsExactly("a", "b")
+    }
+
+    @Test
+    fun `a command behind a stream that stays unknown, unknown itself, is answered unknown and not compensated`() =
+        runTest {
+            create()
+            val cause = IOException("connection reset")
+            log.script = { streams -> streams.map { AppendOutcome.Unknown(cause) } }
+            log.readFailure = IOException("still unreachable")
+            val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+            outcomes.forEach { it.outcome().assert().isInstanceOf(CommandOutcome.Unknown::class.java) }
+            undone.assert().describedAs("an undo for a commit that may have happened").isEmpty()
+        }
+
+    @Test
+    fun `a command behind an unknown stream whose slot another stream holds is compensated and runs again`() =
+        runTest {
+            create()
+            log.script = { streams ->
+                // Another node took version 2 meanwhile: the batch's group commits nothing, answered unknown.
+                log.takeSlot(ref, 2)
+                streams.map { AppendOutcome.Unknown(IOException("connection reset")) }
+            }
+            val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+            // The first, a conflict once read again, is decided again alone and commits.
+            (outcomes[0].outcome() as CommandOutcome.Committed).stream.version.assert().isEqualTo(3)
+            outcomes[1].assert().isEqualTo(BatchOutcome.Again)
+            undone.assert().containsExactly("a", "b")
+        }
+
+    @Test
+    fun `a command behind an unknown stream that the backend refused is compensated and runs again`() = runTest {
+        create()
+        val cause = IOException("connection reset")
+        log.script = { listOf(AppendOutcome.Unknown(cause), AppendOutcome.Rejected(IllegalStateException("refused"))) }
+        log.readFailure = IOException("still unreachable")
+        val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+        outcomes[0].outcome().assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+        outcomes[1].assert().isEqualTo(BatchOutcome.Again)
+        undone.assert().containsExactly("b")
+    }
+
+    /** The messages of the kernel's warnings and of their failures, logged while [block] runs. */
+    private suspend fun kernelWarnings(block: suspend () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(Kernel::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == Level.WARN }
+            .flatMap { listOfNotNull(it.formattedMessage, it.throwableProxy?.message) }
+    }
+
+    /**
+     * An in-memory log whose appendAll fails with [failure] or answers what [script] says, writing nothing, and whose
+     * readEntries fails with [readFailure], when set.
+     */
+    private class ScriptedLog(private val delegate: EventLog = InMemoryEventLog()) : EventLog by delegate {
+        var failure: Exception? = null
+        var script: (suspend (List<Append>) -> List<AppendOutcome>)? = null
+        var readFailure: Exception? = null
+
+        override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+            failure?.let { throw it }
+            script?.let { return it(streams) }
+            return delegate.appendAll(streams)
+        }
+
+        override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
+            readFailure?.let { failure -> flow<LogEntry> { throw failure } }
+                ?: delegate.readEntries(ref, fromVersion, toVersion)
+
+        /** Appends another request's stream at [version] of [ref], as another node would. */
+        suspend fun takeSlot(ref: AggregateRef, version: Int) {
+            delegate.append(
+                EventStreamRecord(
+                    ref = ref,
+                    version = version,
+                    commandId = "other",
+                    requestId = "other",
+                    commandType = "example.cart.AddItem",
+                    commitTime = 1L,
+                    events = listOf(EventRecord("example.cart.ItemAdded", 1, """{"productId":"x","quantity":1}""")),
+                    scope = Scope.NONE,
+                ),
+            )
+        }
+
+        suspend fun versions(ref: AggregateRef): List<Int> = delegate.read(ref).toList().map { it.version }
+    }
+}
