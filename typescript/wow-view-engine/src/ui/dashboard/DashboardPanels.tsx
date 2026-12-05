@@ -256,8 +256,21 @@ export interface ImagePanelProps {
   title?: string;
 }
 
-/** A board's image panel: a picture, optionally a link. */
-export function ImagePanel({
+/**
+ * A board's image panel: a picture, optionally a link.
+ *
+ * That the picture did not arrive is true of one address. A panel whose
+ * address is replaced (「改内容…」, the same panel, so the same instance) is
+ * the picture of another address, tried afresh: the address keys the part
+ * that holds the failure, so the failure goes with the address it was for,
+ * and an error the old load raises late lands on nothing.
+ */
+export function ImagePanel({ src, ...rest }: ImagePanelProps) {
+  return <AddressedImage key={src} src={src} {...rest} />;
+}
+
+/** The picture of one address, and whether it arrived (`ImagePanel`). */
+function AddressedImage({
   src,
   alt: givenAlt,
   fit = 'contain',

@@ -61,10 +61,19 @@ export function overlaid<T extends object>(value: T, patch: Partial<T>): T {
  * look against its view's.
  */
 export function sameJson(a: unknown, b: unknown): boolean {
-  return JSON.stringify(keysInOrder(a)) === JSON.stringify(keysInOrder(b));
+  return canonicalJson(a) === canonicalJson(b);
 }
 
-/** A JSON value with its object keys in one order, for `sameJson`. */
+/**
+ * A plain JSON value as one string, its object keys in one order: two
+ * values `sameJson` holds equal give the same string. For a value kept as a
+ * key, compared at every render.
+ */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(keysInOrder(value));
+}
+
+/** A JSON value with its object keys in one order, for `canonicalJson`. */
 function keysInOrder(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(keysInOrder);
   if (value === null || typeof value !== 'object') return value;

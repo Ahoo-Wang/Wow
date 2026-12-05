@@ -15,6 +15,7 @@ import { createElement } from 'react';
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   renderHook,
   screen,
@@ -56,7 +57,11 @@ vi.mock('../src/ui/dashboard/DashboardPanels.js', async importOriginal => {
   return {
     ...original,
     ContentPanel(props: Parameters<typeof original.ContentPanel>[0]) {
-      if (props.panel.kind === 'markdown' && props.panel.content === 'BOOM')
+      if (
+        (props.panel.kind === 'markdown' &&
+          props.panel.content.startsWith('BOOM')) ||
+        (props.panel.kind === 'image' && props.panel.alt === 'BOOM')
+      )
         throw new Error('markdown exploded');
       return createElement(original.ContentPanel, props);
     },
@@ -307,7 +312,7 @@ describe('the dashboard panel boundaries', () => {
     await act(async () => {
       await Promise.resolve();
     });
-    return () => view.result.current;
+    return Object.assign(() => view.result.current, { runtime });
   }
 
   it('keeps a panel that fails to draw from taking the others with it', async () => {
@@ -350,5 +355,182 @@ describe('the dashboard panel boundaries', () => {
     expect(failures).toEqual([
       expect.objectContaining({ boundary: 'panel', panelId: 'boom' }),
     ]);
+  });
+
+  /**
+   * A content panel's failure is its content's (#7921): 「改内容…」 puts
+   * another content in the same panel, so in the same card and boundary,
+   * and that content is drawn afresh. No shipped content is known to throw;
+   * the panel part above is a test double that does.
+   */
+  describe('a content panel whose content threw', () => {
+    const boom = {
+      id: 'boom',
+      kind: 'markdown' as const,
+      content: 'BOOM',
+      layout: { x: 0, y: 0, w: 6, h: 4 },
+    };
+
+    async function drawn() {
+      const controller = await openDashboard(
+        dashboardConfig({ panels: [boom] }),
+      );
+      const failures: RenderFailure[] = [];
+      const grid = (dashboard = controller()) => (
+        <ViewSurface>
+          <DashboardGrid
+            dashboard={dashboard}
+            onRenderFailure={f => failures.push(f)}
+          />
+        </ViewSurface>
+      );
+      const view = render(grid());
+      const redraw = (dashboard = controller()) =>
+        view.rerender(grid(dashboard));
+      act(() => controller.runtime.setBuilding(true));
+      redraw();
+      return { controller, failures, redraw };
+    }
+
+    it('draws a replaced content, and leaves the failure behind', async () => {
+      const { controller, failures, redraw } = await drawn();
+      expect(screen.getByRole('alert')).toBeTruthy();
+
+      act(() =>
+        controller.runtime.editPanelContent('boom', { content: '# Fixed' }),
+      );
+      redraw();
+
+      expect(screen.getByRole('heading', { name: 'Fixed' })).toBeTruthy();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(failures).toHaveLength(1);
+    });
+
+    it('says the failure again when the replaced content throws too', async () => {
+      const { controller, failures, redraw } = await drawn();
+
+      act(() =>
+        controller.runtime.editPanelContent('boom', { content: 'BOOM again' }),
+      );
+      redraw();
+
+      expect(screen.getByRole('alert').getAttribute('data-boundary')).toBe(
+        'panel',
+      );
+      expect(failures).toHaveLength(2);
+    });
+
+    it('does not draw the same content again at a render of the board, a move, a rename or an equal panel', async () => {
+      const { controller, failures, redraw } = await drawn();
+
+      redraw();
+      act(() => controller.runtime.place('boom', { x: 6, y: 0, w: 6, h: 4 }));
+      redraw();
+      // A note's title is its card's header, not what the note draws.
+      act(() => controller.runtime.renamePanel('boom', 'Renamed'));
+      redraw();
+      // The board handing over an equal panel anew, its keys in another
+      // order (a store may give them back so), is not a new content.
+      const now = controller();
+      redraw({
+        ...now,
+        panels: now.panels.map(entry => ({
+          ...entry,
+          panel: Object.fromEntries(
+            Object.entries(entry.panel).reverse(),
+          ) as typeof entry.panel,
+        })),
+      });
+
+      expect(screen.getByRole('alert')).toBeTruthy();
+      expect(failures).toHaveLength(1);
+    });
+
+    it('draws a picture again for each field it draws, its title included', async () => {
+      const controller = await openDashboard(
+        dashboardConfig({
+          panels: [
+            {
+              id: 'picture',
+              kind: 'image',
+              src: '/a.png',
+              alt: 'BOOM',
+              layout: { x: 0, y: 0, w: 6, h: 4 },
+            },
+          ],
+        }),
+      );
+      const failures: RenderFailure[] = [];
+      const grid = () => (
+        <ViewSurface>
+          <DashboardGrid
+            dashboard={controller()}
+            onRenderFailure={f => failures.push(f)}
+          />
+        </ViewSurface>
+      );
+      const view = render(grid());
+      act(() => controller.runtime.setBuilding(true));
+      view.rerender(grid());
+      expect(failures).toHaveLength(1);
+
+      const edits = [
+        () => controller.runtime.editPanelContent('picture', { fit: 'cover' }),
+        () =>
+          controller.runtime.editPanelContent('picture', {
+            href: 'https://example.com',
+          }),
+        // A picture's title names its link.
+        () => controller.runtime.renamePanel('picture', 'Floor plan'),
+      ];
+      for (const [done, edit] of edits.entries()) {
+        act(edit);
+        view.rerender(grid());
+        expect(failures).toHaveLength(done + 2);
+      }
+
+      act(() =>
+        controller.runtime.editPanelContent('picture', { alt: 'Plan' }),
+      );
+      view.rerender(grid());
+      expect(screen.getByRole('img', { name: 'Plan' })).toBeTruthy();
+      expect(failures).toHaveLength(4);
+    });
+
+    it('tries the replaced address of an image panel through the grid', async () => {
+      const controller = await openDashboard(
+        dashboardConfig({
+          panels: [
+            {
+              id: 'picture',
+              kind: 'image',
+              src: 'https://example.com/missing.png',
+              alt: 'Floor plan',
+              layout: { x: 0, y: 0, w: 6, h: 4 },
+            },
+          ],
+        }),
+      );
+      const grid = () => (
+        <ViewSurface>
+          <DashboardGrid dashboard={controller()} />
+        </ViewSurface>
+      );
+      const view = render(grid());
+      fireEvent.error(screen.getByRole('img', { name: 'Floor plan' }));
+      expect(screen.queryByRole('img', { name: 'Floor plan' })).toBeNull();
+
+      act(() => controller.runtime.setBuilding(true));
+      act(() =>
+        controller.runtime.editPanelContent('picture', {
+          src: 'https://example.com/found.png',
+        }),
+      );
+      view.rerender(grid());
+
+      expect(
+        screen.getByRole('img', { name: 'Floor plan' }).getAttribute('src'),
+      ).toBe('https://example.com/found.png');
+    });
   });
 });
