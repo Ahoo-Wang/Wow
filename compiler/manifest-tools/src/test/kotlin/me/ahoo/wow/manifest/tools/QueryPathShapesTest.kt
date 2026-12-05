@@ -1023,13 +1023,29 @@ class QueryPathShapesTest {
             ),
             Row(
                 "JavaReadOnlyState",
-                "",
-                listOf("state.id", "state.kept", "state.held", "state.label"),
-                "an ignored setter beside an accessor named explicitly (the read-only idiom) drops the setter alone: " +
-                    "Jackson goes on writing the property, which keeps its constant",
+                """
+                @Target(AnnotationTarget.FUNCTION)
+                @Retention(AnnotationRetention.RUNTIME)
+                @JacksonAnnotationsInside
+                @JsonFormat(shape = JsonFormat.Shape.STRING)
+                annotation class ReadOnlyShape
+                """,
+                listOf(
+                    "state.id",
+                    "state.kept",
+                    "state.held",
+                    "state.label",
+                    "state.shaped",
+                    "state.marked",
+                    "state.bundled",
+                ),
+                "an ignored setter beside an accessor named explicitly (the read-only idiom), or marked so Jackson " +
+                    "infers its name (@JsonFormat), drops the setter alone: Jackson goes on writing the property, " +
+                    "which keeps its constant",
                 java = """
                 package sample;
 
+                import com.fasterxml.jackson.annotation.JsonFormat;
                 import com.fasterxml.jackson.annotation.JsonIgnore;
                 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -1038,6 +1054,9 @@ class QueryPathShapesTest {
                     private String kept = "";
                     @JsonProperty
                     private String held = "";
+                    private String shaped = "";
+                    @JsonFormat(shape = JsonFormat.Shape.STRING)
+                    private String marked = "";
 
                     @JsonProperty
                     public String getKept() { return kept; }
@@ -1050,6 +1069,17 @@ class QueryPathShapesTest {
                     public String getLabel() { return "l"; }
                     @JsonIgnore
                     public void setLabel(String label) { }
+                    @JsonFormat(shape = JsonFormat.Shape.STRING)
+                    public String getShaped() { return shaped; }
+                    @JsonIgnore
+                    public void setShaped(String shaped) { this.shaped = shaped; }
+                    public String getMarked() { return marked; }
+                    @JsonIgnore
+                    public void setMarked(String marked) { this.marked = marked; }
+                    @ReadOnlyShape
+                    public String getBundled() { return "b"; }
+                    @JsonIgnore
+                    public void setBundled(String bundled) { }
 
                     public void onSourcing(JavaReadOnlyStateDone event) { }
                 }

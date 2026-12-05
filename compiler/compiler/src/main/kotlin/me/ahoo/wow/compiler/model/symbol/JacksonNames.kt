@@ -227,12 +227,39 @@ internal fun jsonIgnoredAt(sites: List<KSAnnotated>, problems: MutableList<Strin
     sites.firstNotNullOfOrNull { it.ignoreMark(problems) } == true
 
 /**
- * Whether one of [sites], where Jackson reads a member's name, marks it `@JsonProperty`, with or without a value: an
- * explicit accessor, beside which Jackson drops only an ignored setter and goes on writing the property (the read-only
- * idiom of a named getter and an ignored setter).
+ * Whether one of [sites], where Jackson reads a member's name, carries a mark Jackson takes or infers the name it
+ * writes the member under from ([SERIALIZATION_NAMING_MARKS]), directly or in a bundle (`@JacksonAnnotationsInside`):
+ * an explicit accessor, beside which Jackson drops only an ignored setter and goes on writing the property (the
+ * read-only idiom of a named getter and an ignored setter).
  */
 internal fun jsonNamedExplicitlyAt(sites: List<KSAnnotated>): Boolean =
-    sites.any { site -> site.annotations.any { it.isOf(JsonProperty::class.java.name) } }
+    sites.any { site -> site.annotations.any { it.namesForSerialization(emptySet()) } }
+
+/**
+ * The annotations Jackson 3's `findNameForSerialization` finds a member's name from: `@JsonGetter` and `@JsonProperty`,
+ * with or without a value, and those it infers one from (`ANNOTATIONS_TO_INFER_SER`).
+ */
+private val SERIALIZATION_NAMING_MARKS = setOf(
+    "com.fasterxml.jackson.annotation.JsonGetter",
+    JsonProperty::class.java.name,
+    "tools.jackson.databind.annotation.JsonSerialize",
+    "com.fasterxml.jackson.annotation.JsonSerializeAs",
+    "com.fasterxml.jackson.annotation.JsonView",
+    "com.fasterxml.jackson.annotation.JsonFormat",
+    "com.fasterxml.jackson.annotation.JsonTypeInfo",
+    "com.fasterxml.jackson.annotation.JsonRawValue",
+    "com.fasterxml.jackson.annotation.JsonUnwrapped",
+    "com.fasterxml.jackson.annotation.JsonBackReference",
+    "com.fasterxml.jackson.annotation.JsonManagedReference",
+)
+
+/** Whether this annotation is one of [SERIALIZATION_NAMING_MARKS], or a bundle carrying one at any depth. */
+private fun KSAnnotation.namesForSerialization(seen: Set<KSDeclaration>): Boolean {
+    if (SERIALIZATION_NAMING_MARKS.any { isOf(it) }) return true
+    val bundle = annotationType.resolve().declaration
+    return bundle !in seen && bundle.annotations.any { it.isOf(JacksonAnnotationsInside::class.java.name) } &&
+        bundle.annotations.any { it.namesForSerialization(seen + bundle) }
+}
 
 /**
  * Whether a getter of this property, its own or one it overrides, is marked `@JsonAnyGetter` (#7761): Jackson writes
