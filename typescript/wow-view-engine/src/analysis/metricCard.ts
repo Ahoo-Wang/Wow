@@ -43,6 +43,7 @@ import {
 import { metricReach } from './metricWindow.js';
 import { isAdditiveMetric, readsOffSums } from './additive.js';
 import { yearAgoAlias } from './serverLines.js';
+import { narrowsGroups } from './top.js';
 
 /**
  * What a metric card draws: its value, its change, its target and its trend.
@@ -80,7 +81,12 @@ export interface MetricCardData {
    * before. Absent in the `whole` reading and without a trend.
    */
   period?: MetricPeriod;
-  /** The headline is the whole range, over a trend read as `whole`. */
+  /**
+   * The headline is the whole range, over a trend read as `whole`. Its
+   * `value` is null where the totals row did not answer and the buckets are
+   * not every group (cut by the limit, or 「只保留」 in force): the groups
+   * left out hold what nobody put a number on.
+   */
   whole?: true;
   /**
    * Over a trend read as its last period: the rows stopped at the view's
@@ -161,7 +167,10 @@ export interface MetricPeriod {
  * the whole, it is the totals row when its query ran — the ungrouped
  * aggregation, right for any metric — and otherwise the buckets added up,
  * which validation admits only for a metric read off sums: one that adds,
- * or a ratio of sums, divided from the summed operands (D38).
+ * or a ratio of sums, divided from the summed operands (D38). Added up only
+ * when they are every group: a group the limit cut or 「只保留」 dropped
+ * would count as 0 in the sum, which it is not known to be
+ * (`absenceReader`), so there the whole has no number.
  *
  * Compare and target read the same span as the headline: the same period's
  * row, or the whole. So a comparison with another metric is this period's
@@ -201,7 +210,7 @@ export function metricCard(
     : cut
       ? {}
       : whole || !axis
-        ? (totals ?? summed(config, rows))
+        ? (totals ?? (everyGroup(config, context) ? summed(config, rows) : {}))
         : (last?.row ?? {});
 
   const value = orNull(measure(headline, spec.metric));
@@ -244,6 +253,17 @@ export function metricCard(
     ...(trend && whole ? { whole: true as const } : {}),
     ...(cut ? { cut: { limit: config.limit } } : {}),
   };
+}
+
+/**
+ * Whether the rows are every group there is: none cut by the limit, none
+ * dropped by 「只保留」.
+ */
+function everyGroup(
+  config: AnalysisViewConfig,
+  context: MetricContext,
+): boolean {
+  return context.cutShort !== true && !narrowsGroups(config);
 }
 
 /**
