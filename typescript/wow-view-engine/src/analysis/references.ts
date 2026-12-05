@@ -12,12 +12,15 @@
  */
 
 import type {
+  AnalysisViewConfig,
   CartesianSpec,
+  RecordData,
   ReferenceLine,
   ReferenceStatistic,
 } from '../model/index.js';
 import type { CartesianData } from './cartesian.js';
 import { isPercentStacked } from './chartOptions.js';
+import { currenciesAcross } from './currency.js';
 import type { CartesianGap } from './derived.js';
 
 /**
@@ -74,13 +77,19 @@ export function statistic(
  * is; a statistic is taken of its metric's measured values and stands
  * there. A statistic over a split is left out — the split made one series
  * per value, and one line could not say which it measures — one over a
- * chart of shares, and one over a metric with nothing measured; each says
- * why in `gaps`. A line with neither a value nor a statistic is not drawn
- * (validation refuses it).
+ * chart of shares, one over a metric with nothing measured, and an average
+ * over `rows` in different currencies, money whose currency each record
+ * holds (`currenciesAcross`): a mean adds its points, and a yen day beside
+ * a dollar day does not add. The median stays: it is one of the amounts,
+ * compared the way the marks beside it are. Each says why in `gaps`. A
+ * line with neither a value nor a statistic is not drawn (validation
+ * refuses it).
  */
 export function placeLines(
   spec: CartesianSpec,
   data: CartesianData,
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  rows: readonly RecordData[],
 ): { lines: PlacedLine[]; gaps: CartesianGap[] } {
   const lines: PlacedLine[] = [];
   const gaps: CartesianGap[] = [];
@@ -104,6 +113,13 @@ export function placeLines(
     const values = measured(data, metric).map(point => point.value);
     if (values.length === 0) {
       gaps.push({ kind: line.statistic, metric, gap: 'none-measured' });
+      continue;
+    }
+    if (
+      line.statistic === 'average' &&
+      currenciesAcross(metric, config, rows)
+    ) {
+      gaps.push({ kind: line.statistic, metric, gap: 'not-additive' });
       continue;
     }
     lines.push({ ...line, value: statistic(values, line.statistic) });

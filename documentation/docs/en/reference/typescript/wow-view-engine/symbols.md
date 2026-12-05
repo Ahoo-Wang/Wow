@@ -67,7 +67,7 @@ Every name `@ahoo-wang/wow-view-engine` exports — 432 — with its kind and th
 | `CandlestickData` | interface | What a candlestick chart draws: one candle per period, from the shaped result. | — |
 | `CandlestickSpec` | interface | A candlestick (K 线): how one number moved within each period — where it opened and closed, and how high and low it went — one candle per bucket of one time dimension. | — |
 | `CartesianData` | interface | What a bar, line, area or combo chart draws: the categories, each series' values and the derived lines. | — |
-| `CartesianGap` | type | Something the spec asked the chart to draw that the kernel left out, and why: a derived line (`DerivedGap`), or a statistic reference line over a split or over no measured value. | — |
+| `CartesianGap` | type | Something the spec asked the chart to draw that the kernel left out, and why: a derived line (`DerivedGap`), or a statistic reference line over a split, over a chart of shares, over no measured value, or — an average — over rows in different currencies (`not-additive`, `placeLines`). | — |
 | `CartesianMissing` | type | How a missing point reads: as 0, or as a gap in the line. | — |
 | `CartesianSeries` | interface | One series of a cartesian chart: the metric it plots and how. | — |
 | `CartesianSpec` | interface | A bar, line, area or combo chart's config: the group on the x axis, its series, axes and reference lines. | — |

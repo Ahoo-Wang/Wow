@@ -801,7 +801,7 @@ type CartesianGap = {
 } | {
     kind: 'average' | 'median';
     metric: string;
-    gap: 'split' | 'shares' | 'none-measured';
+    gap: 'split' | 'shares' | 'none-measured' | 'not-additive';
 };
 
 // @public

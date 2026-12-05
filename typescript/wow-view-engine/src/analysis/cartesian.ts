@@ -380,7 +380,7 @@ function drawnOver(
 ): Partial<CartesianData> {
   const spec = config.chart.cartesian;
   if (!spec) return {};
-  const placed = placeLines(spec, data);
+  const placed = placeLines(spec, data, config, rows);
   const derived = deriveLines(config, data, cutShort, rows, whole);
   // Asked for, or what a long row of bars writes in place of a number
   // over each (`peaksOnlyLabels`): the drawing decides which it draws.

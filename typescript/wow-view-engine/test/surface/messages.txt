@@ -1,4 +1,4 @@
-# Message keys — 2233.
+# Message keys — 2234.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -767,6 +767,7 @@ label.chart.gap.not-time
 label.chart.gap.note
 label.chart.gap.shares
 label.chart.gap.split
+label.chart.gap.statistic-not-additive
 label.chart.gap.statistic-split
 label.chart.gap.too-few
 label.chart.gap.unsupported

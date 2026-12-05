@@ -121,8 +121,8 @@ export function gapReason(
 ): string {
   const statistic = gap.kind === 'average' || gap.kind === 'median';
   return messages.label(
-    statistic && gap.gap === 'split'
-      ? 'label.chart.gap.statistic-split'
+    statistic && (gap.gap === 'split' || gap.gap === 'not-additive')
+      ? `label.chart.gap.statistic-${gap.gap}`
       : `label.chart.gap.${gap.gap}`,
     { limit: gap.limit ?? '' },
   );
