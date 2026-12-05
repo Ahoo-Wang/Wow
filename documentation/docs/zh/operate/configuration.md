@@ -55,6 +55,8 @@ Spring 会忽略没有属性绑定的键，所以拼错的键会一声不响地�
 
 键接受不了的值也会阻止启动。Spring Boot 在检查运行之前就绑定宿主的设置，无论是否延迟初始化，所以对 `wow.peers.ordering.timeout: soon`，日志里是 Spring Boot 自己的失败分析 `Failed to bind properties under 'wow.peers.ordering.timeout' to java.time.Duration`，给出属性、它的值和设置它的位置。检查之前没有任何绑定遇到的值，例如在该写映射或嵌套设置的位置写的单个值，由检查在 `Wow configuration values that cannot be read` 下拒绝：它指明键和设置它的属性源，并说明该键接受什么（它的类型、枚举的取值，或应写在其下的键），从不打印值，因为值可能是密钥。
 
+Wow 的设置只用 Spring Boot 自己的转换读取：应用的转换器（`@ConfigurationPropertiesBinding` bean）到不了它们。选择宿主 bean 的条件、宿主的环境后处理器和这项检查都在任何 bean 存在之前读取设置，那时应用的转换器还不存在。只有这种转换器才读得懂的值会阻止启动：由 Spring Boot 的失败分析拒绝，或由检查在 `Wow configuration values that cannot be read` 下拒绝，并说明 Wow 只用 Spring Boot 的转换读取它的设置。请按 Spring Boot 读取的写法写值：时长写成 `30s` 或 `PT30S`，大小写成 `10MB`。只剩一处差异，针对两种读法都接受、读出的结果却不同的值（应用的转换器把 `5` 读作五分钟，而 Spring Boot 把不带单位的数字读作毫秒）：宿主的四个属性 bean，`WowProperties`、`QueryProperties`、`ObservabilityProperties` 和 `QueryStateProperties`，由 Spring Boot 用应用的转换器绑定，按转换器的读法读取；同一个键的其他读取者（条件、后处理器、宿主对键的直接读取）都按 Spring Boot 的读法读取。不要为 Wow 设置所用的类型注册转换器。
+
 以 Wow 分组命名的环境变量（`WOW_KAFKA_…`、`WOW_CLUSTER_…`：键的第一个词），无论大小写，也这样检查：Spring 也读取 `wow_cluster_forwardtimeout`，所以 `wow_cluster_forwardtimout` 和 `WOW_CLUSTER_FORWARDTIMOUT` 一样会被拒绝。Spring 按它的两种形式之一把它读作某个键时，它就是已知的：下划线视为点、省略连字符（`WOW_COSEC_TENANTLEVEL_ROLES`），或者旧形式，把连字符也写成下划线（`WOW_COSEC_TENANT_LEVEL_ROLES`）。所以拼错的 `WOW_CLUSTER_FORWARDTIMOUT` 和 `wow.cluster.forward-timout` 一样会拒绝启动；你自己的变量请起在这些分组之外的名字。两种形式都不是的变量，即有的连字符省略、有的写成下划线（`wow.log.max-poll-interval` 写作 `WOW_LOG_MAX_POLLINTERVAL`），什么也读不到，会被拒绝。第一个词不是分组的变量不受检查，无论后面的词和大小写是什么（`WOW_APP_KAFKA_URL`、`wow_pg_password`）。
 
 环境变量写不出映射项名字里的连字符或点，因为 Spring 把映射之后的第一个词当作那一项：
