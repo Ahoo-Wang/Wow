@@ -162,15 +162,15 @@ internal class Waiting(private val waitId: String, private val state: WaitState,
     fun offer(result: CommandResult): Boolean = synchronized(this) { publish(state.offer(result)).also { hold() } }
 
     /**
-     * Offers [results] in their order, as one: a settlement's hops reached at once and its commit, or the signals of
-     * one request. What a later one of them lets apply is not held for its grace in between ([hold] runs once, at the
-     * end). True when the wait took any of them.
+     * Offers [results] in their order, as one: a settlement's hops reached at once and its commit, or the signals sent
+     * together to this node by its own [LocalSignalSender]. What a later one of them lets apply is not held for its
+     * grace in between ([hold] runs once, at the end).
      */
-    fun offerAll(results: List<CommandResult>): Boolean = synchronized(this) {
-        var took = false
-        results.forEach { took = publish(state.offer(it)) || took }
-        hold()
-        took
+    fun offerAll(results: List<CommandResult>) {
+        synchronized(this) {
+            results.forEach { publish(state.offer(it)) }
+            hold()
+        }
     }
 
     /**
