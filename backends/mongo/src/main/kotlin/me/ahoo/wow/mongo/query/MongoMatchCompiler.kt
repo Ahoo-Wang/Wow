@@ -125,18 +125,22 @@ internal object MongoMatchCompiler {
         else -> false
     }
 
-    /** MongoDB runs at most one `$text` per query, and none beneath `$nor`. */
+    /**
+     * MongoDB runs at most one `$text` per query, and none beneath `$or` or `$nor`: the server cannot plan a `$text`
+     * inside an `$or` unless every branch is indexed in a way it accepts (`NoQueryExecutionPlans`, #7592), and a query
+     * is compiled without reading the collection's other indexes.
+     */
     private fun validateNativeText(filter: FilterExpression) {
         var count = 0
-        fun visit(expression: FilterExpression, underNor: Boolean = false) {
+        fun visit(expression: FilterExpression, underDisjunction: Boolean = false) {
             when (expression) {
-                is SearchFilter -> if (underNor || ++count > 1) {
+                is SearchFilter -> if (underDisjunction || ++count > 1) {
                     throw QueryViolation.StorageUnsupported(
-                        "more than one search filter, or a search filter beneath NOR"
+                        "more than one search filter, or a search filter beneath OR or NOR"
                     ).rejection()
                 }
-                is AndFilter -> expression.operands.forEach { visit(it, underNor) }
-                is OrFilter -> expression.operands.forEach { visit(it, underNor) }
+                is AndFilter -> expression.operands.forEach { visit(it, underDisjunction) }
+                is OrFilter -> expression.operands.forEach { visit(it, true) }
                 is NorFilter -> expression.operands.forEach { visit(it, true) }
                 else -> Unit
             }

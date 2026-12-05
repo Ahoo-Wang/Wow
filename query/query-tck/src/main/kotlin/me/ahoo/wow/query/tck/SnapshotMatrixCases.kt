@@ -427,10 +427,10 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     fun `matrix - a search under OR beside an equality`() = blocking {
         val fixture = given(names("Beta", "Delta", "Gamma"))
         val row = SnapshotMatrixKnown.SEARCH_UNDER_OR
-        val expected = if (fixture.schema.supports(QueryCapability.FULL_TEXT_TERMS)) {
-            SnapshotMatrixKnown.expected(row.key)
-        } else {
-            SnapshotMatrixKnown.SEARCH_REFUSED
+        val expected = when {
+            !fixture.schema.supports(QueryCapability.FULL_TEXT_TERMS) -> SnapshotMatrixKnown.SEARCH_REFUSED
+            SEARCH_UNDER_OR_REFUSED in semanticDivergences -> SnapshotMatrixKnown.STORAGE_REFUSED
+            else -> SnapshotMatrixKnown.expected(row.key)
         }
         cell(row, expected) {
             fixture.ids(OrFilter(listOf(SearchFilter("delta"), EqualFilter(NAME, "Beta")))).sorted()
@@ -528,14 +528,20 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         entryPolicy = QueryEntryPolicy(http = budget),
     )
 
-    internal companion object {
-        val NAME = QueryField("state.name")
-        const val OTHER_TENANT = "tenant2"
-        val QUANTITY = QueryField("state.quantity")
-        val STATUS = QueryField("state.status")
-        val HTTP = QueryCaller(entry = QueryEntry.HTTP)
-        const val LIMIT = 10
-        const val TWO_POW_53 = 9.007199254740992E15
-        const val ONE_THIRD = 0.3333333333333333
+    companion object {
+        /**
+         * For [semanticDivergences]: a store whose server cannot plan a search under an OR, which it refuses before any
+         * request (`storage-unsupported`; MongoDB's `$text`, #7592).
+         */
+        const val SEARCH_UNDER_OR_REFUSED: String = "search.under-or-refused"
+
+        internal val NAME = QueryField("state.name")
+        internal const val OTHER_TENANT = "tenant2"
+        internal val QUANTITY = QueryField("state.quantity")
+        internal val STATUS = QueryField("state.status")
+        internal val HTTP = QueryCaller(entry = QueryEntry.HTTP)
+        internal const val LIMIT = 10
+        internal const val TWO_POW_53 = 9.007199254740992E15
+        internal const val ONE_THIRD = 0.3333333333333333
     }
 }

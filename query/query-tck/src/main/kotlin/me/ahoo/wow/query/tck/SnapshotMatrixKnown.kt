@@ -106,6 +106,9 @@ internal object SnapshotMatrixKnown {
     /** A sort or a filter refused as an expensive operator the entry does not allow. */
     val EXPENSIVE = QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.EXPENSIVE_OPERATOR_DISABLED)
 
+    /** A query the store cannot run, refused before any request. */
+    val STORAGE_REFUSED = QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.STORAGE_UNSUPPORTED)
+
     /** The literal operands of [LITERAL_CONTROLS], each with its label. */
     val LITERALS: List<Pair<String, String>> = listOf("nul" to "a\u0000b", "surrogate" to "a\uD800b")
 
@@ -184,8 +187,8 @@ internal object SnapshotMatrixKnown {
         // A sum of 0.1 equals the operand 0.1, exact or in doubles, and a sum of 0.2 is past it.
         HAVING_DECIMAL_OPERAND.key to rows("eq 0.1 TENTH", "gt 0.1 FIFTH"),
         SEARCH_TERMS.key to rows("beta -delta [beta, delta]", "\"delta\" beta [beta, delta]"),
-        // Rows on every column: no fact of a store says it cannot plan a search under OR yet. #7592 gives MongoDB one
-        // to be refused by at admission (its decision); the row then reads that fact, and MongoDB's entry goes.
+        // Rows where the store plans a search under OR; refused before any request where it cannot
+        // (`SnapshotMatrixCases.SEARCH_UNDER_OR_REFUSED`, MongoDB's, #7592).
         SEARCH_UNDER_OR.key to rows("beta", "delta"),
         // The reference's: a NUL matches nothing; an unpaired surrogate, which is no text, is refused at admission.
         LITERAL_CONTROLS.key to literals("[]"),
@@ -221,7 +224,5 @@ internal object SnapshotMatrixKnown {
         KnownDifference(LITERAL_CONTROLS.key, WowColumns.MONGO, 7594, literals("failed wow.query.failed")),
         // MongoDB's $text reads a leading minus as a negation and quoted text as a phrase.
         KnownDifference(SEARCH_TERMS.key, WowColumns.MONGO, 7591, rows("beta -delta [beta]", "\"delta\" beta [delta]")),
-        // MongoDB admits a search under OR, which its server cannot plan: a 500.
-        KnownDifference(SEARCH_UNDER_OR.key, WowColumns.MONGO, 7592, QueryAnswer.Failed("wow.query.failed")),
     )
 }
