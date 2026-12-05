@@ -94,7 +94,8 @@ export interface FunnelData {
 /**
  * A stage's number, or none where nothing measured it (`unmeasured`): the
  * one way the package reads a stage's value, so the placeholder a stage
- * with no number carries is never read as one (#7900).
+ * with no number carries is never read as one (#7900). A test holds every
+ * reader to it (`test/measuredAccess.test.ts`).
  */
 export function stageValue(stage: FunnelStage): number | null {
   return stage.unmeasured === true ? null : stage.value;

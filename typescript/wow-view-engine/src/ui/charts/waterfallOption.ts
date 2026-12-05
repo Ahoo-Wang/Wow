@@ -132,9 +132,9 @@ export function drawnBars(
       ...(past ? { basis: words.measured } : {}),
     };
   });
-  const partial =
-    data.totalWhole !== true &&
-    data.steps.some(step => stepValue(step) === null);
+  // A sum of the steps measured says so; the data tell it apart from the
+  // whole (`totalPartial`), so the steps are not scanned for it here.
+  const partial = data.totalPartial === true;
   if (data.total !== undefined)
     bars.push({
       name: words.total,
