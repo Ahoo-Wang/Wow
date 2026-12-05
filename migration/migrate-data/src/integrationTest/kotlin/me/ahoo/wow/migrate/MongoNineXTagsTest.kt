@@ -92,7 +92,8 @@ class MongoNineXTagsTest {
         // Another context's, in the same collection.
         stream("other-tags", "other-order", 5, tagsEvent("e-o", """{"region":["east","west"]}"""))
             .replace("example-service", "other-service"),
-        stream("integer-tags", "integer-order", 5, tagsEvent("e-i", integerTags))
+        // At version 1, as the walk in memory finds an instance by its first stream.
+        stream("integer-tags", "integer-order", 1, tagsEvent("e-i", integerTags))
             .replace("example-service", "integer-service"),
     )
 
