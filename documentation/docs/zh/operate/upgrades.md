@@ -393,7 +393,7 @@ CoSec 的设备 ID `CoSec-Device-Id` 不再记入命令的请求事实，除非�
 
 不带 ID 的创建命令在 `<aggregate>/(none)` 上授权和校验：原先匹配节点为它生成的 ID 的 `CommandAuthorizer`、校验器或 CoSec 策略需要随之修改（[动作名称](./security#action-names)）。
 
-在 CoSec 自己决策请求的服务里（`cosec.pipeline.mode` 为 `enforce`），挂载命令的路由现在按命令的动作 `<context>:<command>`、在 `<aggregate>` 与 `<aggregate>/<id>` 上决策，此前按 `http:POST` 在其路径上决策：这类路由需要一条按命令名写的策略，宽泛的 `http:POST` 策略不再放行它（[动作名称](./security#action-names)）。
+在 CoSec 自己决策请求的服务里（`cosec.pipeline.mode` 为 `enforce`），挂载命令的路由现在按命令的动作 `<context>:<command>`、在 `<aggregate>` 与 `<aggregate>/<id>` 上决策，此前按 `http:POST` 在其路径上决策：这类路由需要一条按命令名写、同时写出 `<aggregate>` 与 `<aggregate>/*` 的策略，`http:` 策略不再作用于它：宽泛的 `http:POST` 允许不再放行它，`http:` 上的拒绝也不再拦住它（[动作名称](./security#action-names)）。
 
 以系统所有者身份调用视图存储的调用方（`Wow-Scope` 指定租户 `(platform)` 和所有者 `(system)`，任何调用方都可以指定）按 ID 只能读取系统视图。平台租户共享（`(shared)`）的视图，现在对它回答 `view-store.not-found`，除非有同 ID 的系统视图。以 `(shared)` 以外的保留所有者身份进行的任何调用（跨作用域或开发环境下在任意租户中指定 `(system)` 的调用方）同样如此：按 ID 读取不到共享视图。
 

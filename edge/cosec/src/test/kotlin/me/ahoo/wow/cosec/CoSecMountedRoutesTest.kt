@@ -14,7 +14,6 @@
 package me.ahoo.wow.cosec
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandGateway
 import org.junit.jupiter.api.Test
@@ -62,7 +61,7 @@ class CoSecMountedRoutesTest {
     fun `a broad http POST policy does not cover a mounted command's routes`(id: String) {
         val mounted = Mounted(HTTP_POST)
         mounted.import(id.ifEmpty { null }).assert().isEqualTo(403)
-        mounted.decidedAs().assert().startsWith("shop:ImportCart cart")
+        mounted.decidedAs().assert().isEqualTo(if (id.isEmpty()) "shop:ImportCart cart" else "shop:ImportCart cart/c-1")
     }
 
     @Test
@@ -77,17 +76,18 @@ class CoSecMountedRoutesTest {
         mounted.decidedAs().assert().isEqualTo("shop:ImportCart cart")
     }
 
-    @Test
-    fun `a policy on every action of the context permits it`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["", "c-1"])
+    fun `a policy on every action of the context permits it`(id: String) {
         val shop = """{ "name": "the shop", "effect": "allow", "action": "shop:*" }"""
-        Mounted(shop).import(null).assert().isEqualTo(200)
+        Mounted(shop).import(id.ifEmpty { null }).assert().isEqualTo(200)
     }
 
-    @Test
-    fun `a deny on http POST does not reach it`() {
-        val all = """{ "name": "all", "effect": "allow", "action": "*" }"""
+    @ParameterizedTest
+    @ValueSource(strings = ["", "c-1"])
+    fun `a deny on http POST does not reach it`(id: String) {
         val deny = """{ "name": "no posts", "effect": "deny", "action": "http:POST" }"""
-        Mounted("$all, $deny").import(null).assert().isEqualTo(200)
+        Mounted("$ALL, $deny").import(id.ifEmpty { null }).assert().isEqualTo(200)
     }
 
     @Test
@@ -100,26 +100,31 @@ class CoSecMountedRoutesTest {
     }
 
     @Test
-    fun `an internal command's route is still decided as an unknown path`() {
-        val manifest = cartManifest(mounted = true).let { manifest ->
-            manifest.copyWith(
-                contexts = manifest.contexts.map { context ->
-                    context.copyWith(
-                        aggregates = context.aggregates.map { aggregate ->
-                            aggregate.copyWith(
-                                commands = aggregate.commands.map { it.copyWith(internal = it.name == "AddItem") },
-                            )
-                        },
-                    )
-                },
-            )
-        }
-        val cosec = CoSecPipeline(manifest = manifest)
-        val node = CoSecNode(callers = CoSecCallerResolver(CoSecCallerOptions()), cosec = cosec, mounted = true)
-        val (status, _) =
-            node.post("/shop/cart/c-1/add-item", """{"sku":"s"}""", mapOf("Authorization" to "Bearer alice;acme"))
+    fun `with the authorizer on, a policy on the command by id alone no longer covers the route without an id`() {
+        // An http:POST allow let the pipeline through on main, and the authorizer decided the command on cart/(none),
+        // which cart/* matches. The route without an id is now decided on cart, which cart/* does not match.
+        val byId = """{ "name": "imports", "effect": "allow", "action": "shop:ImportCart", "resource": "cart/*" }"""
+        val opened = """{ "name": "opened", "effect": "allow", "action": "shop:OpenCart", "resource": "cart/*" }"""
+        val statements = "$HTTP_POST, $byId, $opened"
+        Mounted(statements, authorized = true).import(null).assert().isEqualTo(403)
+        Mounted(statements, authorized = true).import("c-1").assert().isEqualTo(200)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["AddItem", "ImportCart"])
+    fun `an internal command's route is still decided as an unknown path`(command: String) {
+        val cosec = CoSecPipeline(manifest = cartManifest(mounted = true, internal = setOf(command)))
+        val node = CoSecNode(
+            callers = CoSecCallerResolver(CoSecCallerOptions()),
+            cosec = cosec,
+            mounted = true,
+            internal = setOf(command),
+        )
+        val path = if (command == "AddItem") "/shop/cart/c-1/add-item" else "/shop/cart/c-1/import-cart"
+        val (status, problem) = node.post(path, """{"sku":"s"}""", mapOf("Authorization" to "Bearer alice;acme"))
         cosec.asked.single().action.assert().isEqualTo("http:POST")
         status.assert().isEqualTo(404)
+        problem!!["detail"].asString().assert().isEqualTo("No route POST $path.")
     }
 
     private companion object {

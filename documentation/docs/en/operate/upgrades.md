@@ -393,7 +393,7 @@ CoSec's device id, `CoSec-Device-Id`, is no longer recorded in a command's reque
 
 A creation without an id is authorized and validated on `<aggregate>/(none)`: a `CommandAuthorizer`, a validator or a CoSec policy that matched the id a node drew for it changes ([Action names](./security#action-names)).
 
-In a service where CoSec decides the requests itself (`cosec.pipeline.mode` `enforce`), a mounted command's routes are now decided as the command's action, `<context>:<command>`, on `<aggregate>` and `<aggregate>/<id>`, where they were decided as `http:POST` on their path: such a route needs a policy by its command name, and a broad `http:POST` policy no longer opens it ([Action names](./security#action-names)).
+In a service where CoSec decides the requests itself (`cosec.pipeline.mode` `enforce`), a mounted command's routes are now decided as the command's action, `<context>:<command>`, on `<aggregate>` and `<aggregate>/<id>`, where they were decided as `http:POST` on their path: such a route needs a policy by its command name that names both `<aggregate>` and `<aggregate>/*`, and no `http:` policy reaches it any more: a broad `http:POST` allow no longer opens it, and an `http:` deny no longer closes it ([Action names](./security#action-names)).
 
 A view store caller acting as the system owner (`Wow-Scope` naming the tenant `(platform)` and the owner `(system)`, which any caller may name) reads only the system views by id. A view the platform tenant shares (`(shared)`) is answered `view-store.not-found` to it now, unless a system view has the same id. The same holds for any call acting as a reserved owner other than `(shared)` (a cross-scope or development caller naming `(system)` in any tenant): it reads no shared view by id.
 

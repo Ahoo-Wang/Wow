@@ -140,14 +140,21 @@ val importer = object : CommandTransformer {
 
 /**
  * The Manifest of [cartModel], or of the cart named [aggregate] of [context], as the compiler writes it: its commands,
- * [ImportCart] mounted when [mounted], `DeleteAggregate`, its rebuild, and jobs.
+ * [ImportCart] mounted when [mounted], the commands [internal] lists `@InternalCommand`, `DeleteAggregate`, its
+ * rebuild, and jobs.
  */
-fun cartManifest(aggregate: String = "cart", context: String = CONTEXT, mounted: Boolean = false): Manifest {
+fun cartManifest(
+    aggregate: String = "cart",
+    context: String = CONTEXT,
+    mounted: Boolean = false,
+    internal: Set<String> = emptySet(),
+): Manifest {
     fun command(name: String, creation: Creation) = CommandManifest(
         name = name,
         schema = Manifest.schemaRef(name),
         creation = creation,
         routes = CommandRoutes.of(context, aggregate, name, creation),
+        internal = name in internal,
     )
     return Manifest(
         service = ServiceInfo("shop-service"),
@@ -168,6 +175,7 @@ fun cartManifest(aggregate: String = "cart", context: String = CONTEXT, mounted:
                                 routes = CommandRoutes.of(context, aggregate, "ImportCart", Creation.NONE, true),
                                 mounted = true,
                                 transformsTo = listOf("$context.$aggregate.OpenCart"),
+                                internal = "ImportCart" in internal,
                             ).takeIf { mounted },
                         ) + listOf(
                             SystemCommands.lifecycle(context, aggregate, SystemCommands.DELETE_AGGREGATE),
@@ -347,7 +355,8 @@ fun editor(): Caller = Caller(
 /**
  * An in-memory node serving [cartModel], or the cart named [aggregate] of [context], behind [wowRoutes], its commands and its state
  * reads, authenticated by [callers] behind CoSec's [cosec]; with the service [routes] of its context, which [handlers]
- * serve, their commands sent through the node's own client; with [ImportCart] mounted, and [importer], when [mounted].
+ * serve, their commands sent through the node's own client; with [ImportCart] mounted, and [importer], when [mounted];
+ * the commands [internal] lists `@InternalCommand`.
  */
 class CoSecNode(
     callers: CallerResolver,
@@ -361,6 +370,7 @@ class CoSecNode(
     routes: List<ServiceRouteManifest> = emptyList(),
     handlers: List<ServiceRouteHandler> = emptyList(),
     mounted: Boolean = false,
+    internal: Set<String> = emptySet(),
 ) {
     private val registry = WaitRegistry()
     private val kernel = Kernel(InMemoryEventLog(partitions = 2))
@@ -374,7 +384,7 @@ class CoSecNode(
         ) +
             listOfNotNull(SnapshotRebuildModel.model(context, setOf(aggregate)).takeIf { rebuilds }),
     )
-    private val manifest = cartManifest(aggregate, context, mounted).let { manifest ->
+    private val manifest = cartManifest(aggregate, context, mounted, internal).let { manifest ->
         manifest.copyWith(contexts = manifest.contexts.map { it.copyWith(routes = routes) })
     }
     private val reads = KernelStateReads(

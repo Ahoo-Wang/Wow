@@ -15,9 +15,11 @@ package me.ahoo.wow.cosec
 
 import me.ahoo.cosec.document.route.Route
 import me.ahoo.cosec.document.route.RouteMap
+import me.ahoo.cosec.document.route.RouteResolution
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.ManifestTree
 import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
 import tools.jackson.databind.json.JsonMapper
 import java.io.File
@@ -39,6 +41,23 @@ class CoSecServiceRouteMapsTest {
     @TestFactory
     fun `CoSec should load every service's route map`(): List<DynamicTest> = routeMaps { path, routes ->
         RouteMap.of(routes.map { RouteMap.Located(it, path) })
+    }
+
+    @Test
+    fun `the payment service's map holds its mounted callback under its command action`() {
+        val path = "examples/eshop/payment/payment-server/manifest/baseline.json"
+        val root = File(requireNotNull(System.getProperty(ROOT)) { "System property $ROOT is not set." })
+        val manifest = ManifestTree.read(json.readValue(File(root, path), Map::class.java), ManifestTree.REFUSE)
+        val mapped = RouteMap.of(CoSecActions.routes(manifest).routes.map { RouteMap.Located(it, path) })
+        fun decided(path: String): String {
+            val resolved = mapped.resolve("POST", path) as RouteResolution.Mapped
+            val resource = resolved.resource.let { if (it.id.isEmpty()) it.type else "${it.type}/${it.id}" }
+            return "${resolved.action.namespace}:${resolved.action.verb} $resource"
+        }
+        decided("/eshop-payment/payment/chargeback-notified").assert()
+            .isEqualTo("eshop-payment:ChargebackNotified payment")
+        decided("/eshop-payment/payment/p-1/chargeback-notified").assert()
+            .isEqualTo("eshop-payment:ChargebackNotified payment/p-1")
     }
 
     /** One test per service's Manifest baseline, of the route map [CoSecActions.routes] makes of it. */

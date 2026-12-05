@@ -127,6 +127,17 @@ class CoSecActionsTest {
     }
 
     @Test
+    fun `a command both mounted and internal is not mapped, as the public port does not serve it`() {
+        val mapped = RouteMap.of(
+            CoSecActions.routes(cartManifest(mounted = true, internal = setOf("ImportCart"))).routes
+                .map { RouteMap.Located(it, "cosec-routes.json") },
+        )
+        mapped.resolve("POST", "/shop/cart/import-cart").assert().isSameAs(RouteResolution.Unmapped)
+        mapped.resolve("POST", "/shop/cart/c-1/import-cart").assert().isSameAs(RouteResolution.Unmapped)
+        mapped.resolve("POST", "/shop/cart/c-1/add-item").assert().isNotSameAs(RouteResolution.Unmapped)
+    }
+
+    @Test
     fun `the queries are not mapped, CoSec reads them on their path`() {
         routes.resolve("GET", "/shop/cart/c-1/state").assert().isSameAs(RouteResolution.Unmapped)
     }
