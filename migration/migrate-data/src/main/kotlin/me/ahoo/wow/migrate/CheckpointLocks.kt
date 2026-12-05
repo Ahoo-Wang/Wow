@@ -110,7 +110,8 @@ internal class FileCheckpointLocks(path: Path, private val holder: CheckpointHol
         }
         val held = mutableListOf<Pair<FileChannel, FileLock>>()
         try {
-            roles.sorted().forEach { role -> held += blocking { lock(role) } }
+            // Kept in the block: a lock taken while the run is cancelled is still released below.
+            roles.sorted().forEach { role -> blocking { held += lock(role) } }
             return block(CheckpointLock.None)
         } finally {
             withContext(NonCancellable) {

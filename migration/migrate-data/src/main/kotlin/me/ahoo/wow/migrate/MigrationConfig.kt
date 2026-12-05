@@ -433,7 +433,8 @@ internal class ConfiguredConnections(
      * Opens one of the target's stores with [open], which creates, checks or shards its schema as [ddl] and [sharding]
      * say: a refusal of the store's (a collection missing under `validate`, one recorded in another format, or sharded
      * by another key) ends the run as a [MigrationException] with the store's text, printed as `FAILED`. Each opener
-     * runs it inside [blocking], on its first use: the schema's statements block, off the run's own thread.
+     * runs it inside [blocking], on its first use: the schema's statements block, off the run's own thread; a later
+     * use finds the store open and stays on its thread.
      */
     private fun <T> opened(open: () -> T): T = try {
         open()
@@ -442,6 +443,10 @@ internal class ConfiguredConnections(
     } catch (refused: IllegalStateException) {
         throw MigrationException("${refused.message}").apply { initCause(refused) }
     }
+
+    /** [store], opened inside [blocking] on its first use; a later use finds it open and stays on its thread. */
+    private suspend fun <T> openedOnce(store: Lazy<T>): T =
+        if (store.isInitialized()) store.value else blocking { store.value }
 
     /** The names of the mapped V10 types of [context]. */
     private fun typesOf(context: String): List<String> = types.filter { it.context == context }.map { it.name }
@@ -466,7 +471,7 @@ internal class ConfiguredConnections(
         }
     }
 
-    override suspend fun logOf(context: String): EventLog = blocking { openLog(context) }
+    override suspend fun logOf(context: String): EventLog = logs[context] ?: blocking { openLog(context) }
 
     private val snapshotStores = ConcurrentHashMap<String, SnapshotStore>()
 
@@ -481,12 +486,13 @@ internal class ConfiguredConnections(
         }
     }
 
-    override suspend fun snapshotStoreOf(context: String): SnapshotStore = blocking { openSnapshotStore(context) }
+    override suspend fun snapshotStoreOf(context: String): SnapshotStore =
+        snapshotStores[context] ?: blocking { openSnapshotStore(context) }
 
     override val reservations: NineXReservationSource =
         MongoNineXReservationSource(sourceClient.getDatabase(config.source.database))
 
-    private val reservationStore: ReservationStore by lazy {
+    private val reservationStore: Lazy<ReservationStore> = lazy {
         opened {
             if (targetClient != null) {
                 MongoReservationStore(targetClient, targetDatabase, ddl = ddl, sharding = sharding)
@@ -497,9 +503,9 @@ internal class ConfiguredConnections(
         }
     }
 
-    override suspend fun reservationStore(): ReservationStore = blocking { reservationStore }
+    override suspend fun reservationStore(): ReservationStore = openedOnce(reservationStore)
 
-    private val checkpointStore: CheckpointStore by lazy {
+    private val checkpointStore: Lazy<CheckpointStore> = lazy {
         opened {
             if (targetClient != null) {
                 MongoCheckpointStore(targetClient, targetDatabase, ddl = ddl).also { it.createSchema() }
@@ -509,9 +515,9 @@ internal class ConfiguredConnections(
         }
     }
 
-    override suspend fun checkpointStore(): CheckpointStore = blocking { checkpointStore }
+    override suspend fun checkpointStore(): CheckpointStore = openedOnce(checkpointStore)
 
-    private val checkpointTable: CheckpointTable by lazy {
+    private val checkpointTable: Lazy<CheckpointTable> = lazy {
         opened {
             if (targetClient != null) {
                 MongoCheckpointTable(targetClient, targetDatabase, ddl = ddl).also { it.createSchema() }
@@ -521,9 +527,9 @@ internal class ConfiguredConnections(
         }
     }
 
-    override suspend fun checkpointTable(): CheckpointTable = blocking { checkpointTable }
+    override suspend fun checkpointTable(): CheckpointTable = openedOnce(checkpointTable)
 
-    private val leaseStore: LeaseStore by lazy {
+    private val leaseStore: Lazy<LeaseStore> = lazy {
         opened {
             if (targetClient != null) {
                 MongoLeaseStore(targetClient, targetDatabase, ddl = ddl).also { it.createSchema() }
@@ -533,7 +539,7 @@ internal class ConfiguredConnections(
         }
     }
 
-    override suspend fun leaseStore(): LeaseStore = blocking { leaseStore }
+    override suspend fun leaseStore(): LeaseStore = openedOnce(leaseStore)
 
     private val compensationClient: MongoClient? = config.compensation?.uri?.let { MongoClients.create(it) }
 
@@ -541,7 +547,7 @@ internal class ConfiguredConnections(
         MongoNineXCompensationSource((compensationClient ?: sourceClient).getDatabase(it.database))
     }
 
-    private val failureLedger: FailureLedger by lazy {
+    private val failureLedger: Lazy<FailureLedger> = lazy {
         val service = config.compensation?.service
             ?: throw MigrationException("The configuration names no 9.x compensation.")
         opened {
@@ -554,7 +560,7 @@ internal class ConfiguredConnections(
         }
     }
 
-    override suspend fun failureLedger(): FailureLedger = blocking { failureLedger }
+    override suspend fun failureLedger(): FailureLedger = openedOnce(failureLedger)
 
     override fun close() {
         if (dataSource.isInitialized()) dataSource.value.close()
