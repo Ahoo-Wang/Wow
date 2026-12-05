@@ -13,9 +13,11 @@
 
 import { useCallback, useMemo } from 'react';
 import type { WaterfallData } from '../../analysis/index.js';
+import { stepValue } from '../../analysis/waterfall.js';
 import { pointAnchor } from '../kit/anchor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { categoryFit } from './cartesianFit.js';
+import { chartNotes } from './ChartNotes.js';
 import { EChart, type ChartClick } from './EChart.js';
 import type { FamilyProps } from './family.js';
 import { faded, type Lit } from './highlight.js';
@@ -29,7 +31,8 @@ import { drawnBars, waterfallOption } from './waterfallOption.js';
  * floating on the running total, the closing total on zero. A pressed step
  * is its group, as a pressed bar is; the total stands for no group and
  * presses nothing. Over rows cut short the total is of the groups shown,
- * which is said over the drawing, as a pie says its shares are.
+ * which is said over the drawing, as a pie says its shares are; so is how
+ * many steps had no number to draw (#7900).
  */
 export function Waterfall({
   data,
@@ -51,6 +54,7 @@ export function Waterfall({
       increase: messages.label('label.chart.waterfall.increase'),
       decrease: messages.label('label.chart.waterfall.decrease'),
       running: messages.label('label.chart.column.running'),
+      basis: messages.label('label.chart.waterfall.total-basis'),
     }),
     [messages],
   );
@@ -108,6 +112,26 @@ export function Waterfall({
     [onPick, data, x],
   );
   const totalled = data.total !== undefined;
+  const unmeasured = data.steps.filter(step => stepValue(step) === null).length;
+  const notes =
+    unmeasured > 0
+      ? [
+          messages.label('label.chart.waterfall.unmeasured', {
+            count: unmeasured,
+          }),
+        ]
+      : [];
+  // The total of the groups shown, over rows cut short; a total that is the
+  // whole the totals row measured is of every group.
+  const basis =
+    cutShort && totalled && data.totalWhole !== true ? (
+      <span
+        data-slot="waterfall-total-basis"
+        className="fve:text-muted-foreground"
+      >
+        {words.basis}
+      </span>
+    ) : undefined;
   return (
     <EChart
       name={name}
@@ -116,23 +140,13 @@ export function Waterfall({
       adapt={adapt}
       onClick={onClick || undefined}
       legend={
-        cutShort && totalled
-          ? {
-              at: 'top',
-              node: (
-                <span
-                  data-slot="waterfall-total-basis"
-                  className="fve:text-muted-foreground"
-                >
-                  {messages.label('label.chart.waterfall.total-basis')}
-                </span>
-              ),
-            }
-          : undefined
+        notes.length > 0
+          ? chartNotes(notes, 'waterfall-notes', basis)
+          : basis && { at: 'top', node: basis }
       }
       data={{
         'data-chart': 'waterfall',
-        'data-marks': data.steps.length + (totalled ? 1 : 0),
+        'data-marks': data.steps.length - unmeasured + (totalled ? 1 : 0),
         'data-total': totalled ? 'on' : 'off',
       }}
     />

@@ -2806,6 +2806,8 @@ const enCatalogue: {
     'label.chart.type.themeRiver': string;
     'label.chart.type.map': string;
     'label.chart.waterfall.total-basis': string;
+    'label.chart.waterfall.unmeasured': string;
+    'label.chart.waterfall.unmeasured-one': string;
     'label.chart.waterfall.increase': string;
     'label.chart.waterfall.decrease': string;
     'label.chart.treemap.omitted': string;
@@ -2822,6 +2824,10 @@ const enCatalogue: {
     'label.chart.radar.omitted-one': string;
     'label.chart.parallel.omitted': string;
     'label.chart.parallel.omitted-one': string;
+    'label.chart.scatter.omitted': string;
+    'label.chart.scatter.omitted-one': string;
+    'label.chart.pie.omitted': string;
+    'label.chart.pie.omitted-one': string;
     'label.chart.gauge.above': string;
     'label.chart.gauge.below': string;
     'label.chart.gauge.reached': string;

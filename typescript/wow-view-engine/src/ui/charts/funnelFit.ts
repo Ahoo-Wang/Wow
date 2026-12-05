@@ -182,6 +182,8 @@ function wordsInside(
   line: number,
   text: Text,
 ): 0 | 1 | 2 {
+  // A stage with no number has no fill to write on (`DrawnStage.width`).
+  if (stage.value === null) return 0;
   if (
     along >= line * 2 + 2 &&
     Math.max(
@@ -220,7 +222,7 @@ export function standing(
     ),
   );
   const top = Math.max(PAD, (height - (count * along + (count - 1) * GAP)) / 2);
-  const longest = Math.max(0, ...stages.map(stage => stage.value));
+  const longest = Math.max(0, ...stages.map(stage => stage.width));
   const drops = Math.max(
     0,
     ...stages.map(stage =>
@@ -238,8 +240,8 @@ export function standing(
       longest > 0 ? (Math.max(0, value) / longest) * wide : 0;
     const extents = stages.map((stage, index) => {
       const start = top + index * (along + GAP);
-      const from = across(stage.value);
-      const to = across(stages[index + 1]?.value ?? stage.value);
+      const from = across(stage.width);
+      const to = across(stages[index + 1]?.width ?? stage.width);
       const lines = wordsInside(
         stage,
         along,
@@ -387,7 +389,7 @@ export function lyingDown(
   );
   const left = Math.max(PAD, (width - (count * along + (count - 1) * GAP)) / 2);
   const top = PAD;
-  const longest = Math.max(0, ...stages.map(stage => stage.value));
+  const longest = Math.max(0, ...stages.map(stage => stage.width));
   // Under the stages: the drops, on up to three lines — the count, the
   // share, and the largest one's words — and, only when some stage's words
   // do not fit inside it, a row of those above them: name, value, share.
@@ -398,8 +400,8 @@ export function lyingDown(
       longest > 0 ? (Math.max(0, value) / longest) * tall : 0;
     const extents = stages.map((stage, index) => {
       const start = left + index * (along + GAP);
-      const from = across(stage.value);
-      const to = across(stages[index + 1]?.value ?? stage.value);
+      const from = across(stage.width);
+      const to = across(stages[index + 1]?.width ?? stage.width);
       const lines = wordsInside(
         stage,
         Math.min(from, to),

@@ -12,6 +12,7 @@
  */
 
 import type { EChartsCoreOption } from 'echarts/core';
+import { stageValue } from '../../analysis/funnel.js';
 import type { FunnelData } from '../../analysis/index.js';
 import type { ChartSpec } from '../../model/index.js';
 import { formatShare } from './axis.js';
@@ -61,8 +62,16 @@ interface DrawnDrop {
 /** One stage as the drawing, the tooltip and the reading table name it. */
 export interface DrawnStage {
   name: string;
-  value: number;
-  /** Its value as its column reads it. */
+  /** Its value; none where nothing measured it (`stageValue`). */
+  value: number | null;
+  /**
+   * How wide it is drawn: its value, or where it has none the width of the
+   * stage before it (0 for the first). The stage before then keeps its
+   * width to its foot, rather than run to a point that would read as
+   * nothing left, and this stage's band is drawn empty (#7900).
+   */
+  width: number;
+  /** Its value as its column reads it; 「—」 where it has none. */
   text: string;
   /** Against the one before it; none after a stage of 0. */
   conversion?: string;
@@ -73,6 +82,8 @@ export interface DrawnStage {
 }
 
 const MINUS = '\u2212';
+/** What a stage with no number says where its number would be. */
+const NONE = '\u2014';
 
 /** The seam between two stages, as the library's own example draws it. */
 export const GAP = 2;
@@ -101,8 +112,11 @@ export function drawnStages(
       : stages.from === 'group'
         ? stages.value
         : stages.items[index]?.metric;
+  let width = 0;
   return data.stages.map((stage, index) => {
     const metric = measured(index);
+    const value = stageValue(stage);
+    width = value ?? width;
     const drop: DrawnDrop | undefined =
       stage.drop === undefined
         ? undefined
@@ -121,8 +135,9 @@ export function drawnStages(
           };
     return {
       name: stageName(stages, index, stage.label, label, column),
-      value: stage.value,
-      text: label(metric, stage.value),
+      value,
+      width,
+      text: value === null ? NONE : label(metric, value),
       ...(stage.conversion === undefined
         ? {}
         : { conversion: formatShare(stage.conversion, locale) }),
@@ -186,7 +201,7 @@ export function funnelOption(
   const stages = drawnStages(data, context);
   const horizontal = spec?.funnel?.orientation === 'horizontal';
   const fill = theme.resolve(color(0));
-  const longest = Math.max(0, ...stages.map(stage => stage.value));
+  const longest = Math.max(0, ...stages.map(stage => stage.width));
   const last = stages[stages.length - 1];
   const series = {
     // The stages' own marks, by the id a board's pressed group is marked
@@ -216,7 +231,15 @@ export function funnelOption(
     data: [
       ...stages.map(stage => ({
         name: stage.name,
-        value: Math.max(0, stage.value),
+        value: Math.max(0, stage.width),
+        // A stage with no number is a band of nothing: its place kept, its
+        // words beside it, no fill to read a width off.
+        ...(stage.value === null
+          ? {
+              itemStyle: { color: 'transparent', borderColor: 'transparent' },
+              emphasis: { disabled: true },
+            }
+          : {}),
       })),
       // The last stage's foot: as wide as the last stage, of no length.
       ...(last === undefined
@@ -224,7 +247,7 @@ export function funnelOption(
         : [
             {
               name: '',
-              value: Math.max(0, last.value),
+              value: Math.max(0, last.width),
               itemStyle: {
                 color: 'transparent',
                 borderColor: 'transparent',

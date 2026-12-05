@@ -13,6 +13,7 @@
 
 import type { EChartsCoreOption } from 'echarts/core';
 import { valueLabelsOn, type WaterfallData } from '../../analysis/index.js';
+import { stepValue } from '../../analysis/waterfall.js';
 import type { ChartSpec } from '../../model/index.js';
 import { categoryFrame } from './categoryFrame.js';
 import type { ColumnTitle, ValueLabel } from './family.js';
@@ -28,13 +29,21 @@ interface WaterfallContext {
   animate: boolean;
   pickable: boolean;
   /** The words the drawing writes itself, in the surface's language. */
-  words: {
-    total: string;
-    increase: string;
-    decrease: string;
-    running: string;
-  };
+  words: WaterfallWords;
 }
+
+/** The words a waterfall writes that are not its data's. */
+export interface WaterfallWords {
+  total: string;
+  increase: string;
+  decrease: string;
+  running: string;
+  /** What the total is of, where that is not every step (`total-basis`). */
+  basis: string;
+}
+
+/** What a bar with no number says where its number would be. */
+const NONE = '\u2014';
 
 /** One bar as drawn: a step, or the closing total. */
 interface DrawnBar {
@@ -45,12 +54,23 @@ interface DrawnBar {
   to: number;
   /** A rise, a fall, or the total the steps arrive at. */
   kind: 'up' | 'down' | 'total';
+  /**
+   * Set on a bar nothing measured — a step, or a total with no step to sum
+   * and no whole (#7900): no bar is drawn, its name stays on the axis, and
+   * its number reads 「—」.
+   */
+  unmeasured?: true;
   /** Its number as a label writes it: a step signed, the total not. */
   text: string;
   /** The same, whole, for the tooltip. */
   whole: string;
   /** The running total after it, whole; a step only. */
   running?: string;
+  /**
+   * What the total is of, said with it wherever it is read: past a step
+   * with no number it is the sum of the steps measured, not the whole.
+   */
+  basis?: string;
 }
 
 /** A change written with its sign: a rise is 「+12」, a fall 「-12」. */
@@ -62,22 +82,44 @@ function signed(value: number, text: string): string {
  * The bars a waterfall draws, in order: one a step, floating from the
  * running total before it to the one after, and — unless the spec asked
  * for none — the total the steps arrive at, standing on zero. A step that
- * changes nothing is a rise of nothing, drawn as a sliver.
+ * changes nothing is a rise of nothing, drawn as a sliver; a step nothing
+ * measured is no bar at all, and the running total steps over it. Past such
+ * a step the total is the whole the totals row measured, else the sum of
+ * the steps measured, which it says (`basis`), else no number.
  */
 export function drawnBars(
   data: WaterfallData,
   { spec, label, words }: Pick<WaterfallContext, 'spec' | 'label' | 'words'>,
 ): DrawnBar[] {
   const alias = spec?.waterfall?.value;
-  const bars: DrawnBar[] = data.steps.map(step => ({
-    name: label(spec?.waterfall?.x, step.x),
-    from: step.start,
-    to: step.end,
-    kind: step.value < 0 ? 'down' : 'up',
-    text: signed(step.value, label(alias, step.value, true)),
-    whole: signed(step.value, label(alias, step.value)),
-    running: label(alias, step.end),
-  }));
+  const bars: DrawnBar[] = data.steps.map(step => {
+    const name = label(spec?.waterfall?.x, step.x);
+    const running = label(alias, step.end);
+    const value = stepValue(step);
+    if (value === null)
+      return {
+        name,
+        from: step.start,
+        to: step.end,
+        kind: 'up',
+        unmeasured: true,
+        text: '',
+        whole: NONE,
+        running,
+      };
+    return {
+      name,
+      from: step.start,
+      to: step.end,
+      kind: value < 0 ? 'down' : 'up',
+      text: signed(value, label(alias, value, true)),
+      whole: signed(value, label(alias, value)),
+      running,
+    };
+  });
+  const partial =
+    data.totalWhole !== true &&
+    data.steps.some(step => stepValue(step) === null);
   if (data.total !== undefined)
     bars.push({
       name: words.total,
@@ -86,6 +128,17 @@ export function drawnBars(
       kind: 'total',
       text: label(alias, data.total, true),
       whole: label(alias, data.total),
+      ...(partial ? { basis: words.basis } : {}),
+    });
+  else if (data.totalUnmeasured === true)
+    bars.push({
+      name: words.total,
+      from: 0,
+      to: 0,
+      kind: 'total',
+      unmeasured: true,
+      text: '',
+      whole: NONE,
     });
   return bars;
 }
@@ -144,23 +197,28 @@ export function waterfallOption(
       ...frame.tooltip,
       formatter: ({ dataIndex }: { dataIndex: number }) => {
         const bar = bars[dataIndex];
-        if (!bar) return '';
-        return tooltipHtml(bar.name, [
-          {
-            color: fills[bar.kind],
-            name: kindWord[bar.kind],
-            value: bar.whole,
-          },
-          ...(bar.running === undefined
-            ? []
-            : [
-                {
-                  color: 'transparent',
-                  name: context.words.running,
-                  value: bar.running,
-                },
-              ]),
-        ]);
+        // A bar with no number is no mark, and nothing to point at.
+        if (!bar || bar.unmeasured) return '';
+        return tooltipHtml(
+          bar.name,
+          [
+            {
+              color: fills[bar.kind],
+              name: kindWord[bar.kind],
+              value: bar.whole,
+            },
+            ...(bar.running === undefined
+              ? []
+              : [
+                  {
+                    color: 'transparent',
+                    name: context.words.running,
+                    value: bar.running,
+                  },
+                ]),
+          ],
+          bar.basis,
+        );
       },
     },
     series: [
@@ -171,7 +229,9 @@ export function waterfallOption(
         tooltip: { show: false },
         itemStyle: { color: 'transparent' },
         emphasis: { disabled: true },
-        data: bars.map(bar => Math.min(bar.from, bar.to)),
+        data: bars.map(bar =>
+          bar.unmeasured ? '-' : Math.min(bar.from, bar.to),
+        ),
       },
       {
         ...stacked,
@@ -181,8 +241,10 @@ export function waterfallOption(
         barCategoryGap: '24%',
         // A step of nothing keeps a sliver, so it reads as a step of zero.
         barMinHeight: 2,
+        // A bar with no number is no datum: no sliver, no label, its
+        // category kept on the axis.
         data: bars.map(bar => ({
-          value: Math.abs(bar.to - bar.from),
+          value: bar.unmeasured ? '-' : Math.abs(bar.to - bar.from),
           itemStyle: {
             color: fills[bar.kind],
             borderRadius: theme.bar.radius,

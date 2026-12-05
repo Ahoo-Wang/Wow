@@ -103,6 +103,7 @@ const words = {
   increase: '增加',
   decrease: '减少',
   running: '累计',
+  basis: '合计只含显示的组',
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

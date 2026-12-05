@@ -13,6 +13,7 @@
 
 import type { ChartData } from '../../analysis/index.js';
 import type { ChartSpec } from '../../model/index.js';
+import { stepValue } from '../../analysis/waterfall.js';
 import { drawnStages, dropText } from './funnelOption.js';
 import { gaugeText, reachedShare } from './gaugeOption.js';
 import { drawnFlow, drawnParts } from './hierarchyOption.js';
@@ -75,7 +76,7 @@ export function waterfallSentence(
     data.steps.length,
     data.steps.map(step => ({
       name: ctx.label(spec?.waterfall?.x, step.x),
-      value: step.value,
+      value: stepValue(step),
       alias: spec?.waterfall?.value,
     })),
   );
@@ -323,7 +324,7 @@ export function trendSentence(
     last: ctx.label(card?.trend?.x, last?.x),
     trend: ctx.messages.label(
       `label.chart.sentence.${fittedDirection(
-        points.map(point => point.value ?? 0),
+        points.map(point => point.value),
       )}`,
     ),
     ...said(ctx, bounds),
@@ -516,12 +517,21 @@ function unfinishedClause(
     : '';
 }
 
-/** Where the chart stands at one point: these series added up. */
+/**
+ * Where the chart stands at one point: these series added up — nothing
+ * where none of them was measured there, which is no point of the trend
+ * rather than one at 0 (`fittedDirection`).
+ */
 function standing(
   values: Readonly<Record<string, number | null>>,
   series: readonly { key: string }[],
-): number {
-  return series.reduce((sum, entry) => sum + (values[entry.key] ?? 0), 0);
+): number | null {
+  const measured = series
+    .map(entry => values[entry.key])
+    .filter((value): value is number => typeof value === 'number');
+  return measured.length === 0
+    ? null
+    : measured.reduce((sum, value) => sum + value, 0);
 }
 
 /** A scatter: how many points, and the span each axis's metric runs over. */
