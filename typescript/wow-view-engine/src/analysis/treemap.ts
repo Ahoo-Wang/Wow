@@ -12,7 +12,7 @@
  */
 
 import type { RecordData, TreemapSpec } from '../model/index.js';
-import { measure, seriesKey, UNMEASURED } from './chartRows.js';
+import { measure, seriesKey, UNMEASURED, type RowReader } from './chartRows.js';
 
 /**
  * One tile: a group value and its number. An outer tile — a value of the
@@ -61,17 +61,20 @@ export interface TreemapData {
  * gathered into one outer tile per parent value in the order the values
  * first come. Every level is laid out largest first, which is how a tiling
  * reads (the biggest in the corner the eye starts at) and the order the
- * reading table lists them in, so the two agree.
+ * reading table lists them in, so the two agree. `read` reads the number:
+ * `rowReader`'s, so a bucket the source answered empty (`dense`) is its
+ * known 0 — not above zero, and no tile — rather than one with no number.
  */
 export function shapeTreemap(
   spec: TreemapSpec,
   rows: readonly RecordData[],
+  read: RowReader = measure,
 ): TreemapData {
   let omitted = 0;
   const drawn: { row: RecordData; value: number }[] = [];
   const unmeasured: RecordData[] = [];
   for (const row of rows) {
-    const value = measure(row, spec.value);
+    const value = read(row, spec.value);
     if (value === UNMEASURED) unmeasured.push(row);
     if (value === UNMEASURED || !(value > 0)) omitted += 1;
     else drawn.push({ row, value });

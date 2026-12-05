@@ -89,8 +89,8 @@ interface Case {
   told?(data: ChartData): number | undefined;
   /**
    * The numbers the cell gives when the source answered it empty: its known
-   * 0 (and what follows from it), or nothing where the family leaves a row
-   * without a number out, as it does today.
+   * 0 (and what follows from it), or nothing where the family has no mark
+   * for it (`LEFT_OUT`).
    */
   empty: readonly number[];
 }
@@ -102,11 +102,11 @@ const first = <T extends { x?: unknown }>(items: readonly T[]) =>
   items.find(item => item.x === D1);
 
 /**
- * Families that leave a row without a number out still drop a bucket the
- * source answered empty, a known 0; that is listed outside #7900 and not
- * changed here. A boxplot's and a candle's numbers never add (validation
- * holds them to five numbers and to OHLC), so over no records they have
- * none, and left out is right.
+ * No mark for a bucket the source answered empty. A boxplot's and a
+ * candle's numbers never add (validation holds them to five numbers and to
+ * OHLC), so over no records they have none, and left out is right. A
+ * treemap's known 0 has no area: left out as not above zero, not as a
+ * group without a number (past the table).
  */
 const LEFT_OUT: readonly number[] = [];
 
@@ -327,11 +327,11 @@ const CASES: { readonly [F in ChartFamily]: readonly Case[] | string } = {
         { day: D2, a: 4, b: 5, c: 6 },
         { day: D3, a: 7, b: 8, c: 9 },
       ],
-      numbers: data =>
+      numbers: (data, alias) =>
         (data as Data<'radar'>).profiles
           .filter(profile => profile.group === D1)
-          .flatMap(profile => profile.values),
-      empty: LEFT_OUT,
+          .map(profile => profile.values[['a', 'b', 'c'].indexOf(alias)]),
+      empty: [0],
     },
   ],
   parallel: [
@@ -347,12 +347,12 @@ const CASES: { readonly [F in ChartFamily]: readonly Case[] | string } = {
         { day: D2, a: 4, b: 5, c: 6 },
         { day: D3, a: 7, b: 8, c: 9 },
       ],
-      numbers: data =>
+      numbers: (data, alias) =>
         (data as Data<'parallel'>).profiles
           .filter(profile => profile.group === D1)
-          .flatMap(profile => profile.values),
+          .map(profile => profile.values[['a', 'b', 'c'].indexOf(alias)]),
       told: data => (data as Data<'parallel'>).omitted,
-      empty: LEFT_OUT,
+      empty: [0],
     },
   ],
   sunburst: 'two levels at least are two groups',
@@ -372,7 +372,7 @@ const CASES: { readonly [F in ChartFamily]: readonly Case[] | string } = {
         (data as Data<'calendar'>).days
           .filter(day => day.at === D1)
           .map(day => day.value),
-      empty: LEFT_OUT,
+      empty: [0],
     },
   ],
   themeRiver: 'a time and a split are two groups',
@@ -460,6 +460,29 @@ describe('a bucket the source filled, past the table', () => {
     { day: D2, a: null, n: 0 },
   ];
 
+  it('is no treemap tile, left out as not above zero rather than unmeasured', () => {
+    const treemap = (second: RecordData) =>
+      shapeChart(
+        analysisConfig({
+          groups: [DENSE_DAY],
+          metrics: [sum('a')],
+          sort: [],
+          chart: { type: 'treemap', treemap: { category: 'day', value: 'a' } },
+        }),
+        [{ day: D1, a: 4 }, second],
+        undefined,
+        { timeZone: 'UTC' },
+      ) as Data<'treemap'>;
+    const empty = treemap({ day: D2, a: null });
+    expect([empty.tiles.length, empty.omitted, empty.unmeasured]).toEqual([
+      1,
+      1,
+      undefined,
+    ]);
+    const nobody = treemap(withProjectedNulls({ day: D2, a: 3 }, ['a']));
+    expect([nobody.omitted, nobody.unmeasured]).toEqual([1, 1]);
+  });
+
   it('is still no number where the metric does not add up', () => {
     const average = {
       ...sum('a'),
@@ -476,6 +499,37 @@ describe('a bucket the source filled, past the table', () => {
       slices: [{ category: D1, value: 4 }],
       omitted: 1,
     });
+  });
+
+  it('is still no mark on a calendar, radar, parallel chart or treemap over an average', () => {
+    const avg = { ...sum('a'), function: AggregationFunction.AVG };
+    const shaped = <T extends ChartData['type']>(chart: ChartSpec) =>
+      shapeChart(
+        analysisConfig({
+          groups: [DENSE_DAY],
+          metrics: [avg],
+          sort: [],
+          chart,
+        }),
+        rows,
+        undefined,
+        { timeZone: 'UTC' },
+      ) as Data<T>;
+    const profile = { category: 'day', metrics: ['a'] };
+    expect([
+      shaped<'calendar'>({
+        type: 'calendar',
+        calendar: { date: 'day', value: 'a' },
+      }).days,
+      shaped<'radar'>({ type: 'radar', radar: profile }).profiles,
+      shaped<'parallel'>({ type: 'parallel', parallel: profile }).profiles,
+    ]).toEqual([
+      [expect.objectContaining({ at: D1 })],
+      ...[0, 1].map(() => [{ group: D1, values: [4] }]),
+    ]);
+    const treemap = { category: 'day', value: 'a' };
+    const tiles = shaped<'treemap'>({ type: 'treemap', treemap });
+    expect([tiles.omitted, tiles.unmeasured]).toEqual([1, 1]);
   });
 
   it('is filled on a dense date part too, and not where gaps were asked', () => {

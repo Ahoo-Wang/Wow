@@ -367,8 +367,8 @@ export const FAMILY_RULES = Object.freeze({
       ...chart,
       treemap: treemapSlots(chart.treemap, shape),
     }),
-    shape: (chart, { rows }) =>
-      chart.treemap && shapeTreemap(chart.treemap, rows),
+    shape: (chart, { config, rows }) =>
+      chart.treemap && shapeTreemap(chart.treemap, rows, rowReader(config)),
     validate: treemapIssues,
     boundTo: UNBOUND,
   },
