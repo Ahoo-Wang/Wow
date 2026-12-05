@@ -357,7 +357,7 @@ class QueryPathShapesTest {
                 class ObjectListState(val id: String) { var pages: ObjectListPages = ObjectListPages(); ON_SOURCING }
                 """,
                 listOf("state.id", "state.pages"),
-                "a collection an annotation writes as an object is a leaf",
+                "a collection whose class has an annotation the compiler does not read, here @JsonFormat, is a leaf",
             ),
             // The annotations on it, a supertype or a member.
             Row(
