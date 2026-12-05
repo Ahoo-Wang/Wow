@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
@@ -84,6 +85,9 @@ class CausesSpotSerializer : ValueSerializer<CausesSpot>() {
     }
 }
 
+// A class whose properties Jackson writes among its owner's.
+class CausesPlace(val city: String)
+
 // A state and the constants a compiler that knew none of these shapes would have generated for it.
 class CausesState(val id: String) {
     var text: CausesText = CausesText("t")
@@ -110,6 +114,14 @@ class CausesState(val id: String) {
 
     @get:JsonSerialize(using = CausesSpotSerializer::class)
     var spot: CausesSpot = CausesSpot("s")
+
+    // Written through its field, the name the remedy keys the property by.
+    @JvmField
+    @field:JsonSerialize(using = CausesSpotSerializer::class)
+    var pinned: CausesSpot = CausesSpot("p")
+
+    @JsonUnwrapped
+    var place: CausesPlace = CausesPlace("c")
 }
 
 object CausesStateProperties : SnapshotProperties() {
@@ -129,6 +141,8 @@ object CausesStateProperties : SnapshotProperties() {
     val STATE__LINES__GHOST: QueryField<String> = QueryField.of("state.lines.ghost")
     val STATE__CODE__RAW: QueryField<String> = QueryField.of("state.code.raw")
     val STATE__SPOT__X: QueryField<String> = QueryField.of("state.spot.x")
+    val STATE__PINNED__X: QueryField<String> = QueryField.of("state.pinned.x")
+    val STATE__PLACE__CITY: QueryField<String> = QueryField.of("state.place.city")
 }
 
 /**
@@ -182,6 +196,10 @@ class StateQueryFieldsCausesTest {
                 "${name("SpotSerializer")}, not as ${name("Spot")} writes its properties",
             "end the paths at $state#spot with wow { queryLeaves.add(\"$state#spot\") }, which keeps its " +
                 "constant and changes nothing Wow's JSON writes or reads",
+            "names state.pinned.x, below state.pinned, which Wow's JSON writes by the property's own serializer",
+            "end the paths at $state#pinned with wow { queryLeaves.add(\"$state#pinned\") }",
+            "names state.place.city, a property Wow's JSON writes unwrapped, its properties among $state's and no " +
+                "key of its own",
         ).forEach { expected -> message.assert().contains(expected) }
         message.assert().doesNotContain("property ghost @JsonIgnore")
         message.assert().doesNotContain("state.id,")
@@ -198,6 +216,7 @@ class StateQueryFieldsCausesTest {
             "me.ahoo.wow.manifest.tools.CausesList" to """{"type":"array","items":{"type":"string"}}""",
             "me.ahoo.wow.manifest.tools.CausesOuter\$Code" to """{"type":"string"}""",
             "me.ahoo.wow.manifest.tools.CausesState#spot" to """{"type":"string"}""",
+            "me.ahoo.wow.manifest.tools.CausesState#pinned" to """{"type":"string"}""",
         )
     }
 }
