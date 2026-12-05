@@ -158,7 +158,7 @@ class MemoryQueries @InternalWowApi constructor(
         }
     }
 
-    /** Refuses a snapshot of [ref] at [version] when an earlier one than the one held, naming where versions come from. */
+    /** Refuses a snapshot of [ref] at [version] earlier than the one held, naming where a version comes from. */
     private fun refuseEarlier(ref: AggregateRef, version: Int) {
         val held = committed[ref]?.version
         require(held == null || version >= held) {
@@ -170,9 +170,9 @@ class MemoryQueries @InternalWowApi constructor(
 
     /**
      * Holds the state [events] leave the aggregate [id] of [model] in as its latest snapshot, in [tenantId], at the
-     * version of its last event, the count of [events], one commit per event: [model] replays them as [ProcessorSpec.givenAggregate] does, so
-     * the state is the one the aggregate's own sourcing builds. An event [model] has no sourcing function for is
-     * refused. [owner] and [deleted] are the snapshot's, as [snapshot] of a state takes them; its access attributes
+     * version of its last event, the count of [events], one commit per event: [model] replays them as
+     * [ProcessorSpec.givenAggregate] does, so the state is the one the aggregate's own sourcing builds. An event
+     * [model] has no sourcing function for is refused. [owner] and [deleted] are the snapshot's, as [snapshot] of a state takes them; its access attributes
      * are those [model] reads from the state.
      *
      * A state given as a map is written to JSON without the state class: a misspelled field is dropped, and the state
