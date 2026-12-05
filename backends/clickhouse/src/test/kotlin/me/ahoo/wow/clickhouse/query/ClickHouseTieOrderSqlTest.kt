@@ -46,10 +46,19 @@ class ClickHouseTieOrderSqlTest {
         )
     }
 
-    private fun compile(identity: Boolean): String {
+    @Test
+    fun `a UUID identity should order a tie by its text, as its field compares it`() {
+        // ClickHouse orders a UUID by its second half; the field, a STRING, by its characters.
+        compile(identity = true, table = table("UUID")).assert().contains(
+            "argMinIfOrNull(`name`, toString(`id`), isNotNull(`name`)) AS __m0",
+            "argMinIfOrNull(`name`, tuple(`rank`, toString(`id`)), isNotNull(`name`) AND isNotNull(`rank`)) AS __m1",
+        )
+    }
+
+    private fun compile(identity: Boolean, table: ClickHouseTable = TABLE): String {
         val dataset = dataset(identity)
         val schema = ClickHouseQueryFixtures.schema(
-            ClickHouseQueryFixtures.adapter(dataset, ClickHouseDatasetStorage("bi", "ranks")) { TABLE },
+            ClickHouseQueryFixtures.adapter(dataset, ClickHouseDatasetStorage("bi", "ranks")) { table },
             dataset,
         )
         val rank = QueryField("rank")
@@ -61,18 +70,20 @@ class ClickHouseTieOrderSqlTest {
             ),
         )
         val admitted = QueryAdmission.Trusted.aggregate(query, schema)
-        return ClickHouseAggregationCompiler(admitted, TABLE, TABLE.qualifiedName).compile(GroupWindow.All).sql
+        return ClickHouseAggregationCompiler(admitted, table, table.qualifiedName).compile(GroupWindow.All).sql
     }
 
     private companion object {
         val NAME = QueryField("name")
 
-        val TABLE = ClickHouseTable(
+        val TABLE = table("String")
+
+        fun table(idType: String) = ClickHouseTable(
             "bi",
             "ranks",
             "MergeTree",
             listOf(
-                ClickHouseColumn("id", "String"),
+                ClickHouseColumn("id", idType),
                 ClickHouseColumn("tenant_id", "String"),
                 ClickHouseColumn("name", "Nullable(String)"),
                 ClickHouseColumn("rank", "Nullable(Int32)"),

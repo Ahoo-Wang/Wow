@@ -90,7 +90,8 @@ class AdmittedQuery<out Q : Any> internal constructor(
     /**
      * The physical fields that order the records an ANY, FIRST or LAST metric chooses among, after the metric's own
      * order ([aggregationTieKey]): a snapshot's aggregate id, then tenant; a stream's aggregate id, tenant and
-     * version; a dataset's id. Empty for a model without an identity, whose ties are in no stated order.
+     * version; a dataset's id. Empty for a model without an identity, whose ties are in no stated order. A key field
+     * the store cannot sort by (one with no SORT binding) is left out, and the rest order the tie.
      */
     @InternalWowApi
     val aggregationTieKey: List<QueryField<*>>

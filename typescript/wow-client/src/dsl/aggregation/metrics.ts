@@ -31,7 +31,7 @@ export const AggregationMetricType = {
    * and its siblings.
    */
   NUMERIC: 'numeric',
-  /** Any one value of a field; {@link metricBuilders.any | `aggregation.any`}. Wow 9.0 and later. */
+  /** A field's value on the first record by the record's key; {@link metricBuilders.any | `aggregation.any`}. Wow 9.0 and later. */
   ANY: 'any',
   /**
    * The number of distinct values; {@link metricBuilders.distinctCount | `aggregation.distinctCount`}. Wow 9.1
@@ -129,9 +129,10 @@ export interface NumericAggregationMetric<FIELDS extends string = string> {
 }
 
 /**
- * Any one value of a field within each group, of any type;
- * {@link metricBuilders.any | `aggregation.any`}. Wow 9.0 and later. Neither a derived metric nor
- * `having` may refer to it.
+ * A field's value on each group's first record by the record's key, of any type;
+ * {@link metricBuilders.any | `aggregation.any`}. Wow 9.0 and later. The key is the model's
+ * unique key with its identity first; records without a value are skipped. Neither a derived metric
+ * nor `having` may refer to it.
  *
  * @experimental
  */
@@ -154,7 +155,8 @@ export interface AnyAggregationMetric<FIELDS extends string = string> {
  * `null` when no record of the group has both a value and an `orderBy`
  * position. Without `orderBy` the server orders by the model's event time,
  * the field the descriptor names as `analysis.firstLastOrderBy`. Records
- * tied on `orderBy` may yield any one of their values. Like `ANY`, neither a
+ * tied on `orderBy` are ordered by the record's key, ascending for `FIRST`
+ * and descending for `LAST`. Like `ANY`, neither a
  * derived metric nor `having` may refer to it.
  *
  * @experimental
@@ -296,7 +298,7 @@ export function edge<FIELDS extends string>(
 /** The builders of the metrics of an aggregation query: any, first, last, count, the numeric functions, distinct count and percentile. */
 export const metricBuilders = {
   /**
-   * Any one value of a field within each group, of any type.
+   * A field's value on each group's first record by the record's key, of any type.
    * `{ type: 'any', field, alias, filter? }`.
    *
    * @throws TypeError when `field` or `alias` is invalid.

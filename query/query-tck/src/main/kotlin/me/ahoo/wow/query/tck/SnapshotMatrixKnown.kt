@@ -134,11 +134,12 @@ internal object SnapshotMatrixKnown {
             "inner desc {bucket:20,d:2,n:1,sku:null,status:null}",
             "inner desc {bucket:0,d:2,n:1,sku:null,status:null}",
         ),
-        // ANY: a/tenant's name; FIRST: a/tenant (key a, then tenant before tenant2); LAST: d, the greatest key.
-        TIES_BY_KEY.key to rows("{any:\"M\",first:\"S0\",last:\"S4\"}"),
+        // ANY: a/tenant's name ("0" holds none); FIRST: a/tenant (key a, then tenant before tenant2); LAST: d/tenant2,
+        // the greatest key holding a status ("e" holds none).
+        TIES_BY_KEY.key to rows("{any:\"M\",first:\"S0\",last:\"S5\"}"),
         // Record a before c by its key: its one element's sku.
         ANY_IN_ELEMENTS.key to rows("{any:\"Q\"}"),
-        // Tied on price: FIRST the element of a, LAST the element of c.
+        // Tied on price: FIRST the element of a, LAST the first of c's two elements, tied on the key too.
         EDGE_TIES_IN_ELEMENTS.key to rows("{first:\"Q\",last:\"P\"}"),
         DECIMAL_HISTOGRAM.key to rows(
             "0.07 {bucket:0.28,n:1}",

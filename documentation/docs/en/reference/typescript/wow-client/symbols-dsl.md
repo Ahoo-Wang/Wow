@@ -35,7 +35,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 161 — with its kind and the
 | `AggregationQuery` | interface | An aggregation request: which documents, grouped how, computing which metrics. | — |
 | `AnalysisDescriptor` | interface | The aggregation features the model offers. | — |
 | `AnalysisSortDescriptor` | interface | What an aggregation's result rows may be sorted by. | — |
-| `AnyAggregationMetric` | interface | Any one value of a field within each group, of any type; `aggregation.any`. | — |
+| `AnyAggregationMetric` | interface | A field's value on each group's first record by the record's key, of any type; `aggregation.any`. | — |
 | `BeforeTodayFilter` | type | Matches times earlier than today at the local time `time`. | — |
 | `BetweenFilter` | type | Inclusive range on a field: `lowerBound <= field <= upperBound`. | — |
 | `BinaryAggregationExpression` | interface | `left operator right`; `aggregation.add`, `aggregation.subtract`, `aggregation.multiply`, `aggregation.divide`. | — |

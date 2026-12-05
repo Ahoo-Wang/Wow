@@ -72,10 +72,12 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
 
     @Test
     fun `matrix - ANY, FIRST and LAST answer a tie across tenants by the aggregate id first`() = blocking {
-        // Tied on the commit time: stream b of this tenant, stream a of another. The aggregate id orders them first.
+        // Tied on the commit time: stream b of this tenant at versions 1 and 2, stream a of another. The aggregate id
+        // orders them first, the version last.
         val fixture = given(
             listOf(
                 stream("b", 1, T0, listOf(event("OrderCreated", "{}"))),
+                stream("b", 2, T0, listOf(event("OrderPaid", "{}"))),
                 stream("a", 1, T0, listOf(event("OrderCreated", "{}")), tenantId = OTHER_TENANT),
             ),
         )
@@ -121,9 +123,9 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
             STREAM_FIELDS.key to QueryAnswer.Rows(
                 FIELDS.flatMap { listOf("exists $it [all@1, none@1]", "not-exists $it []") },
             ),
-            // a (the other tenant's) before b: ANY and FIRST answer a's command, LAST b's.
+            // a (the other tenant's) before b: ANY and FIRST answer a's command, LAST b's at its greater version.
             TIES_ACROSS_TENANTS.key to QueryAnswer.Rows(
-                listOf("{any:\"a-command-1\",first:\"a-command-1\",last:\"b-command-1\"}"),
+                listOf("{any:\"a-command-1\",first:\"a-command-1\",last:\"b-command-2\"}"),
             ),
         )
 

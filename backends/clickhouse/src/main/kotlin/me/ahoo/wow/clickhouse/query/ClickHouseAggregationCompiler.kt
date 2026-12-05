@@ -63,8 +63,11 @@ internal class ClickHouseAggregationCompiler(
     private val groupNames: List<String> = query.groupBy.indices.map { table.ownName("__g$it", aliases) }
     private val metricNames: List<String> = query.metrics.indices.map { table.ownName("__m$it", aliases) }
 
-    /** The columns that order an ANY, FIRST or LAST tie: the dataset's identity, or none without one. */
-    private val tieKey: List<String> = admitted.aggregationTieKey.map { quoteIdentifier(it.path) }
+    /**
+     * The columns that order an ANY, FIRST or LAST tie: the dataset's identity, or none without one. Each as its field
+     * orders it ([TypedColumn.compared]): a UUID or an Enum by its text, not by its native order.
+     */
+    private val tieKey: List<String> = admitted.aggregationTieKey.map { table.column(it.path).compared }
 
     /** The inner column counting a group's rows, when a narrow integer sum needs its bound ([bounded]). */
     private val rowsName: String? = table.ownName("__rows", aliases).takeIf {
@@ -271,9 +274,12 @@ internal class ClickHouseAggregationCompiler(
      */
     private fun positional(function: String, metric: AggregationMetric.Edge, condition: String?): String {
         val value = filters.column(metric.field)
-        val position = filters.column(checkNotNull(metric.orderBy) { "Admission names every FIRST / LAST orderBy." })
+        val orderBy = checkNotNull(metric.orderBy) { "Admission names every FIRST / LAST orderBy." }
+        val position = filters.column(orderBy)
         val guard = listOfNotNull("isNotNull($value)", "isNotNull($position)", condition).joinToString(" AND ")
-        return "${function}IfOrNull($value, ${ordered(listOf(position) + tieKey)}, $guard)"
+        // The position as its field orders it: a UUID or an Enum by its text.
+        val ordered = ordered(listOf(filters.columnOf(orderBy).compared) + tieKey)
+        return "${function}IfOrNull($value, $ordered, $guard)"
     }
 
     /** One column, or a tuple of several, which ClickHouse orders column by column. */

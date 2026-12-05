@@ -274,8 +274,9 @@ internal class InMemoryAggregation(
     /**
      * FIRST / LAST: the value on the member with the least / greatest order value, among the members that hold both a
      * value and an order value. Members tied on it are ordered by the tie key ([AdmittedQuery.aggregationTieKey]),
-     * ascending for FIRST and descending for LAST, as every backend orders them (#7933); members of one record keep
-     * their order, the first for FIRST and the last for LAST.
+     * ascending for FIRST and descending for LAST (#7933). Members tied on the key too, the elements of one record or
+     * the records of a model without one, answer the first of them for either: what PostgreSQL's and MongoDB's
+     * sorts keep. Elasticsearch inside `elements` orders no tie by the key (#8007).
      */
     private fun edge(metric: AggregationMetric.Edge, members: List<RecordScope>): JsonNode {
         val field = admitted.field(metric.field)
@@ -291,8 +292,7 @@ internal class InMemoryAggregation(
         val chosen = if (metric is AggregationMetric.First) {
             candidates.minWithOrNull(order)
         } else {
-            // The last of the greatest: a member of one record after another keeps its place.
-            candidates.reduceOrNull { kept, next -> if (order.compare(next, kept) >= 0) next else kept }
+            candidates.maxWithOrNull(order)
         }
         return chosen?.third ?: nodes.nullNode()
     }
