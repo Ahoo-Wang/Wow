@@ -203,7 +203,7 @@ class ProcessorExpectations internal constructor(
     fun <C : Any> expectCommandEnvelope(type: KClass<C>, check: Command<C>.() -> Unit = {}): Command<C> {
         val command = commands.singleOrNull() ?: throw AssertionError("Expected one command but got ${describe(commands)}.")
         if (!type.isInstance(command.body)) {
-            throw AssertionError("Expected a ${type.simpleName} but got ${command.body}.")
+            throw AssertionError("Expected a ${type.simpleName} but got ${StructuralDiff.text(command.body)}.")
         }
         @Suppress("UNCHECKED_CAST")
         return (command as Command<C>).apply(check)
@@ -386,11 +386,11 @@ class ProcessorExpectations internal constructor(
             actual.indices.drop(expected.size).forEach { add("[$it]: unexpected ${describe(actual[it])}") }
             expected.indices.drop(actual.size).forEach { index ->
                 val (to, body) = expected[index]
-                add("[$index]: missing $body${to?.let { " to $it" }.orEmpty()}")
+                add("[$index]: missing ${StructuralDiff.text(body)}${to?.let { " to $it" }.orEmpty()}")
             }
         }
 
-    private fun describe(command: Command<*>): String = "${command.body} to ${command.ref}"
+    private fun describe(command: Command<*>): String = "${StructuralDiff.text(command.body)} to ${command.ref}"
 
     private fun describe(commands: List<Command<*>>): String =
         commands.joinToString(prefix = "[", postfix = "]") { describe(it) }

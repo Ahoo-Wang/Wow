@@ -81,7 +81,7 @@ class RejectionEventsDslTest {
                 whenCommand(Unlock("0000")) { expectEventTypes(AttemptFailed::class) }
             }
         }.hasMessageEndingWith(
-            "The command was rejected vault.safe.wrong-code: Wrong code, committing [AttemptFailed(code=0000)] at v2, " +
+            "The command was rejected vault.safe.wrong-code: Wrong code, committing [AttemptFailed {\"code\":\"0000\"}] at v2, " +
                 "which the scenario does not check: expectRejected checks a rejection.",
         )
         assertThrownBy<AssertionError> {
@@ -100,7 +100,7 @@ class RejectionEventsDslTest {
             aggregateSpec(model) { givenCommands(Open("alice"), Unlock("0000")) }
         }.hasMessage(
             "givenCommands(Unlock) (command-2): Expected it to commit but it was rejected vault.safe.wrong-code: " +
-                "Wrong code, committing [AttemptFailed(code=0000)] at v2.",
+                "Wrong code, committing [AttemptFailed {\"code\":\"0000\"}] at v2.",
         )
     }
 

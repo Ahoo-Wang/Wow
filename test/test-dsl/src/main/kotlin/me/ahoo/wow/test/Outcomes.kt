@@ -19,8 +19,8 @@ import me.ahoo.wow.kernel.EventCodec
 
 /**
  * [outcome] as a failing check names it, with the events decoded as the model's classes: `committed
- * [ItemAdded(…)] at v3`, `unchanged at v2`, `rejected <code>: <message>`, and a rejection with events `rejected
- * <code>: <message>, committing [AttemptFailed(…)] at v3`.
+ * [ItemAdded {…}] at v3`, `unchanged at v2`, `rejected <code>: <message>`, and a rejection with events `rejected
+ * <code>: <message>, committing [AttemptFailed {…}] at v3`.
  */
 internal fun describe(outcome: CommandOutcome, model: AggregateModel<*>, codec: EventCodec): String = when (outcome) {
     is CommandOutcome.Committed -> {
@@ -28,9 +28,9 @@ internal fun describe(outcome: CommandOutcome, model: AggregateModel<*>, codec: 
         val deleted = if (outcome.deleted) ", deleting the aggregate" else ""
         val rejection = outcome.rejection
         if (rejection == null) {
-            "committed $events at v${outcome.stream.version}$deleted"
+            "committed ${StructuralDiff.texts(events)} at v${outcome.stream.version}$deleted"
         } else {
-            "rejected ${rejection.code}: ${rejection.message.removeSuffix(".")}, committing $events at " +
+            "rejected ${rejection.code}: ${rejection.message.removeSuffix(".")}, committing ${StructuralDiff.texts(events)} at " +
                 "v${outcome.stream.version}$deleted"
         }
     }

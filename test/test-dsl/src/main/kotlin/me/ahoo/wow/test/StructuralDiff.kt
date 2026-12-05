@@ -117,7 +117,15 @@ internal object StructuralDiff {
     private fun sameKind(expected: Any, actual: Any): Boolean =
         expected is Map<*, *> && actual is Map<*, *> || expected is Collection<*> && actual is Collection<*>
 
-    private fun text(value: Any?): String = value?.let { "${it.javaClass.simpleName} ${wowTree(it).render()}" } ?: "null"
+    /**
+     * [value] as every message of the test DSL names a command, an event or a state: its class's simple name and its
+     * JSON as Wow writes it, so a write-only value, which a client sends and no read answers, is left out (never its
+     * `toString`, which a data class writes whole).
+     */
+    fun text(value: Any?): String = value?.let { "${it.javaClass.simpleName} ${wowTree(it).render()}" } ?: "null"
+
+    /** [values] as [text] names each, in brackets. */
+    fun texts(values: List<*>): String = values.joinToString(prefix = "[", postfix = "]") { text(it) }
 
     private fun JsonNode.render(): String = if (isMissingNode) "nothing" else toString()
 
