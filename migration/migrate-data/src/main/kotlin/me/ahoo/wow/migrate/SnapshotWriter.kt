@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
@@ -323,16 +324,22 @@ internal class SnapshotWriter(
      * the same attributes, which a stamp as of a version between could only write again.
      */
     private suspend fun write(target: Target, id: NineXAggregateId): Written? {
-        val ref = target.plan.target.ref(id.tenantId, id.id)
-        val subject = "$ref, the 9.x instance ${target.aggregate}/$id"
-        val streams = target.log.read(ref).toList()
-        val state = try {
-            target.kernel.replayed(target.model, ref, streams)
-        } catch (@Suppress("TooGenericExceptionCaught") unreadable: RuntimeException) {
-            // An event the model does not read, or an evolve function that fails, as the kernel reports it.
-            report("FAILED $subject: ${reasonOf(unreadable)}")
-            return null
+        // Named by its 9.x id until its V10 ref is built.
+        var subject = "the 9.x instance ${target.aggregate}/$id"
+        // Its V10 ref and its replay, whatever fails in them (an id V10 does not address, an event the model does not
+        // read, an evolve function that fails), and a snapshot the store refuses, such as one beyond its size limit,
+        // are the instance's: the walk goes on past it.
+        return orFailed({ subject }, report) {
+            val ref = instance { target.plan.target.ref(id.tenantId, id.id) }
+            subject = "$ref, $subject"
+            written(target, ref, subject)
         }
+    }
+
+    /** [write] of the instance [ref], named [subject] in what it reports. */
+    private suspend fun written(target: Target, ref: AggregateRef, subject: String): Written? {
+        val streams = record { target.log.read(ref).toList() }
+        val state = instance { target.kernel.replayed(target.model, ref, streams) }
         if (state == null) {
             // The full import completed, so 9.x wrote the instance after it.
             report(
@@ -343,11 +350,11 @@ internal class SnapshotWriter(
         }
         val first = streams.first()
         val last = streams.last()
-        val access = codec.accessOf(target.model, state.state)
-        val current = AccessValues.ofStream(access, state.scope)
-        val stamp = streams.firstOrNull { it.access != current }
-            ?.let { AccessStamp(ref, current, last.version, it.version, last.version + 1) }
-        val saved = target.store.save(
+        val (snapshot, stamp) = instance {
+            val access = codec.accessOf(target.model, state.state)
+            val current = AccessValues.ofStream(access, state.scope)
+            val stamp = streams.firstOrNull { it.access != current }
+                ?.let { AccessStamp(ref, current, last.version, it.version, last.version + 1) }
             codec.snapshotOf(
                 target.model,
                 ref,
@@ -361,9 +368,9 @@ internal class SnapshotWriter(
                 first.operator,
                 state.schedules,
                 access,
-            ),
-        )
-        return Written(saved, stamp)
+            ) to stamp
+        }
+        return Written(record { target.store.save(snapshot) }, stamp)
     }
 
     /**
@@ -428,10 +435,6 @@ internal class SnapshotWriter(
         checkpoint.failed,
         failedInstances = checkpoint.failedInstances,
     )
-
-    /** These recorded failures and [failed], or null once they are more than [MAX_FAILED] or were already past it. */
-    private fun List<NineXAggregateId>?.recording(failed: List<NineXAggregateId>): List<NineXAggregateId>? =
-        this?.plus(failed)?.takeIf { it.size <= MAX_FAILED }
 
     companion object {
         /** The failed instances a checkpoint records at most, as a comparison records its differing ones. */

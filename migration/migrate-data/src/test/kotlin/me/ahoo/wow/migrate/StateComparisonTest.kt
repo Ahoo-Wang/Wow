@@ -233,7 +233,7 @@ class StateComparisonTest {
             comparison().compare(order).passed.assert().isTrue()
             comparison().compare(order).render().assert().isEqualTo(
                 "example-service.order compared again: 0 instances changed since the last comparison or differing " +
-                    "then, 0 compared; 0 differ in all",
+                    "or failed then, 0 compared; 0 differ in all",
             )
             // 9.x takes a snapshot that differs: compared again, it is found.
             val original = NineXExample.snapshot("order-snapshot.json")
@@ -308,6 +308,11 @@ class StateComparisonTest {
             printed.assert().contains(
                 "example-service.order is compared in full again: more than 1000 instances differed, too many to " +
                     "record.",
+            )
+            checkpoints.update { it.with(order, it.comparisonOf(order)!!.copy(failedInstances = null)) }
+            comparison(options = CompareOptions(fingerprint = "b")).compare(order).changed.assert().isNull()
+            printed.assert().contains(
+                "example-service.order is compared in full again: more than 1000 instances failed, too many to record.",
             )
             val unindexed = object : NineXEventSource by events, CommitTimeIndexed {
                 override fun missingCommitTimeIndexes(aggregates: Collection<NineXAggregate>) =

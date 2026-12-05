@@ -166,7 +166,7 @@ Stop every 9.x node that writes, and the 9.x compensation service. 9.x may keep 
 
 `compare` rebuilds each aggregate that has a 9.x snapshot to the snapshot's version, with the V10 model, and compares:
 
-- the state, as normalized JSON: fields in any order, a null field the same as a missing one, numbers by value, arrays in order and by length (a null element still counts);
+- the state, as normalized JSON: fields in any order, a null field the same as a missing one, numbers by value (`NaN` and the infinities as the doubles they are), arrays in order and by length (a null element still counts);
 - the deleted mark, the owner and the space;
 - the access attributes the map's `tags` name, as `$access.<attribute>`: the 9.x snapshot's tags converted as the import converts them, against the attributes V10 derives from the rebuilt state, each side normalized the same way, so the order of a key's values is never a difference;
 - whether the V10 log holds the snapshot's version at all.
@@ -178,6 +178,14 @@ DIFFERS example-service.order (0)/0VY3GwaK4OmV00E v4: paidAmount: 9.x 25.00, V10
 ```
 
 The summary of each aggregate gives the share of instances that have a 9.x snapshot, how many were compared, and the differing fields by kind. The command exits with `4` when anything differs.
+
+An instance that does not compare is not compared: its V10 state does not rebuild (an event the V10 model does not read, or a sourcing or an upgrade function that throws on what 9.x stored; `check --decode` finds the first beforehand, not the second), its 9.x snapshot does not read, or the state does not compare. It is printed with the reason, as `snapshot` prints an instance it cannot write:
+
+```text
+FAILED example.cart/(0)/0VY3GwKq4OmV001, the 9.x instance example-service.cart/(0)/0VY3GwKq4OmV001 v4: example.cart/(0)/0VY3GwKq4OmV001 v4: the event example.cart.CartItemRemoved@1 does not read: …
+```
+
+The comparison goes on past it, and the summary counts it as failed (`…, 1 compared, 0 differ, 1 failed`), not as compared. Once every aggregate and the other checks are done, the command exits with `1`. Fix the model, its upgrade function or the 9.x snapshot, then run `compare` again, which compares those instances again; or leave an instance V10 cannot take out of the map (`excluded`). A failure that is not the instance's ends the run instead, naming the instance it was on: a failure of the V10 log other than its refusal of the record, such as an account that lost its read permission, or of the 9.x read other than a snapshot that does not read (`FAILED the run stopped at …, a failure not of the instance: …`). The run ends with that failure, its exit code included (`5` when a store is unavailable), and the next `compare` takes that instance again.
 
 The values are printed as both stores hold them, a [`@Sensitive`](../guide/queries#where-masking-stops) value unmasked, so the report is as sensitive as the stores it reads: keep it where only those who may read the stores read it.
 
@@ -206,9 +214,9 @@ Import them before the cut-over: one `tail --once` whose `lookbackMillis` reache
 - the 9.x snapshots taken since then, by their `snapshotTime`, going back the final pass's look-back window (`final.lookbackMillis`), which covers the 9.x nodes' clocks running behind the tool's;
 - the instances 9.x committed streams of since then, read on the tail's commit-time index;
 - the instances the V10 log holds entries of after where it ended when the last comparison started;
-- the instances the last comparison found differing.
+- the instances the last comparison found differing, or that failed.
 
-Its summary gives how many it compared, and how many instances differ in all; each difference is printed again. It records where it started, so the next `compare` goes on from there. It checks the reservations and the parked entries in full, on every run.
+Its summary gives how many it compared, how many instances differ in all and how many failed; each difference is printed again. It records where it started, so the next `compare` goes on from there. It checks the reservations and the parked entries in full, on every run.
 
 The result is the full comparison's. One instance's comparison reads its 9.x snapshot, its V10 log up to the snapshot's version, and the map, the Manifests, the V10 classes, the sample, the time zone and the tool, and nothing else. The V10 log only grows. So an instance unchanged on both sides compares as it did. That holds when:
 
@@ -236,7 +244,7 @@ Otherwise it compares in full, and says why, `<aggregate> is compared in full ag
 
 Once a walk has completed, `snapshot` catches up instead: it writes the snapshot of each instance the V10 log holds entries of after where the log ended when that walk started, or the last catch-up, and records where the log ends now. So a walk during the dual run leaves the cut-over only the instances changed since. `snapshot --restart` walks every instance again.
 
-**An instance whose snapshot it cannot write** (a state that does not rebuild, an event the model does not read, an instance 9.x wrote after the import) is printed as `FAILED` with the reason, and the walk goes on and completes. It records each such instance, up to 1000 of an aggregate. The aggregate's line names them (`…, 2 failed: (0)/order-1, (0)/order-2`), the command exits with `1`, and the type's access walk is not recorded as completed. The next `snapshot` writes those instances first, each once, then catches up as above: a failure costs those instances again, not another walk. One that fails again stays recorded and named, run after run, until its cause is fixed (an `@Upgrade`, the tail for a missing instance). Past 1000 failures of an aggregate the line says so, and the next run walks every instance of it again, then catches up from where the failed walk started. So a `snapshot` at the cut-over after a dual-run walk that left failures writes those instances and the changes, and fails again, naming them, while any still fails: it never reads as complete.
+**An instance whose snapshot it cannot write** (a state that does not rebuild, an event the model does not read, an instance 9.x wrote after the import, a snapshot the store refuses, such as one beyond its size limit) is printed as `FAILED` with the reason, and the walk goes on and completes. It records each such instance, up to 1000 of an aggregate. The aggregate's line names them (`…, 2 failed: (0)/order-1, (0)/order-2`), the command exits with `1`, and the type's access walk is not recorded as completed. The next `snapshot` writes those instances first, each once, then catches up as above: a failure costs those instances again, not another walk. One that fails again stays recorded and named, run after run, until its cause is fixed (an `@Upgrade`, the tail for a missing instance). Past 1000 failures of an aggregate the line says so, and the next run walks every instance of it again, then catches up from where the failed walk started. So a `snapshot` at the cut-over after a dual-run walk that left failures writes those instances and the changes, and fails again, naming them, while any still fails: it never reads as complete. A failure that is not the instance's ends the run instead, naming the instance it was on: a failure of the log or the snapshot store other than its refusal of the record, such as a closed client (`FAILED the run stopped at …`). The run ends with that failure, its exit code included, and the next `snapshot` takes that instance again.
 
 This is safe because a V10 snapshot is a cache of the log: V10 loads an aggregate from its snapshot and the log after it. An instance whose log did not change has the history its snapshot was written from. On MongoDB, an append in flight while the walk read where the log ended can land below that point, and the catch-up does not see it: that instance keeps its older snapshot, and V10 replays the rest of its log when it loads it. A change of the V10 models between two runs is not covered, by the catch-up or by `--restart`: neither writes a snapshot again at a version the store holds.
 

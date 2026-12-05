@@ -47,8 +47,11 @@ internal abstract class MigrateDataFixtures {
     protected var passes = 0
 
     protected var nineX: NineXEventSource = source
-    protected var nineXSnapshots = InMemoryNineXSnapshotSource(NineXExample.snapshots(), source)
+    protected var nineXSnapshots: NineXSnapshotSource = InMemoryNineXSnapshotSource(NineXExample.snapshots(), source)
     protected val store = InMemorySnapshotStore()
+
+    /** The V10 snapshot store the run writes to: [store], unless a case puts another in its place. */
+    protected var snapshotStore: SnapshotStore = store
     protected val prepared = InMemoryNineXReservationSource()
     protected val reservationStore = InMemoryReservationStore()
     protected val checkpointStore = InMemoryCheckpointStore()
@@ -66,7 +69,7 @@ internal abstract class MigrateDataFixtures {
 
         override fun logOf(context: String): EventLog = target ?: log
 
-        override fun snapshotStoreOf(context: String): SnapshotStore = store
+        override fun snapshotStoreOf(context: String): SnapshotStore = snapshotStore
 
         override val reservations: NineXReservationSource get() = prepared
 
@@ -116,8 +119,11 @@ internal abstract class MigrateDataFixtures {
         }
     }
 
+    /** How a command forces the files it writes itself, the map draft. */
+    protected var files: DurableFiles = DurableFiles()
+
     protected fun run(vararg args: String, running: () -> Boolean = { true }): Int =
-        MigrateData(PrintStream(output, true), { _, _ -> connections }, running).run(args.toList())
+        MigrateData(PrintStream(output, true), { _, _ -> connections }, running, files = files).run(args.toList())
 
     protected val printed: String get() = output.toString()
 }

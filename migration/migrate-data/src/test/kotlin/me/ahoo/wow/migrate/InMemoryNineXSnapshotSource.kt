@@ -37,6 +37,9 @@ internal class InMemoryNineXSnapshotSource(
             .sortedBy { it.aggregateId.id }
             .take(limit)
 
+    override fun ids(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int): List<NineXAggregateId> =
+        snapshots(aggregate, after, Int.MAX_VALUE).map { it.aggregateId }.distinctBy { it.id }.take(limit)
+
     override fun snapshot(aggregate: NineXAggregate, id: String): NineXSnapshot? =
         snapshots.lastOrNull { it.aggregate == aggregate && it.aggregateId.id == id }
 

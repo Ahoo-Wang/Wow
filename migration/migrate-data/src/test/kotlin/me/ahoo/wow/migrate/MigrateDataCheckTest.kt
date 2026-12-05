@@ -17,8 +17,27 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 
 internal class MigrateDataCheckTest : MigrateDataFixtures() {
+    @Test
+    fun `draft-map replaces a map whole, forced to the disk before the move and its name after it`() {
+        val config = config().toString()
+        val map = directory.resolve("migration-map.json").toAbsolutePath()
+        val forced = mutableListOf<String>()
+        files = DurableFiles { at, channel ->
+            forced += if (Files.isDirectory(at)) "directory $at" else "temporary"
+            channel.force(true)
+        }
+
+        run("draft-map", "--config", config, "--force").assert().describedAs(printed).isEqualTo(MigrateData.OK)
+
+        forced.assert().containsExactly("temporary", "directory ${map.parent}")
+        MigrationMap.read(Files.readString(map)).aggregates.assert().isNotEmpty()
+        directory.listDirectoryEntries().filter { it.name.endsWith(".tmp") }.assert().isEmpty()
+    }
+
     @Test
     fun `draft-map drafts a map check accepts, and never replaces one without --force`() {
         val config = config().toString()

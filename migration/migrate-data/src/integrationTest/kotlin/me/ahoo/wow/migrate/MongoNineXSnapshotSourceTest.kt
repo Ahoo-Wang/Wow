@@ -16,6 +16,7 @@ package me.ahoo.wow.migrate
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 class MongoNineXSnapshotSourceTest {
     private val order = NineXAggregate("example-service", "order")
@@ -59,5 +60,27 @@ class MongoNineXSnapshotSourceTest {
         source.instances(NineXAggregate("other-service", "order")).assert().isEqualTo(0)
         source.deleted(order).assert().isEqualTo(1)
         source.deleted(NineXAggregate("other-service", "order")).assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `the ids of the snapshots page as the snapshots do, each with its tenant, though a snapshot does not read`() {
+        val text = NineXExample.resource("order-snapshot.json")
+        // Under another tenant and without its version, which does not read as a snapshot; and one in another context.
+        NineXMongoStore.saveSnapshot(
+            database,
+            text.replace("0VY3GwaK4OmV00E", "z-order").replace("\"(0)\"", "\"acme\"").replace("\"version\":4,", ""),
+        )
+        NineXMongoStore.saveSnapshot(
+            database,
+            text.replace("0VY3GwaK4OmV00E", "other-context").replace("example-service", "other-service"),
+        )
+        assertThrows<MigrationException> { source.snapshots(order, null, 10) }
+        val first = NineXAggregateId("0VY3GwaK4OmV00E", "(0)")
+        val second = NineXAggregateId("z-order", "acme")
+        source.ids(order, null, 10).assert().containsExactly(first, second)
+        source.ids(order, null, 1).assert().containsExactly(first)
+        // After an id, whatever its tenant: a snapshot is keyed by its id alone.
+        source.ids(order, first.copy(tenantId = "acme"), 10).assert().containsExactly(second)
+        source.ids(order, NineXAggregateId("z-order", "(0)"), 10).assert().isEmpty()
     }
 }

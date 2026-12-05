@@ -72,7 +72,9 @@ import kotlin.system.exitProcess
  *   `PrepareKey` key is reserved in V10 for the same owner and every key it imported is still confirmed to that
  *   owner in 9.x ([ReservationComparison], every key on every run), and that every unresolved 9.x execution is
  *   parked in V10 and every entry it imported still stands for an unresolved execution ([CompensationComparison]). It prints each instance, key
- *   and execution that differs, and exits with [DIFFERS] when one does.
+ *   and execution that differs, and exits with [DIFFERS] when one does. An instance that does not compare (its 9.x
+ *   snapshot does not read, its V10 state does not rebuild, or the state does not compare) it prints as `FAILED`; it
+ *   compares the others, and exits with [FAILED] once it has compared every aggregate ([orFailed]).
  * - `snapshot` writes the V10 snapshot of every imported instance at its last version ([SnapshotWriter]), resuming
  *   from its checkpoint; once a walk has completed, it catches up instead: it writes the snapshots of the instances
  *   an earlier run could not write, then those the V10 log changed since, so a walk during the dual-run leaves the
@@ -100,6 +102,8 @@ internal class MigrateData(
     private val models: (MigrationConfig) -> MigrationModels = { config ->
         MigrationModels.load(MigrationModels.classLoaderOf(config.classpath, MigrateData::class.java.classLoader))
     },
+    /** Writes the map draft durably: replaced whole, forced to the disk. */
+    private val files: DurableFiles = DurableFiles(),
 ) {
     /**
      * Runs [args]; returns the process exit code: 0 done, 1 the check, the import or another step failed, 2 a usage
@@ -257,7 +261,8 @@ internal class MigrateData(
             out.println(draft.render())
             out.println("Dry run: ${draft.summary()} Nothing was written.")
         } else {
-            Files.writeString(path, draft.render())
+            // Over a map a person may have edited: a crash leaves the old map or the new one whole, never a partial one.
+            files.write(path.toAbsolutePath(), draft.render())
             out.println("Draft written to $path: ${draft.summary()} Resolve them, then run check.")
         }
         return OK
@@ -519,7 +524,8 @@ internal class MigrateData(
               tail      [--once]  follows what 9.x commits after the import, until stopped
               compare   [--sample <percent>] [--restart]  compares each 9.x snapshot with the V10 state rebuilt
                         from the log at its version, once done those changed since, and checks the log holds every
-                        stream 9.x committed since the import; exits with 4 when one differs or is missing
+                        stream 9.x committed since the import; exits with 4 when one differs or is missing,
+                        with 1 when an instance does not compare
               snapshot  [--restart]  writes the V10 snapshot of every imported instance; once done, of those the
                         V10 log changed since
               export    [--dry-run] [--restart]  writes back to the 9.x store what V10 wrote after the cut-over,
