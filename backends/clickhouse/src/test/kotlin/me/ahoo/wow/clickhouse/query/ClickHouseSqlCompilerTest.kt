@@ -53,7 +53,6 @@ import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
-import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.SpaceIdFilter
@@ -68,8 +67,9 @@ import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.error.QueryExecutionException
-import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QueryViolation
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
@@ -308,20 +308,26 @@ class ClickHouseSqlCompilerTest {
             .contains("ifNull(`note`, {p0:String}) AS __g0")
         grouped(AggregationGroup.Terms(alias = "g", expression = AggregationExpression.Field(QUANTITY))).assert()
             .contains("toFloat64(`quantity`) AS __g0").doesNotContain("isNotNull(__g0)")
-        // A decimal column is bucketed in its decimals (#7586); every histogram keeps its NULL group (#7547).
+    }
+
+    @Test
+    fun `a histogram keeps its NULL group, and buckets a decimal or an integer column exactly`() {
+        // A decimal or an integer column is bucketed in decimals (#7586); every histogram keeps its NULL group (#7547).
         grouped(AggregationGroup.Histogram(AMOUNT, "g", 10.0)).assert()
             .contains(
                 "toDecimal256(`amount`, 2) - positiveModulo(toDecimal256(`amount`, 2), toDecimal256('10.00', 2)) AS __g0",
             )
             .doesNotContain("isNotNull(__g0)")
         grouped(AggregationGroup.Histogram(QUANTITY, "g", 0.25)).assert()
-            .contains("toDecimal256(`quantity`, 2) - positiveModulo(toDecimal256(`quantity`, 2), toDecimal256('0.25', 2))")
+            .contains(
+                "toDecimal256(`quantity`, 2) - positiveModulo(toDecimal256(`quantity`, 2), toDecimal256('0.25', 2))"
+            )
         // A float column holds doubles, and is bucketed in them.
         grouped(AggregationGroup.Histogram(RATE, "g", 0.5)).assert()
             .contains("floor(toFloat64(`rate`) / toFloat64(0.5)) * toFloat64(0.5) AS __g0")
         // A bucket no Decimal256 holds is refused before the store is asked.
-        assertThrows<QueryRequestException> { grouped(AggregationGroup.Histogram(AMOUNT, "g", 1e75)) }
-            .code.assert().isEqualTo(QueryErrorCodes.STORAGE_UNSUPPORTED)
+        assertThrows<QuerySchemaValidationException> { grouped(AggregationGroup.Histogram(AMOUNT, "g", 1e75)) }
+            .violation.assert().isInstanceOf(QueryViolation.StorageUnsupported::class.java)
         grouped(
             AggregationGroup.Histogram(alias = "g", interval = 2.0, expression = AggregationExpression.Field(QUANTITY))
         )

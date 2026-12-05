@@ -76,7 +76,10 @@ internal fun Aggregate?.nullGroup(): KeyedBucket? =
     this?.missing()?.takeIf { it.docCount() > 0 }?.let { KeyedBucket(null, it.docCount(), it.aggregations()) }
 
 /** [buckets] in key order with [nullGroup] among them: first ascending and last descending, as a composite orders it. */
-internal fun CompositeAggregationSource.withNullGroup(buckets: List<KeyedBucket>, nullGroup: KeyedBucket?): List<KeyedBucket> {
+internal fun CompositeAggregationSource.withNullGroup(
+    buckets: List<KeyedBucket>,
+    nullGroup: KeyedBucket?
+): List<KeyedBucket> {
     if (nullGroup == null) return buckets
     val order = if (isTerms) terms().order() else histogram().order()
     return if (order == SortOrder.Desc) buckets + nullGroup else listOf(nullGroup) + buckets

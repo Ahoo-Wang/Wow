@@ -129,7 +129,10 @@ internal class ElasticsearchAggregationPager(
     }
 
     /** [buckets], in [ElasticsearchAggregationPlan.metricOrder], with [nullGroup] where that order puts it. */
-    private fun ElasticsearchAggregationPlan.ranked(buckets: List<KeyedBucket>, nullGroup: KeyedBucket?): List<KeyedBucket> {
+    private fun ElasticsearchAggregationPlan.ranked(
+        buckets: List<KeyedBucket>,
+        nullGroup: KeyedBucket?
+    ): List<KeyedBucket> {
         if (nullGroup == null) return buckets
         val at = buckets.indexOfFirst { precedes(nullGroup, it) }.takeIf { it >= 0 } ?: buckets.size
         return buckets.subList(0, at) + nullGroup + buckets.subList(at, buckets.size)

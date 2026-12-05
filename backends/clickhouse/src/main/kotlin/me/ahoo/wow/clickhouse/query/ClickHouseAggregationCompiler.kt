@@ -141,7 +141,9 @@ internal class ClickHouseAggregationCompiler(
         val name = filters.column(field)
         // The digits of the column's whole part and of its fraction.
         val (whole, digits) = when (column.family) {
-            ClickHouseTypeFamily.DECIMAL -> checkNotNull(column.decimal).let { (precision, scale) -> precision - scale to scale }
+            ClickHouseTypeFamily.DECIMAL -> checkNotNull(
+                column.decimal
+            ).let { (precision, scale) -> precision - scale to scale }
             // 2^bits has bits * log10(2) digits, rounded up.
             ClickHouseTypeFamily.INTEGER -> (column.bits() * LOG10_2).toInt() + 1 to 0
             else -> return histogram("toFloat64($name)", interval)

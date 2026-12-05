@@ -143,7 +143,10 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
                         elements = lines,
                         groupBy = listOf(root, group),
                         metrics = listOf(count),
-                        sort = listOf(Sort(QueryField("status"), Sort.Direction.ASC), Sort(QueryField(group.alias), Sort.Direction.ASC)),
+                        sort = listOf(
+                            Sort(QueryField("status"), Sort.Direction.ASC),
+                            Sort(QueryField(group.alias), Sort.Direction.ASC)
+                        ),
                     ),
                 ).map { "inner $label " + canonical(it) }
             }

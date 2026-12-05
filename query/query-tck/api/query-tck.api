@@ -133,6 +133,7 @@ public abstract class me/ahoo/wow/query/tck/DatasetMatrixCases : me/ahoo/wow/que
 	public final fun matrix - a NUL and an unpaired surrogate in a literal match on a string column ()V
 	public final fun matrix - a histogram over a decimal column at a fractional interval ()V
 	public final fun matrix - the known differences name its rows and this column, each an answer the rule refuses ()V
+	public final fun matrix - the null group of a histogram and an expression group over a nullable column ()V
 }
 
 public abstract class me/ahoo/wow/query/tck/DatasetQueryBackendSpec : me/ahoo/wow/query/tck/DatasetMatrixCases {
@@ -456,6 +457,7 @@ public abstract class me/ahoo/wow/query/tck/SnapshotMatrixCases : me/ahoo/wow/qu
 	public final fun matrix - an unindexed sort with unindexed-sort-expensive and no expensive operators ()V
 	public final fun matrix - element expansion over a null and a scalar element ()V
 	public final fun matrix - the known differences name its rows and this column, each an answer the rule refuses ()V
+	public final fun matrix - the null group of a top-N by count and of element groups under a root group ()V
 }
 
 public abstract class me/ahoo/wow/query/tck/SnapshotQueryFixtures {
