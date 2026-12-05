@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.viewstore.domain
 
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.reject
 import java.security.MessageDigest
 
 /**
@@ -37,6 +39,22 @@ object ScopedIds {
 
     /** The id of the wording over [dataset] in [appId], in [tenantId]. */
     fun wording(tenantId: String, appId: String, dataset: String): String = of(tenantId, appId, dataset)
+
+    /**
+     * Refuses [command] when it is not sent to [derived], the id its aggregate is kept under: only the view store's own
+     * port derives it (the server's `PreferencesTarget` and the wording's), which a command on the command topic does
+     * not pass, so such a command is sent over HTTP (`wow.peers.view-store`). Without this, a
+     * command the topic gives a new id would create an aggregate no read by the derived id finds.
+     */
+    fun rejectUnderived(command: Command<*>, derived: String) {
+        if (command.ref.id != derived) {
+            reject(
+                ViewStoreRejections.INVALID,
+                "${command.body.javaClass.simpleName} is kept under the id the view store derives, $derived, not " +
+                    "${command.ref.id}: send it over HTTP (wow.peers.view-store), whose port derives the id.",
+            )
+        }
+    }
 
     private fun of(vararg parts: String): String {
         val source = parts.joinToString(SEPARATOR.toString())

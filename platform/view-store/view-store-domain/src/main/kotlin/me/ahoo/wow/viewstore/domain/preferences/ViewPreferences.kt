@@ -20,14 +20,15 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.reject
 import me.ahoo.wow.viewstore.api.preferences.SetViewPreferences
 import me.ahoo.wow.viewstore.api.preferences.ViewPreferencesSet
+import me.ahoo.wow.viewstore.domain.ScopedIds
 import me.ahoo.wow.viewstore.domain.ViewApps
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import me.ahoo.wow.viewstore.domain.view.ViewConfigs
 
 /**
  * One owner's preferences for one definition (they belong to the tenant and the owner). The service
- * derives their id ([me.ahoo.wow.viewstore.domain.ScopedIds.preferences]) and [SetViewPreferences] creates
- * them on the first write. They are never deleted, so they handle no lifecycle command.
+ * derives their id ([me.ahoo.wow.viewstore.domain.ScopedIds.preferences]), refusing a write under another one, and
+ * [SetViewPreferences] creates them on the first write. They are never deleted, so they handle no lifecycle command.
  */
 @AggregateRoot(lifecycle = [])
 @Description("One owner's view preferences for one definition in one application")
@@ -42,6 +43,10 @@ class ViewPreferences(private val state: ViewPreferencesState) {
         }
         val body = command.body
         problemOf(body)?.let { reject(ViewStoreRejections.INVALID, it) }
+        ScopedIds.rejectUnderived(
+            command,
+            ScopedIds.preferences(command.ref.tenantId, command.scope.ownerId, appId, body.definitionId),
+        )
         val set = ViewPreferencesSet(
             definitionId = body.definitionId,
             appId = appId,

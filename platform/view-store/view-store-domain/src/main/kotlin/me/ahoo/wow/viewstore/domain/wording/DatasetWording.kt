@@ -24,6 +24,7 @@ import me.ahoo.wow.viewstore.api.wording.ClearDatasetWording
 import me.ahoo.wow.viewstore.api.wording.DatasetWordingCleared
 import me.ahoo.wow.viewstore.api.wording.DatasetWordingSet
 import me.ahoo.wow.viewstore.api.wording.SetDatasetWording
+import me.ahoo.wow.viewstore.domain.ScopedIds
 import me.ahoo.wow.viewstore.domain.ViewApps
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import me.ahoo.wow.viewstore.domain.view.ViewConfigs
@@ -32,7 +33,8 @@ import me.ahoo.wow.viewstore.domain.view.ViewConfigs
  * A tenant's wording over one dataset in one application: what its readers call the dataset, its records and its
  * fields (the view engine's dataset overrides). It is the whole tenant's (`Ownership.TENANT`): every
  * reader of the tenant reads it, and the service's authorizer decides who writes it, which 9.x kept under the owner
- * `(shared)`. The service derives its id ([me.ahoo.wow.viewstore.domain.ScopedIds.wording]).
+ * `(shared)`. The service derives its id ([me.ahoo.wow.viewstore.domain.ScopedIds.wording]), and a command under
+ * another one is refused.
  *
  * The server checks its shape and size, not its meaning: a field the dataset no longer has is kept, and the view
  * engine passes over it.
@@ -50,6 +52,7 @@ class DatasetWording(private val state: DatasetWordingState) {
         }
         val body = command.body
         problemOf(body)?.let { reject(ViewStoreRejections.INVALID, it) }
+        ScopedIds.rejectUnderived(command, ScopedIds.wording(command.ref.tenantId, appId, body.dataset))
         return DatasetWordingSet(
             dataset = body.dataset,
             appId = appId,
@@ -63,6 +66,7 @@ class DatasetWording(private val state: DatasetWordingState) {
     @OnCommand
     fun onClear(command: Command<ClearDatasetWording>): DatasetWordingCleared? {
         ViewApps.rejectOtherApp(command, state.appId)
+        ScopedIds.rejectUnderived(command, ScopedIds.wording(command.ref.tenantId, state.appId, command.body.dataset))
         return if (state.isEmpty) null else DatasetWordingCleared
     }
 
