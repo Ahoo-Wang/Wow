@@ -346,13 +346,11 @@ describe('a point whose earlier bucket holds several currencies has no number', 
   it('an earlier period beside rows each in their own currency is still drawn', () => {
     // A point is the earlier bucket's own amount: it adds nothing across
     // rows, so a yen day beside a dollar day leaves it a number.
-    const rows = [usd(D1, 1), jpy(D2, 200), usd(D3, 3)].map(
-      (row, index) => ({
-        ...row,
-        total__previous: [9, 1, 200][index],
-        total__previous__currencies: 1,
-      }),
-    );
+    const rows = [usd(D1, 1), jpy(D2, 200), usd(D3, 3)].map((row, index) => ({
+      ...row,
+      total__previous: [9, 1, 200][index],
+      total__previous__currencies: 1,
+    }));
     expect(drawn(lines([{ kind: 'previous', metric: 'total' }]), rows)).toEqual(
       { values: [[9, 1, 200]], gaps: undefined },
     );
@@ -450,9 +448,7 @@ describe('a line that adds across rows in different currencies is not-additive',
       ...mixed.slice(0, 2),
       { day: D3, total: 3, total__currencies: 0, total__currency: null },
     ];
-    expect(drawn(lines([KINDS[0].line]), rows).gaps).toEqual([
-      'not-additive',
-    ]);
+    expect(drawn(lines([KINDS[0].line]), rows).gaps).toEqual(['not-additive']);
   });
 
   it('a metric computed from money is read by its operand’s currencies', () => {
@@ -604,7 +600,10 @@ describe('a chart edit that frees the windows a line and its companion need', ()
     );
     await waitFor(() => expect(asked()).toHaveLength(calls + 1));
     expect(asked()[calls]).toEqual(
-      expect.arrayContaining(['total__previous', 'total__previous__currencies']),
+      expect.arrayContaining([
+        'total__previous',
+        'total__previous__currencies',
+      ]),
     );
   });
 });
