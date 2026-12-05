@@ -62,6 +62,13 @@ class WoDynamicHolders(@get:JsonSerialize(typing = JsonSerialize.Typing.DYNAMIC)
 
 class WoDynamicMaybe(@get:JsonSerialize(typing = JsonSerialize.Typing.DYNAMIC) val held: Optional<WoHeld>)
 
+/**
+ * A list of [WoHeld] whose holder class's `typing` is `DYNAMIC`: its property has no serialization type, and its list,
+ * built static under `USE_STATIC_TYPING`, keeps its content static on Jackson 3.2 too (no `typing` of the property's).
+ */
+@JsonSerialize(typing = JsonSerialize.Typing.DYNAMIC)
+class WoDynamicClassHolders(val held: List<WoHeld>)
+
 /** A serializer that writes nothing: a Jackson that does not answer the static-typing probe. */
 class WoRefusingProbe : ValueSerializer<Any>() {
     override fun serialize(value: Any, gen: JsonGenerator, ctxt: SerializationContext): Unit =
@@ -169,6 +176,10 @@ class WrittenModelStaticTypingTest {
                 assertReadAsCard(element, "WoDynamicHolders")
             }
         }
+        WrittenModel.of(WoDynamicClassHolders::class.java, static, StateJson.mapper).let {
+            val element = (propertyOf(it, "held") as WrittenNode.Array).element
+            assertLosesNumber(it, element, "WoDynamicClassHolders, USE_STATIC_TYPING")
+        }
         WrittenModel.of(WoBothHolders::class.java, static, StateJson.mapper).let {
             assertLosesNumber(it, (propertyOf(it, "plain") as WrittenNode.Array).element, "WoBothHolders.plain, static")
         }
@@ -176,6 +187,8 @@ class WrittenModelStaticTypingTest {
             assertReadAsCard((propertyOf(it, "held") as WrittenNode.Reference).content, "WoDynamicMaybe")
         }
         // What Jackson writes of each.
+        static.writeValueAsString(WoDynamicClassHolders(listOf(card))).assert()
+            .isEqualTo("""{"held":[{"holder":"h"}]}""")
         static.writeValueAsString(WoBothHolders(listOf(card), listOf(card))).assert()
             .isEqualTo("""{"plain":[{"holder":"h"}],"static":[{"holder":"h"}]}""")
         static.writeValueAsString(WoDynamicMaybe(Optional.of(card))).assert()
