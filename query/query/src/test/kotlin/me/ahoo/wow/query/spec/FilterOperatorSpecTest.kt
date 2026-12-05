@@ -245,7 +245,11 @@ class FilterOperatorSpecTest {
             // The entry budget judges the node as submitted, and the store runs what it is lowered to.
             node.spec.cost(node).assert().describedAs("${node.operator} cost, lowered to $lowered")
                 .isGreaterThanOrEqualTo(nodes.maxOf { it.spec.cost(it) })
-            node.operator to (node.spec.requiredCapabilities(node) to nodes.mapNotNull { it.spec.requiredCapability(it) })
+            val spec = node.spec
+            // What the node asks besides its own capability is what its base asks besides its base capability.
+            val besides = spec.baseCapabilities - setOfNotNull(spec.baseCapability)
+            val asked = setOfNotNull(spec.requiredCapability(node)) + besides
+            node.operator to (asked to nodes.mapNotNull { it.spec.requiredCapability(it) })
         }
         // A submitted node asks of its field what its lowered nodes ask (#7635), so the description offers an operator
         // only where admission takes it.

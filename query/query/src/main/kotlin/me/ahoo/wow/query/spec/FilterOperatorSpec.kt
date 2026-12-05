@@ -180,10 +180,6 @@ class FilterOperatorSpec private constructor(
         return nodeCapability?.invoke(checked) ?: baseCapability
     }
 
-    /** Every capability the field must grant for [node]: [requiredCapability] and what its lowered nodes ask besides. */
-    fun requiredCapabilities(node: FilterExpression): Set<QueryCapability> =
-        setOfNotNull(requiredCapability(node)) + loweredCapabilities
-
     fun cost(node: FilterExpression): OperatorCost = nodeCost?.invoke(node.requireOperator()) ?: baseCost
 
     /** The number of literal values [node] carries, as [Arity.values] counts them. */

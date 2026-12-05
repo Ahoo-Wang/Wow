@@ -263,5 +263,17 @@ internal object SnapshotMatrixKnown {
         KnownDifference(ANY_IN_ELEMENTS.key, WowColumns.ELASTICSEARCH, 8007, rows("{any:\"P\"}")),
         // MongoDB's $text reads a leading minus as a negation and quoted text as a phrase.
         KnownDifference(SEARCH_TERMS.key, WowColumns.MONGO, 7591, rows("beta -delta [beta]", "\"delta\" beta [delta]")),
+        // Elasticsearch's node fails a contains-all past its maxClauseCount, which no bound before the request knows.
+        KnownDifference(
+            LONG_LISTS.key,
+            WowColumns.ELASTICSEARCH,
+            8042,
+            rows(
+                "in refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}",
+                "ids refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}",
+                "tags-in refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}",
+                "contains-all failed ${QueryErrors.FAILED}",
+            ),
+        ),
     )
 }

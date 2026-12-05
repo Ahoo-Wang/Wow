@@ -295,7 +295,7 @@ outline: deep
 
 经 HTTP 时，一个过滤至多 `wow.query.budgets.http.max-filter-nodes` 个节点（128，调用方的范围也计入），每个节点至多列出 `max-filter-values` 个值（1000），例如 `in` 的值（`filter-too-large`）。有些操作符无法使用索引：`nor`、`ne`、`not-in`、`contains`、`ends-with`、不区分大小写或为空的 `starts-with`、`is-empty`、`is-not-empty-string`、`is-null`（以及值为 `null` 的 `eq`，二者问的是同一件事）、`is-not-null`、`not-exists` 和 `expression`。设置 `wow.query.budgets.http.allow-expensive-operators: false` 时，它们会被拒绝（`expensive-operator-disabled`）。
 
-预算允许更多值（`max-filter-values: 0` 表示不设上限）或没有预算的调用方，会碰到存储自己的上限，在发出任何请求之前被拒绝（`storage-unsupported`）：在 Elasticsearch 上，`in`、`not-in` 或 `ids` 的值超过 65,536 个，即 terms 查询所能容纳的上限，或 `contains-all` 的值超过 1,000 个，每个值都是节点计数的一个子句；在 ClickHouse 上，语句超过 262,144 字节（长的 `in` 就会如此），或值合计超过约 1 MiB（它们随请求的 URI 发送）；在 PostgreSQL 上，绑定的值超过 65,535 个，集合上同样多值的 `in` 或 `contains-all` 就会如此。在 PostgreSQL 上，含 NUL 的 `terms` 分组 `missingKey` 同样被拒绝，因为它的文本无法容纳 NUL；过滤操作数中的 NUL 则与其他后端的回答一致。
+预算允许更多值（`max-filter-values: 0` 表示不设上限）或没有预算的调用方，会碰到存储自己的上限，在发出任何请求之前被拒绝（`storage-unsupported`）：在 Elasticsearch 上，`in`、`not-in` 或 `ids` 的值超过 65,536 个，即 terms 查询所能容纳的上限；在 ClickHouse 上，语句超过 262,144 字节（长的 `in` 就会如此），或值合计超过约 1 MiB（它们随请求的 URI 发送）；在 PostgreSQL 上，绑定的值超过 65,535 个，集合上同样多值的 `in` 或 `contains-all` 就会如此。在 PostgreSQL 上，含 NUL 的 `terms` 分组 `missingKey` 同样被拒绝，因为它的文本无法容纳 NUL；过滤操作数中的 NUL 则与其他后端的回答一致。
 
 ## 排序与投影 {#sort-and-projection}
 

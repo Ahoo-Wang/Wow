@@ -450,7 +450,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     fun `matrix - an in, an ids and a contains-all of more values than a store's request holds`() = blocking {
         val fixture = given(names("Beta", "Delta") + snapshot("tagged", """{"name":"Tagged","probeTags":["Beta"]}"""))
         val refused = buildSet {
-            if (LONG_LIST_REFUSED in semanticDivergences) addAll(listOf("in", "ids", "tags-in", "contains-all"))
+            if (LONG_LIST_REFUSED in semanticDivergences) addAll(listOf("in", "ids", "tags-in"))
             if (MANY_LONG_LIST_REFUSED in semanticDivergences) addAll(listOf("tags-in", "contains-all"))
         }
         val values = longList("Beta")
