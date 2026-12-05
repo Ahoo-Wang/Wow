@@ -12,7 +12,7 @@
  */
 
 import { useState, type ReactNode } from "react";
-import type { RecordRow } from "@ahoo-wang/wow-view-engine";
+import type { RecordKey, RecordRow } from "@ahoo-wang/wow-view-engine";
 import { Check, Copy } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -62,14 +62,18 @@ function Facts({ rows }: { rows: [string, ReactNode][] }) {
   );
 }
 
+/** What was copied: the entry's cause, and which entry it is of. */
+type Copied = { entry: RecordKey; value: string };
+
 /**
- * Copies `value` to the clipboard, and says so for a moment: only while it
- * still shows that value, not after a step to another entry.
+ * Copies `value`, the cause of `entry`, to the clipboard, and says so for a
+ * moment: only while it shows that entry and that value, not after a step to
+ * another entry, even one of the same cause.
  */
-function CopyButton({ value }: { value: string }) {
+function CopyButton({ entry, value }: { entry: RecordKey; value: string }) {
   const { t } = useI18n();
-  const [copiedValue, setCopied] = useState<string | null>(null);
-  const copied = copiedValue === value;
+  const [shown, setCopied] = useState<Copied | null>(null);
+  const copied = shown?.entry === entry && shown.value === value;
   return (
     <Button
       type="button"
@@ -79,9 +83,10 @@ function CopyButton({ value }: { value: string }) {
       title={t("copyCause")}
       onClick={() => {
         void navigator.clipboard?.writeText(value).then(() => {
-          setCopied(value);
+          const mark: Copied = { entry, value };
+          setCopied(mark);
           setTimeout(
-            () => setCopied((shown) => (shown === value ? null : shown)),
+            () => setCopied((last) => (last === mark ? null : last)),
             1500,
           );
         });
@@ -98,7 +103,13 @@ function CopyButton({ value }: { value: string }) {
  * records the exception's class and message (`<class>: <message>`), not
  * its stack trace, so there is none to show.
  */
-function Failure({ reason }: { reason: string | undefined }) {
+function Failure({
+  entry,
+  reason,
+}: {
+  entry: RecordKey;
+  reason: string | undefined;
+}) {
   const { locale, t } = useI18n();
   if (!reason)
     return <p className="text-sm text-muted-foreground">{t("none")}</p>;
@@ -112,7 +123,7 @@ function Failure({ reason }: { reason: string | undefined }) {
         <code className="min-w-0 flex-1 truncate font-mono text-sm font-semibold">
           {type}
         </code>
-        <CopyButton value={reason} />
+        <CopyButton entry={entry} value={reason} />
       </div>
       {message ? (
         <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">
@@ -178,7 +189,7 @@ export function ParkedReading({
         ) : null}
       </div>
       <Section title={t("cause")}>
-        <Failure reason={entry.reason} />
+        <Failure entry={row.key} reason={entry.reason} />
       </Section>
       <Section title={t("owner")}>
         <Facts

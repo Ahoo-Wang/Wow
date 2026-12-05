@@ -62,13 +62,22 @@ function historyOf(id: string, reason: string): EventStream[] {
               service: "payment-service",
               context: "shop",
               subscription: "Saga.onEvent",
-              aggregate: { context: "shop", name: "payment", tenantId: "(0)", id },
+              aggregate: {
+                context: "shop",
+                name: "payment",
+                tenantId: "(0)",
+                id,
+              },
               fromVersion: 2,
               reason,
               failedAt: AT,
               recordedAt: AT,
               retries: 0,
-              retrySpec: { maxRetries: 3, initialBackoff: "PT1M", claimTtl: "PT2M" },
+              retrySpec: {
+                maxRetries: 3,
+                initialBackoff: "PT1M",
+                claimTtl: "PT2M",
+              },
               recoverable: "unknown",
               status: "exhausted",
             },
@@ -195,10 +204,44 @@ describe("the parked entry's detail panel, stepping between entries", () => {
     if (row.hides) expect(timeline).not.toHaveTextContent(row.hides);
   });
 
+  it("a step back to an entry, read again, keeps its own steps when the entry left answers late", async () => {
+    const first = deferred<EventStream[]>();
+    const firstAgain = deferred<EventStream[]>();
+    const second = deferred<EventStream[]>();
+    let firstReads = 0;
+    const source = vi.fn((id: string) => {
+      if (id !== FIRST) return second.promise;
+      firstReads += 1;
+      return firstReads === 1 ? first.promise : firstAgain.promise;
+    });
+    const panel = (id: string) =>
+      inEnglish(<ParkedHistory id={id} revision={1} source={source} />);
+    const { rerender } = render(panel(FIRST));
+    const timeline = screen.getByTestId("parked-history");
+    await act(async () =>
+      first.resolve(historyOf(FIRST, "the history of the first entry")),
+    );
+    rerender(panel(SECOND));
+    rerender(panel(FIRST));
+    await act(async () =>
+      firstAgain.resolve(historyOf(FIRST, "the first entry read again")),
+    );
+    await act(async () =>
+      second.resolve(historyOf(SECOND, "the history of the second entry")),
+    );
+    expect(timeline).toHaveTextContent("the first entry read again");
+    expect(timeline).not.toHaveTextContent("the history of the second entry");
+  });
+
   it.each([
     {
       name: "a step after a copy does not say the next entry's cause was copied",
       to: rowOf(SECOND, "java.io.IOException: the second cause"),
+      copied: false,
+    },
+    {
+      name: "a step after a copy to an entry of the same cause does not say it was copied",
+      to: rowOf(SECOND, "java.net.ConnectException: the first cause"),
       copied: false,
     },
     {
@@ -246,7 +289,10 @@ describe("the parked entry's detail panel, stepping between entries", () => {
       status: "exhausted",
     });
     const entries = [
-      { aggregateId: FIRST, state: state("p-1", "java.net.ConnectException", AT) },
+      {
+        aggregateId: FIRST,
+        state: state("p-1", "java.net.ConnectException", AT),
+      },
       {
         aggregateId: SECOND,
         state: state("p-2", "the cause of the second entry", AT + 3_600_000),
@@ -259,7 +305,11 @@ describe("the parked entry's detail panel, stepping between entries", () => {
         : new Promise<never[]>(() => {}),
     );
     const callers = new CallerStore(null);
-    callers.set({ user: "alice", tenant: "(platform)", roles: ["ops.operator"] });
+    callers.set({
+      user: "alice",
+      tenant: "(platform)",
+      roles: ["ops.operator"],
+    });
     const services: OpsServices = {
       callers,
       fetcher: new Fetcher({ baseURL: "" }),
