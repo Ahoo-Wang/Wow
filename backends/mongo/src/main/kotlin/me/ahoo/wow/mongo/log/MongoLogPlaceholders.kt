@@ -126,11 +126,14 @@ internal class MongoLogPlaceholders(
                 val held = held(collection, duplicates.map { gaps[it].id }, deadline)
                 bulk.writeErrors.map { it.index }.filterTo(HashSet()) { gaps[it].id !in held }
             }
+        } catch (failure: MongoException) {
+            if (failure.isUnauthorized()) throw failure
+            // Each sequence is left to the tail, which fills it again.
+            gaps.indices.toSet()
         } catch (
             @Suppress("TooGenericExceptionCaught") // Whatever failed, the placeholders are left to the tail (#6747).
             failure: RuntimeException,
         ) {
-            if (failure is MongoException && failure.isUnauthorized()) throw failure
             // Each sequence is left to the tail, which fills it again.
             unexpected(failure) {
                 "The placeholders at ${positions(gaps.map { it.id })} in ${collection.name} failed with an error that " +
