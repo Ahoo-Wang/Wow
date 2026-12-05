@@ -72,6 +72,9 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     /** The names an unwrapped value's properties take in the owner's place, while the walk is in one. */
     private var unwrapping: NameTransformer = NameTransformer.NOP
 
+    /** The classes of the unwrapped values the walk is in, outermost first: none outside an unwrapped value. */
+    private var unwrappedClasses: List<Class<*>> = emptyList()
+
     fun model(root: JavaType): WrittenModel {
         val node = nodeOf(root, attempt { writing.findTypeSerializer(root) }, null, null)
         return WrittenModel(node, objects.requireNoNulls())
@@ -107,12 +110,17 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
      */
     private fun found(type: JavaType, property: BeanProperty?, content: Boolean = false): ValueSerializer<*>? =
         foundBy.getOrPut(Triple(type, property?.member, content)) {
-            attempt {
-                when {
-                    property == null -> writing.findRootValueSerializer(type)
-                    content -> writing.findContentValueSerializer(type, property)
-                    else -> writing.findPrimaryPropertySerializer(type, property)
+            try {
+                attempt {
+                    when {
+                        property == null -> writing.findRootValueSerializer(type)
+                        content -> writing.findContentValueSerializer(type, property)
+                        else -> writing.findPrimaryPropertySerializer(type, property)
+                    }
                 }
+            } catch (refused: StackOverflowError) {
+                // Jackson's own refusal of a type whose arguments grow at each level, as it resolves them.
+                null
             }
         }
 
@@ -395,7 +403,12 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             name = written.name,
             internalName = internalName,
             declaring = member?.declaringClass,
-            node = unwrappedIn(names) { nodeOf(written.type, written.typeSerializer, written, own) },
+            node = if (names != null && written.type.rawClass in unwrappedClasses) {
+                // Jackson builds another unwrapping serializer at each level: a walk of it would never end.
+                Node.Unknown(written.type, "", "a value that unwraps a value of its own class")
+            } else {
+                unwrappedIn(names, written.type.rawClass) { nodeOf(written.type, written.typeSerializer, written, own) }
+            },
             written = true,
             read = read,
             required = settable?.isRequired == true,
@@ -434,13 +447,16 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
      * [block]'s node, walked with [names] as an unwrapped value's names in its owner's place, when it is one; a value
      * that is not unwrapped is written under its own names, wherever its owner is.
      */
-    private fun unwrappedIn(names: NameTransformer?, block: () -> Node): Node {
+    private fun unwrappedIn(names: NameTransformer?, type: Class<*>, block: () -> Node): Node {
         val outer = unwrapping
+        val outerClasses = unwrappedClasses
         unwrapping = names ?: NameTransformer.NOP
+        unwrappedClasses = if (names == null) emptyList() else outerClasses + type
         try {
             return block()
         } finally {
             unwrapping = outer
+            unwrappedClasses = outerClasses
         }
     }
 
@@ -473,9 +489,9 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             name = settable.name,
             internalName = internalName,
             declaring = member?.declaringClass,
-            node = unwrappedIn(
-                null
-            ) { nodeOf(settable.type, typeSerializerOf(settable.type, settable), settable, null) },
+            node = unwrappedIn(null, settable.type.rawClass) {
+                nodeOf(settable.type, typeSerializerOf(settable.type, settable), settable, null)
+            },
             written = false,
             read = readOf(settable, builder),
             required = settable.isRequired,
@@ -534,7 +550,13 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     }
 
     /** [block]'s answer, or null where Jackson refuses to build what it asks. */
-    private inline fun <T> attempt(block: () -> T): T? = runCatching(block).getOrNull()
+    // An exception only: an error (a stack overflow among them) is a walk gone wrong, which fails loudly.
+    @Suppress("TooGenericExceptionCaught", "SwallowedException")
+    private inline fun <T> attempt(block: () -> T): T? = try {
+        block()
+    } catch (refused: Exception) {
+        null
+    }
 
     private companion object {
         const val JACKSON = "tools.jackson."

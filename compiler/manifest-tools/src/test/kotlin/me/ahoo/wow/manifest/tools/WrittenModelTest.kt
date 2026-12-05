@@ -266,6 +266,9 @@ constructor(val v: String)
 
 class WmMaybeKeyed(val byMaybe: Map<WmMaybe, Int>)
 
+/** A value that unwraps a value of its own class, which Jackson writes one level at a time. */
+class WmChain(val x: Int, @field:JsonUnwrapped(prefix = "n_") val next: WmChain?)
+
 /** A map keyed by a bean, which Jackson writes by its text. */
 class WmBeanKeyed(val byBean: Map<CsBean, Int>)
 
@@ -540,6 +543,11 @@ class WrittenModelTest {
         ).get("animal").get("@type").asString()
         (owner.property("animal")!!.node as WrittenNode.Union).branches.map { it.name }.assert().containsExactly(animal)
         WrittenModel.of(WmDelegated::class.java).let { it.objectOf(it.root)!!.readsProperties }.assert().isFalse()
+        // The first level is unwrapped as written; the one below it is unknown, where the walk would never end.
+        val chain = WrittenModel.of(WmChain::class.java)
+        chain.writtenOf(chain.objectOf(chain.root)!!).map { it.name }.assert().containsExactly("x", "n_x", "n_next")
+        chain.objects.flatMap { it.properties }.mapNotNull { (it.node as? WrittenNode.Unknown)?.reason }.assert()
+            .containsExactly("a value that unwraps a value of its own class")
         WrittenModel.of(WmMaybeKeyed::class.java).let { it.objectOf(it.root)!!.property("byMaybe")!!.node }
             .let { (it as WrittenNode.Map).key }.assert().isInstanceOf(WrittenNode.Scalar::class.java)
     }
