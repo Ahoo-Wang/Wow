@@ -101,6 +101,23 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
         }
 
     @Test
+    fun `a group whose later chunk fails, whatever it throws, keeps the first chunk's commits, the rest unknown`(): Unit =
+        runBlocking {
+            // Not an SQLException: once a chunk was sent, a later chunk's failure of any class is not thrown either.
+            val context = PostgresFixture.newContext()
+            val defect = RuntimeException("The pool's hook failed.")
+            PostgresFixture.log(1, context, listOf("order"))
+            val lent = AtomicInteger()
+            val log = PostgresEventLog(connections(PostgresFixture.dataSource, lent, failing = 2, defect), context, 1)
+            val order = AggregateType(context, "order")
+            val streams = (0..STATEMENT_STREAMS).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) }
+            val outcomes = log.appendAll(streams)
+            outcomes.take(STATEMENT_STREAMS).assert().isEqualTo((1L..STATEMENT_STREAMS).map { committed(it) })
+            (outcomes.last() as AppendOutcome.Unknown).cause.assert().isSameAs(defect)
+            PostgresFixture.log(1, context).head(0).assert().isEqualTo(STATEMENT_STREAMS.toLong())
+        }
+
+    @Test
     fun `a group PostgreSQL ends a deadlock with is appended one by one, and commits`(): Unit = runBlocking {
         val context = PostgresFixture.newContext()
         val log = log(context) { sql -> deadlock().takeIf { sql.startsWith(GROUP_STATEMENT) } }
@@ -491,7 +508,7 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
      * A data source whose [failing]th connection, counted from one in [lent], fails with [failure]; the others are
      * lent.
      */
-    private fun connections(target: DataSource, lent: AtomicInteger, failing: Int, failure: SQLException): DataSource =
+    private fun connections(target: DataSource, lent: AtomicInteger, failing: Int, failure: Exception): DataSource =
         proxy(DataSource::class.java, target) { name, _ ->
             if (name == "getConnection" && lent.incrementAndGet() == failing) throw failure else null
         }

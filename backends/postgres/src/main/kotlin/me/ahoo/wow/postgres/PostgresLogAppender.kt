@@ -156,8 +156,8 @@ internal class PostgresLogAppender(
      * one partition: a stream's conflict or duplicate decides its own partition's group only.
      *
      * A group of more than [MAX_GROUP] streams is committed [MAX_GROUP] at a time, keeping a statement's parameters
-     * within the protocol's limit. A chunk whose statement surely did not leave throws ([unsentOrOutcome]) only while
-     * no chunk of the call was sent: once one was, the call returns, and that chunk's streams and the streams of the
+     * within the protocol's limit. A chunk that fails, whatever it throws, throws ([unsentOrOutcome]) only while no
+     * chunk of the call was sent: once one was, the call returns, and that chunk's streams and the streams of the
      * chunks after it, which it does not try, are [AppendOutcome.Unknown] ([EventLog.appendAll]).
      *
      * **Unwritable**. A stream whose aggregate's table the store, as it now stands, cannot make sure of (the
@@ -173,13 +173,16 @@ internal class PostgresLogAppender(
     fun appendAll(parts: List<Int>, streams: List<Append>, marks: StoreCallMarks?): List<AppendOutcome> {
         val outcomes = arrayOfNulls<AppendOutcome>(streams.size)
         var sent = false
-        var stopped: SQLException? = null
+        var stopped: Exception? = null
         chunksOf(streams, MAX_GROUP).forEach { chunk ->
             val group = chunk.map { it.value }
             val chunkOutcomes = stopped?.let { failure -> group.map { AppendOutcome.Unknown(failure) } } ?: try {
                 appendChunk(chunk.map { parts[it.index] }, group, marks)
                     .also { outcomes -> sent = sent || outcomes.any { it !is AppendOutcome.Unwritable } }
-            } catch (failure: SQLException) {
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Whatever a later chunk threw, what the earlier committed stands.
+                failure: Exception,
+            ) {
                 if (!sent) throw failure
                 stopped = failure
                 group.map { AppendOutcome.Unknown(failure) }

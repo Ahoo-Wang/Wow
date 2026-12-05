@@ -1,0 +1,162 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.mongo.log
+
+import com.mongodb.MongoBulkWriteException
+import com.mongodb.MongoException
+import com.mongodb.MongoSocketReadTimeoutException
+import com.mongodb.ServerAddress
+import com.mongodb.bulk.BulkWriteResult
+import com.mongodb.bulk.WriteConcernError
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import org.bson.BsonDocument
+import org.bson.Document
+import org.junit.jupiter.api.Test
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * A stream that a group's write may have carried is answered by what is known of it, never as one that wrote nothing:
+ * behind an unknown stream of its aggregate (#8038), and in an insert the driver may have cut in batches whose later
+ * batch failed (#8068).
+ */
+class MongoGroupCarriedTest : MongoLogFixtures() {
+    @Test
+    fun `a stream behind one its write left unknown is unknown itself, never a conflict`(): Unit = runBlocking {
+        listOf<(List<Document>, (List<Document>) -> Unit) -> Unit>(
+            // Nothing written, no reply.
+            { _, _ -> },
+            // Written, the reply lost.
+            { documents, insert ->
+                insert(documents)
+                throw MongoSocketReadTimeoutException("no reply", ServerAddress(), IOException("timed out"))
+            },
+            // Written, its majority not confirmed.
+            { documents, insert ->
+                insert(documents)
+                throw MongoBulkWriteException(
+                    BulkWriteResult.acknowledged(documents.size, 0, 0, 0, emptyList(), emptyList()),
+                    emptyList(),
+                    WriteConcernError(WRITE_CONCERN_FAILED, "", "waiting for replication timed out", BsonDocument()),
+                    ServerAddress(),
+                    emptySet(),
+                )
+            },
+        ).forEach { fault ->
+            val context = MongoLogFixture.newContext()
+            val order = AggregateType(context, "order")
+            val client = faulty(many = { documents, insert ->
+                if (documents.any { it.containsKey(MongoEventLog.GAP) }) insert(documents) else fault(documents, insert)
+            })
+            val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
+            val group = listOf(
+                stream("a", 1, aggregate = order),
+                stream("a", 2, aggregate = order),
+                stream("b", 1, aggregate = order),
+            )
+
+            log.appendAll(group.map { Append.of(it) })
+                .forEach { it.assert().isInstanceOf(AppendOutcome.Unknown::class.java) }
+        }
+    }
+
+    @Test
+    fun `an insert the driver may have cut in batches keeps what its earlier batches wrote`(): Unit = runBlocking {
+        // A later batch's failure, which the driver throws alone: the first member landed, the others go alone.
+        val context = MongoLogFixture.newContext()
+        val order = AggregateType(context, "order")
+        val log = splitting(context, landed = 1)
+        val group = listOf("a", "b", "c").map { large(stream(it, 1, aggregate = order)) }
+
+        val outcomes = log.appendAll(group.map { Append.of(it) })
+
+        outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+        group.forEach { log.read(it.ref).toList().single().requestId.assert().isEqualTo(it.requestId) }
+    }
+
+    @Test
+    fun `an insert the driver may have cut in batches, none of which landed, is thrown`(): Unit = runBlocking {
+        val context = MongoLogFixture.newContext()
+        val order = AggregateType(context, "order")
+        val log = splitting(context, landed = 0)
+        val group = listOf("a", "b", "c").map { Append.of(large(stream(it, 1, aggregate = order))) }
+
+        assertThrownBy<MongoException> { runBlocking { log.appendAll(group) } }
+    }
+
+    @Test
+    fun `an insert the driver sends whole, which a failure refuses, is thrown without reading what landed`(): Unit =
+        runBlocking {
+            // Under the gate the driver sends one batch: a server error wrote none of it, so none is read back.
+            val context = MongoLogFixture.newContext()
+            val order = AggregateType(context, "order")
+            val inserted = AtomicBoolean()
+            val reads = AtomicInteger()
+            val client = faulty(
+                many = { documents, insert ->
+                    if (documents.none { it.containsKey(MongoEventLog.GAP) }) {
+                        inserted.set(true)
+                        throw MongoException(QUOTA_EXCEEDED, "refused")
+                    }
+                    insert(documents)
+                },
+                find = { if (inserted.get()) reads.incrementAndGet() },
+            )
+            val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
+            val group = listOf("a", "b", "c").map { Append.of(stream(it, 1, aggregate = order)) }
+
+            assertThrownBy<MongoException> { runBlocking { log.appendAll(group) } }
+            reads.get().assert().isZero()
+        }
+
+    /**
+     * [context]'s log whose group inserts of more than one stream write their first [landed] documents and then fail
+     * with a server error the driver does not take as a write of unknown outcome, as a cut insert's later batch does.
+     */
+    private fun splitting(context: String, landed: Int): MongoEventLog {
+        val client = faulty(many = { documents, insert ->
+            if (documents.size > 1 && documents.none { it.containsKey(MongoEventLog.GAP) }) {
+                if (landed > 0) insert(documents.take(landed))
+                throw MongoException(QUOTA_EXCEEDED, "refused")
+            }
+            insert(documents)
+        })
+        return MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
+    }
+
+    /** [stream] with an event of [LARGE_BYTES]: three of them are past the bytes the driver sends whole. */
+    private fun large(stream: EventStreamRecord): EventStreamRecord = stream.copyWith(
+        events = listOf(EventRecord("x.aggregate.Imported", 1, """{"blob":"${"x".repeat(LARGE_BYTES)}"}""")),
+    )
+
+    private companion object {
+        /** A server error the driver does not take as a write of unknown outcome. */
+        const val QUOTA_EXCEEDED = 12_501
+
+        /** A write concern that timed out. */
+        const val WRITE_CONCERN_FAILED = 64
+
+        /** An event of 400 KiB. */
+        const val LARGE_BYTES = 400 * 1024
+    }
+}

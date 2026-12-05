@@ -79,9 +79,11 @@ interface EventLog {
      *
      * Several streams of one aggregate come in consecutive versions, in order (a kernel's batch of the commands its
      * aggregate had queued). They commit as a prefix: once one of them does not commit, the
-     * aggregate's later streams are not appended, each [AppendOutcome.Conflict] at the version that stream's outcome
-     * leaves the aggregate at ([notAppendedAfter]), whether the backend tried them or not. By default the streams are
-     * appended one by one, an aggregate's later streams skipped once one did not commit.
+     * aggregate's later streams that no write may have carried are not appended, each [AppendOutcome.Conflict] at the
+     * version that stream's outcome leaves the aggregate at ([notAppendedAfter]). A later stream that a write may have
+     * carried (a write whose outcome is unknown) is answered by what is known of it, [AppendOutcome.Committed] or
+     * [AppendOutcome.Unknown], never a conflict. By default the streams are appended one by one, an aggregate's later
+     * streams skipped once one did not commit.
      *
      * Across partitions, each partition's streams take its sequences in the order they come, and one partition's
      * outcomes do not depend on another's: a stream that does not commit stops only its own aggregate's later streams.
