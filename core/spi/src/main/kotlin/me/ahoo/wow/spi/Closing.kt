@@ -17,8 +17,8 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
  * The one rule of closing what an owner opened: in reverse order of opening, every one even when another fails to
- * close, an `Error` included, the first failure thrown once all were tried with the later ones suppressed by it. The host closes the stores
- * it opened by it, and a store the ports it opened.
+ * close, an `Error` included, the first failure thrown once all were tried with the later ones suppressed by it. The
+ * host closes the stores it opened by it, and a store the ports it opened.
  */
 @InternalWowApi
 object Closing {
