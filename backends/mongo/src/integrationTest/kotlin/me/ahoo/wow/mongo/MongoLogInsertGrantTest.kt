@@ -33,6 +33,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.log.MongoEventLogOptions
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -51,8 +52,9 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * A log collection the store's account may not insert into (#7598): a grant taken away under a running node. A
  * stream's insert the server refused cannot be written late, so its sequence's placeholder goes into another listed
- * collection that takes it, and the partition's tails go on; a placeholder, a closing or a seal the server refuses
- * warns, naming the collection and the grant, and a refused seal does not end the tail.
+ * collection that takes it, and the partition's tails go on, as do a group's refused sequences and a refused closing;
+ * a placeholder, a closing or a seal the server refuses warns, naming the collection and the grant, and a refused seal
+ * does not end the tail.
  *
  * A standalone `mongod` with authorization on, as `MongoLogRegistryGrantTest` runs; each test has a database and an
  * account of its own, granted every write on the collections a root `ddl: auto` log made (`order` and `refund`), until
@@ -118,7 +120,30 @@ class MongoLogInsertGrantTest {
         }
 
     @Test
-    fun `a closing refused warns by name`(): Unit =
+    fun `a group's refused sequences are filled in another listed collection, and the tails go on`(): Unit =
+        withAccount(handOff = true) { granted ->
+            val log = granted.log()
+            granted.revokeInsert(REFUND)
+            warnings { logged ->
+                // Order's members go first and commit; refund's are refused, and their two sequences lie before o-3's.
+                val group = listOf("o-2", "r-2", "r-3", "o-3").map { Append(stream(aggregateOf(it), it)) }
+                val outcomes = log.appendAll(group)
+                outcomes.map { it::class }.assert().containsExactly(
+                    AppendOutcome.Committed::class,
+                    AppendOutcome.Unknown::class,
+                    AppendOutcome.Unknown::class,
+                    AppendOutcome.Committed::class,
+                )
+
+                withTimeout(WAIT) { log.tail(0, granted.last).take(2).toList() }.map { it.stream.ref.id }
+                    .assert().containsExactly("o-2", "o-3")
+                logged().any { "may not insert into the log collection ${collectionOf(REFUND)}" in it }
+                    .assert().isTrue()
+            }
+        }
+
+    @Test
+    fun `a closing refused warns by name and is written into another listed collection`(): Unit =
         withAccount(handOff = true) { granted ->
             val log = granted.log()
             runBlocking { log.append(stream(ORDER, "o-2")) }.assert().isInstanceOf(AppendOutcome.Committed::class.java)
@@ -128,6 +153,8 @@ class MongoLogInsertGrantTest {
                 log.handedOff(0)
                 logged().any { "may not insert into the log collection ${collectionOf(ORDER)}" in it }.assert().isTrue()
             }
+            granted.documents(REFUND).count { it.getString(MongoEventLog.GAP) == MongoEventLog.GAP_CLOSED }
+                .assert().isEqualTo(1)
         }
 
     /** Runs [block] with what the log's category warns of meanwhile, read through the function it is given. */
@@ -179,6 +206,10 @@ class MongoLogInsertGrantTest {
             log.createCollection(REFUND)
         }
 
+        /** The documents of [aggregate]'s log collection, as root reads them. */
+        fun documents(aggregate: String): List<Document> =
+            admin.getDatabase(database).getCollection(collectionOf(aggregate)).find().toList()
+
         /** Takes `insert` on [aggregate]'s log collection away from the account. */
         fun revokeInsert(aggregate: String) {
             admin.getDatabase(database).runCommand(
@@ -190,6 +221,8 @@ class MongoLogInsertGrantTest {
 
     private fun privilege(database: String, collection: String, actions: List<String>) =
         Document("resource", Document("db", database).append("collection", collection)).append("actions", actions)
+
+    private fun aggregateOf(id: String) = if (id.startsWith("o-")) ORDER else REFUND
 
     private fun collectionOf(aggregate: String) = MongoNames.of("wow_log", CONTEXT, aggregate)
 

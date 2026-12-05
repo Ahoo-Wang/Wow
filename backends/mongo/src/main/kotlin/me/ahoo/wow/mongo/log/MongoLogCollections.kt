@@ -290,6 +290,19 @@ internal class MongoLogCollections(
         }
     }
 
+    /**
+     * Whether a placeholder may be inserted into the collection named [name]: under `ddl: none`, only one that exists
+     * with its unique keys ([sealRefusal]); a failure of that check answers no.
+     */
+    fun mayInsert(name: String): Boolean = try {
+        sealRefusal(listOf(name)) == null
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Whatever failed the check, the collection is not written.
+        failure: RuntimeException,
+    ) {
+        false
+    }
+
     /** The aggregate collections this log knows: the registry as last read, and the ones it made sure of since. */
     fun known(): List<AggregateCollection> =
         ((registered ?: register()) + ensured.values).distinctBy { it.name }
