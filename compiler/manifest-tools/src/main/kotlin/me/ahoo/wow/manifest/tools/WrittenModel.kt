@@ -78,7 +78,11 @@ internal class WrittenModel(val root: WrittenNode, val objects: List<WrittenNode
          * share one walk of each through [WrittenModels].
          */
         fun of(root: Class<*>, writer: JsonMapper = StateJson.mapper, reader: JsonMapper = writer): WrittenModel =
-            WrittenModelWalk(writer, reader).model(writer.constructType(root))
+            of(writer.constructType(root), writer, reader)
+
+        /** The model of [root], a type with its arguments bound (`Box<Knock>`), as [of] walks a class. */
+        fun of(root: JavaType, writer: JsonMapper, reader: JsonMapper): WrittenModel =
+            WrittenModelWalk(writer, reader).model(root)
     }
 }
 
@@ -93,10 +97,14 @@ internal class WrittenModels {
 
     /** [root]'s model as [writer] writes it and [reader] reads it, walked once in this run. */
     fun of(root: Class<*>, writer: JsonMapper = StateJson.mapper, reader: JsonMapper = writer): WrittenModel =
+        of(writer.constructType(root), writer, reader)
+
+    /** [root]'s model, a type with its arguments bound, walked once in this run. */
+    fun of(root: JavaType, writer: JsonMapper, reader: JsonMapper): WrittenModel =
         models.computeIfAbsent(Walked(root, writer, reader)) { WrittenModel.of(root, writer, reader) }
 
     /** A root and its mappers; `JsonMapper` keeps `Object`'s equality, so its mappers are equal as the same instances. */
-    private data class Walked(val root: Class<*>, val writer: JsonMapper, val reader: JsonMapper)
+    private data class Walked(val root: JavaType, val writer: JsonMapper, val reader: JsonMapper)
 }
 
 /** A node of what Wow's JSON writes, of its [type]. */
@@ -214,9 +222,15 @@ internal sealed interface WrittenNode {
 
     /**
      * A polymorphic value: its [typeId] (null for a sealed type with none, written as its subclass without an id) and
-     * the [branches] a value is written as.
+     * the [branches] a value is written as; [readAs] where its one branch is the class the reader reads an abstract type
+     * as (`@JsonDeserialize(as = …)`), which no type id names.
      */
-    data class Union(override val type: JavaType, val typeId: TypeId?, val branches: List<Branch>) : WrittenNode
+    data class Union(
+        override val type: JavaType,
+        val typeId: TypeId?,
+        val branches: List<Branch>,
+        val readAs: Boolean = false,
+    ) : WrittenNode
 
     /** How a union writes its type id: where ([inclusion]), under which [property], and of which kind ([id]). */
     data class TypeId(val inclusion: TypeIdInclusion, val property: String?, val id: TypeIdKind)

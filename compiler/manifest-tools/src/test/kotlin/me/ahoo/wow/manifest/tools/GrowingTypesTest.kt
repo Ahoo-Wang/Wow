@@ -71,10 +71,19 @@ class GtUnread<T>(val value: T?) {
     fun nested(): GtUnread<List<T>> = GtUnread(null)
 }
 
+/** Its own arguments grow only below a wildcard's lower bound, which Jackson reads as `Object`. */
+class GtThroughLowerBound<T>(val sink: MutableList<in GtThroughLowerBound<List<T>>>)
+
+/** Its own arguments grow through an `is…` method that returns no boolean, which Wow's JSON reads as a getter. */
+class GtThroughIsMethod<T>(val value: T?) {
+    fun isDeeper(): GtThroughIsMethod<List<T>>? = GtThroughIsMethod(null)
+}
+
 /**
  * Which classes grow is told from their declarations alone ([GrowingTypes]): a cycle of type parameters along which an
  * argument is wrapped, through the class itself, another class or a supertype. A recursive type whose arguments stay,
- * swap or are fixed does not grow, nor does a class that only holds one that does.
+ * swap or are fixed does not grow, nor does a class that only holds one that does, nor one whose arguments grow only
+ * in a member Jackson does not read (a private field, an ignored getter, a method of no getter's name, a lower bound).
  */
 class GrowingTypesTest {
     @ParameterizedTest
@@ -113,7 +122,11 @@ class GrowingTypesTest {
             GtFixed::class.java to false,
             GtMapTree::class.java to false,
             GtOutTree::class.java to false,
+            GtThroughIsMethod::class.java to true,
             GtUnread::class.java to false,
+            GtThroughLowerBound::class.java to false,
+            UrPrivatelyGrowing::class.java to false,
+            UrIgnoredDeeper::class.java to false,
             WoDeepHolder::class.java to false,
             WoWrittenAsDeep::class.java to false,
             WmChain::class.java to false,

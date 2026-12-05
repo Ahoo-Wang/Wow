@@ -13,10 +13,6 @@
 
 package me.ahoo.wow.manifest.tools
 
-import com.fasterxml.jackson.annotation.JsonCreator
-import com.fasterxml.jackson.annotation.JsonFormat
-import com.fasterxml.jackson.annotation.JsonProperty
-import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.UnwrittenReads.KeptAtMain
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
@@ -30,44 +26,11 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.databind.json.JsonMapper
 
-/** A value behind a write-only property, which a command's body writes and Wow's JSON does not. */
-class UrBehindWriteOnly(
-    val sku: String,
-    @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val knock: UnwrittenReadsTest.Knock,
-)
-
-/** An unwrapped value whose class reads a value it does not write. */
-class UrUnwrapped(val sku: String, @field:JsonUnwrapped val knock: UnwrittenReadsTest.Knock)
-
-/** An object written as an array, holding a value whose class reads a value it does not write. */
-@JsonFormat(shape = JsonFormat.Shape.ARRAY)
-class UrArrayShaped(val sku: String, val knock: UnwrittenReadsTest.Knock)
-
-/** A value no row classes the serializer of (an `Iterable`), whose argument's class reads a value it does not write. */
-class UrIterable(val knocks: Iterable<UnwrittenReadsTest.Knock>)
-
-/** A platform class's object (`kotlin.Pair`), holding such a value. */
-class UrPair(val pair: Pair<String, UnwrittenReadsTest.Knock>)
-
-/** Read through a delegating creator, beside a setter it would read property by property. */
-class UrDelegating
-@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
-constructor(val note: String) {
-    private var pin: String = ""
-
-    fun setPin(value: String) {
-        pin = value
-    }
-}
-
-/** A bean as a map's key, which is written as text and read by a key deserializer. */
-class UrKeyed(val byKnock: Map<UnwrittenReadsTest.Knock, String>)
-
 /**
  * [UnwrittenReads] on the model ([WrittenModel]) answers as `main` did, before it moved onto it: each row is a fixture's
  * answer on a writer, `main`'s recorded from `main`'s code (its walk of the format visitor, its deserialization
  * descriptions and `JacksonReads.reads`) before that code went, and the answer now where it differs. The fixtures are
- * the contract shapes inventory's ([ContractShapeFixtures]), [WrittenModelTest]'s, [UnwrittenReadsTest]'s, this file's
+ * the contract shapes inventory's ([ContractShapeFixtures]), [WrittenModelTest]'s, [UnwrittenReadsTest]'s, `UnwrittenReadsModelFixtures.kt`'s
  * (each a place the walk keeps `main`'s answer on purpose), and each fixture of another test on which the two answers
  * differed in a comparison over every class of this module's tests.
  */
@@ -79,11 +42,19 @@ class UnwrittenReadsModelTest {
 
     companion object {
         private const val PACKAGE = "me.ahoo.wow.manifest.tools."
+        private const val KNOCK = "a constructor parameter of UnwrittenReadsTest\$Knock"
 
         /** The fixtures on which `main` found nothing on either writer, nor does the model. */
         private val NOTHING: List<Class<*>> = listOf(
             UrUnwrapped::class.java,
             UrDelegating::class.java,
+            UrHoldsReadAsSecret::class.java,
+            UrPaid::class.java,
+            UrHoldsNarrowed::class.java,
+            UrBag::class.java,
+            UrHoldsTag::class.java,
+            UrHoldsPrivatelyGrowing::class.java,
+            UrHoldsWrittenAs::class.java,
             CsAmount::class.java,
             CsBean::class.java,
             CsByArray::class.java,
@@ -174,33 +145,44 @@ class UnwrittenReadsModelTest {
         private val SAME: List<Row> = listOf(
             // Kept as main walked: below an array-shaped object, a platform object at its holder's path; and where a
             // mechanism keeps main's answer (`STEP_4`): behind a write-only property, through an `Iterable`'s argument.
+            Row(UrIterableBoxes::class.java, COMMAND_BODY, listOf("knocks.value.pin, $KNOCK")),
+            Row(UrIterableBoxes::class.java, WOW_JSON, listOf("knocks.value.pin, $KNOCK")),
+            Row(
+                UrHoldsIgnoredDeeper::class.java,
+                WOW_JSON,
+                listOf("box.secret, a constructor parameter of UrIgnoredDeeper"),
+            ),
+            Row(UrHoldsSingle::class.java, COMMAND_BODY, listOf("held<Only>.knock.pin, $KNOCK")),
+            Row(UrHoldsSingle::class.java, WOW_JSON, listOf("held<Only>.knock.pin, $KNOCK")),
+            Row(UrListAs::class.java, WOW_JSON, listOf("items[].kept, a setter of UrField")),
+            Row(UrDelegatingBeside::class.java, WOW_JSON, listOf("pin, a constructor parameter of UrDelegatingBeside")),
             Row(UrBehindWriteOnly::class.java, WOW_JSON, listOf("knock, a constructor parameter of UrBehindWriteOnly")),
             Row(
                 UrArrayShaped::class.java,
                 COMMAND_BODY,
-                listOf("knock.pin, a constructor parameter of UnwrittenReadsTest\$Knock")
+                listOf("knock.pin, $KNOCK")
             ),
             Row(
                 UrArrayShaped::class.java,
                 WOW_JSON,
-                listOf("knock.pin, a constructor parameter of UnwrittenReadsTest\$Knock")
+                listOf("knock.pin, $KNOCK")
             ),
             Row(
                 UrIterable::class.java,
                 COMMAND_BODY,
-                listOf("knocks.pin, a constructor parameter of UnwrittenReadsTest\$Knock")
+                listOf("knocks.pin, $KNOCK")
             ),
             Row(
                 UrIterable::class.java,
                 WOW_JSON,
-                listOf("knocks.pin, a constructor parameter of UnwrittenReadsTest\$Knock")
+                listOf("knocks.pin, $KNOCK")
             ),
             Row(
                 UrPair::class.java,
                 COMMAND_BODY,
-                listOf("pair.pin, a constructor parameter of UnwrittenReadsTest\$Knock")
+                listOf("pair.pin, $KNOCK")
             ),
-            Row(UrPair::class.java, WOW_JSON, listOf("pair.pin, a constructor parameter of UnwrittenReadsTest\$Knock")),
+            Row(UrPair::class.java, WOW_JSON, listOf("pair.pin, $KNOCK")),
             Row(Auth.Mfa::class.java, WOW_JSON, listOf("primary.secret, a constructor parameter of Auth\$Password")),
             Row(CardPin::class.java, WOW_JSON, listOf("pin, a setter of CardPin")),
             Row(Credential.Pin::class.java, WOW_JSON, listOf("code, a constructor parameter of Credential\$Pin")),
@@ -246,12 +228,12 @@ class UnwrittenReadsModelTest {
             Row(
                 UnwrittenReadsTest.Batch::class.java,
                 COMMAND_BODY,
-                listOf("knocks[].pin, a constructor parameter of UnwrittenReadsTest\$Knock")
+                listOf("knocks[].pin, $KNOCK")
             ),
             Row(
                 UnwrittenReadsTest.Batch::class.java,
                 WOW_JSON,
-                listOf("knocks[].pin, a constructor parameter of UnwrittenReadsTest\$Knock")
+                listOf("knocks[].pin, $KNOCK")
             ),
             Row(
                 UnwrittenReadsTest.Built::class.java,
@@ -286,22 +268,22 @@ class UnwrittenReadsModelTest {
             Row(
                 UnwrittenReadsTest.Holder::class.java,
                 COMMAND_BODY,
-                listOf("knock.pin, a constructor parameter of UnwrittenReadsTest\$Knock")
+                listOf("knock.pin, $KNOCK")
             ),
             Row(
                 UnwrittenReadsTest.Holder::class.java,
                 WOW_JSON,
-                listOf("knock.pin, a constructor parameter of UnwrittenReadsTest\$Knock")
+                listOf("knock.pin, $KNOCK")
             ),
             Row(
                 UnwrittenReadsTest.Knock::class.java,
                 COMMAND_BODY,
-                listOf("pin, a constructor parameter of UnwrittenReadsTest\$Knock")
+                listOf("pin, $KNOCK")
             ),
             Row(
                 UnwrittenReadsTest.Knock::class.java,
                 WOW_JSON,
-                listOf("pin, a constructor parameter of UnwrittenReadsTest\$Knock")
+                listOf("pin, $KNOCK")
             ),
             Row(
                 UnwrittenReadsTest.Pinned::class.java,
@@ -346,6 +328,7 @@ class UnwrittenReadsModelTest {
             GtCycleC::class.java,
             GtSuper::class.java,
             GtThroughAnnotated::class.java,
+            GtThroughIsMethod::class.java,
             GtThroughSuper::class.java,
             GtThroughWildcard::class.java,
             WoDeep::class.java,
@@ -382,20 +365,29 @@ class UnwrittenReadsModelTest {
          *   abstract class or a class that is no subtype), which the model says is unknown, as at a root: Jackson
          *   reads it nowhere; step 4 refuses it as unknown;
          * - an abstract class read `as` a class that writes and reads back what `main` refused of the abstract
-         *   declaration (`UrReadable`, `UrHoldsReadable`, `UrHoldsPlainAs`): `main` judged a declaration Jackson
-         *   neither reads nor writes.
+         *   declaration (`UrReadable`, `UrHoldsReadable`, `UrHoldsPlainAs`, and `UrContentAs`, read so by the list's
+         *   `contentAs`): `main` judged a declaration Jackson neither reads nor writes;
+         * - a value written as another object (`UrHoldsValued`, a `@JsonValue` returning a bean), whose delegate `main`
+         *   walked: the model describes nothing below such a value (a declared one), and step 4 decides it;
+         * - a class literal (`UrClassOf`), written and read as the class's name, whose argument `main` walked;
+         * - a concrete class listing a subtype with no type id (`UrHoldsListedParent`), which Jackson writes as the
+         *   value's own class and reads as the declared class only, and an abstract class whose named subtype reads its
+         *   value through its own constructor (`UrHoldsNamedParent`): `main` judged classes Jackson does not read there;
+         * - a label only: a sealed type between a union and its leaf (`UrHoldsOuter`) is not named; a concrete union's
+         *   own class is walked first, at the union's path (`UrHoldsFirstBase`); a builder's property is named by the
+         *   builder that declares its method (`UrInheritedBuilt`).
          */
         private val CHANGED: List<Row> = listOf(
             Row(
                 UrKeyed::class.java,
                 COMMAND_BODY,
-                listOf("byKnock{key}.pin, a constructor parameter of UnwrittenReadsTest\$Knock"),
+                listOf("byKnock{key}.pin, $KNOCK"),
                 now = emptyList()
             ),
             Row(
                 UrKeyed::class.java,
                 WOW_JSON,
-                listOf("byKnock{key}.pin, a constructor parameter of UnwrittenReadsTest\$Knock"),
+                listOf("byKnock{key}.pin, $KNOCK"),
                 now = emptyList()
             ),
             Row(WmDeep::class.java, COMMAND_BODY, listOf("THROWS StackOverflowError"), now = emptyList()),
@@ -514,6 +506,20 @@ class UnwrittenReadsModelTest {
                 listOf("plain.pin, a constructor parameter of UrPlain"),
                 now = emptyList()
             ),
+            Row(UrHoldsValued::class.java, COMMAND_BODY, listOf("valued.knock.pin, $KNOCK"), emptyList()),
+            Row(UrHoldsValued::class.java, WOW_JSON, listOf("valued.knock.pin, $KNOCK"), emptyList()),
+            Row(UrClassOf::class.java, COMMAND_BODY, listOf("type.pin, $KNOCK"), emptyList()),
+            Row(UrClassOf::class.java, WOW_JSON, listOf("type.pin, $KNOCK"), emptyList()),
+            Row(UrHoldsListedParent::class.java, COMMAND_BODY, listOf("held<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
+            Row(UrHoldsListedParent::class.java, WOW_JSON, listOf("held<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
+            Row(UrHoldsOuter::class.java, COMMAND_BODY, listOf("held<Mid><Leaf>.knock.pin, $KNOCK"), listOf("held<Leaf>.knock.pin, $KNOCK")),
+            Row(UrHoldsOuter::class.java, WOW_JSON, listOf("held<Mid><Leaf>.knock.pin, $KNOCK"), listOf("held<Leaf>.knock.pin, $KNOCK")),
+            Row(UrHoldsFirstBase::class.java, COMMAND_BODY, listOf("held<UrFirstSub>.knock.pin, $KNOCK"), listOf("held.knock.pin, $KNOCK")),
+            Row(UrHoldsFirstBase::class.java, WOW_JSON, listOf("held<UrFirstSub>.knock.pin, $KNOCK"), listOf("held.knock.pin, $KNOCK")),
+            Row(UrInheritedBuilt::class.java, COMMAND_BODY, listOf("pin, a property of its builder UrInheritedBuilt\$Builder"), listOf("pin, a property of its builder UrInheritedBuilt\$BaseBuilder")),
+            Row(UrInheritedBuilt::class.java, WOW_JSON, listOf("pin, a property of its builder UrInheritedBuilt\$Builder"), listOf("pin, a property of its builder UrInheritedBuilt\$BaseBuilder")),
+            Row(UrHoldsNamedParent::class.java, WOW_JSON, listOf("held.pin, a constructor parameter of UrNamedParent"), emptyList()),
+            Row(UrContentAs::class.java, WOW_JSON, listOf("items[].pin, a constructor parameter of UrPlain"), emptyList()),
         ) + GROWING.flatMap { type ->
             Writer.entries.map { Row(type, it, listOf("THROWS StackOverflowError"), now = emptyList()) }
         }
@@ -538,16 +544,32 @@ class UnwrittenReadsModelTest {
             ),
             // The body writes `knock`, and `Knock` reads a parameter no getter writes.
             KeptAtMain.BODY_ONLY_VALUES to listOf(
-                Row(UrBehindWriteOnly::class.java, COMMAND_BODY, emptyList(), listOf("knock.pin, a constructor parameter of UnwrittenReadsTest\$Knock")),
+                Row(UrBehindWriteOnly::class.java, COMMAND_BODY, emptyList(), listOf("knock.pin, $KNOCK")),
             ),
             // `Knock`'s properties are written in place, and its parameter `pin` by none.
             KeptAtMain.UNWRAPPED_OBJECTS to Writer.entries.map {
-                Row(UrUnwrapped::class.java, it, emptyList(), listOf("pin, a constructor parameter of UnwrittenReadsTest\$Knock"))
+                Row(UrUnwrapped::class.java, it, emptyList(), listOf("pin, $KNOCK"))
             },
             // Below an `Iterable`, which the model cannot describe: step 4 refuses the node itself.
-            KeptAtMain.UNKNOWN_ARGUMENTS to Writer.entries.map {
-                Row(UrIterable::class.java, it, listOf("knocks.pin, a constructor parameter of UnwrittenReadsTest\$Knock"), emptyList())
+            KeptAtMain.UNKNOWN_ARGUMENTS to Writer.entries.flatMap {
+                listOf(
+                    Row(UrIterable::class.java, it, listOf("knocks.pin, $KNOCK"), emptyList()),
+                    Row(UrIterableBoxes::class.java, it, listOf("knocks.value.pin, $KNOCK"), emptyList()),
+                )
             },
+            // What the class read beyond the declared type's own declaration reads, which the writer leaves out.
+            KeptAtMain.OWN_DECLARATIONS to listOf(
+                Row(UrHoldsReadAsSecret::class.java, WOW_JSON, emptyList(), listOf("held.secret, a constructor parameter of UrReadAsSecretImpl")),
+            ) + Writer.entries.flatMap {
+                listOf(
+                    Row(UrHoldsNarrowed::class.java, it, emptyList(), listOf("held.extra, a constructor parameter of UrNarrowedSub")),
+                    Row(UrBag::class.java, it, emptyList(), listOf("the entries the @JsonAnySetter of UrBag reads")),
+                )
+            },
+            // A subtype only a supertype's `@JsonSubTypes` lists, which reads a write-only value.
+            KeptAtMain.OWN_SUBTYPES to listOf(
+                Row(UrPaid::class.java, WOW_JSON, emptyList(), listOf("card<UrVisa>.cvv, a constructor parameter of UrVisa")),
+            ),
         )
 
         @JvmStatic
@@ -575,6 +597,19 @@ class UnwrittenReadsModelTest {
     internal fun `each fixture's answer is main's, or the one listed where it changed`(row: Row) {
         UnwrittenReads.problems("x", row.type, row.writer, WrittenModels())
             .map { it.what.replace(PACKAGE, "") }.assert().isEqualTo(row.now)
+    }
+
+    @Test
+    fun `a non-final class holding a final growing type, whose serializer Jackson cannot build, ends the walk of it`() {
+        // `main` ended in a stack overflow. Walked once, not in the table: each overflow builds thousands of levels.
+        UnwrittenReads.problems("x", UrHoldsOpenMid::class.java, WOW_JSON, WrittenModels()).assert().isEmpty()
+    }
+
+    @Test
+    fun `a write-only value whose reader Jackson cannot build passes on an event, as a value read whole`() {
+        // `main` refused `deep`. Its reader overflows and reads no property; step 4 tells that apart from a value read
+        // whole. Not in the table: on a command, the body's own mapper overflows in `CommandBodyJson`, as on `main`.
+        UnwrittenReads.problems("x", UrHoldsDeepWriteOnly::class.java, WOW_JSON, WrittenModels()).assert().isEmpty()
     }
 
     @Test

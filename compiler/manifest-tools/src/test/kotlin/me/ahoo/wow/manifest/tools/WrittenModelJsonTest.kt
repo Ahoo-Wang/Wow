@@ -19,6 +19,7 @@ import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
+import java.util.Optional
 
 /** Each inclusion that leaves a value out, beside a property written always. */
 class WjIncluded(
@@ -27,6 +28,12 @@ class WjIncluded(
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY) val byName: Map<String, String>,
     @get:JsonInclude(JsonInclude.Include.NON_EMPTY) val items: List<String>,
     val always: String?,
+)
+
+/** Values not null that write a null, each under an inclusion that leaves out a null value. */
+class WjNullWriting(
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val reference: Optional<String>,
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val maybe: WmMaybe,
 )
 
 /**
@@ -49,6 +56,14 @@ class WrittenModelJsonTest {
             val written = StateJson.mapper.valueToTree<JsonNode>(instance)
             WrittenModelJson(included).apply { check(written) }.problems.assert().describedAs("$written").isEmpty()
         }
+    }
+
+    @Test
+    fun `a null a value writes that is not null itself passes, an empty reference or an enumeration's null value`() {
+        val written = StateJson.mapper.valueToTree<JsonNode>(WjNullWriting(Optional.empty(), WmMaybe.NONE))
+        written.toString().assert().isEqualTo("""{"reference":null,"maybe":null}""")
+        val model = WrittenModel.of(WjNullWriting::class.java)
+        WrittenModelJson(model).apply { check(written) }.problems.assert().isEmpty()
     }
 
     @Test

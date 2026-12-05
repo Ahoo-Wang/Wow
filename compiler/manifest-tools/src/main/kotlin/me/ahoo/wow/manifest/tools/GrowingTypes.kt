@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnore
+import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.GenericArrayType
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
@@ -34,13 +36,16 @@ import java.lang.reflect.WildcardType
  * list of itself, `WoNode<T>`'s `children: List<WoNode<T>>`) has no such cycle, and neither has one whose arguments
  * swap (`next: Pair<B, A>`) or are fixed (`inner: Fixed<List<String>>`).
  *
- * A declaration is what Jackson reads of a class by default and by its annotations: its fields, constructors, getters
- * and setters by name, the methods a Jackson annotation marks, and its supertypes. A mix-in or a serializer of its own
- * is not read here: what Jackson builds of those, the walk's guard holds ([WrittenModelWalk]).
+ * A declaration is what Jackson reads of a class by default and by its annotations: its public fields and
+ * constructors, its public getters (an `is…` one of any type, as Wow's JSON reads it), its setters, the members a Jackson
+ * annotation marks, none that `@JsonIgnore` marks, and its supertypes; a wildcard by its upper bound (`? super X` is
+ * read as `Object`). So only the classes Jackson's own introspection reaches are read. A mix-in or a serializer of its
+ * own is not read here: what Jackson builds of those, the walk's guard holds ([WrittenModelWalk]).
  */
 internal class GrowingTypes {
     private val growing = HashMap<Class<*>, Boolean>()
 
+    /** Whether Jackson would build an ever deeper type of [type] as it resolves it, judged once and kept. */
     fun isGrowing(type: Class<*>): Boolean {
         if (type !in growing) analyse(type)
         return growing.getValue(type)
@@ -71,21 +76,32 @@ internal class GrowingTypes {
     private fun heldBy(type: Class<*>): List<Type> = buildList {
         type.genericSuperclass?.let(::add)
         addAll(type.genericInterfaces)
-        type.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }.forEach { add(it.genericType) }
-        type.declaredConstructors.forEach { addAll(it.genericParameterTypes) }
-        type.declaredMethods.filter(::isRead).forEach {
+        type.declaredFields.filter { !Modifier.isStatic(it.modifiers) && isRead(it, Modifier.isPublic(it.modifiers)) }
+            .forEach { add(it.genericType) }
+        type.declaredConstructors.filter { isRead(it, Modifier.isPublic(it.modifiers)) }
+            .forEach { addAll(it.genericParameterTypes) }
+        type.declaredMethods.filter { !Modifier.isStatic(it.modifiers) && isRead(it, isAccessor(it)) }.forEach {
             add(it.genericReturnType)
             addAll(it.genericParameterTypes)
         }
     }
 
-    private fun isRead(method: Method): Boolean {
+    /** A public getter (`get…` or `is…`, of any type), or a setter of any visibility, as Wow's JSON finds them. */
+    private fun isAccessor(method: Method): Boolean {
         val name = method.name
-        val accessor = !Modifier.isStatic(method.modifiers) && (
-            (method.parameterCount == 0 && (name.startsWith("get") || name.startsWith("is"))) ||
-                (method.parameterCount == 1 && name.startsWith("set"))
-            )
-        return accessor || method.annotations.any { JACKSON_ANNOTATIONS.any(it.annotationClass.java.name::startsWith) }
+        val public = Modifier.isPublic(method.modifiers)
+        return when (method.parameterCount) {
+            0 -> public && (name.startsWith("get") || name.startsWith("is"))
+            1 -> name.startsWith("set")
+            else -> false
+        }
+    }
+
+    /** Whether Jackson reads [member]: [byDefault], or marked by one of its annotations; never marked `@JsonIgnore`. */
+    private fun isRead(member: AnnotatedElement, byDefault: Boolean): Boolean {
+        val annotations = member.annotations
+        if (annotations.any { it is JsonIgnore && it.value }) return false
+        return byDefault || annotations.any { JACKSON_ANNOTATIONS.any(it.annotationClass.java.name::startsWith) }
     }
 
     /** Each `D<…>` [held] holds at any depth: its edges from [owner]'s parameters, and its class to read next. */
@@ -113,14 +129,13 @@ internal class GrowingTypes {
                 }
             }
             is GenericArrayType -> occurrences(held.genericComponentType, owner, own, edges, pending)
-            is WildcardType -> (held.upperBounds + held.lowerBounds)
-                .forEach { occurrences(it, owner, own, edges, pending) }
+            is WildcardType -> held.upperBounds.forEach { occurrences(it, owner, own, edges, pending) }
         }
     }
 
-    /** [argument] with a wildcard's single bound taken for it: `? extends X` reads as `X`. */
+    /** [argument] with a wildcard's upper bound taken for it: `? extends X` reads as `X`. */
     private fun bareOf(argument: Type): Type {
-        val bounds = (argument as? WildcardType)?.let { it.upperBounds + it.lowerBounds } ?: return argument
+        val bounds = (argument as? WildcardType)?.upperBounds ?: return argument
         return bounds.singleOrNull { it != Any::class.java } ?: argument
     }
 
@@ -128,7 +143,7 @@ internal class GrowingTypes {
         is TypeVariable<*> -> held == variable
         is ParameterizedType -> held.actualTypeArguments.any { mentions(it, variable) }
         is GenericArrayType -> mentions(held.genericComponentType, variable)
-        is WildcardType -> (held.upperBounds + held.lowerBounds).any { mentions(it, variable) }
+        is WildcardType -> held.upperBounds.any { mentions(it, variable) }
         else -> false
     }
 

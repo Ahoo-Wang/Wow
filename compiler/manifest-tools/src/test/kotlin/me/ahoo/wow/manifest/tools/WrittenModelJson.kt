@@ -26,8 +26,10 @@ import tools.jackson.databind.JsonNode
  * What it cannot hold, said here: a scalar's JSON kind (the model names the serializer, and a number under
  * `@JsonFormat(shape = STRING)` is written as text by a scalar serializer as well); a tree (any JSON is one); a value
  * written by a member or a serializer of its own ([WrittenNode.Declared]), whose shape the model does not describe;
- * whether an appended attribute is written (only when the call sets it, by `@JsonAppend`'s default inclusion); and a
- * null under `NON_DEFAULT` on a class, which is written when the class's default instance holds a value there.
+ * whether an appended attribute is written (only when the call sets it, by `@JsonAppend`'s default inclusion); a
+ * null under `NON_DEFAULT` on a class, which is written when the class's default instance holds a value there; and a
+ * null a value writes that is not null itself (an empty reference under `NON_NULL`, an enumeration's constant or a
+ * `@JsonValue` whose value is null), which it does not hold as left out.
  */
 internal class WrittenModelJson(private val model: WrittenModel) {
     val problems = mutableListOf<String>()
@@ -119,12 +121,23 @@ internal class WrittenModelJson(private val model: WrittenModel) {
             value == null -> if (property.suppressed == WrittenNode.Suppressed.NEVER) {
                 problems += "$path: no key $name, which the model always writes"
             }
-            value.isNull && property.suppressed in NULL_LEFT_OUT ->
+            value.isNull && leavesOutNull(property) ->
                 problems += "$at: null, which its inclusion ${property.suppressed} leaves out"
             property.suppressed == WrittenNode.Suppressed.EMPTY && isEmpty(value, property.node) ->
                 problems += "$at: $value, which its inclusion EMPTY leaves out"
             else -> check(value, property.node, at)
         }
+    }
+
+    /**
+     * Whether [property]'s inclusion leaves out each null written under it: not under `NON_NULL` for a reference
+     * (Jackson leaves out only a null reference, and writes an empty one as null), nor where the value is not null but
+     * writes one (an enumeration's constant or a `@JsonValue` whose value is null).
+     */
+    private fun leavesOutNull(property: WrittenNode.Property): Boolean = when (property.node) {
+        is WrittenNode.Enum, is WrittenNode.Declared -> false
+        is WrittenNode.Reference -> property.suppressed in NULL_LEFT_OUT - WrittenNode.Suppressed.NULL
+        else -> property.suppressed in NULL_LEFT_OUT
     }
 
     /** A value its serializer calls empty: an empty text of a scalar, an empty array, an empty map (not a bean). */
