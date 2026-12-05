@@ -64,6 +64,9 @@ class DnsLookupFailureTest {
         /** A custom lookup that fails. */
         data object Fails : Answer
 
+        /** A custom lookup that fails without a message. */
+        data object FailsSilently : Answer
+
         /** The JDK's provider against a resolver that answers [rcode] with no record. */
         data class Resolver(val rcode: Int) : Answer
 
@@ -84,7 +87,7 @@ class DnsLookupFailureTest {
     /**
      * A row: the peer's lookups meet [answers] in order, its records growing stale between them, then [again] more
      * requests come before they are stale; the last request answers [targets], and the peer has logged [warnings], in
-     * order.
+     * order, one of them saying [says] where given.
      */
     class Row(
         private val name: String,
@@ -92,6 +95,7 @@ class DnsLookupFailureTest {
         val targets: List<URI>,
         val warnings: List<Warning>,
         val again: Int = 0,
+        val says: String? = null,
     ) {
         override fun toString(): String = name
     }
@@ -110,6 +114,7 @@ class DnsLookupFailureTest {
             when (val answer = row.answers[lookups.getAndIncrement()]) {
                 is Answer.Found -> answer.records
                 Answer.Fails -> throw NamingException("DNS is down")
+                Answer.FailsSilently -> throw NamingException()
                 is Answer.Resolver -> {
                     resolver.rcode = answer.rcode
                     jdk(resolver.url).srv(name)
@@ -146,6 +151,7 @@ class DnsLookupFailureTest {
         kinds.assert().describedAs("the warnings: %s", logged).containsExactlyElementsOf(row.warnings)
         // A failure's warning names the failure, not keys to set.
         logged.filter { it.contains(Warning.FAILED.says) }.forEach { it.assert().doesNotContain("wow.peer") }
+        row.says?.let { says -> logged.assert().anyMatch { it.contains(says) } }
     }
 
     @ParameterizedTest(name = "{0}")
@@ -168,7 +174,8 @@ class DnsLookupFailureTest {
             val failedNames = asked.filter { row.answers.getValue(it) is Candidate.Fails }
             val why = row.why ?: "${row.failedFirst} failed"
             failure.message.assert().isEqualTo("$why, asking ${failedNames.joinToString()}")
-            failure.rootCause.message.assert().isEqualTo("${row.failedFirst} failed")
+            val first = row.answers.getValue(row.failedFirst!!) as Candidate.Fails
+            failure.rootCause.message.assert().isEqualTo(first.failure(row.failedFirst).message)
         } else {
             lookup.srv("x").assert().isEqualTo(row.records)
         }
@@ -416,6 +423,13 @@ class DnsLookupFailureTest {
                 listOf(Warning.FAILED, Warning.SLOW),
             ),
             Row(
+                "a failure without a message is named by its type",
+                listOf(Answer.FailsSilently),
+                emptyList(),
+                listOf(Warning.FAILED),
+                says = "failed (NamingException)",
+            ),
+            Row(
                 "the no-record warning stays once for the peer's life",
                 listOf(Answer.Found(emptyList()), Answer.Found(listOf(NODE)), Answer.Found(emptyList())),
                 listOf(NODE_URI),
@@ -476,7 +490,10 @@ class DnsLookupFailureTest {
         private val RECORDS = Candidate.Has(listOf(NODE))
 
         @JvmStatic
-        fun candidates(): List<CandidateRow> = listOf(
+        fun candidates(): List<CandidateRow> = pastServerFailures() + endingFailures()
+
+        /** The rows of server failures, which the search goes on past. */
+        private fun pastServerFailures(): List<CandidateRow> = listOf(
             CandidateRow(
                 "#8020 a candidate the resolver fails does not stop the one that has the records",
                 mapOf(A to SERVFAIL_, B to RECORDS, X to NONE),
@@ -497,6 +514,10 @@ class DnsLookupFailureTest {
                 3,
                 A,
             ),
+        )
+
+        /** The rows of the failures that end the search, and of searches that do not fail. */
+        private fun endingFailures(): List<CandidateRow> = listOf(
             CandidateRow(
                 "a candidate the resolver does not answer ends the lookup, the others not asked",
                 mapOf(A to NO_ANSWER, B to RECORDS, X to NONE),
@@ -518,6 +539,14 @@ class DnsLookupFailureTest {
                 null,
                 2,
                 B,
+            ),
+            CandidateRow(
+                "a failure without a message is named by its type",
+                mapOf(A to Candidate.Fails { ServiceUnavailableException() }, B to NONE, X to NONE),
+                null,
+                3,
+                A,
+                "ServiceUnavailableException",
             ),
             CandidateRow(
                 "candidates that have none have no record",
