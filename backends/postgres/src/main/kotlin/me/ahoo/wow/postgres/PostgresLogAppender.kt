@@ -14,6 +14,7 @@
 package me.ahoo.wow.postgres
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -50,18 +51,28 @@ internal class PostgresLogAppender(
      */
     val bindFailures: Long get() = failedBinds.get()
 
-    /** [stream], of [partition], in one autocommitted statement; [marks] when the call is clocked. */
+    /**
+     * [stream], of [partition], in one autocommitted statement; [marks] when the call is clocked. A table the store, as
+     * it now stands, cannot make sure of ([PostgresLogCatalog.tableOf]'s [IllegalStateException]) is thrown, or, when
+     * [grouped] (a group of this one stream, [appendAll]), answered [AppendOutcome.Unwritable] with it.
+     */
     fun append(
         partition: Int,
         stream: EventStreamRecord,
         transport: ByteArray?,
         marks: StoreCallMarks?,
+        grouped: Boolean = false,
     ): AppendOutcome {
         var sent = false
         return try {
             dataSource.autoCommitted { connection ->
                 marks?.acquired()
-                catalog.tableOf(connection, stream.ref.type)
+                try {
+                    catalog.tableOf(connection, stream.ref.type)
+                } catch (refused: IllegalStateException) {
+                    if (!grouped) throw refused
+                    return@autoCommitted AppendOutcome.Unwritable(refused)
+                }
                 sent = true
                 catalog.withTable(connection, stream.ref.type) {
                     appendIn(connection, it, partition, stream, transport, marks)
@@ -145,6 +156,11 @@ internal class PostgresLogAppender(
      * no chunk of the call was sent: once one was, the call returns, and that chunk's streams and the streams of the
      * chunks after it, which it does not try, are [AppendOutcome.Unknown] ([EventLog.appendAll]).
      *
+     * **Unwritable**. A stream whose aggregate's table the store, as it now stands, cannot make sure of (the
+     * [IllegalStateException] of [PostgresLogCatalog.tableOf]: a table missing under `ddl: validate`, a format or a
+     * registry record it cannot take) is [AppendOutcome.Unwritable] with it, and its chunk goes on with the other types;
+     * a chunk of such streams alone sends nothing.
+     *
      * [marks], when the call is clocked: its first connection acquired, its first statement sent and its last
      * statement's result read, a definite abort's appends again among them.
      */
@@ -155,7 +171,8 @@ internal class PostgresLogAppender(
         chunksOf(streams, MAX_GROUP).forEach { chunk ->
             val group = chunk.map { it.value }
             val chunkOutcomes = stopped?.let { failure -> group.map { AppendOutcome.Unknown(failure) } } ?: try {
-                appendChunk(chunk.map { parts[it.index] }, group, marks).also { sent = true }
+                appendChunk(chunk.map { parts[it.index] }, group, marks)
+                    .also { outcomes -> sent = sent || outcomes.any { it !is AppendOutcome.Unwritable } }
             } catch (failure: SQLException) {
                 if (!sent) throw failure
                 stopped = failure
@@ -168,24 +185,44 @@ internal class PostgresLogAppender(
 
     /**
      * One statement's [group], each stream of the partition in [parts] beside it: their outcomes, every one the same
-     * when the statement's outcome is a failure.
+     * when the statement's outcome is a failure, but for the streams of a type whose table is refused, each
+     * [AppendOutcome.Unwritable], which the statement does not hold.
      */
     private fun appendChunk(parts: List<Int>, group: List<Append>, marks: StoreCallMarks?): List<AppendOutcome> {
         var sent = false
         return try {
             dataSource.autoCommitted { connection ->
                 marks?.acquired()
-                val types = group.map { it.stream.ref.type }.distinct()
-                types.forEach { catalog.tableOf(connection, it) }
-                sent = true
-                try {
-                    appendGroupsIn(connection, parts, group, marks)
-                } catch (failure: PSQLException) {
-                    // A table is gone: the statement ran nothing ([withTable]); make sure of them again, once.
-                    if (failure.sqlState != UNDEFINED_TABLE) throw failure
-                    types.forEach { catalog.forget(it.name, catalog.tableOf(connection, it)) }
-                    appendGroupsIn(connection, parts, group, marks)
+                val refusals = HashMap<AggregateType, IllegalStateException>()
+                val types = group.map { it.stream.ref.type }.distinct().filter { type ->
+                    try {
+                        catalog.tableOf(connection, type)
+                        true
+                    } catch (refused: IllegalStateException) {
+                        // A table the store, as it now stands, cannot make sure of: its type's streams alone fail.
+                        refusals[type] = refused
+                        false
+                    }
                 }
+                val taken = group.indices.filter { group[it].stream.ref.type !in refusals }
+                val outcomes = group.mapTo(ArrayList<AppendOutcome?>(group.size)) { entry ->
+                    refusals[entry.stream.ref.type]?.let { AppendOutcome.Unwritable(it) }
+                }
+                if (taken.isNotEmpty()) {
+                    val takenParts = taken.map { parts[it] }
+                    val takenGroup = taken.map { group[it] }
+                    sent = true
+                    val appended = try {
+                        appendGroupsIn(connection, takenParts, takenGroup, marks)
+                    } catch (failure: PSQLException) {
+                        // A table is gone: the statement ran nothing ([withTable]); make sure of them again, once.
+                        if (failure.sqlState != UNDEFINED_TABLE) throw failure
+                        types.forEach { catalog.forget(it.name, catalog.tableOf(connection, it)) }
+                        appendGroupsIn(connection, takenParts, takenGroup, marks)
+                    }
+                    appended.forEachIndexed { at, outcome -> outcomes[taken[at]] = outcome }
+                }
+                outcomes.map { checkNotNull(it) }
             }
         } catch (failure: SQLException) {
             val outcome = unsentOrOutcome(failure, sent)
