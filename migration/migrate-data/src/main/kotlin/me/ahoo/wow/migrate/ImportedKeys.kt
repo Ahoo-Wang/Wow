@@ -209,7 +209,7 @@ internal class FileImportedKeys(
     private companion object {
         const val LINE_BREAK = "\n"
 
-        /** The characters [retain] keeps before it writes them: the size of the writer's own buffer. */
+        /** The characters [retain] gathers before it writes them, about what the writer's 8 KiB byte buffer holds. */
         const val WRITE_CHUNK = 8192
         const val TAIL_CHUNK = 4096
         const val LINE_BREAK_BYTE = '\n'.code.toByte()

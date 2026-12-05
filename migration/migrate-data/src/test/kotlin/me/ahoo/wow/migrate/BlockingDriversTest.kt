@@ -333,6 +333,8 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
             },
             "imported keys, a retain: the kept keys written, a chunk at a time (#7983)" to {
                 importedKeys(files = replacingFiles(written = true), keys = KEPT_KEYS).retain("order_no") { true }
+                // One write a chunk and the rest with the commit, not every key at once.
+                blockedOn.size.assert().isGreaterThan(1)
             },
             "imported keys, a retain: the replacement closed (#7983)" to {
                 importedKeys(files = replacingFiles(closed = true)).retain("order_no") { true }
