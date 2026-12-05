@@ -33,7 +33,7 @@ internal class PeerDiscoveryDuplicate(
      */
     val message: String
         get() = "The ${source}s ${found.map(::nameOf)} are all peer discoveries of the type $type; " +
-            if (used in found) {
+            if (found.any { it === used }) {
                 "${nameOf(used)} is used, the last one found. Keep one of them."
             } else {
                 "${nameOf(used)} is used in their place."

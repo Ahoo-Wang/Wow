@@ -113,6 +113,15 @@ class PeerDiscoveryDuplicatesTest {
 
     class OwnDns : Discovery("dns")
 
+    /** A discovery of `x` equal to every other [AlikeX]: the one used is told apart by identity. */
+    open class AlikeX : Discovery("x") {
+        override fun equals(other: Any?): Boolean = other is AlikeX
+
+        override fun hashCode(): Int = 1
+    }
+
+    class OtherAlikeX : AlikeX()
+
     /** A discovery of [first] when its type is first read, of `k` after. */
     class Shifting(private val first: String) : PeerDiscovery {
         private var reads = 0
@@ -129,11 +138,17 @@ class PeerDiscoveryDuplicatesTest {
         private val X3 = ThirdX::class.java.name
         private val Y1 = FirstY::class.java.name
         private val Y2 = SecondY::class.java.name
+        private val A1 = AlikeX::class.java.name
+        private val A2 = OtherAlikeX::class.java.name
 
         /** The warning of [found] of [source], all of [type], [used] the one used: the last of them, or another. */
         private fun warning(source: String, type: String, used: String, vararg found: String): String =
             "${source}s ${found.toList()} are all peer discoveries of the type $type; $used is used" +
                 if (used in found) ", the last one found. Keep one of them." else " in their place."
+
+        /** The warning of [found] of [source], all of [type], [used] of the other source in their place. */
+        private fun inTheirPlace(source: String, type: String, used: String, vararg found: String): String =
+            "${source}s ${found.toList()} are all peer discoveries of the type $type; $used is used in their place."
 
         @JvmStatic
         fun arrangements(): List<Arguments> = listOf(
@@ -157,6 +172,13 @@ class PeerDiscoveryDuplicatesTest {
                 listOf(ThirdX()),
                 mapOf("x" to ThirdX::class.java),
                 listOf(warning("classpath provider", "x", X3, X1, X2)),
+            ),
+            Arguments.of(
+                "two classpath providers and a bean equal to one of them: the bean used in their place",
+                listOf(AlikeX::class.java, OtherAlikeX::class.java),
+                listOf(AlikeX()),
+                mapOf("x" to AlikeX::class.java),
+                listOf(inTheirPlace("classpath provider", "x", A1, A1, A2)),
             ),
             Arguments.of(
                 "two types each twice, from either source: one warning a type",
