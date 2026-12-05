@@ -57,8 +57,9 @@ export function rootSearch(tree: FilterTree, field: string): string {
  * The cost: a tree cannot say who built that `and`. One built by hand around
  * an `or` — `{ and: [or] }`, which removing the last condition beside the
  * group in the editor leaves — comes back from a cleared search as the bare
- * `or`: the same question, one level shallower, and a draft that differs
- * from its saved config in shape.
+ * `or`: the same question, one level shallower, and a draft and a filter
+ * in force that differ from the saved config in shape (dirty, and an empty
+ * result offers to restore the saved conditions).
  *
  * A negation (`nor` over one condition) left alone under the root `and` is
  * the same question from the other side: `{ and: [not x] }` may have been a
