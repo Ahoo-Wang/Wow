@@ -295,6 +295,8 @@ There is no `not`: a `nor` of one operand negates it.
 
 Over HTTP, a filter holds at most `wow.query.budgets.http.max-filter-nodes` nodes (128), the caller's scope included, and any one node lists at most `max-filter-values` values (1000), such as an `in`'s (`filter-too-large`). Some operators cannot use an index: `nor`, `ne`, `not-in`, `contains`, `ends-with`, a case-insensitive or empty `starts-with`, `is-empty`, `is-not-empty-string`, `is-null` (and an `eq` with `null`, which asks the same), `is-not-null`, `not-exists` and `expression`. With `wow.query.budgets.http.allow-expensive-operators: false` they are refused (`expensive-operator-disabled`).
 
+A caller whose budget lets more through (`max-filter-values: 0` sets no bound), or that has none, meets the store's own limits, refused before any request (`storage-unsupported`): on Elasticsearch an `in`, `not-in` or `ids` of more than 65,536 values, a terms query's most, and on ClickHouse a statement of more than 262,144 bytes, as a long `in` makes.
+
 ## Sort and projection
 
 `sort` is an array of `{"field": …, "direction": "asc" | "desc"}`, at most 32, each field once. A field sorts only where the descriptor says it does (`sort.paged`, `sort.cursor`). A missing value and `null` sort first ascending and last descending; an array sorts by its least element ascending, a `null` element being the least, and by its greatest descending. A store that cannot order an array whose elements may be `null` that way (Elasticsearch) does not offer its sort.

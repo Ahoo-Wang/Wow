@@ -295,6 +295,8 @@ outline: deep
 
 经 HTTP 时，一个过滤至多 `wow.query.budgets.http.max-filter-nodes` 个节点（128，调用方的范围也计入），每个节点至多列出 `max-filter-values` 个值（1000），例如 `in` 的值（`filter-too-large`）。有些操作符无法使用索引：`nor`、`ne`、`not-in`、`contains`、`ends-with`、不区分大小写或为空的 `starts-with`、`is-empty`、`is-not-empty-string`、`is-null`（以及值为 `null` 的 `eq`，二者问的是同一件事）、`is-not-null`、`not-exists` 和 `expression`。设置 `wow.query.budgets.http.allow-expensive-operators: false` 时，它们会被拒绝（`expensive-operator-disabled`）。
 
+预算允许更多值（`max-filter-values: 0` 表示不设上限）或没有预算的调用方，会碰到存储自己的上限，在发出任何请求之前被拒绝（`storage-unsupported`）：在 Elasticsearch 上，`in`、`not-in` 或 `ids` 的值超过 65,536 个，即 terms 查询所能容纳的上限；在 ClickHouse 上，语句超过 262,144 字节，长的 `in` 就会如此。
+
 ## 排序与投影 {#sort-and-projection}
 
 `sort` 是一个由 `{"field": …, "direction": "asc" | "desc"}` 组成的数组，至多 32 项，每个字段只出现一次。只有能力描述说明可以排序的字段（`sort.paged`、`sort.cursor`）才能排序。缺失值与 `null` 升序排在最前、降序排在最后；数组升序按其最小元素排序（`null` 元素最小），降序按其最大元素排序。无法这样排序元素可能为 `null` 的数组的存储（Elasticsearch）不提供该字段的排序。

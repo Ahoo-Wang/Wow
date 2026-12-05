@@ -40,8 +40,28 @@ internal class SqlParameters {
         return "{$name:$type}"
     }
 
-    fun statement(sql: String): ClickHouseStatement = ClickHouseStatement(sql, values.toMap())
+    /**
+     * The statement of [sql] with the parameters bound so far. A text of more than [MAX_QUERY_BYTES] bytes is refused
+     * here, before any request, as the storage's limit ([QueryViolation.StorageUnsupported]), where ClickHouse would
+     * refuse the statement unparsed ("Max query size exceeded", #7934): a long `in`, each of whose values is a
+     * placeholder of its own.
+     */
+    fun statement(sql: String): ClickHouseStatement {
+        val bytes = sql.toByteArray(Charsets.UTF_8).size
+        if (bytes > MAX_QUERY_BYTES) {
+            throw QueryViolation.StorageUnsupported(
+                "a statement of $bytes bytes, past the $MAX_QUERY_BYTES ClickHouse reads of one",
+            ).rejection()
+        }
+        return ClickHouseStatement(sql, values.toMap())
+    }
 }
+
+/**
+ * The longest statement sent, in UTF-8 bytes: ClickHouse's default `max_query_size`. The bound is fixed: a server whose
+ * setting is raised does not raise it, since a query is compiled without reading the server's settings.
+ */
+internal const val MAX_QUERY_BYTES: Int = 262_144
 
 /**
  * A finite double as SQL text; the query protocol already rejects NaN and the infinities. A subnormal double, a non-zero

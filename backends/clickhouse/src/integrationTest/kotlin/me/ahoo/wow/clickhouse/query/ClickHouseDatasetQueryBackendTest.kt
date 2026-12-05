@@ -39,6 +39,7 @@ import me.ahoo.wow.query.tck.DatasetQueryBackendSpec
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.MICROS
 import me.ahoo.wow.query.tck.DatasetTable
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.SUBNORMAL_REFUSED
+import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.LONG_LIST_REFUSED
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
@@ -75,6 +76,8 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
     }
 
     override val semanticDivergences: Set<String> = setOf(
+        // A statement holds 262,144 bytes, each value of an `in` a placeholder of its own (#7934).
+        LONG_LIST_REFUSED,
         "string.exists",
         "string.not-exists",
         "array.is-empty",

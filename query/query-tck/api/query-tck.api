@@ -135,6 +135,7 @@ public abstract class me/ahoo/wow/query/tck/DatasetMatrixCases : me/ahoo/wow/que
 	public final fun matrix - a HAVING at a decimal sum a double cannot hold ()V
 	public final fun matrix - a NUL and an unpaired surrogate in a literal match on a string column ()V
 	public final fun matrix - a histogram over a decimal column at a fractional interval ()V
+	public final fun matrix - an in of more values than a store's request holds ()V
 	public final fun matrix - the known differences name its rows and this column, each an answer the rule refuses ()V
 	public final fun matrix - the null group of a histogram and an expression group over a nullable column ()V
 }
@@ -451,6 +452,7 @@ public abstract class me/ahoo/wow/query/tck/SnapshotKeysetCases : me/ahoo/wow/qu
 
 public abstract class me/ahoo/wow/query/tck/SnapshotMatrixCases : me/ahoo/wow/query/tck/SnapshotValueComparisonCases {
 	public static final field Companion Lme/ahoo/wow/query/tck/SnapshotMatrixCases$Companion;
+	public static final field LONG_LIST_REFUSED Ljava/lang/String;
 	public static final field SEARCH_UNDER_OR_REFUSED Ljava/lang/String;
 	public final fun matrix - ANY inside elements is the first element by the record's key ()V
 	public final fun matrix - ANY, FIRST and LAST answer a tie by the record's key, the aggregate id first ()V
@@ -465,6 +467,7 @@ public abstract class me/ahoo/wow/query/tck/SnapshotMatrixCases : me/ahoo/wow/qu
 	public final fun matrix - a search under OR beside an equality ()V
 	public final fun matrix - an after-now offset past the clock's range ()V
 	public final fun matrix - an eq null with no expensive operators ()V
+	public final fun matrix - an in and an ids of more values than a store's request holds ()V
 	public final fun matrix - an unindexed sort with unindexed-sort-expensive and no expensive operators ()V
 	public final fun matrix - element expansion over a null and a scalar element ()V
 	public final fun matrix - the known differences name its rows and this column, each an answer the rule refuses ()V

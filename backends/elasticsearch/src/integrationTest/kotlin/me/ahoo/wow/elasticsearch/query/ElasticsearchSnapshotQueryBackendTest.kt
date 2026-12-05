@@ -27,6 +27,7 @@ import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_UNIT
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_START
+import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.LONG_LIST_REFUSED
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 
 /**
@@ -68,6 +69,8 @@ class ElasticsearchSnapshotQueryBackendTest : QueryBackendSpec() {
         // Elasticsearch rounds the unit after a local start Africa/Monrovia's 1972 change skipped into the one before it.
         GAP_START,
         GAP_MID_UNIT,
+        // A terms query holds 65,536 values (#7915).
+        LONG_LIST_REFUSED,
         // A state number is mapped as a double: a plain field's aggregation is in doubles.
         EXACT_PLAIN_AGGREGATE,
     )

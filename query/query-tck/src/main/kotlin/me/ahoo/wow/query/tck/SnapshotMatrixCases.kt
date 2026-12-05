@@ -34,6 +34,7 @@ import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.IdsFilter
 import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
@@ -445,6 +446,24 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     }
 
     @Test
+    fun `matrix - an in and an ids of more values than a store's request holds`() = blocking {
+        val fixture = given(names("Beta", "Delta"))
+        val row = SnapshotMatrixKnown.LONG_LISTS
+        val expected = if (LONG_LIST_REFUSED in semanticDivergences) {
+            SnapshotMatrixKnown.longListRefused
+        } else {
+            SnapshotMatrixKnown.expected(row.key)
+        }
+        val values = longList("Beta")
+        cell(row, expected) {
+            listOf(
+                "in" to InFilter(NAME, values),
+                "ids" to IdsFilter(values.map(String::lowercase)),
+            ).map { (label, filter) -> "$label ${outcome(answerOf { fixture.ids(filter).sorted() })}" }
+        }
+    }
+
+    @Test
     fun `matrix - a NUL in the operand of an equality, a membership and a range`() = blocking {
         val fixture = given(names("a", "ab", "b"))
         val nul = "a\u0000b"
@@ -560,6 +579,19 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
          * request (`storage-unsupported`; MongoDB's `$text`, #7592).
          */
         const val SEARCH_UNDER_OR_REFUSED: String = "search.under-or-refused"
+
+        /**
+         * For [semanticDivergences]: a store that refuses an `in` of [LONG_LIST] values before any request
+         * (`storage-unsupported`), past what its request holds (Elasticsearch's terms query, #7915; ClickHouse's
+         * statement, #7934).
+         */
+        const val LONG_LIST_REFUSED: String = "filter.long-list-refused"
+
+        /** The values of a long list: past Elasticsearch's 65,536 terms and ClickHouse's 262,144-byte statement. */
+        internal const val LONG_LIST = 70_000
+
+        /** [first], then distinct values no record holds, [LONG_LIST] in all. */
+        internal fun longList(first: String): List<String> = listOf(first) + (1 until LONG_LIST).map { "v$it" }
 
         internal val NAME = QueryField("state.name")
         internal const val OTHER_TENANT = "tenant2"
