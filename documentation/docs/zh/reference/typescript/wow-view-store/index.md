@@ -56,7 +56,7 @@ export declare class WowViewStore implements ViewStore {
 
 ### 保留所有者 {#reserved-owners}
 
-个人视图属于调用者，所以请求它时不写所有者。共享视图属于保留所有者 `(shared)`，存储的系统视图属于租户 `(platform)` 的 `(system)`，与调用者的租户无关，是全局的。store 通过发送 `Wow-Scope`（`owner="(shared)"`，或 `tenant="(platform)", owner="(system)"`）以这些所有者的身份操作，服务只对持有写它们的角色的调用者放行。所有者 ID 与它们的作用域属于视图存储的契约，留在包内部。
+个人视图属于调用者，所以请求它时不写所有者。共享视图属于保留所有者 `(shared)`，存储的系统视图属于租户 `(platform)` 的 `(system)`，与调用者的租户无关，是全局的。store 通过发送 `Wow-Scope`（`owner="(shared)"`，或 `tenant="(platform)", owner="(system)"`）以这些所有者的身份操作，服务对任何调用者都放行，且只授予它所指定的：读取该所有者的视图，写入则需持有写它们的角色。所有者 ID 与它们的作用域属于视图存储的契约，留在包内部。
 
 ### 错误码 {#api-WowViewStoreErrorCodes}
 
