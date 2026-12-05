@@ -96,7 +96,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 
 ## 配置文件 {#configuration-file}
 
-一个 JSON 文件。相对路径相对于该文件所在目录解析。写作 `env:NAME` 的连接字符串从环境变量 `NAME` 读取：`source.uri`、`source.database`、`target.jdbcUrl`、`target.username`、`target.password`、`target.uri`、`target.database`、`compensation.uri` 和 `compensation.database`。其他值都按原样读取，写作 `env:NAME` 的（例如路径）会被拒绝。工具没有定义的属性会被拒绝。
+一个 JSON 文件。相对路径相对于该文件所在目录解析。写作 `env:NAME` 的连接字符串从环境变量 `NAME` 读取：`source.uri`、`source.database`、`target.jdbcUrl`、`target.username`、`target.password`、`target.uri`、`target.database`、`compensation.uri` 和 `compensation.database`。其他值都按原样读取，写作 `env:NAME` 的（例如路径）会被拒绝，`partitions` 或 `tenants` 中这样写的键也一样。工具没有定义的属性会被拒绝。
 
 <!-- sample: migration/migrate-data/src/test/resources/docs/migrate-data.json -->
 
@@ -130,7 +130,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | `map` | 必填 | 迁移映射文件。 |
 | `manifests` | 来自 classpath | 流要去往的各服务合并后的 V10 Manifest。不写时，工具按每个 `classpath` 条目，从其中服务模块的片段组装该服务的 Manifest，与服务的节点启动时所做的相同。映射导入的某个上下文不在任何条目里时失败，并给出这些上下文。 |
 | `checkpoint` | `migrate-data.checkpoint.json` | 检查点文件；或者 `target:<name>`，把检查点以该名字保存在 V10 目标里（名字由字母、数字、`.`、`_` 和 `-` 组成，最多 128 个字符）：见[检查点](#checkpoints)。 |
-| `source.uri`、`source.database` | 必填 | 9.x 的 MongoDB 事件存储。数据库中没有任何事件流时，`draft-map` 和 `check` 失败并给出该数据库的名字：名字拼错，或 `env:` 引用的变量未设置，读到的都是一个空存储。 |
+| `source.uri`、`source.database` | 必填 | 9.x 的 MongoDB 事件存储。数据库中没有任何事件流时，`draft-map` 和 `check` 失败并给出该数据库的名字：名字拼错时读到的是一个空存储。`env:` 引用的变量未设置时，在任何连接之前就会失败，并给出变量名。 |
 | `source.createCommitTimeIndex` | `false` | 允许 `tail` 在每个事件流集合上创建它需要的 `(createTime, _id)` 索引，这会写入 9.x 存储。否则没有索引时它拒绝启动，并打印创建命令。`check` 会对每个缺少该索引的已映射集合发出警告，但不创建任何索引。 |
 | `target.type` | 必填 | `postgres` 或 `mongo`。 |
 | `target.jdbcUrl`、`target.username`、`target.password` | | PostgreSQL 目标。 |

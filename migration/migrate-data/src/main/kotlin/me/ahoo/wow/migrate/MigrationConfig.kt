@@ -160,15 +160,17 @@ internal data class MigrationConfig(
 
         /**
          * Reads the configuration file at [path], resolving its relative paths against the file's directory. A value
-         * read as written, not a connection string ([resolved]), that is written `env:NAME` is refused, naming it: it
-         * would name a file or a tenant of that literal name.
+         * or key read as written, not a connection string ([resolved]), that is written `env:NAME` is refused, each
+         * named: it would name a file, a tenant or a context of that literal name.
          */
         fun read(path: Path): MigrationConfig {
             val config = READER.readValue(Files.readString(path), MigrationConfig::class.java)
-            config.asWritten().firstOrNull { (_, value) -> value.startsWith(ENV_PREFIX) }?.let { (property, value) ->
+            val fromEnvironment = config.asWritten().filter { (_, value) -> value.startsWith(ENV_PREFIX) }
+            if (fromEnvironment.isNotEmpty()) {
+                val named = fromEnvironment.joinToString { (property, value) -> "\"$property\" is \"$value\"" }
                 throw MigrationException(
-                    "The configuration's \"$property\" is \"$value\", but only the connection strings are read from " +
-                        "the environment ($CONNECTION_STRINGS): give it as it is.",
+                    "The configuration's $named, but only the connection strings are read from the environment " +
+                        "($CONNECTION_STRINGS): write the value itself.",
                 )
             }
             val directory = path.toAbsolutePath().parent
@@ -200,15 +202,20 @@ internal data class MigrationConfig(
             "target.password, target.uri, target.database, compensation.uri, compensation.database"
 
         /**
-         * The string values of [MigrationConfig] read as written, by property, the connection strings left out; the
-         * target's `type`, `ddl` and `sharding`, which take one of their own words, refuse any other as they are read.
+         * The strings of [MigrationConfig] read as written, by property, the connection strings left out: the values,
+         * and the keys of `partitions` and `tenants`. The target's `type`, `ddl` and `sharding`, which take one of their
+         * own words, refuse any other as they are read.
          */
         private fun MigrationConfig.asWritten(): List<Pair<String, String>> = buildList {
             add("map" to map)
             manifests.forEach { add("manifests" to it) }
             add("checkpoint" to checkpoint)
             classpath.forEach { add("classpath" to it) }
-            tenants.forEach { (type, tenant) -> add("tenants.$type" to tenant) }
+            partitions.keys.forEach { context -> add("partitions" to context) }
+            tenants.forEach { (type, tenant) ->
+                add("tenants" to type)
+                add("tenants.$type" to tenant)
+            }
             compensation?.let { add("compensation.service" to it.service) }
         }
 
