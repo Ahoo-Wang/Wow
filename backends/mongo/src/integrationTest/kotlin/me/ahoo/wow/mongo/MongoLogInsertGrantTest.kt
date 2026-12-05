@@ -120,6 +120,21 @@ class MongoLogInsertGrantTest {
         }
 
     @Test
+    fun `under ddl none a refused sequence is not filled in a listed collection that does not exist`(): Unit =
+        withAccount(handOff = true, unmade = ITEM) { granted ->
+            // The registry lists item first, before order: a placeholder there would create it without its keys.
+            val log = granted.log(Ddl.NONE)
+            granted.revokeInsert(REFUND)
+            assertThrows<MongoException> { runBlocking { log.append(stream(REFUND, "r-2")) } }
+            runBlocking {
+                log.append(stream(ORDER, "o-2")).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                withTimeout(WAIT) { log.tail(0, granted.last).take(1).toList() }.map { it.stream.ref.id }
+                    .assert().containsExactly("o-2")
+            }
+            granted.exists(ITEM).assert().isFalse()
+        }
+
+    @Test
     fun `a group's refused sequences are filled in another listed collection, and the tails go on`(): Unit =
         withAccount(handOff = true) { granted ->
             val log = granted.log()
@@ -172,9 +187,10 @@ class MongoLogInsertGrantTest {
     /**
      * An account of a database of its own, granted every write on the collections a root `ddl: auto` log made, which
      * appended `o-1` to order and `r-1` to refund and handed its partition off when [handOff], else left its block
-     * open.
+     * open. [unmade], when given, is an aggregate whose log collection the registry lists and that does not exist,
+     * which the account may create.
      */
-    private fun withAccount(handOff: Boolean, block: (Granted) -> Unit) {
+    private fun withAccount(handOff: Boolean, unmade: String? = null, block: (Granted) -> Unit) {
         val name = "wow_log_insert_${databases.incrementAndGet()}"
         val root = log(admin, name, Ddl.AUTO)
         val last = runBlocking {
@@ -183,7 +199,13 @@ class MongoLogInsertGrantTest {
                 .also { if (handOff) root.handedOff(0) }
         }
         val database = admin.getDatabase(name)
-        val privileges = database.listCollectionNames().toList().map { privilege(name, it, WRITES) }
+        val privileges = database.listCollectionNames().toList().map { privilege(name, it, WRITES) } +
+            listOfNotNull(unmade?.let { privilege(name, collectionOf(it), WRITES + "createCollection") })
+        unmade?.let {
+            database.getCollection("wow_log_aggregate").insertOne(
+                Document("_id", collectionOf(it)).append("context", CONTEXT).append("aggregate", it),
+            )
+        }
         database.runCommand(
             Document("createRole", WRITER).append("privileges", privileges).append("roles", emptyList<Document>()),
         )
@@ -200,11 +222,15 @@ class MongoLogInsertGrantTest {
 
     /** The account's client on [database], where the root log's last stream is at [last]. */
     private inner class Granted(private val client: MongoClient, private val database: String, val last: Long) {
-        /** The log as a node opens it under `ddl: validate`, its collections made sure of. */
-        fun log(): MongoEventLog = log(client, database, Ddl.VALIDATE).also { log ->
+        /** The log as a node opens it under [ddl] (`validate` by default), its collections made sure of. */
+        fun log(ddl: Ddl = Ddl.VALIDATE): MongoEventLog = log(client, database, ddl).also { log ->
             log.createCollection(ORDER)
             log.createCollection(REFUND)
         }
+
+        /** Whether [aggregate]'s log collection exists. */
+        fun exists(aggregate: String): Boolean =
+            collectionOf(aggregate) in admin.getDatabase(database).listCollectionNames().toList()
 
         /** The documents of [aggregate]'s log collection, as root reads them. */
         fun documents(aggregate: String): List<Document> =
@@ -253,6 +279,7 @@ class MongoLogInsertGrantTest {
         const val CONTEXT = "grant"
         const val ORDER = "order"
         const val REFUND = "refund"
+        const val ITEM = "item"
         const val PARTITIONS = 1
         const val WAIT = 15_000L
         const val POLL = 50L
