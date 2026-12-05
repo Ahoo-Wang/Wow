@@ -217,6 +217,13 @@ class GtWholeReader : ValueDeserializer<GtWrittenWhole<*>>() {
         GtWrittenWhole<String>(null, null).also { p.skipChildren() }
 }
 
+/** Grown only through a getter the reader ignores (`allowGetters`): the writer writes it, the walk goes on to it. */
+@JsonIgnoreProperties(value = ["next"], allowGetters = true)
+class GtWrittenOnly<T>(val value: T?) {
+    val next: GtWrittenOnly<List<T>>?
+        get() = null
+}
+
 /** Written whole by a serializer of its property's own, read by the reader's own reader of its type: grown so. */
 class GtWrittenOnlyWhole<T>(
     val value: T?,
@@ -303,6 +310,14 @@ class GtRefWhole<T>(val value: T?) {
         get() = Optional.empty()
 }
 
+/** As [GtRefWhole], its `next` ignored by the reader (`allowGetters`): grown through what the writer writes only. */
+@JsonIgnoreProperties(value = ["next"], allowGetters = true)
+class GtRefWrittenOnly<T>(val value: T?) {
+    @get:JsonSerialize(contentUsing = ToStringSerializer::class)
+    val next: Optional<GtRefWrittenOnly<List<T>>>
+        get() = Optional.empty()
+}
+
 /** Grown through a creator parameter of an ignored type: the writer leaves it out, the reader reads it. */
 class GtCreatesIgnoredType<T>(val value: T?, val deeper: GtIgnoredKind<GtCreatesIgnoredType<List<T>>>?)
 
@@ -369,7 +384,10 @@ class GrowingTypesTest {
         }
 
         @JvmStatic
-        fun rows(): List<Arguments> = listOf(
+        fun rows(): List<Arguments> = (typeRows() + memberRows()).map { (type, grows) -> Arguments.of(type, grows) }
+
+        /** Through the types' own declarations: arguments, supertypes, creators, the classes written and read as. */
+        private fun typeRows() = listOf(
             WmDeep::class.java to true,
             WoDeep::class.java to true,
             WoGrowsA::class.java to true,
@@ -403,6 +421,10 @@ class GrowingTypesTest {
             WoNestOf::class.java to true,
             WoNestImpl::class.java to true,
             GtAutoDetected::class.java to true,
+        )
+
+        /** Through what Jackson's writing and reading of a member finds there, or leaves out. */
+        private fun memberRows() = listOf(
             // Through what only Jackson's reading of a member finds: a builder's, a refined type's, a listed subtype's.
             GtBuilt::class.java to true,
             GtRefined::class.java to true,
@@ -412,9 +434,11 @@ class GrowingTypesTest {
             // walk reads as the content's own type though the property writes it by a serializer of its own.
             GtPage::class.java to true,
             GtRefWhole::class.java to true,
+            GtRefWrittenOnly::class.java to true,
             GtReadRefWhole::class.java to true,
             // Through a property read by the reader's own reader of its type, though written whole.
             GtWrittenOnlyWhole::class.java to true,
+            GtWrittenOnly::class.java to true,
             GtHoldsOverridden::class.java to true,
             // Not through a subtype of a class without a type id, which the walk never takes.
             GtBaseNode::class.java to false,
@@ -435,6 +459,6 @@ class GrowingTypesTest {
             WoValued::class.java to false,
             JavaSupplied::class.java to false,
             JavaIsDeeper::class.java to false,
-        ).map { (type, grows) -> Arguments.of(type, grows) }
+        )
     }
 }
