@@ -35,6 +35,7 @@ import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
 import java.math.MathContext.DECIMAL128
+import java.math.RoundingMode
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.ceil
@@ -117,14 +118,18 @@ internal class InMemoryAggregation(
             is AggregationGroup.Terms ->
                 filters.expression(checkNotNull(group.expression), at)?.let(nodes::numberNode) ?: nodes.nullNode()
             is AggregationGroup.Histogram -> {
-                // The group reads its expression or its field, whichever it names; either may hold no value.
+                // The group reads its expression or its field, whichever it names; either may hold no value. A plain
+                // field is bucketed in its stored decimals, as PostgreSQL's `numeric`, MongoDB's `Decimal128` and a
+                // ClickHouse `Decimal` bucket it (#7586): 10.50 at 0.07 is 10.50, not 10.43; a computed value in
+                // doubles, as every store computes it.
                 val expression = group.expression
-                val value = if (expression != null) {
+                if (expression != null) {
                     filters.expression(expression, at)
+                        ?.let { nodes.numberNode(floor(it / group.interval) * group.interval) } ?: nodes.nullNode()
                 } else {
-                    at.values(admitted.field(checkNotNull(group.field))).singleOrNull()?.numberOrNull()
+                    at.values(admitted.field(checkNotNull(group.field))).singleOrNull()?.decimalOrNull()
+                        ?.let { nodes.numberNode(decimalBucket(it, group.interval)) } ?: nodes.nullNode()
                 }
-                value?.let { nodes.numberNode(floor(it / group.interval) * group.interval) } ?: nodes.nullNode()
             }
             is AggregationGroup.DateHistogram -> filters.instant(group.field, at)
                 ?.let { nodes.numberNode(bucket(it, group)) } ?: UNGROUPED
@@ -299,5 +304,14 @@ internal class InMemoryAggregation(
 
         /** The key of a scope that joins no group: a date group of a record without the instant. */
         val UNGROUPED: JsonNode = nodes.missingNode()
+
+        /**
+         * The bucket of [value] at [interval], exactly: the greatest multiple of the interval's decimal (its shortest
+         * text, as PostgreSQL binds it) at or below the value.
+         */
+        fun decimalBucket(value: BigDecimal, interval: Double): BigDecimal {
+            val step = BigDecimal.valueOf(interval)
+            return value.divide(step, 0, RoundingMode.FLOOR).multiply(step)
+        }
     }
 }

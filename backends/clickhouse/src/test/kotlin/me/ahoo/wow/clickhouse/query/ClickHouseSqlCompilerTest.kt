@@ -68,6 +68,8 @@ import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryCapability
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QueryViolation
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.math.BigDecimal
@@ -305,13 +307,31 @@ class ClickHouseSqlCompilerTest {
         grouped(AggregationGroup.Terms(NOTE, "g", missingKey = "none")).assert()
             .contains("ifNull(`note`, {p0:String}) AS __g0")
         grouped(AggregationGroup.Terms(alias = "g", expression = AggregationExpression.Field(QUANTITY))).assert()
-            .contains("toFloat64(`quantity`) AS __g0").contains("WHERE isNotNull(__g0)")
+            .contains("toFloat64(`quantity`) AS __g0").doesNotContain("isNotNull(__g0)")
+    }
+
+    @Test
+    fun `a histogram keeps its NULL group, and buckets a decimal or an integer column exactly`() {
+        // A decimal or an integer column is bucketed in decimals (#7586); every histogram keeps its NULL group (#7547).
         grouped(AggregationGroup.Histogram(AMOUNT, "g", 10.0)).assert()
-            .contains("floor(toFloat64(`amount`) / toFloat64(10.0)) * toFloat64(10.0) AS __g0")
+            .contains(
+                "toDecimal64(`amount`, 2) - positiveModulo(toDecimal64(`amount`, 2), toDecimal64('10.00', 2)) AS __g0",
+            )
+            .doesNotContain("isNotNull(__g0)")
+        grouped(AggregationGroup.Histogram(QUANTITY, "g", 0.25)).assert()
+            .contains(
+                "toDecimal128(`quantity`, 2) - positiveModulo(toDecimal128(`quantity`, 2), toDecimal128('0.25', 2))"
+            )
+        // A float column holds doubles, and is bucketed in them.
+        grouped(AggregationGroup.Histogram(RATE, "g", 0.5)).assert()
+            .contains("floor(toFloat64(`rate`) / toFloat64(0.5)) * toFloat64(0.5) AS __g0")
+        // A bucket no Decimal256 holds is refused before the store is asked.
+        assertThrows<QuerySchemaValidationException> { grouped(AggregationGroup.Histogram(AMOUNT, "g", 1e75)) }
+            .violation.assert().isInstanceOf(QueryViolation.StorageUnsupported::class.java)
         grouped(
             AggregationGroup.Histogram(alias = "g", interval = 2.0, expression = AggregationExpression.Field(QUANTITY))
         )
-            .assert().contains("floor(toFloat64(`quantity`) / toFloat64(2.0))")
+            .assert().contains("floor(toFloat64(`quantity`) / toFloat64(2.0))").doesNotContain("isNotNull(__g0)")
     }
 
     // One table of every metric's translation reads best as a single list.

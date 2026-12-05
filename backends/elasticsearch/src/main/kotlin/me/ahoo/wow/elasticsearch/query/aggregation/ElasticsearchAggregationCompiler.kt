@@ -217,4 +217,4 @@ internal object ElasticsearchAggregationCompiler {
 }
 
 internal const val KEY_ORDER = "_key"
-private const val COUNT_ORDER = "_count"
+internal const val COUNT_ORDER = "_count"

@@ -28,6 +28,7 @@ import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryViolation
+import java.math.BigDecimal
 import java.time.Duration
 
 /**
@@ -107,22 +108,57 @@ internal class ClickHouseAggregationCompiler(
         return parameters.statement(sql)
     }
 
-    /** A record whose date or expression input has no value belongs to no bucket; a TERMS field keeps a NULL key. */
-    private fun AggregationGroup.dropsMissingKeys(): Boolean = this !is AggregationGroup.Terms || expression != null
+    /**
+     * A record whose instant has no value belongs to no date bucket; one without the input of a TERMS or a HISTOGRAM
+     * group, a field or an expression, forms the NULL group, as the reference keeps it (#7547).
+     */
+    private fun AggregationGroup.dropsMissingKeys(): Boolean =
+        this is AggregationGroup.DateHistogram || this is AggregationGroup.DatePart
 
     private fun group(group: AggregationGroup): String = when (group) {
         is AggregationGroup.Terms -> group.expression?.let(filters::expression) ?: run {
             val column = filters.column(checkNotNull(group.field))
             group.missingKey?.let { "ifNull($column, ${parameters.bind(it, "String")})" } ?: column
         }
-        is AggregationGroup.Histogram -> {
-            val input = group.expression?.let(filters::expression)
-                ?: "toFloat64(${filters.column(checkNotNull(group.field))})"
-            val interval = group.interval.sqlLiteral()
-            "floor($input / $interval) * $interval"
-        }
+        is AggregationGroup.Histogram -> group.expression?.let { histogram(filters.expression(it), group.interval) }
+            ?: columnHistogram(checkNotNull(group.field), group.interval)
         is AggregationGroup.DateHistogram -> dateHistogram(group)
         is AggregationGroup.DatePart -> datePart(group)
+    }
+
+    private fun histogram(input: String, interval: Double): String {
+        val step = interval.sqlLiteral()
+        return "floor($input / $step) * $step"
+    }
+
+    /**
+     * The bucket of a column's value: a `Decimal` or an integer column's exactly, in the narrowest `Decimal` of the
+     * column's and the interval's digits, as the value less its floored remainder (10.50 at 0.07 is 10.50, #7586); a float
+     * column's in doubles, as the column holds it.
+     */
+    private fun columnHistogram(field: QueryField<*>, interval: Double): String {
+        val column = filters.columnOf(field)
+        val name = filters.column(field)
+        // The digits of the column's whole part and of its fraction.
+        val (whole, digits) = when (column.family) {
+            ClickHouseTypeFamily.DECIMAL -> checkNotNull(
+                column.decimal
+            ).let { (precision, scale) -> precision - scale to scale }
+            // 2^bits has bits * log10(2) digits, rounded up.
+            ClickHouseTypeFamily.INTEGER -> (column.bits() * LOG10_2).toInt() + 1 to 0
+            else -> return histogram("toFloat64($name)", interval)
+        }
+        val step = BigDecimal.valueOf(interval).stripTrailingZeros()
+        val scale = maxOf(digits, step.scale(), 0)
+        val precision = maxOf(whole, step.precision() - step.scale()) + scale
+        // The narrowest Decimal that holds every value and the step; a 256-bit integer holds more than any.
+        val width = DECIMAL_WIDTHS.firstOrNull { (_, digits) -> precision <= digits }?.first
+            ?: throw QueryViolation.StorageUnsupported(
+                "a histogram bucket of more than $DECIMAL256_DIGITS digits",
+                field,
+            ).rejection()
+        val value = "toDecimal$width($name, $scale)"
+        return "$value - positiveModulo($value, toDecimal$width('${step.setScale(scale).toPlainString()}', $scale))"
     }
 
     /**
@@ -327,6 +363,13 @@ internal class ClickHouseAggregationCompiler(
         const val NARROW_BITS = 32
         const val NATIVE_BITS = 64
         const val MAX_BITS = 256
+
+        /** The digits a `Decimal256` holds. */
+        const val DECIMAL256_DIGITS = 76
+        val DECIMAL_WIDTHS = listOf(32 to 9, 64 to 18, 128 to 38, 256 to DECIMAL256_DIGITS)
+
+        /** The digits of a power of two by its bits. */
+        const val LOG10_2 = 0.30103
 
         /** The most rows a group may hold while a native sum of a column of [NARROW_BITS] or fewer is exact: 2^32. */
         const val NARROW_ROWS = 4_294_967_296L

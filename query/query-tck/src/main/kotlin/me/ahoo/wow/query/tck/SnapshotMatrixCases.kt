@@ -18,13 +18,16 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AfterNowFilter
 import me.ahoo.wow.api.query.AggregationElement
 import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.ContainsFilter
 import me.ahoo.wow.api.query.CursorQuery
+import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EndsWithFilter
 import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.HavingExpression
@@ -104,24 +107,130 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         }
     }
 
+    /** Records with and without a status, and lines with and without a sku or a price. */
+    private suspend fun nullGroupFixture() = given(
+        listOf(
+            snapshot("n1", """{"name":"N1","lines":[{"sku":"A","price":12},{"price":3}]}"""),
+            snapshot("n2", """{"name":"N2","status":null,"lines":[{"sku":"A"},{"sku":"B","price":4}]}"""),
+            snapshot("n3", """{"name":"N3","lines":[{"price":25}]}"""),
+            snapshot("n4", """{"name":"N4","status":"NEW","lines":[]}"""),
+            snapshot("n5", """{"name":"N5","status":"NEW","lines":[{"sku":"B","price":7}]}"""),
+            snapshot("n6", """{"name":"N6","status":"PAID"}"""),
+        ),
+    )
+
+    @Test
+    fun `matrix - the null group of a top-N by count and of element groups under a root group`() = blocking {
+        val fixture = nullGroupFixture()
+        val count = AggregationMetric.Count("n")
+        val n = QueryField("n")
+        cell(SnapshotMatrixKnown.NULL_GROUP) {
+            // A top-N by count: the storage's native one where it has it (Elasticsearch on one primary shard).
+            val top = listOf(Sort.Direction.DESC, Sort.Direction.ASC).flatMap { direction ->
+                fixture.aggregate(
+                    AggregationQuery(
+                        groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
+                        metrics = listOf(count),
+                        sort = listOf(Sort(n, direction)),
+                        limit = 2,
+                    ),
+                ).map { "top ${direction.name.lowercase()} " + canonical(it) }
+            }
+            // Element groups under a root group, in the order of their keys.
+            val root = AggregationGroup.Terms(STATUS, "status", scope = AggregationGroupScope.ROOT)
+            val lines = listOf(AggregationElement(QueryField("state.lines")))
+            val inner = listOf(
+                "terms" to AggregationGroup.Terms(QueryField("sku"), "sku"),
+                "histogram" to AggregationGroup.Histogram(QueryField("price"), "bucket", 10.0),
+            ).flatMap { (label, group) ->
+                fixture.aggregate(
+                    AggregationQuery(
+                        elements = lines,
+                        groupBy = listOf(root, group),
+                        metrics = listOf(count),
+                        sort = listOf(
+                            Sort(QueryField("status"), Sort.Direction.ASC),
+                            Sort(QueryField(group.alias), Sort.Direction.ASC)
+                        ),
+                    ),
+                ).map { "inner $label " + canonical(it) }
+            }
+            top + inner
+        }
+    }
+
+    @Test
+    fun `matrix - the null group under a derived metric, and of two element groups in descending order`() = blocking {
+        val fixture = nullGroupFixture()
+        val count = AggregationMetric.Count("n")
+        val lines = listOf(AggregationElement(QueryField("state.lines")))
+        cell(SnapshotMatrixKnown.NULL_GROUP_DERIVED) {
+            // A derived metric under the null group: Elasticsearch needs a multi-bucket parent for its bucket_script.
+            val doubled = AggregationMetric.Derived(
+                "d",
+                DerivedExpression.Binary(
+                    AggregationExpressionOperator.MULTIPLY,
+                    DerivedExpression.MetricRef("n"),
+                    DerivedExpression.Constant(2.0),
+                ),
+            )
+            val derivedTop = fixture.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
+                    metrics = listOf(count, doubled),
+                    sort = listOf(Sort(QueryField("n"), Sort.Direction.DESC)),
+                    limit = 2,
+                ),
+            ).map { "top derived " + canonical(it) }
+            // Two element groups under a root group, descending: the null group of each level last.
+            val descending = fixture.aggregate(
+                AggregationQuery(
+                    elements = lines,
+                    groupBy = listOf(
+                        AggregationGroup.Terms(STATUS, "status", scope = AggregationGroupScope.ROOT),
+                        AggregationGroup.Terms(QueryField("sku"), "sku"),
+                        AggregationGroup.Histogram(QueryField("price"), "bucket", 10.0),
+                    ),
+                    metrics = listOf(count, doubled),
+                    sort = listOf("status", "sku", "bucket").map { Sort(QueryField(it), Sort.Direction.DESC) },
+                ),
+            ).map { "inner desc " + canonical(it) }
+            derivedTop + descending
+        }
+    }
+
     @Test
     fun `matrix - a histogram over a decimal field at a fractional interval`() = blocking {
         val fixture = given(
-            listOf(snapshot("a", """{"name":"A","amount":10.50}"""), snapshot("b", """{"name":"B","amount":0.3}""")),
+            listOf(
+                snapshot("a", """{"name":"A","amount":10.50}"""),
+                snapshot("b", """{"name":"B","amount":0.3}"""),
+                snapshot("c", """{"name":"C","quantity":7}"""),
+                snapshot("d", """{"name":"D","quantity":1}"""),
+                snapshot("e", """{"name":"E","amount":29.9999999999999999}"""),
+            ),
         )
         val row = SnapshotMatrixKnown.DECIMAL_HISTOGRAM
         // Elasticsearch maps a state number as a double, so it buckets in doubles by design (#7586).
         val doubles = "a state number is a double to the store (#7586)"
             .takeIf { EXACT_PLAIN_AGGREGATE in semanticDivergences }
+        val amount = QueryField("state.amount")
+        suspend fun histogram(label: String, group: AggregationGroup.Histogram) = fixture.aggregate(
+            AggregationQuery(groupBy = listOf(group), metrics = listOf(AggregationMetric.Count("n"))),
+        ).map { "$label " + canonical(it) }.sorted()
         cell(row, outOfContract = doubles) {
-            listOf(0.07, 0.1).flatMap { interval ->
-                fixture.aggregate(
-                    AggregationQuery(
-                        groupBy = listOf(AggregationGroup.Histogram(QueryField("state.amount"), "bucket", interval)),
-                        metrics = listOf(AggregationMetric.Count("n")),
+            // A field in decimals, an integer field too, floored past a quotient's rounding; an expression in doubles.
+            listOf(0.07, 0.1, 3.0).flatMap { interval ->
+                histogram("$interval", AggregationGroup.Histogram(amount, "bucket", interval))
+            } + histogram("quantity 0.07", AggregationGroup.Histogram(QueryField("state.quantity"), "bucket", 0.07)) +
+                histogram(
+                    "expression 0.07",
+                    AggregationGroup.Histogram(
+                        alias = "bucket",
+                        interval = 0.07,
+                        expression = AggregationExpression.Field(amount),
                     ),
-                ).map { "$interval " + canonical(it) }.sorted()
-            }
+                )
         }
     }
 
@@ -278,6 +387,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     internal companion object {
         val NAME = QueryField("state.name")
         val QUANTITY = QueryField("state.quantity")
+        val STATUS = QueryField("state.status")
         val HTTP = QueryCaller(entry = QueryEntry.HTTP)
         const val LIMIT = 10
         const val TWO_POW_53 = 9.007199254740992E15
