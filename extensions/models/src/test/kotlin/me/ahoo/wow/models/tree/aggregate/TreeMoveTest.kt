@@ -109,6 +109,7 @@ class TreeMoveTest {
             row("foreign: every child, and a code no node has", listOf(l1, l11), listOf("l11", "l1", "unknown"), null),
             row("foreign: a child of a node that does not exist", listOf(l1), listOf("l9-l2"), null),
             row("foreign: the root", listOf(l1), listOf(""), null),
+            row("foreign: a child left out for a code no node has", listOf(l1, l11), listOf("l1", "unknown"), null),
             row("empty", listOf(l1, l11), emptyList(), null),
         )
     }

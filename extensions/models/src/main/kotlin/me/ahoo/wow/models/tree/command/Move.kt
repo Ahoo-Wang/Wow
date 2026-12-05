@@ -22,14 +22,17 @@ import me.ahoo.wow.api.annotation.Summary
  * rejected (`tree.invalid-move`).
  */
 @Summary("Move tree node order")
-@Description("Only sibling moves are allowed.")
+@Description("Names every child of one parent, each once, in their new order.")
 interface Move<E : Moved> {
     val codes: List<String>
 
     fun toEvent(): E
 }
 
-/** Sibling nodes were ordered as [codes]. */
+/**
+ * The children of one parent were ordered as [codes], each named once, as [Move] requires. An event stored before that
+ * rule may name only some of them; it replays as stored.
+ */
 interface Moved {
     val codes: List<String>
 }
