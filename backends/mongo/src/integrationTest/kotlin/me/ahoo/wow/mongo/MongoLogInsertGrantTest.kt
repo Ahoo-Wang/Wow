@@ -135,6 +135,22 @@ class MongoLogInsertGrantTest {
         }
 
     @Test
+    fun `a refused sequence no collection took is filled elsewhere by the tail once one takes it`(): Unit =
+        withAccount(handOff = true) { granted ->
+            val log = granted.log()
+            granted.revokeInsert(REFUND)
+            granted.revokeInsert(ORDER)
+            // Its placeholder finds no collection: the sequence is left to the tail, a stream that surely did not land.
+            assertThrows<MongoException> { runBlocking { log.append(stream(REFUND, "r-2")) } }
+            granted.grantInsert(ORDER)
+            runBlocking {
+                log.append(stream(ORDER, "o-2")).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                withTimeout(WAIT) { log.tail(0, granted.last).take(1).toList() }.map { it.stream.ref.id }
+                    .assert().containsExactly("o-2")
+            }
+        }
+
+    @Test
     fun `a group's refused sequences are filled in another listed collection, and the tails go on`(): Unit =
         withAccount(handOff = true) { granted ->
             val log = granted.log()
@@ -235,6 +251,14 @@ class MongoLogInsertGrantTest {
         /** The documents of [aggregate]'s log collection, as root reads them. */
         fun documents(aggregate: String): List<Document> =
             admin.getDatabase(database).getCollection(collectionOf(aggregate)).find().toList()
+
+        /** Gives `insert` on [aggregate]'s log collection back to the account. */
+        fun grantInsert(aggregate: String) {
+            admin.getDatabase(database).runCommand(
+                Document("grantPrivilegesToRole", WRITER)
+                    .append("privileges", listOf(privilege(database, collectionOf(aggregate), listOf("insert")))),
+            )
+        }
 
         /** Takes `insert` on [aggregate]'s log collection away from the account. */
         fun revokeInsert(aggregate: String) {
