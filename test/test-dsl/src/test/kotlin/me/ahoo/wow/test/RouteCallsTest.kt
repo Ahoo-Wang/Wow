@@ -206,6 +206,11 @@ class RouteCallsTest {
             // A request id the request gives is the result's; it reads in a failure message.
             val given = CommandCall(mary, CommandRequest.of(Reserve("mug"), "mug", type = stock, requestId = "r-9"))
             given.committed().requestId.assert().isEqualTo("r-9")
-            given.toString().assert().contains("caller=").contains("request=")
+            given.toString().assert().contains(
+                "caller=",
+                "ref=inventory.stock/t1/mug",
+                "requestId=r-9",
+                "command=Reserve {\"sku\":\"mug\"}"
+            )
         }
 }
