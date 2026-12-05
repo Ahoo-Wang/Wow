@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
@@ -20,7 +23,11 @@ import me.ahoo.wow.api.query.SnapshotProperties
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import tools.jackson.core.JsonGenerator
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonSerialize
 import java.io.File
 
 // Values a module declares the schema of, each written as a JSON value of another kind than an object.
@@ -54,6 +61,29 @@ class CausesLine(val code: String) {
     var memo: String = "m"
 }
 
+// A property Jackson reads and does not write, whose path the schema does not hold.
+@JsonIgnoreProperties(value = ["pin"], allowSetters = true)
+class CausesSecret(val code: String) {
+    var pin: String = "p"
+}
+
+// A nested class, whose binary name holds a `$`, written as a string.
+class CausesOuter {
+    class Code(private val raw: String) {
+        @JsonValue
+        fun text(): String = raw
+    }
+}
+
+// A bean that a property's own serializer writes as a string.
+class CausesSpot(val x: String)
+
+class CausesSpotSerializer : ValueSerializer<CausesSpot>() {
+    override fun serialize(value: CausesSpot, gen: JsonGenerator, ctxt: SerializationContext) {
+        gen.writeString(value.x)
+    }
+}
+
 // A state and the constants a compiler that knew none of these shapes would have generated for it.
 class CausesState(val id: String) {
     var text: CausesText = CausesText("t")
@@ -67,6 +97,19 @@ class CausesState(val id: String) {
 
     @Transient
     var note: String = "n"
+
+    @get:JsonProperty("label")
+    var title: String = "t"
+
+    var secret: CausesSecret = CausesSecret("c")
+
+    @JsonIgnore
+    var hidden: String = "h"
+
+    var code: CausesOuter.Code = CausesOuter.Code("c")
+
+    @get:JsonSerialize(using = CausesSpotSerializer::class)
+    var spot: CausesSpot = CausesSpot("s")
 }
 
 object CausesStateProperties : SnapshotProperties() {
@@ -80,6 +123,12 @@ object CausesStateProperties : SnapshotProperties() {
     val STATE__TREE__X: QueryField<String> = QueryField.of("state.tree.x")
     val STATE__LINES__MEMO: QueryField<String> = QueryField.of("state.lines.memo")
     val STATE__NOTE: QueryField<String> = QueryField.of("state.note")
+    val STATE__TITLE: QueryField<String> = QueryField.of("state.title")
+    val STATE__SECRET__PIN: QueryField<String> = QueryField.of("state.secret.pin")
+    val STATE__HIDDEN: QueryField<String> = QueryField.of("state.hidden")
+    val STATE__LINES__GHOST: QueryField<String> = QueryField.of("state.lines.ghost")
+    val STATE__CODE__RAW: QueryField<String> = QueryField.of("state.code.raw")
+    val STATE__SPOT__X: QueryField<String> = QueryField.of("state.spot.x")
 }
 
 /**
@@ -115,7 +164,26 @@ class StateQueryFieldsCausesTest {
             "end the paths at $line with wow { queryLeaves.add(\"$line\") }, which changes nothing",
             "end the paths at $state with wow { queryLeaves.add(\"$state\") }, which leaves the state no constant " +
                 "of its own and changes nothing",
+            "names state.title, a property Wow's JSON writes as label",
+            "name $state's property title @JsonProperty(\"label\") where the compiler reads a name, on the " +
+                "property, its getter or its constructor parameter, which changes nothing Wow's JSON writes or reads",
+            "names state.secret.pin, a property Wow's JSON does not write",
+            "mark ${name("Secret")}'s property pin @JsonProperty(access = WRITE_ONLY) where the compiler reads " +
+                "the mark, on the property, its getter, its setter or its primary constructor parameter, which " +
+                "changes nothing Wow's JSON writes or reads",
+            "names state.hidden, a property Wow's JSON does not write",
+            "mark $state's property hidden @JsonIgnore where the compiler reads the mark, on the property or its " +
+                "getter, which changes nothing Wow's JSON writes or reads, as it reads none either",
+            "names state.lines.ghost, a name no property of $line goes by, which Wow's JSON does not write",
+            "names state.code.raw, below state.code, which Wow's JSON writes as a string, of ${name("Outer")}\$Code",
+            // A nested class's binary name, as a build script's string reads it.
+            """queryLeaves.add("${name("Outer")}\${'$'}Code")""",
+            "names state.spot.x, below state.spot, which Wow's JSON writes by the property's own serializer, " +
+                "${name("SpotSerializer")}, not as ${name("Spot")} writes its properties",
+            "end the paths at $state#spot with wow { queryLeaves.add(\"$state#spot\") }, which keeps its " +
+                "constant and changes nothing Wow's JSON writes or reads",
         ).forEach { expected -> message.assert().contains(expected) }
+        message.assert().doesNotContain("property ghost @JsonIgnore")
         message.assert().doesNotContain("state.id,")
     }
 
@@ -128,6 +196,8 @@ class StateQueryFieldsCausesTest {
             "me.ahoo.wow.manifest.tools.CausesRatio" to """{"type":"number"}""",
             "me.ahoo.wow.manifest.tools.CausesFlag" to """{"type":"boolean"}""",
             "me.ahoo.wow.manifest.tools.CausesList" to """{"type":"array","items":{"type":"string"}}""",
+            "me.ahoo.wow.manifest.tools.CausesOuter\$Code" to """{"type":"string"}""",
+            "me.ahoo.wow.manifest.tools.CausesState#spot" to """{"type":"string"}""",
         )
     }
 }

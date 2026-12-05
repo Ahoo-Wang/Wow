@@ -205,12 +205,14 @@ class AnyGetterShapesFieldsTest {
                 "JSON does not write; " +
                 "$state: AnyShapeNestedStateProperties.STATE__MAYBE__SKU names state.maybe.sku, the place of the " +
                 "entries of AnyShapeLine's any-getter; " +
-                "$state: AnyShapeNestedStateProperties.STATE__GONE__SKU names state.gone.sku, a property Wow's JSON " +
-                "does not write; " +
+                "$state: AnyShapeNestedStateProperties.STATE__GONE__SKU names state.gone.sku, a name no property of " +
+                "$state goes by, which Wow's JSON does not write; " +
                 "$state: AnyShapeNestedStateProperties.STATE__SECRET names state.secret, a property Wow's JSON does " +
                 "not write. Jackson writes no such path, so every query naming the constant is refused: " +
                 "$ANY_GETTER_REMEDY; ${ignoreRemedy(line, "note", state = false)}; " +
-                "${ignoreRemedy(state, "gone", state = true)}; ${ignoreRemedy(state, "secret", state = true)}.",
+                "end the paths at $state with wow { queryLeaves.add(\"$state\") }, which leaves the state no " +
+                "constant of its own and changes nothing Wow's JSON writes or reads; " +
+                "${ignoreRemedy(state, "secret", state = true)}.",
         )
     }
 
