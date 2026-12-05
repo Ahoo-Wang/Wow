@@ -394,6 +394,8 @@ class PartitionedRouter(
  * know; the sender then runs the command itself. It never forwards again. A body that is not of its command type, a
  * property the type does not have among them, is the sender's mistake, which running it elsewhere would not mend: it
  * answers the command REJECTED at COMMITTED, as a port refuses such a body ([ClusterCodec.command]), and runs nothing.
+ * So is a field the command or its caller refuses (#8089), but a blank id, which no result can name: that forward is
+ * refused as one it could not read ([Refusal.MALFORMED]).
  *
  * The command executes in the trace its forward's transport carries ([ForwardCommand.transport]), which [observer] resumes.
  */

@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.admission.admissionOf
 import me.ahoo.wow.runtime.binding.AddItems
 import me.ahoo.wow.runtime.binding.CART
@@ -89,25 +90,46 @@ class RefusedCommandWireTest {
 
     @Test
     fun `a record with a blank command id is settled, answering nothing it could not key`(): Unit = runBlocking {
-        intake.execute(wire.copyWith(id = ""), wait).assert().isEqualTo(HandledEntry.UNRECORDED)
+        LoggedEvents.of<CommandIntake>().use { logged ->
+            intake.execute(wire.copyWith(id = ""), wait, LogPosition(0, 8)).assert().isEqualTo(HandledEntry.UNRECORDED)
 
+            // One line, naming where the record is and the blank field, and no value of the record.
+            logged.messages.single().assert().isEqualTo(
+                "Settling the command record at offset 7 of partition 0 of wow.shop.commands with nothing answered: " +
+                    "its id is blank, refused as wow.command.malformed.",
+            )
+        }
         signalled.assert().isEmpty()
         receipts().assert().isEmpty()
         log.findByRequestId(command.ref, command.requestId).assert().isNull()
-        // Nothing is parked: the aggregate's next command is executed.
+        // Settled, not thrown: the aggregate's next command is executed.
         intake.execute(wire, null)
         log.findByRequestId(command.ref, command.requestId)!!.version.assert().isEqualTo(1)
     }
 
     @Test
-    fun `a record with a blank request id is settled the same way`(): Unit = runBlocking {
-        intake.execute(wire.copyWith(requestId = " "), wait, LogPosition(0, 8)).assert()
-            .isEqualTo(HandledEntry.UNRECORDED)
+    fun `a record with a blank id and a command type the context lacks is settled the same way`(): Unit =
+        runBlocking {
+            // Answered on main as unhandled, its result and receipt could not be built: it threw, and parked.
+            intake.execute(wire.copyWith(id = "", type = "shop.cart.Unknown"), wait).assert()
+                .isEqualTo(HandledEntry.UNRECORDED)
 
-        signalled.assert().isEmpty()
-        receipts().assert().isEmpty()
-        log.findByRequestId(command.ref, " ").assert().isNull()
-    }
+            signalled.assert().isEmpty()
+            receipts().assert().isEmpty()
+        }
+
+    @Test
+    fun `a blank request id alone is refused to its wait and sender, neither of which holds it`(): Unit =
+        runBlocking {
+            intake.execute(wire.copyWith(requestId = " "), wait).assert().isEqualTo(HandledEntry.UNRECORDED)
+
+            val error = signalled.single().result.error!!
+            error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            error.message.assert().isEqualTo("A command needs a request id.")
+            CommandMessages.rejectedOf(EnvelopeCodec.decode(receipts().single().value)).error.code.assert()
+                .isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            log.findByRequestId(command.ref, " ").assert().isNull()
+        }
 
     @Test
     fun `a negative expected version is refused to its wait and sender as malformed, committing nothing`(): Unit =

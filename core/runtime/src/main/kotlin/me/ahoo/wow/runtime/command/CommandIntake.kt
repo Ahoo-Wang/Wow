@@ -88,7 +88,8 @@ import kotlin.time.Duration.Companion.seconds
  *   and scope that admission decided (#7739). The relaying node's own authorizer decided it too; a record no relaying
  *   node marked (the service's own topic-routed command, a saga's, a timer's, a producer's, an older relaying node's)
  *   is not authorized here;
- * - its body, read as its command type ([FrameworkCodes.COMMAND_MALFORMED]);
+ * - its body, read as its command type, and its fields, as the command and its caller take them
+ *   ([FrameworkCodes.COMMAND_MALFORMED], #8089);
  * - its tenant, its aggregate id and the node's validators ([ServiceCommandAdmission.refusalOf]);
  * - a creation that names no aggregate given its id, the one store read of these steps ([ServiceCommandAdmission.assign]).
  *
@@ -146,8 +147,10 @@ import kotlin.time.Duration.Companion.seconds
  * request alone, FAILED through its wait ([answer]). A command whose body is not of its command type, a property the type does not have among them, is
  * rejected as [FrameworkCodes.COMMAND_MALFORMED], its violation naming the property, the same way: the body is read as a
  * port reads one, but for a property the type lacks that holds `null`, which is absent ([ClusterCodec.command]), never
- * committed without what it gave. A command whose body the node's
- * validators (the gateway's) find violations in is rejected as
+ * committed without what it gave. So is one whose fields the command or its caller refuse, a negative expected
+ * version or a caller with a blank tenant among them, with that type's own message (#8089); one whose id is blank,
+ * which no result or receipt can name, is settled with one WARN line and nothing answered. A command whose body the
+ * node's validators (the gateway's) find violations in is rejected as
  * [FrameworkCodes.COMMAND_INVALID], listing them, the same way and before any aggregate decides it ([ServiceCommandAdmission]), as the
  * gateway refuses an admitted one. So is a command that names no aggregate and cannot be given one, as
  * [FrameworkCodes.COMMAND_MALFORMED]: one that does not create its aggregate ("`<command type>` needs an aggregate
@@ -292,8 +295,8 @@ class CommandIntake internal constructor(
     /**
      * Refuses [wire] with [error] before any aggregate decides it, as [unhandled] says: the waiting node is signalled
      * the rejection while the wait lasts, and the receipt goes where [wire] says. Nothing holds the refusal: a handling
-     * of [wire] again decides it again ([HandledEntry.UNRECORDED]). A record with a blank id or request id is
-     * [unkeyed]: settled with nothing answered.
+     * of [wire] again decides it again ([HandledEntry.UNRECORDED]). A record with a blank id is [unkeyed]: settled
+     * with nothing answered.
      */
     private suspend fun refuse(
         wire: CommandWire,
@@ -331,7 +334,7 @@ class CommandIntake internal constructor(
     ): HandledEntry {
         val cause = refusal.cause ?: return refuse(wire, wait, at, refusal.error)
         val error = refusal.error
-        unkeyed(wire, at, error)?.let { return it }
+        unkeyed(wire, at, error, cause)?.let { return it }
         logger.warn(cause) {
             "Command ${wire.id} (${wire.type}) on ${wire.ref} failed before it ran: ${error.code} ${error.message}"
         }
@@ -342,21 +345,25 @@ class CommandIntake internal constructor(
     }
 
     /**
-     * [HandledEntry.UNRECORDED] for [wire] refused with [error] when it has a blank id or request id (#8089), else
-     * null: no wait signal and no receipt can name a command without them, so nothing is answered; the record is
-     * settled, and its aggregate's later commands go on. One WARN line names where it is ([at]) and the blank fields, never a value
-     * of the record (#7658).
+     * [HandledEntry.UNRECORDED] for [wire] refused with [error] when its id is blank (#8089), else null: a result and a
+     * receipt name their command, so neither can be built, and nothing is answered; the record is settled, and its
+     * aggregate's later commands go on. One WARN line names where it is ([at]), the blank field and the refusal's code,
+     * never a value of the record (#7658), with the authorizer's failure as its [cause] when that is the refusal. A
+     * blank request id alone is answered as any refusal is: neither the result nor the receipt holds it.
      */
-    private fun unkeyed(wire: CommandWire, at: LogPosition?, error: ErrorInfo): HandledEntry? {
-        val blank = listOfNotNull("id".takeIf { wire.id.isBlank() }, "requestId".takeIf { wire.requestId.isBlank() })
-        if (blank.isEmpty()) {
+    private fun unkeyed(
+        wire: CommandWire,
+        at: LogPosition?,
+        error: ErrorInfo,
+        cause: Throwable? = null,
+    ): HandledEntry? {
+        if (wire.id.isNotBlank()) {
             return null
         }
         val where = at?.let { "offset ${it.sequence - 1} of partition ${it.partition} of " }.orEmpty() +
             topics.commandsOf(context)
-        logger.warn {
-            "Settling the command record at $where with nothing answered: its ${blank.joinToString(" and ")} " +
-                "${if (blank.size == 1) "is" else "are"} blank, refused as ${error.code}."
+        logger.warn(cause) {
+            "Settling the command record at $where with nothing answered: its id is blank, refused as ${error.code}."
         }
         return HandledEntry.UNRECORDED
     }
