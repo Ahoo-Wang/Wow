@@ -432,9 +432,10 @@ internal class StateComparison(
     /**
      * The differences of [read]'s snapshot from the V10 state at its version, empty when equal; null when the instance
      * fails ([orFailed]): its 9.x snapshot does not read, its V10 state does not rebuild (an event the model does not
-     * read, or a sourcing or an upgrade function that fails, as the kernel reports it), the state does not compare, or
-     * the V10 log refuses its record. That is [report]ed and leaves the instance not compared, as the snapshot writing
-     * answers it. Any other failure of the log ends the run, naming the instance.
+     * read, or a sourcing or an upgrade function that fails, as the kernel reports it), the state does not compare, its
+     * 9.x id has no V10 ref (a blank tenant), or the V10 log refuses its record. That is [report]ed and leaves the
+     * instance not compared, as the snapshot writing answers it. Any other failure of the log ends the run, naming the
+     * instance.
      */
     private suspend fun compare(target: Target, read: Read): List<FieldDifference>? {
         val snapshot = read.snapshot.getOrElse { unreadable ->
@@ -442,9 +443,13 @@ internal class StateComparison(
             report("FAILED the 9.x snapshot ${read.id.id} of ${target.plan.source}: ${reasonOf(unreadable)}")
             return null
         }
-        val ref = target.plan.target.ref(snapshot.aggregateId.tenantId, snapshot.aggregateId.id)
-        val subject = "$ref, the 9.x instance ${snapshot.aggregate}/${snapshot.aggregateId} v${snapshot.version}"
-        return orFailed({ subject }, report) { differencesAt(target, ref, snapshot) }
+        // Named by its 9.x id until its V10 ref is built.
+        var subject = "the 9.x instance ${snapshot.aggregate}/${snapshot.aggregateId} v${snapshot.version}"
+        return orFailed({ subject }, report) {
+            val ref = instance { target.plan.target.ref(snapshot.aggregateId.tenantId, snapshot.aggregateId.id) }
+            subject = "$ref, $subject"
+            differencesAt(target, ref, snapshot)
+        }
     }
 
     /** [compare] of [snapshot], the instance [ref]. */

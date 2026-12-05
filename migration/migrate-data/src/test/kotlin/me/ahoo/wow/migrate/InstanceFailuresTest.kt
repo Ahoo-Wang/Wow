@@ -32,6 +32,9 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import java.io.IOException
+import java.io.PrintStream
+import java.sql.SQLException
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -67,14 +70,16 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
         failing = true
         output.reset()
 
-        run(*row.command.toTypedArray(), "--config", config).assert().describedAs(printed).isEqualTo(row.exit)
+        // As `main` runs it: a failure the run ends on as it is gives its exit code, with its stack trace.
+        fun command() = exitCodeOf(PrintStream(output, true)) { run(*row.command.toTypedArray(), "--config", config) }
+        command().assert().describedAs(printed).isEqualTo(row.exit)
         printed.assert().contains(row.named)
         row.wentOn?.let { printed.assert().contains(it) }
         row.checkpoint(this).assert().describedAs("$case: the checkpoint").isTrue()
 
         // The next run takes the instance again: it fails again while the defect stands.
         output.reset()
-        run(*row.command.toTypedArray(), "--config", config).assert().describedAs(printed).isEqualTo(row.exit)
+        command().assert().describedAs(printed).isEqualTo(row.exit)
         printed.assert().contains(row.named)
     }
 
@@ -83,19 +88,28 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
     fun `the rule reports the instance's failure by where it is thrown, and ends the run on any other`() {
         val reported = ArrayList<String>()
         fun outcome(block: suspend () -> String?) = runBlocking { orFailed({ "the instance" }, reported::add, block) }
-        // The instance's own work, whatever fails in it, and the store's refusal of its record.
+        // The instance's own work, whatever fails in it, checked or not, and the store's refusal of its record.
         outcome { instance { throw IllegalStateException("broken") } }.assert().isNull()
+        outcome { instance { throw IOException("checked") } }.assert().isNull()
         outcome { record { throw StorageRefusedException("too large") } }.assert().isNull()
         outcome { "done" }.assert().isEqualTo("done")
         assertThrows<CancellationException> { outcome { throw CancellationException("stopped") } }
         assertThrows<CancellationException> { outcome { instance { throw CancellationException("stopped") } } }
-        // Any other failure of the store, or one thrown outside the instance's work, is the run's.
-        assertThrows<MigrationException> { outcome { record { throw IllegalStateException("closed") } } }.message
-            .assert().isEqualTo("the run stopped at the instance, a failure not of the instance: closed")
-        assertThrows<MigrationException> { outcome { throw IllegalStateException("elsewhere") } }
-        val down = assertThrows<MigrationException> { outcome { record { throw StorageUnavailableException("down") } } }
-        retryable(down).assert().describedAs("a store unavailable stays retryable").isTrue()
-        reported.assert().containsExactly("FAILED the instance: broken", "FAILED the instance: too large")
+        // Any other failure of the store, checked or not, or one thrown outside the instance's work, is the run's: it
+        // is named, then thrown as it is, so the run ends with its stack trace and its exit code.
+        assertThrows<IllegalStateException> { outcome { record { throw IllegalStateException("closed") } } }
+        assertThrows<SQLException> { outcome { record { throw SQLException("permission denied", "42501") } } }
+        assertThrows<IllegalStateException> { outcome { throw IllegalStateException("elsewhere") } }
+        assertThrows<StorageUnavailableException> { outcome { record { throw StorageUnavailableException("down") } } }
+        reported.assert().containsExactly(
+            "FAILED the instance: broken",
+            "FAILED the instance: checked",
+            "FAILED the instance: too large",
+            "FAILED the run stopped at the instance, a failure not of the instance: closed",
+            "FAILED the run stopped at the instance, a failure not of the instance: permission denied",
+            "FAILED the run stopped at the instance, a failure not of the instance: elsewhere",
+            "FAILED the run stopped at the instance, a failure not of the instance: down",
+        )
     }
 
     @Test
@@ -189,6 +203,13 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
         nineXSnapshots = InMemoryNineXSnapshotSource(NineXExample.snapshots() + NineXSnapshot.parse(snapshot), source)
     }
 
+    /** A 9.x snapshot of the cart [BLANK_TENANT] with a blank tenant, of no instance: V10 has no ref for its id. */
+    private fun blankTenant() {
+        val snapshot = NineXExample.resource("cart-snapshot.json").replace(NineXExample.CART_ID, BLANK_TENANT)
+            .replace("\"tenantId\":\"(0)\"", "\"tenantId\":\"\"")
+        nineXSnapshots = InMemoryNineXSnapshotSource(NineXExample.snapshots() + NineXSnapshot.parse(snapshot), source)
+    }
+
     /** The 9.x snapshot of the cart [NineXExample.CART_ID] does not read, as one without its version. */
     private fun unreadableSnapshot() {
         nineXSnapshots = UnreadableSnapshot(nineXSnapshots, NineXExample.CART_ID)
@@ -208,13 +229,14 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
 
     /**
      * The V10 log's reads of the cart [NineXExample.CART_ID] fail once [failing], as an account that lost its read
-     * permission: neither a store unavailable nor a refusal of the record.
+     * permission on PostgreSQL, a checked [SQLException] its backend throws as it is: neither a store unavailable nor a
+     * refusal of the record.
      */
     private fun failingRead() {
         target = object : EventLog by log {
             override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
                 if (failing && ref.id == NineXExample.CART_ID) {
-                    flow { throw IllegalStateException("The account lost its read permission.") }
+                    flow { throw SQLException("permission denied for table event_log", "42501") }
                 } else {
                     log.read(ref, fromVersion, toVersion)
                 }
@@ -285,6 +307,7 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
     companion object {
         private const val NOT_REBUILT = "cart-null"
         private const val ORPHAN = "cart-orphan"
+        private const val BLANK_TENANT = "cart-blank"
         private val CART = NineXAggregate("example-service", "cart")
         private val ORDER = NineXAggregate("example-service", "order")
 
@@ -329,6 +352,19 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
                         checkpoints().comparisonOf(ORDER)?.compared == 1L
                 },
             ),
+            "compare, a 9.x snapshot whose id has no V10 ref, a blank tenant" to Row(
+                defect = { blankTenant() },
+                prepare = listOf("import"),
+                command = listOf("compare"),
+                exit = MigrateData.FAILED,
+                named = listOf(
+                    "FAILED the 9.x instance example-service.cart/",
+                    "$BLANK_TENANT v",
+                    "An aggregate ref needs a tenant.",
+                ),
+                wentOn = "FAILED 1 instances of [example-service.cart] were not compared",
+                checkpoint = { checkpoints().comparisonOf(CART)?.failedInstances == listOf(BLANK_TENANT) },
+            ),
             "snapshot, a state that does not rebuild" to Row(
                 defect = { notRebuilt() },
                 prepare = listOf("import"),
@@ -367,7 +403,9 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
                 named = listOf(
                     "FAILED the run stopped at example.cart/(0)/${NineXExample.CART_ID}, the 9.x instance " +
                         "example-service.cart/(0)/${NineXExample.CART_ID} v",
-                    "a failure not of the instance: The account lost its read permission.",
+                    "a failure not of the instance: permission denied for table event_log",
+                    // Its stack trace, as the run ends on it as it is.
+                    "java.sql.SQLException: permission denied for table event_log",
                 ),
                 wentOn = null,
                 checkpoint = {
@@ -397,6 +435,7 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
                     "FAILED the run stopped at example.cart/(0)/${NineXExample.CART_ID}, the 9.x instance " +
                         "example-service.cart/(0)/${NineXExample.CART_ID}, a failure not of the instance: ",
                     "The client is closed.",
+                    "java.lang.IllegalStateException: The client is closed.",
                 ),
                 wentOn = null,
                 checkpoint = {

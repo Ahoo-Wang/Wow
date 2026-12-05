@@ -33,15 +33,15 @@ import kotlin.coroutines.cancellation.CancellationException
  * replay, the comparison of its two states), whatever fails; a call of the V10 log or snapshot store, only the store's
  * refusal of the record ([StorageRefusedException], the one failure of a record the SPI defines); the 9.x read, a
  * [MigrationException] (the snapshot that does not read). Any other failure is the run's, a store unavailable
- * ([retryable]) as much as a lost permission or a closed client: it ends the run, naming the instance it was on, and
- * the next run resumes at it.
+ * ([retryable]) as much as a lost permission or a closed client, checked or not: it ends the run as it is, its stack
+ * trace and its exit code included, once the instance it was on is named; the next run takes that instance again.
  */
 
 /**
  * What [block] gives for one instance; null when it gives none, having reported why, or when the instance fails. The
  * instance's failure ([InstanceFailure]) is [report]ed as `FAILED`, [subject] and its reason ([reasonOf]). A
- * cancellation ends the run as it is; any other failure is the run's, and ends it as a [MigrationException] naming
- * [subject], its cause kept, so that one of a store unavailable stays [retryable].
+ * cancellation ends the run as it is. Any other failure is the run's: [report]ed as `FAILED the run stopped at`
+ * [subject], then thrown as it is, so the run ends with its stack trace and its exit code ([retryable]).
  */
 internal suspend fun <T : Any> orFailed(
     subject: () -> String,
@@ -54,20 +54,23 @@ internal suspend fun <T : Any> orFailed(
     null
 } catch (cancelled: CancellationException) {
     throw cancelled
-} catch (@Suppress("TooGenericExceptionCaught") failure: RuntimeException) {
-    throw MigrationException("the run stopped at ${subject()}, a failure not of the instance: ${reasonOf(failure)}")
-        .apply { initCause(failure) }
+} catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+    report("FAILED the run stopped at ${subject()}, a failure not of the instance: ${reasonOf(failure)}")
+    throw failure
 }
 
 /** A failure that is one instance's, by where it was thrown ([instance], [record]): [orFailed] reports it. */
 internal class InstanceFailure(override val cause: Throwable) : RuntimeException(cause.message, cause)
 
-/** [block], an instance's own work: its replay, or the comparison of its two states. Whatever fails in it is its. */
+/**
+ * [block], an instance's own work: the V10 ref of its 9.x id, its replay, the snapshot of its state, or the comparison
+ * of its two states. Whatever fails in it is its, a checked exception as much as any other.
+ */
 internal suspend fun <T> instance(block: suspend () -> T): T = try {
     block()
 } catch (cancelled: CancellationException) {
     throw cancelled
-} catch (@Suppress("TooGenericExceptionCaught") failure: RuntimeException) {
+} catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
     throw InstanceFailure(failure)
 }
 

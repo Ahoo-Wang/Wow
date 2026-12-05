@@ -324,11 +324,16 @@ internal class SnapshotWriter(
      * the same attributes, which a stamp as of a version between could only write again.
      */
     private suspend fun write(target: Target, id: NineXAggregateId): Written? {
-        val ref = target.plan.target.ref(id.tenantId, id.id)
-        val subject = "$ref, the 9.x instance ${target.aggregate}/$id"
-        // The replay, whatever fails in it (an event the model does not read, an evolve function that fails), and a
-        // snapshot the store refuses, such as one beyond its size limit, are the instance's: the walk goes on past it.
-        return orFailed({ subject }, report) { written(target, ref, subject) }
+        // Named by its 9.x id until its V10 ref is built.
+        var subject = "the 9.x instance ${target.aggregate}/$id"
+        // Its V10 ref and its replay, whatever fails in them (an id V10 does not address, an event the model does not
+        // read, an evolve function that fails), and a snapshot the store refuses, such as one beyond its size limit,
+        // are the instance's: the walk goes on past it.
+        return orFailed({ subject }, report) {
+            val ref = instance { target.plan.target.ref(id.tenantId, id.id) }
+            subject = "$ref, $subject"
+            written(target, ref, subject)
+        }
     }
 
     /** [write] of the instance [ref], named [subject] in what it reports. */
