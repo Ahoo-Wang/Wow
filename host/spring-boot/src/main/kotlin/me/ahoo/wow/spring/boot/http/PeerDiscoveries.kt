@@ -14,8 +14,12 @@
 package me.ahoo.wow.spring.boot.http
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.checkUse
 import me.ahoo.wow.client.EndpointResolver
@@ -42,6 +46,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.naming.NamingException
 import javax.naming.directory.InitialDirContext
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -185,6 +190,10 @@ data class SrvRecord(val priority: Int, val weight: Int, val port: Int, val targ
  * and again at once when every target failed to connect ([unreachable]), at most once per [REFRESH], so a rollout that
  * moves every node heals without waiting. A peer's `{namespace}` is its entry of `namespaces`, else `namespace`, the
  * node's own, needed only when a lookup's name has one.
+ *
+ * A lookup blocks (the JDK's DNS provider), so it runs on [blocking], off the caller's thread (a server's event loop
+ * for a route's peer call), and is given up after [lookupTimeout]: a resolver that does not answer costs the caller
+ * that long at most, and the peer answers what was last found, as a lookup that fails does.
  */
 internal class DnsPeerTargets(
     private val template: String,
@@ -192,6 +201,8 @@ internal class DnsPeerTargets(
     private val namespaces: Map<String, String> = emptyMap(),
     private val namespace: String? = null,
     private val clock: TimeSource = TimeSource.Monotonic,
+    private val blocking: CoroutineDispatcher = Dispatchers.IO,
+    private val lookupTimeout: Duration = LOOKUP_TIMEOUT,
 ) : PeerTargets {
     private val peers = ConcurrentHashMap<String, Peer>()
 
@@ -224,7 +235,10 @@ internal class DnsPeerTargets(
             if (peer.fresh()) return peer.targets
             val name = nameOf(service, context)
             val found = try {
-                lookup.srv(name)
+                withTimeoutOrNull(lookupTimeout) { runInterruptible(blocking) { lookup.srv(name) } } ?: run {
+                    logger.debug { "The SRV lookup of $name did not answer within $lookupTimeout." }
+                    emptyList()
+                }
             } catch (failure: NamingException) {
                 logger.debug(failure) { "The SRV lookup of $name failed." }
                 emptyList()
@@ -280,6 +294,12 @@ internal class DnsPeerTargets(
          * client bypasses a node that did not answer ([PeerList.REFRESH]).
          */
         val REFRESH: Duration = PeerList.REFRESH
+
+        /**
+         * How long a lookup may take before it is given up: under the JDK's DNS provider's own retries against a
+         * resolver that does not answer (about 15 seconds a name), above a healthy answer's milliseconds.
+         */
+        val LOOKUP_TIMEOUT: Duration = 5.seconds
     }
 }
 
