@@ -23,6 +23,7 @@ import {
   absenceReader,
   measure,
   OTHER_SERIES_KEY,
+  rowReader,
   seriesKey,
   UNMEASURED,
   type Measured,
@@ -62,7 +63,8 @@ export interface CalendarData {
  * date written in the zone its bucket was cut in, earliest first. A day the
  * rows lack is no cell — a calendar draws "no group" as nothing, as a
  * heatmap does — so the colour scale's ends are measured days only, never a
- * 0 written in.
+ * 0 written in. A day the source answered empty (`dense`) is its known 0
+ * (`rowReader`); a day nobody measured is no cell.
  */
 export function shapeCalendar(
   spec: CalendarSpec,
@@ -71,9 +73,10 @@ export function shapeCalendar(
   timeZone: string,
 ): CalendarData {
   const group = timeGroup(config, spec.date);
+  const read = rowReader(config);
   const days: CalendarDay[] = [];
   for (const row of forwardInTime(rows, entry => entry[spec.date])) {
-    const value = measure(row, spec.value);
+    const value = read(row, spec.value);
     const instant = readInstant(row[spec.date]);
     if (value === UNMEASURED || !instant) continue;
     const zone = instant.wallClock ? 'UTC' : (group?.timeZone ?? timeZone);

@@ -18,7 +18,7 @@ import {
   type RadarSpec,
   type RecordData,
 } from '../model/index.js';
-import { measuredRows } from './chartRows.js';
+import { measuredRows, rowReader } from './chartRows.js';
 import { forwardInTime, timeGroup } from './timeAxis.js';
 
 /**
@@ -80,7 +80,8 @@ export function profileAxes(
  * The profiles of the rows: each group's numbers on the spec's metrics,
  * a group over time earliest first as every time axis runs, any other in
  * the rows' order — the view's sort, which decides which groups are the
- * first. A row that lacks a number is left out and counted.
+ * first. A row that lacks a number is left out and counted; a bucket the
+ * source answered empty (`dense`) has its known 0 there (`rowReader`).
  */
 function profilesOf(
   spec: RadarSpec | ParallelSpec,
@@ -90,7 +91,11 @@ function profilesOf(
   const ordered = timeGroup(config, spec.category)
     ? forwardInTime(rows, row => row[spec.category])
     : rows;
-  const { drawn, omitted } = measuredRows(ordered, spec.metrics);
+  const { drawn, omitted } = measuredRows(
+    ordered,
+    spec.metrics,
+    rowReader(config),
+  );
   return {
     profiles: drawn.map(({ row, values }) => ({
       group: row[spec.category],
