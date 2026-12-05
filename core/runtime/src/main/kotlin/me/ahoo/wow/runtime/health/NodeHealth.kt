@@ -29,6 +29,7 @@ import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ParkedSubscription
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.source.TopicSubscriptions
+import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.runtime.subscription.PausedPartition
 import me.ahoo.wow.runtime.subscription.SubscriptionPauses
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
@@ -444,6 +445,8 @@ class NodeHealth(
                 details[STANDBY] = true
             }
             subscriptions.lastJoinFailure?.let { details["lastJoinFailure"] = it::class.java.simpleName }
+            // A refusal the operator answers: its topic, its checkpoints and the ways out, as the start tells them.
+            (subscriptions.lastJoinFailure as? UnadoptedCheckpointsException)?.let { details["refusal"] = it.message }
             ComponentHealth(topic, status, details)
         },
     )

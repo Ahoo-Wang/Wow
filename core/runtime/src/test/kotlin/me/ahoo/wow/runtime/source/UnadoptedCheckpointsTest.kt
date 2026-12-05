@@ -1,0 +1,286 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.runtime.source
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.StartFrom
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.runtime.cluster.fastOptions
+import me.ahoo.wow.runtime.command.CommandIntake
+import me.ahoo.wow.runtime.subscription.Subscription
+import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.transport.PartitionedSource
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CopyOnWriteArrayList
+
+/**
+ * #8064: checkpoints a topic's readers keep under no incarnation, while the topic names one and they keep none under
+ * any of its incarnations, refuse the readers before any of them reads; every other store reads as before.
+ */
+class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
+    private val store = InMemoryCheckpointStore()
+    private val base = "$SERVICE/topic:$ORDER_TOPIC"
+    private val incarnations = TopicIncarnations(ORDER_TOPIC, base, store)
+
+    /** The checkpoints a pre-release kept for the topic's readers, under the lease group's name. */
+    private suspend fun keptByPreRelease(store: CheckpointStore = this.store) {
+        store.save(base, BOARD, 0, 3)
+        store.save(base, BOARD, 1, 5)
+        store.save(base, OTHER, 0, 2)
+    }
+
+    @Test
+    fun `checkpoints of no incarnation and none under any incarnation are refused, by topic, count and readers`(): Unit =
+        runBlocking {
+            keptByPreRelease()
+            incarnations.unadopted(A).map { it.subscription }.assert().containsExactlyInAnyOrder(BOARD, BOARD, OTHER)
+
+            val refusal = assertThrows<UnadoptedCheckpointsException> { incarnations.requireAdopted(A) }
+            refusal.topic.assert().isEqualTo(ORDER_TOPIC)
+            refusal.group.assert().isEqualTo(base)
+            refusal.incarnation.assert().isEqualTo(A)
+            refusal.checkpoints.size.assert().isEqualTo(3)
+            refusal.refused.assert().containsExactly(refusal)
+            refusal.adopted.assert().isEqualTo("$base#$A")
+            refusal.message.assert().isEqualTo(
+                "Topic $ORDER_TOPIC is its incarnation $A, and 3 checkpoints of its subscriptions ($BOARD, $OTHER) " +
+                    "are kept in group $base under no incarnation, none under any incarnation of the topic: the " +
+                    "guide's statements for a topic take group '$base', and the stamp's group '$base#$A'. A " +
+                    "pre-release of Wow saved them, or a broker that told no topic id then. Nothing tells whether a " +
+                    "topic was created again since, so none of its subscriptions starts on them. With every node of " +
+                    "the service stopped, one of three ways for each group (the upgrade guide, Stores and formats, " +
+                    "operate/upgrades#stores-and-formats): 1. adopt them, only if the topic was never created again " +
+                    "since and every node of the service and of the topic's publishers stopped cleanly after the " +
+                    "subscriptions caught up (backlog 0, parked 0): the guide's stamp moves them to the stamp's group " +
+                    "named, and each subscription goes on from its own; else each record of the pre-release past one " +
+                    "parks its aggregate, skip-only, and an entry parked before the upgrade is skip-only too; 2. read " +
+                    "from each subscription's start: delete the group's with the guide's statement, and each " +
+                    "subscription reads the topic from where it starts, its beginning for a saga of another service's " +
+                    "stream, the commands the topic retains for an intake (wow.commands); 3. start at the end: delete " +
+                    "them, and wow.subscriptions.[<context>.<name>].start set to end starts that subscription at the " +
+                    "topic's end.",
+            )
+            // What the check reads, it never writes: nothing is recorded.
+            store.list(base).map { it.subscription }.assert().containsExactlyInAnyOrder(BOARD, BOARD, OTHER)
+        }
+
+    @Test
+    fun `a source that tells no incarnation is not checked, its checkpoints being the lease group's own`(): Unit =
+        runBlocking {
+            keptByPreRelease()
+            incarnations.unadopted(null).assert().isEmpty()
+            incarnations.requireAdopted(null)
+        }
+
+    @Test
+    fun `an empty store, or one of the incarnations' markers alone, is not refused`(): Unit = runBlocking {
+        incarnations.unadopted(A).assert().isEmpty()
+        incarnations.record(A)
+        incarnations.record(B)
+        incarnations.unadopted(A).assert().isEmpty()
+    }
+
+    @Test
+    fun `a marker recorded with no checkpoint of a reader under it is refused, its readers having no named position`(): Unit =
+        runBlocking {
+            // Between the two writes of a node of this version before the check: the marker of incarnation A recorded,
+            // its readers started from where they start and stopped before their first checkpoint under it.
+            keptByPreRelease()
+            incarnations.record(A)
+            incarnations.unadopted(A).map { it.subscription }.assert().containsExactlyInAnyOrder(BOARD, BOARD, OTHER)
+            val refusal = assertThrows<UnadoptedCheckpointsException> { incarnations.requireAdopted(A) }
+            refusal.group.assert().isEqualTo(base)
+        }
+
+    @Test
+    fun `a checkpoint under the current incarnation is not refused, the node having started on this version already`(): Unit =
+        runBlocking {
+            keptByPreRelease()
+            incarnations.record(A)
+            store.save(incarnations.groupOf(A), BOARD, 0, 9)
+            incarnations.unadopted(A).assert().isEmpty()
+        }
+
+    @Test
+    fun `a checkpoint under an earlier incarnation recorded is not refused, and the topic created again reads as on main`(): Unit =
+        runBlocking {
+            keptByPreRelease()
+            incarnations.record(A)
+            store.save(incarnations.groupOf(A), BOARD, 0, 9)
+            // Created again: incarnation B's group is empty, and the readers kept checkpoints in A.
+            incarnations.unadopted(B).assert().isEmpty()
+            incarnations.earlier(B).keys.assert().containsExactlyInAnyOrder("", A)
+        }
+
+    @Test
+    fun `of the intake's group, the log subscriptions' own checkpoints are not the intake's, and are not refused`(): Unit =
+        runBlocking {
+            val readers = setOf(CommandIntake.NAME, CommandIntake.LEDGER_NAME)
+            val intake = TopicIncarnations(COMMANDS, LOG_GROUP, store, readers)
+            // The log subscriptions keep their checkpoints under the log group's name, which names no incarnation.
+            store.save(LOG_GROUP, BOARD, 0, 3)
+            store.save(LOG_GROUP, "wow.snapshot", 0, 4)
+            intake.unadopted(A).assert().isEmpty()
+
+            store.save(LOG_GROUP, CommandIntake.LEDGER_NAME, 0, 6)
+            intake.unadopted(A).assert().containsExactly(Checkpoint.of(CommandIntake.LEDGER_NAME, 0, 6))
+            assertThrows<UnadoptedCheckpointsException> { intake.requireAdopted(A) }.message.assert()
+                .contains("1 checkpoints of its subscriptions (${CommandIntake.LEDGER_NAME})")
+                .doesNotContain(BOARD).doesNotContain("wow.snapshot")
+        }
+
+    @Test
+    fun `at a node's start, an incarnation or checkpoints that cannot be read now refuse nothing`(): Unit =
+        runBlocking {
+            keptByPreRelease()
+            incarnations.unadoptedAtStart { error("The broker does not answer.") }.assert().isNull()
+            val away = object : CheckpointStore by store {
+                override suspend fun list(group: String): List<Checkpoint> = error("The store does not answer.")
+            }
+            TopicIncarnations(ORDER_TOPIC, base, away).unadoptedAtStart { A }.assert().isNull()
+            incarnations.unadoptedAtStart { null }.assert().isNull()
+            // A start cancelled while it asks is cancelled, not taken for a source that cannot be read.
+            assertThrows<CancellationException> {
+                runBlocking { incarnations.unadoptedAtStart { throw CancellationException("The start is stopped.") } }
+            }
+
+            incarnations.unadoptedAtStart { A }!!.checkpoints.size.assert().isEqualTo(3)
+        }
+
+    @Test
+    fun `the checkpoints of a subscription that no longer reads the topic count on neither side`(): Unit =
+        runBlocking {
+            // A pre-release's reader, removed in this upgrade, kept checkpoints under no incarnation: the board, which
+            // reads the topic now, has none anywhere, and reads it from its start as on main.
+            store.save(base, OTHER, 0, 2)
+            incarnations.unadopted(A, setOf(BOARD)).assert().isEmpty()
+            incarnations.requireAdopted(A, setOf(BOARD))
+            // The removed reader's checkpoint under the incarnation does not make the board's unnamed ones adopted.
+            store.save(base, BOARD, 0, 3)
+            store.save(incarnations.groupOf(A), OTHER, 0, 9)
+            incarnations.unadopted(A, setOf(BOARD)).assert().containsExactly(Checkpoint.of(BOARD, 0, 3))
+            incarnations.unadopted(A).assert().isEmpty()
+        }
+
+    @Test
+    fun `the topic's join is held back while refused, no handler running, and goes on from the start once deleted`(): Unit =
+        runBlocking {
+            topics.publish(*(1..6).map { orderRecord("o-$it", 1) }.toTypedArray())
+            var deleted = false
+            val kept = object : CheckpointStore by checkpoints {
+                override suspend fun list(group: String): List<Checkpoint> =
+                    checkpoints.list(group).filter { !deleted || group != base || it.subscription.startsWith("wow.") }
+            }
+            keptByPreRelease(checkpoints)
+            val named = object : PartitionedSource by topics {
+                override suspend fun incarnation(topic: String): String = A
+            }
+            val saga = Subscription(BOARD, SubscriptionFilter(ORDER.context, setOf(ORDER.name)), StartFrom.JOIN) {
+                handled.record(it)
+            }
+            val subscriptions = TopicSubscriptions(
+                service = SERVICE,
+                topic = ORDER_TOPIC,
+                node = "node-1",
+                addressOf = { "node-1.internal:9090" },
+                source = named,
+                checkpoints = kept,
+                leases = leases,
+                ledger = ledger,
+                subscriptions = listOf(saga),
+                options = testOptions(),
+                cluster = fastOptions(),
+            ).also { started += it }
+
+            subscriptions.unadoptedAtStart().assert().isNotNull()
+            subscriptions.start()
+            eventually { subscriptions.lastJoinFailure is UnadoptedCheckpointsException }
+            eventually { subscriptions.joinFailures >= 2 }
+            subscriptions.joinState.assert().isEqualTo(TopicSubscriptions.JoinState.JOINING)
+            subscriptions.runtime.assert().isNull()
+            handled.size.assert().isZero()
+            checkpoints.list("$base#$A").assert().isEmpty()
+
+            // The operator deletes them: the join goes on, each reader from where it starts.
+            deleted = true
+            subscriptions.awaitStarted()
+            eventually { handled.size == 6 }
+            subscriptions.joinState.assert().isEqualTo(TopicSubscriptions.JoinState.READING)
+        }
+
+    @Test
+    fun `a topic some of whose readers kept checkpoints under its incarnation starts as on main, each reader from its start`(): Unit =
+        runBlocking {
+            // Before: twelve aggregates, kept by both readers at each partition's end under no incarnation; then the
+            // board started on this version in partitions 0 and 1 alone, keeping checkpoints of incarnation A there.
+            val before = (0 until 12).map { "o-$it" }
+            topics.publish(*before.map { orderRecord(it, 1) }.toTypedArray())
+            (0 until PARTITIONS).forEach { partition ->
+                val end = topics.offsets(ORDER_TOPIC, partition).end
+                checkpoints.save(if (partition < 2) "$base#$A" else base, BOARD, partition, end)
+                checkpoints.save(base, OTHER, partition, end)
+            }
+            val named = object : PartitionedSource by topics {
+                override suspend fun incarnation(topic: String): String = A
+            }
+            val read = mapOf(BOARD to CopyOnWriteArrayList<String>(), OTHER to CopyOnWriteArrayList<String>())
+            val readers = read.keys.map { name ->
+                Subscription(name, SubscriptionFilter(ORDER.context, setOf(ORDER.name)), StartFrom.JOIN) {
+                    read.getValue(name) += it.ref.id
+                }
+            }
+            val subscriptions = TopicSubscriptions(
+                service = SERVICE,
+                topic = ORDER_TOPIC,
+                node = "node-1",
+                addressOf = { "node-1.internal:9090" },
+                source = named,
+                checkpoints = checkpoints,
+                leases = leases,
+                ledger = ledger,
+                subscriptions = readers,
+                options = testOptions(),
+                cluster = fastOptions(),
+            ).also { started += it }
+
+            subscriptions.unadoptedAtStart().assert().isNull()
+            subscriptions.start()
+            subscriptions.awaitStarted()
+            val after = (12 until 112).map { "o-$it" }.groupBy { partitionOf(it) }.values.map { it.first() }
+            topics.publish(*after.map { orderRecord(it, 1) }.toTypedArray())
+            eventually { read.values.all { it.containsAll(after) } }
+
+            subscriptions.lastJoinFailure.assert().isNull()
+            val replayed = before.filter { partitionOf(it) >= 2 }
+            // Where no reader kept a checkpoint of the incarnation, JOIN is the beginning: both read the partition
+            // again. Where the board kept one, the payout's JOIN is the end, past what it had not handled: as on main.
+            read.getValue(BOARD).assert().containsExactlyInAnyOrderElementsOf(replayed + after)
+            read.getValue(OTHER).assert().containsExactlyInAnyOrderElementsOf(replayed + after)
+        }
+
+    private companion object {
+        const val A = "incarnation-a"
+        const val B = "incarnation-b"
+        const val OTHER = "Payout.onOrder"
+        const val COMMANDS = "wow.sales.commands"
+        const val LOG_GROUP = "$SERVICE/sales"
+    }
+}
