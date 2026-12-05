@@ -236,6 +236,15 @@ describe('the wording tab of the view manager (D91)', () => {
       revision: '1',
     },
     {
+      row: "a stored spec's label left as spaces",
+      wording: {
+        stored: { fields: { city: { label: '城市', sortable: false } } },
+      },
+      typed: '   ',
+      saved: { sortable: false },
+      revision: '1',
+    },
+    {
       row: "the host's spec in code, nothing stored, its label emptied",
       wording: { overrides: { fields: { city: { label: '城市' } } } },
       typed: '',
@@ -293,6 +302,8 @@ describe('the wording tab of the view manager (D91)', () => {
       revision,
       expect.objectContaining({ requestId: expect.any(String) }),
     );
+    // Strict: a `label` left as `undefined` is not a label taken out.
+    expect(set.mock.calls[0][1].fields?.city).toStrictEqual(saved);
     const definition = engine.definitions.get(ID) as DataViewDefinition;
     expect(definition.fields.find(field => field.name === 'city')?.label).toBe(
       saved.label ?? derived,
