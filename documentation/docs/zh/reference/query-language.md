@@ -244,7 +244,7 @@ outline: deep
 
 | `op` | 属性 | 匹配 |
 | --- | --- | --- |
-| `search` | `query`：非空字符串，`fields`：路径（不写表示后端检索整条记录时读的字段：Elasticsearch 上为标了 `@QueryText` 的字段，MongoDB 上为它的文本索引中的字段），`mode`：`terms`（默认）或 `phrase` | 全文匹配，需要后端支持：不指定字段而后端不提供时为 `model-search-unsupported`，字段不能按词检索时为 `unsupported-capability` |
+| `search` | `query`：非空字符串，`fields`：路径（不写表示后端检索整条记录时读的字段：Elasticsearch 上为标了 `@QueryText` 的字段，MongoDB 上为它的文本索引中的字段），`mode`：`terms`（默认）或 `phrase` | 全文匹配，需要后端支持：不指定字段而后端不提供时为 `model-search-unsupported`，字段不能按词检索时为 `unsupported-capability`。MongoDB 每个查询只执行一个检索，且不能在 `or` 或 `nor` 之下：`storage-unsupported` |
 | `expression` | `expression`，`comparison`：`eq`、`ne`、`gt`、`gte`、`lt`、`lte`，`value`：有限的数字 | 每条记录计算出的 `expression` 满足这个比较；没有值的记录不匹配 |
 
 `expression` 是 `{"type":"field","field":…}`、`{"type":"constant","value":…}`、`{"type":"binary","operator":"add|subtract|multiply|divide","left":…,"right":…}` 和 `{"type":"date-diff","from":…,"to":…,"unit":"second|minute|hour|day"}` 之一：
@@ -294,6 +294,8 @@ outline: deep
 ### 上限与开销 {#limits-and-cost}
 
 经 HTTP 时，一个过滤至多 `wow.query.budgets.http.max-filter-nodes` 个节点（128，调用方的范围也计入），每个节点至多列出 `max-filter-values` 个值（1000），例如 `in` 的值（`filter-too-large`）。有些操作符无法使用索引：`nor`、`ne`、`not-in`、`contains`、`ends-with`、不区分大小写或为空的 `starts-with`、`is-empty`、`is-not-empty-string`、`is-null`（以及值为 `null` 的 `eq`，二者问的是同一件事）、`is-not-null`、`not-exists` 和 `expression`。设置 `wow.query.budgets.http.allow-expensive-operators: false` 时，它们会被拒绝（`expensive-operator-disabled`）。
+
+预算允许更多值（`max-filter-values: 0` 表示不设上限）或没有预算的调用方，会碰到存储自己的上限，在发出任何请求之前被拒绝（`storage-unsupported`）：在 Elasticsearch 上，`in`、`not-in` 或 `ids` 的值超过 65,536 个，即 terms 查询所能容纳的上限；在 ClickHouse 上，语句超过 262,144 字节（长的 `in` 就会如此），或值合计超过约 1 MiB（它们随请求的 URI 发送）；在 PostgreSQL 上，绑定的值超过 65,535 个，集合上同样多值的 `in` 或 `contains-all` 就会如此。在 PostgreSQL 上，含 NUL 的 `terms` 分组 `missingKey` 同样被拒绝，因为它的文本无法容纳 NUL；过滤操作数中的 NUL 则与其他后端的回答一致。
 
 ## 排序与投影 {#sort-and-projection}
 

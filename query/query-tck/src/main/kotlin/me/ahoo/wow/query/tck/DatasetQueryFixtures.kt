@@ -93,8 +93,8 @@ abstract class DatasetQueryFixtures internal constructor() {
      * list a cell under, one of Wow's own columns. A backend outside Wow keeps its class name and lists none, so each
      * of its cells must give the row's expected answer: the same for every backend, or read from the backend's own
      * binding where the row's answer depends on what the store says (a sort no index leads is refused where the
-     * field's `SORT` binding says `indexed == false`). A store that cannot plan a search under OR answers that row
-     * otherwise until #7592 gives such a store a fact to refuse it by at admission; the row then reads that fact.
+     * field's `SORT` binding says `indexed == false`), or from what the backend declares in `semanticDivergences` (a
+     * store that refuses before any request what it cannot run, such as a search under OR, #7592).
      */
     protected open val matrixColumn: String = javaClass.simpleName
 

@@ -97,8 +97,9 @@ class QueryFieldCapabilities internal constructor(
     val aggregatable: Boolean = !protected && AGGREGATE_CAPABILITIES.any { it in granted }
 
     /**
-     * The field operators a caller may apply, in operator order: those storage grants whose value rule the field
-     * satisfies, on a comparable field inside granted element scopes. A dynamic key's record reads the same checks.
+     * The field operators a caller may apply, in operator order: those storage grants (every capability the operator
+     * asks, the nodes it is lowered to included) whose value rule the field satisfies, on a comparable field inside
+     * granted element scopes. A dynamic key's record reads the same checks.
      */
     val operators: List<FilterOperator> = if (!comparable || !scopeGranted) {
         emptyList()
@@ -106,7 +107,8 @@ class QueryFieldCapabilities internal constructor(
         FilterOperator.entries.filter { operator ->
             val spec = operator.spec
             spec.target == OperatorTarget.FIELD && spec.valueRule != ValueRule.ELEMENT_SCOPE &&
-                spec.baseCapability in granted && satisfies(spec.valueRule)
+                spec.baseCapability in granted && granted.containsAll(spec.baseCapabilities) &&
+                satisfies(spec.valueRule)
         }
     }
 

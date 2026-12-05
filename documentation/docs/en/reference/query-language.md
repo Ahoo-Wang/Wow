@@ -244,7 +244,7 @@ A snapshot query sees only aggregates that are not deleted, unless its filter na
 
 | `op` | Properties | Matches |
 | --- | --- | --- |
-| `search` | `query`: a non-blank string, `fields`: paths (none for the fields the backend searches the whole record by: on Elasticsearch those marked `@QueryText`, on MongoDB its text index's), `mode`: `terms` (default) or `phrase` | A full-text match, where the backend supports it: `model-search-unsupported` for a search that names no field where it offers none, `unsupported-capability` for a field it does not search by words |
+| `search` | `query`: a non-blank string, `fields`: paths (none for the fields the backend searches the whole record by: on Elasticsearch those marked `@QueryText`, on MongoDB its text index's), `mode`: `terms` (default) or `phrase` | A full-text match, where the backend supports it: `model-search-unsupported` for a search that names no field where it offers none, `unsupported-capability` for a field it does not search by words. MongoDB runs one search a query, and none under an `or` or a `nor`: `storage-unsupported` |
 | `expression` | `expression`, `comparison`: `eq`, `ne`, `gt`, `gte`, `lt`, `lte`, `value`: a finite number | The computed `expression` of each record compares so; a record where it has no value does not match |
 
 An `expression` is one of `{"type":"field","field":…}`, `{"type":"constant","value":…}`, `{"type":"binary","operator":"add|subtract|multiply|divide","left":…,"right":…}` and `{"type":"date-diff","from":…,"to":…,"unit":"second|minute|hour|day"}`:
@@ -294,6 +294,8 @@ There is no `not`: a `nor` of one operand negates it.
 ### Limits and cost
 
 Over HTTP, a filter holds at most `wow.query.budgets.http.max-filter-nodes` nodes (128), the caller's scope included, and any one node lists at most `max-filter-values` values (1000), such as an `in`'s (`filter-too-large`). Some operators cannot use an index: `nor`, `ne`, `not-in`, `contains`, `ends-with`, a case-insensitive or empty `starts-with`, `is-empty`, `is-not-empty-string`, `is-null` (and an `eq` with `null`, which asks the same), `is-not-null`, `not-exists` and `expression`. With `wow.query.budgets.http.allow-expensive-operators: false` they are refused (`expensive-operator-disabled`).
+
+A caller whose budget lets more through (`max-filter-values: 0` sets no bound), or that has none, meets the store's own limits, refused before any request (`storage-unsupported`): on Elasticsearch an `in`, `not-in` or `ids` of more than 65,536 values, a terms query's most; on ClickHouse a statement of more than 262,144 bytes, as a long `in` makes, or values of more than about 1 MiB in all, which travel in the request's URI; on PostgreSQL more than 65,535 bound values, as an `in` or a `contains-all` of that many on a collection binds. On PostgreSQL a `terms` group's `missingKey` holding a NUL is refused the same way, since its text cannot hold one; a filter's operand with a NUL is answered as on every backend.
 
 ## Sort and projection
 
