@@ -165,7 +165,9 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
         val wire = ledgerWire("l-ops", broken.ref, source = Ledger.OPS_CONTEXT)
         send(wire, Field("replyTo.version", "0", Answer.PARKED, Answer.PARKED))
         assertPartitionReadOn(wire.ref)
-        assertAnswered(Answer.PARKED, wire.ref, wire.id, LoggedEvents.of<CommandIntake>()) { false }
+        LoggedEvents.of<CommandIntake>().use { logged ->
+            assertAnswered(Answer.PARKED, wire.ref, wire.id, logged) { false }
+        }
         ledger.isParked(INTAKE, broken.ref).assert().isTrue()
         stock.decided.assert().doesNotContain(broken.id)
     }
@@ -200,6 +202,13 @@ class ProducerWrittenFieldsTest : CommandIntakeFixtures() {
             ledger.parked(lane, ref)!!.reason.assert().startsWith(
                 "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; ",
             )
+            // Its partition's read goes on: a ledger record of that partition, sent after it, is answered.
+            val partition = Partitioner.partitionOf(ref, PARTITIONS)
+            val after = generateSequence(0) { it + 1 }
+                .map { ledgerWire("l-after-$it", ITEM.ref(TENANT, "i-after-$it")) }
+                .first { Partitioner.partitionOf(it.ref, PARTITIONS) == partition }
+            send(after)
+            eventually { after.id in receiptIds() }
         }
 
     /** Another aggregate's command in [ref]'s partition, sent after the record, is decided: the read went on. */
