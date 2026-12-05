@@ -22,7 +22,6 @@ import me.ahoo.wow.spring.boot.WowProperties
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.properties.bind.BindException
@@ -149,12 +148,15 @@ class ServiceLinksTest {
         keys.unknown(environment(named)).assert().containsExactly("WOW_KAFKA_SERVICE_PORT_ADMIN")
     }
 
-    @ParameterizedTest(name = "#7638 the container sets {0}")
+    /** A [value] the container set itself for the Service's variable [name]. */
+    class Own(private val label: String, val name: String, val value: String) {
+        override fun toString(): String = "$label the container sets $name"
+    }
+
+    @ParameterizedTest(name = "{0}")
     @MethodSource("own")
-    fun `a Service's group whose variable the container set itself should be the rest of it`(
-        name: String,
-        value: String,
-    ) {
+    fun `a Service's group whose variable the container set itself should be the rest of it`(own: Own) {
+        val (name, value) = own.name to own.value
         val links = service("wow-internal", "10.96.0.5", Port(9090, name = "internal"), Port(9091, "UDP"))
         val variables = links + (name to value)
         ServiceLinks.of(variables).variables.assert().isEqualTo(links.keys - name)
@@ -190,17 +192,17 @@ class ServiceLinksTest {
     companion object {
         /** Each of a Service's variables in turn, with a value the container set itself. */
         @JvmStatic
-        fun own(): List<Arguments> = listOf(
-            Arguments.of("WOW_INTERNAL_PORT", "9090"),
-            Arguments.of("WOW_INTERNAL_SERVICE_HOST", "10.0.0.9"),
-            Arguments.of("WOW_INTERNAL_SERVICE_PORT", "9999"),
-            Arguments.of("WOW_INTERNAL_SERVICE_PORT_INTERNAL", "9999"),
-            Arguments.of("WOW_INTERNAL_PORT_9090_TCP", "tcp://10.96.0.5:9091"),
-            Arguments.of("WOW_INTERNAL_PORT_9090_TCP_PROTO", "udp"),
-            Arguments.of("WOW_INTERNAL_PORT_9090_TCP_PORT", "9091"),
-            Arguments.of("WOW_INTERNAL_PORT_9090_TCP_ADDR", "10.96.0.13"),
-            Arguments.of("WOW_INTERNAL_PORT_9091_UDP", "udp://10.96.0.5:9090"),
-            Arguments.of("WOW_INTERNAL_PORT_9091_UDP_ADDR", "10.96.0.13"),
+        fun own(): List<Own> = listOf(
+            Own("#7638", "WOW_INTERNAL_PORT", "9090"),
+            Own("#7638", "WOW_INTERNAL_SERVICE_HOST", "10.0.0.9"),
+            Own("#7638", "WOW_INTERNAL_SERVICE_PORT", "9999"),
+            Own("a named port:", "WOW_INTERNAL_SERVICE_PORT_INTERNAL", "9999"),
+            Own("#7638", "WOW_INTERNAL_PORT_9090_TCP", "tcp://10.96.0.5:9091"),
+            Own("#7638", "WOW_INTERNAL_PORT_9090_TCP_PROTO", "udp"),
+            Own("#7638", "WOW_INTERNAL_PORT_9090_TCP_PORT", "9091"),
+            Own("#7638", "WOW_INTERNAL_PORT_9090_TCP_ADDR", "10.96.0.13"),
+            Own("#7638", "WOW_INTERNAL_PORT_9091_UDP", "udp://10.96.0.5:9090"),
+            Own("#7638", "WOW_INTERNAL_PORT_9091_UDP_ADDR", "10.96.0.13"),
         )
     }
 }

@@ -171,7 +171,7 @@ Unless a pod sets `enableServiceLinks: false`, Kubernetes gives its containers v
 The chart sets `enableServiceLinks: false`, so its pods have none. A pod outside the chart, in a namespace with such a Service, sees them:
 
 - The host leaves a Service's variables alone when all of them are there and agree with one another, as Kubernetes writes them. It logs once which Services it left alone.
-- A variable of their shape whose value does not agree (`WOW_KAFKA_PORT=9092`) is configuration, checked as any other, so a mistyped setting cannot pass for a service link.
+- A variable of their shape whose value does not agree (`WOW_KAFKA_PORT=9092`) is configuration, checked as any other, so a mistyped setting cannot pass for a service link. The container sets it itself, replacing the one Kubernetes writes, so the Service's other variables are still left alone. With two that do not agree, none of them is left alone.
 - A Service whose variable Spring reads as a key refuses the start: `wow-internal` gives `WOW_INTERNAL_PORT=tcp://10.96.0.5:9090`, which Spring reads as `wow.internal.port`. Spring Boot binds that setting before the configuration key check runs, so the log carries its failure analysis, `Failed to bind properties under 'wow.internal.port' to int`, with `Origin: System Environment Property "WOW_INTERNAL_PORT"`. A variable of a Service that no binding before the check meets is refused by the check, under `Wow configuration keys read wrongly`, naming the Service. Set `enableServiceLinks: false` on such a pod, or name the Service otherwise.
 
 ## The nodes
