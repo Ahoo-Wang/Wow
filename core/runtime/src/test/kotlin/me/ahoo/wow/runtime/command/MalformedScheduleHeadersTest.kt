@@ -49,6 +49,7 @@ import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * #7909 on the command topic, executed by the intake directly: a record a producer wrote with a malformed schedule
@@ -62,7 +63,7 @@ class MalformedScheduleHeadersTest {
     private val log = InMemoryEventLog()
     private val signalled = CopyOnWriteArrayList<WaitSignal>()
     private val coordinator = WaitCoordinator(
-        Executor(Kernel(log)),
+        Executor(Kernel(log, clock = { NOW })),
         WaitRegistry(),
         SubscriptionDirectory.NONE,
         SignalSender { _, signal, _ -> signalled += signal },
@@ -77,10 +78,14 @@ class MalformedScheduleHeadersTest {
         coordinator,
         sourceTopics,
         admissionOf(),
+        maxScheduleWait = 1.milliseconds,
         clock = clockOf { NOW },
     )
 
-    /** Well-formed, the slot would wait for its due time, an hour on. */
+    /**
+     * Well-formed, the slot is due an hour on, by the intake's clock and the kernel's: the intake waits a millisecond
+     * for it, and the kernel then refuses it as not due, a failure out of the intake.
+     */
     private val slot = ScheduleContext("timer-1", "release", 1, NOW + 3_600_000)
 
     private val malformed = listOf(
@@ -104,6 +109,11 @@ class MalformedScheduleHeadersTest {
             val next = Command("c-next", "r-next", ref, AddItems(listOf("pear")))
             intake.execute(ClusterCodec.wire(cart, next), null)
             log.findByRequestId(ref, "r-next")!!.version.assert().isEqualTo(malformed.size + 1)
+            // The same command read as scheduled is not decided before its slot is due: what the rows are not.
+            val scheduled = Command("c-due", "r-due", ref, AddItems(listOf("plum")))
+            runCatching { intake.execute(ClusterCodec.wire(cart, scheduled).copyWith(headers = slot.headers()), null) }
+                .exceptionOrNull()?.message.assert().contains(FrameworkCodes.SCHEDULE_NOT_DUE)
+            log.findByRequestId(ref, "r-due").assert().isNull()
         }
 
     @Test
@@ -128,6 +138,10 @@ class MalformedScheduleHeadersTest {
             it.error.code.assert().describedAs(it.commandId).isEqualTo(FrameworkCodes.SCHEDULE_JOB_INVALID)
             it.error.message.assert().describedAs(it.commandId).isEqualTo("A tick is sent by the instance's schedule.")
         }
+        // The instance takes its next command: a tick its schedule sent commits.
+        val next = Command("c-tick-next", "r-tick-next", ref, TickJob())
+        intake.execute(ClusterCodec.wire(jobs, next).copyWith(headers = tickSlot.headers()), null)
+        log.findByRequestId(ref, "r-tick-next")!!.version.assert().isEqualTo(2)
     }
 
     private companion object {
