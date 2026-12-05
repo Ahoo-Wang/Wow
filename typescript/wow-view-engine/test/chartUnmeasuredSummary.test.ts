@@ -975,7 +975,8 @@ describe('what stays as it was', () => {
 
   it('fills a known 0 of a metric whose own conditions name no date', () => {
     const eastern: AnalysisMetric = {
-      ...sum('east'),
+      ...LAST_MONTH,
+      alias: 'east',
       filter: {
         op: 'and',
         children: [
