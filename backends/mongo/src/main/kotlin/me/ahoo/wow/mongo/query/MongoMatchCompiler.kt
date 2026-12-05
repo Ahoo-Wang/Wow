@@ -426,6 +426,9 @@ internal object MongoMatchCompiler {
      *
      * A pattern of more than [MAX_PATTERN_BYTES] bytes is refused here, before any request, as the storage's limit
      * ([QueryViolation.StorageUnsupported]), where the server would answer with its own error.
+     *
+     * A NUL is written `\x00`: the pattern travels as a BSON C string, which cannot hold the character itself, while a
+     * stored string can (#7594).
      */
     private fun regex(
         path: String,
@@ -436,7 +439,7 @@ internal object MongoMatchCompiler {
         after: String = "",
     ): Bson {
         val literal = if (comparison.ignoreCase) CaseFolding.pattern(operand) else operand.escapeRegex()
-        val pattern = before + literal + after
+        val pattern = (before + literal + after).replace("\u0000", "\\x00")
         val bytes = pattern.toByteArray(Charsets.UTF_8).size
         if (bytes > MAX_PATTERN_BYTES) {
             throw QueryViolation.StorageUnsupported(

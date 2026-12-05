@@ -24,16 +24,23 @@ import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationGroupScope
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.BetweenFilter
 import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.ContainsFilter
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EndsWithFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.GreaterThanFilter
+import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.InFilter
+import me.ahoo.wow.api.query.LessThanFilter
+import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.RunningFunction
@@ -434,6 +441,25 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         }
         cell(row, expected) {
             fixture.ids(OrFilter(listOf(SearchFilter("delta"), EqualFilter(NAME, "Beta")))).sorted()
+        }
+    }
+
+    @Test
+    fun `matrix - a NUL in the operand of an equality, a membership and a range`() = blocking {
+        val fixture = given(names("a", "ab", "b"))
+        val nul = "a\u0000b"
+        cell(SnapshotMatrixKnown.NUL_OPERANDS) {
+            listOf(
+                "eq" to EqualFilter(NAME, nul),
+                "ne" to NotEqualFilter(NAME, nul),
+                "in" to InFilter(NAME, listOf(nul, "b")),
+                "not-in" to NotInFilter(NAME, listOf(nul, "b")),
+                "lt" to LessThanFilter(NAME, nul),
+                "lte" to LessThanOrEqualFilter(NAME, nul),
+                "gt" to GreaterThanFilter(NAME, nul),
+                "gte" to GreaterThanOrEqualFilter(NAME, nul),
+                "between" to BetweenFilter(NAME, nul, "b"),
+            ).map { (operator, filter) -> "$operator ${outcome(answerOf { fixture.ids(filter).sorted() })}" }
         }
     }
 

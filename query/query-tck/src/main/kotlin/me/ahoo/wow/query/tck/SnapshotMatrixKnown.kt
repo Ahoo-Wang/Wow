@@ -69,6 +69,9 @@ internal object SnapshotMatrixKnown {
     /** T-F11 (#7594): a NUL and an unpaired surrogate in `contains`, `starts-with` and `ends-with`. */
     val LITERAL_CONTROLS = QueryMatrixRow("literal-nul-surrogate")
 
+    /** #7594: a NUL in the operand of an equality, a membership and a range of a text field. */
+    val NUL_OPERANDS = QueryMatrixRow("nul-operands")
+
     /** T-F5 (#7589): a keyset walk by a nullable key descending, every record once, nulls last. */
     val KEYSET_NULLS = QueryMatrixRow("keyset-nullable-desc")
 
@@ -94,6 +97,7 @@ internal object SnapshotMatrixKnown {
         SEARCH_TERMS,
         SEARCH_UNDER_OR,
         LITERAL_CONTROLS,
+        NUL_OPERANDS,
         KEYSET_NULLS,
         UNINDEXED_SORT,
         EQ_NULL,
@@ -192,6 +196,18 @@ internal object SnapshotMatrixKnown {
         SEARCH_UNDER_OR.key to rows("beta", "delta"),
         // The reference's: a NUL matches nothing; an unpaired surrogate, which is no text, is refused at admission.
         LITERAL_CONTROLS.key to literals("[]"),
+        // Text compares by code point, a NUL the least: "a" < "a\u0000b" < "ab". No stored name holds a NUL.
+        NUL_OPERANDS.key to rows(
+            "eq []",
+            "ne [a, ab, b]",
+            "in [b]",
+            "not-in [a, ab]",
+            "lt [a]",
+            "lte [a]",
+            "gt [ab, b]",
+            "gte [ab, b]",
+            "between [ab, b]",
+        ),
         // Nulls last, their ties by id in the sort's direction.
         KEYSET_NULLS.key to rows("k1", "k3", "k5", "k4", "k2"),
         // The rows where the store says nothing of an index or says one leads the sort; refused where it says none
@@ -219,9 +235,6 @@ internal object SnapshotMatrixKnown {
         // Elasticsearch's ANY inside elements is the value most elements hold, the same on every run: a nested document
         // holds only its element's fields, so no sort reaches the record's key.
         KnownDifference(ANY_IN_ELEMENTS.key, WowColumns.ELASTICSEARCH, 8007, rows("{any:\"P\"}")),
-        // A NUL in a literal match fails the store: a 500.
-        KnownDifference(LITERAL_CONTROLS.key, WowColumns.POSTGRES, 7594, literals("failed wow.query.failed")),
-        KnownDifference(LITERAL_CONTROLS.key, WowColumns.MONGO, 7594, literals("failed wow.query.failed")),
         // MongoDB's $text reads a leading minus as a negation and quoted text as a phrase.
         KnownDifference(SEARCH_TERMS.key, WowColumns.MONGO, 7591, rows("beta -delta [beta]", "\"delta\" beta [delta]")),
     )
