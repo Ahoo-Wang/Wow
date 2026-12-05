@@ -266,51 +266,55 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
                 metrics = listOf(numeric(AggregationFunction.AVG, "mean")),
                 having = HavingExpression.Condition("mean", ComparisonOperator.EQ, ONE_THIRD),
             )
-            // A derived metric and a window read an exact metric as a double, as the core computes them.
-            val tripled = AggregationQuery(
-                groupBy = status,
-                metrics = listOf(
-                    numeric(AggregationFunction.AVG, "mean"),
-                    AggregationMetric.Derived(
-                        "d",
-                        DerivedExpression.Binary(
-                            AggregationExpressionOperator.MULTIPLY,
-                            DerivedExpression.MetricRef("mean"),
-                            DerivedExpression.Constant(3.0),
-                        ),
-                    ),
-                ),
-                having = HavingExpression.Condition("d", ComparisonOperator.GTE, 1.0),
-            )
-            // FIFTH (0.2) then TENTH (0.1): the total of their sums and the running average of their means, in doubles.
-            val windows = AggregationQuery(
-                filter = InFilter(STATUS, listOf("TENTH", "FIFTH")),
-                groupBy = status,
-                metrics = listOf(
-                    numeric(AggregationFunction.SUM, "sum"),
-                    numeric(AggregationFunction.AVG, "mean"),
-                    AggregationMetric.Derived("total", DerivedExpression.Total("sum")),
-                    AggregationMetric.Derived(
-                        "running",
-                        DerivedExpression.Running(
-                            "mean",
-                            Sort(QueryField("status"), Sort.Direction.ASC),
-                            function = RunningFunction.AVG,
-                        ),
-                    ),
-                ),
-                // A double metric meets the operand's double, never its decimal text.
-                having = HavingExpression.Condition("total", ComparisonOperator.EQ, 0.30000000000000004),
-            )
             // The groups each HAVING keeps: the comparison is the question, not how a metric is printed.
             fixture.aggregate(pastDouble).map { "past " + it.path("status").asString() }.sorted() +
                 fixture.aggregate(third).map { "third " + it.path("status").asString() }.sorted() +
-                fixture.aggregate(tripled).map { "derived " + it.path("status").asString() }.sorted() +
-                fixture.aggregate(windows).map { group ->
+                fixture.aggregate(tripled(status)).map { "derived " + it.path("status").asString() }.sorted() +
+                fixture.aggregate(windows(status)).map { group ->
                     listOf("status", "total", "running").joinToString(" ", "window ") { group.path(it).asString() }
                 }.sorted()
         }
     }
+
+    /** THIRD's mean tripled, at least 1: a derived metric reads an exact metric as a double, as the core does. */
+    private fun tripled(status: List<AggregationGroup>) = AggregationQuery(
+        groupBy = status,
+        metrics = listOf(
+            numeric(AggregationFunction.AVG, "mean"),
+            AggregationMetric.Derived(
+                "d",
+                DerivedExpression.Binary(
+                    AggregationExpressionOperator.MULTIPLY,
+                    DerivedExpression.MetricRef("mean"),
+                    DerivedExpression.Constant(3.0),
+                ),
+            ),
+        ),
+        having = HavingExpression.Condition("d", ComparisonOperator.GTE, 1.0),
+    )
+
+    /**
+     * FIFTH (0.2) then TENTH (0.1): the total of their sums and the running average of their means, in doubles; the
+     * total, a double metric, meets the operand's double, never its decimal text.
+     */
+    private fun windows(status: List<AggregationGroup>) = AggregationQuery(
+        filter = InFilter(STATUS, listOf("TENTH", "FIFTH")),
+        groupBy = status,
+        metrics = listOf(
+            numeric(AggregationFunction.SUM, "sum"),
+            numeric(AggregationFunction.AVG, "mean"),
+            AggregationMetric.Derived("total", DerivedExpression.Total("sum")),
+            AggregationMetric.Derived(
+                "running",
+                DerivedExpression.Running(
+                    "mean",
+                    Sort(QueryField("status"), Sort.Direction.ASC),
+                    function = RunningFunction.AVG,
+                ),
+            ),
+        ),
+        having = HavingExpression.Condition("total", ComparisonOperator.EQ, 0.30000000000000004),
+    )
 
     @Test
     fun `matrix - a TERMS search with a leading minus and quoted text`() = blocking {

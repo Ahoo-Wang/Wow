@@ -266,7 +266,7 @@ A plain field's aggregation is computed in the stored decimals, but where the st
 
 | Computed | In the stored decimals | In doubles |
 | --- | --- | --- |
-| A plain field's `sum`, `avg`, `min` and `max` | memory, PostgreSQL, MongoDB, ClickHouse (a `Decimal` column's `sum`, `min` and `max`) | Elasticsearch, ClickHouse (an `avg`) |
+| A plain field's `sum`, `avg`, `min` and `max` | memory, PostgreSQL, MongoDB, ClickHouse (a `Decimal` column; an `avg` is a double) | Elasticsearch |
 | A `having` comparison of a metric: a sum of 2^53 + 1 is past 2^53 | memory, PostgreSQL, MongoDB, ClickHouse (a count, or an integer or `Decimal` column's `sum`, `min` or `max`), each against the operand's shortest decimal text | Elasticsearch, and every metric computed in doubles (ClickHouse: an `avg`, a float column's metric) |
 | A `histogram` key over a plain field: 10.50 at an `interval` of 0.07 is 10.50 | memory, PostgreSQL, MongoDB, ClickHouse (a `Decimal` or integer column) | Elasticsearch, ClickHouse (a float column) |
 

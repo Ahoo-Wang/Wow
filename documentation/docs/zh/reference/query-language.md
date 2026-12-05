@@ -266,7 +266,7 @@ outline: deep
 
 | 计算 | 按存储的十进制数 | 按双精度 |
 | --- | --- | --- |
-| 普通字段的 `sum`、`avg`、`min` 和 `max` | 内存、PostgreSQL、MongoDB、ClickHouse（`Decimal` 列的 `sum`、`min` 和 `max`） | Elasticsearch、ClickHouse（`avg`） |
+| 普通字段的 `sum`、`avg`、`min` 和 `max` | 内存、PostgreSQL、MongoDB、ClickHouse（`Decimal` 列；`avg` 是双精度） | Elasticsearch |
 | 指标的 `having` 比较：2^53 + 1 的和大于 2^53 | 内存、PostgreSQL、MongoDB、ClickHouse（计数，或整数列、`Decimal` 列的 `sum`、`min`、`max`），各自与操作数的最短十进制文本比较 | Elasticsearch，以及每个按双精度计算的指标（ClickHouse：`avg`、浮点列的指标） |
 | 普通字段上 `histogram` 的键：10.50 在 `interval` 为 0.07 时是 10.50 | 内存、PostgreSQL、MongoDB、ClickHouse（`Decimal` 或整数列） | Elasticsearch、ClickHouse（浮点列） |
 
