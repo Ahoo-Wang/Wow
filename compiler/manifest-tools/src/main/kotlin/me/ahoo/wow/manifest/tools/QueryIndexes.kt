@@ -16,6 +16,8 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.QueryIndex
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaDialect
+import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.spi.json.query.SnapshotFields
 import java.security.MessageDigest
 
@@ -134,5 +136,5 @@ internal object QueryIndexes {
         }
     }
 
-    private val UNIONS = listOf("anyOf", "oneOf", "allOf")
+    internal val UNIONS = SchemaDialect.keywords(Role.ALTERNATIVE) + SchemaDialect.keywords(Role.PART)
 }

@@ -1,0 +1,10 @@
+{
+  "me.ahoo.wow.manifest.tools.CsTree" : {
+    "type" : "object",
+    "properties" : {
+      "node" : { }
+    },
+    "required" : [ "node" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsTree"
+  }
+}

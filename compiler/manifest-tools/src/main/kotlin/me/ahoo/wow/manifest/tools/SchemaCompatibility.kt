@@ -13,11 +13,12 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.manifest.SchemaDialect
+import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.SchemaShapes.ADDITIONAL_PROPERTIES
 import me.ahoo.wow.manifest.tools.SchemaShapes.ALL_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.ANNOTATIONS
-import me.ahoo.wow.manifest.tools.SchemaShapes.ANY_OF
 import me.ahoo.wow.manifest.tools.SchemaShapes.CONST
 import me.ahoo.wow.manifest.tools.SchemaShapes.ENUM
 import me.ahoo.wow.manifest.tools.SchemaShapes.FALSE
@@ -640,7 +641,7 @@ internal class SchemaCompatibility(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val STATE = "state"
         const val READ_ONLY = "readOnly"
 
@@ -654,7 +655,7 @@ internal class SchemaCompatibility(
         const val REQUIRED_ROLLOUT = "a node of the earlier release also refuses a command a newer node admitted, " +
             "which carries it, as an unknown property (wow.command.malformed) until every node runs this release"
 
-        val ALTERNATIVES = listOf(ANY_OF, ONE_OF)
+        val ALTERNATIVES = SchemaDialect.keywords(Role.ALTERNATIVE)
 
         /** The keywords that say what a value is: a schema with none of them takes any value. */
         val SHAPES = setOf(REF, TYPE, ENUM, CONST, PROPERTIES, ITEMS, ADDITIONAL_PROPERTIES, ALL_OF) + ALTERNATIVES
@@ -663,25 +664,16 @@ internal class SchemaCompatibility(
             REF, TYPE, ENUM, PROPERTIES, REQUIRED, ITEMS, ADDITIONAL_PROPERTIES, ALL_OF, QueryKeywords.ALIAS_KEYWORD,
         ) + ALTERNATIVES
 
-        val IGNORED = ANNOTATIONS + setOf(
-            "\$schema", "\$id", "\$defs", QueryKeywords.INDEX_KEYWORD, QueryKeywords.TEXT_KEYWORD,
-            WireTypes.CLASS_KEYWORD, WireTypes.UNIQUE_ITEMS,
+        val IGNORED = ANNOTATIONS + SchemaDialect.keywords(Role.DOCUMENT) + setOf(
+            QueryKeywords.INDEX_KEYWORD, QueryKeywords.TEXT_KEYWORD, WireTypes.CLASS_KEYWORD, WireTypes.UNIQUE_ITEMS,
         )
 
         /**
          * The constraints a value is checked against when it is written, never when a stored record is read back
          * ([SchemaDirection.STORED]). A `format` is not among them: it says how the value is decoded.
          */
-        val CONSTRAINTS = LOWER_BOUNDS + UPPER_BOUNDS + setOf("pattern", "multipleOf")
+        val CONSTRAINTS = LOWER_BOUNDS + UPPER_BOUNDS + SchemaDialect.keywords(Role.CONSTRAINT)
 
-        val QUERY_SEMANTICS = setOf(
-            QueryKeywords.SENSITIVE_KEYWORD,
-            QueryKeywords.MASK_KEYWORD,
-            QueryKeywords.TEMPORAL_KEYWORD,
-            QueryKeywords.DECIMAL_KEYWORD,
-            QueryKeywords.MONEY_KEYWORD,
-            QueryKeywords.DURATION_KEYWORD,
-            QueryKeywords.REFERENCE_KEYWORD,
-        )
+        val QUERY_SEMANTICS = SchemaDialect.keywords(Role.WOW_VALUE).toSet()
     }
 }

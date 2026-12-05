@@ -1,0 +1,14 @@
+{
+  "me.ahoo.wow.manifest.tools.CsReference" : {
+    "type" : "object",
+    "properties" : {
+      "atomic" : {
+        "type" : [ "string", "null" ]
+      },
+      "optional" : {
+        "type" : [ "string", "null" ]
+      }
+    },
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsReference"
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "me.ahoo.wow.manifest.tools.CsSealedUnion" : {
+    "type" : "object",
+    "properties" : {
+      "shape" : {
+        "anyOf" : [ {
+          "allOf" : [ {
+            "type" : "object",
+            "properties" : {
+              "radius" : {
+                "type" : "integer",
+                "format" : "int32"
+              }
+            },
+            "required" : [ "radius" ],
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.CsCircle"
+          }, {
+            "type" : "object",
+            "properties" : {
+              "kind" : {
+                "const" : "CsCircle"
+              }
+            },
+            "required" : [ "kind" ]
+          } ],
+          "x-wow-class" : "me.ahoo.wow.manifest.tools.CsCircle"
+        }, {
+          "allOf" : [ {
+            "type" : "object",
+            "properties" : {
+              "side" : {
+                "type" : "integer",
+                "format" : "int32"
+              }
+            },
+            "required" : [ "side" ],
+            "x-wow-class" : "me.ahoo.wow.manifest.tools.CsSquare"
+          }, {
+            "type" : "object",
+            "properties" : {
+              "kind" : {
+                "const" : "CsSquare"
+              }
+            },
+            "required" : [ "kind" ]
+          } ],
+          "x-wow-class" : "me.ahoo.wow.manifest.tools.CsSquare"
+        } ],
+        "x-wow-class" : "me.ahoo.wow.manifest.tools.CsShape"
+      }
+    },
+    "required" : [ "shape" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsSealedUnion"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "me.ahoo.wow.manifest.tools.CsUnwrapped" : {
+    "type" : "object",
+    "properties" : {
+      "own" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "own" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsUnwrapped",
+    "allOf" : [ {
+      "type" : "object",
+      "properties" : {
+        "p_a" : {
+          "type" : "string"
+        },
+        "p_b" : {
+          "type" : "integer",
+          "format" : "int32"
+        }
+      },
+      "required" : [ "p_a", "p_b" ],
+      "x-wow-class" : "me.ahoo.wow.manifest.tools.CsBean"
+    } ]
+  }
+}

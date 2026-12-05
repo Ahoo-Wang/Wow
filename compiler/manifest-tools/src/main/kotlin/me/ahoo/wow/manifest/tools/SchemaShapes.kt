@@ -14,6 +14,8 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaDialect
+import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.SensitiveSchemas
 
 /**
@@ -58,22 +60,13 @@ internal object SchemaShapes {
         listOf(schema) + (schema[ALL_OF] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().flatMap(::parts)
 
     /** The bounds a larger value of narrows: a raised one accepts fewer values. */
-    val LOWER_BOUNDS = setOf("minLength", "minItems", "minProperties", "minimum", "exclusiveMinimum")
+    val LOWER_BOUNDS = SchemaDialect.keywords(Role.LOWER_BOUND).toSet()
 
     /** The bounds a smaller value of narrows: a lowered one accepts fewer values. */
-    val UPPER_BOUNDS = setOf("maxLength", "maxItems", "maxProperties", "maximum", "exclusiveMaximum")
+    val UPPER_BOUNDS = SchemaDialect.keywords(Role.UPPER_BOUND).toSet()
 
     /** The keywords that say what a value is, not which values are: no rule of a schema's values reads them. */
-    val ANNOTATIONS = setOf(
-        "\$comment",
-        "title",
-        "description",
-        "default",
-        "examples",
-        "deprecated",
-        "readOnly",
-        "writeOnly",
-    )
+    val ANNOTATIONS = SchemaDialect.keywords(Role.ANNOTATION).toSet()
 
     /** The prefix of Wow's own keywords (`x-wow-alias`, `x-wow-sensitive`, …). */
     private const val WOW_KEYWORD_PREFIX = "x-wow-"

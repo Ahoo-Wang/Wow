@@ -16,6 +16,8 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaDialect
+import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.query.EventFields
@@ -54,7 +56,7 @@ internal object QueryAliasPlaces {
     private const val ITEMS = "items"
     private const val MAP_VALUES = "additionalProperties"
     private const val KEY = "{key}"
-    private val AT_PATH = listOf("prefixItems", "allOf", "anyOf", "oneOf")
+    internal val AT_PATH = SchemaDialect.keywords(Role.POSITION, Role.PART, Role.ALTERNATIVE)
     private const val EVENT_BODIES = "${EventStreamFields.EVENTS}.${EventFields.BODY}"
 
     private val OPERATOR_FIELDS = listOf(OperatorFields.ID, OperatorFields.TENANT_ID, OperatorFields.ACTED_ELSEWHERE)

@@ -1,0 +1,16 @@
+{
+  "me.ahoo.wow.manifest.tools.CsAccess" : {
+    "type" : "object",
+    "properties" : {
+      "r" : {
+        "type" : "string"
+      },
+      "w" : {
+        "type" : "string",
+        "writeOnly" : true
+      }
+    },
+    "required" : [ "r", "w" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsAccess"
+  }
+}

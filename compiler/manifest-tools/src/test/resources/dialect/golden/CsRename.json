@@ -1,0 +1,15 @@
+{
+  "me.ahoo.wow.manifest.tools.CsRename" : {
+    "type" : "object",
+    "properties" : {
+      "foo_bar" : {
+        "type" : "string"
+      },
+      "x" : {
+        "type" : "string"
+      }
+    },
+    "required" : [ "foo_bar", "x" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.CsRename"
+  }
+}
