@@ -18,7 +18,9 @@
  * depth budget the view stopped on `filter.tree.too-deep`. When the search
  * leaves a root `and` holding one group that is not an `and`, the wrapper
  * typing put around an `or` goes with it, so an `or` searched and cleared
- * is the `or` again — and so is a `{ and: [or] }` built by hand, the cost.
+ * is the `or` again. `withRootSearch` alone reads a `{ and: [or] }` built by
+ * hand the same; the search box does not, because it puts the filter in
+ * force through `shedOnApply`, which keeps a view saved that way (#7992).
  */
 
 import { act, cleanup, renderHook } from '@testing-library/react';
@@ -299,7 +301,7 @@ describe('the search box’s ✕ on a view whose root is an or', () => {
     expect(state.dirty).toBe(false);
   });
 
-  it('gives back the bare or for a hand-built and around it, dirty: the cost', async () => {
+  it('keeps a hand-built and around an or as it was saved, not dirty (#7992)', async () => {
     const runtime = await opened(group('and', EITHER));
     const { result } = renderHook(() => useSearchBox(runtime));
     act(() => result.current!.set('late'));
@@ -308,9 +310,9 @@ describe('the search box’s ✕ on a view whose root is an or', () => {
     act(() => result.current!.clear());
 
     const state = runtime.getSnapshot();
-    expect(state.applied.filter).toEqual(EITHER);
-    expect(state.draft.filter).toEqual(EITHER);
-    expect(state.dirty).toBe(true);
+    expect(state.applied.filter).toEqual(group('and', EITHER));
+    expect(state.draft.filter).toEqual(group('and', EITHER));
+    expect(state.dirty).toBe(false);
   });
 
   const OVER_TEN: FilterLeaf = {

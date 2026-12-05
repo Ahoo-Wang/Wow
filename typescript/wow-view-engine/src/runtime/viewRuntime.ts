@@ -24,7 +24,11 @@ import {
   type RuntimeLimits,
   type ViewInstance,
 } from '../model/index.js';
-import { askedConfig, type FieldKindRegistry } from '../filter/index.js';
+import {
+  askedConfig,
+  shedOnApply,
+  type FieldKindRegistry,
+} from '../filter/index.js';
 import { periodRollover } from '../analysis/index.js';
 import {
   NO_REFUSAL,
@@ -298,26 +302,36 @@ export class DataViewRuntime<
     // that took the last entry out of an optional list left the view
     // unsaved for the rest of the session otherwise, `dirty` being an
     // equality against the saved config.
-    const draft = overlaid(this.state.draft, patch);
-    this.store.setState({
+    this.store.setState(this.drafted(overlaid(this.state.draft, patch)));
+    this.syncAutoApply();
+  }
+
+  /** `draft` as the draft on screen: admitted, and compared with the saved view. */
+  private drafted(draft: C): Partial<ViewRuntimeState<C>> {
+    return {
       draft,
       issues: this.admit(draft),
       dirty: this.store.isDirty(draft, this.state.saved),
-    });
-    this.syncAutoApply();
+    };
   }
 
   apply(only?: { filter: FilterTree }): void {
     if (this.disposed) return;
-    const next = only ? { ...this.state.applied, ...only } : this.state.draft;
-    if (hasError(only ? this.admit(next) : this.state.issues)) return;
+    const asked = only ? { ...this.state.applied, ...only } : this.state.draft;
+    if (hasError(only ? this.admit(asked) : this.state.issues)) return;
     this.appliedAdmitted = true;
     this.autoTimer.stop();
+    // A removal's wrapper around a lone `or` goes from both trees, in the
+    // same change, so the draft still equals what is in force (#7992).
+    const { applied, draft, saved } = this.state;
+    const shed = shedOnApply(applied, asked, draft, saved?.config, this);
+    const next = shed?.inForce ?? asked;
     // A config the rows on screen already answer lands with no fetch
     // (`restyle`); what still waits keeps its own timer (`syncAutoApply`).
     const restyle = this.restyle(next);
     const over = restyle ? {} : this.startOver();
-    this.store.setState({ applied: next, ...over });
+    const drafted = shed && this.drafted(shed.draft);
+    this.store.setState({ applied: next, ...drafted, ...over });
     if (restyle) restyle();
     else this.execute();
     if (only) this.syncAutoApply();
@@ -483,11 +497,7 @@ export class DataViewRuntime<
       this.unavailableOf(config),
     );
     if (draft === this.state.draft) return;
-    this.store.setState({
-      draft,
-      issues: this.admit(draft),
-      dirty: this.store.isDirty(draft, this.state.saved),
-    });
+    this.store.setState(this.drafted(draft));
     this.syncAutoApply();
   }
 

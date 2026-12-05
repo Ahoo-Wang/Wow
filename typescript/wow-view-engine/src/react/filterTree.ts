@@ -123,6 +123,9 @@ export interface FilterTreeController {
    * leaves the query. On a group, every condition in it. This is what the
    * applied summary's remove does — it takes a condition out of force without
    * taking the field away from the editor.
+   *
+   * A view's root search is taken out instead: the search box is where its
+   * field stays, and a blank search is no condition (`withRootSearch`).
    */
   clearValue(path: FilterPath): void;
   updateLeaf(path: FilterPath, patch: Partial<FilterLeaf>): void;
@@ -190,6 +193,49 @@ interface TreeControllerInput {
    * predicate block says `false`.
    */
   durations?: boolean;
+  /**
+   * The view's search field, where this tree is a view's own filter: its
+   * root search (`rootSearch`) is taken out by `clearValue` rather than
+   * blanked. A blank search is no condition (`withRootSearch`), and a leaf
+   * left blank beside an `or` kept the root `and` around it after the
+   * search had gone. Left out — a nested predicate, an element's — every
+   * condition is blanked.
+   */
+  searchField?: string;
+}
+
+/**
+ * Whether `path` points at the tree's root search on `field`: the first
+ * condition on that field among the root `and`'s own children, holding
+ * text — the one `rootSearch` reads.
+ */
+function isRootSearchAt(
+  tree: FilterTree,
+  path: FilterPath,
+  field: string | undefined,
+): boolean {
+  if (field === undefined || path.length !== 1 || tree.op !== 'and')
+    return false;
+  const at = tree.children.findIndex(
+    node => !isFilterGroup(node) && node.field === field,
+  );
+  const leaf = tree.children[at];
+  return (
+    at === path[0] && !isFilterGroup(leaf) && typeof leaf.value === 'string'
+  );
+}
+
+/**
+ * Paths into one tree, last in document order first: a condition taken out
+ * (`clearValue` on the root search) moves only the paths after it, which
+ * have gone by then.
+ */
+export function lastFirst(paths: readonly FilterPath[]): FilterPath[] {
+  return [...paths].sort((a, b) => {
+    for (let i = 0; i < Math.min(a.length, b.length); i += 1)
+      if (a[i] !== b[i]) return b[i] - a[i];
+    return b.length - a.length;
+  });
 }
 
 /** The tree with the node at `path` set to say nothing; see `clearValue`. */
@@ -296,7 +342,11 @@ export function treeController(
       return addableFields(tree, fields, parent, kinds);
     },
     clearValue(path) {
-      change(current => blankAt(current, path, byName, kinds));
+      change(current =>
+        isRootSearchAt(current, path, input.searchField)
+          ? removeConditionAt(current, path)
+          : blankAt(current, path, byName, kinds),
+      );
     },
     addLeaf(field, parent = ROOT) {
       const definition = byName.get(field);

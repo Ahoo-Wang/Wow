@@ -47,7 +47,7 @@
 ## D7 已应用条的 badge 保留 ✕
 
 - **日期**：2026-09-19
-- **决定**：`AppliedBar` 里每个自有条件的 badge 带一个 ✕，把对应条件的值设回未填写并重新应用，字段行留在编辑器里（`clearValue(path)` + `submit()`）。宿主注入的作用域 badge 不带 ✕；`EmbeddedView` 整条 bar 只读。
+- **决定**：`AppliedBar` 里每个自有条件的 badge 带一个 ✕，把对应条件的值设回未填写并重新应用，字段行留在编辑器里（`clearValue(path)` + `submit()`）。宿主注入的作用域 badge 不带 ✕；`EmbeddedView` 整条 bar 只读。（#7992 起，根上的搜索由 ✕ 拿掉而不是置空。）
 - **依据**：作用域不在 draft 里，也没有一条编辑器的路径指向它，给一个删不掉的 ✕ 等于许诺一次做不到的放宽。
 - **落点**：[ui/README.md#三态各有一处凭据](ui/README.md#三态各有一处凭据)
 
