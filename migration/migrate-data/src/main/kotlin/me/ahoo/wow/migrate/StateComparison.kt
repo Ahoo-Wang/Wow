@@ -411,14 +411,6 @@ internal class StateComparison(
         return ids.filterNot { plan.excludes(aggregate, it) }.sorted()
     }
 
-    /** Where a comparison again of [aggregate] stopped at [after] stood, and where the next resumes, [recorded]. */
-    private fun againStopped(aggregate: NineXAggregate, after: String?, recorded: String?): String = when (recorded) {
-        after -> "$aggregate compared again up to $after, where the next compare resumes"
-        else ->
-            "$aggregate compared again up to $after; past $MAX_RECORDED instances differing or failing it " +
-                "records no page, so the next compare resumes " + (recorded?.let { "after $it" } ?: "from the first")
-    }
-
     /**
      * [at] moved past [page], its instances compared again, [CompareOptions.concurrency] at a time, what they differ in
      * or fail kept: each by its 9.x snapshot [taken] since, or read now. One without a 9.x snapshot, or out of the

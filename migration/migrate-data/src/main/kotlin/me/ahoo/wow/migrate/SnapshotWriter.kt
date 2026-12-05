@@ -192,14 +192,6 @@ internal class SnapshotWriter(
         return progressOf(aggregate, checkpoint).also(progress)
     }
 
-    /** What the next snapshot run does after the catch-up [caught], stopped at its end. */
-    private fun caughtUpNext(caught: SnapshotProgress): String = when {
-        caught.failed == 0L -> "the next snapshot run goes on from there"
-        caught.failedInstances == null ->
-            "it could not write more than $MAX_FAILED instances, so the next snapshot run walks every instance again"
-        else -> "the next snapshot run writes the ${caught.failed} instances it could not write first, then goes on"
-    }
-
     /**
      * Where a walk of [aggregate] starts from [saved], its checkpoint: where a walk stopped half-way stands; the heads of
      * a completed walk that failed too many instances to record them, which is walked again; none for a new walk, or

@@ -57,3 +57,23 @@ internal fun importResumes(dryRun: Boolean, again: Boolean): String = when {
             "before left them"
     else -> "where the next import resumes"
 }
+
+/**
+ * Where a comparison again of [aggregate], stopped after [after], stood, and where the next resumes: after [recorded],
+ * the last page it recorded, none past [StateComparison.MAX_RECORDED] instances differing or failing.
+ */
+internal fun againStopped(aggregate: NineXAggregate, after: String?, recorded: String?): String = when (recorded) {
+    after -> "$aggregate compared again up to $after, where the next compare resumes"
+    else ->
+        "$aggregate compared again up to $after; past ${StateComparison.MAX_RECORDED} instances differing or " +
+            "failing it records no page, so the next compare resumes " + (recorded?.let { "after $it" } ?: "from the first")
+}
+
+/** What the next snapshot run does after the catch-up [caught], stopped at its end. */
+internal fun caughtUpNext(caught: SnapshotProgress): String = when {
+    caught.failed == 0L -> "the next snapshot run goes on from there"
+    caught.failedInstances == null ->
+        "it could not write more than ${SnapshotWriter.MAX_FAILED} instances, so the next snapshot run walks every " +
+            "instance again"
+    else -> "the next snapshot run writes the ${caught.failed} instances it could not write first, then goes on"
+}

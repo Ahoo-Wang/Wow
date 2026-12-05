@@ -20,6 +20,7 @@ import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import java.nio.file.Files
 import java.nio.file.Path
@@ -86,6 +87,16 @@ internal class RunStopsTest : MigrateDataFixtures() {
         run(*case.args.toTypedArray(), "--config", config).assert().describedAs(printed).isEqualTo(case.resumed)
         printed.assert().contains(case.done).doesNotContain("STOPPED")
         case.resumedFrom(this@RunStopsTest)
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("messages")
+    fun `a stop says where the next run resumes, as the options and what was recorded have it`(
+        row: String,
+        message: String,
+        says: String,
+    ) {
+        message.assert().describedAs(row).contains(says)
     }
 
     private suspend fun checkpoints(): ImportCheckpoints = FileCheckpointRepository(checkpointFile).load()
@@ -192,6 +203,61 @@ internal class RunStopsTest : MigrateDataFixtures() {
     companion object {
         @JvmStatic
         fun cases(): List<Case> = ROWS
+
+        private val ORDER = NineXAggregate("example-service", "order")
+        private val ID = NineXAggregateId("0VY3GwaK4OmV00E", "tenant")
+
+        @JvmStatic
+        fun messages(): List<Arguments> = listOf(
+            Arguments.of("a run without --restart", resumes("export", false), "where the next export resumes"),
+            Arguments.of(
+                "a run given --restart",
+                resumes("snapshot run", true),
+                "unless it is given --restart again, which starts again from the first",
+            ),
+            Arguments.of(
+                "a dry run of the import",
+                importResumes(dryRun = true, again = false),
+                "a dry run records nothing",
+            ),
+            Arguments.of("an import", importResumes(dryRun = false, again = false), "where the next import resumes"),
+            Arguments.of(
+                "an import --restart or --final",
+                importResumes(dryRun = false, again = true),
+                "run the same import again",
+            ),
+            Arguments.of(
+                "a comparison again that recorded its page",
+                againStopped(ORDER, "b", "b"),
+                "compared again up to b, where the next compare resumes",
+            ),
+            Arguments.of(
+                "a comparison again past its recording limit, after a page it recorded",
+                againStopped(ORDER, "c", "a"),
+                "past ${StateComparison.MAX_RECORDED} instances differing or failing it records no page, so the " +
+                    "next compare resumes after a",
+            ),
+            Arguments.of(
+                "a comparison again past its recording limit from its first page",
+                againStopped(ORDER, "c", null),
+                "so the next compare resumes from the first",
+            ),
+            Arguments.of(
+                "a catch-up that wrote every instance",
+                caughtUpNext(SnapshotProgress(ORDER, 1, 0, true, caughtUp = true)),
+                "the next snapshot run goes on from there",
+            ),
+            Arguments.of(
+                "a catch-up that could not write an instance",
+                caughtUpNext(SnapshotProgress(ORDER, 1, 0, true, 1, true, listOf(ID))),
+                "writes the 1 instances it could not write first",
+            ),
+            Arguments.of(
+                "a catch-up that could not write too many to record",
+                caughtUpNext(SnapshotProgress(ORDER, 1, 0, true, SnapshotWriter.MAX_FAILED + 1L, true, null)),
+                "so the next snapshot run walks every instance again",
+            ),
+        )
 
         private val ROWS: List<Case> = listOf(
             Case(
