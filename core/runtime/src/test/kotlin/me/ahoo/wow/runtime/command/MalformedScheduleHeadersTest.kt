@@ -116,7 +116,8 @@ class MalformedScheduleHeadersTest {
         val replyTo = ReplyTo("sales", "OrderSaga.onOrderPlaced", CART.ref(TENANT, "order-1"), 1)
         malformed.forEachIndexed { index, header ->
             val tick = Command("c-tick-$index", "r-tick-$index", ref, TickJob())
-            val wire = ClusterCodec.wire(ScheduleJobs.TICK_JOB, tick, replyTo).copyWith(headers = tickSlot.headers() + header)
+            val wire = ClusterCodec.wire(ScheduleJobs.TICK_JOB, tick, replyTo)
+                .copyWith(headers = tickSlot.headers() + header)
             intake.execute(wire, null)
             log.findByRequestId(ref, "r-tick-$index").assert().describedAs("$header").isNull()
         }
