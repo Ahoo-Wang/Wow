@@ -51,6 +51,7 @@ export const statusZhCN = {
   'label.write.action.preferences': '保存个人偏好',
   'label.write.action.addToDashboard': '放进仪表盘',
   'label.write.action.addToBoard': '放进「{board}」',
+  'label.write.action.saveAsTitled': '另存为「{title}」',
   'label.image.failed': '图片加载失败',
   'label.image.link': '打开链接的页面',
 } satisfies Record<keyof typeof statusMessages, string>;

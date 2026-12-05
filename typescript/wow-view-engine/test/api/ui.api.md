@@ -1895,6 +1895,7 @@ const enCatalogue: {
     'label.write.action.preferences': string;
     'label.write.action.addToDashboard': string;
     'label.write.action.addToBoard': string;
+    'label.write.action.saveAsTitled': string;
     'label.image.failed': string;
     'label.image.link': string;
     'label.dataset.picker': string;

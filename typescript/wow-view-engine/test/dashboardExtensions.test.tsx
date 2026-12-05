@@ -35,6 +35,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
+  ViewStoreError,
   type DashboardPanel,
   type DashboardViewConfig,
   type ViewInstance,
@@ -709,6 +710,100 @@ describe('a new analysis made in the dashboard', () => {
     expect(
       await within(dialog).findByText('This view could not be saved.'),
     ).toBeTruthy();
+  });
+});
+
+describe('a panel’s save whose answer never came back (#8104)', () => {
+  const owned = () =>
+    dashboardConfig({
+      panels: [
+        {
+          id: 'mine',
+          kind: 'view',
+          title: 'Mine',
+          owned: { definitionId: 'orders', config: analysisConfig() },
+          bindings: [],
+          layout: { x: 0, y: 0, w: 12, h: 4 },
+        } as DashboardPanel,
+      ],
+    });
+
+  async function saveMine(answer: Error) {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const opened = setup(owned());
+    vi.spyOn(opened.store, 'create').mockRejectedValueOnce(answer);
+    render(
+      <DashboardWorkbench
+        engine={opened.engine}
+        definitionId="overview"
+        instanceId="board"
+      />,
+    );
+    await startBuilding(user);
+    await panelMenu(user, 'Mine', 'Save as a view…');
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Save view' }));
+    return { ...opened, user, dialog };
+  }
+
+  it('offers 重试 and 放弃 in the dialog, again when it opens anew, and the submit waits', async () => {
+    const { engine, store, runtime, user, dialog } = await saveMine(
+      new ViewStoreError('UNAVAILABLE', 'answer lost'),
+    );
+    expect(
+      await within(dialog).findByText(
+        'Saving as “Mine” got no answer; it may already have gone through',
+      ),
+    ).toBeTruthy();
+    // Main: the handle was dropped, and a second title made a second view.
+    expect(
+      within(dialog).getByRole('button', { name: 'Save view' }),
+    ).toHaveProperty('disabled', true);
+    expect([...engine.pendingWrites().values()]).toMatchObject([
+      { kind: 'unknown', payload: { action: 'create' } },
+    ]);
+
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await panelMenu(user, 'Mine', 'Save as a view…');
+    const again = await screen.findByRole('dialog');
+    await user.click(
+      await within(again).findByRole('button', { name: 'Try again' }),
+    );
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const saved = (await store.list('orders')).items.filter(
+      summary => summary.title === 'Mine',
+    );
+    expect(saved).toHaveLength(1);
+    expect(runtime()?.getSnapshot().draft.panels[0]).toMatchObject({
+      instanceId: saved[0]?.id,
+    });
+    expect(engine.pendingWrites().size).toBe(0);
+  });
+
+  it('lets it go on 放弃, and the save goes again', async () => {
+    const { engine, user, dialog } = await saveMine(
+      new ViewStoreError('UNAVAILABLE', 'answer lost'),
+    );
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Abandon' }),
+    );
+    expect(engine.pendingWrites().size).toBe(0);
+    expect(
+      within(dialog).getByRole('button', { name: 'Save view' }),
+    ).toHaveProperty('disabled', false);
+  });
+
+  it('says a refusal, and lets it go in the engine once it has been said', async () => {
+    const { engine, dialog } = await saveMine(
+      new ViewStoreError('FORBIDDEN', 'no'),
+    );
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+    expect(
+      within(dialog).getByRole('button', { name: 'Save view' }),
+    ).toHaveProperty('disabled', false);
   });
 });
 

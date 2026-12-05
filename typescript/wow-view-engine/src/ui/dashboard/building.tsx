@@ -15,12 +15,10 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isOwnedPanel } from '../../dashboard/index.js';
 import type {
   FieldOption,
-  Issue,
   ViewInstance,
   ViewScope,
 } from '../../model/index.js';
 import { mayCreate } from '../../runtime/permissions.js';
-import { toIssue } from '../../runtime/failure/issues.js';
 import type { DashboardController } from '../../react/index.js';
 import type { DashboardRuntime, ViewEngine } from '../../runtime/index.js';
 import { panelNames } from './DashboardPanelCard.js';
@@ -29,6 +27,7 @@ import { SaveAsDialog } from '../workbench/SaveAsDialog.js';
 import type { DashboardEditExtensions, NewPanelSpot } from './extensions.js';
 import { NewAnalysisDialog, type NewAnalysis } from './NewAnalysisDialog.js';
 import { PresentationDialog } from './PresentationDialog.js';
+import { usePanelSaves } from './panelSaves.js';
 
 /** Options of `useDashboardExtensions`. */
 export interface DashboardExtensionsOptions {
@@ -117,10 +116,7 @@ export function useDashboardExtensions({
     back.current = opener();
     setOpen(next);
   }, []);
-  const [saving, setSaving] = useState<Saving>({
-    pending: false,
-    error: null,
-  });
+  const { saving, begin, saveWith, heldLine } = usePanelSaves(engine, messages);
   const names = panelNames(dashboard.panels, messages);
   const panelOf = (panelId: string | undefined) =>
     dashboard.panels.find(panel => panel.id === panelId) ?? null;
@@ -136,7 +132,7 @@ export function useDashboardExtensions({
             onResetPresentation: panelId =>
               board.setPresentation(panelId, null),
             onSaveOwnedAsView: panelId => {
-              setSaving({ pending: false, error: null });
+              begin();
               ask({ kind: 'promote', panelId });
             },
             copyAsShared: {
@@ -152,13 +148,13 @@ export function useDashboardExtensions({
                 // dialog closes, and the panel then shows the copy.
                 const view = board.panelRuntime(panelId)?.getSnapshot().saved;
                 if (!view) return;
-                setSaving({ pending: false, error: null });
+                begin();
                 ask({ kind: 'share', panelId, view });
               },
             },
           }
         : {},
-    [board, ask, engine],
+    [board, ask, begin, engine],
   );
   const extensions = useMemo<DashboardEditExtensions>(
     () => (tabBar === undefined ? commands : { ...commands, tabBar }),
@@ -251,12 +247,14 @@ export function useDashboardExtensions({
         // The board's audience first: a shared board that stood on a
         // personal view would be a panel some of its readers cannot open.
         defaultScope={boardScope}
+        held={heldLine(promoted?.id ?? null, () => setOpen(null))}
         commands={{
           can,
           state: saving,
           saveAs: async ({ title, scope }) => {
             if (!promoted) return null;
-            return saveWith(setSaving, {
+            return saveWith({
+              panelId: promoted.id,
               save: () =>
                 engine.saveOwnedView(board, promoted.id, { title, scope }),
               saved: () =>
@@ -270,6 +268,7 @@ export function useDashboardExtensions({
         onOpenChange={close}
         finalFocus={finalFocus}
         intent={toSystem ? 'share-system' : 'share'}
+        held={heldLine(sharing?.panelId ?? null, () => setOpen(null))}
         title={source?.title ?? ''}
         description={messages.label(
           toSystem
@@ -289,7 +288,8 @@ export function useDashboardExtensions({
           state: saving,
           saveAs: async ({ title, scope }) => {
             if (!sharing) return null;
-            return saveWith(setSaving, {
+            return saveWith({
+              panelId: sharing.panelId,
               save: () =>
                 engine.copyPanelView(board, sharing.panelId, { title, scope }),
               saved: () =>
@@ -308,33 +308,6 @@ export function useDashboardExtensions({
     </>
   );
   return { extensions, dialogs };
-}
-
-/** Where a dialog's save stands, which the dialog says. */
-interface Saving {
-  pending: boolean;
-  error: Issue | null;
-}
-
-/**
- * One save from a dialog: pending while it runs, `saved` told once it
- * landed, and the error it ended in kept for the dialog to say, answered
- * as `null`.
- */
-async function saveWith<T>(
-  setSaving: (saving: Saving) => void,
-  { save, saved }: { save(): Promise<T>; saved(): void },
-): Promise<T | null> {
-  setSaving({ pending: true, error: null });
-  try {
-    const instance = await save();
-    setSaving({ pending: false, error: null });
-    saved();
-    return instance;
-  } catch (error) {
-    setSaving({ pending: false, error: toIssue(error, 'view.save.failed') });
-    return null;
-  }
 }
 
 /** The audiences offered where nothing is being saved. */

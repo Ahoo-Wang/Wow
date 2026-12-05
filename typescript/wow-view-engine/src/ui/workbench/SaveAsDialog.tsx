@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import {
   MAX_VIEW_TITLE_LENGTH,
   type Issue,
@@ -110,6 +110,12 @@ export interface SaveAsDialogProps {
    * menu. Base UI's own choice when left out.
    */
   finalFocus?: FinalFocus;
+  /**
+   * A save of this dialog's whose answer never came back, with its ways
+   * out (#8104): drawn in place of the refusal, and the submit waits for
+   * it, since another title would be a second create.
+   */
+  held?: ReactNode;
 }
 
 /** One audience on offer, still unworded: the catalogue says all of it. */
@@ -206,6 +212,7 @@ export function SaveAsDialog({
   onSaved,
   local,
   finalFocus,
+  held,
 }: SaveAsDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -221,6 +228,7 @@ export function SaveAsDialog({
           defaultScope={defaultScope}
           onOpenChange={onOpenChange}
           onSaved={onSaved}
+          held={held}
           {...(local ? { local } : {})}
         />
       </DialogContent>
@@ -237,6 +245,7 @@ function SaveAsForm({
   onOpenChange,
   onSaved,
   local: keptHere,
+  held,
 }: Omit<SaveAsDialogProps, 'open' | 'finalFocus'>) {
   const messages = useViewMessages();
   const fieldId = useId();
@@ -293,7 +302,8 @@ function SaveAsForm({
   // so it decides, and a refusal is shown below with the dialog still open.
   // What does stop the button is what is true of this form alone: a write in
   // flight, no title, or a scope this user may not create in.
-  const stopped = state.pending || named.length === 0 || !allowed;
+  const stopped =
+    state.pending || named.length === 0 || !allowed || held != null;
   const submit = () => {
     const kept = first
       ? keptKey(named, title, messages.say, shown.trim())
@@ -406,9 +416,10 @@ function SaveAsForm({
         {/* The vendored component already carries `role="alert"`, so the
             refusal is still announced where it appears, and it renders
             nothing at all when there is nothing to say. */}
-        {state.error && (
-          <FieldError>{messages.issue(refusal(state.error))}</FieldError>
-        )}
+        {held ??
+          (state.error && (
+            <FieldError>{messages.issue(refusal(state.error))}</FieldError>
+          ))}
       </FieldGroup>
 
       <DialogFooter>
