@@ -103,7 +103,7 @@ open class SnapshotProperties protected constructor() {
 
     /**
      * The schedules the aggregate keeps: each rule by its key, `{type, ...}` as Wow's JSON writes it
-     * (`{type: "cron", expression, zone, misfire}`); [schedule] names one.
+     * (`{type: "cron", expression, timeZone, misfire}`); [schedule] names one.
      */
     @JvmField
     val SCHEDULES: QueryField<Any?> = QueryField.of("schedules")

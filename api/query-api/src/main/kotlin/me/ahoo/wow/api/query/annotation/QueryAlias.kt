@@ -19,8 +19,12 @@ package me.ahoo.wow.api.query.annotation
  * Each value is a full logical path of the query model, such as `state.oldName`. Filters, sorts, projections and
  * aggregations may use an alias (or a path below it); admission replaces it with the field's canonical path, so
  * results, sort uniqueness, protection and cursors are all decided by the canonical name, and the capability
- * descriptor lists the aliases under the canonical field. A field kept only for old callers is marked
- * with Kotlin's deprecation annotation instead.
+ * descriptor lists the aliases under the canonical field.
+ *
+ * A field kept only for old callers is not marked so by Kotlin's deprecation annotation or by swagger's
+ * `@Schema(deprecated = true)`: neither reaches the Manifest's schema, so neither shows in the query model. The
+ * capability descriptor shows a field deprecated only when its schema says `"deprecated": true`, which a module writes
+ * in a schema it declares in `wow { schemaOverrides }`.
  *
  * An alias names one field, and it holds wherever its class is held. Two query models read it, whatever its root:
  * each state's snapshot model, the state at `state`, and each aggregate's `events` model, every event's body at
