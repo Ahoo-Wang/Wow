@@ -38,6 +38,8 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.observation.Observation
+import me.ahoo.wow.spi.observation.Observer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
@@ -232,6 +234,38 @@ class KernelBatchSettlementTest {
         }
         undone.assert().containsExactly("a")
     }
+
+    @Test
+    fun `an abandoned batch ends the first command's execution, even when a compensation meets a fatal error`() =
+        runTest {
+            val ended = mutableListOf<String>()
+            val observer = object : Observer {
+                override fun executing(command: Command<*>, commandType: String): Observation = object : Observation {
+                    private var failure: Throwable? = null
+
+                    override fun failed(error: Throwable) {
+                        failure = error
+                    }
+
+                    override fun end() {
+                        ended += "${command.id} ${failure?.javaClass?.simpleName}"
+                    }
+                }
+            }
+            val kernel = Kernel(log, options = KernelOptions(recentRequests = 256), observer = observer)
+            kernel.execute(model, Command("create", "create", ref, CreateCart("alice")))
+            ended.clear()
+            undoFailures["a"] = OutOfMemoryError("fatal")
+            val a = queued("a")
+            assertThrows<OutOfMemoryError> {
+                kernel.executeBatch(
+                    model,
+                    listOf(a, queued("b"), queued("c")),
+                    appending = { stream, _ -> if (stream.version == 3) throw IllegalStateException("abort") },
+                )
+            }
+            ended.assert().containsExactly("${a.command.id} IllegalStateException")
+        }
 
     @Test
     fun `the first command cancelled while deciding joins its undo's failure to its own answer`() = runTest {

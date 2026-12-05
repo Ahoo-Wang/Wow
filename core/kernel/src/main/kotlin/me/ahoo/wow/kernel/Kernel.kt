@@ -292,8 +292,11 @@ class Kernel(
             failure: Throwable,
         ) {
             // Abandoned before its append: every command it decided is compensated first.
-            batching.abandon(members, failure)
-            leading.ended(failure)
+            try {
+                batching.abandon(members, failure)
+            } finally {
+                leading.ended(failure)
+            }
             throw failure
         }
         if (members.streams.isEmpty()) {
