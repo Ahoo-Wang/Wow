@@ -146,6 +146,6 @@ internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
     )
 
     private companion object {
-        val UNWALKED_PACKAGES = listOf("java.", "javax.", "kotlin.", "tools.jackson.")
+        val UNWALKED_PACKAGES = WrittenShapes.UNWALKED_PACKAGES
     }
 }

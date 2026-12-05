@@ -443,7 +443,7 @@ internal object WireTypes {
         Any::class.java,
     )
 
-    private val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
+    private val PLATFORM_PACKAGES = WrittenShapes.PLATFORM_PACKAGES
 
     /** The classes each format reads back as, as the JVM names them. */
     private val READ_BACK: Set<Class<*>> = setOf(

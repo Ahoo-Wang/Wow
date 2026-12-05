@@ -135,5 +135,5 @@ internal object MapKeys {
     private const val UNMASKED = "and a key is a name no mask reaches: key the map by a value that is not sensitive, " +
         "or hold its entries as a list of objects, the value a property."
 
-    private val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
+    private val PLATFORM_PACKAGES = WrittenShapes.PLATFORM_PACKAGES
 }

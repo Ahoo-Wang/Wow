@@ -47,7 +47,7 @@ internal object TypeArguments {
     private const val REF = "\$ref"
     private const val NULLABLE_MARK = '?'
     private const val GENERATOR_MARK = '*'
-    private val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
+    private val PLATFORM_PACKAGES = WrittenShapes.PLATFORM_PACKAGES
 
     /** A type argument that accepts null where its type is used: a marker of the resolved types, never built. */
     @Suppress("unused")

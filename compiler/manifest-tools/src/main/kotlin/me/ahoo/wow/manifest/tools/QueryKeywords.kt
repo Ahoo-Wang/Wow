@@ -402,7 +402,7 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
             QueryDuration::class.java,
             QueryReference::class.java,
         )
-        val PLATFORM_PACKAGES = listOf("java.", "javax.", "kotlin.")
+        val PLATFORM_PACKAGES = WrittenShapes.PLATFORM_PACKAGES
 
         /**
          * The types Jackson writes as their elements when a value is declared as one, beside a collection, a reference

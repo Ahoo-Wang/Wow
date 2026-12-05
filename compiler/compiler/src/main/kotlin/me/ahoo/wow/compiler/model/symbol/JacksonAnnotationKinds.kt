@@ -13,10 +13,13 @@
 
 package me.ahoo.wow.compiler.model.symbol
 
+import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.manifest.ContractShapes.Shape
+
 /**
  * What an annotation does to the query paths the compiler names below a class, as the compiler reads it: the one
- * table of every annotation Wow's JSON mappers honour, by where it stands. `JacksonAnnotationKindsTest` holds that it
- * has a row for
+ * table of every annotation Wow's JSON mappers honour, by where it stands, each row with the shapes
+ * ([Shape]) it produces. `ContractShapesTableTest` (in `manifest-tools`) holds that it has a row for
  *
  * - every annotation class of Jackson's packages (`com.fasterxml.jackson.annotation`,
  *   `tools.jackson.databind.annotation`);
@@ -37,7 +40,8 @@ package me.ahoo.wow.compiler.model.symbol
  * the Manifest's generation stops on it (`StateQueryFields`), naming the class and the remedy that changes nothing
  * Jackson writes or reads: `wow { queryLeaves.add("<the class>") }`.
  */
-internal enum class AnnotationKind {
+@InternalWowApi
+enum class AnnotationKind {
     /** The compiler reads it where it stands: a name, an ignoral, an any-getter, the alternatives a type lists. */
     READ,
 
@@ -55,13 +59,17 @@ internal enum class AnnotationKind {
 }
 
 /** The [AnnotationKind] of each annotation, on a class (or a supertype) and on a member, with why. */
-internal object JacksonAnnotationKinds {
+@InternalWowApi
+object JacksonAnnotationKinds {
     /**
      * An annotation's kind [onClass], where the class or one of its supertypes carries it, and [onMember], where a
      * property, its field, getter, setter or constructor parameter, or a function carries it; [why] says what Jackson
-     * does with it. On a class anything but [AnnotationKind.READ] and [AnnotationKind.NEUTRAL] is a leaf.
+     * does with it. On a class anything but [AnnotationKind.READ] and [AnnotationKind.NEUTRAL] is a leaf. [shapes] are
+     * the shapes it produces: none for one that changes neither a name nor the shape (a description, an order, a
+     * reader's setting).
      */
-    data class Kinds(val onClass: AnnotationKind, val onMember: AnnotationKind, val why: String)
+    @InternalWowApi
+    data class Kinds(val onClass: AnnotationKind, val onMember: AnnotationKind, val why: String, val shapes: Set<Shape>)
 
     /** The packages whose annotations Jackson 3 reads: one of theirs without a row is a leaf ([kindsOf]). */
     val JACKSON_PACKAGES = listOf("com.fasterxml.jackson.annotation", "tools.jackson.databind.annotation")
@@ -75,91 +83,129 @@ internal object JacksonAnnotationKinds {
     private const val ANNOTATION = "com.fasterxml.jackson.annotation."
     private const val DATABIND = "tools.jackson.databind.annotation."
 
+    private fun row(onClass: AnnotationKind, onMember: AnnotationKind, why: String, vararg shapes: Shape) =
+        Kinds(onClass, onMember, why, shapes.toSet())
+
     /** Every row, by the annotation class's qualified name. */
     val TABLE: Map<String, Kinds> = mapOf(
-        "${ANNOTATION}JacksonAnnotation" to Kinds(NEUTRAL, NEUTRAL, "marks Jackson's own annotation classes"),
+        "${ANNOTATION}JacksonAnnotation" to row(NEUTRAL, NEUTRAL, "marks Jackson's own annotation classes"),
         "${ANNOTATION}JacksonAnnotationsInside" to
-            Kinds(READ, READ, "a bundle: its annotations count where it stands, each by its own row"),
-        "${ANNOTATION}JacksonInject" to Kinds(NEUTRAL, NEUTRAL, "a value the reader injects"),
-        "${ANNOTATION}JsonAlias" to Kinds(NEUTRAL, NEUTRAL, "names the reader accepts"),
-        "${ANNOTATION}JsonAnyGetter" to Kinds(READ, READ, "an any-getter's entries in its property's place (#7761)"),
-        "${ANNOTATION}JsonAnySetter" to Kinds(NEUTRAL, SKIP, "the reader's catch-all; a field of it is not written"),
-        "${ANNOTATION}JsonAutoDetect" to Kinds(LEAF, LEAF, "changes which members are written"),
-        "${ANNOTATION}JsonBackReference" to Kinds(LEAF, SKIP, "the member is not written"),
-        "${ANNOTATION}JsonClassDescription" to Kinds(NEUTRAL, NEUTRAL, "a description"),
-        "${ANNOTATION}JsonCreator" to Kinds(NEUTRAL, NEUTRAL, "how the reader builds the class"),
-        "${ANNOTATION}JsonDeserializeAs" to Kinds(NEUTRAL, NEUTRAL, "the class the reader builds"),
-        "${ANNOTATION}JsonEnumDefaultValue" to Kinds(NEUTRAL, NEUTRAL, "an enumeration's default on the read"),
-        "${ANNOTATION}JsonFilter" to Kinds(LEAF, VALUE, "a filter of the written properties"),
-        "${ANNOTATION}JsonFormat" to Kinds(LEAF, VALUE, "a shape or a format of the value"),
-        "${ANNOTATION}JsonGetter" to Kinds(LEAF, SKIP, "a getter of a name the compiler does not read"),
-        "${ANNOTATION}JsonIdentityInfo" to Kinds(LEAF, VALUE, "a value written as its id after its first time"),
-        "${ANNOTATION}JsonIdentityReference" to Kinds(LEAF, VALUE, "a value written as its id"),
-        "${ANNOTATION}JsonIgnore" to Kinds(READ, READ, "the member is not written (#7704)"),
+            row(READ, READ, "a bundle: its annotations count where it stands, each by its own row"),
+        "${ANNOTATION}JacksonInject" to row(NEUTRAL, NEUTRAL, "a value the reader injects"),
+        "${ANNOTATION}JsonAlias" to row(NEUTRAL, NEUTRAL, "names the reader accepts"),
+        "${ANNOTATION}JsonAnyGetter" to
+            row(READ, READ, "an any-getter's entries in its property's place (#7761)", Shape.OPEN_OBJECT),
+        "${ANNOTATION}JsonAnySetter" to
+            row(NEUTRAL, SKIP, "the reader's catch-all; a field of it is not written", Shape.OPEN_OBJECT),
+        // Jackson 2.22's (springdoc's Jackson): a view applied to the value; a leaf, as before it had a row.
+        "${ANNOTATION}JsonApplyView" to row(LEAF, LEAF, "a view applied to the property's value", Shape.VIEW),
+        "${ANNOTATION}JsonAutoDetect" to row(LEAF, LEAF, "changes which members are written", Shape.IGNORAL),
+        "${ANNOTATION}JsonBackReference" to row(LEAF, SKIP, "the member is not written", Shape.MANAGED_REFERENCE),
+        "${ANNOTATION}JsonClassDescription" to row(NEUTRAL, NEUTRAL, "a description"),
+        "${ANNOTATION}JsonCreator" to row(NEUTRAL, NEUTRAL, "how the reader builds the class"),
+        "${ANNOTATION}JsonDeserializeAs" to row(NEUTRAL, NEUTRAL, "the class the reader builds"),
+        "${ANNOTATION}JsonEnumDefaultValue" to row(NEUTRAL, NEUTRAL, "an enumeration's default on the read"),
+        "${ANNOTATION}JsonFilter" to row(LEAF, VALUE, "a filter of the written properties", Shape.FILTER),
+        "${ANNOTATION}JsonFormat" to
+            row(LEAF, VALUE, "a shape or a format of the value", Shape.SCALAR, Shape.ENUM, Shape.SHAPE_FORMAT),
+        "${ANNOTATION}JsonGetter" to row(LEAF, SKIP, "a getter of a name the compiler does not read", Shape.RENAME),
+        "${ANNOTATION}JsonIdentityInfo" to
+            row(LEAF, VALUE, "a value written as its id after its first time", Shape.OBJECT_IDENTITY),
+        "${ANNOTATION}JsonIdentityReference" to row(LEAF, VALUE, "a value written as its id", Shape.OBJECT_IDENTITY),
+        "${ANNOTATION}JsonIgnore" to row(READ, READ, "the member is not written (#7704)", Shape.IGNORAL),
         "${ANNOTATION}JsonIgnoreProperties" to
-            Kinds(READ, VALUE, "the class's names not written; on a member, the value's"),
-        "${ANNOTATION}JsonIgnoreType" to Kinds(READ, NEUTRAL, "a member of the type is not written; a type's alone"),
-        "${ANNOTATION}JsonInclude" to Kinds(NEUTRAL, NEUTRAL, "whether a value is written, not under which name"),
+            row(READ, VALUE, "the class's names not written; on a member, the value's", Shape.IGNORAL),
+        "${ANNOTATION}JsonIgnoreType" to
+            row(READ, NEUTRAL, "a member of the type is not written; a type's alone", Shape.IGNORAL),
+        "${ANNOTATION}JsonInclude" to
+            row(NEUTRAL, NEUTRAL, "whether a value is written, not under which name", Shape.INCLUSION),
         "${ANNOTATION}JsonIncludeProperties" to
-            Kinds(LEAF, VALUE, "the class's names written, which the compiler does not read"),
-        "${ANNOTATION}JsonKey" to Kinds(NEUTRAL, NEUTRAL, "the class as a map's key"),
-        "${ANNOTATION}JsonManagedReference" to Kinds(NEUTRAL, NEUTRAL, "written as any other member"),
-        "${ANNOTATION}JsonMerge" to Kinds(NEUTRAL, NEUTRAL, "how the reader updates a value"),
-        "${ANNOTATION}JsonProperty" to
-            Kinds(NEUTRAL, READ, "the member's name, where the compiler reads it (else SKIP)"),
-        "${ANNOTATION}JsonPropertyDescription" to Kinds(NEUTRAL, NEUTRAL, "a description"),
-        "${ANNOTATION}JsonPropertyOrder" to Kinds(NEUTRAL, NEUTRAL, "the order of the written names"),
-        "${ANNOTATION}JsonRawValue" to Kinds(LEAF, VALUE, "the value written as raw JSON"),
-        "${ANNOTATION}JsonRootName" to Kinds(NEUTRAL, NEUTRAL, "a root wrapper Wow's JSON never writes"),
-        "${ANNOTATION}JsonSerializeAs" to Kinds(LEAF, VALUE, "the value written as another class"),
-        "${ANNOTATION}JsonSetter" to
-            Kinds(NEUTRAL, NEUTRAL, "the reader's setter; with a name, a rename the compiler does not read (SKIP)"),
+            row(LEAF, VALUE, "the class's names written, which the compiler does not read", Shape.IGNORAL),
+        "${ANNOTATION}JsonKey" to row(NEUTRAL, NEUTRAL, "the class as a map's key", Shape.CONTAINER),
+        "${ANNOTATION}JsonManagedReference" to
+            row(NEUTRAL, NEUTRAL, "written as any other member", Shape.MANAGED_REFERENCE),
+        "${ANNOTATION}JsonMerge" to row(NEUTRAL, NEUTRAL, "how the reader updates a value"),
+        "${ANNOTATION}JsonProperty" to row(
+            NEUTRAL,
+            READ,
+            "the member's name, where the compiler reads it (else SKIP)",
+            Shape.RENAME,
+            Shape.ACCESS,
+        ),
+        "${ANNOTATION}JsonPropertyDescription" to row(NEUTRAL, NEUTRAL, "a description"),
+        "${ANNOTATION}JsonPropertyOrder" to row(NEUTRAL, NEUTRAL, "the order of the written names"),
+        "${ANNOTATION}JsonRawValue" to row(LEAF, VALUE, "the value written as raw JSON", Shape.VALUE),
+        "${ANNOTATION}JsonRootName" to row(NEUTRAL, NEUTRAL, "a root wrapper Wow's JSON never writes"),
+        "${ANNOTATION}JsonSerializeAs" to row(LEAF, VALUE, "the value written as another class", Shape.VALUE),
+        "${ANNOTATION}JsonSetter" to row(
+            NEUTRAL,
+            NEUTRAL,
+            "the reader's setter; with a name, a rename the compiler does not read (SKIP)",
+            Shape.RENAME,
+        ),
         "${ANNOTATION}JsonSubTypes" to
-            Kinds(READ, VALUE, "the alternatives a type lists (#7869); on a member, its value's"),
-        "${ANNOTATION}JsonTypeId" to Kinds(LEAF, SKIP, "the member written as the type id"),
-        "${ANNOTATION}JsonTypeInfo" to
-            Kinds(READ, VALUE, "a type id beside the properties (a wrapper is a LEAF); on a member, its value's"),
-        "${ANNOTATION}JsonTypeName" to Kinds(NEUTRAL, NEUTRAL, "the class's type id"),
-        "${ANNOTATION}JsonUnwrapped" to
-            Kinds(LEAF, SKIP, "the member's properties written in its owner's place, under names of their own"),
-        "${ANNOTATION}JsonValue" to Kinds(LEAF, LEAF, "the class written as one member's value"),
-        "${ANNOTATION}JsonView" to Kinds(NEUTRAL, NEUTRAL, "a view Wow's JSON never selects"),
-        "${DATABIND}EnumNaming" to Kinds(NEUTRAL, NEUTRAL, "an enumeration's names; an enumeration is a leaf"),
-        "${DATABIND}JacksonStdImpl" to Kinds(NEUTRAL, NEUTRAL, "marks Jackson's own serializers"),
-        "${DATABIND}JsonAppend" to Kinds(NEUTRAL, NEUTRAL, "names written beside the class's, with no constant"),
-        "${DATABIND}JsonDeserialize" to Kinds(NEUTRAL, NEUTRAL, "how the reader reads the value"),
-        "${DATABIND}JsonNaming" to Kinds(READ, NEUTRAL, "the class's naming strategy, which the compiler runs"),
-        "${DATABIND}JsonPOJOBuilder" to Kinds(NEUTRAL, NEUTRAL, "the reader's builder"),
-        "${DATABIND}JsonSerialize" to Kinds(LEAF, VALUE, "a serializer or a converter of the value"),
-        "${DATABIND}JsonTypeIdResolver" to Kinds(LEAF, VALUE, "a resolver of the type id"),
-        "${DATABIND}JsonTypeResolver" to Kinds(LEAF, VALUE, "a resolver of the type id and where it is written"),
-        "${DATABIND}JsonValueInstantiator" to Kinds(NEUTRAL, NEUTRAL, "how the reader builds the class"),
+            row(READ, VALUE, "the alternatives a type lists (#7869); on a member, its value's", Shape.UNION),
+        "${ANNOTATION}JsonTypeId" to row(LEAF, SKIP, "the member written as the type id", Shape.UNION),
+        "${ANNOTATION}JsonTypeInfo" to row(
+            READ,
+            VALUE,
+            "a type id beside the properties (a wrapper is a LEAF); on a member, its value's",
+            Shape.UNION,
+        ),
+        "${ANNOTATION}JsonTypeName" to row(NEUTRAL, NEUTRAL, "the class's type id", Shape.UNION),
+        "${ANNOTATION}JsonUnwrapped" to row(
+            LEAF,
+            SKIP,
+            "the member's properties written in its owner's place, under names of their own",
+            Shape.UNWRAPPED,
+        ),
+        "${ANNOTATION}JsonValue" to row(LEAF, LEAF, "the class written as one member's value", Shape.VALUE),
+        "${ANNOTATION}JsonView" to row(NEUTRAL, NEUTRAL, "a view Wow's JSON never selects", Shape.VIEW),
+        "${DATABIND}EnumNaming" to
+            row(NEUTRAL, NEUTRAL, "an enumeration's names; an enumeration is a leaf", Shape.ENUM),
+        "${DATABIND}JacksonStdImpl" to row(NEUTRAL, NEUTRAL, "marks Jackson's own serializers"),
+        "${DATABIND}JsonAppend" to
+            row(NEUTRAL, NEUTRAL, "names written beside the class's, with no constant", Shape.OPEN_OBJECT),
+        "${DATABIND}JsonDeserialize" to row(NEUTRAL, NEUTRAL, "how the reader reads the value"),
+        "${DATABIND}JsonNaming" to
+            row(READ, NEUTRAL, "the class's naming strategy, which the compiler runs", Shape.RENAME),
+        "${DATABIND}JsonPOJOBuilder" to row(NEUTRAL, NEUTRAL, "the reader's builder"),
+        "${DATABIND}JsonSerialize" to row(LEAF, VALUE, "a serializer or a converter of the value", Shape.VALUE),
+        "${DATABIND}JsonTypeIdResolver" to row(LEAF, VALUE, "a resolver of the type id", Shape.UNION),
+        "${DATABIND}JsonTypeResolver" to
+            row(LEAF, VALUE, "a resolver of the type id and where it is written", Shape.UNION),
+        "${DATABIND}JsonValueInstantiator" to row(NEUTRAL, NEUTRAL, "how the reader builds the class"),
         // Not Jackson's: what databind's JavaBeans helper reads.
         "java.beans.ConstructorProperties" to
-            Kinds(NEUTRAL, NEUTRAL, "the reader's names of a constructor's parameters; the written ones stay"),
-        "java.beans.Transient" to Kinds(NEUTRAL, SKIP, "an accessor Jackson ignores, as `@JsonIgnore` (not `false`)"),
+            row(NEUTRAL, NEUTRAL, "the reader's names of a constructor's parameters; the written ones stay"),
+        "java.beans.Transient" to
+            row(NEUTRAL, SKIP, "an accessor Jackson ignores, as `@JsonIgnore` (not `false`)", Shape.IGNORAL),
         // Not Jackson's: what the Kotlin module reads.
-        "kotlin.Metadata" to Kinds(NEUTRAL, NEUTRAL, "a Kotlin class, whose properties the compiler reads as declared"),
-        "kotlin.jvm.JvmInline" to Kinds(LEAF, NEUTRAL, "a value class, which the Kotlin module writes as its value"),
+        "kotlin.Metadata" to row(NEUTRAL, NEUTRAL, "a Kotlin class, whose properties the compiler reads as declared"),
+        "kotlin.jvm.JvmInline" to
+            row(LEAF, NEUTRAL, "a value class, which the Kotlin module writes as its value", Shape.VALUE),
         // Not Jackson's: what changes the JVM members Jackson collects.
-        "kotlin.jvm.JvmField" to Kinds(NEUTRAL, NEUTRAL, "a public field in the getter's place, of the property's name"),
+        "kotlin.jvm.JvmField" to row(NEUTRAL, NEUTRAL, "a public field in the getter's place, of the property's name"),
         // A getter Kotlin names apart is a bean name the compiler does not read (#7852).
-        "kotlin.jvm.JvmName" to Kinds(NEUTRAL, SKIP, "a JVM name, which is the getter's bean name"),
-        "kotlin.jvm.JvmSynthetic" to Kinds(NEUTRAL, SKIP, "a synthetic accessor, which Jackson does not collect"),
+        "kotlin.jvm.JvmName" to row(NEUTRAL, SKIP, "a JVM name, which is the getter's bean name", Shape.RENAME),
+        "kotlin.jvm.JvmSynthetic" to
+            row(NEUTRAL, SKIP, "a synthetic accessor, which Jackson does not collect", Shape.IGNORAL),
         // Java's `transient`, a modifier, is read as this.
-        "kotlin.jvm.Transient" to Kinds(
+        "kotlin.jvm.Transient" to row(
             NEUTRAL,
             SKIP,
             "a transient field, which the state's schema leaves out with its getter, though Jackson writes the getter",
+            Shape.IGNORAL,
         ),
     )
 
     /**
-     * The kinds of the annotation class [qualifiedName]: its row; a Jackson annotation without one is a leaf, as one a
-     * later Jackson adds is until it has a row; null for an annotation Jackson does not read.
+     * The kinds of the annotation class [qualifiedName]: its row; a Jackson annotation without one is a leaf of an
+     * [Shape.UNKNOWN] shape, as one a later Jackson adds is until it has a row; null for an annotation Jackson does not
+     * read.
      */
     fun kindsOf(qualifiedName: String): Kinds? = TABLE[qualifiedName]
-        ?: Kinds(LEAF, LEAF, "a Jackson annotation the table does not hold").takeIf {
+        ?: Kinds(LEAF, LEAF, "a Jackson annotation the table does not hold", setOf(Shape.UNKNOWN)).takeIf {
             JACKSON_PACKAGES.any { qualifiedName.startsWith("$it.") }
         }
 }

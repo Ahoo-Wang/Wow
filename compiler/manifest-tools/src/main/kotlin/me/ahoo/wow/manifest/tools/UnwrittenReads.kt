@@ -200,5 +200,5 @@ internal object UnwrittenReads {
         return own || creators.hasDelegating() && !creators.hasPropertiesBased()
     }
 
-    private val UNWALKED = listOf("java.", "javax.", "kotlin.", "tools.jackson.")
+    private val UNWALKED = WrittenShapes.UNWALKED_PACKAGES
 }

@@ -102,37 +102,13 @@ internal enum class AnnotationPlace {
  * the setter or on another creator's parameter, `@get:JvmName`).
  */
 internal object QueryBeans {
-    /**
-     * The supertypes, one of which makes a class a leaf: what Jackson writes before it looks for a bean (a container, a
-     * map and its entry, a reference, text, a number, a date, a time zone, a stream, a path, an address, a byte buffer,
-     * a charset, a class loader), a throwable, and Jackson's own: a tree and a class that serializes itself, Jackson
-     * 3's and Jackson 2's (whose tree the Manifest's generator refuses).
-     */
-    val LEAF_SUPERTYPES = setOf(
-        "kotlin.collections.Collection", "java.util.Collection",
-        "kotlin.collections.Map", "java.util.Map",
-        "kotlin.collections.Map.Entry", "java.util.Map.Entry",
-        "kotlin.CharSequence", "java.lang.CharSequence",
-        "kotlin.Number", "java.lang.Number",
-        "kotlin.Throwable", "java.lang.Throwable",
-        "java.util.Date", "java.util.Calendar", "java.util.TimeZone",
-        "java.util.stream.BaseStream", "java.nio.ByteBuffer", "java.nio.file.Path", "java.nio.charset.Charset",
-        "java.net.InetAddress", "java.net.InetSocketAddress", "java.lang.ClassLoader",
-        "java.util.Optional", "java.util.concurrent.atomic.AtomicReference",
-        "tools.jackson.databind.JsonNode", "tools.jackson.core.TreeNode", "tools.jackson.databind.JacksonSerializable",
-        "com.fasterxml.jackson.databind.JsonNode", "com.fasterxml.jackson.core.TreeNode",
-        "com.fasterxml.jackson.databind.JsonSerializable",
-    )
+    /** The supertypes, one of which makes a class a leaf ([JacksonLeafTypes.LEAF_SUPERTYPES]). */
+    private val LEAF_SUPERTYPES = JacksonLeafTypes.LEAF_SUPERTYPES.keys
 
-    /** Wow's own classes its JSON writes by a serializer of its own (a mix-in's or a module's), not as beans. */
-    val WOW_WRITTEN = setOf(
-        "me.ahoo.wow.api.aggregate.AggregateRef",
-        "me.ahoo.wow.spi.log.Transport",
-        "me.ahoo.wow.spi.state.PublishedState",
-        "me.ahoo.wow.spi.state.StateEventPayload",
-    )
+    /** Wow's own classes its JSON writes by a serializer of its own ([JacksonLeafTypes.WOW_WRITTEN]). */
+    private val WOW_WRITTEN = JacksonLeafTypes.WOW_WRITTEN.keys
 
-    private val PLATFORM_PACKAGES = listOf("kotlin.", "java.", "javax.")
+    private val PLATFORM_PACKAGES = JacksonLeafTypes.PLATFORM_PACKAGES
 
     /**
      * Whether a path continues into [type], named [qualified]: a plain bean. The files its answer is read from, the

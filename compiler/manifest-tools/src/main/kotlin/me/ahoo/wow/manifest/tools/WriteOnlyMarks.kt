@@ -154,7 +154,7 @@ internal class WriteOnlyMarks {
     }
 
     companion object {
-        private val PLATFORM = listOf("java.", "javax.", "kotlin.")
+        private val PLATFORM = WrittenShapes.PLATFORM_PACKAGES
 
         /** The failure of [problems]: each property and where its mark stands, then the two ways out. */
         fun problem(problems: List<String>): String =
