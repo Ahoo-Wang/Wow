@@ -202,6 +202,9 @@ type DateTimeFilterValue =
       // 作为下界取该日 00:00，作为上界取该日最后一毫秒（`to` 与 `LTE` 的单值皆是）；
       // 带时刻的字符串两侧含义相同；带显式偏移的字符串是固定时刻，不再按时区解析。
       // 不含 `to` 即上界开放；`timeZone` 仅覆盖本条件的解析时区。
+      // 两端照编译器的读法比较，在每个可能的时区都是终点早于起点才报
+      // `filter.value.inverted-range`（校验时不知道运行时的时区，钉了 `timeZone`
+      // 就只看它；`invertedInEveryZone`，#7902）。
       from: string;
       to?: string;
       timeZone?: string;
