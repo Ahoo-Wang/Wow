@@ -58,22 +58,24 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
             refusal.incarnation.assert().isEqualTo(A)
             refusal.checkpoints.size.assert().isEqualTo(3)
             refusal.refused.assert().containsExactly(refusal)
+            refusal.adopted.assert().isEqualTo("$base#$A")
             refusal.message.assert().isEqualTo(
                 "Topic $ORDER_TOPIC is its incarnation $A, and 3 checkpoints of its subscriptions ($BOARD, $OTHER) " +
-                    "are kept in group $base under no incarnation, none under any incarnation of the topic. A " +
+                    "are kept in group $base under no incarnation, none under any incarnation of the topic: the " +
+                    "guide's statements for a topic take group '$base', and the stamp's group '$base#$A'. A " +
                     "pre-release of Wow saved them, or a broker that told no topic id then. Nothing tells whether a " +
                     "topic was created again since, so none of its subscriptions starts on them. With every node of " +
                     "the service stopped, one of three ways for each group (the upgrade guide, Stores and formats, " +
                     "operate/upgrades#stores-and-formats): 1. adopt them, only if the topic was never created again " +
                     "since and every node of the service and of the topic's publishers stopped cleanly after the " +
-                    "subscriptions caught up (backlog 0, parked 0): the guide's stamp makes them checkpoints of the " +
-                    "incarnation named, and each subscription goes on from its own; else each record of the " +
-                    "pre-release past one parks its aggregate, skip-only, and an entry parked before the upgrade is " +
-                    "skip-only too; 2. read from each subscription's start: delete the group's with the guide's " +
-                    "statement, and each subscription reads the topic from where it starts, its beginning for a saga " +
-                    "of another service's stream, the commands the topic retains for an intake (wow.commands); 3. " +
-                    "start at the end: delete them, and wow.subscriptions.[<context>.<name>].start set to end starts " +
-                    "that subscription at the topic's end.",
+                    "subscriptions caught up (backlog 0, parked 0): the guide's stamp moves them to the stamp's group " +
+                    "named, and each subscription goes on from its own; else each record of the pre-release past one " +
+                    "parks its aggregate, skip-only, and an entry parked before the upgrade is skip-only too; 2. read " +
+                    "from each subscription's start: delete the group's with the guide's statement, and each " +
+                    "subscription reads the topic from where it starts, its beginning for a saga of another service's " +
+                    "stream, the commands the topic retains for an intake (wow.commands); 3. start at the end: delete " +
+                    "them, and wow.subscriptions.[<context>.<name>].start set to end starts that subscription at the " +
+                    "topic's end.",
             )
             // What the check reads, it never writes: nothing is recorded.
             store.list(base).map { it.subscription }.assert().containsExactlyInAnyOrder(BOARD, BOARD, OTHER)
@@ -94,6 +96,18 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
         incarnations.record(B)
         incarnations.unadopted(A).assert().isEmpty()
     }
+
+    @Test
+    fun `a marker recorded with no checkpoint of a reader under it is refused, its readers having no named position`(): Unit =
+        runBlocking {
+            // Between the two writes of a node of this version before the check: the marker of incarnation A recorded,
+            // its readers started from where they start and stopped before their first checkpoint under it.
+            keptByPreRelease()
+            incarnations.record(A)
+            incarnations.unadopted(A).map { it.subscription }.assert().containsExactlyInAnyOrder(BOARD, BOARD, OTHER)
+            val refusal = assertThrows<UnadoptedCheckpointsException> { incarnations.requireAdopted(A) }
+            refusal.group.assert().isEqualTo(base)
+        }
 
     @Test
     fun `a checkpoint under the current incarnation is not refused, the node having started on this version already`(): Unit =

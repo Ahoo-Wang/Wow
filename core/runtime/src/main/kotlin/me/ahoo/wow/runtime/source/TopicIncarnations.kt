@@ -275,9 +275,13 @@ class UnadoptedCheckpointsException(
     /** Every group refused, each decided on its own: this one first. */
     val refused: List<UnadoptedCheckpointsException> get() = listOf(this) + others
 
+    /** The group the guide's stamp moves [checkpoints] to: the one this version reads in [incarnation]. */
+    val adopted: String = "$group#$incarnation"
+
     private val kept: String = "Topic $topic is its incarnation $incarnation, and ${checkpoints.size} checkpoints of " +
         "its subscriptions (${checkpoints.map { it.subscription }.distinct().sorted().joinToString()}) are kept in " +
-        "group $group under no incarnation, none under any incarnation of the topic."
+        "group $group under no incarnation, none under any incarnation of the topic: the guide's statements for " +
+        "${if ("/topic:" in group) "a topic" else "an intake"} take group '$group', and the stamp's group '$adopted'."
 
     /** What is kept, group by group, and why the node does not start on it. */
     val reason: String = (listOf(kept) + others.map { it.kept }).joinToString(" ") + " A pre-release of Wow saved " +
@@ -288,8 +292,8 @@ class UnadoptedCheckpointsException(
     val fix: String = "With every node of the service stopped, one of three ways for each group (the upgrade guide, " +
         "Stores and formats, $GUIDE): 1. adopt them, only if the topic was never created again since and every node " +
         "of the service and of the topic's publishers stopped cleanly after the subscriptions caught up (backlog 0, " +
-        "parked 0): the guide's stamp makes them checkpoints of the incarnation named, and each subscription goes on " +
-        "from its own; else each record of the pre-release past one parks its aggregate, skip-only, and an entry " +
+        "parked 0): the guide's stamp moves them to the stamp's group named, and each subscription goes on from its " +
+        "own; else each record of the pre-release past one parks its aggregate, skip-only, and an entry " +
         "parked before the upgrade is skip-only too; 2. read from each subscription's start: delete the group's with " +
         "the guide's statement, and each subscription reads the topic from where it starts, its beginning for a saga " +
         "of another service's stream, the commands the topic retains for an intake (wow.commands); 3. start at the " +

@@ -66,6 +66,11 @@ class UnadoptedCheckpointsFailureAnalyzerTest {
             .startsWith("Wow does not start the subscriptions of wow.sales.order.state, wow.sales.commands: ")
             .contains("in group board-service/topic:wow.sales.order.state under no incarnation")
             .contains("1 checkpoints of its subscriptions (wow.commands) are kept in group board-service/sales")
+            // Each group's statement inputs, verbatim: the group and the stamp's group with the id filled in.
+            .contains("statements for a topic take group 'board-service/topic:wow.sales.order.state'")
+            .contains("the stamp's group 'board-service/topic:wow.sales.order.state#qHN7g6eVTvKORde9xAkaOw'")
+            .contains("statements for an intake take group 'board-service/sales'")
+            .contains("the stamp's group 'board-service/sales#Zt3k9JvXQyWmB2c8LwA1Rg'")
         analysis.action.assert().isEqualTo(both.fix).contains("one of three ways for each group")
     }
 

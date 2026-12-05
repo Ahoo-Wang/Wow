@@ -148,6 +148,12 @@ class PostgresLeaseGroupUpgradeTest {
                     Checkpoint.of("wow.ledger.commands", 1, 5),
                 )
                 checkpoints.load("other-service/topic:wow.sales.order.state", READER, 0).assert().isEqualTo(1L)
+                // Read back as a node reads them: the store's load of the groups TopicIncarnations names, as literals
+                // (TopicIncarnationsGroupsTest pins the same names on the runtime's side).
+                checkpoints.load(STAMPED_TOPIC, READER, 0).assert().isEqualTo(3L)
+                checkpoints.load(STAMPED_TOPIC, READER, 1).assert().isEqualTo(8L)
+                checkpoints.load(STAMPED_INTAKE, "wow.commands", 0).assert().isEqualTo(4L)
+                checkpoints.load(STAMPED_INTAKE, "wow.ledger.commands", 1).assert().isEqualTo(5L)
             }
         }
 
@@ -203,6 +209,8 @@ class PostgresLeaseGroupUpgradeTest {
         const val COMMANDS = "Zt3k9JvXQyWmB2c8LwA1Rg"
         const val TOPIC_GROUP = "shop-service/topic:wow.sales.order.state"
         const val KEPT_TOPIC = "shop-service/topic:wow.stock.state"
+        const val STAMPED_TOPIC = "shop-service/topic:wow.sales.order.state#qHN7g6eVTvKORde9xAkaOw"
+        const val STAMPED_INTAKE = "shop-service/shop#Zt3k9JvXQyWmB2c8LwA1Rg"
         const val KEPT_INTAKE = "shop-service/stock"
         const val READER = "Board.onOrder"
         const val ID = "qHN7g6eVTvKORde9xAkaOw"
