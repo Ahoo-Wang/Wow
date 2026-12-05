@@ -54,7 +54,8 @@ internal class PostgresLogAppender(
     /**
      * [stream], of [partition], in one autocommitted statement; [marks] when the call is clocked. A table the store, as
      * it now stands, cannot make sure of ([PostgresLogCatalog.tableOf]'s [IllegalStateException]) is thrown, or, when
-     * [grouped] (a group of this one stream, [appendAll]), answered [AppendOutcome.Unwritable] with it.
+     * [grouped] (a group of this one stream, [appendAll]), answered [AppendOutcome.Unwritable] with it; so is a table
+     * gone under the statement (`42P01`) that the store then cannot make sure of again.
      */
     fun append(
         partition: Int,
@@ -67,15 +68,18 @@ internal class PostgresLogAppender(
         return try {
             dataSource.autoCommitted { connection ->
                 marks?.acquired()
-                try {
-                    catalog.tableOf(connection, stream.ref.type)
-                } catch (refused: IllegalStateException) {
-                    if (!grouped) throw refused
-                    return@autoCommitted AppendOutcome.Unwritable(refused)
-                }
+                val type = stream.ref.type
+                refusalOf(connection, type)?.let { return@autoCommitted refused(it, grouped) }
                 sent = true
-                catalog.withTable(connection, stream.ref.type) {
-                    appendIn(connection, it, partition, stream, transport, marks)
+                val table = catalog.tableOf(connection, type)
+                try {
+                    appendIn(connection, table, partition, stream, transport, marks)
+                } catch (failure: PSQLException) {
+                    // The table is gone: the statement ran nothing; make sure of it again, once ([withTable]).
+                    if (failure.sqlState != UNDEFINED_TABLE) throw failure
+                    catalog.forget(type.name, table)
+                    refusalOf(connection, type)?.let { return@autoCommitted refused(it, grouped) }
+                    appendIn(connection, catalog.tableOf(connection, type), partition, stream, transport, marks)
                 }
             }
         } catch (failure: SQLException) {
@@ -158,8 +162,10 @@ internal class PostgresLogAppender(
      *
      * **Unwritable**. A stream whose aggregate's table the store, as it now stands, cannot make sure of (the
      * [IllegalStateException] of [PostgresLogCatalog.tableOf]: a table missing under `ddl: validate`, a format or a
-     * registry record it cannot take) is [AppendOutcome.Unwritable] with it, and its chunk goes on with the other types;
-     * a chunk of such streams alone sends nothing.
+     * registry record it cannot take) is [AppendOutcome.Unwritable] with it, and its chunk goes on with the other
+     * types; a chunk of such streams alone sends nothing. A table gone under the statement (`42P01`) that the store
+     * then cannot make sure of again is answered so too, the chunk's other types appended again without it, and a
+     * statement that fails keeps each refused stream's answer.
      *
      * [marks], when the call is clocked: its first connection acquired, its first statement sent and its last
      * statement's result read, a definite abort's appends again among them.
@@ -190,45 +196,78 @@ internal class PostgresLogAppender(
      */
     private fun appendChunk(parts: List<Int>, group: List<Append>, marks: StoreCallMarks?): List<AppendOutcome> {
         var sent = false
+        // Outside the connection's block, so that a statement that fails keeps each refused stream's own answer.
+        val refusals = HashMap<AggregateType, IllegalStateException>()
         return try {
             dataSource.autoCommitted { connection ->
                 marks?.acquired()
-                val refusals = HashMap<AggregateType, IllegalStateException>()
-                val types = group.map { it.stream.ref.type }.distinct().filter { type ->
-                    try {
-                        catalog.tableOf(connection, type)
-                        true
-                    } catch (refused: IllegalStateException) {
-                        // A table the store, as it now stands, cannot make sure of: its type's streams alone fail.
-                        refusals[type] = refused
-                        false
-                    }
+                refuseIn(connection, group, refusals)
+                val appended = try {
+                    appendTaken(connection, parts, group, refusals, marks) { sent = true }
+                } catch (failure: PSQLException) {
+                    // A table is gone: the statement ran nothing ([withTable]); make sure of them again, once.
+                    if (failure.sqlState != UNDEFINED_TABLE) throw failure
+                    group.map { it.stream.ref.type }.distinct().filter { it !in refusals }
+                        .forEach { catalog.forget(it.name, catalog.tableOf(connection, it)) }
+                    refuseIn(connection, group, refusals)
+                    appendTaken(connection, parts, group, refusals, marks) { sent = true }
                 }
-                val taken = group.indices.filter { group[it].stream.ref.type !in refusals }
-                val outcomes = group.mapTo(ArrayList<AppendOutcome?>(group.size)) { entry ->
-                    refusals[entry.stream.ref.type]?.let { AppendOutcome.Unwritable(it) }
-                }
-                if (taken.isNotEmpty()) {
-                    val takenParts = taken.map { parts[it] }
-                    val takenGroup = taken.map { group[it] }
-                    sent = true
-                    val appended = try {
-                        appendGroupsIn(connection, takenParts, takenGroup, marks)
-                    } catch (failure: PSQLException) {
-                        // A table is gone: the statement ran nothing ([withTable]); make sure of them again, once.
-                        if (failure.sqlState != UNDEFINED_TABLE) throw failure
-                        types.forEach { catalog.forget(it.name, catalog.tableOf(connection, it)) }
-                        appendGroupsIn(connection, takenParts, takenGroup, marks)
-                    }
-                    appended.forEachIndexed { at, outcome -> outcomes[taken[at]] = outcome }
-                }
-                outcomes.map { checkNotNull(it) }
+                group.mapIndexed { at, entry -> unwritableOf(entry, refusals) ?: checkNotNull(appended[at]) }
             }
         } catch (failure: SQLException) {
             val outcome = unsentOrOutcome(failure, sent)
-            group.map { outcome }
+            group.map { unwritableOf(it, refusals) ?: outcome }
         }
     }
+
+    /** Adds to [refusals] each type of [group] whose table the store, as it now stands, cannot make sure of. */
+    private fun refuseIn(
+        connection: Connection,
+        group: List<Append>,
+        refusals: MutableMap<AggregateType, IllegalStateException>,
+    ) {
+        group.map { it.stream.ref.type }.distinct().filter { it !in refusals }.forEach { type ->
+            refusalOf(connection, type)?.let { refusals[type] = it }
+        }
+    }
+
+    /**
+     * The outcomes of [group]'s streams whose type is not in [refusals], in one statement ([appendGroupsIn]), [sending]
+     * told before it is sent; null for the refused streams, and no statement when every stream is.
+     */
+    private inline fun appendTaken(
+        connection: Connection,
+        parts: List<Int>,
+        group: List<Append>,
+        refusals: Map<AggregateType, IllegalStateException>,
+        marks: StoreCallMarks?,
+        sending: () -> Unit,
+    ): List<AppendOutcome?> {
+        val outcomes = arrayOfNulls<AppendOutcome>(group.size)
+        val taken = group.indices.filter { group[it].stream.ref.type !in refusals }
+        if (taken.isNotEmpty()) {
+            sending()
+            appendGroupsIn(connection, taken.map { parts[it] }, taken.map { group[it] }, marks)
+                .forEachIndexed { at, outcome -> outcomes[taken[at]] = outcome }
+        }
+        return outcomes.asList()
+    }
+
+    private fun unwritableOf(entry: Append, refusals: Map<AggregateType, IllegalStateException>): AppendOutcome? =
+        refusals[entry.stream.ref.type]?.let { AppendOutcome.Unwritable(it) }
+
+    /** [type]'s refusal: [PostgresLogCatalog.tableOf]'s [IllegalStateException], when the store cannot take it. */
+    private fun refusalOf(connection: Connection, type: AggregateType): IllegalStateException? =
+        try {
+            catalog.tableOf(connection, type)
+            null
+        } catch (refused: IllegalStateException) {
+            refused
+        }
+
+    /** [refusal] thrown, as an append alone throws it, or, when [grouped], answered [AppendOutcome.Unwritable]. */
+    private fun refused(refusal: IllegalStateException, grouped: Boolean): AppendOutcome =
+        if (grouped) AppendOutcome.Unwritable(refusal) else throw refusal
 
     /**
      * [group] in one statement, each stream of the partition in [parts] beside it: the single-partition statement

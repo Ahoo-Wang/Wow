@@ -252,7 +252,10 @@ internal class Batching(
                     val transport = member.attempt.transport(observations[at].trace, member.stream.rejection != null)
                     Append.of(member.stream, transport?.let(TransportCodec::encode))
                 }
-            )
+            ).onEach {
+                // An error the store answers is not settled per command: it leaves the batch, as when thrown.
+                if (it is AppendOutcome.Unwritable && it.cause !is Exception) throw it.cause
+            }
         } catch (
             @Suppress("TooGenericExceptionCaught") // Compensates whatever failed; each command fails with it.
             failure: Exception,

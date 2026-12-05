@@ -168,7 +168,7 @@ class PartitionAppendQueueTest {
         val refusal = IllegalStateException("The collection does not exist.")
         val refusing = object : EventLog by InMemoryEventLog(PARTITIONS) {
             override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
-                streams.map { AppendOutcome.Unwritable(refusal) }
+                streams.map { AppendOutcome.Unwritable.of(refusal) }
         }
         val queue = PartitionAppendQueue(refusing, AppendQueueOptions())
         val parent = LoggerFactory.getLogger("me.ahoo.wow.runtime.log") as Logger
@@ -176,8 +176,12 @@ class PartitionAppendQueueTest {
         parent.level = Level.DEBUG
         try {
             LoggedEvents(parent).use { logged ->
-                queue.append(stream(refsOfOnePartition(1).single(), 1))
-                    .assert().isEqualTo(AppendOutcome.Unwritable(refusal))
+                val (grouped, alone) = refsOfOnePartition(2)
+                queue.appendAll(listOf(Append.of(stream(grouped, 1))))
+                    .assert().containsExactly(AppendOutcome.Unwritable.of(refusal))
+                // An append alone keeps the log's contract: the refusal is thrown (or its recovered copy).
+                assertThrows<IllegalStateException> { runBlocking { queue.append(stream(alone, 1)) } }.message
+                    .assert().isEqualTo(refusal.message)
                 logged.messages.filter { it.contains("appends failed") }.assert().isEmpty()
             }
         } finally {

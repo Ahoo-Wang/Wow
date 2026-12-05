@@ -342,9 +342,10 @@ class KernelBatchSettlementTest {
     @Test
     fun `a stream the store cannot take as it stands answers each command as an append that throws it`() = runTest {
         // #7622: each stream of the batch is answered with what the append alone throws, settled as that thrown failure.
+        // Unwritable first: the cached state it leaves is the thrown case's to start from.
         listOf<(Exception) -> Unit>(
-            { cause -> log.failure = cause },
             { cause -> log.script = { streams -> streams.map { AppendOutcome.Unwritable(cause) } } },
+            { cause -> log.failure = cause },
         ).forEach { refuse ->
             undone.clear()
             create()
@@ -375,9 +376,10 @@ class KernelBatchSettlementTest {
     @Test
     fun `a stream of one command the store cannot take answers it with its own undo's failure, as a thrown one`() =
         runTest {
+            // Unwritable first: the cached state it leaves is the thrown case's to start from.
             listOf<(Exception) -> Unit>(
-                { cause -> log.failure = cause },
                 { cause -> log.script = { streams -> streams.map { AppendOutcome.Unwritable(cause) } } },
+                { cause -> log.failure = cause },
             ).forEach { refuse ->
                 create()
                 undoFailures["a"] = IllegalStateException("undo-a")
@@ -392,6 +394,26 @@ class KernelBatchSettlementTest {
                 outcomes[1].assert().isEqualTo(BatchOutcome.Again)
             }
         }
+
+    @Test
+    fun `a stream the store cannot take for an error leaves the batch as that error thrown`() = runTest {
+        // An Error is not settled per command: thrown by the append, it leaves the batch; answered, the same.
+        val ends = listOf<(Error) -> Unit>(
+            { cause -> log.script = { streams -> streams.map { AppendOutcome.Unwritable.of(cause) } } },
+            { cause -> log.failure = cause },
+        ).map { refuse ->
+            undone.clear()
+            create()
+            val cause = Error("The store is out of order.")
+            refuse(cause)
+            val thrown = runCatching { kernel.executeBatch(model, listOf(queued("a"), queued("b"))) }.exceptionOrNull()
+            log.failure = null
+            log.script = null
+            Triple(thrown?.javaClass, thrown?.message, undone.toList())
+        }
+        ends[0].first.assert().isEqualTo(Error::class.java)
+        ends[0].assert().isEqualTo(ends[1])
+    }
 
     @Test
     fun `a command alone whose stream the store cannot take fails with it, its own undo's failure in it`() = runTest {
@@ -521,7 +543,7 @@ class KernelBatchSettlementTest {
      * append answers [alone] or throws [aloneFailure], and whose readEntries fails with [readFailure], when set.
      */
     private class ScriptedLog(private val delegate: EventLog = InMemoryEventLog()) : EventLog by delegate {
-        var failure: Exception? = null
+        var failure: Throwable? = null
         var script: (suspend (List<Append>) -> List<AppendOutcome>)? = null
         var readFailure: Exception? = null
 

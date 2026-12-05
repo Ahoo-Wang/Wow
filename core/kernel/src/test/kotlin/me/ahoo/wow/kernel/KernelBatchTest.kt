@@ -176,6 +176,37 @@ class KernelBatchTest {
     }
 
     @Test
+    fun `a stream the store cannot take fails every command of the batch and drops the state, as a throw does`() =
+        runTest {
+            // #7622: every member Unwritable (one aggregate, one type) settles as the thrown refusal, the state included.
+            create()
+            val cause = IllegalStateException("The collection does not exist.")
+            log.unwritable = cause
+            val outcomes = batch(queued(AddItem("a", 1)), queued(AddItem("b", 1)))
+            outcomes.forEach { (it as BatchOutcome.Failed).failure.assert().isSameAs(cause) }
+            states.states[ref].assert().isNull()
+            log.unwritable = null
+            batch(queued(AddItem("a", 1)))[0].version().assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `a stream the store cannot take behind a committed one fails alone and drops the state it evolved`() =
+        runTest {
+            // A log that answers one aggregate's streams in part Unwritable: the state cached is the committed one's.
+            create()
+            val cause = IllegalStateException("The collection does not exist.")
+            log.unwritable = cause
+            log.unwritableFrom = 1
+            val outcomes = batch(queued(AddItem("a", 1)), queued(AddItem("b", 1)))
+            outcomes[0].version().assert().isEqualTo(2)
+            (outcomes[1] as BatchOutcome.Failed).failure.assert().isSameAs(cause)
+            states.states[ref]?.version?.assert()?.isEqualTo(2)
+            log.unwritable = null
+            batch(queued(AddItem("c", 1)))[0].version().assert().isEqualTo(3)
+            (checkNotNull(states.states[ref]).state as CartState).items.assert().isEqualTo(mapOf("a" to 1, "c" to 1))
+        }
+
+    @Test
     fun `a command sent for a schedule ends the batch, and runs next alone`() = runTest {
         create()
         val due = ScheduleContext("$ref#remind@1", "remind", 1, 0L).headers()
@@ -271,16 +302,25 @@ class KernelBatchTest {
     data class TallyAdded(val amount: Int)
 
     /**
-     * Records the streams of each appendAll; fails it with [failure] when set, and refuses each of its streams with
-     * [refusal] when set, as a backend that rejects a write it will never take answers.
+     * Records the streams of each appendAll; fails it with [failure] when set, refuses each of its streams with
+     * [refusal] when set, as a backend that rejects a write it will never take answers, and answers each
+     * [AppendOutcome.Unwritable] with [unwritable] when set, from the [unwritableFrom]th stream on, as a backend that
+     * cannot take the type as it stands.
      */
     private class RecordingLog(private val delegate: EventLog = InMemoryEventLog()) : EventLog by delegate {
         val groups = mutableListOf<List<EventStreamRecord>>()
         var failure: Exception? = null
         var refusal: Exception? = null
+        var unwritable: Exception? = null
+        var unwritableFrom = 0
 
         override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
             failure?.let { throw it }
+            unwritable?.let { cause ->
+                val taken = streams.take(unwritableFrom)
+                groups += taken.map { it.stream }
+                return delegate.appendAll(taken) + streams.drop(unwritableFrom).map { AppendOutcome.Unwritable.of(cause) }
+            }
             refusal?.let { cause -> return streams.map { AppendOutcome.Rejected(cause) } }
             groups += streams.map { it.stream }
             return delegate.appendAll(streams)
