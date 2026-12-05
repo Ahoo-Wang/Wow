@@ -64,6 +64,9 @@ internal object WrittenShapes {
         // Read through the introspector (JacksonReads), as the ignorals Jackson finds: the code names them as the outer
         // classes of the values it reads (JsonIgnoreProperties.Value), which the inventory's scan finds.
         "${ANNOTATION}JsonIgnoreProperties" to setOf(Shape.IGNORAL),
+        // The model's inclusion of a property (WrittenModel) is the writer's JsonInclude.Include: an unclassed shape,
+        // read from the writer's state, named as the outer class of the value the walk reads.
+        "${ANNOTATION}JsonInclude" to emptySet(),
         "${ANNOTATION}JsonIncludeProperties" to setOf(Shape.IGNORAL),
         "${ANNOTATION}JsonKey" to setOf(Shape.CONTAINER),
         "${ANNOTATION}JsonProperty" to setOf(Shape.ACCESS),
