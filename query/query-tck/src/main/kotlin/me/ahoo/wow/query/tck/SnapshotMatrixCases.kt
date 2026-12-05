@@ -202,7 +202,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     @Test
     fun `matrix - ANY, FIRST and LAST answer a tie by the record's key, the aggregate id first`() = blocking {
         // Stored out of the key's order, two aggregate ids in two tenants, every quantity tied. The least key, "0",
-        // holds no name nor status, and the greatest, "e", no status: each metric skips them.
+        // holds a null name and no status, and the greatest, "e", no status: each metric skips them.
         val fixture = given(
             listOf(
                 snapshot("c", """{"name":"A","status":"S3","quantity":5}"""),
@@ -212,7 +212,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
                 snapshot("a", """{"name":"M","status":"S0","quantity":5}"""),
                 snapshot("d", """{"name":"A","status":"S5","quantity":5}""", tenantId = OTHER_TENANT),
                 snapshot("d", """{"name":"A","status":"S4","quantity":5}"""),
-                snapshot("0", """{"quantity":5}"""),
+                snapshot("0", """{"name":null,"quantity":5}"""),
             ),
         )
         cell(SnapshotMatrixKnown.TIES_BY_KEY) {

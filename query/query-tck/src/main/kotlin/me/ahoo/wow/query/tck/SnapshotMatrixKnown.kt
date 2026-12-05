@@ -134,8 +134,8 @@ internal object SnapshotMatrixKnown {
             "inner desc {bucket:20,d:2,n:1,sku:null,status:null}",
             "inner desc {bucket:0,d:2,n:1,sku:null,status:null}",
         ),
-        // ANY: a/tenant's name ("0" holds none); FIRST: a/tenant (key a, then tenant before tenant2); LAST: d/tenant2,
-        // the greatest key holding a status ("e" holds none).
+        // ANY: a/tenant's name ("0" holds a null one); FIRST: a/tenant (key a, then tenant before tenant2);
+        // LAST: d/tenant2, the greatest key holding a status ("e" holds none).
         TIES_BY_KEY.key to rows("{any:\"M\",first:\"S0\",last:\"S5\"}"),
         // Record a before c by its key: its one element's sku.
         ANY_IN_ELEMENTS.key to rows("{any:\"Q\"}"),
