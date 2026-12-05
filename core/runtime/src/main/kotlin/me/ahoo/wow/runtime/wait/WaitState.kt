@@ -48,17 +48,29 @@ import me.ahoo.wow.api.result.Stage
  * the wait ended, and [carry] puts them on its results at the later hops: the default wait, which ends at the
  * snapshot, answers them too. A duplicate request was not decided again, so it has none to carry. So that every later
  * hop has them to carry, a command's SUCCEEDED result at a HANDLED hop of the plan applies only once its result at
- * COMMITTED reached the wait: one that comes first, as a subscription that handles the commit before the append returns signals it, is
- * held until then, whichever path brings either (#7896). A held hop proves its command committed: a failure of that
- * command that comes before its commit (an outcome its node could not learn) applies after it. A commit that never
- * comes (its signal lost, or not sent after a technical failure) does not hold the wait past its deadline: [release]
- * applies what it held then, as reached.
+ * COMMITTED reached the wait: one that comes first, as a subscription that handles the commit before the append
+ * returns signals it, is held until then, whichever path brings either (#7896). A held hop proves its command
+ * committed: a failure of that command that comes before its commit (an outcome its node could not learn) applies
+ * after it. A hold is short ([holding]): a commit that does not come within [HOLD_GRACE_MILLIS] (its signal lost, or
+ * not sent after a technical failure) does not hold the wait longer, and [release] applies what was held then, as
+ * reached, as it would have applied at once without the hold.
  *
  * A duplicate of the root command is not signalled again: once its result at COMMITTED applied, with the later hop it
  * reached at once (handed over before it, and buffered until then), the wait ends there unless that hop ended it
  * already: the duplicate stops at its last known hop, whichever path brought it (the node's own settlement, or a
  * signal of the owner that ran a command sent through a command topic).
  */
+/**
+ * How long a later hop is held for its command's commit, at most ([WaitState.holding]), unless the wait's deadline
+ * comes first. A commit that follows its hop arrives within milliseconds: on the node that ran the command, at once;
+ * from another node, in the [SignalSender] request sent right after the hop's. The HTTP sender's defaults bound a
+ * late one: its first retry, after a transient failure or an origin that answers busy, comes 50 ms after the failed
+ * request, and its fifth and last attempt after 750 ms of backoff in all. A commit not there by then was dropped (or
+ * its request hangs until the 1 s connect timeout, whose retry may still come): the held hop is answered as reached,
+ * without the commit's results, as it was before the hold.
+ */
+internal const val HOLD_GRACE_MILLIS: Long = 1_000
+
 internal class WaitState(private val hops: List<Hop>, private val rootCommandId: String) {
     private var index = 0
     private var generation: Set<String> = setOf(rootCommandId)
@@ -77,8 +89,8 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
      */
     private val committed = HashSet<String>()
 
-    /** Whether the deadline passed: a later hop no longer waits for its command's commit ([release]). */
-    private var released = false
+    /** The commands whose held later hops were [release]d: their later hops no longer wait for their commit. */
+    private var released: MutableSet<String>? = null
 
     /**
      * The last hop reached: the last completed hop, or the root command's furthest stage when it is further and no saga
@@ -127,14 +139,19 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
         return completed
     }
 
+    /** Whether a later hop is [held] for its command's commit: [Waiting] then gives the commit a grace to come. */
+    val holding: Boolean get() = buffered?.any(::held) == true
+
     /**
-     * The deadline passed while the wait goes on: applies the later hops held for a commit that has not come, as
-     * reached, and returns the results they completed; the wait then ends with a timeout unless they ended it.
+     * The grace, or the deadline, passed while the wait goes on: applies the later hops held for a commit that has not
+     * come, as reached, and returns the results they completed. Their commands' later hops no longer wait for their
+     * commit; a commit that comes after changes nothing it applied.
      */
     fun release(): List<CommandResult> {
-        released = true
+        val holders = buffered?.filter(::held)?.mapTo(HashSet()) { it.commandId } ?: return emptyList()
+        (released ?: HashSet<String>().also { released = it }) += holders
         val completed = ArrayList<CommandResult>()
-        reapply(buffered != null, completed)
+        reapply(holders.isNotEmpty(), completed)
         return completed
     }
 
@@ -161,8 +178,8 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
      * and a failure ends the wait at once: neither waits for the commit's results.
      */
     private fun held(result: CommandResult): Boolean =
-        !released && result.status == CommandResult.Status.SUCCEEDED && result.hop.stage == Stage.HANDLED &&
-            result.hop in hops && result.commandId !in committed
+        result.status == CommandResult.Status.SUCCEEDED && result.hop.stage == Stage.HANDLED && result.hop in hops &&
+            result.commandId !in committed && released?.contains(result.commandId) != true
 
     /**
      * Buffers [result] when it cannot apply yet: its command belongs to a generation not known yet, or it is a later

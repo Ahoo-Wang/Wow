@@ -48,6 +48,10 @@ import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import java.util.concurrent.FutureTask
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -87,10 +91,22 @@ class WaitHandedResultsTest {
         signalTime = 1L,
     )
 
-    /** A wait of [hops] for the command `root`, its results taken as its waiter takes them. */
-    private class Wait(hops: List<Hop>) {
+    /**
+     * A wait of [hops] for the command `root`, its deadline [deadlineIn] ms from now, its results taken as its waiter
+     * takes them. The ends of its holds are scheduled on [holdEnds], which a row runs itself ([grace]).
+     */
+    private class Wait(hops: List<Hop>, deadlineIn: Long = 10_000) {
         private val registry = WaitRegistry()
-        private val waiting = checkNotNull(registry.register("w-1", hops, "root"))
+
+        /** Each hold's end as scheduled: its delay and its task. */
+        val holdEnds = ArrayList<Pair<Long, FutureTask<Unit>>>()
+        private val deadlines = WaitDeadlines { delay, task -> FutureTask(task, Unit).also { holdEnds += delay to it } }
+        private val clock = Clock.fixed(Instant.ofEpochMilli(0), ZoneOffset.UTC)
+        private val waiting =
+            checkNotNull(registry.register("w-1", hops, "root", grace = Grace(deadlines, deadlineIn, clock)))
+
+        /** The ends of holds still scheduled: neither run nor cancelled. */
+        val scheduled: Int get() = holdEnds.count { !it.second.isDone }
 
         /** What the waiter emitted, each result carried when it took it. */
         val emitted = ArrayList<CommandResult>()
@@ -104,6 +120,17 @@ class WaitHandedResultsTest {
         fun settle(vararg results: CommandResult) {
             results.forEach { waiting.offer(it) }
             drain()
+        }
+
+        /** The grace of the hold passes: its scheduled end runs. */
+        fun grace() {
+            holdEnds.single { !it.second.isDone }.second.run()
+            drain()
+        }
+
+        /** The waiter leaves, as its stream ends or its caller cancels. */
+        fun leave() {
+            registry.remove("w-1")
         }
 
         fun expire() {
@@ -165,15 +192,74 @@ class WaitHandedResultsTest {
             wait.settle(result("root", committed, results = put))
             wait.emitted.single().results.assert().isEqualTo(put)
         },
-        Row("a commit that never comes holds the wait until its deadline only, then answers what main answered") {
+        Row("a commit within the grace: the held hop carries its results, and the grace's end is cancelled") {
+            val wait = Wait(listOf(snapshot))
+            wait.settle(result("root", accepted))
+            wait.signal(result("root", snapshot, snapshotFunction))
+            wait.holdEnds.map { it.first }.assert().containsExactly(HOLD_GRACE_MILLIS)
+            wait.settle(result("root", committed, results = put))
+            wait.emitted.single().results.assert().isEqualTo(put)
+            wait.scheduled.assert().isZero()
+        },
+        Row("no commit within the grace: released at the grace, not the deadline, answering what main answered") {
             val wait = Wait(listOf(snapshot))
             wait.settle(result("root", accepted))
             val signalled = result("root", snapshot, snapshotFunction, results = mapOf("own" to 1))
             wait.signal(signalled)
-            wait.emitted.assert().describedAs("held for the commit until the deadline").isEmpty()
-            wait.expire()
+            wait.emitted.assert().describedAs("held for the commit").isEmpty()
+            wait.grace()
             // The signalled result itself, as main answered it at once: its stage, status and the results it carried.
             wait.emitted.single().assert().isEqualTo(signalled)
+        },
+        Row("a commit after the release changes nothing, as a signal after an answer does") {
+            val wait = Wait(listOf(snapshot))
+            wait.settle(result("root", accepted))
+            val signalled = result("root", snapshot, snapshotFunction)
+            wait.signal(signalled)
+            wait.grace()
+            wait.signal(result("root", committed, results = put))
+            wait.emitted.single().assert().isEqualTo(signalled)
+        },
+        Row("a release that leaves the wait going: the commit after it changes nothing, the next hold has its grace") {
+            val wait = Wait(listOf(saga, snapshot))
+            wait.settle(result("root", accepted))
+            val held = result("root", saga, sagaFunction, derived = listOf("d-1"))
+            wait.signal(held)
+            wait.grace()
+            wait.signal(result("root", committed, results = put))
+            wait.signal(result("d-1", snapshot, snapshotFunction))
+            wait.holdEnds.size.assert().describedAs("a grace for each hold").isEqualTo(2)
+            wait.signal(result("d-1", committed, results = mapOf("d" to 1)))
+            wait.emitted.map { it.commandId to it.hop }.assert().containsExactly("root" to saga, "d-1" to snapshot)
+            wait.emitted.first().assert().isEqualTo(held)
+            wait.emitted.last().results.assert().isEqualTo(mapOf("d" to 1))
+        },
+        Row("a deadline shorter than the grace: the hold ends at the deadline, answering what main answered") {
+            val wait = Wait(listOf(snapshot), deadlineIn = 300)
+            wait.settle(result("root", accepted))
+            val signalled = result("root", snapshot, snapshotFunction)
+            wait.signal(signalled)
+            wait.holdEnds.map { it.first }.assert().containsExactly(300L)
+            wait.expire()
+            wait.emitted.single().assert().isEqualTo(signalled)
+            wait.scheduled.assert().isZero()
+        },
+        Row("no hold's end outlives its wait: one per wait, cancelled at a failure, the deadline, or a leave") {
+            fun held(vararg derived: String) = Wait(listOf(saga, snapshot)).apply {
+                settle(result("root", accepted), result("root", committed))
+                signal(result("root", saga, sagaFunction, derived = derived.toList()))
+                derived.forEach { signal(result(it, snapshot, snapshotFunction)) }
+            }
+            val failed = held("d-1", "d-2")
+            failed.holdEnds.size.assert().describedAs("one for the wait's holds").isEqualTo(1)
+            failed.signal(result("d-2", committed).failed("shop.order.locked", "locked"))
+            failed.scheduled.assert().describedAs("after a failure").isZero()
+            val expired = held("d-1")
+            expired.expire()
+            expired.scheduled.assert().describedAs("after the deadline").isZero()
+            val left = held("d-1")
+            left.leave()
+            left.scheduled.assert().describedAs("after the waiter left").isZero()
         },
         Row("a plan that names no later hop answers at its commit, though a later hop's signal came first") {
             val wait = Wait(listOf(committed))
