@@ -53,6 +53,13 @@ interface RunnerState extends ManagerTag {
   outcomes: ReadonlyMap<string, Outcome>;
   /** The key of the one write in flight; see `CommandRunner.pending`. */
   pending: string | null;
+  /**
+   * The outcomes raised under the same engine's other definitions, by
+   * definition id. A command under another definition leaves them held
+   * rather than dropping them: their handles stay in the engine, and an
+   * `unknown` among them refuses the next write to its view (#8104).
+   */
+  kept: ReadonlyMap<string, ReadonlyMap<string, Outcome>>;
 }
 
 /** State belonging to no inputs, which is also how other inputs' state reads. */
@@ -61,7 +68,52 @@ const NOTHING_RUN: RunnerState = {
   definitionId: '',
   outcomes: NO_OUTCOMES,
   pending: null,
+  kept: new Map(),
 };
+
+/** The outcomes `state` holds for the inputs `tag`, wherever it keeps them. */
+function outcomesFor(
+  state: RunnerState,
+  tag: ManagerTag,
+): ReadonlyMap<string, Outcome> {
+  if (sameTag(state, tag)) return state.outcomes;
+  return state.engine === tag.engine
+    ? (state.kept.get(tag.definitionId) ?? NO_OUTCOMES)
+    : NO_OUTCOMES;
+}
+
+/**
+ * `state` with the outcomes of `tag` replaced by `outcomes`, wherever it
+ * keeps them; `null` when they belong to an engine it no longer serves.
+ */
+function withOutcomesFor(
+  state: RunnerState,
+  tag: ManagerTag,
+  outcomes: ReadonlyMap<string, Outcome>,
+): RunnerState | null {
+  if (sameTag(state, tag)) return { ...state, outcomes };
+  if (state.engine !== tag.engine) return null;
+  const kept = new Map(state.kept);
+  if (outcomes.size > 0) kept.set(tag.definitionId, outcomes);
+  else kept.delete(tag.definitionId);
+  return { ...state, kept };
+}
+
+/**
+ * `state` tagged with `tag`: the outcomes it held go to `kept`, and those
+ * kept for `tag` come back. A new engine starts from nothing.
+ */
+function retagged(state: RunnerState, tag: ManagerTag): RunnerState {
+  if (sameTag(state, tag)) return state;
+  if (state.engine !== tag.engine)
+    return { ...NOTHING_RUN, ...tag, kept: new Map() };
+  const kept = new Map(state.kept);
+  if (state.outcomes.size > 0) kept.set(state.definitionId, state.outcomes);
+  else kept.delete(state.definitionId);
+  const outcomes = kept.get(tag.definitionId) ?? NO_OUTCOMES;
+  kept.delete(tag.definitionId);
+  return { ...tag, outcomes, pending: null, kept };
+}
 
 /**
  * What a command tells the runner about itself, beyond what it writes.
@@ -145,9 +197,14 @@ export function useCommandRunner(
     [definitionId, engine],
   );
 
-  // State raised under other inputs is about rows this render does not list,
-  // so it reads as nothing rather than being shown against these ones.
-  const own = owns(state) ? state : NOTHING_RUN;
+  // State raised under other inputs is about rows this render does not
+  // list; what it kept for these inputs is shown, with nothing in flight.
+  const own = owns(state)
+    ? state
+    : {
+        outcomes: outcomesFor(state, { engine, definitionId }),
+        pending: null,
+      };
 
   const commit = useCallback((next: RunnerState): void => {
     live.current = next;
@@ -158,21 +215,23 @@ export function useCommandRunner(
     (key: string, outcome: Outcome | null): void => {
       const current = live.current;
       // A completion from inputs the hook has moved on from answers for a
-      // row the list no longer holds; it must not land on the new one.
-      if (!owns(current)) return;
-      const next = withOutcome(current.outcomes, key, outcome);
+      // row the list no longer holds: it lands with those inputs' outcomes,
+      // never on the new rows.
+      const tag = { engine, definitionId };
+      const next = withOutcome(outcomesFor(current, tag), key, outcome);
       if (next === null) return;
-      commit({ ...current, outcomes: next });
+      const updated = withOutcomesFor(current, tag, next);
+      if (updated) commit(updated);
     },
-    [commit, owns],
+    [commit, definitionId, engine],
   );
 
   const held = useCallback(
     (key: string): Outcome | null => {
       const current = live.current;
-      return owns(current) ? (current.outcomes.get(key) ?? null) : null;
+      return outcomesFor(current, { engine, definitionId }).get(key) ?? null;
     },
-    [owns],
+    [definitionId, engine],
   );
 
   const execute = useCallback(
@@ -197,14 +256,12 @@ export function useCommandRunner(
           // Already settled, which is the state this wanted it in.
         }
       }
-      // Claiming the slot also tags it: a command under new inputs starts
-      // from nothing rather than inheriting the outcomes of the old ones.
-      const current = live.current;
-      commit(
-        owns(current)
-          ? { ...current, pending: key }
-          : { engine, definitionId, outcomes: NO_OUTCOMES, pending: key },
-      );
+      // Claiming the slot also tags it: a command under new inputs keeps
+      // the old ones' outcomes aside and takes up its own (`retagged`).
+      commit({
+        ...retagged(live.current, { engine, definitionId }),
+        pending: key,
+      });
       try {
         await command();
         // It landed: nothing is left to recover, and the list it changed —
