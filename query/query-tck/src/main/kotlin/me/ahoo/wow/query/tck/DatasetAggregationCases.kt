@@ -256,6 +256,39 @@ abstract class DatasetAggregationCases internal constructor() : DatasetRecordCas
     }
 
     @Test
+    fun `a tie at the cut edge keeps the groups in key order, and the running value there sums the kept rows`() =
+        blocking {
+            // Beijing and Hangzhou hold two orders each, Shanghai one: each limit cuts between the tied groups (#8012).
+            // The cut's order (the sort, then the groups ascending) and the running window's order (its field, then
+            // the groups ascending) are one, so the running value at the last kept row holds exactly the kept rows.
+            fun cut(direction: Sort.Direction, limit: Int) = AggregationQuery(
+                filter = EqualFilter(TENANT_COLUMN, "t1"),
+                groupBy = listOf(AggregationGroup.Terms(CITY, "city")),
+                metrics = listOf(
+                    AggregationMetric.Count("orders"),
+                    AggregationMetric.Derived(
+                        "running",
+                        DerivedExpression.Running("orders", Sort(QueryField("orders"), direction)),
+                    ),
+                ),
+                sort = listOf(Sort(QueryField("orders"), direction)),
+                limit = limit,
+            )
+            listOf(false, true).forEach { residual ->
+                val descending = orders.aggregate(cut(Sort.Direction.DESC, 1), residual)
+                descending.map { it.path("city").stringValue() }.assert().containsExactly("Beijing")
+                descending.map { it.get("running").asDouble() }.assert().containsExactly(2.0)
+                val ascending = orders.aggregate(cut(Sort.Direction.ASC, 2), residual)
+                ascending.map { it.path("city").stringValue() }.assert().containsExactly("Shanghai", "Beijing")
+                ascending.map { it.get("running").asDouble() }.assert().containsExactly(1.0, 3.0)
+                listOf(descending, ascending).forEach { kept ->
+                    kept.last().get("running").asDouble().assert()
+                        .isEqualTo(kept.sumOf { it.get("orders").asDouble() })
+                }
+            }
+        }
+
+    @Test
     fun `previous reads the earlier period over the shifted range`() = blocking {
         val rows = orders.aggregate(
             AggregationQuery(

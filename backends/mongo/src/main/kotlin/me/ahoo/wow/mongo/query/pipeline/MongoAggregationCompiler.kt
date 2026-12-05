@@ -134,16 +134,8 @@ internal object MongoAggregationCompiler {
                             Accumulators.sum(metric.alias, Document("\$cond", listOf(guard, 1, 0)))
                         },
                     )
-                    is AggregationMetric.Any -> {
-                        val field = admitted.path(metric.field)
-                        add(
-                            if (guard == null) {
-                                Accumulators.max(metric.alias, "\$$field")
-                            } else {
-                                Accumulators.max(metric.alias, Document("\$cond", listOf(guard, "\$$field", null)))
-                            },
-                        )
-                    }
+                    is AggregationMetric.Any ->
+                        add(anyAccumulator(query.metrics.indexOf(metric), metric, admitted, tieBreakers))
                     is AggregationMetric.Numeric -> {
                         val nullGuarded = metric.function == AggregationFunction.MIN ||
                             metric.function == AggregationFunction.MAX
@@ -208,16 +200,23 @@ internal object MongoAggregationCompiler {
     }
 
     /**
-     * Marks, for every FIRST / LAST metric, whether each record takes part: it has the value and the ordering
-     * field, and passes the metric filter. `$top` / `$bottom` sort by that mark first, so a qualifying record wins
-     * whenever the group has one.
+     * Marks, for every ANY, FIRST and LAST metric, whether each record takes part: it has the value (and, for FIRST
+     * and LAST, the ordering field), and passes the metric filter. `$top` / `$bottom` sort by that mark first, so a
+     * qualifying record wins whenever the group has one.
      */
     private fun edgeCandidates(query: AggregationQuery, admitted: AdmittedQuery<AggregationQuery>): Bson? {
-        val marks = query.metrics.withIndex().filter { it.value is AggregationMetric.Edge }.map { (index, metric) ->
-            metric as AggregationMetric.Edge
+        val marks = query.metrics.withIndex().filter {
+            it.value is AggregationMetric.Edge || it.value is AggregationMetric.Any
+        }.map { (index, metric) ->
             val conditions = buildList {
-                add(present(admitted.path(metric.field)))
-                add(present(admitted.path(checkNotNull(metric.orderBy))))
+                when (metric) {
+                    is AggregationMetric.Edge -> {
+                        add(present(admitted.path(metric.field)))
+                        add(present(admitted.path(checkNotNull(metric.orderBy))))
+                    }
+                    is AggregationMetric.Any -> add(present(admitted.path(metric.field)))
+                    else -> Unit
+                }
                 metricFilter(metric, admitted)?.toGuardCondition()?.let(::add)
             }
             Field(edgeMark(index), Document("\$cond", listOf(Document("\$and", conditions), 1, 0)))
@@ -255,6 +254,26 @@ internal object MongoAggregationCompiler {
             .forEach { sortBy.append(it, 1) }
         val accumulator = Document("sortBy", sortBy).append("output", output)
         return BsonField(metric.alias, Document(if (first) "\$top" else "\$bottom", accumulator))
+    }
+
+    /**
+     * ANY is a FIRST by the record's key (#7899): the top record by (mark desc, then the tie-breakers, the aggregate
+     * ID first), computed inside the group.
+     */
+    private fun anyAccumulator(
+        index: Int,
+        metric: AggregationMetric.Any,
+        admitted: AdmittedQuery<AggregationQuery>,
+        tieBreakers: List<String>,
+    ): BsonField {
+        val mark = edgeMark(index)
+        val output = Document(
+            "\$cond",
+            listOf(Document("\$eq", listOf("\$$mark", 1)), "\$${admitted.path(metric.field)}", null),
+        )
+        val sortBy = Document(mark, -1)
+        tieBreakers.forEach { sortBy.append(it, 1) }
+        return BsonField(metric.alias, Document("\$top", Document("sortBy", sortBy).append("output", output)))
     }
 
     private fun edgeMark(index: Int): String = "__wow_edge_$index"

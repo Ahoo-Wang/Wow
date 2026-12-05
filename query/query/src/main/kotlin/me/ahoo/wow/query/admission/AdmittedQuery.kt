@@ -26,6 +26,7 @@ import me.ahoo.wow.query.resolve.ResolvedField
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
+import me.ahoo.wow.query.schema.aggregationTieKey
 import java.time.Duration
 import java.util.IdentityHashMap
 
@@ -85,6 +86,16 @@ class AdmittedQuery<out Q : Any> internal constructor(
         is AndFilter -> filter.operands.flatMap(::tenantsRequiredBy)
         else -> emptyList()
     }
+
+    /**
+     * The physical fields that order the records an ANY, FIRST or LAST metric chooses among, after the metric's own
+     * order ([aggregationTieKey]): a snapshot's aggregate id, then tenant; a stream's aggregate id, tenant and
+     * version; a dataset's id. Empty for a model without an identity, whose ties are in no stated order. A key field
+     * the store cannot sort by (one with no SORT binding) is left out, and the rest order the tie.
+     */
+    @InternalWowApi
+    val aggregationTieKey: List<QueryField<*>>
+        get() = schema.aggregationTieKey().mapNotNull { schema.field(it)?.binding(QueryCapability.SORT)?.physicalField }
 
     /** The resolution of one field reference of [query], by the identity of its [QueryField] instance. */
     fun field(reference: QueryField<*>): ResolvedField = resolved(reference)

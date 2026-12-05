@@ -72,6 +72,7 @@ public abstract class me/ahoo/wow/query/tck/DatasetAggregationCases : me/ahoo/wo
 	public final fun a plain decimal column's sum, average, least and greatest are in its decimals, or doubles where listed ()V
 	public final fun a subnormal constant over a decimal column is computed, or the query refused where listed ()V
 	public final fun a sum and an average over an expression of a decimal column are doubles on every backend ()V
+	public final fun a tie at the cut edge keeps the groups in key order, and the running value there sums the kept rows ()V
 	public final fun date histograms key buckets by the local start of the unit ()V
 	public final fun first and last pick among the records that hold a value ()V
 	public final fun groups count, sum, average, bound, distinct-count and pick the first and last records ()V
@@ -130,6 +131,7 @@ public final class me/ahoo/wow/query/tck/DatasetDateBucketCases$Companion {
 }
 
 public abstract class me/ahoo/wow/query/tck/DatasetMatrixCases : me/ahoo/wow/query/tck/DatasetDateBucketCases {
+	public final fun matrix - ANY, FIRST and LAST answer a tie by the dataset's identity ()V
 	public final fun matrix - a HAVING at a decimal sum a double cannot hold ()V
 	public final fun matrix - a NUL and an unpaired surrogate in a literal match on a string column ()V
 	public final fun matrix - a histogram over a decimal column at a fractional interval ()V
@@ -221,6 +223,7 @@ public abstract class me/ahoo/wow/query/tck/EventAnalyticsCases : me/ahoo/wow/qu
 }
 
 public abstract class me/ahoo/wow/query/tck/EventMatrixCases : me/ahoo/wow/query/tck/EventAnalyticsCases {
+	public final fun matrix - ANY, FIRST and LAST answer a tie across tenants by the aggregate id first ()V
 	public final fun matrix - exists and not-exists of a stream's owner, space, operator and access ()V
 	public final fun matrix - the known differences name its rows and this column, each an answer the rule refuses ()V
 }
@@ -447,6 +450,10 @@ public abstract class me/ahoo/wow/query/tck/SnapshotKeysetCases : me/ahoo/wow/qu
 }
 
 public abstract class me/ahoo/wow/query/tck/SnapshotMatrixCases : me/ahoo/wow/query/tck/SnapshotValueComparisonCases {
+	public final fun matrix - ANY inside elements is the first element by the record's key ()V
+	public final fun matrix - ANY, FIRST and LAST answer a tie by the record's key, the aggregate id first ()V
+	public final fun matrix - FIRST and LAST inside elements answer a tie by the record's key ()V
+	public final fun matrix - a HAVING at a sum equal to a decimal operand ()V
 	public final fun matrix - a HAVING at a sum past 2^53 and at a decimal boundary ()V
 	public final fun matrix - a NUL and an unpaired surrogate in a literal match ()V
 	public final fun matrix - a TERMS search with a leading minus and quoted text ()V

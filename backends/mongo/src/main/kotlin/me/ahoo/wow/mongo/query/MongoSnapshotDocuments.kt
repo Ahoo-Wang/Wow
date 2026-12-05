@@ -161,7 +161,10 @@ internal interface MongoQueryDocuments {
     /** The stored fields that end a list's or an offset page's sort so its order is total, in its last field's direction. */
     val tieBreakers: List<String>
 
-    /** The stored fields, ascending, that order the documents tied on a `FIRST` / `LAST` metric's ordering field. */
+    /**
+     * The stored fields, ascending, that order the documents tied on a `FIRST` / `LAST` metric's ordering field, and
+     * the documents an `ANY` chooses among: the record's key, its aggregate id first.
+     */
     val edgeTieBreakers: List<String>
 
     /**

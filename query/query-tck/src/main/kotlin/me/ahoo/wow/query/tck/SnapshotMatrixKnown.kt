@@ -42,8 +42,23 @@ internal object SnapshotMatrixKnown {
      */
     val DECIMAL_HISTOGRAM = QueryMatrixRow("decimal-histogram-fractional")
 
+    /** #7899 and #7933: ANY, FIRST and LAST answer a tie by the record's key, the aggregate id first. */
+    val TIES_BY_KEY = QueryMatrixRow("ties-by-key")
+
+    /** #7899: ANY over elements, the first element of the first record by its key. */
+    val ANY_IN_ELEMENTS = QueryMatrixRow("any-in-elements")
+
+    /** #7933: FIRST and LAST over elements tied on `orderBy`, by the record's key. */
+    val EDGE_TIES_IN_ELEMENTS = QueryMatrixRow("edge-ties-in-elements")
+
     /** T-F6 (#7590, decided exact): HAVING a sum past 2^53, and an exact average of 1/3 against its double. */
     val HAVING_EXACTNESS = QueryMatrixRow("having-exactness")
+
+    /**
+     * #7590: HAVING a sum equal to a decimal operand a double cannot hold exactly, on every store, Elasticsearch's
+     * doubles through the core's residual HAVING included.
+     */
+    val HAVING_DECIMAL_OPERAND = QueryMatrixRow("having-decimal-operand")
 
     /** T-F7 (#7591, decided plain terms): `-word` and quoted text in a TERMS search. */
     val SEARCH_TERMS = QueryMatrixRow("search-terms-operators")
@@ -71,7 +86,11 @@ internal object SnapshotMatrixKnown {
         NULL_GROUP,
         NULL_GROUP_DERIVED,
         DECIMAL_HISTOGRAM,
+        TIES_BY_KEY,
+        ANY_IN_ELEMENTS,
+        EDGE_TIES_IN_ELEMENTS,
         HAVING_EXACTNESS,
+        HAVING_DECIMAL_OPERAND,
         SEARCH_TERMS,
         SEARCH_UNDER_OR,
         LITERAL_CONTROLS,
@@ -122,6 +141,13 @@ internal object SnapshotMatrixKnown {
             "inner desc {bucket:20,d:2,n:1,sku:null,status:null}",
             "inner desc {bucket:0,d:2,n:1,sku:null,status:null}",
         ),
+        // ANY: a/tenant's name ("0" holds a null one); FIRST: a/tenant (key a, then tenant before tenant2);
+        // LAST: d/tenant2, the greatest key holding a status ("e" holds none).
+        TIES_BY_KEY.key to rows("{any:\"M\",first:\"S0\",last:\"S5\"}"),
+        // Record a before c by its key: its one element's sku.
+        ANY_IN_ELEMENTS.key to rows("{any:\"Q\"}"),
+        // Tied on price: FIRST the element of a, LAST the first of c's two elements, tied on the key too.
+        EDGE_TIES_IN_ELEMENTS.key to rows("{first:\"Q\",last:\"P\"}"),
         DECIMAL_HISTOGRAM.key to rows(
             "0.07 {bucket:0.28,n:1}",
             "0.07 {bucket:10.5,n:1}",
@@ -155,6 +181,8 @@ internal object SnapshotMatrixKnown {
             "window FIFTH 0.30000000000000004 0.2",
             "window TENTH 0.30000000000000004 0.15000000000000002",
         ),
+        // A sum of 0.1 equals the operand 0.1, exact or in doubles, and a sum of 0.2 is past it.
+        HAVING_DECIMAL_OPERAND.key to rows("eq 0.1 TENTH", "gt 0.1 FIFTH"),
         SEARCH_TERMS.key to rows("beta -delta [beta, delta]", "\"delta\" beta [beta, delta]"),
         // Rows on every column: no fact of a store says it cannot plan a search under OR yet. #7592 gives MongoDB one
         // to be refused by at admission (its decision); the row then reads that fact, and MongoDB's entry goes.
@@ -185,6 +213,9 @@ internal object SnapshotMatrixKnown {
 
     /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
     val ENTRIES: List<KnownDifference<QueryAnswer>> = listOf(
+        // Elasticsearch's ANY inside elements is the value most elements hold, the same on every run: a nested document
+        // holds only its element's fields, so no sort reaches the record's key.
+        KnownDifference(ANY_IN_ELEMENTS.key, WowColumns.ELASTICSEARCH, 8007, rows("{any:\"P\"}")),
         // A NUL in a literal match fails the store: a 500.
         KnownDifference(LITERAL_CONTROLS.key, WowColumns.POSTGRES, 7594, literals("failed wow.query.failed")),
         KnownDifference(LITERAL_CONTROLS.key, WowColumns.MONGO, 7594, literals("failed wow.query.failed")),
