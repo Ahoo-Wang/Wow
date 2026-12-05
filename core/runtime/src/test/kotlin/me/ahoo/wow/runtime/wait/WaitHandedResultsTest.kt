@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.runtime.wait
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -36,6 +38,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.Executor
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
@@ -48,8 +51,10 @@ import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.DynamicTest
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestFactory
+import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.FutureTask
 import kotlin.time.Duration.Companion.seconds
@@ -95,18 +100,34 @@ class WaitHandedResultsTest {
      * A wait of [hops] for the command `root`, its deadline [deadlineIn] ms from now, its results taken as its waiter
      * takes them. The ends of its holds are scheduled on [holdEnds], which a row runs itself ([grace]).
      */
-    private class Wait(hops: List<Hop>, deadlineIn: Long = 10_000) {
+    private class Wait(hops: List<Hop>, deadlineIn: Long = 10_000, graced: Boolean = true) {
         private val registry = WaitRegistry()
 
-        /** Each hold's end as scheduled: its delay and its task. */
-        val holdEnds = ArrayList<Pair<Long, FutureTask<Unit>>>()
-        private val deadlines = WaitDeadlines { delay, task -> FutureTask(task, Unit).also { holdEnds += delay to it } }
-        private val clock = Clock.fixed(Instant.ofEpochMilli(0), ZoneOffset.UTC)
-        private val waiting =
-            checkNotNull(registry.register("w-1", hops, "root", grace = Grace(deadlines, deadlineIn, clock)))
+        /** Now, in milliseconds, as the wait's clock reads it: a row moves it. */
+        var now = 0L
+        private val clock = object : Clock() {
+            override fun getZone(): ZoneId = ZoneOffset.UTC
+
+            override fun withZone(zone: ZoneId): Clock = this
+
+            override fun instant(): Instant = Instant.ofEpochMilli(now)
+        }
+
+        /** A hold's end as scheduled: its delay, the time it runs at, its task, and the future that runs it. */
+        class HoldEnd(val delay: Long, val at: Long, val task: Runnable, val future: FutureTask<Unit>)
+
+        /** Each hold's end as scheduled, in order. */
+        val holdEnds = ArrayList<HoldEnd>()
+        private val deadlines = WaitDeadlines { delay, task ->
+            FutureTask(task, Unit).also { holdEnds += HoldEnd(delay, now + delay, task, it) }
+        }
+        private val grace = Grace(deadlines, deadlineIn, clock).takeIf { graced }
+        private val waiting = checkNotNull(registry.register("w-1", hops, "root", grace = grace))
 
         /** The ends of holds still scheduled: neither run nor cancelled. */
-        val scheduled: Int get() = holdEnds.count { !it.second.isDone }
+        val scheduled: Int get() = holdEnds.count { !it.future.isDone }
+
+        val ended: Boolean get() = waiting.ended
 
         /** What the waiter emitted, each result carried when it took it. */
         val emitted = ArrayList<CommandResult>()
@@ -122,9 +143,17 @@ class WaitHandedResultsTest {
             drain()
         }
 
-        /** The grace of the hold passes: its scheduled end runs. */
+        /** The time of the hold's end that is scheduled comes: it runs. */
         fun grace() {
-            holdEnds.single { !it.second.isDone }.second.run()
+            val end = holdEnds.single { !it.future.isDone }
+            now = end.at
+            end.future.run()
+            drain()
+        }
+
+        /** [end]'s task runs as one that started before it was replaced or cancelled: past its future. */
+        fun runLate(end: HoldEnd) {
+            end.task.run()
             drain()
         }
 
@@ -196,7 +225,7 @@ class WaitHandedResultsTest {
             val wait = Wait(listOf(snapshot))
             wait.settle(result("root", accepted))
             wait.signal(result("root", snapshot, snapshotFunction))
-            wait.holdEnds.map { it.first }.assert().containsExactly(HOLD_GRACE_MILLIS)
+            wait.holdEnds.map { it.delay }.assert().containsExactly(HOLD_GRACE_MILLIS)
             wait.settle(result("root", committed, results = put))
             wait.emitted.single().results.assert().isEqualTo(put)
             wait.scheduled.assert().isZero()
@@ -228,8 +257,10 @@ class WaitHandedResultsTest {
             wait.grace()
             wait.signal(result("root", committed, results = put))
             wait.signal(result("d-1", snapshot, snapshotFunction))
-            wait.holdEnds.size.assert().describedAs("a grace for each hold").isEqualTo(2)
+            wait.holdEnds.map { it.delay }.assert().describedAs("a grace for each hold")
+                .containsExactly(HOLD_GRACE_MILLIS, HOLD_GRACE_MILLIS)
             wait.signal(result("d-1", committed, results = mapOf("d" to 1)))
+            wait.scheduled.assert().isZero()
             wait.emitted.map { it.commandId to it.hop }.assert().containsExactly("root" to saga, "d-1" to snapshot)
             wait.emitted.first().assert().isEqualTo(held)
             wait.emitted.last().results.assert().isEqualTo(mapOf("d" to 1))
@@ -239,10 +270,121 @@ class WaitHandedResultsTest {
             wait.settle(result("root", accepted))
             val signalled = result("root", snapshot, snapshotFunction)
             wait.signal(signalled)
-            wait.holdEnds.map { it.first }.assert().containsExactly(300L)
+            wait.holdEnds.map { it.delay }.assert().containsExactly(300L)
+            // The hold's end runs at the deadline, as the deadline's own end does: whichever runs first releases it.
+            wait.grace()
             wait.expire()
             wait.emitted.single().assert().isEqualTo(signalled)
             wait.scheduled.assert().isZero()
+        },
+        Row("each held command has its own grace: one held later is not released with an earlier one") {
+            val wait = Wait(listOf(saga, snapshot))
+            wait.settle(result("root", accepted), result("root", committed))
+            wait.signal(result("root", saga, sagaFunction, derived = listOf("d-1", "d-2")))
+            wait.signal(result("d-1", snapshot, snapshotFunction))
+            wait.now = 600
+            wait.signal(result("d-2", snapshot, snapshotFunction))
+            wait.grace()
+            wait.emitted.map { it.commandId }.assert().containsExactly("root", "d-1")
+            wait.holdEnds.last().at.assert().describedAs("d-2's own grace").isEqualTo(600 + HOLD_GRACE_MILLIS)
+            wait.now = 1_200
+            wait.signal(result("d-2", committed, results = put))
+            wait.emitted.map { it.commandId }.assert().containsExactly("root", "d-1", "d-2")
+            wait.emitted.last().results.assert().isEqualTo(put)
+            wait.scheduled.assert().isZero()
+        },
+        Row("the earliest hold's commit moves the grace's end to the next hold's") {
+            val wait = Wait(listOf(saga, snapshot))
+            wait.settle(result("root", accepted), result("root", committed))
+            wait.signal(result("root", saga, sagaFunction, derived = listOf("d-1", "d-2")))
+            wait.signal(result("d-1", snapshot, snapshotFunction))
+            wait.now = 600
+            wait.signal(result("d-2", snapshot, snapshotFunction))
+            wait.now = 800
+            wait.signal(result("d-1", committed, results = put))
+            wait.holdEnds.map { it.at }.assert().containsExactly(HOLD_GRACE_MILLIS, 600 + HOLD_GRACE_MILLIS)
+            wait.scheduled.assert().describedAs("the first cancelled").isEqualTo(1)
+            wait.grace()
+            wait.emitted.map { it.commandId }.assert().containsExactly("root", "d-1", "d-2")
+        },
+        Row("a hold's end at the deadline releases every command held, whatever its own grace") {
+            val wait = Wait(listOf(saga, snapshot), deadlineIn = 1_300)
+            wait.settle(result("root", accepted), result("root", committed))
+            wait.signal(result("root", saga, sagaFunction, derived = listOf("d-1", "d-2")))
+            wait.now = 400
+            wait.signal(result("d-1", snapshot, snapshotFunction))
+            wait.now = 600
+            wait.signal(result("d-2", snapshot, snapshotFunction))
+            wait.holdEnds.single().at.assert().describedAs("the deadline, before d-1's grace").isEqualTo(1_300L)
+            wait.grace()
+            wait.emitted.map { it.commandId }.assert().containsExactly("root", "d-1", "d-2")
+            wait.holdEnds.size.assert().isEqualTo(1)
+        },
+        Row("a wait registered without a grace holds until its deadline, then answers what main answered") {
+            val wait = Wait(listOf(snapshot), graced = false)
+            wait.settle(result("root", accepted))
+            val signalled = result("root", snapshot, snapshotFunction)
+            wait.signal(signalled)
+            wait.emitted.assert().isEmpty()
+            wait.expire()
+            wait.emitted.single().assert().isEqualTo(signalled)
+        },
+        Row("a later generation's hop that came early is held from when its generation is reached, not before") {
+            val wait = Wait(listOf(saga, snapshot))
+            wait.settle(result("root", accepted), result("root", committed))
+            wait.signal(result("d-1", snapshot, snapshotFunction))
+            wait.holdEnds.assert().describedAs("not held before its generation").isEmpty()
+            wait.now = 700
+            wait.signal(result("root", saga, sagaFunction, derived = listOf("d-1")))
+            wait.holdEnds.single().at.assert().isEqualTo(700 + HOLD_GRACE_MILLIS)
+        },
+        Row("a commit while other commands go on cancels the grace; a task replaced since does nothing when it runs") {
+            val wait = Wait(listOf(saga, snapshot))
+            wait.settle(result("root", accepted), result("root", committed))
+            wait.signal(result("root", saga, sagaFunction, derived = listOf("d-1", "d-2")))
+            wait.signal(result("d-1", snapshot, snapshotFunction))
+            val first = wait.holdEnds.single()
+            wait.signal(result("d-1", committed, results = put))
+            wait.scheduled.assert().describedAs("cancelled by the commit, the wait going on").isZero()
+            wait.signal(result("d-2", snapshot, snapshotFunction))
+            // The first task was already running when the commit cancelled it, and runs now.
+            wait.runLate(first)
+            wait.emitted.map { it.commandId }.assert().describedAs("d-2 still held").containsExactly("root", "d-1")
+            wait.signal(result("d-2", committed, results = mapOf("d" to 2)))
+            wait.emitted.last().results.assert().isEqualTo(mapOf("d" to 2))
+            wait.scheduled.assert().describedAs("d-2's task cancelled: none left behind").isZero()
+        },
+        Row("a task that runs after its waiter left does nothing") {
+            val wait = Wait(listOf(snapshot))
+            wait.settle(result("root", accepted))
+            wait.signal(result("root", snapshot, snapshotFunction))
+            val end = wait.holdEnds.single()
+            wait.leave()
+            wait.runLate(end)
+            wait.ended.assert().isFalse()
+        },
+        Row("a hold that ends unanswered is logged, at its grace and at the deadline") {
+            val logger = LoggerFactory.getLogger(Waiting::class.java) as Logger
+            val level = logger.level
+            logger.level = Level.DEBUG
+            LoggedEvents.of<Waiting>().use { logged ->
+                val graced = Wait(listOf(snapshot))
+                graced.settle(result("root", accepted))
+                graced.signal(result("root", snapshot, snapshotFunction))
+                graced.grace()
+                val expired = Wait(listOf(saga, snapshot))
+                expired.settle(result("root", accepted), result("root", committed))
+                expired.signal(result("root", saga, sagaFunction, derived = listOf("d-1")))
+                expired.signal(result("d-1", snapshot, snapshotFunction))
+                expired.expire()
+                logged.messages.map { it.substringBefore(";") }.assert().containsExactly(
+                    "Wait w-1 held the later hops of commands [root] for their commits, which did not come by its " +
+                        "grace: they are reached without the results the commands' decide functions put",
+                    "Wait w-1 held the later hops of commands [d-1] for their commits, which did not come by its " +
+                        "deadline: they are reached without the results the commands' decide functions put",
+                )
+            }
+            logger.level = level
         },
         Row("no hold's end outlives its wait: one per wait, cancelled at a failure, the deadline, or a leave") {
             fun held(vararg derived: String) = Wait(listOf(saga, snapshot)).apply {
@@ -367,6 +509,9 @@ class WaitHandedResultsTest {
      * that signal released the append only once its collector had that result (what the old order emitted, without
      * the results); a wait that holds the signal for the commit releases it at once. No sleep decides either order.
      */
+    /** Deadlines that never pass: neither a grace nor the deadline ends the wait, whatever the machine's pace. */
+    private val held = WaitDeadlines { _, task -> FutureTask(task, Unit) }
+
     @Test
     fun `a streamed wait whose snapshot signal beats the settlement ends with the results the decide put`(): Unit =
         runBlocking {
@@ -418,7 +563,7 @@ class WaitHandedResultsTest {
                 signals = signals,
             )
             val coordinator =
-                WaitCoordinator(Executor(Kernel(slowAppend)), registry, runtime, signals, origin, WaitOptions())
+                WaitCoordinator(Executor(Kernel(slowAppend)), registry, runtime, signals, origin, deadlines = held)
             runtime.start(setOf(0, 1))
             try {
                 val seen = ArrayList<CommandResult>()

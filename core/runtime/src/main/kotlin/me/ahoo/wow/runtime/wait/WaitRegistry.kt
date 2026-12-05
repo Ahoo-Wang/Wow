@@ -106,20 +106,30 @@ class WaitRegistry {
     }
 }
 
-/** Where a wait ending at [deadline] schedules the end of a hold for a commit, through [deadlines]. */
+/** Where a wait ending at [deadline] schedules the ends of its holds for a commit, through [deadlines]. */
 internal class Grace(private val deadlines: WaitDeadlines, private val deadline: Long, private val clock: Clock) {
-    /** Runs [task] at the grace ([HOLD_GRACE_MILLIS]) or the deadline, whichever comes first; cancelling unschedules. */
-    fun schedule(task: Runnable): Future<*> =
-        deadlines.schedule(minOf(HOLD_GRACE_MILLIS, (deadline - clock.millis()).coerceAtLeast(0)), task)
+    fun now(): Long = clock.millis()
+
+    /** Whether a hold that began at [since] ends at the deadline, which comes before its grace is up. */
+    fun endsAtDeadline(since: Long): Boolean = since + HOLD_GRACE_MILLIS >= deadline
+
+    /**
+     * Runs [task] when a hold that began at [since] ends: at its grace ([HOLD_GRACE_MILLIS]) or the deadline,
+     * whichever comes first. Cancelling the future unschedules it.
+     */
+    fun schedule(since: Long, task: Runnable): Future<*> =
+        deadlines.schedule((minOf(since + HOLD_GRACE_MILLIS, deadline) - clock.millis()).coerceAtLeast(0), task)
 }
 
 /**
  * One registered wait: its [WaitState], guarded by this object's monitor, and the channel its hop results go out
  * through, closed after the final one.
  *
- * While its state holds a later hop for its command's commit ([WaitState.holding]), one task of [grace] is scheduled
- * to [release][WaitState.release] it: cancelled when the commit comes, when the wait ends by any path, and when it is
- * closed, so no task outlives the wait. There is at most one per registered wait.
+ * Each command whose later hop its state holds for the command's commit ([WaitState.holders]) has its own grace, from
+ * when its hold began: one task of its [Grace] is scheduled for the earliest to end, and [release][WaitState.release]s
+ * the commands whose grace is up, then is scheduled for the next. It is cancelled when no command is held any more
+ * (their commits came), when the wait ends by any path, and when it is closed; a task that runs after it was replaced
+ * or cancelled does nothing. So no task acts past its wait, and a wait has at most one scheduled.
  */
 internal class Waiting(private val waitId: String, private val state: WaitState, private val grace: Grace? = null) {
     val results = Channel<CommandResult>(Channel.UNLIMITED)
@@ -133,34 +143,60 @@ internal class Waiting(private val waitId: String, private val state: WaitState,
     /** Whether a result reached the wait ([WaitState.heard]). */
     val heard: Boolean get() = synchronized(this) { state.heard }
 
-    /** The scheduled end of the hold, while there is one. Under the monitor. */
+    // Under the monitor: when each held command's hold began; the task that ends the earliest, the hold it ends, and
+    // its token, which a task replaced or cancelled no longer holds.
+    private val holdSince = HashMap<String, Long>()
     private var holdEnd: Future<*>? = null
+    private var holdFrom = 0L
+    private var holdToken = 0L
     private var closed = false
 
     fun offer(result: CommandResult): Boolean = synchronized(this) { publish(state.offer(result)).also { hold() } }
 
     /**
-     * Schedules the end of the hold when the state holds a later hop and none is scheduled; cancels it when nothing is
-     * held any more, the wait ended, or it was closed. Under the monitor.
+     * Follows the commands held now: notes when each new hold began, and keeps one task scheduled for the earliest
+     * hold's end; cancels it when nothing is held any more, the wait ended, or it was closed. Under the monitor.
      */
     private fun hold() {
-        if (!closed && state.outcome == null && state.holding) {
-            if (holdEnd == null && grace != null) holdEnd = grace.schedule(::endHold)
-        } else {
-            holdEnd?.cancel(false)
-            holdEnd = null
+        val holders = if (closed || state.outcome != null) emptySet() else state.holders()
+        holdSince.keys.retainAll(holders)
+        val grace = grace
+        if (holders.isEmpty() || grace == null) {
+            cancelHoldEnd()
+            return
         }
+        val now = grace.now()
+        holders.forEach { holdSince.putIfAbsent(it, now) }
+        val earliest = holdSince.values.min()
+        if (holdEnd != null && earliest == holdFrom) {
+            return
+        }
+        cancelHoldEnd()
+        val token = ++holdToken
+        holdFrom = earliest
+        holdEnd = grace.schedule(earliest) { endHold(token) }
     }
 
-    /** The grace passed: applies what was held, as reached ([WaitState.release]). */
-    private fun endHold() {
-        var released: List<CommandResult> = emptyList()
+    private fun cancelHoldEnd() {
+        holdEnd?.cancel(false)
+        holdEnd = null
+    }
+
+    /**
+     * The task of [token] ran: unless it was replaced since, applies the hops of the commands whose grace is up, as
+     * reached ([WaitState.release]), every held one when it ran at the deadline. One cancelled since finds none: what
+     * cancels it ([hold]) forgets every hold.
+     */
+    private fun endHold(token: Long) {
+        var released: Set<String> = emptySet()
         synchronized(this) {
-            holdEnd = null
-            if (!closed && state.outcome == null) {
-                released = state.release()
-                publish(released)
+            if (token != holdToken) {
+                return
             }
+            holdEnd = null
+            val cutoff = if (checkNotNull(grace).endsAtDeadline(holdFrom)) Long.MAX_VALUE else holdFrom
+            released = holdSince.filterValues { it <= cutoff }.keys.toSet()
+            publish(state.release(released))
             hold()
         }
         logReleased(released, "its grace")
@@ -173,12 +209,15 @@ internal class Waiting(private val waitId: String, private val state: WaitState,
      * the waiter: it resumes in its own context.
      */
     fun expire(now: Long, message: (Hop) -> String) {
-        var released: List<CommandResult> = emptyList()
+        val released = HashSet<String>()
         synchronized(this) {
-            // What arrived ahead of a commit that did not come is reached all the same (WaitState.release).
-            if (state.outcome == null) {
-                released = state.release()
-                publish(released)
+            // What arrived ahead of a commit that did not come is reached all the same, each generation's in turn.
+            while (state.outcome == null) {
+                // A command released once is not held again: the loop ends with the commands held.
+                val holders = state.holders() - released
+                if (holders.isEmpty()) break
+                released += holders
+                publish(state.release(holders))
             }
             if (state.outcome == null) {
                 val last = checkNotNull(state.lastReached) { "A registered wait has reached ACCEPTED." }
@@ -192,17 +231,20 @@ internal class Waiting(private val waitId: String, private val state: WaitState,
         logReleased(released, "its deadline")
     }
 
-    /** Logs a hold that ended at [end] with [released]: as a dropped signal is logged, never a line per wait of a burst. */
-    private fun logReleased(released: List<CommandResult>, end: String) {
+    /**
+     * Logs the holds of [released] that ended at [end]: as a dropped signal is logged, never a line per wait of a
+     * burst.
+     */
+    private fun logReleased(released: Set<String>, end: String) {
         if (released.isEmpty()) {
             return
         }
         // As HttpSignalSender logs a drop: the first and every LOG_EVERY-th at INFO, the others at DEBUG.
         val count = held.incrementAndGet()
         val message = {
-            "Wait $waitId reached $end holding ${released.last().hop} for its command's commit, whose result never " +
-                "came: the hop is reached without the results the command's decide function put; $count such holds " +
-                "so far."
+            "Wait $waitId held the later hops of commands ${released.sorted()} for their commits, which did not come " +
+                "by $end: they are reached without the results the commands' decide functions put; $count such " +
+                "holds so far."
         }
         if (count == 1L || count % LOG_EVERY == 0L) logger.info(message) else logger.debug(message)
     }

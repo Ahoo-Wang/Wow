@@ -19,6 +19,18 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 
 /**
+ * How long a later hop is held for its command's commit, at most ([WaitState.holders]), unless the wait's deadline
+ * comes first: from the moment that command's hop began to be held. A commit that follows its hop arrives within
+ * milliseconds: on the node that ran the command, at once, or in its owner's forward reply; from another node, in the
+ * [SignalSender] request sent right after the hop's. It covers the HTTP sender's retries of a request that failed
+ * fast or was answered busy: the first 50 ms after the failure, the fifth and last after 750 ms of backoff in all. A
+ * commit not there by then is late (a connect timeout of 1 s before a retry, a slow origin, a backlog in the sender's
+ * queue, a slow forward reply) or lost: the held hop is answered as reached, without the commit's results, as it was
+ * before the hold, and a commit that comes later changes nothing.
+ */
+internal const val HOLD_GRACE_MILLIS: Long = 1_000
+
+/**
  * Where one wait's chain stands: which hop it waits for, for which commands, and what
  * arrived early. Not thread-safe: [Waiting] guards it.
  *
@@ -51,26 +63,16 @@ import me.ahoo.wow.api.result.Stage
  * COMMITTED reached the wait: one that comes first, as a subscription that handles the commit before the append
  * returns signals it, is held until then, whichever path brings either (#7896). A held hop proves its command
  * committed: a failure of that command that comes before its commit (an outcome its node could not learn) applies
- * after it. A hold is short ([holding]): a commit that does not come within [HOLD_GRACE_MILLIS] (its signal lost, or
- * not sent after a technical failure) does not hold the wait longer, and [release] applies what was held then, as
- * reached, as it would have applied at once without the hold.
+ * after it. A hold is short ([holders]): a commit that does not come within [HOLD_GRACE_MILLIS] (its signal lost or
+ * late, or not sent after a technical failure) does not hold the wait longer, and [release] applies what was held, as
+ * reached, as it would have applied at once without the hold. A hop of several commands completes with the last to
+ * apply, so when one of them was held, its final result may be another command's than the arrival order alone gives.
  *
  * A duplicate of the root command is not signalled again: once its result at COMMITTED applied, with the later hop it
  * reached at once (handed over before it, and buffered until then), the wait ends there unless that hop ended it
  * already: the duplicate stops at its last known hop, whichever path brought it (the node's own settlement, or a
  * signal of the owner that ran a command sent through a command topic).
  */
-/**
- * How long a later hop is held for its command's commit, at most ([WaitState.holding]), unless the wait's deadline
- * comes first. A commit that follows its hop arrives within milliseconds: on the node that ran the command, at once;
- * from another node, in the [SignalSender] request sent right after the hop's. The HTTP sender's defaults bound a
- * late one: its first retry, after a transient failure or an origin that answers busy, comes 50 ms after the failed
- * request, and its fifth and last attempt after 750 ms of backoff in all. A commit not there by then was dropped (or
- * its request hangs until the 1 s connect timeout, whose retry may still come): the held hop is answered as reached,
- * without the commit's results, as it was before the hold.
- */
-internal const val HOLD_GRACE_MILLIS: Long = 1_000
-
 internal class WaitState(private val hops: List<Hop>, private val rootCommandId: String) {
     private var index = 0
     private var generation: Set<String> = setOf(rootCommandId)
@@ -139,19 +141,22 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
         return completed
     }
 
-    /** Whether a later hop is [held] for its command's commit: [Waiting] then gives the commit a grace to come. */
-    val holding: Boolean get() = buffered?.any(::held) == true
+    /**
+     * The commands of the current generation whose later hop is [held] for their commit: [Waiting] gives each commit
+     * a grace to come. A held hop of a later generation is not counted until its generation is the current one.
+     */
+    fun holders(): Set<String> =
+        buffered?.filter { it.commandId in generation && held(it) }?.mapTo(HashSet()) { it.commandId }.orEmpty()
 
     /**
-     * The grace, or the deadline, passed while the wait goes on: applies the later hops held for a commit that has not
-     * come, as reached, and returns the results they completed. Their commands' later hops no longer wait for their
-     * commit; a commit that comes after changes nothing it applied.
+     * The grace of [commandIds], or the deadline, passed while the wait goes on: applies their later hops held for a
+     * commit that has not come, as reached, and returns the results they completed. Their later hops no longer wait
+     * for their commit; a commit that comes after changes nothing it applied.
      */
-    fun release(): List<CommandResult> {
-        val holders = buffered?.filter(::held)?.mapTo(HashSet()) { it.commandId } ?: return emptyList()
-        (released ?: HashSet<String>().also { released = it }) += holders
+    fun release(commandIds: Set<String>): List<CommandResult> {
+        (released ?: HashSet<String>().also { released = it }) += commandIds
         val completed = ArrayList<CommandResult>()
-        reapply(holders.isNotEmpty(), completed)
+        reapply(true, completed)
         return completed
     }
 
