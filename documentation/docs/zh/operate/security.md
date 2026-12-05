@@ -109,7 +109,7 @@ fun shipping(): CommandAuthorizer = CommandAuthorizer { caller, action ->
 | 对象 | 动作 | 资源 |
 | --- | --- | --- |
 | 命令 | `<context>:<command>`，命令在 Manifest 中列出的名字：`eshop-ordering:CreateOrder`、`shop:wow.lifecycle.DeleteAggregate` | `<aggregate>/<id>`：`order/o-1` |
-| 不带聚合 ID 的命令路由，例如创建 | `<context>:<command>` | `<aggregate>`：`order` |
+| 不带聚合 ID 的命令路由，例如创建或挂载命令 | `<context>:<command>` | `<aggregate>`：`order` |
 | 一个聚合类型的快照重建 | `<context>:wow.snapshot.RebuildSnapshot` | `snapshot/<aggregate>` |
 | 定时任务的命令 | `<context>:wow.schedule.EnableJob` 及其他任务命令 | `schedule/<job>` |
 | 服务路由 | `<context>:<route>` | `route/<route>` |

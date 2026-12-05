@@ -53,6 +53,7 @@ import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.route.ServiceRoutes
 import me.ahoo.wow.http.wowRoutes
+import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -72,6 +73,8 @@ import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.CommandGateway
+import me.ahoo.wow.runtime.admission.CommandInput
+import me.ahoo.wow.runtime.admission.CommandTarget
 import me.ahoo.wow.runtime.admission.CommandTransformer
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.ModelRegistry
@@ -96,6 +99,9 @@ const val CONTEXT = "shop"
 data class OpenCart(val note: String = "")
 data class AddItem(val sku: String)
 
+/** A command mounted under the cart (decision D182): [importer] turns it into [OpenCart]. */
+data class ImportCart(val legacyNote: String = "")
+
 class Cart {
     var items = 0
 }
@@ -103,22 +109,40 @@ class Cart {
 data class CartOpened(val note: String)
 data class ItemAdded(val sku: String)
 
-/** The cart named [name] of [context]: `cart` of [CONTEXT], or longer names a test of the routes' lengths gives. */
-fun cartModelOf(name: String, context: String = CONTEXT) = aggregate<Cart>(context, name) {
+/**
+ * The cart named [name] of [context]: `cart` of [CONTEXT], or longer names a test of the routes' lengths gives; with
+ * [ImportCart] mounted when [mounted].
+ */
+fun cartModelOf(name: String, context: String = CONTEXT, mounted: Boolean = false) = aggregate<Cart>(context, name) {
     initial { Cart() }
     decide<OpenCart>(Creation.REQUIRED) { _, body -> WowDecision.events(CartOpened(body.note)) }
     decide<AddItem> { _, body -> WowDecision.events(ItemAdded(body.sku)) }
+    if (mounted) {
+        mount<ImportCart>()
+    }
     evolve<CartOpened> { }
     evolve<ItemAdded> { items++ }
 }
 
 val cartModel = cartModelOf("cart")
 
+/** Imports a cart of [CONTEXT]: the mounted [ImportCart] becomes [OpenCart], to the aggregate the request names, if any. */
+val importer = object : CommandTransformer {
+    override val input = CommandType("$CONTEXT.cart.ImportCart", ImportCart::class.java)
+
+    override suspend fun transform(input: CommandInput): CommandTarget = CommandTarget(
+        CommandType("$CONTEXT.cart.OpenCart", OpenCart::class.java),
+        OpenCart((input.body as ImportCart).legacyNote),
+        input.aggregateId,
+        input.headers,
+    )
+}
+
 /**
  * The Manifest of [cartModel], or of the cart named [aggregate] of [context], as the compiler writes it: its commands,
- * `DeleteAggregate`, its rebuild, and jobs.
+ * [ImportCart] mounted when [mounted], `DeleteAggregate`, its rebuild, and jobs.
  */
-fun cartManifest(aggregate: String = "cart", context: String = CONTEXT): Manifest {
+fun cartManifest(aggregate: String = "cart", context: String = CONTEXT, mounted: Boolean = false): Manifest {
     fun command(name: String, creation: Creation) = CommandManifest(
         name = name,
         schema = Manifest.schemaRef(name),
@@ -137,6 +161,15 @@ fun cartManifest(aggregate: String = "cart", context: String = CONTEXT): Manifes
                         commands = listOf(
                             command("AddItem", Creation.NONE),
                             command("OpenCart", Creation.REQUIRED),
+                        ) + listOfNotNull(
+                            CommandManifest(
+                                name = "ImportCart",
+                                schema = Manifest.schemaRef("ImportCart"),
+                                routes = CommandRoutes.of(context, aggregate, "ImportCart", Creation.NONE, true),
+                                mounted = true,
+                                transformsTo = listOf("$context.$aggregate.OpenCart"),
+                            ).takeIf { mounted },
+                        ) + listOf(
                             SystemCommands.lifecycle(context, aggregate, SystemCommands.DELETE_AGGREGATE),
                             SystemCommands.rebuild(context, aggregate),
                         ),
@@ -155,20 +188,22 @@ class Asked(val action: String, val resource: String, val principal: String?, va
 }
 
 /**
- * CoSec's pipeline over a platform document that permits every request: the principal of the bearer token
- * `<id>;<tenant>;<roles>;<app>;<attributes>` (roles comma-separated, `role@space` in a space; the app the token is
- * for; attributes `name=value`, comma-separated; empty parts left out), the route map of [cartManifest], and its
+ * CoSec's pipeline over the [platform] document, by default one that permits every request: the principal of the bearer
+ * token `<id>;<tenant>;<roles>;<app>;<attributes>` (roles comma-separated, `role@space` in a space; the app the token is
+ * for; attributes `name=value`, comma-separated; empty parts left out), the route map of [manifest], and its
  * [checker], which permits what [permits] says. [asked] records what the pipeline decided and what the checker was
  * asked, in that order.
  */
 class CoSecPipeline(
     private val host: String? = null,
     var permits: (Asked) -> Boolean = { true },
+    manifest: Manifest = cartManifest(),
+    platform: String = PERMIT_ALL,
 ) {
     val asked = CopyOnWriteArrayList<Asked>()
 
     private val documents = InMemorySnapshotDocumentStore().apply {
-        put(SnapshotKey.Platform, SnapshotDocuments.read(PERMIT_ALL.toByteArray()))
+        put(SnapshotKey.Platform, SnapshotDocuments.read(platform.toByteArray()))
     }
 
     private val recorder = object : DecisionListener {
@@ -193,7 +228,7 @@ class CoSecPipeline(
     val pipeline: Pipeline = Pipeline.builder({ credentials -> authenticate(credentials) }, documents)
         .routes(
             RouteMap.of(
-                CoSecActions.routes(cartManifest()).routes.map { RouteMap.Located(it, "cosec-routes.json") }
+                CoSecActions.routes(manifest).routes.map { RouteMap.Located(it, "cosec-routes.json") }
             )
         )
         .listener(recorder)
@@ -257,7 +292,7 @@ class CoSecPipeline(
         )
     }
 
-    private companion object {
+    companion object {
         /** Every request and check permitted, for anyone, in any app and space. */
         const val PERMIT_ALL = """
             {
@@ -312,7 +347,7 @@ fun editor(): Caller = Caller(
 /**
  * An in-memory node serving [cartModel], or the cart named [aggregate] of [context], behind [wowRoutes], its commands and its state
  * reads, authenticated by [callers] behind CoSec's [cosec]; with the service [routes] of its context, which [handlers]
- * serve, their commands sent through the node's own client.
+ * serve, their commands sent through the node's own client; with [ImportCart] mounted, and [importer], when [mounted].
  */
 class CoSecNode(
     callers: CallerResolver,
@@ -325,14 +360,21 @@ class CoSecNode(
     rebuilds: Boolean = false,
     routes: List<ServiceRouteManifest> = emptyList(),
     handlers: List<ServiceRouteHandler> = emptyList(),
+    mounted: Boolean = false,
 ) {
     private val registry = WaitRegistry()
     private val kernel = Kernel(InMemoryEventLog(partitions = 2))
     private val models = ModelRegistry(
-        listOf(if (aggregate == "cart" && context == CONTEXT) cartModel else cartModelOf(aggregate, context)) +
+        listOf(
+            if (aggregate == "cart" && context == CONTEXT && !mounted) {
+                cartModel
+            } else {
+                cartModelOf(aggregate, context, mounted)
+            },
+        ) +
             listOfNotNull(SnapshotRebuildModel.model(context, setOf(aggregate)).takeIf { rebuilds }),
     )
-    private val manifest = cartManifest(aggregate, context).let { manifest ->
+    private val manifest = cartManifest(aggregate, context, mounted).let { manifest ->
         manifest.copyWith(contexts = manifest.contexts.map { it.copyWith(routes = routes) })
     }
     private val reads = KernelStateReads(
@@ -351,7 +393,7 @@ class CoSecNode(
         models,
         mapOf(context to coordinator),
         authorizer = authorizer,
-        transformers = transformers,
+        transformers = transformers + listOfNotNull(importer.takeIf { mounted }),
         committed = CommittedRequests.NONE,
     )
 
