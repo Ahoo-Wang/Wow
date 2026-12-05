@@ -70,7 +70,7 @@ const view = (
   ...(scope === 'system' ? { stored: true as const } : {}),
 });
 
-const SYSTEM_ORDERS = view('sys-orders', 'All orders', 'system');
+const SYSTEM_ORDERS = view('sys-orders', 'Every order', 'system');
 const SYSTEM_RETURNS = view('sys-returns', 'All returns', 'system');
 const TEAM_ORDERS = view('team-orders', 'Team orders', 'shared');
 
@@ -152,6 +152,27 @@ describe('放进仪表盘 into a stored system board asks the system-board rule 
     expect(save).not.toHaveBeenCalled();
     expect(panelsOf(await store.get('board-1'))).toHaveLength(1);
   });
+
+  it.each([
+    ['declared, by that view’s title', 'system:orders:all', 'All orders'],
+    ['no longer declared, by its id', 'system:orders:gone', 'p1'],
+  ])(
+    'names an untitled panel showing a code-declared view %s',
+    async (_name, shown, name) => {
+      const { engine } = boardAt('system', [
+        viewPanel('p1', shown, {
+          click: { kind: 'view', instanceId: 'team-orders' },
+        }),
+      ]);
+      const refusal = await failureOf(
+        engine.addToDashboard('board-1', 'sys-returns'),
+      );
+      expect(said(refusal)).toEqual({
+        code: 'dashboard.system.non-system-panels',
+        text: `${NON_SYSTEM}${name}`,
+      });
+    },
+  );
 
   it('still adds a system view to a system board', async () => {
     const { engine } = boardAt('system');
@@ -299,6 +320,7 @@ describe('the system-board rule names each panel by its own view (#8071)', () =>
     requireSystemPanels(
       dashboardConfig({ panels: panels as never }),
       references,
+      'system',
     ).then(
       () => null,
       (error: unknown) => said(error)?.text,
@@ -310,7 +332,7 @@ describe('the system-board rule names each panel by its own view (#8071)', () =>
       viewPanel('p1', 42, { opens: 'team-orders' }),
     ],
     [
-      'shows a code-declared view and opens a shared one',
+      'shows a code-declared view nothing declares and opens a shared one',
       viewPanel('p1', 'system:orders:all', {
         click: { kind: 'view', instanceId: 'team-orders' },
       }),
@@ -323,6 +345,24 @@ describe('the system-board rule names each panel by its own view (#8071)', () =>
     ],
   ])('names an untitled panel that %s by its id', async (_name, panel) => {
     expect(await named([panel])).toBe(`${NON_SYSTEM}p1`);
+  });
+
+  it.each([
+    ['empty', ''],
+    ['a number', 42],
+  ])(
+    'names a panel whose title is %s by the view it shows',
+    async (_name, title) => {
+      expect(await named([viewPanel('p1', 'team-orders', { title })])).toBe(
+        `${NON_SYSTEM}Team orders`,
+      );
+    },
+  );
+
+  it('lets pass a panel whose reference is empty and opens a system view', async () => {
+    expect(
+      await named([viewPanel('p1', '', { opens: 'sys-orders' })]),
+    ).toBeNull();
   });
 
   it('still names an untitled panel by the shared view it shows', async () => {

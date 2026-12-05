@@ -23,6 +23,7 @@ import {
   isSystemInstanceId,
   isSystemScope,
   listParam,
+  parseSystemInstanceId,
   type ViewConfig,
   type ViewInstance,
   type ViewScope,
@@ -31,6 +32,7 @@ import { isViewPanel } from '../dashboard/index.js';
 import { isPlainObject, issue } from '../filter/index.js';
 import { requireReadable, requireStorable } from './commandChecks.js';
 import type { ViewStore } from '../store/ViewStore.js';
+import type { DefinitionRegistry } from './definitions.js';
 import type { PermissionGuard } from './permissions.js';
 import type { SummaryCache } from './summaries.js';
 import { ViewCommandError } from './write.js';
@@ -93,7 +95,7 @@ export async function publishCopy(
 export async function requireSystemPanels(
   config: ViewConfig,
   referenceOf: ReferenceOf,
-  scope: ViewScope = 'system',
+  scope: ViewScope,
 ): Promise<void> {
   if (!isSystemScope(scope) || config.kind !== 'dashboard') return;
   const refused: string[] = [];
@@ -116,10 +118,9 @@ export async function requireSystemPanels(
     const named = read.filter(found => found !== null);
     if (named.every(found => found !== undefined && isSystemScope(found.scope)))
       continue;
-    // A code-declared view has no title to read here, so an untitled panel
-    // showing one is named by its id rather than by an empty name.
-    const shown = read[0]?.title || undefined;
-    refused.push(panel.title ?? shown ?? panel.id);
+    // An empty or malformed title is no name, as the panel's header reads
+    // it: the panel is then named by its view, else by its id.
+    refused.push(textOf(panel.title) ?? textOf(read[0]?.title) ?? panel.id);
   }
   if (refused.length > 0)
     throw new ViewCommandError(
@@ -133,24 +134,41 @@ export async function requireSystemPanels(
 const isNamedId = (id: unknown): id is string =>
   typeof id === 'string' && id !== '';
 
-/** A saved view a panel names, a code-declared one counting as a system view. */
-function readReference(
+const textOf = (value: unknown): string | undefined =>
+  typeof value === 'string' && value !== '' ? value : undefined;
+
+/**
+ * A saved view a panel names. An id in the code-declared namespace is a
+ * system view whatever is read of it — no store holds it — and keeps the
+ * title its definition declares, where one does.
+ */
+async function readReference(
   id: string,
   referenceOf: ReferenceOf,
 ): ReturnType<ReferenceOf> {
-  return isSystemInstanceId(id)
-    ? Promise.resolve({ scope: 'system', title: '' })
-    : referenceOf(id);
+  if (!isSystemInstanceId(id)) return referenceOf(id);
+  return { scope: 'system', title: (await referenceOf(id))?.title ?? '' };
 }
 
 /**
- * How the engine reads a panel's saved view for `requireSystemPanels`: the
- * summary it last saw, else the store's copy; one that cannot be read is
- * none.
+ * How the engine reads a panel's saved view for `requireSystemPanels`: a
+ * view declared in code from its definition, else the summary it last saw,
+ * else the store's copy; one that cannot be read is none.
  */
 export function readReferences(
   summaries: SummaryCache,
   store: ViewStore,
+  registry: Pick<DefinitionRegistry, 'systemInstance'>,
 ): ReferenceOf {
-  return async id => summaries.get(id) ?? store.get(id).catch(() => undefined);
+  return async id => {
+    const declared = parseSystemInstanceId(id);
+    if (declared) {
+      try {
+        return registry.systemInstance(declared.definitionId, declared.viewId);
+      } catch {
+        return undefined;
+      }
+    }
+    return summaries.get(id) ?? store.get(id).catch(() => undefined);
+  };
 }
