@@ -99,7 +99,7 @@ abstract class DatasetAccessSpec {
         val version: Int,
         val access: Map<String, Any?>?,
     ) {
-        override fun toString(): String = "AccessRecord($tenantId/$aggregateId@$version, $access)"
+        override fun toString(): String = "AccessRecord($tenantId/$aggregateId@$version, ${access?.keys})"
     }
 
     /** The aggregate the documents are: a fresh context, so each test has records of its own. */

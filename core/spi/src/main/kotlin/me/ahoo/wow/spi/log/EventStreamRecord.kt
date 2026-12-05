@@ -148,10 +148,11 @@ class EventStreamRecord @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // The access attributes by name: their values are the domain's.
     override fun toString(): String =
         "EventStreamRecord(ref=$ref, version=$version, commandId=$commandId, requestId=$requestId, " +
             "commandType=$commandType, commitTime=$commitTime, events=$events, scope=$scope, causation=$causation, " +
-            "headers=$headers, operator=$operator, access=$access, accessVersion=$accessVersion)"
+            "headers=$headers, operator=$operator, access=${access?.keys}, accessVersion=$accessVersion)"
 
     private fun valueFields(): List<Any?> = listOf(
         ref,

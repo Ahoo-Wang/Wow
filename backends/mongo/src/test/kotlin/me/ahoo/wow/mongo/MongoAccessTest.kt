@@ -16,6 +16,7 @@ package me.ahoo.wow.mongo
 import me.ahoo.test.asserts.assert
 import org.bson.Document
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /** How a log stream stores its access attributes on MongoDB (D420). */
 class MongoAccessTest {
@@ -48,5 +49,13 @@ class MongoAccessTest {
         MongoAccess.ofLog(stored)!!.keys.assert().startsWith("owner", "space")
         // One written before D420, with the nulls, reads the same.
         MongoAccess.ofLog(Document(access)).assert().isEqualTo(access)
+    }
+
+    @Test
+    fun `a value of no attribute type is refused by its type, never quoted (#8117)`() {
+        listOf(mapOf("ratio" to 0.125), mapOf("ratios" to listOf(0.125))).forEach { access ->
+            assertThrows<IllegalArgumentException> { MongoAccess.bson(access) }.message.assert()
+                .isEqualTo("An access value is a String, a Long or a Boolean, not java.lang.Double.")
+        }
     }
 }

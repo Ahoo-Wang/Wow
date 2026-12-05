@@ -16,8 +16,10 @@ package me.ahoo.wow.kernel
 import io.mockk.mockk
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.subscribe.ExecutionId
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import org.junit.jupiter.api.Test
@@ -56,6 +58,31 @@ class KernelValuesTest {
         // Equal by every member still: the text alone changed.
         committed.assert().isNotEqualTo(committed.copy(state = Locker("4321")))
             .isNotEqualTo(committed.copy(results = mapOf("pin" to "4321")))
+    }
+
+    @Test
+    fun `a commit's and a duplicate's outcome should name the stream's access attributes, never their values (#8117)`() {
+        fun stamped(region: String) = EventStreamRecord.of(
+            ref = AggregateType("shop", "locker").ref("t", "l-1"),
+            version = 1,
+            commandId = "c-1",
+            requestId = "r-1",
+            commandType = "shop.locker.Lock",
+            commitTime = 7L,
+            events = listOf(EventRecord.of("shop.locker.Locked", 1, "{}")),
+            scope = Scope("alice"),
+            access = mapOf("owner" to "alice", "space" to null, "region" to region),
+        )
+        val outcomes = listOf(
+            CommandOutcome.AlreadyCommitted(stamped("north-7")),
+            CommandOutcome.Committed(stamped("north-7"), LogPosition(0, 1), Any(), emptyMap()),
+        )
+        outcomes.forEach {
+            it.toString().assert().doesNotContain("north-7").contains("access=[owner, space, region]")
+        }
+        // Equal by the values still: the text alone changed.
+        CommandOutcome.AlreadyCommitted(stamped("north-7")).assert()
+            .isNotEqualTo(CommandOutcome.AlreadyCommitted(stamped("south-1")))
     }
 
     @Test

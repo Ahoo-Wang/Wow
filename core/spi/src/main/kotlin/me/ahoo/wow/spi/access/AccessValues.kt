@@ -53,7 +53,7 @@ object AccessValues {
         if (node == null || node.isNull || node.isMissingNode) {
             return null
         }
-        require(node.isObject) { "Access attributes are a JSON object, not $node." }
+        require(node.isObject) { "Access attributes are a JSON object, not ${node.nodeType}." }
         val values = LinkedHashMap<String, Any?>(node.size() * 2)
         node.properties().forEach { (name, value) -> values[name] = valueOf(name, value) }
         return values
@@ -111,7 +111,9 @@ object AccessValues {
             is String -> add(value)
             is Long -> add(value)
             is Boolean -> add(value)
-            else -> throw IllegalArgumentException("An access value is a String, a Long or a Boolean, not $value.")
+            else -> throw IllegalArgumentException(
+                "An access value is a String, a Long or a Boolean, not ${value?.javaClass?.name}.",
+            )
         }
     }
 
@@ -132,7 +134,7 @@ object AccessValues {
         value.isIntegralNumber -> value.longValue()
         value.isBoolean -> value.booleanValue()
         else -> throw IllegalArgumentException(
-            "The access attribute $name holds $value: a string, an integer or a boolean is required.",
+            "The access attribute $name holds a JSON ${value.nodeType}: a string, an integer or a boolean is required.",
         )
     }
 
@@ -141,7 +143,8 @@ object AccessValues {
         is Long -> value
         is Int, is Short, is Byte -> (value as Number).toLong()
         else -> throw IllegalArgumentException(
-            "The access attribute $name holds $value: a string, an integer or a boolean is required.",
+            "The access attribute $name holds a ${value.javaClass.name}: a string, an integer or a boolean is " +
+                "required.",
         )
     }
 

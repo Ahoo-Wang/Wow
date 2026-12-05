@@ -47,10 +47,11 @@ class Snapshot<out S : Any> @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // The state by class and the access attributes by name: their values are the domain's.
     override fun toString(): String =
-        "Snapshot(ref=$ref, version=$version, scope=$scope, access=$access, deleted=$deleted, operator=$operator, " +
-            "firstEventTime=$firstEventTime, lastEventTime=$lastEventTime, state=${state.javaClass.name}, " +
-            "firstOperator=$firstOperator, schedules=$schedules)"
+        "Snapshot(ref=$ref, version=$version, scope=$scope, access=${access.keys}, deleted=$deleted, " +
+            "operator=$operator, firstEventTime=$firstEventTime, lastEventTime=$lastEventTime, " +
+            "state=${state.javaClass.name}, firstOperator=$firstOperator, schedules=$schedules)"
 
     private fun valueFields(): List<Any?> =
         listOf(

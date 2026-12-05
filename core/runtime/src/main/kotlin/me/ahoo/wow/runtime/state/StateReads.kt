@@ -178,10 +178,10 @@ data class CommitView(
     val state: JsonNode,
     val operator: Operator? = null,
 ) {
-    // The state left out: it holds the domain's data.
+    // The state left out and the access attributes by name: their values are the domain's data.
     override fun toString(): String =
         "CommitView(version=$version, commitTime=$commitTime, commandId=$commandId, requestId=$requestId, " +
-            "commandType=$commandType, events=$events, scope=$scope, deleted=$deleted, access=$access, " +
+            "commandType=$commandType, events=$events, scope=$scope, deleted=$deleted, access=${access.keys}, " +
             "operator=$operator)"
 }
 
