@@ -146,7 +146,9 @@ export function cartesianTooltip(
     const value = point?.values[line.metric];
     // The period before is the point before, on consecutive buckets: a
     // dollar day after a yen day is two amounts, and no difference. The
-    // first point's bucket before is no row here, and a year back none is.
+    // first point's bucket before is no row here, and a year back none is;
+    // nor, where the axis's buckets are not consecutive, is the point before
+    // known to be the bucket before. Those are not checked (#8010).
     const before = data.points[index - 1];
     if (
       (line.kind !== 'previous' && line.kind !== 'previous-year') ||

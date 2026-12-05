@@ -281,9 +281,8 @@ export function amountCurrency(
  * that spreads it): whether a series' amounts at some points of the axis
  * are in different currencies (`currenciesAcross` over the rows they were
  * read off). Kept beside the points rather than on them, since the shape is
- * public and frozen; a reading that compares or adds points (`bucketChange`,
- * a tooltip's change against an earlier period, an average reference line)
- * asks it.
+ * public and frozen; a reading that compares two points (`bucketChange`,
+ * a tooltip's change against an earlier period) asks it.
  */
 const CROSSINGS = new WeakMap<
   object,

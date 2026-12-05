@@ -25,6 +25,7 @@ import {
   measure,
   orNull,
   owns,
+  OTHER_SERIES_KEY,
   seriesKey,
 } from './chartRows.js';
 import {
@@ -301,9 +302,16 @@ export function shapeCartesian(
       ? foldOther(shaped, config, splitWhole)
       : shaped;
   const crowded = data.series.length > CHART_COLOR_SLOTS;
+  // 「其他」 is each category's whole less the series kept: read off the
+  // whole's row, which says its currencies as any row does.
+  const wholeAt =
+    data !== shaped && splitWhole
+      ? new Map(splitWhole.map(row => [seriesKey(row[spec.x]), row] as const))
+      : undefined;
   registerCrossings(data.points, (key, at) => {
-    const metric = seriesKeys.get(key)?.metric;
-    const along = readOff.get(key);
+    const other = key === OTHER_SERIES_KEY;
+    const metric = other ? spec.series[0]?.metric : seriesKeys.get(key)?.metric;
+    const along = other ? wholeAt : readOff.get(key);
     const read = at.flatMap((x): RecordData[] => {
       const row = along?.get(seriesKey(x));
       return row === undefined ? [] : [row];

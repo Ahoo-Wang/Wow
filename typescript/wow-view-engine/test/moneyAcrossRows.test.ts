@@ -24,10 +24,12 @@
 
 import {
   AggregationDateUnit,
+  AggregationExpressionOperator,
   AggregationExpressionType,
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  DerivedExpressionType,
   WindowFunction,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
@@ -43,6 +45,7 @@ import {
   type RecordData,
 } from '../src/index.js';
 import { bucketChange } from '../src/analysis/bucketChange.js';
+import { OTHER_SERIES_KEY } from '../src/analysis/chartRows.js';
 import { shapeChart } from '../src/analysis/chart.js';
 import {
   cartesianOption,
@@ -189,6 +192,42 @@ describe('the card', () => {
   });
 });
 
+describe('the card against another metric', () => {
+  it('has no difference between two amounts in different currencies', () => {
+    const config = analysisConfig({
+      groups: [],
+      metrics: [TOTAL, REFUND],
+      layout: 'chart',
+      chart: {
+        type: 'metric',
+        metric: {
+          metric: 'total',
+          compare: { metric: 'refund', mode: 'delta' },
+        },
+      },
+    });
+    const row = {
+      total: 100,
+      total__currencies: 1,
+      total__currency: 'USD',
+      refund: 900,
+      refund__currencies: 1,
+      refund__currency: 'JPY',
+    };
+    const shaped = (read: RecordData) =>
+      (
+        shapeChart(config, [read], undefined, {
+          timeZone: 'UTC',
+        }) as MetricCardData
+      ).compare;
+    expect(shaped(row)).toEqual({ value: 900, delta: null });
+    expect(shaped({ ...row, refund: 9, refund__currency: 'USD' })).toEqual({
+      value: 9,
+      delta: 91,
+    });
+  });
+});
+
 describe('the tooltip on a time axis', () => {
   const line = (derived: { kind: 'previous'; metric: string }[] = []) =>
     analysisConfig({
@@ -255,6 +294,34 @@ describe('the tooltip on a time axis', () => {
     });
   });
 
+  it('reads each series of a split by its own rows', () => {
+    const config = analysisConfig({
+      groups: [DAY, STATUS],
+      metrics: [TOTAL],
+      layout: 'chart',
+      chart: {
+        type: 'bar',
+        cartesian: {
+          x: 'day',
+          series: [{ metric: 'total' }],
+          splitBy: 'status',
+        },
+      },
+    });
+    // Shop a goes from dollars to yen; shop b stays in dollars.
+    const split = [
+      { ...money('status', 'a', 1, 'USD'), day: D1 },
+      { ...money('status', 'a', 200, 'JPY'), day: D2 },
+      { ...money('status', 'b', 1, 'USD'), day: D1 },
+      { ...money('status', 'b', 2, 'USD'), day: D2 },
+    ];
+    const data = drawn(config, split);
+    const key = (value: string) =>
+      data.series.find(entry => entry.value === value)!.key;
+    expect(bucketChange(data, key('a'), 1)).toBeUndefined();
+    expect(bucketChange(data, key('b'), 1)).toEqual({ delta: 1, ratio: 1 });
+  });
+
   it('reads it so through the drawing, which copies the data', () => {
     expect(tooltipAt(line(), rows, 2)).not.toContain('%');
     const one = rows.map(row => ({ ...row, total__currency: 'USD' }));
@@ -269,6 +336,11 @@ describe('the tooltip on a time axis', () => {
       total__previous: [5, 1, 200][index],
       total__previous__currencies: 1,
     }));
+    // The first point's bucket before is no row of the result: nothing
+    // says its currency, and the change stands (#8010).
+    expect(
+      tooltipAt(line([{ kind: 'previous', metric: 'total' }]), read, 0),
+    ).toContain('previous ');
     const html = tooltipAt(
       line([{ kind: 'previous', metric: 'total' }]),
       read,
@@ -343,6 +415,59 @@ describe('the funnel', () => {
     ]);
   });
 
+  it('converts a stage whose currency nobody could read as it always has', () => {
+    // The paid stage's records hold no currency: its count is 0. Nothing
+    // says it differs from the others.
+    const unread = [
+      money('status', 'placed', 100, 'JPY'),
+      {
+        status: 'paid',
+        total: 80,
+        total__currencies: 0,
+        total__currency: null,
+      },
+      money('status', 'shipped', 40, 'JPY'),
+    ];
+    const { stages } = shaped(funnel(), unread);
+    expect(stages.map(stage => stage.conversion)).toEqual([1, 0.8, 0.5]);
+    expect(
+      shaped(funnel(true), unread).stages.map(stage => stage.value),
+    ).toEqual([220, 120, 40]);
+  });
+
+  it('reads a metric computed from money by its operand’s currencies', () => {
+    const HALF: AnalysisMetric = {
+      type: AggregationMetricType.DERIVED,
+      alias: 'half',
+      expression: {
+        type: DerivedExpressionType.BINARY,
+        operator: AggregationExpressionOperator.DIVIDE,
+        left: { type: DerivedExpressionType.METRIC_REF, metric: 'total' },
+        right: { type: DerivedExpressionType.CONSTANT, value: 2 },
+      },
+    };
+    const base = funnel();
+    const config = analysisConfig({
+      ...base,
+      metrics: [TOTAL, HALF],
+      chart: {
+        type: 'funnel',
+        funnel: {
+          stages: {
+            from: 'group',
+            category: 'status',
+            value: 'half',
+            order: ['placed', 'paid', 'shipped'],
+          },
+        },
+      },
+    });
+    const halves = rows.map(row => ({ ...row, half: Number(row.total) / 2 }));
+    expect(
+      shaped(config, halves).stages.map(stage => stage.conversion),
+    ).toEqual([1, undefined, 0.5]);
+  });
+
   it('converts no metric’s stage from one in another currency', () => {
     const config = analysisConfig({
       groups: [],
@@ -402,6 +527,49 @@ describe('a split folded past the palette', () => {
     const other = data.series.find(entry => entry.other === true);
     return other && data.points[0].values[other.key];
   };
+
+  it('has no change in its rest from a dollar day to a yen day', () => {
+    // Every value in dollars on the first day, in yen on the second: each
+    // day's whole is in one currency, and the two are not the same.
+    const days = [
+      ...rows.map(row => ({ ...row, total__currency: 'USD' })),
+      ...rows.map(row => ({
+        ...row,
+        day: D2,
+        total: Number(row.total) * 1000,
+        total__currency: 'JPY',
+      })),
+    ];
+    const data = projectAnalysis(definition(), config, days, {
+      context: {
+        ...CONTEXT,
+        splitWhole: [
+          money('day', D1, 55, 'USD'),
+          money('day', D2, 55000, 'JPY'),
+        ],
+      },
+    }).chart as CartesianData;
+    expect(data.points[1].values[OTHER_SERIES_KEY]).toBe(6000);
+    expect(bucketChange(data, OTHER_SERIES_KEY, 1)).toBeUndefined();
+    const dollars = projectAnalysis(
+      definition(),
+      config,
+      days.map(row => ({ ...row, total__currency: 'USD' })),
+      {
+        context: {
+          ...CONTEXT,
+          splitWhole: [
+            money('day', D1, 55, 'USD'),
+            money('day', D2, 55000, 'USD'),
+          ],
+        },
+      },
+    ).chart as CartesianData;
+    expect(bucketChange(dollars, OTHER_SERIES_KEY, 1)).toEqual({
+      delta: 5994,
+      ratio: 999,
+    });
+  });
 
   it('has no rest on a day whose whole is in several currencies', () => {
     expect(rest({ day: D1, total: 55, total__currencies: 2 })).toBeNull();

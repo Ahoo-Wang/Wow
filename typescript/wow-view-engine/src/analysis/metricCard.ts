@@ -45,7 +45,11 @@ import {
 import { bucketReach, metricReach } from './metricWindow.js';
 import { isAdditiveMetric, readsOffSums } from './additive.js';
 import { previousCompanion, yearAgoAlias } from './serverLines.js';
-import { companionAliases, currenciesAcross } from './currency.js';
+import {
+  amountCurrency,
+  companionAliases,
+  currenciesAcross,
+} from './currency.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -261,7 +265,15 @@ export function metricCard(
             ? { value: compare, delta: null, unmatched: true as const }
             : {
                 value: compare,
-                delta: deltaOf(value, compare, spec.compare.mode),
+                // Two amounts in different currencies have no difference.
+                delta: apartIn(
+                  config,
+                  headline,
+                  spec.metric,
+                  spec.compare.metric,
+                )
+                  ? null
+                  : deltaOf(value, compare, spec.compare.mode),
               },
         }
       : {}),
@@ -673,6 +685,18 @@ function evaluate(
     default:
       return null;
   }
+}
+
+/** Whether metrics `a` and `b` on `row` are amounts in different currencies. */
+function apartIn(
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  row: RecordData,
+  a: string,
+  b: string,
+): boolean {
+  const one = amountCurrency(a, config, row);
+  const other = amountCurrency(b, config, row);
+  return one !== undefined && other !== undefined && one !== other;
 }
 
 function deltaOf(
