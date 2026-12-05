@@ -127,15 +127,25 @@ class WowCoCacheAutoConfigurationTest {
             Readers.ONE_CLIENT -> withClient
             Readers.PRIMARY_CLIENT, Readers.CLIENT_AND_NODE ->
                 withClient.withBean("wowQueryApi", NodeQueryApi::class.java, { node })
+            Readers.TWO_CLIENTS -> withClient.withBean("otherQueryApi", QueryApi::class.java, { client })
             Readers.NONE -> contracts
         }
         runner.run { context ->
             context.startupFailure.assert().isNull()
-            val cache = context.getBean(StateViewCaches::class.java).of<OrderView>()
-            val failure = runCatching { runBlocking { cache.get(StateKey("t", "o-1")) } }.exceptionOrNull()
-            generateSequence(failure) { it.cause }.map { "${it.javaClass.simpleName}: ${it.message}" }.toList()
-                .assert().anyMatch { it.contains(readers.reads) }
+            readerOf(context.getBean(StateViewCaches::class.java), "o-1").assert().contains(readers.reads)
+            // The pick is kept: a query API registered later reads no miss.
+            if (readers == Readers.ONE_CLIENT) {
+                context.beanFactory.registerSingleton("wowQueryApi", node)
+                readerOf(context.getBean(StateViewCaches::class.java), "o-2").assert().contains(readers.reads)
+            }
         }
+    }
+
+    /** What read the miss of [id]: the failure the reader threw, or the failure to pick one. */
+    private fun readerOf(caches: StateViewCaches, id: String): String {
+        val failure = runCatching { runBlocking { caches.of<OrderView>().get(StateKey("t", id)) } }.exceptionOrNull()
+        return generateSequence(failure) { it.cause }
+            .joinToString(" / ") { "${it.javaClass.simpleName}: ${it.message}" }
     }
 
     /** The query APIs of the application, and what reads a miss among them. */
@@ -148,6 +158,9 @@ class WowCoCacheAutoConfigurationTest {
 
         /** Its own client beside the node's, neither primary: the node's; on `main`, no unique bean. */
         CLIENT_AND_NODE(false, "read by the node"),
+
+        /** Two clients of its own, neither primary, no node's: no unique bean, as on `main`. */
+        TWO_CLIENTS(false, "NoUniqueBeanDefinitionException"),
 
         /** None: no bean, as on `main`. */
         NONE(false, "NoSuchBeanDefinitionException"),

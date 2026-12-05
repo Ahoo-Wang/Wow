@@ -47,8 +47,8 @@ import java.time.Duration
  *
  * - **The readers**: a lazy `StateViewCache<V>` bean of each state view the peer contracts on the class path name
  *   ([StateViewCacheRegistrar]), from the service's [StateViewCaches], whose misses read through the application's
- *   [QueryApi]: its only one or its `@Primary` one (the node's on a default host), else, among several, the node's
- *   [NodeQueryApi]. Its caches are created at startup, through the starter's [CoCacheFactory] when the application has
+ *   [QueryApi]: its only one (on a default host, the node's), or its `@Primary` one; among several, none primary, the
+ *   node's [NodeQueryApi]. Its caches are created at startup, through the starter's [CoCacheFactory] when the application has
  *   it, so CoCache's settings (`cocache.defaults.cache.*`, `cocache.caches.[wow.<context>.<aggregate>].*`) apply to
  *   them. They are created at startup even under `spring.main.lazy-initialization` (`@Lazy(false)`), so the starter's
  *   check that every `cocache.caches.[name]` names a cache, made once the singletons exist, finds them, and a name
@@ -74,7 +74,9 @@ class WowCoCacheAutoConfiguration {
         nodeQueries: ObjectProvider<NodeQueryApi>,
     ): StateViewCaches {
         val factory = factories.ifAvailable ?: CoCacheFactory(runtime)
-        return StateViewCaches(factory) { queries.getIfUnique { nodeQueries.getObject() } }.apply {
+        // Picked on the first miss and kept, as the bean once resolved; a pick that fails is tried again.
+        val picked by lazy { queries.getIfUnique { nodeQueries.ifAvailable ?: queries.getObject() } }
+        return StateViewCaches(factory) { picked }.apply {
             declare(ContractViews.onClassPath(classLoaderOf(beanFactory)).values)
         }
     }

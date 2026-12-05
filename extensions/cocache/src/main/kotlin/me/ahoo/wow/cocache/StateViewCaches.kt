@@ -55,8 +55,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - its value is the view, stored as its JSON ([StateViewCodec]), at the aggregate's version: a versioned cache, so
  *   a state is written only over an older one, and a deleted aggregate is a tombstone at its version that no older
  *   state undoes;
- * - a miss is read from the owner through the node's typed queries ([queries]): in process when the node serves the
- *   aggregate, else over HTTP as this service, the queries pinned to the key's tenant; a batch read is one query per
+ * - a miss is read from the owner through [queries], the node's typed queries unless the application picks its own
+ *   ([WowCoCacheAutoConfiguration]): in process when the node serves the aggregate, else over HTTP as this service, the
+ *   queries pinned to the key's tenant; a batch read is one query per
  *   tenant, its ids in one `IN`. The fill holds CoCache's lease, which the owner's write takes over: a fill never puts
  *   back a state older than the owner's. An aggregate never created is cached as absent (CoCache's negative cache).
  * - no early refresh (`refreshWindow = off()`): the owner writes every version after its commit, so a refresh would
