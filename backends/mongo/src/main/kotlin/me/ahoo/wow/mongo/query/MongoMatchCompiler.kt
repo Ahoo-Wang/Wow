@@ -242,8 +242,8 @@ internal object MongoMatchCompiler {
 
     /**
      * A TERMS search's [query] as plain terms: `$text` reads a `-` after a space as "without this term" and a quoted
-     * run as a phrase, and the query language defines neither (#7591). Both are delimiters to `$text`, as to the
-     * reference and Elasticsearch, so a space in their place leaves the same terms and no operator.
+     * run as a phrase, and the query language defines neither (#7591). Both are delimiters to `$text`, as to
+     * Elasticsearch's analyzer, so a space in their place leaves the same terms and no operator, as on Elasticsearch.
      */
     private fun plainTerms(query: String): String = query.replace('-', ' ').replace('"', ' ')
 
