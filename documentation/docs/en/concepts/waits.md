@@ -71,7 +71,7 @@ A request that is a duplicate was committed earlier, and its later stages may ha
 
 ## How a wait works
 
-A wait is an observation. It is not part of what makes the system correct: if a signal is lost, the waiter times out, and the facts are not affected. So signals are best effort: sent at low latency, sent again only after a transient failure while the wait lasts, and never stored.
+A wait is an observation. It is not part of what makes the system correct: if a signal is lost, the waiter times out, and the facts are not affected. So signals are best effort: sent at low latency, sent again only after a transient failure while the wait lasts, and never stored. A later hop carries the results the command's decide function put, which come only with its commit: a hop signalled before the commit reached the wait is held until it does, and one whose commit signal is lost is answered at the deadline as reached, without them.
 
 ```mermaid
 sequenceDiagram

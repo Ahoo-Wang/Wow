@@ -49,8 +49,10 @@ import me.ahoo.wow.api.result.Stage
  * snapshot, answers them too. A duplicate request was not decided again, so it has none to carry. So that every later
  * hop has them to carry, a command's result at a later hop applies only once its result at COMMITTED reached the
  * wait: one that comes first, as a subscription that handles the commit before the append returns signals it, is
- * held until then, whichever path brings either (#7896). A commit that never comes (its signal lost) does not hold
- * the wait past its deadline: [release] applies what it held then, as reached.
+ * held until then, whichever path brings either (#7896). A held hop proves its command committed: a failure of that
+ * command that comes before its commit (an outcome its node could not learn) applies after it. A commit that never
+ * comes (its signal lost, or not sent after a technical failure) does not hold the wait past its deadline: [release]
+ * applies what it held then, as reached.
  *
  * A duplicate of the root command is not signalled again: once its result at COMMITTED applied, with the later hop it
  * reached at once (handed over before it, and buffered until then), the wait ends there unless that hop ended it
@@ -69,7 +71,10 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
     private var buffered: MutableList<CommandResult>? = null
     private var committedResults: MutableMap<String, Map<String, Any>>? = null
 
-    /** The commands whose result at COMMITTED reached the wait: their later hops apply ([held]). */
+    /**
+     * The commands whose later hops apply ([held]): their result at COMMITTED reached the wait, or a failure of theirs
+     * came after a later hop that proves they committed.
+     */
     private val committed = HashSet<String>()
 
     /** Whether the deadline passed: a later hop no longer waits for its command's commit ([release]). */
@@ -77,8 +82,8 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
 
     /**
      * The last hop reached: the last completed hop, or the root command's furthest stage when it is further and no saga
-     * hop completed yet (its commit after an ACCEPTED hop, #7895), which never goes back to an earlier one whatever
-     * order its results arrive in.
+     * hop completed yet (its commit before or after an ACCEPTED hop, #7895), which never goes back to an earlier one
+     * whatever order its results arrive in.
      */
     var lastReached: CommandResult? = null
         private set
@@ -99,7 +104,10 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
      * when [result] is a duplicate or the wait already ended.
      */
     fun offer(result: CommandResult): List<CommandResult>? {
-        val commit = result.hop.stage == Stage.COMMITTED && committed.add(result.commandId)
+        val id = result.commandId
+        // A later hop held for the command proves the commit its failure says its node could not confirm.
+        val proven = result.status != CommandResult.Status.SUCCEEDED && holds(id)
+        val commit = result.hop.stage == Stage.COMMITTED && committed.add(id)
         if (result.hop.stage == Stage.COMMITTED && result.results.isNotEmpty()) {
             (committedResults ?: HashMap<String, Map<String, Any>>().also { committedResults = it })
                 .putIfAbsent(result.commandId, result.results)
@@ -108,8 +116,13 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
             return null
         }
         val completed = ArrayList<CommandResult>()
+        if (proven) {
+            // The hop it reached applies first.
+            committed += id
+            reapply(true, completed)
+        }
         // A command's first commit lets the later hops held for it apply.
-        reapply(apply(result, completed) || (commit && buffered != null), completed)
+        reapply(apply(result, completed) || (commit && holds(id)), completed)
         endAtDuplicate(result, completed)
         return completed
     }
@@ -138,9 +151,31 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
         }
     }
 
-    /** Whether [result] is a later hop of a command whose commit has not reached the wait yet, while it may still. */
+    /** Whether a later hop of [commandId] is held for its commit. */
+    private fun holds(commandId: String): Boolean =
+        buffered?.any {
+            it.commandId == commandId && it.hop.stage == Stage.HANDLED && it.status == CommandResult.Status.SUCCEEDED
+        } == true
+
+    /**
+     * Whether [result] is a SUCCEEDED later hop of a command whose commit has not reached the wait yet, while it may
+     * still.
+     */
     private fun held(result: CommandResult): Boolean =
-        !released && result.hop.stage == Stage.HANDLED && result.commandId !in committed
+        !released && result.status == CommandResult.Status.SUCCEEDED && result.hop.stage == Stage.HANDLED &&
+            result.commandId !in committed
+
+    /**
+     * Buffers [result] when it cannot apply yet: its command belongs to a generation not known yet, or it is a later
+     * hop [held] for its command's commit. True when it was buffered.
+     */
+    private fun deferred(result: CommandResult): Boolean {
+        if (result.commandId in generation && !held(result)) {
+            return false
+        }
+        buffer(result)
+        return true
+    }
 
     /**
      * Ends the wait with [result], into [completed], when it is the root command's commit as a duplicate and the wait
@@ -184,18 +219,13 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
         if (past?.contains(id) == true || outcome != null) {
             return false
         }
-        if (id !in generation) {
-            buffer(result)
+        if (deferred(result)) {
             return false
         }
         if (result.status != CommandResult.Status.SUCCEEDED) {
             outcome = result
             completed += result
             return true
-        }
-        if (held(result)) {
-            buffer(result)
-            return false
         }
         val target = hops[index]
         return when {
@@ -223,13 +253,20 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
                 // after an ACCEPTED hop too (#7895), until a saga hop moved the chain to derived commands. A stage
                 // never goes back: a COMMITTED that came first stays when the ACCEPTED of a command topic, offered
                 // once the broker acknowledged it, arrives after it.
-                if (past == null && result.hop.stage <= target.stage && !behind(result.hop.stage)) {
+                if (past == null && progress(result, target) && !behind(result.hop.stage)) {
                     lastReached = result
                 }
                 false
             }
         }
     }
+
+    /**
+     * Whether [result], the root command's, is progress short of [target]: a stage up to its, or the command's own
+     * commit, which a command topic's owner may signal before the broker's acknowledgement (ACCEPTED) arrived.
+     */
+    private fun progress(result: CommandResult, target: Hop): Boolean =
+        result.hop.stage <= target.stage || result.hop.stage == Stage.COMMITTED
 
     private fun buffer(result: CommandResult) {
         (buffered ?: ArrayList<CommandResult>().also { buffered = it }) += result
@@ -266,7 +303,10 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
         val saga = isSaga(index)
         val derived = if (saga) results.flatMapTo(LinkedHashSet()) { it.derived } else emptySet()
         val result = results.last().let { if (saga) it.copyWith(derived = derived.toList()) else it }
-        lastReached = result
+        // The root command's commit stays when its ACCEPTED hop completes after it (#7895).
+        if (past != null || !behind(result.hop.stage)) {
+            lastReached = result
+        }
         reached.clear()
         index++
         if (saga) {

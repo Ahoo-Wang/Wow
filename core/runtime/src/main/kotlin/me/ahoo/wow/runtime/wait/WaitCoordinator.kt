@@ -66,7 +66,9 @@ import kotlin.coroutines.CoroutineContext
  *   subscription it names, which finds the wait context on the log entry.
  * - The results the decide function put come with the command's commit, at COMMITTED, from this node's
  *   execution or the owner's forward reply; each later hop's result of that command carries them, whichever node's
- *   subscription signalled it, so the default wait ends with them at the snapshot (see [WaitState]).
+ *   subscription signalled it, so the default wait ends with them at the snapshot (see [WaitState]). A later hop
+ *   whose signal comes before its command's commit waits for that commit; one whose commit never reaches the wait is
+ *   answered at the deadline, as reached.
  * - A rejection or failure ends the wait at once. A command that changed nothing reaches its later hops at once:
  *   there is no entry for a subscription to handle.
  * - A duplicate request cannot be signalled again: its later hops happened, or will, under the first

@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
@@ -168,6 +169,7 @@ class WaitHandedResultsTest {
             val wait = Wait(listOf(snapshot))
             wait.settle(result("root", accepted))
             wait.signal(result("root", snapshot, snapshotFunction))
+            wait.emitted.assert().describedAs("held for the commit until the deadline").isEmpty()
             wait.expire()
             val final = wait.emitted.single()
             final.hop.assert().isEqualTo(snapshot)
@@ -196,6 +198,35 @@ class WaitHandedResultsTest {
             wait.settle(result("root", accepted), result("root", committed))
             wait.signal(result("root", saga, sagaFunction, derived = listOf("d-1")))
             wait.signal(result("d-1", committed))
+            wait.expire()
+            wait.emitted.last().hop.assert().isEqualTo(saga)
+        },
+        Row("#7895 a command topic's owner signals the commit before the broker's acknowledgement arrives") {
+            val wait = Wait(listOf(accepted, snapshot))
+            wait.signal(result("root", committed, results = put))
+            wait.settle(result("root", accepted))
+            wait.expire()
+            val final = wait.emitted.last()
+            final.hop.assert().isEqualTo(committed)
+            final.error!!.message.assert().isEqualTo("after reaching $committed")
+        },
+        Row("a failure of a command whose later hop was held answers after that hop, which proves its commit") {
+            val wait = Wait(listOf(snapshot))
+            wait.settle(result("root", accepted))
+            wait.signal(result("root", snapshot, snapshotFunction))
+            // The owner's reply lost: the node answers the commit as unknown, though the snapshot handled it.
+            wait.settle(result("root", committed).failed(FrameworkCodes.COMMAND_UNKNOWN, "unknown"))
+            val final = wait.emitted.single()
+            final.hop.assert().isEqualTo(snapshot)
+            final.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+        },
+        Row("a derived command's later hop, after a saga hop completed, is not the root's progress") {
+            val view = Hop.handled("order.view", "shop")
+            val wait = Wait(listOf(saga, view, snapshot))
+            wait.settle(result("root", accepted), result("root", committed))
+            wait.signal(result("root", saga, sagaFunction, derived = listOf("d-1")))
+            wait.signal(result("d-1", committed))
+            wait.signal(result("d-1", snapshot, snapshotFunction))
             wait.expire()
             wait.emitted.last().hop.assert().isEqualTo(saga)
         },
@@ -250,7 +281,10 @@ class WaitHandedResultsTest {
                     local.send(origin, signal, deadline)
                     if (signal.result.hop == snapshot) {
                         // A late ACCEPTED from another source changes nothing; it is taken only by a wait still going.
-                        val probed = WaitSignal(waitId = signal.waitId, result = signal.result.copyWith(hop = accepted, function = probe))
+                        val probed = WaitSignal(
+                            waitId = signal.waitId,
+                            result = signal.result.copyWith(hop = accepted, function = probe),
+                        )
                         val going = registry.signal(probed)
                         endedAtSignal.complete(!going)
                         if (going) release.complete(Unit)
