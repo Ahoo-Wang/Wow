@@ -185,7 +185,7 @@ class MongoAggregationCompilerTest {
     fun `metrics, derived metrics, windows and HAVING compile in order`() {
         val stages = pipeline(WINDOWED, limit = 3)
         stages.map { it.toBsonDocument().firstKey }.assert().containsExactly(
-            "\$match", "\$group", "\$project",
+            "\$match", "\$set", "\$group", "\$project",
             "\$setWindowFields", "\$set",
             "\$setWindowFields", "\$set",
             "\$set", "\$setWindowFields", "\$set",

@@ -103,6 +103,41 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
     }
 
     @Test
+    fun `matrix - ANY, FIRST and LAST answer a tie by the dataset's identity`() = blocking {
+        // Inserted out of the identity's order, every rank tied.
+        val ties = DatasetTable(
+            name = "matrix_ties",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT, DatasetColumn.Type.STRING),
+                DatasetColumn(VALUE, DatasetColumn.Type.STRING),
+                DatasetColumn(RANK, DatasetColumn.Type.INTEGER),
+            ),
+            rows = listOf("r3" to "A", "r1" to "M", "r4" to "Z", "r2" to "B").map { (id, value) ->
+                mapOf(ID to id, TENANT to "t1", VALUE to value, RANK to 5L)
+            },
+        )
+        val target = target(ties)
+        val value = QueryField(VALUE)
+        val rank = QueryField(RANK)
+        matrixCell(TIES, matrixColumn, KNOWN, EXPECTED.getValue(TIES.key)) {
+            blocking {
+                answerOf {
+                    target.aggregate(
+                        AggregationQuery(
+                            metrics = listOf(
+                                AggregationMetric.Any(value, "any"),
+                                AggregationMetric.First(value, "first", orderBy = rank),
+                                AggregationMetric.Last(value, "last", orderBy = rank),
+                            ),
+                        ),
+                    ).map(::canonical)
+                }
+            }
+        }
+    }
+
+    @Test
     fun `matrix - a HAVING at a decimal sum a double cannot hold`() = blocking {
         val big = target(table("matrix_having", DatasetColumn.Type.DECIMAL, BigDecimal("9999999999999999.99")))
         val thirds = target(
@@ -110,6 +145,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         )
         // ClickHouse scales a sum of 1000.00 up to 75 digits and overflows to a wrong answer.
         val thousand = target(table("matrix_having_tiny", DatasetColumn.Type.DECIMAL, BigDecimal(1000)))
+        val ones = target(table("matrix_having_ones", DatasetColumn.Type.INTEGER, 1L, 1L, 1L))
         matrixCell(HAVING, matrixColumn, KNOWN, EXPECTED.getValue(HAVING.key)) {
             blocking {
                 answerOf {
@@ -129,7 +165,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                             ),
                         )
                         "${operator.name.lowercase()} 10^16 ${rows.size}"
-                    } + thirds.havingRows(thousand)
+                    } + thirds.havingRows(thousand) + thirds.countRows() + ones.integerSumRows()
                 }
             }
         }
@@ -166,6 +202,51 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
             ),
         )
         return listOf("third eq 271/3 ${derived.size}", "total gt 10^-75 ${pastTiny.size}")
+    }
+
+    /**
+     * A count of 3, exact at scale 0, against operands it cannot equal: a store rounds the operand to the count's
+     * scale toward the operator's side, never scales the count up, and keeps an operand past an Int256's range (2^255
+     * and up, as 10^77 and 10^80 are) a double (#7590).
+     */
+    private suspend fun Target.countRows(): List<String> = listOf(
+        "gt 2.5" to HavingExpression.Condition("n", ComparisonOperator.GT, 2.5),
+        "gte 3.5" to HavingExpression.Condition("n", ComparisonOperator.GTE, 3.5),
+        "eq 2.5" to HavingExpression.Condition("n", ComparisonOperator.EQ, 2.5),
+        "ne 2.5" to HavingExpression.Condition("n", ComparisonOperator.NE, 2.5),
+        "lt 10^77" to HavingExpression.Condition("n", ComparisonOperator.LT, TEN_POW_77),
+        "lt 10^80" to HavingExpression.Condition("n", ComparisonOperator.LT, TEN_POW_80),
+    ).map { (label, having) ->
+        val rows = aggregate(
+            AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField(TENANT), "tenant")),
+                metrics = listOf(AggregationMetric.Count("n")),
+                having = having,
+            ),
+        )
+        "count $label ${rows.size}"
+    }
+
+    /** An integer column's sum of 3, exact at scale 0, against fractional operands on either side (#7590). */
+    private suspend fun Target.integerSumRows(): List<String> = listOf(
+        "lte 2.5" to HavingExpression.Condition("total", ComparisonOperator.LTE, 2.5),
+        "lt 3.5" to HavingExpression.Condition("total", ComparisonOperator.LT, 3.5),
+        "gt 2.5" to HavingExpression.Condition("total", ComparisonOperator.GT, 2.5),
+    ).map { (label, having) ->
+        val rows = aggregate(
+            AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField(TENANT), "tenant")),
+                metrics = listOf(
+                    AggregationMetric.Numeric(
+                        AggregationFunction.SUM,
+                        AggregationExpression.Field(QueryField(VALUE)),
+                        "total",
+                    ),
+                ),
+                having = having,
+            ),
+        )
+        "integer sum $label ${rows.size}"
     }
 
     @Test
@@ -220,6 +301,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
     internal companion object {
         private const val TENANT = "tenant_id"
         private const val VALUE = "value"
+        private const val RANK = "rank"
         private const val LIMIT = 10
 
         /** T-F11 (#7594) on a dataset's string column. */
@@ -231,12 +313,17 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         /** U-F3 (#7547): the NULL group of a HISTOGRAM and of an expression TERMS over a nullable column. */
         val NULL_GROUP = QueryMatrixRow("dataset-null-group")
 
+        /** #7899 and #7933: ANY, FIRST and LAST answer a tie by the dataset's identity, its unique key. */
+        val TIES = QueryMatrixRow("dataset-ties-by-identity")
+
         /** #7590 (decided exact): a HAVING over a decimal column's sum a double cannot hold. */
         val HAVING = QueryMatrixRow("dataset-having-exactness")
         const val TEN_POW_16 = 1.0E16
         const val TEN_POW_MINUS_75 = 1.0E-75
+        const val TEN_POW_77 = 1.0E77
+        const val TEN_POW_80 = 1.0E80
 
-        val ROWS = listOf(LITERALS, HISTOGRAM, NULL_GROUP, HAVING)
+        val ROWS = listOf(LITERALS, HISTOGRAM, NULL_GROUP, TIES, HAVING)
 
         val EXPECTED: Map<String, QueryAnswer> = mapOf(
             LITERALS.key to SnapshotMatrixKnown.expected(SnapshotMatrixKnown.LITERAL_CONTROLS.key),
@@ -253,7 +340,23 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                 ),
             ),
             // 9999999999999999.99 is below 10^16, and not equal to it.
-            HAVING.key to QueryAnswer.Rows(listOf("lt 10^16 1", "eq 10^16 0", "third eq 271/3 1", "total gt 10^-75 1")),
+            HAVING.key to QueryAnswer.Rows(
+                listOf(
+                    "lt 10^16 1",
+                    "eq 10^16 0",
+                    "third eq 271/3 1",
+                    "total gt 10^-75 1",
+                    "count gt 2.5 1",
+                    "count gte 3.5 0",
+                    "count eq 2.5 0",
+                    "count ne 2.5 1",
+                    "count lt 10^77 1",
+                    "count lt 10^80 1",
+                    "integer sum lte 2.5 0",
+                    "integer sum lt 3.5 1",
+                    "integer sum gt 2.5 1",
+                ),
+            ),
             NULL_GROUP.key to QueryAnswer.Rows(
                 listOf(
                     "histogram {key:null,n:2}",
@@ -264,6 +367,8 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                     "terms {key:12,n:1}",
                 ),
             ),
+            // ANY and FIRST: r1's value, the least id; LAST: r4's, the greatest.
+            TIES.key to QueryAnswer.Rows(listOf("{any:\"M\",first:\"M\",last:\"Z\"}")),
         )
 
         /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */

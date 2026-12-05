@@ -100,6 +100,11 @@ sealed interface AggregationMetric {
         }
     }
 
+    /**
+     * The value of [field] on the group's first record by the record's key (the model's unique key with its identity
+     * first), among the records that have a value; `null` when none has. A model without an identity answers the
+     * store's own pick, and Elasticsearch inside an element scope the value most of the elements hold.
+     */
     class Any @InternalWowApi constructor(
         val field: QueryField<*>,
         override val alias: String,
@@ -249,7 +254,9 @@ sealed interface AggregationMetric {
     /**
      * The value of [field] on the earliest ([First]) or latest ([Last]) record of the group by [orderBy], among the
      * records that have both a value and an [orderBy] position; `null` when none has. [orderBy] defaults to the
-     * model's event time. Records tied on [orderBy] may yield any one of their values.
+     * model's event time. Records tied on [orderBy] are ordered by the record's key, the model's unique key with its
+     * identity first: ascending for [First], descending for [Last] (Elasticsearch inside an element scope keeps the
+     * shard's order).
      *
      * A group's records have an earliest and a latest, [First] and [Last].
      * No case is added within 10.x, so a `when` over it may name every case.

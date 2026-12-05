@@ -144,7 +144,7 @@ internal object ElasticsearchAggregationCompiler {
         val filter = metricFilter(admitted)
         return when (this) {
             is AggregationMetric.Count -> ElasticsearchAggregationMetric.Count(alias, filter)
-            is AggregationMetric.Any -> ElasticsearchAggregationMetric.Any(alias, admitted.physicalPath(field), filter)
+            is AggregationMetric.Any -> toAnyPlan(admitted, filter)
             is AggregationMetric.Numeric -> ElasticsearchAggregationMetric.Numeric(
                 alias,
                 function,
@@ -167,23 +167,54 @@ internal object ElasticsearchAggregationCompiler {
             )
 
             is AggregationMetric.Derived -> toDerivedPlan(expression, prior, derivedRefIndexes)
-            is AggregationMetric.Edge -> {
-                val field = admitted.physicalPath(field)
-                val orderBy = admitted.physicalPath(checkNotNull(orderBy))
-                ElasticsearchAggregationMetric.Edge(
-                    alias,
-                    field,
-                    orderBy,
-                    last = this is AggregationMetric.Last,
-                    epochMillis = admitted.field(this.field).temporal == Temporal.Date,
-                    filter = bool { query ->
-                        query.filter(exists { it.field(field) }, exists { it.field(orderBy) })
-                        filter?.let(query::filter)
-                        query
-                    },
-                )
-            }
+            is AggregationMetric.Edge -> toEdgePlan(admitted, filter)
         }
+    }
+
+    /**
+     * ANY at the root: the first document by the record's key among those with the field (#7899); inside an element
+     * scope, whose nested documents do not hold the key, the value most of the elements hold, as on main.
+     */
+    private fun AggregationMetric.Any.toAnyPlan(
+        admitted: AdmittedQuery<AggregationQuery>,
+        filter: Query?,
+    ): ElasticsearchAggregationMetric.Any {
+        val field = admitted.physicalPath(field)
+        val tieKey = admitted.tieKey()
+        if (tieKey.isEmpty()) return ElasticsearchAggregationMetric.Any(alias, field, filter)
+        return ElasticsearchAggregationMetric.Any(
+            alias,
+            field,
+            filter = bool { query ->
+                query.filter(exists { it.field(field) })
+                filter?.let(query::filter)
+                query
+            },
+            tieKey = tieKey,
+            epochMillis = admitted.field(this.field).temporal == Temporal.Date,
+        )
+    }
+
+    /** FIRST or LAST: the top hit by `orderBy`, a tie by the record's key at the root (#7933). */
+    private fun AggregationMetric.Edge.toEdgePlan(
+        admitted: AdmittedQuery<AggregationQuery>,
+        filter: Query?,
+    ): ElasticsearchAggregationMetric.Edge {
+        val field = admitted.physicalPath(field)
+        val orderBy = admitted.physicalPath(checkNotNull(orderBy))
+        return ElasticsearchAggregationMetric.Edge(
+            alias,
+            field,
+            orderBy,
+            last = this is AggregationMetric.Last,
+            epochMillis = admitted.field(this.field).temporal == Temporal.Date,
+            filter = bool { query ->
+                query.filter(exists { it.field(field) }, exists { it.field(orderBy) })
+                filter?.let(query::filter)
+                query
+            },
+            tieKey = admitted.tieKey(),
+        )
     }
 
     /**
@@ -214,6 +245,13 @@ internal object ElasticsearchAggregationCompiler {
     ): String = "__wow_expression_$index".also { runtimeFieldName ->
         runtimeMappings[runtimeFieldName] = RuntimeExpressionCompiler(admitted).compile(expression)
     }
+
+    /**
+     * The record's key that orders an ANY, FIRST or LAST tie ([AdmittedQuery.aggregationTieKey]), as document fields;
+     * empty inside an element scope, whose nested documents hold only the element's fields.
+     */
+    private fun AdmittedQuery<AggregationQuery>.tieKey(): List<String> =
+        if (query.elements.isEmpty()) aggregationTieKey.map { it.path } else emptyList()
 }
 
 internal const val KEY_ORDER = "_key"

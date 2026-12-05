@@ -5,7 +5,7 @@
     "type": "<FIELDS extends string>(left: AggregationExpression<FIELDS>, right: AggregationExpression<FIELDS>) => BinaryAggregationExpression<FIELDS>"
   },
   "any": {
-    "doc": "Any one value of a field within each group, of any type.\n`{ type: 'any', field, alias, filter? }`.",
+    "doc": "A field's value on each group's first record by the record's key, of any type.\n`{ type: 'any', field, alias, filter? }`.",
     "tags": [
       "@throws TypeError when `field` or `alias` is invalid.",
       "@example ```typescript\naggregation.any('state.customerName', 'customer');\n```"

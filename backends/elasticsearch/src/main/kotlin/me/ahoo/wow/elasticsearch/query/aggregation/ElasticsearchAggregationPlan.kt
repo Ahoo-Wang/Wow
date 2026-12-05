@@ -63,10 +63,19 @@ internal sealed interface ElasticsearchAggregationMetric {
         override val filter: Query? = null,
     ) : ElasticsearchAggregationMetric
 
+    /**
+     * ANY: at the root, the doc value of [field] on the first document by [tieKey], the record's key (#7899), among the
+     * documents [filter] keeps (they have the field and pass the metric filter); [epochMillis] reads a `date` field's
+     * value as epoch milliseconds. Inside an element scope [tieKey] is empty: a nested document holds only its element's
+     * fields, so no sort reaches the record's key, and ANY stays the value most of the elements hold, the same on every
+     * run.
+     */
     data class Any(
         override val alias: String,
         val field: String,
         override val filter: Query? = null,
+        val tieKey: List<String> = emptyList(),
+        val epochMillis: Boolean = false,
     ) : ElasticsearchAggregationMetric
 
     data class DistinctCount(
@@ -76,9 +85,10 @@ internal sealed interface ElasticsearchAggregationMetric {
     ) : ElasticsearchAggregationMetric
 
     /**
-     * FIRST ([last] `false`) or LAST: the doc value of [field] on the top hit by [orderBy], among the documents
-     * [filter] keeps (they have both fields and pass the metric filter). [epochMillis] reads a `date` field's value
-     * as epoch milliseconds.
+     * FIRST ([last] `false`) or LAST: the doc value of [field] on the top hit by [orderBy], then by [tieKey] in the same
+     * direction, among the documents [filter] keeps (they have both fields and pass the metric filter). [epochMillis]
+     * reads a `date` field's value as epoch milliseconds. [tieKey] is the record's key at the root (#7933), and empty
+     * inside an element scope, whose nested documents do not hold it: ties there stay in the shard's order.
      */
     data class Edge(
         override val alias: String,
@@ -87,6 +97,7 @@ internal sealed interface ElasticsearchAggregationMetric {
         val last: Boolean,
         val epochMillis: Boolean,
         override val filter: Query,
+        val tieKey: List<String> = emptyList(),
     ) : ElasticsearchAggregationMetric
 
     data class Percentile(

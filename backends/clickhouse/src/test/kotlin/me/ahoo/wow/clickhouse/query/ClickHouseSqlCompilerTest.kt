@@ -414,10 +414,11 @@ class ClickHouseSqlCompilerTest {
             "uniqExact(ifNotFinite((toFloat64(`quantity`) + toFloat64(0.0)), NULL)) AS __m10",
             "quantileTDigestOrNull(toFloat64(0.95))(toFloat64(`amount`)) AS __m11",
             "quantileTDigestIfOrNull(toFloat64(0.5))(toFloat64(`amount`), isNotNull(`paid_at`)) AS __m12",
-            "anyOrNull(`city`) AS __m13",
-            "anyIfOrNull(`city`, isNotNull(`paid_at`)) AS __m14",
-            "argMinIfOrNull(`city`, `created_at`, isNotNull(`city`) AND isNotNull(`created_at`)) AS __m15",
-            "argMaxIfOrNull(`city`, `created_at`, isNotNull(`city`) AND isNotNull(`created_at`) AND " +
+            // ANY is a FIRST by the identity; FIRST and LAST order a tie by it (#7899, #7933).
+            "argMinIfOrNull(`city`, `id`, isNotNull(`city`)) AS __m13",
+            "argMinIfOrNull(`city`, `id`, isNotNull(`city`) AND isNotNull(`paid_at`)) AS __m14",
+            "argMinIfOrNull(`city`, tuple(`created_at`, `id`), isNotNull(`city`) AND isNotNull(`created_at`)) AS __m15",
+            "argMaxIfOrNull(`city`, tuple(`created_at`, `id`), isNotNull(`city`) AND isNotNull(`created_at`) AND " +
                 "isNotNull(`paid_at`)) AS __m16",
             "ifNotFinite(if(toFloat64(__m1) = 0, NULL, ifNotFinite((toFloat64(__m2) + ifNotFinite((" +
                 "ifNotFinite((toFloat64(__m5) * toFloat64(2.0)), NULL) - toFloat64(__m0)), NULL)), NULL) / " +
