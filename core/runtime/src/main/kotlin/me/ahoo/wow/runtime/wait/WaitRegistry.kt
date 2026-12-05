@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.wait
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -77,7 +78,7 @@ class WaitRegistry {
                 break
             }
         }
-        val waiting = Waiting(WaitState(hops, rootCommandId))
+        val waiting = Waiting(waitId, WaitState(hops, rootCommandId))
         if (waits.putIfAbsent(waitId, waiting) != null) {
             registered.decrementAndGet()
             error("Wait $waitId is already registered.")
@@ -97,7 +98,7 @@ class WaitRegistry {
  * One registered wait: its [WaitState], guarded by this object's monitor, and the channel its hop results go out
  * through, closed after the final one.
  */
-internal class Waiting(private val state: WaitState) {
+internal class Waiting(private val waitId: String, private val state: WaitState) {
     val results = Channel<CommandResult>(Channel.UNLIMITED)
 
     /** Completed once the wait's deadline has passed ([expire]), whether or not the wait had ended. */
@@ -118,9 +119,13 @@ internal class Waiting(private val state: WaitState) {
      * the waiter: it resumes in its own context.
      */
     fun expire(now: Long, message: (Hop) -> String) {
+        var released: List<CommandResult> = emptyList()
         synchronized(this) {
             // What arrived ahead of a commit that did not come is reached all the same (WaitState.release).
-            if (state.outcome == null) publish(state.release())
+            if (state.outcome == null) {
+                released = state.release()
+                publish(released)
+            }
             if (state.outcome == null) {
                 val last = checkNotNull(state.lastReached) { "A registered wait has reached ACCEPTED." }
                 publish(
@@ -129,6 +134,13 @@ internal class Waiting(private val state: WaitState) {
             }
         }
         deadlinePassed.complete(Unit)
+        if (released.isNotEmpty()) {
+            logger.info {
+                "Wait $waitId answered at its deadline ${released.last().hop}, which its signal reached before the " +
+                    "command's commit; the commit's own result never reached the wait, so the results its decide " +
+                    "function put are not answered."
+            }
+        }
     }
 
     /** [result] with the results its command answered at COMMITTED ([WaitState.carry]), as known now. */
@@ -148,5 +160,9 @@ internal class Waiting(private val state: WaitState) {
             results.close()
         }
         return true
+    }
+
+    private companion object {
+        val logger = KotlinLogging.logger {}
     }
 }

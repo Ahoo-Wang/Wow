@@ -47,8 +47,8 @@ import me.ahoo.wow.api.result.Stage
  * cannot know them. The state keeps each command's from its result at COMMITTED, whenever that arrives, even after
  * the wait ended, and [carry] puts them on its results at the later hops: the default wait, which ends at the
  * snapshot, answers them too. A duplicate request was not decided again, so it has none to carry. So that every later
- * hop has them to carry, a command's result at a later hop applies only once its result at COMMITTED reached the
- * wait: one that comes first, as a subscription that handles the commit before the append returns signals it, is
+ * hop has them to carry, a command's SUCCEEDED result at a HANDLED hop of the plan applies only once its result at
+ * COMMITTED reached the wait: one that comes first, as a subscription that handles the commit before the append returns signals it, is
  * held until then, whichever path brings either (#7896). A held hop proves its command committed: a failure of that
  * command that comes before its commit (an outcome its node could not learn) applies after it. A commit that never
  * comes (its signal lost, or not sent after a technical failure) does not hold the wait past its deadline: [release]
@@ -156,12 +156,13 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
         } == true
 
     /**
-     * Whether [result] is a SUCCEEDED later hop of a command whose commit has not reached the wait yet, while it may
-     * still.
+     * Whether [result] is a SUCCEEDED later hop the plan names, one the wait answers with, of a command whose commit
+     * has not reached the wait yet, while it may still. A hop the plan does not name is only progress for a timeout,
+     * and a failure ends the wait at once: neither waits for the commit's results.
      */
     private fun held(result: CommandResult): Boolean =
         !released && result.status == CommandResult.Status.SUCCEEDED && result.hop.stage == Stage.HANDLED &&
-            result.commandId !in committed
+            result.hop in hops && result.commandId !in committed
 
     /**
      * Buffers [result] when it cannot apply yet: its command belongs to a generation not known yet, or it is a later

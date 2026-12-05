@@ -165,15 +165,38 @@ class WaitHandedResultsTest {
             wait.settle(result("root", committed, results = put))
             wait.emitted.single().results.assert().isEqualTo(put)
         },
-        Row("a commit that never comes holds the wait until its deadline only, then its hop answers as reached") {
+        Row("a commit that never comes holds the wait until its deadline only, then answers what main answered") {
             val wait = Wait(listOf(snapshot))
             wait.settle(result("root", accepted))
-            wait.signal(result("root", snapshot, snapshotFunction))
+            val signalled = result("root", snapshot, snapshotFunction, results = mapOf("own" to 1))
+            wait.signal(signalled)
             wait.emitted.assert().describedAs("held for the commit until the deadline").isEmpty()
             wait.expire()
-            val final = wait.emitted.single()
-            final.hop.assert().isEqualTo(snapshot)
-            final.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            // The signalled result itself, as main answered it at once: its stage, status and the results it carried.
+            wait.emitted.single().assert().isEqualTo(signalled)
+        },
+        Row("a plan that names no later hop answers at its commit, though a later hop's signal came first") {
+            val wait = Wait(listOf(committed))
+            wait.settle(result("root", accepted))
+            wait.signal(result("root", snapshot, snapshotFunction))
+            val done = result("root", committed, results = put)
+            wait.settle(done)
+            wait.emitted.assert().containsExactly(done)
+        },
+        Row("a later hop the plan does not name is progress at once, not held for the commit") {
+            val projection = FunctionInfo(FunctionKind.PROJECT, "shop", "order", "view")
+            val view = result("root", Hop.handled("order.view", "shop"), projection)
+            val state = WaitState(listOf(snapshot), "root")
+            state.offer(result("root", accepted))
+            state.offer(view)!!.assert().isEmpty()
+            state.lastReached.assert().isEqualTo(view)
+        },
+        Row("a failure at a hop the plan names ends the wait at once, before the commit") {
+            val wait = Wait(listOf(snapshot))
+            wait.settle(result("root", accepted))
+            val parked = result("root", snapshot, snapshotFunction).failed("wow.subscription.parked", "parked")
+            wait.signal(parked)
+            wait.emitted.single().assert().isEqualTo(parked)
         },
         Row("a deadline that passes after the wait ended answers nothing more") {
             val wait = Wait(listOf(snapshot))
