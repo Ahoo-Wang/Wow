@@ -252,7 +252,7 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     fun `matrix - FIRST and LAST inside elements answer a tie by the record's key`() = blocking {
         val fixture = given(
             listOf(
-                snapshot("c", """{"name":"C","lines":[{"sku":"P","price":1},{"sku":"X","price":1}]}"""),
+                snapshot("c", """{"name":"C","lines":[{"sku":"P","price":1}]}"""),
                 snapshot("a", """{"name":"A","lines":[{"sku":"Q","price":1}]}"""),
             ),
         )
