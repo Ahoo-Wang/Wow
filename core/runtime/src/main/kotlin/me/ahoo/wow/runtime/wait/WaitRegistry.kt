@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.wait
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -20,8 +21,11 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitSignal
+import java.time.Clock
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The waits started on this node: a wait is registered before its command is executed, takes the
@@ -66,8 +70,17 @@ class WaitRegistry {
      */
     fun signal(signal: WaitSignal): Boolean = waits[signal.waitId]?.offer(signal.result) ?: false
 
-    /** Registers the wait [waitId] unless [max] waits are registered already: null then. */
-    internal fun register(waitId: String, hops: List<Hop>, rootCommandId: String, max: Int = Int.MAX_VALUE): Waiting? {
+    /**
+     * Registers the wait [waitId] unless [max] waits are registered already: null then. [grace] schedules the end of a
+     * hold for a commit ([Waiting]); without it, a hold ends at the deadline only.
+     */
+    internal fun register(
+        waitId: String,
+        hops: List<Hop>,
+        rootCommandId: String,
+        max: Int = Int.MAX_VALUE,
+        grace: Grace? = null,
+    ): Waiting? {
         while (true) {
             val count = registered.get()
             if (count >= max) {
@@ -77,7 +90,7 @@ class WaitRegistry {
                 break
             }
         }
-        val waiting = Waiting(WaitState(hops, rootCommandId))
+        val waiting = Waiting(waitId, WaitState(hops, rootCommandId), grace)
         if (waits.putIfAbsent(waitId, waiting) != null) {
             registered.decrementAndGet()
             error("Wait $waitId is already registered.")
@@ -93,11 +106,32 @@ class WaitRegistry {
     }
 }
 
+/** Where a wait ending at [deadline] schedules the ends of its holds for a commit, through [deadlines]. */
+internal class Grace(private val deadlines: WaitDeadlines, private val deadline: Long, private val clock: Clock) {
+    fun now(): Long = clock.millis()
+
+    /** Whether a hold that began at [since] ends at the deadline, which comes before its grace is up. */
+    fun endsAtDeadline(since: Long): Boolean = since + HOLD_GRACE_MILLIS >= deadline
+
+    /**
+     * Runs [task] when a hold that began at [since] ends: at its grace ([HOLD_GRACE_MILLIS]) or the deadline,
+     * whichever comes first. Cancelling the future unschedules it.
+     */
+    fun schedule(since: Long, task: Runnable): Future<*> =
+        deadlines.schedule((minOf(since + HOLD_GRACE_MILLIS, deadline) - clock.millis()).coerceAtLeast(0), task)
+}
+
 /**
  * One registered wait: its [WaitState], guarded by this object's monitor, and the channel its hop results go out
  * through, closed after the final one.
+ *
+ * Each command whose later hop its state holds for the command's commit ([WaitState.holders]) has its own grace, from
+ * when its hold began: one task of its [Grace] is scheduled for the earliest to end, and [release][WaitState.release]s
+ * the commands whose grace is up, then is scheduled for the next. It is cancelled when no command is held any more
+ * (their commits came), when the wait ends by any path, and when it is closed; a task that runs after it was replaced
+ * or cancelled does nothing. So no task acts past its wait, and a wait has at most one scheduled.
  */
-internal class Waiting(private val state: WaitState) {
+internal class Waiting(private val waitId: String, private val state: WaitState, private val grace: Grace? = null) {
     val results = Channel<CommandResult>(Channel.UNLIMITED)
 
     /** Completed once the wait's deadline has passed ([expire]), whether or not the wait had ended. */
@@ -109,29 +143,124 @@ internal class Waiting(private val state: WaitState) {
     /** Whether a result reached the wait ([WaitState.heard]). */
     val heard: Boolean get() = synchronized(this) { state.heard }
 
-    fun offer(result: CommandResult): Boolean = synchronized(this) { publish(state.offer(result)) }
+    // Under the monitor: when each held command's hold began; the task that ends the earliest, the hold it ends, and
+    // its token, which a task replaced or cancelled no longer holds.
+    private val holdSince = HashMap<String, Long>()
+    private var holdEnd: Future<*>? = null
+    private var holdFrom = 0L
+    private var holdToken = 0L
+    private var closed = false
+
+    fun offer(result: CommandResult): Boolean = synchronized(this) { publish(state.offer(result)).also { hold() } }
 
     /**
-     * The deadline passed: ends the wait, unless it already ended, FAILED with [ResultCodes.WAIT_TIMEOUT]
+     * Follows the commands held now: notes when each new hold began, and keeps one task scheduled for the earliest
+     * hold's end; cancels it when nothing is held any more, the wait ended, or it was closed. Under the monitor.
+     */
+    private fun hold() {
+        val holders = if (closed || state.outcome != null) emptySet() else state.holders()
+        holdSince.keys.retainAll(holders)
+        val grace = grace
+        if (holders.isEmpty() || grace == null) {
+            cancelHoldEnd()
+            return
+        }
+        val now = grace.now()
+        holders.forEach { holdSince.putIfAbsent(it, now) }
+        val earliest = holdSince.values.min()
+        if (holdEnd != null && earliest == holdFrom) {
+            return
+        }
+        cancelHoldEnd()
+        val token = ++holdToken
+        holdFrom = earliest
+        holdEnd = grace.schedule(earliest) { endHold(token) }
+    }
+
+    /** Cancels the task, if any; one that runs all the same no longer holds the token, and does nothing. */
+    private fun cancelHoldEnd() {
+        holdEnd?.let {
+            it.cancel(false)
+            holdToken++
+        }
+        holdEnd = null
+    }
+
+    /**
+     * The task of [token] ran: unless it was replaced or cancelled since, releases the commands whose grace is up
+     * ([WaitState.release]), every held one when it ran at the deadline.
+     */
+    private fun endHold(token: Long) {
+        var released: Set<String> = emptySet()
+        var atDeadline = false
+        synchronized(this) {
+            if (token != holdToken) {
+                return
+            }
+            holdEnd = null
+            atDeadline = checkNotNull(grace).endsAtDeadline(holdFrom)
+            released = holdSince.filterValues { atDeadline || it <= holdFrom }.keys.toSet()
+            publish(state.release(released))
+            hold()
+        }
+        logReleased(released, if (atDeadline) "its deadline" else "its grace")
+    }
+
+    /**
+     * The deadline passed: applies the hops held for a commit that did not come ([WaitState.release]), then ends the
+     * wait, unless it already ended, FAILED with [ResultCodes.WAIT_TIMEOUT]
      * at the last hop it reached, its [message] about that hop, at [now]; then completes [deadlinePassed]. Never runs
      * the waiter: it resumes in its own context.
      */
     fun expire(now: Long, message: (Hop) -> String) {
+        val released = HashSet<String>()
         synchronized(this) {
+            // What arrived ahead of a commit that did not come is reached all the same, each generation's in turn.
+            while (state.outcome == null) {
+                // A command released once is not held again: the loop ends with the commands held.
+                val holders = state.holders() - released
+                if (holders.isEmpty()) break
+                released += holders
+                publish(state.release(holders))
+            }
             if (state.outcome == null) {
                 val last = checkNotNull(state.lastReached) { "A registered wait has reached ACCEPTED." }
                 publish(
                     state.finish(last.failed(ResultCodes.WAIT_TIMEOUT, message(last.hop)).copyWith(signalTime = now))
                 )
             }
+            hold()
         }
         deadlinePassed.complete(Unit)
+        logReleased(released, "its deadline")
+    }
+
+    /**
+     * Logs the holds of [released] that ended at [end]: as a dropped signal is logged, never a line per wait of a
+     * burst.
+     */
+    private fun logReleased(released: Set<String>, end: String) {
+        if (released.isEmpty()) {
+            return
+        }
+        // As HttpSignalSender logs a drop: the first and every LOG_EVERY-th at INFO, the others at DEBUG.
+        val count = held.incrementAndGet()
+        val message = {
+            "Wait $waitId held the later hops of commands ${released.sorted()} for their commits, which did not come " +
+                "by $end: they no longer wait for them, and are answered without the results the commands' decide " +
+                "functions put; $count such holds so far."
+        }
+        if (count == 1L || count % LOG_EVERY == 0L) logger.info(message) else logger.debug(message)
     }
 
     /** [result] with the results its command answered at COMMITTED ([WaitState.carry]), as known now. */
     fun carry(result: CommandResult): CommandResult = synchronized(this) { state.carry(result) }
 
     fun close() {
+        synchronized(this) {
+            closed = true
+            hold()
+        }
         results.close()
     }
 
@@ -145,5 +274,15 @@ internal class Waiting(private val state: WaitState) {
             results.close()
         }
         return true
+    }
+
+    private companion object {
+        val logger = KotlinLogging.logger {}
+
+        /** A hold that ended unanswered is logged at INFO the first time and every this many times after. */
+        const val LOG_EVERY: Long = 100
+
+        /** The holds that ended at their grace or deadline, over every wait of this process. */
+        val held = AtomicLong()
     }
 }
