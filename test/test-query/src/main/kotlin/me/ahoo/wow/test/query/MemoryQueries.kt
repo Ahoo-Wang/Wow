@@ -80,6 +80,9 @@ class MemoryQueries @InternalWowApi constructor(
     private val committed = ConcurrentHashMap<AggregateRef, Snapshot<JsonNode>>()
     private val stateTypes = ConcurrentHashMap(stateTypes)
 
+    /** Held while a snapshot is checked and written to [storage] and [committed], so the two always agree. */
+    private val holding = Any()
+
     // A read masks the tree it is handed: each one gets its own copy, and the stored state stays whole.
     private val states = CommittedStates { ref -> committed[ref]?.let(::copyOf) }
 
@@ -111,6 +114,10 @@ class MemoryQueries @InternalWowApi constructor(
      * Holds [state] as the latest snapshot of the aggregate [id] of [type] in [tenantId]: what the snapshot queries
      * and a state read by id of it return. [owner] is its scope, the owner and space the scope policies check, and
      * [access] its declared access attributes by name (a single one's value, a multiple one's values).
+     *
+     * A snapshot given again for the aggregate replaces the one held, in both reads together, at its version or a
+     * later one, as a rebuilt snapshot replaces a stored one; one of an earlier version is refused, since the reads
+     * would otherwise answer two states of one aggregate.
      */
     fun snapshot(
         type: AggregateType,
@@ -132,27 +139,40 @@ class MemoryQueries @InternalWowApi constructor(
         val ref = type.ref(tenantId, id)
         val tree: JsonNode = WowJson.mapper.valueToTree(state)
         val stored = AccessValues.of(WowJson.mapper.valueToTree(access)).orEmpty()
-        storage.save(
-            SnapshotRecord(
-                ref = ref,
-                version = version,
-                schemaFingerprint = aggregate.state.fingerprint ?: NO_FINGERPRINT,
-                state = WowJson.mapper.writeValueAsString(tree),
-                scope = owner,
-                deleted = deleted,
-                firstEventTime = 0,
-                lastEventTime = 0,
-                access = stored,
-            ),
+        val record = SnapshotRecord(
+            ref = ref,
+            version = version,
+            schemaFingerprint = aggregate.state.fingerprint ?: NO_FINGERPRINT,
+            state = WowJson.mapper.writeValueAsString(tree),
+            scope = owner,
+            deleted = deleted,
+            firstEventTime = 0,
+            lastEventTime = 0,
+            access = stored,
         )
-        committed[ref] = Snapshot.of(ref, version, owner, stored, deleted, null, 0, 0, tree)
+        // The snapshot queries' storage and the state reads take the same snapshot, or neither does.
+        synchronized(holding) {
+            refuseEarlier(ref, version)
+            check(storage.rewrite(record)) { "$ref: the snapshot queries hold a later snapshot than the state reads." }
+            committed[ref] = Snapshot.of(ref, version, owner, stored, deleted, null, 0, 0, tree)
+        }
+    }
+
+    /** Refuses a snapshot of [ref] at [version] earlier than the one held, naming where a version comes from. */
+    private fun refuseEarlier(ref: AggregateRef, version: Int) {
+        val held = committed[ref]?.version
+        require(held == null || version >= held) {
+            "$ref holds the snapshot of version $held: a snapshot given again replaces it at that version or a later " +
+                "one, not at $version (a snapshot of events is at the count of its events, one of snapshots(...) at " +
+                "1; snapshot(type, id, state, version = ...) gives another)."
+        }
     }
 
     /**
      * Holds the state [events] leave the aggregate [id] of [model] in as its latest snapshot, in [tenantId], at the
-     * version of its last event, one commit per event: [model] replays them as [ProcessorSpec.givenAggregate] does, so
-     * the state is the one the aggregate's own sourcing builds. An event [model] has no sourcing function for is
-     * refused. [owner] and [deleted] are the snapshot's, as [snapshot] of a state takes them; its access attributes
+     * version of its last event, the count of [events], one commit per event: [model] replays them as
+     * [ProcessorSpec.givenAggregate] does, so the state is the one the aggregate's own sourcing builds. An event
+     * [model] has no sourcing function for is refused. [owner] and [deleted] are the snapshot's, as [snapshot] of a state takes them; its access attributes
      * are those [model] reads from the state.
      *
      * A state given as a map is written to JSON without the state class: a misspelled field is dropped, and the state
@@ -174,13 +194,19 @@ class MemoryQueries @InternalWowApi constructor(
         snapshot(model.type, id, state, tenantId, owner, events.size, EventCodec().accessOf(model, state), deleted)
     }
 
-    /** Holds each of [states], an aggregate id to its state, as a snapshot of [type] in [tenantId]; see [snapshot]. */
+    /**
+     * Holds each of [states], an aggregate id to its state, as a snapshot of [type] in [tenantId] at version 1; see
+     * [snapshot]. One of them refused, none is held.
+     */
     fun snapshots(
         type: AggregateType,
         vararg states: Pair<String, Any>,
         tenantId: String = Caller.DEFAULT_TENANT,
     ): MemoryQueries = apply {
-        states.forEach { (id, state) -> snapshot(type, id, state, tenantId) }
+        synchronized(holding) {
+            states.forEach { (id, _) -> refuseEarlier(type.ref(tenantId, id), 1) }
+            states.forEach { (id, state) -> snapshot(type, id, state, tenantId) }
+        }
     }
 
     override fun of(caller: Caller): Queries = api().of(caller)
