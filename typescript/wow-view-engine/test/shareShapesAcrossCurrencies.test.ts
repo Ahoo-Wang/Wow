@@ -46,10 +46,12 @@ import {
   type AnalysisGroup,
   type AnalysisMetric,
   type AnalysisViewConfig,
+  type CartesianData,
   type ChartSpec,
   type DataViewDefinition,
   type RecordData,
   type ViewRuntime,
+  type ViewSource,
 } from '../src/index.js';
 import {
   useAnalysisEditor,
@@ -527,16 +529,109 @@ describe('what is said is about what is drawn', () => {
     row({ day: D1, shop: 'B' }, 'JPY', 2000),
   ];
 
-  it('judges no axis the rows do not hold, as a draft dimension not yet run', () => {
-    // Each day in one currency, the draft's axis a week the rows lack: the
-    // chart drawn over these rows is the days', and it draws.
-    const rows = [
+  it('judges the chart the rows draw while a dimension waits for Apply', () => {
+    // The day replaced by a week, not yet run: the result block draws the
+    // draft's bars refitted to the days that ran (`drawnChart`), and the
+    // sentence is about those.
+    const WEEK: AnalysisGroup = { ...DAY, alias: 'week' };
+    const weekly = config([WEEK, SHOP], stacked({ x: 'week' }));
+    expect(said(STACK, weekly, CROSSING).map(found => found.code)).toEqual([
+      'chart.cartesian.percent-not-additive',
+    ]);
+    const eachDayOne = [
       row({ day: D1, shop: 'A' }, 'USD', 10),
       row({ day: D2, shop: 'B' }, 'JPY', 2000),
     ];
-    const weekly = config([DAY, SHOP], stacked({ x: 'week' }));
-    expect(said(STACK, STACK, rows)).toEqual([]);
-    expect(said(STACK, weekly, rows)).toEqual([]);
+    expect(said(STACK, weekly, eachDayOne)).toEqual([]);
+  });
+
+  it('judges the chart the rows draw while a metric waits for Apply', () => {
+    // A pie of the total ran over a dollar shop and a yen shop; the total
+    // swapped for the order count in the tray, not yet run, takes the
+    // draft pie's value with it. The result block draws the pie refitted
+    // to the total that ran, refused: the sentence says why (#8028).
+    const pie = (value: string) => ({
+      type: 'pie' as const,
+      pie: { category: 'shop', value },
+    });
+    const ran = config([SHOP], pie('total'), [TOTAL]);
+    const draft = config([SHOP], pie('orders'), [ORDERS]);
+    const rows = [
+      row({ shop: 'A' }, 'USD', 10),
+      row({ shop: 'B' }, 'JPY', 2000),
+    ];
+    expect(said(ran, draft, rows).map(found => found.code)).toEqual([
+      'chart.pie.not-additive',
+    ]);
+    // A projection a host built without the result's schema is read off
+    // its columns, as the result block reads it.
+    const unschemed = { ...projected(ran, rows), schema: undefined };
+    expect(
+      drawnResultIssues({
+        draft,
+        result: {
+          config: ran,
+          data: { kind: 'analysis', view: unschemed, issues: [] },
+        },
+      }).map(found => found.code),
+    ).toEqual(['chart.pie.not-additive']);
+  });
+
+  it('judges the shape that ran, not the draft’s, for whether it is drawn as the table', () => {
+    // Ran over three dimensions, bars cannot draw it: a dimension taken
+    // away in the draft, not yet run, leaves the table drawn for its shape,
+    // and nothing is said of currencies.
+    const three = config([DAY, SHOP, REGION], stacked());
+    const rows = [
+      row({ day: D1, shop: 'A', region: 'East' }, 'USD', 10),
+      row({ day: D1, shop: 'B', region: 'East' }, 'JPY', 2000),
+    ];
+    expect(said(three, STACK, rows)).toEqual([]);
+    // Ran over two, refused across currencies: a third dimension in the
+    // draft does not make the bars drawn over these rows unfit.
+    expect(said(STACK, three, CROSSING).map(found => found.code)).toEqual([
+      'chart.cartesian.percent-not-additive',
+    ]);
+  });
+
+  it('judges no value that does not add, which the draft’s validation refuses', () => {
+    // A theme river of an average across currencies: the draft's own error
+    // says it; as a stack of an average, nothing about the rows is.
+    const river = config([DAY, SHOP], {
+      type: 'themeRiver',
+      themeRiver: { x: 'day', splitBy: 'shop', value: 'mean' },
+    });
+    expect(said(river, river, CROSSING)).toEqual([]);
+  });
+
+  it('judges the groups cut short as the table drawn for the shape', () => {
+    // A pie over two dimensions cannot draw them: ranked and cut at two, it
+    // is the ranked table, which asked for its top two.
+    const pie = {
+      ...config([SHOP, REGION], {
+        type: 'pie',
+        pie: { category: 'shop', value: 'total' },
+      }),
+      sort: [{ alias: 'total', direction: SortDirection.DESC }],
+      limit: 2,
+    };
+    const rows = [
+      row({ shop: 'A', region: 'East' }, 'USD', 10),
+      row({ shop: 'B', region: 'East' }, 'USD', 20),
+    ];
+    expect(
+      drawnResultIssues({
+        draft: pie,
+        result: {
+          config: pie,
+          data: {
+            kind: 'analysis',
+            view: { ...projected(pie, rows), truncated: true },
+            issues: [],
+          },
+        },
+      }),
+    ).toEqual([]);
   });
 
   it('says a refusal the draft raises about another metric', () => {
@@ -614,15 +709,46 @@ describe('what is said is about what is drawn', () => {
     expect(drawnResultIssues(snapshot)).toEqual([]);
   });
 
-  it('asks no rest for a split it does not draw', async () => {
-    // A split past the palette asks once more for what it folds into
-    // 「其他」; refused across currencies, it folds nothing.
-    const shops = Array.from({ length: 12 }, (_, at) =>
-      row({ day: D1, shop: `S${at}` }, at % 2 === 0 ? 'USD' : 'JPY', 10 + at),
-    );
-    const source = testSource({
-      aggregate: vi.fn(() => Promise.resolve(shops)),
+  /** Twelve shops on one day, past the palette, alternating currencies. */
+  const SHOPS = Array.from({ length: 12 }, (_, at) =>
+    row({ day: D1, shop: `S${at}` }, at % 2 === 0 ? 'USD' : 'JPY', 10 + at),
+  );
+  const opened = async (
+    config: AnalysisViewConfig,
+    aggregate: NonNullable<ViewSource['aggregate']>,
+  ) => {
+    const source = testSource({ aggregate });
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition()], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'split-1',
+            definitionId: definition().id,
+            title: 'Split',
+            scope: 'personal',
+            revision: '1',
+            config,
+          },
+        ],
+      }),
     });
+    const runtime = await engine.open('split-1');
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+    return { runtime, source };
+  };
+
+  it('keeps the rest of a split the currencies refuse, for the edit that draws it', async () => {
+    // Refused as stacked, the split still asks for its rest: turned off,
+    // the bars draw at once with their seven largest and 「其他」, without
+    // asking again — as the same bars run afresh would.
+    const aggregate = vi
+      .fn()
+      .mockResolvedValueOnce(SHOPS)
+      .mockResolvedValueOnce([{ day: D1, total: 1000 }]);
+    const source = testSource({ aggregate });
     const engine = new ViewEngine({
       resources: resourcesOf([definition()], () => source),
       store: new MemoryViewStore({
@@ -638,15 +764,75 @@ describe('what is said is about what is drawn', () => {
         ],
       }),
     });
-    const runtime = await engine.open('split-1');
-    await waitFor(() =>
-      expect(runtime.getSnapshot().query.status).toBe('success'),
+    const { result } = renderHook(() => {
+      const open = useOpenView(engine, 'split-1');
+      const runtime = open.runtime as ViewRuntime<AnalysisViewConfig> | null;
+      const state = useViewRuntime(runtime);
+      const analysis = useAnalysisEditor(runtime);
+      return {
+        runtime,
+        result: useAnalysisResult(runtime, {
+          analysis,
+          workbench: {
+            state,
+            canDrill: false,
+            drill: () => {},
+            follow: () => {},
+          },
+        }),
+      };
+    });
+    await waitFor(() => expect(result.current.result.view).not.toBeNull());
+    expect(result.current.result.chartData).toBeUndefined();
+    expect(aggregate).toHaveBeenCalledTimes(2);
+    act(() =>
+      result.current.runtime?.edit({
+        chart: {
+          type: 'bar',
+          cartesian: {
+            x: 'day',
+            splitBy: 'shop',
+            series: [{ metric: 'total' }],
+          },
+        },
+      }),
+    );
+    await waitFor(() => expect(result.current.result.chartData).toBeDefined());
+    const series = (result.current.result.chartData as CartesianData).series;
+    expect(series).toHaveLength(8);
+    expect(series[7]).toMatchObject({ other: true });
+    expect(aggregate).toHaveBeenCalledTimes(2);
+  });
+
+  it('says a rest it could not have only once the chart that folds it is drawn', async () => {
+    const aggregate = vi
+      .fn()
+      .mockResolvedValueOnce(SHOPS)
+      .mockRejectedValueOnce(new Error('rest refused'));
+    const { runtime } = await opened(STACK, aggregate);
+    const codes = () =>
+      drawnResultIssues(runtime.getSnapshot()).map(found => found.code);
+    expect(codes()).toEqual(['chart.cartesian.percent-not-additive']);
+    runtime.edit({
+      chart: {
+        type: 'bar',
+        cartesian: { x: 'day', splitBy: 'shop', series: [{ metric: 'total' }] },
+      },
+    });
+    expect(codes()).toEqual(['analysis.split.whole-failed']);
+  });
+
+  it('asks no rest for a split drawn as the table for its shape', async () => {
+    // Bars over three dimensions cannot draw them, and no edit of the chart
+    // alone makes them: the one query is all it asks.
+    const three = config([DAY, SHOP, REGION], stacked());
+    const { source } = await opened(
+      three,
+      vi.fn(() =>
+        Promise.resolve(SHOPS.map(found => ({ ...found, region: 'East' }))),
+      ),
     );
     expect(source.aggregate).toHaveBeenCalledTimes(1);
-    const result = runtime.getSnapshot().result?.data;
-    expect(
-      result?.kind === 'analysis' && result.issues.map(found => found.code),
-    ).toEqual(['chart.cartesian.percent-not-additive']);
   });
 });
 

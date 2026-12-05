@@ -55,8 +55,14 @@ export function shareRefusals(
 ): Issue[] {
   if (config.layout !== 'chart') return [];
   const { chart } = config;
+  // Only what adds is judged here, a count or a sum (`isAdditiveMetric`): a
+  // value that does not add is the draft's own validation's to refuse, and
+  // a stack of it keeps drawing as it always has (#8008).
+  const adds = (value: string | undefined): value is string =>
+    value !== undefined &&
+    isAdditiveMetric(config.metrics.find(entry => entry.alias === value));
   const across = (family: WholeFamily, value: string | undefined): Issue[] =>
-    value !== undefined && currenciesAcross(value, config, rows)
+    adds(value) && currenciesAcross(value, config, rows)
       ? [refusal(WHOLE_CODES[family], [family, 'value'], value)]
       : [];
   switch (chart.type) {
@@ -69,7 +75,9 @@ export function shareRefusals(
       return across(chart.type, chart[chart.type]?.value);
     case 'themeRiver': {
       const river = chart.themeRiver;
-      return river && crossesAtAPoint(rows, river.x, [river.value])
+      return river &&
+        adds(river.value) &&
+        crossesAtAPoint(rows, river.x, [river.value])
         ? [
             refusal(
               'chart.themeRiver.not-additive',
@@ -167,8 +175,8 @@ function stackRefusals(
  * Whether the amounts of `metrics` stacked at one value of `x` are in
  * different currencies at some point: every row at that point, every
  * metric's companions. Only metrics that add come here — a count or a sum
- * (`isAdditiveMetric`): a stack judges those alone and a theme river's
- * value is one at validation — so none is derived. A row whose own records
+ * (`isAdditiveMetric`), which every caller checks — so none is derived. A
+ * row whose own records
  * mix currencies has no amount (`settleRow`) and a currency nobody could
  * read says nothing, as in `currenciesAcross`.
  */
@@ -179,18 +187,13 @@ function crossesAtAPoint(
 ): boolean {
   const companions = metrics.map(companionAliases);
   const points = new Map<unknown, CurrencyReading[]>();
-  for (const row of rows) {
-    // An axis the rows do not hold — a draft's dimension not yet run — has
-    // no points to judge; read as one point, it would cross where the
-    // chart drawn over these rows does not.
-    if (!(x in row)) continue;
+  for (const row of rows)
     metrics.forEach((metric, at) => {
       if (typeof row[metric] !== 'number') return;
       const reading = companionReading(row, companions[at]);
       if (reading === undefined) return;
       points.set(row[x], [...(points.get(row[x]) ?? []), reading]);
     });
-  }
   return [...points.values()].some(
     readings => joinCurrencies(readings)?.type === 'mixed',
   );

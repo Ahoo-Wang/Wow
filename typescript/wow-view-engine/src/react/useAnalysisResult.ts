@@ -33,6 +33,7 @@ import { movingWindow } from '../analysis/derived.js';
 import { valueOrderOf } from '../analysis/project.js';
 import { checkedMoney } from '../analysis/currency.js';
 import { shareRefusals } from '../analysis/shareCurrency.js';
+import { drawnChart } from '../analysis/drawnChart.js';
 import { hiddenMetrics } from '../analysis/serverLines.js';
 import { foldsSplit } from '../analysis/splitOther.js';
 import type {
@@ -205,31 +206,31 @@ export function useAnalysisResult(
   const columns = shape ? (shape.schema ?? shape.columns) : NO_COLUMNS;
   const tableColumns = shape?.columns ?? NO_COLUMNS;
 
-  const drafted = shapeKey(analysis.aliases.groups, analysis.aliases.metrics);
-  const shapeAsked = question
-    ? shapeKey(
-        question.groups.map(group => group.alias),
-        question.metrics.map(metric => metric.alias),
-      )
-    : null;
   // The moments of the question, read off its projection: a column that
   // reads as a date is one (`momentMetrics`), and no mark measures it.
   const moments = useMemo(() => momentColumns(columns), [columns]);
   // And what each measures (`metricMeasure`), so a combo picked here puts a
   // count and an amount on two axes as the editor would.
   const measures = useMemo(() => measureColumns(columns), [columns]);
+  // The chart drawn over the rows that ran (`drawnChart`): the draft's own,
+  // or refitted to the shape that ran while a dimension or a metric waits
+  // for Apply. The sentences beside the result judge the same chart
+  // (`drawnResultIssues`).
+  const { groups: draftGroups, metrics: draftMetrics } = analysis.aliases;
   const chart = useMemo(
     () =>
-      question && shapeAsked !== drafted
-        ? fitChartSlots(
-            analysis.chart,
-            question.groups,
-            question.metrics,
-            moments,
-            measures,
+      question
+        ? drawnChart(
+            question,
+            {
+              groups: draftGroups,
+              metrics: draftMetrics,
+              chart: analysis.chart,
+            },
+            columns,
           )
         : analysis.chart,
-    [analysis.chart, question, shapeAsked, drafted, moments, measures],
+    [analysis.chart, question, draftGroups, draftMetrics, columns],
   );
   // What the picker offers. Over rows, the shape that ran and the rows
   // themselves: a funnel over one dimension takes its stages from them the
@@ -457,17 +458,6 @@ function repair(
     analysis.setChartType(next);
   }
   if (!analysis.pending) analysis.submit();
-}
-
-/**
- * One shape as the one string a chart addresses it by: a chart names groups
- * and metrics by alias and by nothing else, so two shapes that spell the
- * same aliases in the same order are one shape as far as its slots go. The
- * separators are control characters no alias can hold, written as escapes:
- * a raw one in the source makes every text tool read the file as binary.
- */
-function shapeKey(groups: readonly string[], metrics: readonly string[]) {
-  return `${groups.join('\u0000')}\u0001${metrics.join('\u0000')}`;
 }
 
 /**
