@@ -23,6 +23,7 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitSignal
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The waits started on this node: a wait is registered before its command is executed, takes the
@@ -135,11 +136,15 @@ internal class Waiting(private val waitId: String, private val state: WaitState)
         }
         deadlinePassed.complete(Unit)
         if (released.isNotEmpty()) {
-            logger.info {
-                "Wait $waitId answered at its deadline ${released.last().hop}, which its signal reached before the " +
-                    "command's commit; the commit's own result never reached the wait, so the results its decide " +
-                    "function put are not answered."
+            // As a dropped signal is logged (HttpSignalSender): the first and every LOG_EVERY-th at INFO, never a line
+            // per wait of a burst.
+            val count = held.incrementAndGet()
+            val message = {
+                "Wait $waitId reached its deadline holding ${released.last().hop} for its command's commit, whose " +
+                    "result never came: the hop is reached without the results the command's decide function put; " +
+                    "$count such waits so far."
             }
+            if (count == 1L || count % LOG_EVERY == 0L) logger.info(message) else logger.debug(message)
         }
     }
 
@@ -164,5 +169,11 @@ internal class Waiting(private val waitId: String, private val state: WaitState)
 
     private companion object {
         val logger = KotlinLogging.logger {}
+
+        /** A hold that ended at the deadline is logged at INFO the first time and every this many times after. */
+        const val LOG_EVERY: Long = 100
+
+        /** The holds that ended at a deadline, over every wait of this process. */
+        val held = AtomicLong()
     }
 }
