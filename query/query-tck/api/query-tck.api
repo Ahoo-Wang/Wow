@@ -130,6 +130,7 @@ public final class me/ahoo/wow/query/tck/DatasetDateBucketCases$Companion {
 }
 
 public abstract class me/ahoo/wow/query/tck/DatasetMatrixCases : me/ahoo/wow/query/tck/DatasetDateBucketCases {
+	public final fun matrix - a HAVING at a decimal sum a double cannot hold ()V
 	public final fun matrix - a NUL and an unpaired surrogate in a literal match on a string column ()V
 	public final fun matrix - a histogram over a decimal column at a fractional interval ()V
 	public final fun matrix - the known differences name its rows and this column, each an answer the rule refuses ()V

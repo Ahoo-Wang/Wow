@@ -15,11 +15,16 @@ package me.ahoo.wow.query.tck
 
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationExpressionOperator
+import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.ContainsFilter
+import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.EndsWithFilter
+import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
@@ -98,6 +103,72 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
     }
 
     @Test
+    fun `matrix - a HAVING at a decimal sum a double cannot hold`() = blocking {
+        val big = target(table("matrix_having", DatasetColumn.Type.DECIMAL, BigDecimal("9999999999999999.99")))
+        val thirds = target(
+            table("matrix_having_thirds", DatasetColumn.Type.DECIMAL, BigDecimal(90), BigDecimal(90), BigDecimal(91)),
+        )
+        // ClickHouse scales a sum of 1000.00 up to 75 digits and overflows to a wrong answer.
+        val thousand = target(table("matrix_having_tiny", DatasetColumn.Type.DECIMAL, BigDecimal(1000)))
+        matrixCell(HAVING, matrixColumn, KNOWN, EXPECTED.getValue(HAVING.key)) {
+            blocking {
+                answerOf {
+                    // The groups each HAVING keeps: the exact sum is below 10^16, the double it rounds to.
+                    listOf(ComparisonOperator.LT, ComparisonOperator.EQ).map { operator ->
+                        val rows = big.aggregate(
+                            AggregationQuery(
+                                groupBy = listOf(AggregationGroup.Terms(QueryField(TENANT), "tenant")),
+                                metrics = listOf(
+                                    AggregationMetric.Numeric(
+                                        AggregationFunction.SUM,
+                                        AggregationExpression.Field(QueryField(VALUE)),
+                                        "total",
+                                    ),
+                                ),
+                                having = HavingExpression.Condition("total", operator, TEN_POW_16),
+                            ),
+                        )
+                        "${operator.name.lowercase()} 10^16 ${rows.size}"
+                    } + thirds.havingRows(thousand)
+                }
+            }
+        }
+    }
+
+    /**
+     * The groups two more HAVINGs keep: over 90 + 90 + 91, a derived third, a double, equal to the double 271 / 3;
+     * and [tiny]'s exact sum past a tiny operand, which a store must not scale the sum up to (#7590).
+     */
+    private suspend fun Target.havingRows(tiny: Target): List<String> {
+        val total =
+            AggregationMetric.Numeric(AggregationFunction.SUM, AggregationExpression.Field(QueryField(VALUE)), "total")
+        val third = AggregationMetric.Derived(
+            "third",
+            DerivedExpression.Binary(
+                AggregationExpressionOperator.DIVIDE,
+                DerivedExpression.MetricRef("total"),
+                DerivedExpression.Constant(3.0),
+            ),
+        )
+        val tenant = listOf(AggregationGroup.Terms(QueryField(TENANT), "tenant"))
+        val derived = aggregate(
+            AggregationQuery(
+                groupBy = tenant,
+                metrics = listOf(total, third),
+                having = HavingExpression.Condition("third", ComparisonOperator.EQ, 271.0 / 3),
+            ),
+        )
+        val pastTiny = tiny.aggregate(
+            AggregationQuery(
+                groupBy = tenant,
+                metrics = listOf(total),
+                having = HavingExpression.Condition("total", ComparisonOperator.GT, TEN_POW_MINUS_75),
+            ),
+        )
+        return listOf("third eq 271/3 ${derived.size}", "total gt 10^-75 ${pastTiny.size}")
+    }
+
+    @Test
     fun `matrix - the null group of a histogram and an expression group over a nullable column`() = blocking {
         val nulls = DatasetTable(
             name = "matrix_null_groups",
@@ -160,7 +231,12 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         /** U-F3 (#7547): the NULL group of a HISTOGRAM and of an expression TERMS over a nullable column. */
         val NULL_GROUP = QueryMatrixRow("dataset-null-group")
 
-        val ROWS = listOf(LITERALS, HISTOGRAM, NULL_GROUP)
+        /** #7590 (decided exact): a HAVING over a decimal column's sum a double cannot hold. */
+        val HAVING = QueryMatrixRow("dataset-having-exactness")
+        const val TEN_POW_16 = 1.0E16
+        const val TEN_POW_MINUS_75 = 1.0E-75
+
+        val ROWS = listOf(LITERALS, HISTOGRAM, NULL_GROUP, HAVING)
 
         val EXPECTED: Map<String, QueryAnswer> = mapOf(
             LITERALS.key to SnapshotMatrixKnown.expected(SnapshotMatrixKnown.LITERAL_CONTROLS.key),
@@ -176,6 +252,8 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                     "expression 0.07 {bucket:10.430000000000001,n:1}",
                 ),
             ),
+            // 9999999999999999.99 is below 10^16, and not equal to it.
+            HAVING.key to QueryAnswer.Rows(listOf("lt 10^16 1", "eq 10^16 0", "third eq 271/3 1", "total gt 10^-75 1")),
             NULL_GROUP.key to QueryAnswer.Rows(
                 listOf(
                     "histogram {key:null,n:2}",

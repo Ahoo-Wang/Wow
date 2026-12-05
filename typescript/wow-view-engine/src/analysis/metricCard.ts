@@ -44,7 +44,8 @@ import {
 } from './timeAxis.js';
 import { bucketReach, metricReach } from './metricWindow.js';
 import { isAdditiveMetric, readsOffSums } from './additive.js';
-import { yearAgoAlias } from './serverLines.js';
+import { previousCompanion, yearAgoAlias } from './serverLines.js';
+import { companionAliases } from './currency.js';
 import { narrowsGroups } from './top.js';
 
 /**
@@ -504,7 +505,17 @@ function yearAgo(
   delete period.unmatched;
   const alias = yearAgoAlias(metric);
   const value = orNull(measure(row, metric));
-  const was = alias in row ? orNull(measure(row, alias)) : undefined;
+  // Money whose currency each record holds: the year-ago bucket's own
+  // currencies come beside it (`cardLineMetrics`). Several are no amount,
+  // and without them there is nothing checked to measure against.
+  const counted = previousCompanion(alias);
+  const money = companionAliases(metric).count in row;
+  const was =
+    !(alias in row) || (money && !(counted in row))
+      ? undefined
+      : money && Number(row[counted]) > 1
+        ? null
+        : orNull(measure(row, alias));
   return {
     row,
     period: {
