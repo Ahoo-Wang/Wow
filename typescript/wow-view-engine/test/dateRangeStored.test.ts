@@ -110,6 +110,19 @@ const ROWS: Row[] = [
     expected: [],
   },
   {
+    name: 'a field of days, two fixed instants one day only five and four hours west of UTC',
+    field: DAYS,
+    value: absolute('2026-01-02T03:30Z', '2026-01-01T05:00Z'),
+    expected: [],
+  },
+  {
+    name: 'a field of days, two fixed instants one day only in zones half an hour off',
+    field: DAYS,
+    // The 2nd from 00:15 to 23:30 in Kolkata; two days at every whole hour.
+    value: absolute('2026-01-02T18:00Z', '2026-01-01T18:45Z'),
+    expected: [],
+  },
+  {
     name: 'a field of epoch seconds, two instants of one second',
     field: SECONDS,
     value: absolute('2026-01-01T08:00:00.500Z', '2026-01-01T08:00:00.200Z'),
@@ -170,7 +183,7 @@ const GUARDS: Row[] = [
   },
 ];
 
-/** Whole-hour zones across the clock, ends included, and a few with DST. */
+/** Whole-hour zones across the clock, ends included, and a few others. */
 const ZONES = [
   ...Array.from({ length: 27 }, (_, index) => {
     const hours = index - 12;
@@ -180,8 +193,11 @@ const ZONES = [
       : `Etc/GMT${hours < 0 ? '+' : '-'}${Math.abs(hours)}`;
   }),
   'America/Los_Angeles',
+  'America/New_York',
   'Asia/Shanghai',
   'Asia/Kolkata',
+  'Asia/Kathmandu',
+  'Pacific/Chatham',
 ];
 
 /** Whether the compiler, in `zone`, sends bounds that end before they start. */

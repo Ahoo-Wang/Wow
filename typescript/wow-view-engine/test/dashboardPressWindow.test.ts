@@ -152,7 +152,11 @@ const january = (from: string, to: string): FilterValue => ({
   to,
 });
 
-/** Each fails on `main`, which read the held window with `Date.parse`. */
+/**
+ * Each fails on `main`, which read the held window with `Date.parse`: the
+ * date-only ones on any machine, the wall-clock one on a machine's clock up
+ * to UTC+12.
+ */
 const ROWS: Row[] = [
   {
     name: 'the last day of a date-only window, in a zone east of UTC',
@@ -172,14 +176,14 @@ const ROWS: Row[] = [
     pressed: true,
   },
   {
-    // `Date.parse` read the end on the machine's clock: at UTC, or west of
-    // it, that is hours after the end of the 10th in Tokyo.
-    name: 'an hour after a wall-clock end, in a zone east of UTC',
-    timeZone: TOKYO,
+    // `Date.parse` read the end on the machine's clock: on any clock up to
+    // UTC+12, past the end of the 10th in Kiritimati (UTC+14).
+    name: 'an hour after a wall-clock end, in a zone far east of UTC',
+    timeZone: 'Pacific/Kiritimati',
     unit: HOUR,
-    held: january('2026-01-10T00:00', '2026-01-10T23:59'),
-    // 00:00 on the 11th in Tokyo.
-    bucket: Date.UTC(2026, 0, 10, 15),
+    held: january('2026-01-09T00:00', '2026-01-10T23:59'),
+    // 00:00 on the 11th in Kiritimati.
+    bucket: Date.UTC(2026, 0, 10, 10),
     pressed: false,
   },
 ];

@@ -280,15 +280,31 @@ const CLOCK_ENDS = ['Etc/GMT+12', 'Etc/GMT-14'] as const;
 export type StoredGrain = 'instant' | 'second' | 'day';
 
 /**
- * Every whole-hour offset from UTC−12 to UTC+14, the clock ends included:
- * the zones a field of days is judged in (`invertedInEveryZone`).
+ * The zones a field of days is judged in (`invertedInEveryZone`): every
+ * whole-hour offset from UTC−12 to UTC+14, the clock ends included, and a
+ * zone for each offset half or three quarters of an hour off that a zone
+ * keeps today, in winter or in summer.
  */
-const WHOLE_HOURS: readonly string[] = Array.from({ length: 27 }, (_, at) => {
-  const hours = at - 12;
-  return hours === 0
-    ? 'UTC'
-    : `Etc/GMT${hours < 0 ? '+' : '-'}${Math.abs(hours)}`;
-});
+const DAY_ZONES: readonly string[] = [
+  ...Array.from({ length: 27 }, (_, at) => {
+    const hours = at - 12;
+    // The `Etc/` names count the other way round.
+    return hours === 0
+      ? 'UTC'
+      : `Etc/GMT${hours < 0 ? '+' : '-'}${Math.abs(hours)}`;
+  }),
+  'Pacific/Marquesas', // −09:30
+  'America/St_Johns', // −03:30, −02:30
+  'Asia/Tehran', // +03:30
+  'Asia/Kabul', // +04:30
+  'Asia/Kolkata', // +05:30
+  'Asia/Kathmandu', // +05:45
+  'Asia/Yangon', // +06:30
+  'Australia/Eucla', // +08:45
+  'Australia/Adelaide', // +09:30, +10:30
+  'Australia/Lord_Howe', // +10:30, +11:00
+  'Pacific/Chatham', // +12:45, +13:45
+];
 
 /**
  * Whether an absolute range ends before it starts in every zone it could be
@@ -308,9 +324,9 @@ const WHOLE_HOURS: readonly string[] = Array.from({ length: 27 }, (_, at) => {
  * offset between (#7902). Flooring to the second keeps that, as every
  * offset is whole minutes. The day a bound falls on does not: two fixed
  * instants a few hours apart fall on two days at both clock ends and on one
- * day at UTC. So a field of days is judged at every whole-hour offset; a
- * zone half or three quarters of an hour off may still read as one day a
- * pair refused here, which every clock end and whole hour reads as two.
+ * day at UTC. So a field of days is judged in a zone at every offset a
+ * zone keeps (`DAY_ZONES`). The pair is the only one that needs them: with
+ * a wall-clock bound, whose day no zone moves, the clock ends decide.
  *
  * A range inverted in some zones only — a fixed `…Z` instant beside a
  * wall-clock time — is not refused: in the zone the runtime reads it in,
@@ -336,7 +352,7 @@ export function invertedInEveryZone(
   // check runs only for what the instants already refuse.
   if (!invertedIn(pinned ?? CLOCK_ENDS, from, to, 'instant')) return false;
   if (grain === 'instant') return true;
-  const zones = pinned ?? (grain === 'day' ? WHOLE_HOURS : CLOCK_ENDS);
+  const zones = pinned ?? (grain === 'day' ? DAY_ZONES : CLOCK_ENDS);
   return invertedIn(zones, from, to, grain);
 }
 
