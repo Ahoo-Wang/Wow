@@ -145,6 +145,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         )
         // ClickHouse scales a sum of 1000.00 up to 75 digits and overflows to a wrong answer.
         val thousand = target(table("matrix_having_tiny", DatasetColumn.Type.DECIMAL, BigDecimal(1000)))
+        val ones = target(table("matrix_having_ones", DatasetColumn.Type.INTEGER, 1L, 1L, 1L))
         matrixCell(HAVING, matrixColumn, KNOWN, EXPECTED.getValue(HAVING.key)) {
             blocking {
                 answerOf {
@@ -164,7 +165,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                             ),
                         )
                         "${operator.name.lowercase()} 10^16 ${rows.size}"
-                    } + thirds.havingRows(thousand)
+                    } + thirds.havingRows(thousand) + thirds.countRows() + ones.integerSumRows()
                 }
             }
         }
@@ -201,6 +202,50 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
             ),
         )
         return listOf("third eq 271/3 ${derived.size}", "total gt 10^-75 ${pastTiny.size}")
+    }
+
+    /**
+     * A count of 3, exact at scale 0, against operands it cannot equal: a store rounds the operand to the count's
+     * scale toward the operator's side, never scales the count up, and keeps an operand past a Decimal256's 76 digits
+     * a double (#7590).
+     */
+    private suspend fun Target.countRows(): List<String> = listOf(
+        "gt 2.5" to HavingExpression.Condition("n", ComparisonOperator.GT, 2.5),
+        "gte 3.5" to HavingExpression.Condition("n", ComparisonOperator.GTE, 3.5),
+        "eq 2.5" to HavingExpression.Condition("n", ComparisonOperator.EQ, 2.5),
+        "ne 2.5" to HavingExpression.Condition("n", ComparisonOperator.NE, 2.5),
+        "lt 10^80" to HavingExpression.Condition("n", ComparisonOperator.LT, TEN_POW_80),
+    ).map { (label, having) ->
+        val rows = aggregate(
+            AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField(TENANT), "tenant")),
+                metrics = listOf(AggregationMetric.Count("n")),
+                having = having,
+            ),
+        )
+        "count $label ${rows.size}"
+    }
+
+    /** An integer column's sum of 3, exact at scale 0, against fractional operands on either side (#7590). */
+    private suspend fun Target.integerSumRows(): List<String> = listOf(
+        "lte 2.5" to HavingExpression.Condition("total", ComparisonOperator.LTE, 2.5),
+        "lt 3.5" to HavingExpression.Condition("total", ComparisonOperator.LT, 3.5),
+        "gte 2.5" to HavingExpression.Condition("total", ComparisonOperator.GTE, 2.5),
+    ).map { (label, having) ->
+        val rows = aggregate(
+            AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(QueryField(TENANT), "tenant")),
+                metrics = listOf(
+                    AggregationMetric.Numeric(
+                        AggregationFunction.SUM,
+                        AggregationExpression.Field(QueryField(VALUE)),
+                        "total",
+                    ),
+                ),
+                having = having,
+            ),
+        )
+        "integer sum $label ${rows.size}"
     }
 
     @Test
@@ -274,6 +319,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         val HAVING = QueryMatrixRow("dataset-having-exactness")
         const val TEN_POW_16 = 1.0E16
         const val TEN_POW_MINUS_75 = 1.0E-75
+        const val TEN_POW_80 = 1.0E80
 
         val ROWS = listOf(LITERALS, HISTOGRAM, NULL_GROUP, TIES, HAVING)
 
@@ -292,7 +338,22 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                 ),
             ),
             // 9999999999999999.99 is below 10^16, and not equal to it.
-            HAVING.key to QueryAnswer.Rows(listOf("lt 10^16 1", "eq 10^16 0", "third eq 271/3 1", "total gt 10^-75 1")),
+            HAVING.key to QueryAnswer.Rows(
+                listOf(
+                    "lt 10^16 1",
+                    "eq 10^16 0",
+                    "third eq 271/3 1",
+                    "total gt 10^-75 1",
+                    "count gt 2.5 1",
+                    "count gte 3.5 0",
+                    "count eq 2.5 0",
+                    "count ne 2.5 1",
+                    "count lt 10^80 1",
+                    "integer sum lte 2.5 0",
+                    "integer sum lt 3.5 1",
+                    "integer sum gte 2.5 1",
+                ),
+            ),
             NULL_GROUP.key to QueryAnswer.Rows(
                 listOf(
                     "histogram {key:null,n:2}",

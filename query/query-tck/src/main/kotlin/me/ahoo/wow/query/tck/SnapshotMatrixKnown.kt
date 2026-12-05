@@ -54,6 +54,12 @@ internal object SnapshotMatrixKnown {
     /** T-F6 (#7590, decided exact): HAVING a sum past 2^53, and an exact average of 1/3 against its double. */
     val HAVING_EXACTNESS = QueryMatrixRow("having-exactness")
 
+    /**
+     * #7590: HAVING a sum equal to a decimal operand a double cannot hold exactly, on every store, Elasticsearch's
+     * doubles through the core's residual HAVING included.
+     */
+    val HAVING_DECIMAL_OPERAND = QueryMatrixRow("having-decimal-operand")
+
     /** T-F7 (#7591, decided plain terms): `-word` and quoted text in a TERMS search. */
     val SEARCH_TERMS = QueryMatrixRow("search-terms-operators")
 
@@ -84,6 +90,7 @@ internal object SnapshotMatrixKnown {
         ANY_IN_ELEMENTS,
         EDGE_TIES_IN_ELEMENTS,
         HAVING_EXACTNESS,
+        HAVING_DECIMAL_OPERAND,
         SEARCH_TERMS,
         SEARCH_UNDER_OR,
         LITERAL_CONTROLS,
@@ -174,6 +181,8 @@ internal object SnapshotMatrixKnown {
             "window FIFTH 0.30000000000000004 0.2",
             "window TENTH 0.30000000000000004 0.15000000000000002",
         ),
+        // A sum of 0.1 equals the operand 0.1, exact or in doubles, and a sum of 0.2 is past it.
+        HAVING_DECIMAL_OPERAND.key to rows("eq 0.1 TENTH", "gt 0.1 FIFTH"),
         SEARCH_TERMS.key to rows("beta -delta [beta, delta]", "\"delta\" beta [beta, delta]"),
         // Rows on every column: no fact of a store says it cannot plan a search under OR yet. #7592 gives MongoDB one
         // to be refused by at admission (its decision); the row then reads that fact, and MongoDB's entry goes.

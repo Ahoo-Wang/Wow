@@ -389,6 +389,27 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
     )
 
     @Test
+    fun `matrix - a HAVING at a sum equal to a decimal operand`() = blocking {
+        val fixture = given(
+            listOf(
+                snapshot("e", """{"name":"E","status":"TENTH","quantity":1,"amount":0.1}"""),
+                snapshot("f", """{"name":"F","status":"FIFTH","quantity":1,"amount":0.2}"""),
+            ),
+        )
+        cell(SnapshotMatrixKnown.HAVING_DECIMAL_OPERAND) {
+            listOf(ComparisonOperator.EQ, ComparisonOperator.GT).flatMap { operator ->
+                fixture.aggregate(
+                    AggregationQuery(
+                        groupBy = listOf(AggregationGroup.Terms(QueryField("state.status"), "status")),
+                        metrics = listOf(numeric(AggregationFunction.SUM, "total")),
+                        having = HavingExpression.Condition("total", operator, 0.1),
+                    ),
+                ).map { "${operator.name.lowercase()} 0.1 " + it.path("status").asString() }
+            }
+        }
+    }
+
+    @Test
     fun `matrix - a TERMS search with a leading minus and quoted text`() = blocking {
         val fixture = given(names("Beta", "Delta", "Gamma"))
         val row = SnapshotMatrixKnown.SEARCH_TERMS

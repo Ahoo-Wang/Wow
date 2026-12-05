@@ -453,6 +453,7 @@ public abstract class me/ahoo/wow/query/tck/SnapshotMatrixCases : me/ahoo/wow/qu
 	public final fun matrix - ANY inside elements is the first element by the record's key ()V
 	public final fun matrix - ANY, FIRST and LAST answer a tie by the record's key, the aggregate id first ()V
 	public final fun matrix - FIRST and LAST inside elements answer a tie by the record's key ()V
+	public final fun matrix - a HAVING at a sum equal to a decimal operand ()V
 	public final fun matrix - a HAVING at a sum past 2^53 and at a decimal boundary ()V
 	public final fun matrix - a NUL and an unpaired surrogate in a literal match ()V
 	public final fun matrix - a TERMS search with a leading minus and quoted text ()V
