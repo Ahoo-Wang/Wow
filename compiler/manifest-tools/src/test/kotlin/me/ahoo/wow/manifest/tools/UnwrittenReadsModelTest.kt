@@ -414,7 +414,11 @@ class UnwrittenReadsModelTest {
     fun `a non-final class holding a final growing type, whose serializer Jackson cannot build, ends the walk of it`() {
         // `main` ended in a stack overflow (or ran out of heap once an overflow had left Jackson's caches half built).
         // Walked once each on a small stack, not in the table: each overflow builds thousands of levels.
-        val answers = listOf(UrHoldsOpenMid::class.java, WoMidAndSku::class.java, WoTwiceMid::class.java).flatMap { type ->
+        val answers = listOf(
+            UrHoldsOpenMid::class.java,
+            WoMidAndSku::class.java,
+            WoTwiceMid::class.java,
+        ).flatMap { type ->
             Writer.entries.map { writer ->
                 "${type.simpleName} $writer: " + onSmallStack { UnwrittenReads.problems("x", type, writer, WrittenModels()) }
             }
@@ -440,8 +444,18 @@ class UnwrittenReadsModelTest {
         }
         val all = KeptAtMain.entries.toSet()
         val model = all - KeptAtMain.OWN_DECLARATIONS
-        answers(all, WoStaticClassMaybe::class.java, WoBothMaybe::class.java, WoStaticMaybe::class.java).assert().isEmpty()
-        answers(all, WoBothMaybe::class.java, WoStaticMaybe::class.java, WoStaticClassMaybe::class.java).assert().isEmpty()
+        answers(
+            all,
+            WoStaticClassMaybe::class.java,
+            WoBothMaybe::class.java,
+            WoStaticMaybe::class.java,
+        ).assert().isEmpty()
+        answers(
+            all,
+            WoBothMaybe::class.java,
+            WoStaticMaybe::class.java,
+            WoStaticClassMaybe::class.java,
+        ).assert().isEmpty()
         // Written as itself first: every `Optional<WoHeld>` after it is written so, `plain` included.
         answers(model, WoStaticClassMaybe::class.java, WoBothMaybe::class.java).assert().containsExactly(
             "WoStaticClassMaybe COMMAND_BODY held.holder, $CARD",
