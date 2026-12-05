@@ -4426,7 +4426,6 @@ type ViewScope = 'system' | 'shared' | 'personal';
 
 // @public
 interface ViewSource {
-    // (undocumented)
     aggregate(query: AggregationQuery, options?: SourceOptions): Promise<object[]>;
     // (undocumented)
     cursor(query: CursorQuery, options?: SourceOptions): Promise<CursorPage<object>>;
