@@ -182,12 +182,58 @@ const ACROSS = [day(D1, 'USD', 1), day(D2, 'JPY', 200)];
 
 describe('an average reference line over money in each record’s currency', () => {
   it.each([
-    { name: 'a sum, a dollar day beside a yen day', metric: 'total' },
-    { name: 'a derived amount read off sums', metric: 'net' },
-  ])('is withheld across currencies: $name', ({ metric }) => {
-    const { values, gaps } = placed(chart('average', metric), ACROSS);
+    {
+      name: 'a sum, a dollar day beside a yen day',
+      metric: 'total',
+      rows: ACROSS,
+    },
+    { name: 'a derived amount read off sums', metric: 'net', rows: ACROSS },
+    {
+      // A day nobody could read the currency of says nothing either way:
+      // it does not hide the yen day beside the dollar day.
+      name: 'a sum, beside a day whose records hold no currency',
+      metric: 'total',
+      rows: [...ACROSS, day(D3, undefined, 5)],
+    },
+    {
+      // The amounts read in dollars on the one day they read at all; the
+      // refunds read dollars, then yen. Each operand of a derived amount is
+      // read, the right one included.
+      name: 'a derived amount whose right operand alone crosses',
+      metric: 'net',
+      rows: [
+        day(D1, 'USD', 1),
+        {
+          ...day(D2, 'JPY', 200),
+          total__currencies: 0,
+          total__currency: undefined,
+        },
+      ],
+    },
+  ])('is withheld across currencies: $name', ({ metric, rows }) => {
+    const { values, gaps } = placed(chart('average', metric), rows);
     expect(values).toBeUndefined();
     expect(gaps).toEqual([{ kind: 'average', metric, gap: 'not-additive' }]);
+  });
+
+  it('gives the chart’s own reason first: over shares it is shares', () => {
+    const config = chart('average');
+    const cartesian = config.chart.cartesian!;
+    const { gaps } = placed(
+      {
+        ...config,
+        chart: {
+          ...config.chart,
+          cartesian: {
+            ...cartesian,
+            series: [{ metric: 'total', stack: 'all' }],
+            percentStack: true,
+          },
+        },
+      },
+      ACROSS,
+    );
+    expect(gaps).toEqual([{ kind: 'average', metric: 'total', gap: 'shares' }]);
   });
 
   it.each([
@@ -202,6 +248,18 @@ describe('an average reference line over money in each record’s currency', () 
       config: chart('average'),
       rows: [day(D1, 'USD', 1), day(D2, 'USD', 3), day(D3, undefined, 5)],
       value: 3,
+    },
+    {
+      // The projection takes a day mixed within itself away (`settleRow`):
+      // its blank is no amount, and the days left are in one currency.
+      name: 'an average beside a day whose records mix currencies',
+      config: chart('average'),
+      rows: [
+        day(D1, 'USD', 4),
+        { ...day(D2, 'USD', 99), total__currencies: 2 },
+        day(D3, 'USD', 6),
+      ],
+      value: 5,
     },
     {
       name: 'a median across currencies: one of the amounts',
