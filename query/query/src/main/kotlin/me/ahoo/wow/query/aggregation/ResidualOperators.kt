@@ -70,18 +70,15 @@ private fun ObjectNode.isNullMetric(metric: String): Boolean {
 private fun ObjectNode.metric(metric: String): JsonNode? = get(metric)?.takeUnless(JsonNode::isNull)
 
 /**
- * The order of this metric and [operand]: in doubles for a double, else exactly against the operand's shortest decimal
- * text. Null where they have none: a NaN on either side.
+ * The order of this metric and [operand], a finite double (admission refuses any other): in doubles for a double,
+ * else exactly against the operand's shortest decimal text. Null where they have none: a NaN metric.
  */
-private fun JsonNode.orderTo(operand: Double): Int? = when {
-    isFloatingPointNumber && !isBigDecimal -> asDouble().let { value ->
-        if (value.isNaN() || operand.isNaN()) null else if (value == operand) 0 else value.compareTo(operand)
+private fun JsonNode.orderTo(operand: Double): Int? =
+    if (isFloatingPointNumber && !isBigDecimal) {
+        asDouble().let { value -> if (value.isNaN()) null else if (value == operand) 0 else value.compareTo(operand) }
+    } else {
+        decimalValue().compareTo(BigDecimal.valueOf(operand))
     }
-    operand.isNaN() -> null
-    // Every exact value is below +Infinity and above -Infinity.
-    operand.isInfinite() -> if (operand > 0) -1 else 1
-    else -> decimalValue().compareTo(BigDecimal.valueOf(operand))
-}
 
 /** Whether [order] satisfies [operator]; with no order (a NaN), only NE holds, as in doubles. */
 private fun compare(order: Int?, operator: ComparisonOperator): Boolean = when (operator) {

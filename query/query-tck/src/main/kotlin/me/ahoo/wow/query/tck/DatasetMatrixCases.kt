@@ -108,6 +108,8 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         val thirds = target(
             table("matrix_having_thirds", DatasetColumn.Type.DECIMAL, BigDecimal(90), BigDecimal(90), BigDecimal(91)),
         )
+        // ClickHouse scales a sum of 1000.00 up to 75 digits and overflows to a wrong answer.
+        val thousand = target(table("matrix_having_tiny", DatasetColumn.Type.DECIMAL, BigDecimal(1000)))
         matrixCell(HAVING, matrixColumn, KNOWN, EXPECTED.getValue(HAVING.key)) {
             blocking {
                 answerOf {
@@ -127,17 +129,17 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                             ),
                         )
                         "${operator.name.lowercase()} 10^16 ${rows.size}"
-                    } + thirds.havingRows()
+                    } + thirds.havingRows(thousand)
                 }
             }
         }
     }
 
     /**
-     * The groups two more HAVINGs keep over 90 + 90 + 91: a derived third, a double, equal to the double 271 / 3;
-     * and the exact sum past a tiny operand, which a store must not scale the sum up to (#7590).
+     * The groups two more HAVINGs keep: over 90 + 90 + 91, a derived third, a double, equal to the double 271 / 3;
+     * and [tiny]'s exact sum past a tiny operand, which a store must not scale the sum up to (#7590).
      */
-    private suspend fun Target.havingRows(): List<String> {
+    private suspend fun Target.havingRows(tiny: Target): List<String> {
         val total =
             AggregationMetric.Numeric(AggregationFunction.SUM, AggregationExpression.Field(QueryField(VALUE)), "total")
         val third = AggregationMetric.Derived(
@@ -156,14 +158,14 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                 having = HavingExpression.Condition("third", ComparisonOperator.EQ, 271.0 / 3),
             ),
         )
-        val tiny = aggregate(
+        val pastTiny = tiny.aggregate(
             AggregationQuery(
                 groupBy = tenant,
                 metrics = listOf(total),
                 having = HavingExpression.Condition("total", ComparisonOperator.GT, TEN_POW_MINUS_75),
             ),
         )
-        return listOf("third eq 271/3 ${derived.size}", "total gt 10^-75 ${tiny.size}")
+        return listOf("third eq 271/3 ${derived.size}", "total gt 10^-75 ${pastTiny.size}")
     }
 
     @Test
