@@ -102,3 +102,5 @@ class Category(state: CategoryState) :
 Annotate the concrete create command `@AllowCreate`: the compiler reads the command's own class. The packages are `me.ahoo.wow.models.common` and `me.ahoo.wow.models.tree`, as in 9.x, so a migrated domain's imports stay.
 
 A node has a name: the tree rejects a creation or an update that leaves it blank with `tree.name-blank`, whether or not the host validates commands. `Create` declares no Bean Validation constraint on `name`, so the constraint at the edge is yours: put `@get:NotBlank(message = …)` on your command's `name` for your own message, or implement `NotBlankNameCapable` for the provider's default one. In 9.x every create command inherited that default constraint and could not replace it.
+
+A `Move` names every child of one parent, each once, in their new order, and they take the sort ids 0, 1, 2… Any other list is rejected with `tree.invalid-move`: a child left out would keep its sort id, so the tree would keep another order than the one asked for. Read the parent's children, then send them all in the order you want.

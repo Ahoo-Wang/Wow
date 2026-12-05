@@ -16,7 +16,11 @@ package me.ahoo.wow.models.tree.command
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.Summary
 
-/** Orders sibling nodes: [codes], in their new order, take the sort ids 0, 1, 2… */
+/**
+ * Orders the children of one parent: [codes] names each of them once, in their new order, and they take the sort ids
+ * 0, 1, 2… A list that leaves a child out, names one twice, or names a node that is not a child of that parent is
+ * rejected (`tree.invalid-move`).
+ */
 @Summary("Move tree node order")
 @Description("Only sibling moves are allowed.")
 interface Move<E : Moved> {

@@ -37,6 +37,6 @@ object TreeRejections {
     /** The node to delete has children. */
     const val NODE_HAS_CHILDREN = "tree.node-has-children"
 
-    /** The nodes to move are not existing siblings, each given once. */
+    /** The nodes to move are not every child of one parent, each given once. */
     const val INVALID_MOVE = "tree.invalid-move"
 }

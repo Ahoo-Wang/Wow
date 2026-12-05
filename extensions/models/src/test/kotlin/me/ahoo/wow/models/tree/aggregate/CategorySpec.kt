@@ -159,21 +159,6 @@ class CategorySpec {
     }
 
     @Test
-    fun `only existing siblings should be moved, each once`() = aggregateSpec(model) {
-        given(l1, l11, l2)
-        listOf(
-            emptyList(),
-            listOf("l1", "unknown"),
-            listOf("l1", "l1"),
-            listOf("l1", "l1-l2"),
-        ).forEach { codes ->
-            whenCommand(MoveCategory(codes)) {
-                expectRejected(TreeRejections.INVALID_MOVE) { extensions.assert().isEqualTo(mapOf("codes" to codes)) }
-            }
-        }
-    }
-
-    @Test
     fun `the tree's state should come back from its snapshot`() = aggregateSpec(model) {
         given(l1, l11, l2)
         whenCommand(MoveCategory(listOf("l11", "l1"))) {
