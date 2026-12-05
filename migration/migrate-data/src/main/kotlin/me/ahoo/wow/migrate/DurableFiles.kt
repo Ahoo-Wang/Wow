@@ -24,10 +24,15 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 
 /**
- * Replaces the tool's own files so that a crash leaves the old content or the new one whole, never an empty or a
- * partial file ([replacing]): the new content goes to a temporary file of its own beside the file, which is forced to
- * the disk before it is moved over the file atomically, and the directory is forced after the move, where the platform
- * opens one. [force] forces a channel opened on the path it is given to the disk.
+ * Keeps the tool's own files durable before a run relies on them:
+ *
+ * - [replacing] replaces a file so that a crash leaves the old content or the new one whole, never an empty or a
+ *   partial file: the new content goes to a temporary file of its own beside the file, which is forced to the disk
+ *   before it is moved over the file atomically, and the directory is forced after the move;
+ * - [created] forces the name of a file just created into its directory, as its synced content is on the disk.
+ *
+ * A directory is forced where the platform opens one as a channel (not Windows); a force that fails fails the write.
+ * [force] forces a channel opened on the path it is given to the disk.
  */
 internal class DurableFiles(
     private val force: (Path, FileChannel) -> Unit = { _, channel -> channel.force(true) },
@@ -64,12 +69,22 @@ internal class DurableFiles(
         }
     }
 
-    /** Forces [directory]'s entries, a move into it included, to the disk; not every platform opens a directory. */
+    /** Forces the entry of [file], which was just created, into its directory: its name outlives a crash. */
+    fun created(file: Path) {
+        forceDirectory(file.toAbsolutePath().parent)
+    }
+
+    /**
+     * Forces [directory]'s entries, a move or a file created in it included, to the disk; not every platform opens a
+     * directory. Only opening it is passed over: a force that fails is the write's failure.
+     */
     private fun forceDirectory(directory: Path) {
-        try {
-            FileChannel.open(directory, StandardOpenOption.READ).use { force(directory, it) }
+        val channel = try {
+            FileChannel.open(directory, StandardOpenOption.READ)
         } catch (_: IOException) {
-            // Windows does not open a directory as a channel; the move is as durable as the platform makes it.
+            // Windows does not open a directory as a channel; the entry is as durable as the platform makes it.
+            return
         }
+        channel.use { force(directory, it) }
     }
 }
