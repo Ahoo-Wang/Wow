@@ -29,9 +29,10 @@ import java.util.UUID
  *   that two map to, has no way back.
  * - **Events.** Each event by the mapping whose V10 name and revision are the event's: renamed to the 9.x name at the
  *   9.x revision (the mapping's `fromRevision`, else the latest revision of that name the 9.x store holds, else 9.x's
- *   default), its renamed top-level fields given their 9.x names back. The tags event's access attributes go back
- *   into its `tags`, by their 9.x keys, each value as 9.x stored it, a string; an attribute without a value as no
- *   key ([TagValues.stringsOf]). An event the map reaches at another revision
+ *   default), its renamed top-level fields given their 9.x names back. Revisions are versions ([NineXRevisions]): of
+ *   two mappings that reach the event, the one of the later `fromRevision` takes it. The tags event's access
+ *   attributes go back into its `tags`, by their 9.x keys, each value as 9.x stored it, a string; an attribute without
+ *   a value as no key ([TagValues.stringsOf]). An event the map reaches at another revision
  *   (V10 moved its shape on with `@Upgrade`) or not at all is a V10-only type: 9.x cannot read it, and the stream has
  *   no way back.
  * - **Command.** The 9.x name of the stream's command type, by the map; a command the map does not name keeps its V10
@@ -109,14 +110,14 @@ internal class StreamReverter(
     private fun eventOf(aggregate: AggregatePlan, event: EventRecord): EventMapping? =
         aggregate.mapping.events.filter { mapping ->
             mapping.to?.let(aggregate::fullName) == event.name && mapping.toRevision == event.revision
-        }.maxWithOrNull(compareBy<EventMapping> { it.fromRevision != null }.thenBy { it.fromRevision })
+        }.maxWithOrNull(LATEST_MAPPING)
 
     private fun commandOf(aggregate: AggregatePlan, commandType: String): String =
         aggregate.mapping.commands.lastOrNull { aggregate.fullName(it.to) == commandType }?.from ?: commandType
 
-    /** The latest revision of the 9.x event [name] the store holds; 9.x's default when it holds none. */
+    /** The latest revision of the 9.x event [name] the store holds ([NineXRevisions]); 9.x's default when none. */
     private fun revisionOf(aggregate: NineXAggregate, name: String): String =
-        revisionsOf(aggregate, name).maxOrNull() ?: NineXStream.DEFAULT_REVISION
+        revisionsOf(aggregate, name).maxWithOrNull(NineXRevisions) ?: NineXStream.DEFAULT_REVISION
 
     private fun bodyOf(event: EventRecord, mapping: EventMapping) = WowJson.mapper.readTree(event.body).let { body ->
         if (mapping.fields.isEmpty() || body !is ObjectNode) {
@@ -149,6 +150,10 @@ internal class StreamReverter(
     }
 
     companion object {
+        /** Of the mappings that reach one V10 event, the later: one of a given `fromRevision`, then the later of it. */
+        private val LATEST_MAPPING: Comparator<EventMapping> = compareBy<EventMapping> { it.fromRevision != null }
+            .thenBy(nullsFirst(NineXRevisions)) { it.fromRevision }
+
         /** The 9.x stream id of [record]: derived from its ref and version, so every run writes the same one. */
         fun streamIdOf(record: EventStreamRecord): String =
             UUID.nameUUIDFromBytes("${record.ref}@${record.version}".toByteArray()).toString().replace("-", "")
