@@ -451,7 +451,9 @@ export class ViewEngine {
       revision: saved.revision,
       config: storable(target, state.draft),
     };
-    return (await this.ledger.dispatch(payload, target)) as ViewInstance;
+    return (await this.ledger.dispatch(payload, target, {
+      scope: saved.scope,
+    })) as ViewInstance;
   }
 
   /**
@@ -729,7 +731,7 @@ export class ViewEngine {
         this.preferenceCache.note(definitionId, preferences),
       readPreferences: definitionId => this.preferences(definitionId),
       holders: id => this.runtimes.holders(id),
-      referenceOf: readReferences(this.summaries, this.store),
+      referenceOf: readReferences(this.summaries, this.store, this.registry),
       noteChange: change => this.changes.emit(change),
     };
   }
