@@ -34,6 +34,11 @@ class UrIgnoredDeeper<T>(val value: T, @param:JsonProperty(access = WRITE_ONLY) 
     val deeper: UrIgnoredDeeper<List<T>>? get() = null
 }
 
+/** A non-final class whose serializer, built apart from its holder's, holds a final growing type. */
+open class UrOpenMid(val deep: WmDeep<String>?)
+
+class UrHoldsOpenMid(val mid: UrOpenMid)
+
 /** A list read with the class each element is read as named on the property (`contentAs`). */
 class UrContentAs(val sku: String, @field:JsonDeserialize(contentAs = UrPlainImpl::class) val items: List<UrPlain>)
 

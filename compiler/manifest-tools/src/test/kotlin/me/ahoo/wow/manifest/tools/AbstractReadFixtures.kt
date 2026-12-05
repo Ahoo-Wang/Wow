@@ -16,6 +16,8 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY
 import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.ser.std.ToStringSerializer
 
 // An abstract class held by a concrete payload, with no subtype named: Jackson reads it as no class, anywhere.
 
@@ -99,3 +101,17 @@ class UrHoldsPropertyUnrelated(
         `as` = UrUnrelatedTarget::class
     ) val held: UrBareField
 )
+
+/** A reference whose content is read as the class its property's `contentAs` names. */
+class UrOptionalContentAs(
+    val sku: String,
+    @field:JsonDeserialize(contentAs = UrPlainImpl::class) val item: java.util.Optional<UrPlain>,
+)
+
+/** An abstract type whose own serializer Jackson cannot build: its getter returns a final growing type. */
+abstract class UrAbstractDeep {
+    abstract val deep: WmDeep<String>?
+}
+
+/** A holder that writes one with a serializer of its own, which Jackson builds. */
+class UrHoldsSerializedDeep(@get:JsonSerialize(using = ToStringSerializer::class) val held: UrAbstractDeep?)
