@@ -76,7 +76,10 @@ class ParkedRecordIdsTest {
         private val BOBS = RESOLUTION.copy(aggregate = AGGREGATE.copy(id = "bob-2"))
 
         @JvmStatic
-        fun rows(): List<Row> = listOf(
+        fun rows(): List<Row> = refusedResolutions() + others()
+
+        /** The resolutions of another entry than the one recorded under the id they are sent to. */
+        private fun refusedResolutions(): List<Row> = listOf(
             // #7911: another aggregate's resolution, delivered under this entry's id.
             Row(
                 "#7911 a resolution of another aggregate under this entry's id",
@@ -96,6 +99,30 @@ class ParkedRecordIdsTest {
                 listOf(ID),
             ),
             Row(
+                "a resolution of this entry under its id, where another entry is recorded (a hash collision)",
+                ID,
+                listOf(ParkedRecorded(entry("aggregate" to AGGREGATE.copy(id = "bob-2")))),
+                RecordResolved(RESOLUTION),
+                ParkedRejections.MISMATCHED,
+                listOf("bob-2", "alice-1"),
+            ),
+            Row(
+                "a resolution of another context's entry under this entry's id",
+                ID,
+                listOf(ParkedRecorded(ENTRY)),
+                RecordResolved(RESOLUTION.copy(context = "eshop-order")),
+                ParkedRejections.MISMATCHED,
+                listOf(ID),
+            ),
+            Row(
+                "a resolution of another subscription's entry under this entry's id",
+                ID,
+                listOf(ParkedRecorded(ENTRY)),
+                RecordResolved(RESOLUTION.copy(subscription = "PaymentGatewaySaga.onPaymentRefunded")),
+                ParkedRejections.MISMATCHED,
+                listOf("onPaymentRefunded", ID),
+            ),
+            Row(
                 "a resolution that names no service",
                 ID,
                 listOf(ParkedRecorded(ENTRY)),
@@ -103,6 +130,10 @@ class ParkedRecordIdsTest {
                 ParkedRejections.INVALID,
                 listOf("service"),
             ),
+        )
+
+        /** A parking of another entry, and the entry's own records, taken as before. */
+        private fun others(): List<Row> = listOf(
             Row(
                 "a parking of another aggregate under this entry's id",
                 ID,

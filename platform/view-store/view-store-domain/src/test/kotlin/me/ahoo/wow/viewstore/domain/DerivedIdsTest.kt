@@ -14,6 +14,7 @@
 package me.ahoo.wow.viewstore.domain
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.test.aggregateSpec
@@ -39,13 +40,14 @@ import kotlin.reflect.KClass
 /**
  * The rule of the ids the view store derives ([ScopedIds]): the preferences and the wording are kept under the id
  * derived from what they are for, which only the service's own port derives. A command sent under another id, as the
- * command topic sends one (a new random id for a creating command, #7806), is refused, saying to send it over HTTP; a
- * command under the derived id is taken as before.
+ * command topic sends one (a new random id for a creating command, #7806), is refused naming the derived id, whether or
+ * not an aggregate was written under that other id before; a command under the derived id is taken as before.
  */
 class DerivedIdsTest {
     /**
-     * A row: [given] events of [model]'s aggregate [id], then [command] from [caller]: refused as
-     * [ViewStoreRejections.INVALID] naming the derived id when [committed] is null, else committing [committed].
+     * A row: [given] events of [model]'s aggregate [id], in [scope], then [command] from [caller]: refused as
+     * [ViewStoreRejections.INVALID] naming [id] and [derived], the id the command is for, when [committed] is null, else
+     * committing [committed].
      */
     class Row(
         private val name: String,
@@ -55,6 +57,8 @@ class DerivedIdsTest {
         val command: Any,
         val caller: Caller,
         val committed: KClass<*>?,
+        val derived: String,
+        val scope: Scope = Scope.NONE,
     ) {
         override fun toString(): String = name
     }
@@ -63,11 +67,13 @@ class DerivedIdsTest {
     @MethodSource("rows")
     fun `a command lands only on the id the view store derives`(row: Row) {
         aggregateSpec(row.model, id = row.id, caller = row.caller) {
-            if (row.given.isNotEmpty()) given(*row.given.toTypedArray())
+            if (row.given.isNotEmpty()) given(*row.given.toTypedArray(), scope = row.scope)
             whenCommand(row.command) {
                 val committed = row.committed
                 if (committed == null) {
-                    expectRejected(ViewStoreRejections.INVALID) { message.assert().contains(row.id, "over HTTP") }
+                    expectRejected(ViewStoreRejections.INVALID) {
+                        message.assert().contains(row.id, row.derived, "own port")
+                    }
                 } else {
                     expectEventTypes(committed)
                 }
@@ -82,14 +88,18 @@ class DerivedIdsTest {
         private val ORDERS = ScopedIds.wording(TENANT, APP, "orders")
         private val ORDERS_SET = DatasetWordingSet("orders", APP, "Orders", null, null)
 
-        /** A row of the preferences, Alice's `orders` in [APP] unless [command] and [caller] say otherwise. */
+        /**
+         * A row of the preferences, Alice's `orders` in [APP] unless [command] and [caller] say otherwise; any [given]
+         * history is Alice's.
+         */
         private fun preferences(
             name: String,
             id: String,
             committed: KClass<*>? = null,
             caller: Caller = user(ALICE),
             command: Any = SetViewPreferences("orders"),
-        ) = Row(name, viewPreferencesModel(), id, emptyList(), command, caller, committed)
+            given: List<Any> = emptyList(),
+        ) = Row(name, viewPreferencesModel(), id, given, command, caller, committed, ALICES, Scope(ownerId = ALICE))
 
         /** A row of the tenant's wording, the one over `orders` in [APP] unless [command] says otherwise. */
         private fun wording(
@@ -98,7 +108,8 @@ class DerivedIdsTest {
             command: Any,
             given: List<Any> = emptyList(),
             committed: KClass<*>? = null,
-        ) = Row(name, datasetWordingModel(), id, given, command, nobody(), committed)
+            derived: String = ORDERS,
+        ) = Row(name, datasetWordingModel(), id, given, command, nobody(), committed, derived)
 
         @JvmStatic
         fun rows(): List<Row> {
@@ -121,7 +132,19 @@ class DerivedIdsTest {
                     ScopedIds.wording(TENANT, APP, "items"),
                     set,
                 ),
-                wording("a clear of another dataset's wording", ORDERS, ClearDatasetWording("items"), written),
+                wording(
+                    "a clear of another dataset's wording",
+                    ORDERS,
+                    ClearDatasetWording("items"),
+                    written,
+                    derived = ScopedIds.wording(TENANT, APP, "items"),
+                ),
+                preferences(
+                    "preferences written before under the id the command topic gave",
+                    RANDOM,
+                    given = listOf(ViewPreferencesSet("orders", APP, emptyList(), null, null, null)),
+                ),
+                wording("a wording written before under the id the command topic gave", RANDOM, set, written),
                 wording(
                     "a clear of the wording under the id the command topic gives",
                     RANDOM,

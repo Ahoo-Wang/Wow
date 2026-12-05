@@ -124,7 +124,9 @@ class ParkedState {
         lastRetryAt, retrySpec, recoverable, request, status, nextRetryAt,
     )
 
-    /** Whether a record of [service]'s [subscription] of [context] on [aggregate] is of the entry this state records. */
+    /**
+     * Whether a record of [service]'s [subscription] of [context] on [aggregate] is of the entry this state records.
+     */
     fun names(service: String, context: String, subscription: String, aggregate: EntryAggregate): Boolean =
         listOf(service, context, subscription, aggregate) ==
             listOf(this.service, this.context, this.subscription, this.aggregate)

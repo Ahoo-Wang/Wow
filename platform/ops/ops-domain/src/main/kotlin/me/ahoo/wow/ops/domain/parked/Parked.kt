@@ -38,15 +38,16 @@ import me.ahoo.wow.ops.api.parked.SkipRequested
 import java.time.Instant
 
 /**
- * One service's entry of one parked aggregate, its id a hash of the entry's service, subscription and aggregate
- * (`Ledger.parkedId`): the read model of the owning service's failure ledger, and where an operator acts on it.
+ * One service's entry of one parked aggregate, its id a hash of the entry's service, context, subscription and
+ * aggregate (`Ledger.parkedId`): the read model of the owning service's failure ledger, and where an operator acts on it.
  *
  * - **Records**: the owning service publishes the entry as it stands ([RecordParked]), again on every scan, and that
  *   it is resolved ([RecordResolved]). A record that says what the entry holds already changes nothing, so the scans
  *   leave the log as it is; a record of a parking at or before the latest one resolved (one a scan sent before the
  *   resolution, delivered after it), and one published before the record the entry holds, change nothing either.
- *   A record whose service, subscription and aggregate do not hash to the entry's id, or that names another entry
- *   than the one recorded under that id, is refused ([ParkedRejections.MISMATCHED]): two entries never merge.
+ *   A record, the parking or the resolution, whose service, context, subscription and aggregate do not hash to the
+ *   entry's id, or that names another entry than the one recorded under that id, is refused
+ *   ([ParkedRejections.MISMATCHED]): two entries never merge.
  * - **Actions**: [Retry], [Skip], [MarkRecoverable] and [ApplyRetrySpec] record the operator's request
  *   ([RetryRequested], ...), which [ParkedOperationSaga] sends to the owning service; what came of it arrives as the
  *   service's next record, or, when the service refuses the request, as the saga's [RecordActionRefused]
@@ -110,10 +111,10 @@ class Parked(private val state: ParkedState) {
     }
 
     /**
-     * Resolves the entry: the parking the resolution names ([command]`.body.resolution.failedAt`), or, undated, the one it
-     * holds. A resolution of a parking older than the one recorded, or of one resolved already, changes nothing; one of
-     * a later parking than the one resolved (its record never arrived, or not yet) is recorded, so that parking's late
-     * record changes nothing either.
+     * Resolves the entry: the parking the resolution names ([command]`.body.resolution.failedAt`), or, undated, the one
+     * it holds. A resolution of another entry is refused, as a parking record of one is. A resolution of a parking older
+     * than the one recorded, or of one resolved already, changes nothing; one of a later parking than the one resolved
+     * (its record never arrived, or not yet) is recorded, so that parking's late record changes nothing either.
      */
     fun onCommand(command: Command<RecordResolved>): ParkedResolved? {
         val resolution = command.body.resolution
