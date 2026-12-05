@@ -21,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -36,6 +37,7 @@ import me.ahoo.wow.runtime.command.CommandIntake
 import me.ahoo.wow.runtime.command.IntakeIncarnation
 import me.ahoo.wow.runtime.health.NodeFatal
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.store.Store
 import java.util.concurrent.ConcurrentHashMap
@@ -267,20 +269,28 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     /**
      * Refuses the start, before any handler runs, while a topic the node reads names its incarnation and its readers
      * keep checkpoints under no incarnation and none under any of its incarnations (#8064): the [running] intakes'
-     * command topics and every topic its subscriptions read. One whose incarnation or checkpoints cannot be read now
-     * is judged before its readers first read it instead.
+     * command topics and every topic its subscriptions read, all asked at once and every such group named, for the
+     * operator to decide each in one stop. One whose incarnation or checkpoints cannot be read now is judged before
+     * its readers first read it instead.
      */
     private suspend fun requireAdopted(running: Set<ContextNode>) {
         val sources = topics ?: return
-        running.forEach { context ->
-            IntakeIncarnation.requireAdoptedAtStart(
-                sources.source,
-                sources.commandsOf(context.context),
-                context.ownership.group.name,
-                context.backends.checkpoints,
-            )
+        val intakes = running.map { context ->
+            suspend {
+                IntakeIncarnation.unadoptedAtStart(
+                    sources.source,
+                    sources.commandsOf(context.context),
+                    context.ownership.group.name,
+                    context.backends.checkpoints,
+                )
+            }
         }
-        topicSubscriptions.values.forEach { it.requireAdoptedAtStart() }
+        val checks = intakes + topicSubscriptions.values.map { subscriptions -> suspend { subscriptions.unadoptedAtStart() } }
+        // A broker away answers each after its client's timeout: asked together, the start waits one timeout.
+        val refused = coroutineScope { checks.map { async(Dispatchers.IO) { it() } }.awaitAll() }.filterNotNull()
+        if (refused.isNotEmpty()) {
+            throw UnadoptedCheckpointsException.of(refused)
+        }
     }
 
     /**

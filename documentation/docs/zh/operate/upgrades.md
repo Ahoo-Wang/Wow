@@ -273,10 +273,10 @@ db.wow_checkpoint.createIndex(
 
 不运行这些语句时，`ddl: auto` 与 `ddl: validate` 会拒绝启动。PostgreSQL 指出表缺少的键（`wow_checkpoint has no unique key on (lease_group, subscription, partition)`），MongoDB 指出不一致的索引（`The index lease_key of wow_lease is not the one this version of Wow creates`）。MongoDB 的拒绝信息给出的办法（删除索引后以 `ddl: auto` 启动）对改名的字段不够：每个文档仍然没有 `lease_group`，新的唯一索引会遇到重复值，启动再次失败。请按上面的语句改名字段。在 `ddl: none` 下什么都不检查。在 PostgreSQL 上，每次租约与检查点调用都因缺少该列而失败，节点不持有任何分区，也不运行任何订阅。在 MongoDB 上，节点看不到较早的租约与检查点：它会取得较早节点可能仍持有的分区，于是一个分区有两个所有者，其中的条目被处理两次，并且每个订阅都从它的起始位置重新开始。
 
-**预发布版为主题读取方保存的检查点会让启动被拒绝。** 用上面的语句保留下来的存储里，仍有每个主题订阅与每个命令摄入按预发布版保存的检查点，它们不带主题 id（[不带代的检查点](./kafka#checkpoints-of-no-incarnation)）。本版本分不清主题此后是否重新创建过，所以节点不在它们之上启动：它在任何处理函数运行之前拒绝启动，写明主题、它现在的 id、这些检查点的数量和它们的订阅。无论主题是保留下来，还是按 [Kafka 上的发布流](#published-streams-on-kafka)重新创建的，都是如此。在服务的所有节点仍停着的时候，由运维在三条出路中选一条：
+**预发布版为主题读取方保存的检查点会让启动被拒绝。** 用上面的语句保留下来的存储里，仍有每个主题订阅与每个命令摄入按预发布版保存的检查点，它们不带主题 id（[不带代的检查点](./kafka#checkpoints-of-no-incarnation)）。本版本分不清主题此后是否重新创建过，所以节点不在它们之上启动：它在任何处理函数运行之前拒绝启动，一次写明每一个这样的分组：各自的主题、它现在的 id、这些检查点的数量和它们的订阅。无论主题是保留下来，还是按 [Kafka 上的发布流](#published-streams-on-kafka)重新创建的，都是如此。在服务的所有节点仍停着的时候，由运维逐个分组在三条出路中选一条：
 
 1. **采纳它们**，前提是主题从未重新创建过。仅当读取方服务和发布其主题的服务的所有节点都在读取方追上之后正常停下（`wow.subscription.backlog` 为 0、`wow.subscription.parked.aggregates` 为 0，见[滚动升级之前](#before-the-rollout)）时：下面的盖章语句把每个检查点记到主题现在的 id 上，每个订阅从原来的位置接着读。这一点不成立时，预发布版在被采纳的检查点之后发布的每条记录都会让它的聚合停放（本版本读不了它的写法），只能跳过；升级之前停放的条目只能跳过，永远不会重试。每个主题、每个命令主题各跑一次盖章语句，用拒绝信息写明的分组和 id。
-2. **从各订阅的起点读。** 用针对该服务的语句删除它们；要留着就先导出。之后每个订阅从它的起点读它的主题：读别的服务的流的 Saga 或 Reactor 从头读，每条记录再处理一遍。命令摄入会再次取走它的主题仍保留的命令，如 [Kafka 上的发布流](#published-streams-on-kafka)所述。
+2. **从各订阅的起点读。** 用下面的语句删除它们，拒绝信息写明的每个分组各跑一次；要留着就先导出。之后每个订阅从它的起点读它的主题：读别的服务的流的 Saga 或 Reactor 从头读，每条记录再处理一遍。命令摄入会再次取走它的主题仍保留的命令，如 [Kafka 上的发布流](#published-streams-on-kafka)所述。
 3. **从末尾开始。** 照第 2 条删除它们，并为要从主题末尾开始的订阅设置 `wow.subscriptions.[<context>.<name>].start: end`；主题里位于检查点与末尾之间的内容不会被该订阅读到。
 
 盖章语句，在 PostgreSQL 上：
@@ -312,17 +312,15 @@ db.wow_checkpoint.updateMany(
 );
 ```
 
-删除语句写明服务名（这里是 `shop-service`），只删除它的主题订阅和它的摄入不带主题 id 的行，从不删除它的日志订阅保存在上下文分组下的检查点。在 PostgreSQL 上：
+删除语句和盖章语句一样写明拒绝信息给出的分组，只删除它不带主题 id 的行：主题订阅的（标记行保留），或上下文摄入的，从不删除日志订阅保存在该分组下的检查点。服务的其他分组保持原样。在 PostgreSQL 上：
 
 <!-- sample: backends/postgres/src/integrationTest/resources/upgrade/unnamed-checkpoints.sql -->
 
 ```sql
 DELETE FROM wow_checkpoint
-WHERE starts_with(lease_group, 'shop-service/topic:') AND strpos(lease_group, '#') = 0
-  AND NOT starts_with(subscription, 'wow.incarnation#');
+WHERE lease_group = 'shop-service/topic:wow.sales.order.state' AND NOT starts_with(subscription, 'wow.incarnation#');
 DELETE FROM wow_checkpoint
-WHERE starts_with(lease_group, 'shop-service/') AND strpos(lease_group, '#') = 0
-  AND subscription IN ('wow.commands', 'wow.ledger.commands');
+WHERE lease_group = 'shop-service/shop' AND subscription IN ('wow.commands', 'wow.ledger.commands');
 ```
 
 在 MongoDB 上，于存储所在数据库的 `mongosh` 中：
@@ -330,19 +328,13 @@ WHERE starts_with(lease_group, 'shop-service/') AND strpos(lease_group, '#') = 0
 <!-- sample: backends/mongo/src/integrationTest/resources/upgrade/unnamed-checkpoints.js -->
 
 ```js
-// The service whose nodes refuse to start on checkpoints of no incarnation, as their refusal names its groups.
-const service = 'shop-service';
-const prefix = service.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-// Its topic subscriptions' checkpoints under a topic's lease group, which names no incarnation; the markers stay.
-db.wow_checkpoint.deleteMany({
-  lease_group: { $regex: '^' + prefix + '/topic:[^#]*$' },
-  subscription: { $not: /^wow\.incarnation#/ },
-});
-// Its command intakes' own checkpoints under a context's log group; the log subscriptions' stay.
-db.wow_checkpoint.deleteMany({
-  lease_group: { $regex: '^' + prefix + '/[^#]*$' },
-  subscription: { $in: ['wow.commands', 'wow.ledger.commands'] },
-});
+// A topic's lease group, as the node's refusal names it: its subscriptions' checkpoints of no incarnation go, and
+// each then reads the topic from where it starts. The markers stay. Run once per group the refusal names.
+const group = 'shop-service/topic:wow.sales.order.state';
+db.wow_checkpoint.deleteMany({ lease_group: group, subscription: { $not: /^wow\.incarnation#/ } });
+// A context's log group, as the refusal names it: its intake's checkpoints alone; the log subscriptions' stay.
+const intake = 'shop-service/shop';
+db.wow_checkpoint.deleteMany({ lease_group: intake, subscription: { $in: ['wow.commands', 'wow.ledger.commands'] } });
 ```
 
 **快照表登记以线上名称记录由谁填充。** 每个快照存储里 `fill` 都是 `subscription` 或 `backfill`，预发布版写的是 `SUBSCRIPTION`/`BACKFILL`；10.0 预发布版写的存储随升级重建，与它的其他存储一样。**10.0 预发布版创建的 Elasticsearch 索引随升级重建。** 快照表登记索引的映射改为 `dynamic: false`，与快照索引和事件索引一致，之后版本给记录新增的字段会被存下（不建索引）而不是拒绝；已存在的登记索引保持创建时的映射。节点在它读到的记录之上写入记录，所以认领、标记、续期和删除标记都保留它的版本不认识的字段，与 PostgreSQL 和 MongoDB 保留写入未提及的列或字段一致。快照文档必须带 `stateRevision`，带访问属性的事件文档必须带它们所属的 `accessVersion`：缺少这些字段的预发布版文档会被拒绝，而不是按默认值读取。
@@ -853,7 +845,7 @@ CoSec 8.0.0-beta.8 的其他变化涉及网关、控制面、签发 CoSec 令牌
 - **不再带客户端地址。** 记录的 `headers` 中不再带客户端的地址和 `User-Agent`（`remote_ip`、`user_agent`）：它们是个人数据，留在请求到达的服务那里。`app_id` 与宿主列出的请求事实照旧带上。原先读取它们的消费者，在获准的前提下，改从源服务自己的记录中读取。
 - **只有读者可能应答时，等待才随记录发出。** 只有在等待没有过截止时间、并且它下一跳是发布方之外另一个上下文的订阅，或者没有指明上下文时，记录才携带调用方的等待上下文，它指明等待开始的节点及其内部地址（[已发布的主题](./security#published-topics)）。预发布版本把它随被等待命令的每条记录发布。读一条等待在发布方上下文里继续或结束、或者已过截止时间的记录的消费者，读不到它了。发布方的旧节点在停下之前仍随每条这样的记录发送它。两个版本的读者都无需改动：Wow 的订阅只应答它自己上下文的跳，或者没有指明上下文的跳。
 - **记录只带它的 schema 描述的内容。** 传输 Sink 像读取一样给状态和事件体脱敏，所以它略去封闭对象没有声明的属性，以及 JSON 种类不是 schema 所允许的值（[敏感值](../guide/published-streams#sensitive-values)），以前它按存储的样子发布它们。从记录里读这样的值的消费者再也读不到它：在属主的 schema 里描述它，或在属主提供它的地方读它。属主的旧节点在停下之前仍按存储的样子发布这样的值，新节点则略去它们。[状态视图缓存](../guide/extensions/cocache)的条目也同样变化。没有任何内容被略去、其类型的 schema 也不遮盖任何值的记录，像以往一样按编解码器的文本发出；被掩码改动的记录，或其类型的 schema 遮盖某个值的记录，像遮盖过的记录以往那样从解析后的树写出：值不变，数字写成十进制数的记号（`1.0E20` 写成 `1.0E+20`，`1.2345678E7` 写成 `12345678`，`-0.0` 写成 `0.0`），写了两次的键取最后一个值。
-- **重新创建的主题是另一个主题。** 订阅在主题上按主题 id（broker 给每次创建的主题的 id）分别保存检查点，所以删除后以同一个名字重新创建的主题，无论多长，都按每个订阅的起点读取，读其他服务事件流的订阅从头读起。正在读它的节点在下一次查看新增分区时跟上新主题，启动的节点也这样读；每个节点记一条告警，写明主题、两个 id 和旧主题的检查点，这些检查点保留、不再读取（[读取其他上下文的事件流](./kafka#reading-other-contexts-streams)）。旧主题里订阅尚未读到的内容随主题一起丢失，它在旧主题里停放的聚合只能跳过。预发布版为主题订阅保存的检查点不带主题 id，在删除它们之前节点拒绝启动（[存储与格式](#stores-and-formats)）。读取方服务的账号需要它所读主题的 `DESCRIBE` 权限，`READ` 已包含它。
+- **重新创建的主题是另一个主题。** 订阅在主题上按主题 id（broker 给每次创建的主题的 id）分别保存检查点，所以删除后以同一个名字重新创建的主题，无论多长，都按每个订阅的起点读取，读其他服务事件流的订阅从头读起。正在读它的节点在下一次查看新增分区时跟上新主题，启动的节点也这样读；每个节点记一条告警，写明主题、两个 id 和旧主题的检查点，这些检查点保留、不再读取（[读取其他上下文的事件流](./kafka#reading-other-contexts-streams)）。旧主题里订阅尚未读到的内容随主题一起丢失，它在旧主题里停放的聚合只能跳过。预发布版为主题订阅保存的检查点不带主题 id，在采纳或删除它们之前节点拒绝启动（[存储与格式](#stores-and-formats)）。读取方服务的账号需要它所读主题的 `DESCRIBE` 权限，`READ` 已包含它。
 
 所以预发布版的状态主题都要重新创建，一个也不保留：升级前后保留的主题，在删除预发布版的检查点之后会被从起点重新读取，而它的每一条记录都会让每个订阅方停放它的聚合。重新创建时不需要安排订阅方的先后：每个订阅都从起点读新主题。在发布它的服务不再提交任何东西时（不向它发命令、没有调度作业、没有到期的定时器：[滚动升级之前](#before-the-rollout)），删除每个状态主题，再以 `wow.log.partitions` 个分区重新创建它，并且只让本版本的节点向它发布。
 

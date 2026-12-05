@@ -79,7 +79,7 @@ class MongoLeaseGroupUpgradeTest {
         }
 
     @Test
-    fun `the published statement deletes a service's topic readers' and intakes' checkpoints of no incarnation alone`(): Unit =
+    fun `the published statement deletes the checkpoints of no incarnation of the groups a refusal names alone`(): Unit =
         runBlocking {
             WowContainers.newMongo().use { mongo ->
                 mongo.start()
@@ -98,6 +98,9 @@ class MongoLeaseGroupUpgradeTest {
                             // Other services', which share the database, one whose name starts with this one's.
                             checkpoint("other-service/topic:wow.sales.order.state", READER, 1),
                             checkpoint("shop-serviceX/topic:wow.sales.order.state", READER, 2),
+                            // The service's groups the refusal does not name: another topic's, another context's intake.
+                            checkpoint(KEPT_TOPIC, READER, 7),
+                            checkpoint(KEPT_INTAKE, "wow.commands", 8),
                         ),
                     )
                     mongosh(mongo, UNNAMED_DATABASE, STATEMENTS)
@@ -114,6 +117,8 @@ class MongoLeaseGroupUpgradeTest {
                         .containsExactlyInAnyOrder(SUBSCRIPTION, "wow.commands")
                     checkpoints.load("other-service/topic:wow.sales.order.state", READER, 0).assert().isEqualTo(1L)
                     checkpoints.load("shop-serviceX/topic:wow.sales.order.state", READER, 0).assert().isEqualTo(2L)
+                    checkpoints.load(KEPT_TOPIC, READER, 0).assert().isEqualTo(7L)
+                    checkpoints.load(KEPT_INTAKE, "wow.commands", 0).assert().isEqualTo(8L)
                 }
             }
         }
@@ -219,6 +224,8 @@ class MongoLeaseGroupUpgradeTest {
         const val ADOPT_DATABASE = "wow_adopt_checkpoints"
         const val COMMANDS = "Zt3k9JvXQyWmB2c8LwA1Rg"
         const val TOPIC_GROUP = "shop-service/topic:wow.sales.order.state"
+        const val KEPT_TOPIC = "shop-service/topic:wow.stock.state"
+        const val KEPT_INTAKE = "shop-service/stock"
         const val READER = "Board.onOrder"
         const val ID = "qHN7g6eVTvKORde9xAkaOw"
         const val PARTIAL = "wow_lease_group_partial"

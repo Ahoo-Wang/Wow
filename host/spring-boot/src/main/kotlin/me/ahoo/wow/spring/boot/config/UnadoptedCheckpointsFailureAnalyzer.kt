@@ -18,13 +18,13 @@ import org.springframework.boot.diagnostics.AbstractFailureAnalyzer
 import org.springframework.boot.diagnostics.FailureAnalysis
 
 /**
- * Reports an [UnadoptedCheckpointsException] at startup: the topic, the checkpoints kept under no incarnation, and the
- * operator's ways out, instead of a stack of lifecycle failures (#8064).
+ * Reports an [UnadoptedCheckpointsException] at startup: every topic refused, the checkpoints each keeps under no
+ * incarnation, and the operator's ways out, instead of a stack of lifecycle failures (#8064).
  */
 internal class UnadoptedCheckpointsFailureAnalyzer : AbstractFailureAnalyzer<UnadoptedCheckpointsException>() {
     override fun analyze(rootFailure: Throwable, cause: UnadoptedCheckpointsException): FailureAnalysis =
         FailureAnalysis(
-            "Wow does not start the subscriptions of topic ${cause.topic}: ${cause.reason}",
+            "Wow does not start the subscriptions of ${cause.refused.joinToString { it.topic }}: ${cause.reason}",
             cause.fix,
             cause
         )

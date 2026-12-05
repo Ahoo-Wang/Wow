@@ -57,21 +57,23 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
             refusal.group.assert().isEqualTo(base)
             refusal.incarnation.assert().isEqualTo(A)
             refusal.checkpoints.size.assert().isEqualTo(3)
+            refusal.refused.assert().containsExactly(refusal)
             refusal.message.assert().isEqualTo(
                 "Topic $ORDER_TOPIC is its incarnation $A, and 3 checkpoints of its subscriptions ($BOARD, $OTHER) " +
-                    "are kept in group $base under no incarnation, none under any incarnation of the topic: a " +
-                    "pre-release of Wow saved them, or a broker that told no topic id then. Nothing tells whether the " +
+                    "are kept in group $base under no incarnation, none under any incarnation of the topic. A " +
+                    "pre-release of Wow saved them, or a broker that told no topic id then. Nothing tells whether a " +
                     "topic was created again since, so none of its subscriptions starts on them. With every node of " +
-                    "the service stopped, one of three ways (the upgrade guide, Stores and formats, " +
-                    "operate/upgrades#stores-and-formats): 1. adopt them, only if every node of the service and of " +
-                    "the topic's publishers stopped cleanly after the subscriptions caught up (backlog 0, parked 0): " +
-                    "the guide's stamp makes them checkpoints of incarnation $A and each subscription goes on from " +
-                    "its own; else each record of the pre-release past one parks its aggregate, skip-only, and an " +
-                    "entry parked before the upgrade is skip-only too; 2. read from each subscription's start: " +
-                    "delete them with the guide's statement, and each subscription reads the topic from where it " +
-                    "starts, its beginning for a saga of another service's stream; 3. start at the end: delete " +
-                    "them, and wow.subscriptions.[<context>.<name>].start set to end starts that subscription at " +
-                    "the topic's end.",
+                    "the service stopped, one of three ways for each group (the upgrade guide, Stores and formats, " +
+                    "operate/upgrades#stores-and-formats): 1. adopt them, only if the topic was never created again " +
+                    "since and every node of the service and of the topic's publishers stopped cleanly after the " +
+                    "subscriptions caught up (backlog 0, parked 0): the guide's stamp makes them checkpoints of the " +
+                    "incarnation named, and each subscription goes on from its own; else each record of the " +
+                    "pre-release past one parks its aggregate, skip-only, and an entry parked before the upgrade is " +
+                    "skip-only too; 2. read from each subscription's start: delete the group's with the guide's " +
+                    "statement, and each subscription reads the topic from where it starts, its beginning for a saga " +
+                    "of another service's stream, the commands the topic retains for an intake (wow.commands); 3. " +
+                    "start at the end: delete them, and wow.subscriptions.[<context>.<name>].start set to end starts " +
+                    "that subscription at the topic's end.",
             )
             // What the check reads, it never writes: nothing is recorded.
             store.list(base).map { it.subscription }.assert().containsExactlyInAnyOrder(BOARD, BOARD, OTHER)
@@ -134,14 +136,29 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
     fun `at a node's start, an incarnation or checkpoints that cannot be read now refuse nothing`(): Unit =
         runBlocking {
             keptByPreRelease()
-            incarnations.requireAdoptedAtStart { error("The broker does not answer.") }
+            incarnations.unadoptedAtStart { error("The broker does not answer.") }.assert().isNull()
             val away = object : CheckpointStore by store {
                 override suspend fun list(group: String): List<Checkpoint> = error("The store does not answer.")
             }
-            TopicIncarnations(ORDER_TOPIC, base, away).requireAdoptedAtStart { A }
-            incarnations.requireAdoptedAtStart { null }
+            TopicIncarnations(ORDER_TOPIC, base, away).unadoptedAtStart { A }.assert().isNull()
+            incarnations.unadoptedAtStart { null }.assert().isNull()
 
-            assertThrows<UnadoptedCheckpointsException> { incarnations.requireAdoptedAtStart { A } }
+            incarnations.unadoptedAtStart { A }!!.checkpoints.size.assert().isEqualTo(3)
+        }
+
+    @Test
+    fun `the checkpoints of a subscription that no longer reads the topic count on neither side`(): Unit =
+        runBlocking {
+            // A pre-release's reader, removed in this upgrade, kept checkpoints under no incarnation: the board, which
+            // reads the topic now, has none anywhere, and reads it from its start as on main.
+            store.save(base, OTHER, 0, 2)
+            incarnations.unadopted(A, setOf(BOARD)).assert().isEmpty()
+            incarnations.requireAdopted(A, setOf(BOARD))
+            // The removed reader's checkpoint under the incarnation does not make the board's unnamed ones adopted.
+            store.save(base, BOARD, 0, 3)
+            store.save(incarnations.groupOf(A), OTHER, 0, 9)
+            incarnations.unadopted(A, setOf(BOARD)).assert().containsExactly(Checkpoint.of(BOARD, 0, 3))
+            incarnations.unadopted(A).assert().isEmpty()
         }
 
     @Test
@@ -174,7 +191,7 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
                 cluster = fastOptions(),
             ).also { started += it }
 
-            assertThrows<UnadoptedCheckpointsException> { subscriptions.requireAdoptedAtStart() }
+            subscriptions.unadoptedAtStart().assert().isNotNull()
             subscriptions.start()
             eventually { subscriptions.lastJoinFailure is UnadoptedCheckpointsException }
             eventually { subscriptions.joinFailures >= 2 }
@@ -225,7 +242,7 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
                 cluster = fastOptions(),
             ).also { started += it }
 
-            subscriptions.requireAdoptedAtStart()
+            subscriptions.unadoptedAtStart().assert().isNull()
             subscriptions.start()
             subscriptions.awaitStarted()
             val after = (12 until 112).map { "o-$it" }.groupBy { partitionOf(it) }.values.map { it.first() }

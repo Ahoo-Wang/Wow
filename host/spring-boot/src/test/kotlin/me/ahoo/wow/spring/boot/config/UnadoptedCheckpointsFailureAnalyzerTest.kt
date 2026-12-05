@@ -35,17 +35,38 @@ class UnadoptedCheckpointsFailureAnalyzerTest {
         val analysis = UnadoptedCheckpointsFailureAnalyzer()
             .analyze(ApplicationContextException("Failed to start bean 'wowNode'", failure))!!
         analysis.description.assert()
-            .startsWith("Wow does not start the subscriptions of topic wow.sales.order.state: ")
+            .startsWith("Wow does not start the subscriptions of wow.sales.order.state: ")
             .contains("2 checkpoints of its subscriptions (Payout.onOrder)")
             .contains("in group board-service/topic:wow.sales.order.state under no incarnation")
         // The ways out in order: adopt under its condition, read from each start, start at the end; and the guide.
         val action = checkNotNull(analysis.action)
         action.assert().isEqualTo(failure.fix).contains("operate/upgrades#stores-and-formats")
-        action.indexOf("1. adopt them, only if every node").assert().isLessThan(action.indexOf("2. read from"))
+        val adopt = action.indexOf("1. adopt them, only if the topic was never created again since and every node")
+        adopt.assert().isNotNegative().isLessThan(action.indexOf("2. read from"))
         action.indexOf("2. read from").assert().isLessThan(action.indexOf("3. start at the end"))
         action.assert().contains("wow.subscriptions.[<context>.<name>].start set to end")
         analysis.cause.assert().isSameAs(failure)
         failure.message.assert().isEqualTo("${failure.reason} ${failure.fix}")
+    }
+
+    @Test
+    fun `a start refused over several groups should name each, for the operator to decide them in one stop`() {
+        val intake = UnadoptedCheckpointsException(
+            "wow.sales.commands",
+            "board-service/sales",
+            "Zt3k9JvXQyWmB2c8LwA1Rg",
+            listOf(Checkpoint.of("wow.commands", 0, 7)),
+        )
+        val both = UnadoptedCheckpointsException.of(listOf(failure, intake))
+        both.refused.map { it.group }.assert()
+            .containsExactly("board-service/topic:wow.sales.order.state", "board-service/sales")
+        val analysis = UnadoptedCheckpointsFailureAnalyzer()
+            .analyze(ApplicationContextException("Failed to start bean 'wowNode'", both))!!
+        analysis.description.assert()
+            .startsWith("Wow does not start the subscriptions of wow.sales.order.state, wow.sales.commands: ")
+            .contains("in group board-service/topic:wow.sales.order.state under no incarnation")
+            .contains("1 checkpoints of its subscriptions (wow.commands) are kept in group board-service/sales")
+        analysis.action.assert().isEqualTo(both.fix).contains("one of three ways for each group")
     }
 
     @Test

@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.runtime.source.TopicIncarnations
+import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointStore
@@ -47,6 +48,13 @@ internal class IntakeIncarnation(
     @Volatile
     private var resolved = false
 
+    /**
+     * Whether the intake reads its topic: its runtime has a subscription, which a node that takes no commands and
+     * whose command topic the ledger cannot read has not. An intake that reads nothing is not refused ([resolve]).
+     */
+    @Volatile
+    var reads: () -> Boolean = { true }
+
     /** The incarnation the intake reads, once resolved ([resolve]); null before, and for a source that tells none. */
     @Volatile
     var incarnation: String? = null
@@ -59,7 +67,9 @@ internal class IntakeIncarnation(
             if (!resolved) {
                 val current = source.incarnation(topic)
                 // Before the intake reads: checkpoints of no incarnation refuse it until an operator decides (#8064).
-                incarnations.requireAdopted(current)
+                if (reads()) {
+                    incarnations.requireAdopted(current)
+                }
                 incarnations.record(current)
                 incarnations.earlierReport(current, left = null)?.let { report -> logger.warn { report } }
                 incarnation = current
@@ -103,16 +113,18 @@ internal class IntakeIncarnation(
         private val logger = KotlinLogging.logger {}
 
         /**
-         * At its node's start, before any handler runs: refuses the checkpoints the intake of the command [topic]
-         * keeps in its context's log [group] under no incarnation ([TopicIncarnations.requireAdoptedAtStart]), its
-         * own alone ([READERS]); nothing when they cannot be read now, which its first read judges then ([resolve]).
+         * At its node's start, before any handler runs: the refusal of the checkpoints the intake of the command
+         * [topic] keeps in its context's log [group] under no incarnation ([TopicIncarnations.unadoptedAtStart]), its
+         * own alone ([READERS]); null when there is none, and when they cannot be read now, which its first read
+         * judges then ([resolve]).
          */
-        suspend fun requireAdoptedAtStart(
+        suspend fun unadoptedAtStart(
             source: PartitionedSource,
             topic: String,
             group: String,
             store: CheckpointStore,
-        ) = TopicIncarnations(topic, group, store, READERS).requireAdoptedAtStart { source.incarnation(topic) }
+        ): UnadoptedCheckpointsException? =
+            TopicIncarnations(topic, group, store, READERS).unadoptedAtStart { source.incarnation(topic) }
 
         /** When the intake joins a new incarnation of its topic, as its refusals say. */
         private const val JOINS = "when its node starts again"

@@ -273,10 +273,10 @@ db.wow_checkpoint.createIndex(
 
 Without these statements, `ddl: auto` and `ddl: validate` refuse the start. PostgreSQL names the key the table lacks (`wow_checkpoint has no unique key on (lease_group, subscription, partition)`), and MongoDB the index that differs (`The index lease_key of wow_lease is not the one this version of Wow creates`). The MongoDB refusal's remedy, dropping the index and starting with `ddl: auto`, is not enough for a renamed field: every document still lacks `lease_group`, so the new unique index meets duplicates and the start fails again. Rename the field as above. Under `ddl: none` nothing is checked. On PostgreSQL every lease and checkpoint call fails on the missing column, so the node holds no partition and runs no subscription. On MongoDB the node sees none of the earlier leases and checkpoints: it takes partitions an earlier node may hold, so a partition has two owners and its entries are handled twice, and each subscription starts again from its start position.
 
-**The checkpoints a pre-release kept for its topics' readers refuse the start.** A store kept with the statements above still holds each topic subscription's checkpoints and each command intake's as the pre-release saved them, with no topic id ([Checkpoints of no incarnation](./kafka#checkpoints-of-no-incarnation)). This version cannot tell whether a topic was created again since, so a node does not start on them: it refuses to start, before any handler runs, naming the topic, its id now, the count of those checkpoints and their subscriptions. That holds whether the topics were kept or created again as [Published streams on Kafka](#published-streams-on-kafka) says. The operator decides, with every node of the service still stopped, one of three ways:
+**The checkpoints a pre-release kept for its topics' readers refuse the start.** A store kept with the statements above still holds each topic subscription's checkpoints and each command intake's as the pre-release saved them, with no topic id ([Checkpoints of no incarnation](./kafka#checkpoints-of-no-incarnation)). This version cannot tell whether a topic was created again since, so a node does not start on them: it refuses to start, before any handler runs, naming every such group at once: for each, the topic, its id now, the count of those checkpoints and their subscriptions. That holds whether the topics were kept or created again as [Published streams on Kafka](#published-streams-on-kafka) says. The operator decides each group on its own, with every node of the service still stopped, one of three ways:
 
 1. **Adopt them**, when the topic was never created again. Only when every node of the reading service and of the services that publish its topics stopped cleanly after the readers caught up (`wow.subscription.backlog` 0 and `wow.subscription.parked.aggregates` 0, [Before the rollout](#before-the-rollout)): the stamp below makes each checkpoint one of the topic's id now, and each subscription goes on from where it was. Where that does not hold, each record the pre-release published past an adopted checkpoint parks its aggregate, since this version does not read its spelling, and a skip is the only way out; and an entry parked before the upgrade is skip-only and is never retried. Run the stamp once per topic and once per command topic, with the group and the id the refusal names.
-2. **Read from each subscription's start.** Delete them with the statement for the service, after exporting them if they are to be kept. Each subscription then reads its topic from where it starts: a saga or a reactor of another service's stream from its beginning, every record again. A command intake takes the commands its topic retains again, as [Published streams on Kafka](#published-streams-on-kafka) says.
+2. **Read from each subscription's start.** Delete them with the statement below, once per group the refusal names, after exporting them if they are to be kept. Each subscription then reads its topic from where it starts: a saga or a reactor of another service's stream from its beginning, every record again. A command intake takes the commands its topic retains again, as [Published streams on Kafka](#published-streams-on-kafka) says.
 3. **Start at the end.** Delete them as in 2, and set `wow.subscriptions.[<context>.<name>].start: end` for the subscriptions that are to start at the topic's end; what the topic held between a checkpoint and its end is then not read by that subscription.
 
 The stamp, on PostgreSQL:
@@ -312,17 +312,15 @@ db.wow_checkpoint.updateMany(
 );
 ```
 
-The deleting statements name the service, here `shop-service`, and delete only the rows of no topic id of its topic subscriptions and of its intakes, never the checkpoints its log subscriptions keep under a context's group. On PostgreSQL:
+The deleting statements name a group the refusal names, as the stamp does, and delete only its rows of no topic id: a topic's subscriptions' (the marker stays), or a context's intake's, never the checkpoints its log subscriptions keep under that group. The service's other groups are left as they are. On PostgreSQL:
 
 <!-- sample: backends/postgres/src/integrationTest/resources/upgrade/unnamed-checkpoints.sql -->
 
 ```sql
 DELETE FROM wow_checkpoint
-WHERE starts_with(lease_group, 'shop-service/topic:') AND strpos(lease_group, '#') = 0
-  AND NOT starts_with(subscription, 'wow.incarnation#');
+WHERE lease_group = 'shop-service/topic:wow.sales.order.state' AND NOT starts_with(subscription, 'wow.incarnation#');
 DELETE FROM wow_checkpoint
-WHERE starts_with(lease_group, 'shop-service/') AND strpos(lease_group, '#') = 0
-  AND subscription IN ('wow.commands', 'wow.ledger.commands');
+WHERE lease_group = 'shop-service/shop' AND subscription IN ('wow.commands', 'wow.ledger.commands');
 ```
 
 On MongoDB, in `mongosh` on the store's database:
@@ -330,19 +328,13 @@ On MongoDB, in `mongosh` on the store's database:
 <!-- sample: backends/mongo/src/integrationTest/resources/upgrade/unnamed-checkpoints.js -->
 
 ```js
-// The service whose nodes refuse to start on checkpoints of no incarnation, as their refusal names its groups.
-const service = 'shop-service';
-const prefix = service.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-// Its topic subscriptions' checkpoints under a topic's lease group, which names no incarnation; the markers stay.
-db.wow_checkpoint.deleteMany({
-  lease_group: { $regex: '^' + prefix + '/topic:[^#]*$' },
-  subscription: { $not: /^wow\.incarnation#/ },
-});
-// Its command intakes' own checkpoints under a context's log group; the log subscriptions' stay.
-db.wow_checkpoint.deleteMany({
-  lease_group: { $regex: '^' + prefix + '/[^#]*$' },
-  subscription: { $in: ['wow.commands', 'wow.ledger.commands'] },
-});
+// A topic's lease group, as the node's refusal names it: its subscriptions' checkpoints of no incarnation go, and
+// each then reads the topic from where it starts. The markers stay. Run once per group the refusal names.
+const group = 'shop-service/topic:wow.sales.order.state';
+db.wow_checkpoint.deleteMany({ lease_group: group, subscription: { $not: /^wow\.incarnation#/ } });
+// A context's log group, as the refusal names it: its intake's checkpoints alone; the log subscriptions' stay.
+const intake = 'shop-service/shop';
+db.wow_checkpoint.deleteMany({ lease_group: intake, subscription: { $in: ['wow.commands', 'wow.ledger.commands'] } });
 ```
 
 **A snapshot table registry names who fills a table by its wire name.** `fill` is `subscription` or `backfill` in every snapshot store, where a pre-release wrote `SUBSCRIPTION`/`BACKFILL`; the stores a 10.0 pre-release wrote are recreated with the upgrade, as its other stores are. **Elasticsearch indices a 10.0 pre-release created are recreated with the upgrade.** The snapshot table registry is mapped `dynamic: false`, as the snapshot and events indices are, so a field a later version adds to a record is stored, not indexed, rather than refused; an existing registry keeps the mapping it was created with. A node writes a record over the one it read, so a claim, a mark, a renewal or a removal's mark keeps a field its version does not know, as PostgreSQL and MongoDB keep a column or a field their writes do not name. A snapshot document names its `stateRevision`, and an events document holding access attributes names the `accessVersion` they are of: a pre-release's document without them is refused rather than read with a default.
@@ -853,7 +845,7 @@ A state topic a 10.0 pre-release wrote is created again with the upgrade, as its
 - **No client address.** A record no longer carries the client's address or `User-Agent` (`remote_ip`, `user_agent`) among its `headers`: they are personal data, which stay with the service the request reached. `app_id` and the request facts the host lists go on. A consumer that read them reads them from the source service's own records, if it is allowed to.
 - **A wait goes with a record only where a reader may answer it.** A record carries a caller's wait context, which names the node the wait started on with its internal address, only while the wait is not past its deadline and the hop it reaches next is a subscription of another context than the publishing one, or names no context ([Published topics](./security#published-topics)). A pre-release published it with every record of a waited command. A consumer that read the wait of a record whose wait went on or ended in the publishing context, or was past its deadline, reads none. The publisher's older nodes go on sending it with every such record until they stop. A reader of either version needs nothing: a Wow subscription answers only a hop of its own context, or one that names no context.
 - **A record carries only what its schema describes.** The transport sink masks a state and an event's body as a read does, so it leaves out a property a closed object does not declare and a value of another JSON kind than its schema admits ([Sensitive values](../guide/published-streams#sensitive-values)), which it published as stored. A consumer that read such a value from the records reads it no more: describe it in the owner's schema, or read it where the owner serves it. The older nodes of the owner publish such values as stored until they stop, beside the newer nodes, which leave them out. The entries of a [state view cache](../guide/extensions/cocache) change alike. A record nothing is left out of, of a type whose schema masks no value, goes out as the codec's text, as it did; one the masks change, or of a type whose schema masks a value, is written from its parsed tree, as a masked record was: the same values, a number in a decimal's token (`1.0E20` as `1.0E+20`, `1.2345678E7` as `12345678`, `-0.0` as `0.0`), a key written twice by its last value.
-- **A topic created again is another topic.** A subscription keeps its checkpoints on a topic per topic id, the id the broker gives each creation of a topic, so a topic deleted and created again under its name is read as each subscription's start says, from the beginning for a subscription of another service's stream, whatever its length. A node that reads it follows the new topic at its next look for added partitions, and a node that starts reads it so; each logs one warning naming the topic, both ids and the old topic's checkpoints, which are kept and no longer read ([Reading other contexts' streams](./kafka#reading-other-contexts-streams)). What the old topic held that a subscription had not read is lost to it with the topic, and an aggregate it had parked in the old topic can only be skipped. The checkpoints a pre-release kept for topic subscriptions name no topic id, and a node refuses to start on them until they are deleted ([Stores and formats](#stores-and-formats)). A reading service's account needs `DESCRIBE` on the topics it reads, which `READ` grants.
+- **A topic created again is another topic.** A subscription keeps its checkpoints on a topic per topic id, the id the broker gives each creation of a topic, so a topic deleted and created again under its name is read as each subscription's start says, from the beginning for a subscription of another service's stream, whatever its length. A node that reads it follows the new topic at its next look for added partitions, and a node that starts reads it so; each logs one warning naming the topic, both ids and the old topic's checkpoints, which are kept and no longer read ([Reading other contexts' streams](./kafka#reading-other-contexts-streams)). What the old topic held that a subscription had not read is lost to it with the topic, and an aggregate it had parked in the old topic can only be skipped. The checkpoints a pre-release kept for topic subscriptions name no topic id, and a node refuses to start on them until they are adopted or deleted ([Stores and formats](#stores-and-formats)). A reading service's account needs `DESCRIBE` on the topics it reads, which `READ` grants.
 
 So a pre-release's state topics are created again, and none is kept: a topic kept across the upgrade would be read again from its start once a pre-release's checkpoints are deleted, and each of its records parks its aggregate in every subscriber. Creating them again needs no order among their subscribers: each reads the new topic from its start. Delete each state topic and create it again, with as many partitions as `wow.log.partitions`, while its publishing service commits nothing (no command to it, no scheduled job, no timer coming due: [Before the rollout](#before-the-rollout)), and let only nodes of this version publish to it.
 

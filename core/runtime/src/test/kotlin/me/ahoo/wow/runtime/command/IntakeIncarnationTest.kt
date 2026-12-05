@@ -20,6 +20,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.source.TopicIncarnationException
+import me.ahoo.wow.runtime.source.TopicIncarnations
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Checkpoint
@@ -89,15 +90,14 @@ class IntakeIncarnationTest {
         store.save(GROUP, CommandIntake.LEDGER_NAME, 0, 3)
         store.save(GROUP, "wow.snapshot", 0, 4)
 
-        assertThrownBy<UnadoptedCheckpointsException> {
-            runBlocking { IntakeIncarnation.requireAdoptedAtStart(told, TOPIC, GROUP, store) }
-        }.hasMessageContaining("1 checkpoints of its subscriptions (${CommandIntake.LEDGER_NAME})")
-            .hasMessageNotContaining("wow.snapshot")
+        IntakeIncarnation.unadoptedAtStart(told, TOPIC, GROUP, store)!!.message.assert()
+            .contains("1 checkpoints of its subscriptions (${CommandIntake.LEDGER_NAME})")
+            .doesNotContain("wow.snapshot")
         // Unreadable at the start: nothing refused then, for the first read to judge.
         val away = object : PartitionedSource by told {
             override suspend fun incarnation(topic: String): String = error("The broker does not answer.")
         }
-        IntakeIncarnation.requireAdoptedAtStart(away, TOPIC, GROUP, store)
+        IntakeIncarnation.unadoptedAtStart(away, TOPIC, GROUP, store).assert().isNull()
 
         val intake = IntakeIncarnation(told, TOPIC, GROUP, store)
         assertThrownBy<UnadoptedCheckpointsException> {
@@ -116,8 +116,19 @@ class IntakeIncarnationTest {
         runBlocking {
             store.save(GROUP, "wow.snapshot", 0, 4)
             store.save(GROUP, "Board.onOrder", 1, 5)
-            IntakeIncarnation.requireAdoptedAtStart(told, TOPIC, GROUP, store)
+            IntakeIncarnation.unadoptedAtStart(told, TOPIC, GROUP, store).assert().isNull()
             IntakeIncarnation(told, TOPIC, GROUP, store).resolve().assert().isEqualTo(A)
+        }
+
+    @Test
+    fun `an intake that reads nothing is not refused, its incarnation resolved and recorded as on main`(): Unit =
+        runBlocking {
+            // A node that takes no commands, whose command topic the ledger cannot read: its intake has no
+            // subscription, and the pre-release's intake checkpoint is read by nobody.
+            store.save(GROUP, CommandIntake.NAME, 0, 3)
+            val intake = IntakeIncarnation(told, TOPIC, GROUP, store).also { it.reads = { false } }
+            intake.resolve().assert().isEqualTo(A)
+            store.list(GROUP).map { it.subscription }.assert().contains(TopicIncarnations.MARKER + A)
         }
 
     private companion object {

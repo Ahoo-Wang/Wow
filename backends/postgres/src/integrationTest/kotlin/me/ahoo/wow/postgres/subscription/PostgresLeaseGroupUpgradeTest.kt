@@ -62,7 +62,7 @@ class PostgresLeaseGroupUpgradeTest {
         }
 
     @Test
-    fun `the published statement deletes a service's topic readers' and intakes' checkpoints of no incarnation alone`(): Unit =
+    fun `the published statement deletes the checkpoints of no incarnation of the groups a refusal names alone`(): Unit =
         runBlocking {
             PostgresFixture.isolated("unnamed_checkpoints").use { dataSource ->
                 earlierStore(dataSource)
@@ -77,6 +77,10 @@ class PostgresLeaseGroupUpgradeTest {
                     "INSERT INTO wow_checkpoint VALUES ('$OTHER_GROUP', 'wow.commands', 0, 6)",
                     // Another service's, which shares the database.
                     "INSERT INTO wow_checkpoint VALUES ('other-service/topic:wow.sales.order.state', '$READER', 0, 1)",
+                    "INSERT INTO wow_checkpoint VALUES ('shop-serviceX/topic:wow.sales.order.state', '$READER', 0, 2)",
+                    // The service's groups the refusal does not name: another topic's, another context's intake.
+                    "INSERT INTO wow_checkpoint VALUES ('$KEPT_TOPIC', '$READER', 0, 7)",
+                    "INSERT INTO wow_checkpoint VALUES ('$KEPT_INTAKE', 'wow.commands', 0, 8)",
                 ).forEach { execute(dataSource, it) }
                 statements().forEach { execute(dataSource, it) }
 
@@ -89,6 +93,9 @@ class PostgresLeaseGroupUpgradeTest {
                 checkpoints.list(OTHER_GROUP).map { it.subscription }.assert()
                     .containsExactlyInAnyOrder(SUBSCRIPTION, "wow.commands")
                 checkpoints.load("other-service/topic:wow.sales.order.state", READER, 0).assert().isEqualTo(1L)
+                checkpoints.load("shop-serviceX/topic:wow.sales.order.state", READER, 0).assert().isEqualTo(2L)
+                checkpoints.load(KEPT_TOPIC, READER, 0).assert().isEqualTo(7L)
+                checkpoints.load(KEPT_INTAKE, "wow.commands", 0).assert().isEqualTo(8L)
             }
         }
 
@@ -174,6 +181,8 @@ class PostgresLeaseGroupUpgradeTest {
         const val ADOPT = "upgrade/adopt-checkpoints.sql"
         const val COMMANDS = "Zt3k9JvXQyWmB2c8LwA1Rg"
         const val TOPIC_GROUP = "shop-service/topic:wow.sales.order.state"
+        const val KEPT_TOPIC = "shop-service/topic:wow.stock.state"
+        const val KEPT_INTAKE = "shop-service/stock"
         const val READER = "Board.onOrder"
         const val ID = "qHN7g6eVTvKORde9xAkaOw"
         const val GROUP = "shop-service/shop"
