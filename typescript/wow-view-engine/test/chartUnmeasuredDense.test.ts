@@ -501,6 +501,37 @@ describe('a bucket the source filled, past the table', () => {
     });
   });
 
+  it('is still no mark on a calendar, radar, parallel chart or treemap over an average', () => {
+    const avg = { ...sum('a'), function: AggregationFunction.AVG };
+    const shaped = <T extends ChartData['type']>(chart: ChartSpec) =>
+      shapeChart(
+        analysisConfig({
+          groups: [DENSE_DAY],
+          metrics: [avg],
+          sort: [],
+          chart,
+        }),
+        rows,
+        undefined,
+        { timeZone: 'UTC' },
+      ) as Data<T>;
+    const profile = { category: 'day', metrics: ['a'] };
+    expect([
+      shaped<'calendar'>({
+        type: 'calendar',
+        calendar: { date: 'day', value: 'a' },
+      }).days,
+      shaped<'radar'>({ type: 'radar', radar: profile }).profiles,
+      shaped<'parallel'>({ type: 'parallel', parallel: profile }).profiles,
+    ]).toEqual([
+      [expect.objectContaining({ at: D1 })],
+      ...[0, 1].map(() => [{ group: D1, values: [4] }]),
+    ]);
+    const treemap = { category: 'day', value: 'a' };
+    const tiles = shaped<'treemap'>({ type: 'treemap', treemap });
+    expect([tiles.omitted, tiles.unmeasured]).toEqual([1, 1]);
+  });
+
   it('is filled on a dense date part too, and not where gaps were asked', () => {
     const HOUR: AnalysisGroup = {
       type: AggregationGroupType.DATE_PART,
