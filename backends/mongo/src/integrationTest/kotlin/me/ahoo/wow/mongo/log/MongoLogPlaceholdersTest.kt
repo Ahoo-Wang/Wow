@@ -26,6 +26,7 @@ import com.mongodb.bulk.BulkWriteResult
 import com.mongodb.client.MongoClient
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
@@ -52,10 +53,18 @@ class MongoLogPlaceholdersTest {
     private fun placeholdersOn(
         client: MongoClient = MongoLogFixture.client
     ): Pair<MongoLogPlaceholders, AggregateCollection> {
+        val collections = collectionsOn(client)
+        // Cart's collection too, which a placeholder order refuses for want of a grant may go into (#7598).
+        collections.of(CART)
+        return MongoLogPlaceholders(sequencer, collections) to collections.of(ORDER)
+    }
+
+    /** The collections of [context]'s log over [client]. */
+    private fun collectionsOn(client: MongoClient): MongoLogCollections {
         // The log's schema first, as a log makes it: the registry's format claimed before a collection registers.
         MongoLogFixture.log(1, context)
         val database = MongoDatabases.of(client, MongoLogFixture.DATABASE)
-        val collections = MongoLogCollections(
+        return MongoLogCollections(
             client,
             database,
             database.getCollection(MongoEventLog.REGISTRY),
@@ -66,24 +75,21 @@ class MongoLogPlaceholdersTest {
             false,
             APPEND_MILLIS,
         )
-        // Cart's collection too, which a placeholder order refuses for want of a grant may go into (#7598).
-        collections.of(CART)
-        return MongoLogPlaceholders(sequencer, collections) to collections.of(ORDER)
     }
 
     /**
-     * A client whose first placeholder insert, one or many, is refused for want of a grant, as order's would be, with
-     * the documents of each insert tried in [inserts].
+     * A client whose first placeholder insert, one or many, is refused for want of a grant, as order's would be, or
+     * every one when [everywhere], with the documents of each insert tried in [inserts].
      */
-    private fun ungranted(inserts: MutableList<List<Document>>): MongoClient = faulty(
+    private fun ungranted(inserts: MutableList<List<Document>>, everywhere: Boolean = false): MongoClient = faulty(
         insert = { document, write ->
             inserts += listOf(document)
-            if (inserts.size == 1) throw unauthorized()
+            if (everywhere || inserts.size == 1) throw unauthorized()
             write()
         },
         many = { documents, write ->
             inserts += documents
-            if (inserts.size == 1) throw unauthorized()
+            if (everywhere || inserts.size == 1) throw unauthorized()
             write(documents)
         },
     )
@@ -125,6 +131,53 @@ class MongoLogPlaceholdersTest {
         inCart(SEQUENCE).assert().isEmpty()
         verify(exactly = 0) { sequencer.settle(0, SEQUENCE) }
         verify(exactly = 1) { sequencer.unfilled(0, SEQUENCE, collection.name, MongoEventLog.GAP_UNKNOWN) }
+    }
+
+    @Test
+    fun `a group's placeholders refused for want of a grant whose streams' writes are unknown all wait for the tail`() {
+        val inserts = ArrayList<List<Document>>()
+        placeholdersOn()
+        val (placeholders, collection) = placeholdersOn(ungranted(inserts))
+
+        placeholders.fillAll(
+            collection,
+            listOf(SEQUENCE, SEQUENCE + 1).map { MongoLogPlaceholders.Gap(0, it, MongoEventLog.GAP_UNKNOWN) },
+            deadline = null,
+        )
+
+        inserts.size.assert().describedAs("placeholder inserts tried").isEqualTo(1)
+        listOf(SEQUENCE, SEQUENCE + 1).forEach { sequence ->
+            verify(exactly = 1) { sequencer.unfilled(0, sequence, collection.name, MongoEventLog.GAP_UNKNOWN) }
+        }
+    }
+
+    @Test
+    fun `placeholders no collection takes are left to the tail, with one warning a minute for the collection`() {
+        val inserts = ArrayList<List<Document>>()
+        placeholdersOn()
+        val (placeholders, collection) = placeholdersOn(ungranted(inserts, everywhere = true))
+        val gaps = listOf(SEQUENCE, SEQUENCE + 1).map { MongoLogPlaceholders.Gap(0, it, MongoEventLog.GAP_FAILED) }
+
+        val warned = warningsOf(collection) {
+            placeholders.fillAll(collection, gaps, deadline = null)
+            placeholders.close(closing, deadline = null)
+        }
+
+        inCart(SEQUENCE).assert().isEmpty()
+        listOf(SEQUENCE, SEQUENCE + 1).forEach { sequence ->
+            verify(exactly = 1) { sequencer.unfilled(0, sequence, collection.name, MongoEventLog.GAP_FAILED) }
+        }
+        verify(exactly = 0) { sequencer.settle(any<MongoSequencer.Closing>()) }
+        // The group's refusal warns; the closing's, in the same collection within the minute, does not again.
+        warned.map { it.formattedMessage }.single().assert().contains("no other log collection took")
+    }
+
+    @Test
+    fun `a collection whose keys cannot be checked takes no placeholder`() {
+        val collections = spyk(collectionsOn(MongoLogFixture.client))
+        every { collections.sealRefusal(any()) } throws MongoException("listIndexes failed")
+
+        collections.mayInsert(MongoNames.of("wow_log", context, CART)).assert().isFalse()
     }
 
     @Test

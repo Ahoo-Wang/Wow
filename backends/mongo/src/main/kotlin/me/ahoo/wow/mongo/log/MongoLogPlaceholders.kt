@@ -357,9 +357,9 @@ internal class MongoLogPlaceholders(
      * [write] of a placeholder that [collection] refused with [refusal], for want of a grant (#7598), run in the first
      * other collection that takes it, in the order the log knows them ([candidates]): the tails read every collection
      * the log knows, and the caller has made sure no stream can land at its sequences. [write] throws that refusal
-     * alone, and a candidate that refuses it too is passed over. Warns of [refusal], naming the collection and the
-     * grant; [refused] when no candidate takes [what], which is then left to the tail, as on a collection that refused
-     * it alone.
+     * alone ([fillIn], [fillAllIn], [closeIn]), and a candidate that refuses it too is passed over. Warns of [refusal],
+     * naming the collection and the grant; [refused] when no candidate takes [what], which is then left to the tail, as
+     * on a collection that refused it alone.
      */
     private fun <T> elsewhere(
         collection: AggregateCollection,
@@ -368,12 +368,10 @@ internal class MongoLogPlaceholders(
         refused: () -> T,
         write: (AggregateCollection) -> T,
     ): T {
-        if (!refusal.isUnauthorized()) throw refusal
         for (other in candidates(collection)) {
             val written = try {
                 write(other)
-            } catch (failure: MongoException) {
-                if (!failure.isUnauthorized()) throw failure
+            } catch (_: MongoException) {
                 continue
             }
             refused(collection, refusal) { "${what()} went into ${other.name} instead, which the tails read as well" }
@@ -391,7 +389,6 @@ internal class MongoLogPlaceholders(
      * waits at them.
      */
     private fun waits(collection: AggregateCollection, refusal: MongoException, positions: String) {
-        if (!refusal.isUnauthorized()) throw refusal
         refused(collection, refusal) {
             "the placeholders at $positions, whose streams' writes are unknown and may still land there, are left to " +
                 "the tail, which waits at them"
@@ -401,19 +398,10 @@ internal class MongoLogPlaceholders(
     /**
      * The collections other than [collection] that this log knows and a placeholder may go into, in the order it
      * knows them: under `ddl: none`, only one that exists with its unique keys, since an insert would create a missing
-     * one without them (#7545). None when the registry cannot be read.
+     * one without them (#7545).
      */
-    private fun candidates(collection: AggregateCollection): Sequence<AggregateCollection> {
-        val known = try {
-            collections.known()
-        } catch (
-            @Suppress("TooGenericExceptionCaught") // A registry that cannot be read offers none: left to the tail.
-            failure: RuntimeException,
-        ) {
-            return emptySequence()
-        }
-        return known.asSequence().filter { it.name != collection.name && collections.mayInsert(it.name) }
-    }
+    private fun candidates(collection: AggregateCollection): Sequence<AggregateCollection> =
+        collections.known().asSequence().filter { it.name != collection.name && collections.mayInsert(it.name) }
 
     /**
      * Warns that the server refused a placeholder in [collection] for want of a grant ([failure]), and [consequence]:
