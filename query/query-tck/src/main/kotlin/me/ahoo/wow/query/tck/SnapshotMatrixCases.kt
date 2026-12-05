@@ -246,7 +246,10 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         )
         val row = SnapshotMatrixKnown.HAVING_EXACTNESS
         val status = listOf(AggregationGroup.Terms(QueryField("state.status"), "status"))
-        cell(row) {
+        // Elasticsearch computes a plain field's sum and average in doubles, and compares them so by design (#7590).
+        val doubles = "a state number is a double to the store (#7590)"
+            .takeIf { EXACT_PLAIN_AGGREGATE in semanticDivergences }
+        cell(row, outOfContract = doubles) {
             val pastDouble = AggregationQuery(
                 groupBy = status,
                 metrics = listOf(

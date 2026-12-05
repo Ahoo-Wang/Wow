@@ -18,6 +18,7 @@ import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.BsonField
 import com.mongodb.client.model.Field
 import com.mongodb.client.model.Filters
+import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
@@ -146,7 +147,18 @@ internal object MongoAggregationCompiler {
                     is AggregationMetric.Numeric -> {
                         val nullGuarded = metric.function == AggregationFunction.MIN ||
                             metric.function == AggregationFunction.MAX
-                        val (input, contributes) = numericParticipation(metric.expression, nullGuarded, admitted)
+                        val (participation, contributes) =
+                            numericParticipation(metric.expression, nullGuarded, admitted)
+                        // A plain field's average is exact: `$avg` of integers alone (a whole decimal is stored as
+                        // one) is a double, of Decimal128s a Decimal128 (#7590).
+                        val input = if (
+                            metric.function == AggregationFunction.AVG &&
+                            metric.expression is AggregationExpression.Field
+                        ) {
+                            Document("\$cond", listOf(contributes, Document("\$toDecimal", participation), null))
+                        } else {
+                            participation
+                        }
                         add(metric.function.accumulate(metric.alias, guard.wrapParticipation(input)))
                         add(
                             Accumulators.sum(

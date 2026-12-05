@@ -15,11 +15,14 @@ package me.ahoo.wow.query.tck
 
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.ContainsFilter
 import me.ahoo.wow.api.query.EndsWithFilter
+import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
@@ -98,6 +101,34 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
     }
 
     @Test
+    fun `matrix - a HAVING at a decimal sum a double cannot hold`() = blocking {
+        val big = target(table("matrix_having", DatasetColumn.Type.DECIMAL, BigDecimal("9999999999999999.99")))
+        matrixCell(HAVING, matrixColumn, KNOWN, EXPECTED.getValue(HAVING.key)) {
+            blocking {
+                answerOf {
+                    // The groups each HAVING keeps: the exact sum is below 10^16, the double it rounds to.
+                    listOf(ComparisonOperator.LT, ComparisonOperator.EQ).map { operator ->
+                        val rows = big.aggregate(
+                            AggregationQuery(
+                                groupBy = listOf(AggregationGroup.Terms(QueryField(TENANT), "tenant")),
+                                metrics = listOf(
+                                    AggregationMetric.Numeric(
+                                        AggregationFunction.SUM,
+                                        AggregationExpression.Field(QueryField(VALUE)),
+                                        "total",
+                                    ),
+                                ),
+                                having = HavingExpression.Condition("total", operator, TEN_POW_16),
+                            ),
+                        )
+                        "${operator.name.lowercase()} 10^16 ${rows.size}"
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun `matrix - the null group of a histogram and an expression group over a nullable column`() = blocking {
         val nulls = DatasetTable(
             name = "matrix_null_groups",
@@ -160,7 +191,11 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         /** U-F3 (#7547): the NULL group of a HISTOGRAM and of an expression TERMS over a nullable column. */
         val NULL_GROUP = QueryMatrixRow("dataset-null-group")
 
-        val ROWS = listOf(LITERALS, HISTOGRAM, NULL_GROUP)
+        /** #7590 (decided exact): a HAVING over a decimal column's sum a double cannot hold. */
+        val HAVING = QueryMatrixRow("dataset-having-exactness")
+        const val TEN_POW_16 = 1.0E16
+
+        val ROWS = listOf(LITERALS, HISTOGRAM, NULL_GROUP, HAVING)
 
         val EXPECTED: Map<String, QueryAnswer> = mapOf(
             LITERALS.key to SnapshotMatrixKnown.expected(SnapshotMatrixKnown.LITERAL_CONTROLS.key),
@@ -176,6 +211,8 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                     "expression 0.07 {bucket:10.430000000000001,n:1}",
                 ),
             ),
+            // 9999999999999999.99 is below 10^16, and not equal to it.
+            HAVING.key to QueryAnswer.Rows(listOf("lt 10^16 1", "eq 10^16 0")),
             NULL_GROUP.key to QueryAnswer.Rows(
                 listOf(
                     "histogram {key:null,n:2}",

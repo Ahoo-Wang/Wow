@@ -27,6 +27,7 @@ import me.ahoo.wow.query.schema.Temporal
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.ZoneId
 import java.util.PriorityQueue
@@ -40,19 +41,25 @@ import java.util.PriorityQueue
 /**
  * Evaluates HAVING against one produced row. Null fails: a missing or JSON-null metric makes every comparison false;
  * [HavingExpression.IsNull] captures exactly those rows.
+ *
+ * A metric is compared as its store computed it (#7590): a double in doubles, an integer or a decimal exactly, against
+ * the operand's shortest decimal text, so a sum of 2^53 + 1 is past 2^53 and an exact average of 1/3 is not the double
+ * 0.3333333333333333.
  */
 internal fun ObjectNode.matchesHaving(having: HavingExpression): Boolean = when (having) {
     is HavingExpression.And -> having.operands.all { matchesHaving(it) }
     is HavingExpression.Or -> having.operands.any { matchesHaving(it) }
     is HavingExpression.IsNull -> isNullMetric(having.metric) != having.negated
-    is HavingExpression.Condition -> metricDouble(having.metric)
-        ?.let { compare(it, having.operator, having.value) } == true
+    is HavingExpression.Condition -> metric(having.metric)
+        ?.let { compare(it.orderTo(having.value), having.operator) } == true
 
-    is HavingExpression.Between -> metricDouble(having.metric)
-        ?.let { it >= having.lower && it <= having.upper } == true
+    is HavingExpression.Between -> metric(having.metric)?.let { value ->
+        compare(value.orderTo(having.lower), ComparisonOperator.GTE) &&
+            compare(value.orderTo(having.upper), ComparisonOperator.LTE)
+    } == true
 
-    is HavingExpression.In -> metricDouble(having.metric)
-        ?.let { value -> having.values.any { it == value } } == true
+    is HavingExpression.In -> metric(having.metric)
+        ?.let { value -> having.values.any { compare(value.orderTo(it), ComparisonOperator.EQ) } } == true
 }
 
 private fun ObjectNode.isNullMetric(metric: String): Boolean {
@@ -60,19 +67,30 @@ private fun ObjectNode.isNullMetric(metric: String): Boolean {
     return value == null || value.isNull
 }
 
-private fun ObjectNode.metricDouble(metric: String): Double? {
-    val value = get(metric) ?: return null
-    if (value.isNull) return null
-    return value.asDouble()
+private fun ObjectNode.metric(metric: String): JsonNode? = get(metric)?.takeUnless(JsonNode::isNull)
+
+/**
+ * The order of this metric and [operand]: in doubles for a double, else exactly against the operand's shortest decimal
+ * text. Null where they have none: a NaN on either side.
+ */
+private fun JsonNode.orderTo(operand: Double): Int? = when {
+    isFloatingPointNumber && !isBigDecimal -> asDouble().let { value ->
+        if (value.isNaN() || operand.isNaN()) null else if (value == operand) 0 else value.compareTo(operand)
+    }
+    operand.isNaN() -> null
+    // Every exact value is below +Infinity and above -Infinity.
+    operand.isInfinite() -> if (operand > 0) -1 else 1
+    else -> decimalValue().compareTo(BigDecimal.valueOf(operand))
 }
 
-private fun compare(left: Double, operator: ComparisonOperator, right: Double): Boolean = when (operator) {
-    ComparisonOperator.EQ -> left == right
-    ComparisonOperator.NE -> left != right
-    ComparisonOperator.GT -> left > right
-    ComparisonOperator.GTE -> left >= right
-    ComparisonOperator.LT -> left < right
-    ComparisonOperator.LTE -> left <= right
+/** Whether [order] satisfies [operator]; with no order (a NaN), only NE holds, as in doubles. */
+private fun compare(order: Int?, operator: ComparisonOperator): Boolean = when (operator) {
+    ComparisonOperator.EQ -> order == 0
+    ComparisonOperator.NE -> order != 0
+    ComparisonOperator.GT -> order != null && order > 0
+    ComparisonOperator.GTE -> order != null && order >= 0
+    ComparisonOperator.LT -> order != null && order < 0
+    ComparisonOperator.LTE -> order != null && order <= 0
 }
 
 /** Fills the empty buckets of a sole dense group; fill rows carry each metric's empty value ([EmptyAggregationValues]). */

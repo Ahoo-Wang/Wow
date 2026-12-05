@@ -337,24 +337,41 @@ internal class ClickHouseAggregationCompiler(
         is DerivedExpression.Window -> throw QueryExecutionException("Windows are computed by the core.")
     }
 
-    /** A HAVING condition over the outer query's metric aliases, in double space; NULL satisfies no comparison. */
+    /**
+     * A HAVING condition over the outer query's metric aliases; NULL satisfies no comparison. A metric is compared as
+     * ClickHouse computed it (#7590): the operand is a `Decimal256` of its shortest decimal text, which ClickHouse
+     * compares with a `Decimal` or an integer metric exactly and with a float metric in doubles, so a sum of 2^53 + 1
+     * is past 2^53. An operand of more digits than a `Decimal256` holds is compared as the double it is.
+     */
     private fun having(expression: HavingExpression): String = when (expression) {
         is HavingExpression.Condition -> "ifNull(${metricValue(expression.metric)} " +
-            "${ClickHouseFilterCompiler.comparison(expression.operator)} ${expression.value.sqlLiteral()}, 0)"
-        is HavingExpression.Between -> "ifNull(${metricValue(expression.metric)} BETWEEN " +
-            "${expression.lower.sqlLiteral()} AND ${expression.upper.sqlLiteral()}, 0)"
-        is HavingExpression.In -> expression.values.joinToString(
-            ", ",
-            "ifNull(${metricValue(expression.metric)} IN (",
-            "), 0)",
-        ) { it.sqlLiteral() }
+            "${ClickHouseFilterCompiler.comparison(expression.operator)} ${expression.value.havingOperand()}, 0)"
+        is HavingExpression.Between -> "ifNull(${metricValue(expression.metric)} >= " +
+            "${expression.lower.havingOperand()} AND ${metricValue(expression.metric)} <= " +
+            "${expression.upper.havingOperand()}, 0)"
+        // One equality each: the operands' Decimals differ in scale, and an IN needs one type for them all.
+        is HavingExpression.In -> expression.values.joinToString(" OR ", "ifNull(", ", 0)") {
+            "${metricValue(expression.metric)} = ${it.havingOperand()}"
+        }
         is HavingExpression.IsNull ->
             "${if (expression.negated) "isNotNull" else "isNull"}(${metricValue(expression.metric)})"
         is HavingExpression.And -> expression.operands.joinToString(" AND ", "(", ")", transform = ::having)
         is HavingExpression.Or -> expression.operands.joinToString(" OR ", "(", ")", transform = ::having)
     }
 
-    private fun metricValue(alias: String): String = "toFloat64(${quoteIdentifier(alias)})"
+    private fun metricValue(alias: String): String = quoteIdentifier(alias)
+
+    /** A HAVING operand: a `Decimal256` of its shortest decimal text, or the double where it holds more digits. */
+    private fun Double.havingOperand(): String {
+        val decimal = BigDecimal.valueOf(this).stripTrailingZeros()
+        val scale = maxOf(decimal.scale(), 0)
+        val digits = maxOf(decimal.precision() - decimal.scale(), 1) + scale
+        return if (digits > DECIMAL256_DIGITS) {
+            sqlLiteral()
+        } else {
+            "toDecimal256('${decimal.setScale(scale).toPlainString()}', $scale)"
+        }
+    }
 
     private companion object {
         const val PERCENT = 100.0

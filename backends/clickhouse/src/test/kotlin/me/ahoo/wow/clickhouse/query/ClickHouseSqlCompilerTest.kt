@@ -455,17 +455,24 @@ class ClickHouseSqlCompilerTest {
     }
 
     @Test
-    fun `HAVING should filter the outer query in double space and a NULL metric should satisfy no comparison`() {
+    fun `HAVING should compare a metric with a decimal operand and a NULL metric should satisfy no comparison`() {
         COMPARISONS.forEach { (comparison, operator) ->
             aggregate(having = HavingExpression.Condition("orders", comparison, 1.0)).assert()
-                .contains("WHERE ifNull(toFloat64(`orders`) $operator toFloat64(1.0), 0)")
+                .contains("WHERE ifNull(`orders` $operator toDecimal256('1', 0), 0)")
         }
+        // The operand's shortest decimal text: 2^53 and 1/3 exactly as they print; past 76 digits, the double.
+        aggregate(having = HavingExpression.Condition("orders", ComparisonOperator.GT, 9007199254740992.0)).assert()
+            .contains("`orders` > toDecimal256('9007199254740992', 0)")
+        aggregate(having = HavingExpression.Condition("orders", ComparisonOperator.EQ, 1.0 / 3)).assert()
+            .contains("`orders` = toDecimal256('0.3333333333333333', 16)")
+        aggregate(having = HavingExpression.Condition("orders", ComparisonOperator.LT, 1e100)).assert()
+            .contains("`orders` < toFloat64(1")
         val composed = HavingExpression.Or(
             listOf(
                 HavingExpression.And(
                     listOf(
-                        HavingExpression.Between("orders", 1.0, 2.0),
-                        HavingExpression.In("orders", listOf(1.0, 2.0)),
+                        HavingExpression.Between("orders", 1.0, 2.5),
+                        HavingExpression.In("orders", listOf(1.0, 2.5)),
                     ),
                 ),
                 HavingExpression.IsNull("orders"),
@@ -473,9 +480,9 @@ class ClickHouseSqlCompilerTest {
             ),
         )
         aggregate(having = composed).assert().contains(
-            "WHERE ((ifNull(toFloat64(`orders`) BETWEEN toFloat64(1.0) AND toFloat64(2.0), 0) AND " +
-                "ifNull(toFloat64(`orders`) IN (toFloat64(1.0), toFloat64(2.0)), 0)) OR " +
-                "isNull(toFloat64(`orders`)) OR isNotNull(toFloat64(`orders`)))",
+            "WHERE ((ifNull(`orders` >= toDecimal256('1', 0) AND `orders` <= toDecimal256('2.5', 1), 0) AND " +
+                "ifNull(`orders` = toDecimal256('1', 0) OR `orders` = toDecimal256('2.5', 1), 0)) OR " +
+                "isNull(`orders`) OR isNotNull(`orders`))",
         )
     }
 

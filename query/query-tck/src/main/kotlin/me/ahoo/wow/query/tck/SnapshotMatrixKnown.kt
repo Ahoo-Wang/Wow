@@ -24,7 +24,7 @@ import me.ahoo.wow.test.matrix.KnownDifference
  * the answer it gives, which its cell asserts until the issue's fix removes the entry.
  *
  * The expected answer is the one the row's issue decided; where its issue decided none, the in-memory reference's,
- * named in #7612's pull request (#7590's two HAVING comparisons).
+ * as #7612's pull request named it.
  */
 internal object SnapshotMatrixKnown {
     /** T-F1 (#7585): `count` and `terms(sku)` over the elements of lines holding a `null` and a scalar. */
@@ -42,7 +42,7 @@ internal object SnapshotMatrixKnown {
      */
     val DECIMAL_HISTOGRAM = QueryMatrixRow("decimal-histogram-fractional")
 
-    /** T-F6 (#7590, the reference's answer): HAVING a sum past 2^53, and an average of 1/3 equal to its double. */
+    /** T-F6 (#7590, decided exact): HAVING a sum past 2^53, and an exact average of 1/3 against its double. */
     val HAVING_EXACTNESS = QueryMatrixRow("having-exactness")
 
     /** T-F7 (#7591, decided plain terms): `-word` and quoted text in a TERMS search. */
@@ -143,9 +143,9 @@ internal object SnapshotMatrixKnown {
             "expression 0.07 {bucket:29.960000000000004,n:1}",
             "expression 0.07 {bucket:null,n:2}",
         ),
-        // The reference compares a HAVING operand in doubles: a sum of 2^53 + 1 is not past 2^53, an average of 1/3
-        // equals its double.
-        HAVING_EXACTNESS.key to rows("third THIRD"),
+        // A HAVING compares a metric as its store computed it: an exact sum of 2^53 + 1 is past 2^53, an exact average
+        // of 1/3 is not the double 0.3333333333333333.
+        HAVING_EXACTNESS.key to rows("past BIG"),
         SEARCH_TERMS.key to rows("beta -delta [beta, delta]", "\"delta\" beta [beta, delta]"),
         // Rows on every column: no fact of a store says it cannot plan a search under OR yet. #7592 gives MongoDB one
         // to be refused by at admission (its decision); the row then reads that fact, and MongoDB's entry goes.
@@ -176,8 +176,6 @@ internal object SnapshotMatrixKnown {
 
     /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
     val ENTRIES: List<KnownDifference<QueryAnswer>> = listOf(
-        // PostgreSQL compares HAVING exactly: 2^53 + 1 is past 2^53, an average of 1/3 is not its double.
-        KnownDifference(HAVING_EXACTNESS.key, WowColumns.POSTGRES, 7590, rows("past BIG")),
         // A NUL in a literal match fails the store: a 500.
         KnownDifference(LITERAL_CONTROLS.key, WowColumns.POSTGRES, 7594, literals("failed wow.query.failed")),
         KnownDifference(LITERAL_CONTROLS.key, WowColumns.MONGO, 7594, literals("failed wow.query.failed")),
