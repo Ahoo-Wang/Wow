@@ -141,9 +141,9 @@ internal class ImportPasses(
         val source = connections.source
         if (source is CommitTimeIndexed) {
             if (config.source.createCommitTimeIndex) {
-                plan.aggregates.keys.forEach(source::ensureCommitTimeIndex)
+                blocking { plan.aggregates.keys.forEach(source::ensureCommitTimeIndex) }
             }
-            val missing = source.missingCommitTimeIndexes(plan.aggregates.keys)
+            val missing = blocking { source.missingCommitTimeIndexes(plan.aggregates.keys) }
             if (missing.isNotEmpty()) {
                 out.println(missingIndexes(missing))
                 return FAILED

@@ -298,8 +298,15 @@ internal class MigrateData(
         )
     }
 
-    private fun check(plan: MigrationPlan, connections: MigrationConnections): Int {
-        val report = MappingCheck(plan).check(
+    /** The mapping check ([MappingCheck]): its reads of the 9.x store block, inside [blocking]. */
+    private suspend fun check(plan: MigrationPlan, connections: MigrationConnections): Int {
+        val report = blocking { mappingCheck(plan, connections) }
+        out.println(report.render())
+        return if (report.passed) OK else FAILED
+    }
+
+    private fun mappingCheck(plan: MigrationPlan, connections: MigrationConnections): MappingReport =
+        MappingCheck(plan).check(
             inventoryOf(connections.source),
             connections.reservations.prepareKeys(),
             connections.compensation?.inventory(),
@@ -312,9 +319,6 @@ internal class MigrateData(
             connections.source::instancesOwnedById,
             connections.source::instancesOutsideTenant,
         )
-        out.println(report.render())
-        return if (report.passed) OK else FAILED
-    }
 
     /**
      * The mapping check, then, once it passed, every 9.x event of the mapped aggregates decoded by the V10 models

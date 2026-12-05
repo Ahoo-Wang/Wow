@@ -14,7 +14,6 @@
 package me.ahoo.wow.migrate
 
 import kotlinx.coroutines.flow.toList
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
@@ -98,9 +97,9 @@ internal class ImportCutoverTest : EventStreamImporterFixtures() {
         // At each move of the checkpoint: the instance it moves after, and the cut-over then.
         val moves = mutableListOf<Pair<String, Map<Int, Long>>>()
         val watched = object : CheckpointRepository by checkpoints {
-            override fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints =
+            override suspend fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints =
                 checkpoints.update(change).also { kept ->
-                    kept.of(order)?.ranges?.single()?.after?.let { moves += it.id to runBlocking { cutover() } }
+                    kept.of(order)?.ranges?.single()?.after?.let { moves += it.id to cutover() }
                 }
         }
         val options = ImportOptions(pageSize = 1, concurrency = 1, readParallelism = 1)

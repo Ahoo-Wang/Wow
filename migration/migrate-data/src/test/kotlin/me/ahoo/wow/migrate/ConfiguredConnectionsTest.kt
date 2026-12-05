@@ -15,6 +15,7 @@ package me.ahoo.wow.migrate
 
 import com.mongodb.client.MongoDatabase
 import com.zaxxer.hikari.HikariDataSource
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import org.junit.jupiter.api.Test
@@ -37,7 +38,7 @@ class ConfiguredConnectionsTest {
     )
 
     @Test
-    fun `a PostgreSQL target is pooled as configured, and the pool closes with the connections`() {
+    fun `a PostgreSQL target is pooled as configured, and the pool closes with the connections`(): Unit = runBlocking {
         val connections = ConfiguredConnections(config())
         val store = connections.snapshotStoreOf("example") as PostgresSnapshotStore
         val pool = store.javaClass.declaredFields.single { it.type == javax.sql.DataSource::class.java }
@@ -54,7 +55,7 @@ class ConfiguredConnectionsTest {
         .apply { isAccessible = true }.get(store).let { (it as MongoDatabase).name }
 
     @Test
-    fun `every value written env NAME should be read from the environment, and only the value read used`() {
+    fun `every value written env NAME should be read from the environment, and only the value read used`(): Unit = runBlocking {
         val environment = mapOf(
             "SOURCE_URI" to "mongodb://localhost:27017",
             "SOURCE_DB" to "example_db",

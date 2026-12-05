@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate
 
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -101,7 +102,7 @@ internal class DurableFilesTest {
     }
 
     @Test
-    fun `the checkpoints file is replaced the same way`() {
+    fun `the checkpoints file is replaced the same way`(): Unit = runBlocking {
         val path = directory.resolve("checkpoint.json")
         val aggregate = NineXAggregate("example-service", "order")
         val forced = mutableListOf<Forced>()
@@ -151,7 +152,7 @@ internal class DurableFilesTest {
     }
 
     @Test
-    fun `a directory that does not open fails the write, and only a platform that opens none passes over it`() {
+    fun `a directory that does not open fails the write, and only a platform that opens none passes over it`(): Unit = runBlocking {
         val forced = mutableListOf<Path>()
         assertThrows<NoSuchFileException> {
             DurableFiles { at, _ -> forced.add(at) }.named(directory.resolve("gone").resolve("checkpoint.json"))
@@ -170,7 +171,10 @@ internal class DurableFilesTest {
      */
     @ParameterizedTest(name = "{0}")
     @MethodSource("mapPermissions")
-    fun `the map draft is readable as a plain create, or as the map it replaces`(case: String, before: String?) {
+    fun `the map draft is readable as a plain create, or as the map it replaces`(
+        case: String,
+        before: String?
+    ): Unit = runBlocking {
         assumeTrue("posix" in directory.fileSystem.supportedFileAttributeViews())
         val map = directory.resolve("migration-map.json")
         val expected = if (before == null) {
@@ -231,9 +235,10 @@ internal class DurableFilesTest {
             files.write(map, "{\"drafted\": true}")
         }
 
-        private fun save(files: DurableFiles, directory: Path) = checkpoints(directory, files).save(ImportCheckpoints())
+        private suspend fun save(files: DurableFiles, directory: Path) =
+            checkpoints(directory, files).save(ImportCheckpoints())
 
-        private fun update(files: DurableFiles, directory: Path) {
+        private suspend fun update(files: DurableFiles, directory: Path) {
             save(DurableFiles(), directory)
             checkpoints(directory, files).update { it.with(aggregate, AggregateCheckpoint(startedAt = 1)) }
         }

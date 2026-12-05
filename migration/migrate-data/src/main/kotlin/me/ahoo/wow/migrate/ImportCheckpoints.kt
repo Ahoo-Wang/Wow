@@ -229,18 +229,23 @@ internal data class ImportCheckpoints(
     }
 }
 
-/** Keeps a migration's [ImportCheckpoints]. */
+/**
+ * Keeps a migration's [ImportCheckpoints]. Each operation suspends: an implementation that blocks (a file's lock and
+ * fsyncs, a table's synchronous driver) does so inside [blocking], never on the run's own thread, which every coroutine
+ * of the run shares.
+ */
 internal interface CheckpointRepository {
-    fun load(): ImportCheckpoints
+    suspend fun load(): ImportCheckpoints
 
-    fun save(checkpoints: ImportCheckpoints)
+    suspend fun save(checkpoints: ImportCheckpoints)
 
     /**
      * Keeps [change] of the checkpoints kept, as one step against every other writer of them: the
      * tail, a comparison and a snapshot writing may run at once, each changing its own entries, and none loses
-     * another's. Returns the checkpoints kept.
+     * another's. Returns the checkpoints kept. [change] is a plain function: it may run on the thread the
+     * implementation blocks on, and more than once where the implementation retries.
      */
-    fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints {
+    suspend fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints {
         val changed = change(load())
         save(changed)
         return changed
@@ -252,13 +257,13 @@ internal class InMemoryCheckpointRepository(private var checkpoints: ImportCheck
     CheckpointRepository {
     private val lock = Any()
 
-    override fun load(): ImportCheckpoints = synchronized(lock) { checkpoints }
+    override suspend fun load(): ImportCheckpoints = synchronized(lock) { checkpoints }
 
-    override fun save(checkpoints: ImportCheckpoints) {
+    override suspend fun save(checkpoints: ImportCheckpoints) {
         synchronized(lock) { this.checkpoints = checkpoints }
     }
 
-    override fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints =
+    override suspend fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints =
         synchronized(lock) { change(checkpoints).also { checkpoints = it } }
 }
 
@@ -272,6 +277,8 @@ internal class InMemoryCheckpointRepository(private var checkpoints: ImportCheck
  *   (`<file>.<random>.tmp`), forced to the disk before it moves over the file, then the directory forced, so that a
  *   crash leaves the old checkpoints or the new ones, not an empty file.
  *
+ * Each read and write, the lock it waits for included, runs inside [blocking]: off the run's own thread.
+ *
  * The lock file stays: it is empty and the next run takes it again.
  */
 internal class FileCheckpointRepository(
@@ -281,18 +288,20 @@ internal class FileCheckpointRepository(
     private val file: Path = path.toAbsolutePath().normalize()
     private val lockFile: Path = file.resolveSibling("${file.fileName}.lock")
 
-    override fun load(): ImportCheckpoints = if (Files.exists(file)) {
+    override suspend fun load(): ImportCheckpoints = blocking { read() }
+
+    override suspend fun save(checkpoints: ImportCheckpoints) {
+        blocking { locked { write(checkpoints) } }
+    }
+
+    override suspend fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints =
+        blocking { locked { change(read()).also { write(it) } } }
+
+    private fun read(): ImportCheckpoints = if (Files.exists(file)) {
         WowJson.mapper.readValue(file.toFile(), ImportCheckpoints::class.java)
     } else {
         ImportCheckpoints()
     }
-
-    override fun save(checkpoints: ImportCheckpoints) {
-        locked { write(checkpoints) }
-    }
-
-    override fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints =
-        locked { change(load()).also { write(it) } }
 
     /** Runs [action] holding this file's lock: the process's threads one at a time, then the file lock. */
     private fun <T> locked(action: () -> T): T = synchronized(monitors.computeIfAbsent(lockFile) { Any() }) {

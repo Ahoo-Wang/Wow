@@ -347,40 +347,46 @@ internal fun requireContexts(manifest: Manifest, map: MigrationMap, classpath: L
     }
 }
 
-/** What a run connects to: the 9.x store (its event streams and snapshots), and the V10 log and snapshots of each context. */
+/**
+ * What a run connects to: the 9.x store (its event streams and snapshots), and the V10 log and snapshots of each context.
+ * Each V10 store opens on its first use, which creates or checks its schema through a driver that blocks: the openers
+ * suspend, and run that inside [blocking].
+ */
 internal interface MigrationConnections : Closeable {
     val source: NineXEventSource
 
     val snapshots: NineXSnapshotSource
 
-    fun logOf(context: String): EventLog
+    suspend fun logOf(context: String): EventLog
 
-    fun snapshotStoreOf(context: String): SnapshotStore
+    suspend fun snapshotStoreOf(context: String): SnapshotStore
 
     /** The 9.x `PrepareKey`s. */
     val reservations: NineXReservationSource
 
     /** The V10 reservation store, one for every context, on the target backend; its schema created. */
-    fun reservationStore(): ReservationStore
+    suspend fun reservationStore(): ReservationStore
 
     /** The V10 checkpoint store on the target backend, where the import's cut-over is kept; its schema created. */
-    fun checkpointStore(): CheckpointStore
+    suspend fun checkpointStore(): CheckpointStore
 
     /** The 9.x compensation service's executions; null when the configuration names no compensation database. */
     val compensation: NineXCompensationSource? get() = null
 
     /** The V10 service's failure ledger on the target backend, its schema created; only with [compensation]. */
-    fun failureLedger(): FailureLedger = throw MigrationException("The configuration names no 9.x compensation.")
+    suspend fun failureLedger(): FailureLedger = throw MigrationException(
+        "The configuration names no 9.x compensation."
+    )
 
     /** The 9.x store the rollback export writes to: the source store. */
     val nineXTarget: NineXEventTarget get() = throw MigrationException("This run has no 9.x store to export to.")
 
     /** Where the target keeps the checkpoints named `target:<name>`, its schema created. */
-    fun checkpointTable(): CheckpointTable =
+    suspend fun checkpointTable(): CheckpointTable =
         throw MigrationException("This run's target keeps no checkpoints: give \"checkpoint\" a file.")
 
     /** The target's lease store, where the runs of a checkpoint kept in the target take their roles; its schema created. */
-    fun leaseStore(): LeaseStore =
+    suspend fun leaseStore(): LeaseStore =
         throw MigrationException("This run's target keeps no checkpoints: give \"checkpoint\" a file.")
 }
 
@@ -426,7 +432,8 @@ internal class ConfiguredConnections(
     /**
      * Opens one of the target's stores with [open], which creates, checks or shards its schema as [ddl] and [sharding]
      * say: a refusal of the store's (a collection missing under `validate`, one recorded in another format, or sharded
-     * by another key) ends the run as a [MigrationException] with the store's text, printed as `FAILED`.
+     * by another key) ends the run as a [MigrationException] with the store's text, printed as `FAILED`. Each opener
+     * runs it inside [blocking], on its first use: the schema's statements block, off the run's own thread.
      */
     private fun <T> opened(open: () -> T): T = try {
         open()
@@ -439,7 +446,7 @@ internal class ConfiguredConnections(
     /** The names of the mapped V10 types of [context]. */
     private fun typesOf(context: String): List<String> = types.filter { it.context == context }.map { it.name }
 
-    override fun logOf(context: String): EventLog = logs.computeIfAbsent(context) {
+    private fun openLog(context: String): EventLog = logs.computeIfAbsent(context) {
         val partitions = config.partitionsOf(context)
         opened {
             if (targetClient != null) {
@@ -459,9 +466,11 @@ internal class ConfiguredConnections(
         }
     }
 
+    override suspend fun logOf(context: String): EventLog = blocking { openLog(context) }
+
     private val snapshotStores = ConcurrentHashMap<String, SnapshotStore>()
 
-    override fun snapshotStoreOf(context: String): SnapshotStore = snapshotStores.computeIfAbsent(context) {
+    private fun openSnapshotStore(context: String): SnapshotStore = snapshotStores.computeIfAbsent(context) {
         opened {
             if (targetClient != null) {
                 MongoSnapshotStore(targetClient, targetDatabase, context, ddl = ddl, sharding = sharding)
@@ -471,6 +480,8 @@ internal class ConfiguredConnections(
             }
         }
     }
+
+    override suspend fun snapshotStoreOf(context: String): SnapshotStore = blocking { openSnapshotStore(context) }
 
     override val reservations: NineXReservationSource =
         MongoNineXReservationSource(sourceClient.getDatabase(config.source.database))
@@ -486,7 +497,7 @@ internal class ConfiguredConnections(
         }
     }
 
-    override fun reservationStore(): ReservationStore = reservationStore
+    override suspend fun reservationStore(): ReservationStore = blocking { reservationStore }
 
     private val checkpointStore: CheckpointStore by lazy {
         opened {
@@ -498,7 +509,7 @@ internal class ConfiguredConnections(
         }
     }
 
-    override fun checkpointStore(): CheckpointStore = checkpointStore
+    override suspend fun checkpointStore(): CheckpointStore = blocking { checkpointStore }
 
     private val checkpointTable: CheckpointTable by lazy {
         opened {
@@ -510,7 +521,7 @@ internal class ConfiguredConnections(
         }
     }
 
-    override fun checkpointTable(): CheckpointTable = checkpointTable
+    override suspend fun checkpointTable(): CheckpointTable = blocking { checkpointTable }
 
     private val leaseStore: LeaseStore by lazy {
         opened {
@@ -522,7 +533,7 @@ internal class ConfiguredConnections(
         }
     }
 
-    override fun leaseStore(): LeaseStore = leaseStore
+    override suspend fun leaseStore(): LeaseStore = blocking { leaseStore }
 
     private val compensationClient: MongoClient? = config.compensation?.uri?.let { MongoClients.create(it) }
 
@@ -543,7 +554,7 @@ internal class ConfiguredConnections(
         }
     }
 
-    override fun failureLedger(): FailureLedger = failureLedger
+    override suspend fun failureLedger(): FailureLedger = blocking { failureLedger }
 
     override fun close() {
         if (dataSource.isInitialized()) dataSource.value.close()

@@ -189,7 +189,7 @@ internal class EventStreamImporterTest : EventStreamImporterFixtures() {
         }
         val saved = mutableListOf<String?>()
         val recording = object : CheckpointRepository by checkpoints {
-            override fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints =
+            override suspend fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints =
                 checkpoints.update(change).also { saved += it.of(order)?.ranges?.single()?.after?.id }
         }
         EventStreamImporter(source, NineXExample.plan, {
