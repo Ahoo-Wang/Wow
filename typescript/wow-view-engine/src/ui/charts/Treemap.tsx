@@ -71,12 +71,24 @@ export function Treemap({
       }),
     [onPick, data, spec, label, locale],
   );
+  // A group left out — not above zero, or with no number — leaves the
+  // shares of the tiles drawn, as a cut does; each cause is said apart.
+  const unmeasured = data.unmeasured ?? 0;
   const notes = [
-    ...(cutShort ? [messages.label('label.chart.share-basis')] : []),
-    ...(data.omitted > 0
+    ...(cutShort || data.omitted > 0
+      ? [messages.label('label.chart.share-basis')]
+      : []),
+    ...(unmeasured > 0
+      ? [
+          messages.label('label.chart.treemap.unmeasured', {
+            count: unmeasured,
+          }),
+        ]
+      : []),
+    ...(data.omitted > unmeasured
       ? [
           messages.label('label.chart.treemap.omitted', {
-            count: data.omitted,
+            count: data.omitted - unmeasured,
           }),
         ]
       : []),

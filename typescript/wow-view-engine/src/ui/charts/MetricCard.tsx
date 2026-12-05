@@ -465,6 +465,15 @@ export function MetricCard({
           })}
         </span>
       )}
+      {data.wholeUnknown && (
+        <span
+          data-slot="metric-whole-unknown"
+          role="note"
+          className="fve:text-muted-foreground fve:text-sm"
+        >
+          {messages.label('label.chart.period.whole-unknown')}
+        </span>
+      )}
       {data.compare && (
         <CompareChange
           delta={data.compare.delta}

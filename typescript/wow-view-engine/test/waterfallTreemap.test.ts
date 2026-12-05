@@ -415,6 +415,8 @@ describe('a treemap', () => {
       ],
       nested: false,
       omitted: 3,
+      // E has no number at all: one of the three, said apart (#7970).
+      unmeasured: 1,
     });
   });
 

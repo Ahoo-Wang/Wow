@@ -12,7 +12,11 @@
  */
 
 import { useCallback, useMemo } from 'react';
-import type { HierarchyData, SankeyData } from '../../analysis/index.js';
+import type {
+  HierarchyData,
+  HierarchyNode,
+  SankeyData,
+} from '../../analysis/index.js';
 import { pointAnchor } from '../kit/anchor.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
@@ -63,6 +67,7 @@ export function Hierarchy({
         animate,
         pickable,
         highlight,
+        basis: messages.label('label.chart.treemap.measured'),
       };
       return data.type === 'sankey'
         ? sankeyOption(data, context, theme)
@@ -70,7 +75,7 @@ export function Hierarchy({
           ? sunburstOption(data, context, theme)
           : treeOption(data, context, theme);
     },
-    [data, spec, label, column, locale, animate, pickable, highlight],
+    [data, spec, label, column, locale, animate, pickable, highlight, messages],
   );
   const onClick = useMemo(
     () =>
@@ -96,16 +101,31 @@ export function Hierarchy({
       }),
     [onPick, data, spec, label, locale],
   );
+  // A group left out — not above zero, or with no number — leaves the
+  // shares of the parts drawn, as a cut does; each cause is said apart.
+  const unmeasured = data.unmeasured ?? 0;
   const notes = [
-    ...(cutShort && data.type !== 'sankey'
+    ...((cutShort || data.omitted > 0) && data.type !== 'sankey'
       ? [messages.label('label.chart.share-basis')]
       : []),
-    ...(data.omitted > 0
+    ...(unmeasured > 0
       ? [
-          messages.label('label.chart.treemap.omitted', {
-            count: data.omitted,
+          messages.label('label.chart.treemap.unmeasured', {
+            count: unmeasured,
           }),
         ]
+      : []),
+    ...(data.omitted > unmeasured
+      ? [
+          messages.label('label.chart.treemap.omitted', {
+            count: data.omitted - unmeasured,
+          }),
+        ]
+      : []),
+    // A tree's and a sankey's nodes write their numbers on the plot, and
+    // one that leaves out a group with none is marked (`PARTIAL_MARK`).
+    ...(data.type !== 'sunburst' && marksPartial(data)
+      ? [messages.label('label.chart.treemap.measured-mark')]
       : []),
   ];
   return (
@@ -127,4 +147,12 @@ export function Hierarchy({
       }}
     />
   );
+}
+
+/** Whether a node the chart writes a number on is marked `partial`. */
+function marksPartial(data: HierarchyData | SankeyData): boolean {
+  if (data.type === 'sankey') return data.nodes.some(node => node.partial);
+  const walk = (nodes: readonly HierarchyNode[]): boolean =>
+    nodes.some(node => node.partial === true || walk(node.children ?? []));
+  return walk(data.nodes);
 }

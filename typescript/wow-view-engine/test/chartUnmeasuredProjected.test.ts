@@ -22,7 +22,7 @@
  *
  * And a group the rows lack after the projection's cut and its one move —
  * the group with no date put last (`undatedLast`): no known 0 where the
- * limit may have left it out.
+ * limit may have left it out, and no whole added up over it (#7970).
  */
 
 import {
@@ -31,7 +31,9 @@ import {
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  ComparisonOperator,
   FilterOperator,
+  HavingExpressionType,
   SortDirection,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
@@ -279,6 +281,7 @@ describe('a group the rows lack, past the projection’s cut', () => {
   const cut = (
     config: Partial<AnalysisViewConfig>,
     rows: RecordData[],
+    totals?: RecordData[],
   ): ChartData | undefined =>
     projectAnalysis(
       definition(),
@@ -290,7 +293,10 @@ describe('a group the rows lack, past the projection’s cut', () => {
         ...config,
       }),
       rows,
-      { context: { timeZone: 'UTC', now: NOW } },
+      {
+        context: { timeZone: 'UTC', now: NOW },
+        ...(totals ? { totals } : {}),
+      },
     ).chart;
 
   it('is no known 0 at the source’s last dated row once the undated group moves last', () => {
@@ -326,5 +332,47 @@ describe('a group the rows lack, past the projection’s cut', () => {
     const second = data.points.find(point => point.x === D2);
     expect(second?.values).toEqual({ JPY: 4, USD: null });
     expect(second?.filled ?? []).toEqual([]);
+  });
+
+  const card: AnalysisViewConfig['chart'] = {
+    type: 'metric',
+    metric: { metric: 'orders', trend: { x: 'day', headline: 'whole' } },
+  };
+  const DAYS = [
+    { day: D1, orders: 1 },
+    { day: D2, orders: 2 },
+    { day: D3, orders: 3 },
+  ];
+  const read = (config: Partial<AnalysisViewConfig>, totals?: RecordData[]) =>
+    cut({ chart: card, ...config }, DAYS, totals) as MetricCardData;
+  const whole = (config: Partial<AnalysisViewConfig>, totals?: RecordData[]) =>
+    read(config, totals).value;
+
+  it('adds up no whole over buckets the limit cut or 「只保留」 dropped', () => {
+    // The whole's own query did not answer: the two days on hand are not
+    // the range, and the days past them are not known to be 0.
+    expect(whole({ limit: 2 })).toBeNull();
+    expect(
+      whole({
+        having: {
+          type: HavingExpressionType.CONDITION,
+          metric: 'orders',
+          operator: ComparisonOperator.GT,
+          value: 0,
+        },
+      }),
+    ).toBeNull();
+    // And says why it has none: not for want of records.
+    expect(read({ limit: 2 }).wholeUnknown).toBe(true);
+  });
+
+  it('adds up the buckets when they are every group, and reads the whole when it answered', () => {
+    expect(whole({ limit: 3 })).toBe(6);
+    expect(whole({ limit: 2 }, [{ orders: 40 }])).toBe(40);
+    expect(
+      [read({ limit: 3 }), read({ limit: 2 }, [{ orders: 40 }])].map(
+        data => data.wholeUnknown,
+      ),
+    ).toEqual([undefined, undefined]);
   });
 });

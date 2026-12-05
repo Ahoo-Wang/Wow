@@ -2597,6 +2597,7 @@ const enCatalogue: {
     'label.chart.change.unmatched': string;
     'label.chart.period.range.in-year': string;
     'label.chart.period.range': string;
+    'label.chart.period.whole-unknown': string;
     'label.chart.period.cut': string;
     'label.chart.picker': string;
     'label.chart.picker-back': string;
@@ -2814,6 +2815,10 @@ const enCatalogue: {
     'label.chart.waterfall.decrease': string;
     'label.chart.treemap.omitted': string;
     'label.chart.treemap.omitted-one': string;
+    'label.chart.treemap.unmeasured': string;
+    'label.chart.treemap.unmeasured-one': string;
+    'label.chart.treemap.measured': string;
+    'label.chart.treemap.measured-mark': string;
     'label.chart.boxplot.approximate': string;
     'label.chart.boxplot.omitted': string;
     'label.chart.boxplot.omitted-one': string;
@@ -4618,12 +4623,14 @@ interface HierarchyData {
     omitted: number;
     // (undocumented)
     type: 'sunburst' | 'tree';
+    unmeasured?: number;
 }
 
 // @public
 interface HierarchyNode {
     children?: HierarchyNode[];
     group: unknown;
+    partial?: true;
     path: RecordData;
     // (undocumented)
     value: number;
@@ -4841,6 +4848,7 @@ interface MetricCardData {
     type: 'metric';
     value: number | string | null;
     whole?: true;
+    wholeUnknown?: true;
 }
 
 // @public
@@ -5946,15 +5954,16 @@ interface RuntimeLimits {
 interface SankeyData {
     links: SankeyLink[];
     nodes: SankeyNode[];
-    // (undocumented)
     omitted: number;
     // (undocumented)
     type: 'sankey';
+    unmeasured?: number;
 }
 
 // @public
 interface SankeyLink {
     from: number;
+    partial?: true;
     to: number;
     // (undocumented)
     value: number;
@@ -5964,6 +5973,7 @@ interface SankeyLink {
 interface SankeyNode {
     group: unknown;
     level: number;
+    partial?: true;
     value: number;
 }
 
@@ -7597,6 +7607,7 @@ interface TreemapData {
     tiles: TreemapTile[];
     // (undocumented)
     type: 'treemap';
+    unmeasured?: number;
 }
 
 // @public
@@ -7609,6 +7620,7 @@ interface TreemapSpec {
 // @public
 interface TreemapTile {
     group: unknown;
+    partial?: true;
     tiles?: TreemapTile[];
     // (undocumented)
     value: number;

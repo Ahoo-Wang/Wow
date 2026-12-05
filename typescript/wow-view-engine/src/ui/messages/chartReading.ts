@@ -200,6 +200,10 @@ export const chartReadingMessages = {
   // any two dates.
   'label.chart.period.range.in-year': '{start} – {end}, {year}',
   'label.chart.period.range': '{from} – {to}',
+  // A trend card read as the whole, its totals query unanswered, over
+  // buckets that are not every group: no sum of them is the whole.
+  'label.chart.period.whole-unknown':
+    'The rows hold only some of the groups and the total did not come back, so the whole range has no number.',
   'label.chart.period.cut':
     'More than {limit} periods: the latest is not among them, so there is no number to show. Narrow the dates or read by a coarser period.',
 } satisfies Record<string, string>;

@@ -2348,12 +2348,14 @@ interface HierarchyData {
     omitted: number;
     // (undocumented)
     type: 'sunburst' | 'tree';
+    unmeasured?: number;
 }
 
 // @public
 interface HierarchyNode {
     children?: HierarchyNode[];
     group: unknown;
+    partial?: true;
     path: RecordData;
     // (undocumented)
     value: number;
@@ -2501,6 +2503,7 @@ interface MetricCardData {
     type: 'metric';
     value: number | string | null;
     whole?: true;
+    wholeUnknown?: true;
 }
 
 // @public
@@ -3598,15 +3601,16 @@ interface RuntimeLimits {
 interface SankeyData {
     links: SankeyLink[];
     nodes: SankeyNode[];
-    // (undocumented)
     omitted: number;
     // (undocumented)
     type: 'sankey';
+    unmeasured?: number;
 }
 
 // @public
 interface SankeyLink {
     from: number;
+    partial?: true;
     to: number;
     // (undocumented)
     value: number;
@@ -3616,6 +3620,7 @@ interface SankeyLink {
 interface SankeyNode {
     group: unknown;
     level: number;
+    partial?: true;
     value: number;
 }
 
@@ -3856,6 +3861,7 @@ interface TreemapData {
     tiles: TreemapTile[];
     // (undocumented)
     type: 'treemap';
+    unmeasured?: number;
 }
 
 // @public
@@ -3868,6 +3874,7 @@ interface TreemapSpec {
 // @public
 interface TreemapTile {
     group: unknown;
+    partial?: true;
     tiles?: TreemapTile[];
     // (undocumented)
     value: number;

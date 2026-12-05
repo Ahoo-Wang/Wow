@@ -157,6 +157,8 @@ export const chartReadingZhCN = {
     '所选日期在本期与上一期覆盖的长短不同，不作比较',
   'label.chart.period.range.in-year': '{year}{start}–{end}',
   'label.chart.period.range': '{from}–{to}',
+  'label.chart.period.whole-unknown':
+    '结果只含部分组，整体那一次查询也没有返回，所以整个范围没有数。',
   'label.chart.period.cut':
     '超过 {limit} 期，最近一期不在结果里，没有可显示的数。请缩小日期范围或按更粗的粒度看。',
 } satisfies Record<keyof typeof chartReadingMessages, string>;

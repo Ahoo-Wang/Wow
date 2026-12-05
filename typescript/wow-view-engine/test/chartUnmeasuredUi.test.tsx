@@ -122,9 +122,17 @@ describe('a group with nothing measured', () => {
 
     const keyed = draw(data, pie());
     const withLegend = await frame(keyed.container, 'pie');
+    // No column names the measure, so the legend has no lead to say the
+    // share basis in: it is a note, as with no legend at all.
     expect(
-      withLegend.querySelector('[data-slot="pie-notes"]')?.textContent,
-    ).toBe('2 groups without a number are not drawn');
+      [
+        ...(withLegend.querySelector('[data-slot="pie-notes"]')?.children ??
+          []),
+      ].map(note => note.textContent),
+    ).toEqual([
+      'Shares of the groups shown',
+      '2 groups without a number are not drawn',
+    ]);
     expect(readingRows(keyed.container).map(row => row[0])).toEqual([
       'south',
       'east',
@@ -133,9 +141,16 @@ describe('a group with nothing measured', () => {
 
     const bare = draw(data, pie('none'));
     const withoutLegend = await frame(bare.container, 'pie');
+    // With no legend's lead to say it in, the share basis is a note too.
     expect(
-      withoutLegend.querySelector('[data-slot="pie-notes"]')?.textContent,
-    ).toBe('2 groups without a number are not drawn');
+      [
+        ...(withoutLegend.querySelector('[data-slot="pie-notes"]')?.children ??
+          []),
+      ].map(note => note.textContent),
+    ).toEqual([
+      'Shares of the groups shown',
+      '2 groups without a number are not drawn',
+    ]);
   });
 
   it('says a pie’s shares are of the groups drawn when it left some out', async () => {
@@ -316,6 +331,41 @@ describe('the way a run went, over a period nothing measured', () => {
     expect(lone).not.toContain('level');
     cleanup();
     expect(await said(card([10, 20, 30, null]))).toContain('rising overall');
+  });
+
+  it('says why a card read as the whole has no number over some of the groups', async () => {
+    const card = (wholeUnknown: boolean) =>
+      draw(
+        {
+          type: 'metric',
+          value: null,
+          trend: [
+            { x: '2026-01-01T00:00:00.000Z', value: 1 },
+            { x: '2026-01-02T00:00:00.000Z', value: 2 },
+          ],
+          whole: true,
+          ...(wholeUnknown ? { wholeUnknown: true as const } : {}),
+        },
+        {
+          type: 'metric',
+          metric: { metric: 'avg', trend: { x: 'day', headline: 'whole' } },
+        },
+      ).container;
+    const unknown = card(true);
+    const note = await waitFor(() => {
+      const found = unknown.querySelector('[data-slot="metric-whole-unknown"]');
+      expect(found).not.toBeNull();
+      return found!.textContent;
+    });
+    expect(note).toContain('only some of the groups');
+    cleanup();
+    const plain = card(false);
+    await waitFor(() =>
+      expect(plain.querySelector('[data-slot="metric-value"]')).not.toBeNull(),
+    );
+    expect(
+      plain.querySelector('[data-slot="metric-whole-unknown"]'),
+    ).toBeNull();
   });
 
   it('reads a split’s period as no point when one of its parts has no number', async () => {
