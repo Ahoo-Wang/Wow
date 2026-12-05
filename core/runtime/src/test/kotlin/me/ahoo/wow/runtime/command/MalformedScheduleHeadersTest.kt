@@ -16,8 +16,7 @@ package me.ahoo.wow.runtime.command
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.Command
-import me.ahoo.wow.api.result.CommandResult
-import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.api.schedule.EnableJob
 import me.ahoo.wow.api.schedule.ScheduleContext
@@ -39,14 +38,15 @@ import me.ahoo.wow.runtime.binding.TENANT
 import me.ahoo.wow.runtime.binding.cartModel
 import me.ahoo.wow.runtime.clockOf
 import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
+import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
-import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -60,7 +60,6 @@ class MalformedScheduleHeadersTest {
     private val cart = cartModel()
     private val jobs = ScheduleJobModel.model(SHOP, listOf(ScheduleJob(JOB, ScheduleRule.Cron("0 0 3 * * *"))))
     private val log = InMemoryEventLog()
-    private val origin = Origin(SHOP_SERVICE, "node-0", "node-0:9090")
     private val signalled = CopyOnWriteArrayList<WaitSignal>()
     private val coordinator = WaitCoordinator(
         Executor(Kernel(log)),
@@ -71,11 +70,12 @@ class MalformedScheduleHeadersTest {
         WaitOptions(),
     )
     private val topics = InMemoryTopics(1)
+    private val sourceTopics = SourceTopics(topics, "", topics, intake = true)
     private val intake = CommandIntake(
         SHOP,
         listOf(cart, jobs),
         coordinator,
-        SourceTopics(topics, "", topics, intake = true),
+        sourceTopics,
         admissionOf(),
         clock = clockOf { NOW },
     )
@@ -113,16 +113,20 @@ class MalformedScheduleHeadersTest {
         intake.execute(ClusterCodec.wire(jobs, enable), null)
         log.findByRequestId(ref, "r-enable")!!.version.assert().isEqualTo(1)
         val tickSlot = ScheduleContext("timer-1", ScheduleJobs.TICK_KEY, 1, NOW)
+        val replyTo = ReplyTo("sales", "OrderSaga.onOrderPlaced", CART.ref(TENANT, "order-1"), 1)
         malformed.forEachIndexed { index, header ->
             val tick = Command("c-tick-$index", "r-tick-$index", ref, TickJob())
-            val wire = ClusterCodec.wire(jobs, tick).copyWith(headers = tickSlot.headers() + header)
-            intake.execute(wire, WaitContext("w-$index", origin, listOf(Hop.committed(SHOP)), NOW + 1_000))
-            val result = signalled.last().result
-            result.status.assert().describedAs("$header").isEqualTo(CommandResult.Status.REJECTED)
-            result.error!!.message.assert().describedAs("$header").isEqualTo("A tick is sent by the instance's schedule.")
+            val wire = ClusterCodec.wire(ScheduleJobs.TICK_JOB, tick, replyTo).copyWith(headers = tickSlot.headers() + header)
+            intake.execute(wire, null)
             log.findByRequestId(ref, "r-tick-$index").assert().describedAs("$header").isNull()
         }
-        signalled.size.assert().isEqualTo(malformed.size)
+        val receipts = topics.messages(sourceTopics.receiptsOf("sales"))
+            .map { CommandMessages.rejectedOf(EnvelopeCodec.decode(it.value)) }
+        receipts.map { it.commandId }.assert().containsExactly(*malformed.indices.map { "c-tick-$it" }.toTypedArray())
+        receipts.forEach {
+            it.error.code.assert().describedAs(it.commandId).isEqualTo(FrameworkCodes.SCHEDULE_JOB_INVALID)
+            it.error.message.assert().describedAs(it.commandId).isEqualTo("A tick is sent by the instance's schedule.")
+        }
     }
 
     private companion object {
