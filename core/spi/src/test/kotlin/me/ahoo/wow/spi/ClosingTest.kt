@@ -46,6 +46,29 @@ class ClosingTest {
     }
 
     @Test
+    fun `one failure thrown by two closes, or by the block and a close, should be thrown once, the others closed`() {
+        val shared = OutOfMemoryError("shared")
+        val throwing = { name: String ->
+            AutoCloseable {
+                closed += name
+                throw shared
+            }
+        }
+        val closing = assertThrows<OutOfMemoryError> {
+            Closing.inReverse(listOf(closeable("a"), throwing("b"), throwing("c")))
+        }
+        closing.assert().isSameAs(shared)
+        closed.assert().containsExactly("c", "b", "a")
+        closed.clear()
+        val failing = assertThrows<OutOfMemoryError> {
+            Closing.onFailure(listOf(closeable("a"), throwing("b"))) { throw shared }
+        }
+        failing.assert().isSameAs(shared)
+        shared.suppressed.assert().isEmpty()
+        closed.assert().containsExactly("b", "a")
+    }
+
+    @Test
     fun `an Error from a close should not replace the failure, and the ones opened before it close still`() {
         val opened = listOf(closeable("a"), erring("b"))
         val failure = assertThrows<IllegalArgumentException> {
