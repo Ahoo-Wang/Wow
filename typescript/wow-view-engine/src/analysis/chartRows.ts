@@ -133,6 +133,15 @@ export function withProjectedNulls(
 }
 
 /**
+ * Whether the projection itself read `row[alias]` as null
+ * (`withProjectedNulls`): a metric out of the question's dates, or a sum of
+ * several currencies — a number the source gave that nothing measured.
+ */
+export function projectedNull(row: RecordData, alias: string): boolean {
+  return PROJECTED_NULLS.get(row)?.has(alias) === true;
+}
+
+/**
  * Whether the source answered `row[alias]` for a bucket it cut with no
  * records — so a metric that adds is a known 0 there. Only where it filled
  * its one group itself (`dense`, a date histogram or a date part, which
@@ -156,9 +165,7 @@ export function answeredEmpty(
     config.metrics.filter(isAdditiveMetric).map(metric => metric.alias),
   );
   return (row, alias) =>
-    row[alias] === null &&
-    adds.has(alias) &&
-    PROJECTED_NULLS.get(row)?.has(alias) !== true;
+    row[alias] === null && adds.has(alias) && !projectedNull(row, alias);
 }
 
 /**

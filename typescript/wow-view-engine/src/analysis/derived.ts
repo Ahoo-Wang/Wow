@@ -30,6 +30,7 @@ import {
   serverLineValues,
 } from './serverLines.js';
 import { narrowsGroups } from './top.js';
+import { projectedNull } from './chartRows.js';
 
 /**
  * Why a derived series cannot be computed over this result. Wow's
@@ -289,7 +290,18 @@ export function deriveLines(
       derived.kind === 'trend' || x === undefined
         ? undefined
         : serverLineValues(rows, x, serverLineAlias(derived, window));
-    const gap = derivedGap(config, data, derived, cutShort, server);
+    // A line the source computed is computed from the numbers it gave, the
+    // ones the projection read as null too (out of the question's dates,
+    // several currencies): a running total past one holds it, and so does
+    // every share, a moving average over it and the period after it. What
+    // the projection declares of a metric it declares of the lines drawn
+    // from it — the hole the kernel's own line would refuse (#7967).
+    const declared =
+      server !== undefined &&
+      rows.some(row => projectedNull(row, derived.metric));
+    const gap =
+      derivedGap(config, data, derived, cutShort, server) ??
+      (declared ? 'holes' : undefined);
     if (gap) {
       gaps.push({
         kind: derived.kind,

@@ -41,7 +41,10 @@ import { timeGroup } from './timeAxis.js';
  * running share or a moving average, asked for as a hidden derived metric
  * beside the config's own when the source lists the window it needs. Wow
  * computes a window before `having` and `limit`, so a line it computed is
- * right at every point the rows draw, cut short or narrowed.
+ * right at every point the rows draw, cut short or narrowed — over the
+ * numbers it gave. Where the projection reads the metric as null (out of
+ * the question's dates, several currencies), the line is not drawn
+ * (`deriveLines`, #7967).
  */
 
 type Line = Pick<DerivedSeries, 'kind' | 'metric'>;
