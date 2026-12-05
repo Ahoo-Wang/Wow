@@ -101,7 +101,8 @@ import kotlin.time.Duration
  *      from a service, the command's id, tenant, scope, operator, causation and propagating request facts
  *      ([CallContext.facts]) are the call's: a derived command, executed with the
  *      call's wait context as one from another context's command topic, and answered at COMMITTED, apart from
- *      the caller and within the default wait timeout ([WaitCoordinator.call]). A call made for a caller's request
+ *      the caller and within the timeout the call states ([ServerCommandRequest.wait], `Wow-Wait-Timeout`), the
+ *      default wait timeout when it states none ([WaitCoordinator.call]). A call made for a caller's request
  *      ([CallContext.request]), which names no causation, is that caller's request instead ([CallContext.callerOf]):
  *      admitted by the rules above (#7509), authorized as that caller, one a calling service vouches for
  *      ([CommandAction.vouched]), and recorded with that caller and no causation, so the kernel's owner and space guard
@@ -581,7 +582,8 @@ class CommandGateway @InternalWowApi constructor(
         }
         val coordinator = coordinators.getValue(facts.ref.type.context)
         val plan = if (call != null) {
-            WaitPlan.COMMITTED.within(coordinator.options.defaultTimeout)
+            // Within what its caller states, which waits that long and a grace for the answer (#7787).
+            WaitPlan.COMMITTED.within(request.wait?.timeout ?: coordinator.options.defaultTimeout)
         } else {
             request.wait ?: WaitPlan.DEFAULT.within(coordinator.options.defaultTimeout)
         }

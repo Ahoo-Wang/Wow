@@ -282,8 +282,9 @@ class ContractDirectory @InternalWowApi constructor(
 
     /**
      * This directory behind [runtime], the subscription directory of the node's [ownContext]: a hop of it is
-     * answered by [runtime], which knows the subscriptions the node runs and their progress; a hop of any other
-     * context, this service's or a peer's, by the Manifests.
+     * answered by [runtime], which knows the subscriptions the node runs on its log and their progress, and a hop of
+     * one of its sourced subscriptions, which run apart from the log, by its Manifest, as a peer answers it (#7857); a
+     * hop of any other context, this service's or a peer's, by the Manifests.
      */
     fun over(
         runtime: SubscriptionDirectory,
@@ -291,7 +292,7 @@ class ContractDirectory @InternalWowApi constructor(
     ): SubscriptionDirectory = object : SubscriptionDirectory {
         override fun kindOf(context: String, subscription: String): FunctionKind? =
             if (context == ownContext) {
-                runtime.kindOf(context, subscription)
+                runtime.kindOf(context, subscription) ?: sourcedKindOf(context, subscription)
             } else {
                 this@ContractDirectory.kindOf(context, subscription)
             }
@@ -311,6 +312,15 @@ class ContractDirectory @InternalWowApi constructor(
 
         override suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean =
             runtime.hasHandled(subscription, stream)
+    }
+
+    /**
+     * The kind of [subscription] of [context] when it is a sourced one, reading another context's published streams,
+     * as [kindOf] knows it; null for any other.
+     */
+    private fun sourcedKindOf(context: String, subscription: String): FunctionKind? {
+        val source = subscriptionOf(context, subscription)?.source?.context ?: return null
+        return if (source == context) null else kindOf(context, subscription)
     }
 
     /** The problems of a subscription of [context] that reads another context's published streams. */
