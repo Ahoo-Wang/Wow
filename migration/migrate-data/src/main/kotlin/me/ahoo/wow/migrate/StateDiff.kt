@@ -143,6 +143,6 @@ internal object StateDiff {
         else -> left.decimalValue().compareTo(right.decimalValue()) == 0
     }
 
-    /** Whether this is a `NaN` or an infinite double or float ([NumericNode.isNaN]), which has no decimal value. */
-    private fun JsonNode.nonFinite(): Boolean = this is NumericNode && isNaN()
+    /** Whether this number is a `NaN` or an infinite double or float ([NumericNode.isNaN]): it has no decimal value. */
+    private fun JsonNode.nonFinite(): Boolean = (this as NumericNode).isNaN()
 }

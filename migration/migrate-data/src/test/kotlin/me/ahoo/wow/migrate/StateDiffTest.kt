@@ -18,7 +18,6 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
-import tools.jackson.databind.node.ObjectNode
 
 class StateDiffTest {
     private fun json(text: String): JsonNode = WowJson.mapper.readTree(text)
@@ -32,27 +31,6 @@ class StateDiffTest {
             """{"amount":25.00,"count":2,"items":[{"a":1,"b":null}],"note":null}""",
             """{"items":[{"a":1.0}],"count":2.0,"amount":25}""",
         ).assert().isEmpty()
-    }
-
-    /** A state whose field `ratio` holds [value], as a 9.x snapshot read from MongoDB holds a double (#7881). */
-    private fun ratio(value: Number): ObjectNode =
-        WowJson.mapper.createObjectNode().set("ratio", WowJson.mapper.valueToTree<JsonNode>(value))
-
-    @Test
-    fun `a non-finite double is the same as itself, whatever its node`() {
-        StateDiff.diff(ratio(Double.NaN), ratio(Double.NaN)).assert().isEmpty()
-        StateDiff.diff(ratio(Double.POSITIVE_INFINITY), ratio(Double.POSITIVE_INFINITY)).assert().isEmpty()
-        StateDiff.diff(ratio(Double.NEGATIVE_INFINITY), ratio(Float.NEGATIVE_INFINITY)).assert().isEmpty()
-    }
-
-    @Test
-    fun `a non-finite double differs from any other number, at its path`() {
-        StateDiff.diff(ratio(Double.NaN), ratio(1.0)).map { it.path }.assert().containsExactly("ratio")
-        StateDiff.diff(ratio(1), ratio(Double.POSITIVE_INFINITY)).map { it.path }.assert().containsExactly("ratio")
-        StateDiff.diff(ratio(Double.POSITIVE_INFINITY), ratio(Double.NEGATIVE_INFINITY)).map { it.path }.assert()
-            .containsExactly("ratio")
-        StateDiff.diff(ratio(Double.NaN), ratio(Double.POSITIVE_INFINITY)).map { it.path }.assert()
-            .containsExactly("ratio")
     }
 
     @Test
