@@ -26,12 +26,16 @@ import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
+import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.IsNotEmptyStringFilter
 import me.ahoo.wow.api.query.IsNotNullFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.MatchNoneFilter
 import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Sort
@@ -44,6 +48,7 @@ import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryFieldBindingTemplate
+import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryPathSegment
 import me.ahoo.wow.query.schema.QueryPathTemplate
@@ -121,6 +126,40 @@ class FieldResolverTest {
         val (present, notEmpty) = (admitted.query.filter as AndFilter).operands
         admitted.field((present as IsNotNullFilter).field).capability.assert().isEqualTo(QueryCapability.PRESENCE)
         admitted.field((notEmpty as NotEqualFilter).field).capability.assert().isEqualTo(QueryCapability.EXACT_MATCH)
+    }
+
+    @Test
+    fun `exists of a field every stream's record holds is true, and not-exists false`() {
+        val root = objectFixture(
+            "aggregateId" to scalarFixture(),
+            "ownerId" to scalarFixture(),
+            "access" to objectFixture("region" to scalarFixture()),
+            "name" to scalarFixture(),
+            "lines" to arrayFixture(objectFixture("ownerId" to scalarFixture())),
+            "events" to arrayFixture(objectFixture("name" to scalarFixture())),
+        )
+        val events = boundSchemaFixture(root, model = QueryModel.EVENTS)
+        fun filter(filter: FilterExpression) = QueryAdmission.Trusted.count(CountQuery(filter), events).query.filter
+        filter(ExistsFilter(QueryField("ownerId"))).assert().isEqualTo(MatchAllFilter)
+        filter(NotExistsFilter(QueryField("ownerId"))).assert().isEqualTo(MatchNoneFilter)
+        filter(ExistsFilter(QueryField("access"))).assert().isEqualTo(MatchAllFilter)
+        // A path below one, a payload field and an element's field of the same name keep their presence.
+        (filter(ExistsFilter(QueryField("access.region"))) is ExistsFilter).assert().isTrue()
+        (filter(NotExistsFilter(QueryField("name"))) is NotExistsFilter).assert().isTrue()
+        val element = ElementMatchFilter(QueryField("lines"), ExistsFilter(QueryField("ownerId")))
+        (filter(element) is ElementMatchFilter).assert().isTrue()
+        // The field is checked first, and refused as any other: one the model lacks, one it cannot ask presence of.
+        assertThrows<QuerySchemaValidationException> { filter(NotExistsFilter(QueryField("nosuch"))) }
+            .violation.assert().isEqualTo(QueryViolation.UnknownField(QueryField("nosuch")))
+        val absent =
+            boundSchemaFixture(root, model = QueryModel.EVENTS, fieldCapabilities = setOf(QueryCapability.SORT))
+        assertThrows<QuerySchemaValidationException> {
+            QueryAdmission.Trusted.count(CountQuery(ExistsFilter(QueryField("ownerId"))), absent)
+        }
+        // The snapshot model keeps its presence (see the issue filed from #7587).
+        val snapshots = boundSchemaFixture(root)
+        val ownerExists = QueryAdmission.Trusted.count(CountQuery(ExistsFilter(QueryField("ownerId"))), snapshots)
+        (ownerExists.query.filter is ExistsFilter).assert().isTrue()
     }
 
     @Test

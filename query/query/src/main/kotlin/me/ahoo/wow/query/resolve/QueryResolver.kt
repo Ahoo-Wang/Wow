@@ -398,6 +398,7 @@ internal class QueryResolver(
             at.trusted,
         )
         requireWellFormedText(expression, reference.logical)
+        streamField(expression, reference, at.scope)?.let { return it }
         val rule = expression.spec.valueRule
         var temporal: Temporal? = null
         when (rule) {
@@ -427,6 +428,22 @@ internal class QueryResolver(
         val lowered =
             normalizer.lower(expression.withPredicateField(reference.name), now, temporal, reference.logical, date)
         return registered(lowered, reference, at.scope)
+    }
+
+    /**
+     * `EXISTS` true and `NOT_EXISTS` false of a field every stream's record holds
+     * ([EventsQueryModelProfile.systemDeclaration]: its owner, space, operator and access among them), null where the
+     * stream has none, as the reference reads it (#7587): a store that leaves a null out (MongoDB), indexes none for
+     * it (Elasticsearch) or keeps it in a nullable column (PostgreSQL's access) would answer whether it has a value,
+     * which `IS_NULL` and `IS_NOT_NULL` ask. `null` for any other predicate, model or field, a path below one included
+     * (`access.region`), so the field is still checked, and refused, as any other first.
+     */
+    private fun streamField(expression: FilterExpression, reference: Reference, scope: Scope): FilterExpression? {
+        if (expression !is ExistsFilter && expression !is NotExistsFilter) return null
+        if (scope.logical != null) return null
+        val profile = schema.profile as? EventsQueryModelProfile ?: return null
+        if (reference.logical !in profile.systemDeclaration.fields) return null
+        return if (expression is ExistsFilter) MatchAllFilter else MatchNoneFilter
     }
 
     /** Registers each predicate [lowered] consists of, for the capability that predicate itself requires. */

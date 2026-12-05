@@ -18,8 +18,12 @@ import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.ElementMatchFilter
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ExistsFilter
+import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotExistsFilter
+import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.tck.EventQueryBackendSpec.Companion.T0
 import me.ahoo.wow.query.tck.EventQueryBackendSpec.Companion.TENANT
@@ -63,8 +67,19 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
                         listOf(
                             "exists $name ${fixture.keys(ExistsFilter(field))}",
                             "not-exists $name ${fixture.keys(NotExistsFilter(field))}",
+                            "nor-exists $name ${fixture.keys(NorFilter(listOf(ExistsFilter(field))))}",
+                            "or $name ${fixture.keys(OrFilter(listOf(NotExistsFilter(field), EqualFilter(ID, "all"))))}",
                         )
-                    }
+                    } + listOf(
+                        // The field is checked first: one the model lacks, and one inside an event, are refused.
+                        "unknown " + outcome(answerOf { fixture.keys(ExistsFilter(QueryField("nosuch"))) }),
+                        "in-events " + outcome(
+                            answerOf {
+                                val owner = ExistsFilter(QueryField(EventStreamFields.OWNER_ID))
+                                fixture.keys(ElementMatchFilter(QueryField(EventStreamFields.EVENTS), owner))
+                            },
+                        ),
+                    )
                 }
             }
         }
@@ -118,10 +133,18 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
             EventStreamFields.ACCESS,
         )
 
+        /** A stream's aggregate id, which the OR cells compare beside a field's presence. */
+        val ID = QueryField(EventStreamFields.AGGREGATE_ID)
+
+        /** The cells whose field is refused before its presence is read, as on `main`. */
+        val REFUSED_FIELDS = listOf("unknown refused unknown-field", "in-events refused unknown-field")
+
         /** `exists` true and `not-exists` false of each of the four, over a stream with none and one with all. */
         val EXPECTED: Map<String, QueryAnswer> = mapOf(
             STREAM_FIELDS.key to QueryAnswer.Rows(
-                FIELDS.flatMap { listOf("exists $it [all@1, none@1]", "not-exists $it []") },
+                FIELDS.flatMap {
+                    listOf("exists $it [all@1, none@1]", "not-exists $it []", "nor-exists $it []", "or $it [all@1]")
+                } + REFUSED_FIELDS,
             ),
             // a (the other tenant's) before b: ANY and FIRST answer a's command, LAST b's at its greater version.
             TIES_ACROSS_TENANTS.key to QueryAnswer.Rows(
@@ -130,35 +153,6 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
         )
 
         /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
-        val KNOWN: List<KnownDifference<QueryAnswer>> = listOf(
-            // PostgreSQL compares its nullable access column IS NOT NULL.
-            KnownDifference(STREAM_FIELDS.key, WowColumns.POSTGRES, 7587, answer(absentAccess = true)),
-            // MongoDB's log leaves the four out of a stream that has none, and compiles exists to $exists.
-            KnownDifference(
-                STREAM_FIELDS.key,
-                WowColumns.MONGO,
-                7587,
-                answer(absentAccess = true, absentScalars = true),
-            ),
-            // Elasticsearch indexes no value for a null (added to #7587, whose decision covers every backend).
-            KnownDifference(
-                STREAM_FIELDS.key,
-                WowColumns.ELASTICSEARCH,
-                7587,
-                answer(absentAccess = true, absentScalars = true),
-            ),
-        )
-
-        /** The answer where [absentScalars] (owner, space, operator) and [absentAccess] do not exist on `none`. */
-        private fun answer(absentAccess: Boolean = false, absentScalars: Boolean = false) = QueryAnswer.Rows(
-            FIELDS.flatMap { field ->
-                val absent = if (field == EventStreamFields.ACCESS) absentAccess else absentScalars
-                if (absent) {
-                    listOf("exists $field [all@1]", "not-exists $field [none@1]")
-                } else {
-                    listOf("exists $field [all@1, none@1]", "not-exists $field []")
-                }
-            },
-        )
+        val KNOWN: List<KnownDifference<QueryAnswer>> = emptyList()
     }
 }
