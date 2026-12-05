@@ -50,9 +50,11 @@ import {
 } from '../../model/index.js';
 import {
   filterFields,
+  isDateTimeFilterValue,
   isReferenceFilterValue,
   issue,
   readInstant,
+  resolveDateTimeRange,
   type FieldKindRegistry,
 } from '../../filter/index.js';
 import { drillGroups, type DrilledGroup } from '../../analysis/index.js';
@@ -179,17 +181,23 @@ export class PanelPresses {
    */
   pressed(panelId: string, row: RecordData): boolean {
     const found = this.panelOf(panelId);
+    // Without the panel's runtime no group reads (`pressedOn`); with it,
+    // its zone is the one its runs read a wall-clock window in (#7987).
+    const child = this.host.child(panelId);
     const current = this.host.filters();
-    if (!found || !current.from) return false;
+    if (!found || !child || !current.from) return false;
     const byName = new Map(
       filtersOf(this.host.applied()).map(field => [field.name, field]),
     );
+    const { timeZone } = child.environment;
     return bindingsOf(found.panel).some(binding => {
       const filter = byName.get(binding.dashboardField);
       if (!filter || current.from?.[filter.name] !== panelId) return false;
       const value = this.valueOf(panelId, filter, binding.panelField, row);
       const held = current.values[filter.name];
-      return value !== null && (dequal(held, value) || within(value, held));
+      return (
+        value !== null && (dequal(held, value) || within(value, held, timeZone))
+      );
     });
   }
 
@@ -501,28 +509,33 @@ function filterValueOf(
 /**
  * Whether a date filter's value lies inside another's: a bucket inside the
  * span a brush set. Only two absolute windows compare; anything else is not
- * inside.
+ * inside. Each is read as the panel's runs read it (`resolveDateTimeRange`,
+ * #7987): a wall-clock bound in `timeZone` or the zone the window pins, a
+ * date-only end through the end of its day. A host's address may hand back
+ * such a window, and `Date.parse` read it at UTC or on the machine's clock.
  */
-function within(inner: FilterValue, outer: FilterValue | undefined): boolean {
-  const a = absoluteWindow(inner);
-  const b = absoluteWindow(outer);
+function within(
+  inner: FilterValue,
+  outer: FilterValue | undefined,
+  timeZone: string,
+): boolean {
+  const a = absoluteWindow(inner, timeZone);
+  const b = absoluteWindow(outer, timeZone);
   return a !== null && b !== null && a.from >= b.from && a.to <= b.to;
 }
 
 function absoluteWindow(
   value: FilterValue | undefined,
+  timeZone: string,
 ): { from: number; to: number } | null {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    return null;
-  const window = value as { type?: unknown; from?: unknown; to?: unknown };
-  if (
-    window.type !== 'absolute' ||
-    typeof window.from !== 'string' ||
-    typeof window.to !== 'string'
-  )
-    return null;
-  const from = Date.parse(window.from);
-  const to = Date.parse(window.to);
+  if (!isDateTimeFilterValue(value) || value.type !== 'absolute') return null;
+  // An absolute window reads no clock, so the moment is never asked. A
+  // held one has passed the board's validator, which refuses a zone no
+  // runtime knows before it could be read in it here.
+  const range = resolveDateTimeRange(value, new Date(0), timeZone);
+  const from = Date.parse(range.from);
+  // An open end is no window to lie inside.
+  const to = range.to === undefined ? NaN : Date.parse(range.to);
   return Number.isNaN(from) || Number.isNaN(to) ? null : { from, to };
 }
 

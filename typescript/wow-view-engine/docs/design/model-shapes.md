@@ -204,7 +204,9 @@ type DateTimeFilterValue =
       // 不含 `to` 即上界开放；`timeZone` 仅覆盖本条件的解析时区。
       // 两端照编译器的读法比较，在每个可能的时区都是终点早于起点才报
       // `filter.value.inverted-range`（校验时不知道运行时的时区，钉了 `timeZone`
-      // 就只看它；`invertedInEveryZone`，#7902）。
+      // 就只看它；`invertedInEveryZone`，#7902）。比的是编译器发出去的值：
+      // 按天存的日期字段比两端落在哪天，秒级 epoch 字段比到秒，同一天、同一秒
+      // 内先后颠倒的两端是一段（#7987）。
       from: string;
       to?: string;
       timeZone?: string;
