@@ -95,9 +95,12 @@ class TargetCheckpointStoreTest {
             val paused = TargetCheckpointRepository(table, "m", held(CheckpointRole.IMPORT to 1))
             val pausedKeys = TargetImportedKeys(table, "m", held(CheckpointRole.IMPORT to 1), pageSize = 2)
             runBlocking { pausedKeys.add(listOf(KEY, KEY.copy(key = "no-2"), KEY.copy(key = "no-3"))) }
-            TargetCheckpointRepository(table, "m", held(CheckpointRole.IMPORT to 2))
-                .update { it.with(CART, AggregateCheckpoint(startedAt = 2)) }
-            assertThrows<MigrationException> { paused.update { it } }.message.assert().describedAs(backend.name)
+            runBlocking {
+                TargetCheckpointRepository(table, "m", held(CheckpointRole.IMPORT to 2))
+                    .update { it.with(CART, AggregateCheckpoint(startedAt = 2)) }
+            }
+            assertThrows<MigrationException> { runBlocking { paused.update { it } } }.message.assert()
+                .describedAs(backend.name)
                 .contains("(lease epoch 2, this run's 1)")
             assertThrows<MigrationException> { runBlocking { pausedKeys.add(listOf(KEY.copy(key = "no-4"))) } }
             assertThrows<MigrationException> { runBlocking { pausedKeys.retain("order_no") { false } } }

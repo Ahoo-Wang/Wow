@@ -17,7 +17,12 @@ import type {
   RecordData,
   SankeySpec,
 } from '../model/index.js';
-import { measure, seriesKey, UNMEASURED } from './chartRows.js';
+import {
+  rowReader,
+  seriesKey,
+  UNMEASURED,
+  type RowReader,
+} from './chartRows.js';
 import { forwardInTime, timeGroup } from './timeAxis.js';
 
 /**
@@ -60,11 +65,14 @@ export interface HierarchyData {
 /**
  * The rows with a size, in the order a level is laid out: largest first,
  * which is how a part-of-whole reads — except over time, which runs
- * forward, as every time axis does.
+ * forward, as every time axis does. `read` is the question's
+ * (`rowReader`): a bucket the source answered empty is its known 0, a
+ * number not above zero, and no row with no number.
  */
 function sized(
   spec: { levels: readonly string[]; value: string },
   rows: readonly RecordData[],
+  read: RowReader,
 ): {
   drawn: { row: RecordData; value: number }[];
   omitted: number;
@@ -74,7 +82,7 @@ function sized(
   const drawn: { row: RecordData; value: number }[] = [];
   const unmeasured: RecordData[] = [];
   for (const row of rows) {
-    const value = measure(row, spec.value);
+    const value = read(row, spec.value);
     if (value === UNMEASURED) unmeasured.push(row);
     if (value === UNMEASURED || !(value > 0)) omitted += 1;
     else drawn.push({ row, value });
@@ -98,7 +106,7 @@ export function shapeHierarchy(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
 ): HierarchyData {
-  const { drawn, omitted, unmeasured } = sized(spec, rows);
+  const { drawn, omitted, unmeasured } = sized(spec, rows, rowReader(config));
   type Building = HierarchyNode & { parts?: Map<string, Building> };
   const roots = new Map<string, Building>();
   for (const { row, value } of drawn) {
@@ -199,7 +207,7 @@ export function shapeSankey(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
 ): SankeyData {
-  const { drawn, omitted, unmeasured } = sized(spec, rows);
+  const { drawn, omitted, unmeasured } = sized(spec, rows, rowReader(config));
   const levels = spec.levels.map(
     () => new Map<string, { group: unknown; into: number; out: number }>(),
   );

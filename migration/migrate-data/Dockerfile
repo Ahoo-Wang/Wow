@@ -36,7 +36,8 @@ WORKDIR ${WORK_HOME}
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError"
 
 USER 10001
-# The start script execs the JVM, so it receives the signal: a tail ends after its current pass.
+# The start script execs the JVM, so it receives the signal: a tail ends after its current pass, and import, compare,
+# snapshot and export where they have recorded a page, printing STOPPED; the JVM then exits with 143.
 STOPSIGNAL SIGTERM
 
 ENTRYPOINT ["bin/migrate-data"]

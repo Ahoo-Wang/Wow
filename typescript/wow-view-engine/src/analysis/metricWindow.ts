@@ -18,11 +18,12 @@ import type {
   RecordData,
 } from '../model/index.js';
 import {
+  AggregationGroupTypes,
   AggregationMetricTypes,
   DerivedExpressionTypes,
 } from '../model/index.js';
 import { filterFields } from '../filter/index.js';
-import { appliedWindow } from './timeAxis.js';
+import { appliedWindow, bucketSpan, type DateGroup } from './timeAxis.js';
 import { withProjectedNulls } from './chartRows.js';
 
 /**
@@ -80,24 +81,91 @@ export function metricReach(
 /**
  * `rows` with every metric out of the question's dates (`metricReach`)
  * read as null: it was not measured over any of them, and its 0 is no
- * number of the period it names. The nulls are marked as the projection's
- * (`withProjectedNulls`), so a bucket the source filled does not read one
- * as its known 0.
+ * number of the period it names; and each metric its row's own bucket puts
+ * out of reach (`inBucket`, `bucketReach`). The nulls are marked as the
+ * projection's (`withProjectedNulls`), so a bucket the source filled does
+ * not read one as its known 0.
  */
 export function withoutOutOfReach(
   rows: readonly RecordData[],
   reach: ReadonlyMap<string, MetricReach>,
+  inBucket: (row: RecordData) => readonly string[],
 ): RecordData[] {
   const out = [...reach]
     .filter(([, how]) => how === 'out')
     .map(([alias]) => alias);
-  if (out.length === 0) return [...rows];
   return rows.map(row =>
     withProjectedNulls(
       row,
-      out.filter(alias => alias in row),
+      [...new Set([...out, ...inBucket(row)])].filter(alias => alias in row),
     ),
   );
+}
+
+/**
+ * The metrics each row's own date bucket puts out of reach: where the rows
+ * are grouped by a date bucket of a field a metric's own conditions pin,
+ * a bucket wholly outside the metric's window (`appliedWindow`, at the
+ * moment the question was asked) counted nothing of what the metric names
+ * — 「上月销售额」 on a day of this month — and its 0 is no number of that
+ * day (#7970). A derived metric is out where an operand is. A bucket the
+ * window only cuts short is still measured, as a clipped whole is; a metric
+ * out of the whole question's dates is `withoutOutOfReach`'s already.
+ * A row needs only its date buckets: a hole the kernel places reads so
+ * too, and is no known 0 of such a metric. Nothing without that moment.
+ */
+export function bucketReach(
+  config: AnalysisViewConfig,
+  context: { now?: Date; timeZone: string },
+): (row: RecordData) => string[] {
+  const { now, timeZone } = context;
+  const buckets = config.groups.filter(
+    (group): group is DateGroup =>
+      group.type === AggregationGroupTypes.DATE_HISTOGRAM,
+  );
+  if (!now || buckets.length === 0 || !Array.isArray(config.metrics))
+    return () => [];
+  const windows = config.metrics.flatMap(metric => {
+    const own = metricFilter(metric);
+    if (!own) return [];
+    const fields = new Set(filterFields(own));
+    const pinned = buckets.flatMap(group => {
+      if (!fields.has(group.field)) return [];
+      const window = appliedWindow(own, group.field, now, timeZone);
+      return window.from === null && window.to === null
+        ? []
+        : [{ group, window }];
+    });
+    return pinned.length > 0 ? [{ alias: metric.alias, pinned }] : [];
+  });
+  if (windows.length === 0) return () => [];
+  const derived = config.metrics.filter(
+    metric => metric.type === AggregationMetricTypes.DERIVED,
+  );
+  return row => {
+    const out = new Set(
+      windows
+        .filter(({ pinned }) =>
+          pinned.some(({ group, window }) => {
+            const span = bucketSpan(group, row[group.alias], timeZone);
+            return (
+              span !== undefined &&
+              ((window.to !== null && window.to <= span.from) ||
+                (window.from !== null && window.from >= span.to))
+            );
+          }),
+        )
+        .map(({ alias }) => alias),
+    );
+    if (out.size === 0) return [];
+    for (const metric of derived)
+      if (
+        metric.type === AggregationMetricTypes.DERIVED &&
+        [...operands(metric.expression)].some(alias => out.has(alias))
+      )
+        out.add(metric.alias);
+    return [...out];
+  };
 }
 
 function metricFilter(

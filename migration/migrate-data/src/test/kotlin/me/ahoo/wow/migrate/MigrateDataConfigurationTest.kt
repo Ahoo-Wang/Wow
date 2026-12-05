@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestTree
@@ -142,7 +143,7 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
     }
 
     @Test
-    fun `a MongoDB target manages its collections as the nodes do, by auto unless it says otherwise`() {
+    fun `a MongoDB target manages its collections as the nodes do, by auto unless it says otherwise`(): Unit = runBlocking {
         val mongo = TargetConfig("mongo", uri = "mongodb://localhost", database = "wow")
         mongo.ddl().assert().isEqualTo(Ddl.AUTO)
         mongo.sharding().assert().isEqualTo(MongoSharding.AUTO)
@@ -165,7 +166,7 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
     }
 
     @Test
-    fun `without a compensation database there is no failure ledger to write`() {
+    fun `without a compensation database there is no failure ledger to write`(): Unit = runBlocking {
         ConfiguredConnections(MigrationConfig.read(config())).use { configured ->
             configured.compensation.assert().isNull()
             assertThrows<MigrationException> { configured.failureLedger() }
@@ -177,15 +178,15 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
 
             override val snapshots: NineXSnapshotSource get() = nineXSnapshots
 
-            override fun logOf(context: String): EventLog = log
+            override suspend fun logOf(context: String): EventLog = log
 
-            override fun snapshotStoreOf(context: String): SnapshotStore = store
+            override suspend fun snapshotStoreOf(context: String): SnapshotStore = store
 
             override val reservations: NineXReservationSource get() = prepared
 
-            override fun reservationStore(): ReservationStore = reservationStore
+            override suspend fun reservationStore(): ReservationStore = reservationStore
 
-            override fun checkpointStore(): CheckpointStore = checkpointStore
+            override suspend fun checkpointStore(): CheckpointStore = checkpointStore
 
             override fun close() = Unit
         }

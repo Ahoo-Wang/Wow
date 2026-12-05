@@ -16,7 +16,7 @@ import type {
   RecordData,
   WaterfallSpec,
 } from '../model/index.js';
-import { measure, rowReader, UNMEASURED } from './chartRows.js';
+import { rowReader, UNMEASURED, wholeReader } from './chartRows.js';
 import { forwardInTime, timeGroup } from './timeAxis.js';
 
 /** One step of a waterfall: its group, its change, and where it floats. */
@@ -130,7 +130,14 @@ export function shapeWaterfall(
     steps,
     ...(spec.total === false
       ? {}
-      : totalOf(running, measured < steps.length, measured, totals, spec)),
+      : totalOf(
+          running,
+          measured < steps.length,
+          measured,
+          totals,
+          spec,
+          config,
+        )),
   };
 }
 
@@ -146,12 +153,14 @@ function totalOf(
   measured: number,
   totals: RecordData | undefined,
   spec: WaterfallSpec,
+  config: AnalysisViewConfig,
 ): Pick<
   WaterfallData,
   'total' | 'totalWhole' | 'totalPartial' | 'totalUnmeasured'
 > {
   if (!stepped) return { total: sum };
-  const whole = totals === undefined ? UNMEASURED : measure(totals, spec.value);
+  const whole =
+    totals === undefined ? UNMEASURED : wholeReader(config)(totals, spec.value);
   if (whole !== UNMEASURED) return { total: whole, totalWhole: true };
   return measured > 0
     ? { total: sum, totalPartial: true }

@@ -24,11 +24,13 @@ import java.time.ZoneId
  * `compare` ([MigrateData]): each 9.x snapshot against the V10 state rebuilt at its version ([StateComparison]), the
  * log against what 9.x committed since the import ([ImportCoverage]), the reserved keys ([ReservationComparison]) and
  * the parked entries ([CompensationComparison]), then the verdict it prints and its exit code. It writes to [out], and
- * rebuilds states with the [models] of a configuration.
+ * rebuilds states with the [models] of a configuration. Each stops at a settled page once [running] says its stop
+ * signal came ([stopIfAsked]).
  */
 internal class CompareCommand(
     private val out: PrintStream,
     private val models: (MigrationConfig) -> MigrationModels,
+    private val running: () -> Boolean = { true },
 ) {
     suspend fun compare(
         plan: MigrationPlan,
@@ -114,6 +116,7 @@ internal class CompareCommand(
             checkpoints = checkpoints,
             options = compareOptions(config, sample, restart),
             report = out::println,
+            running = running,
         )
         return plan.aggregates.keys.map { comparison.compare(it) }
     }
@@ -122,12 +125,13 @@ internal class CompareCommand(
      * The options of a comparison of [sample] percent: compared again since the last comparison, it reads 9.x
      * from before then by the final pass's look-back window, which sizes the 9.x nodes' clock skew.
      */
-    private fun compareOptions(config: MigrationConfig, sample: Int, restart: Boolean) = CompareOptions(
+    private suspend fun compareOptions(config: MigrationConfig, sample: Int, restart: Boolean) = CompareOptions(
         pageSize = config.pageSize,
         concurrency = config.concurrency,
         sample = sample,
         restart = restart,
-        fingerprint = ComparisonFingerprint.of(config, sample),
+        // It reads every file of the class path and the Manifests the configuration names.
+        fingerprint = blocking { ComparisonFingerprint.of(config, sample) },
         lookbackMillis = config.final.lookbackMillis,
     )
 
@@ -146,6 +150,7 @@ internal class CompareCommand(
             pageSize = config.pageSize,
             report = out::println,
             imported = keys,
+            running = running,
         )
         return plan.reservations.keys.map { reservations.compare(it) }.filterNot { it.passed }
     }
@@ -171,6 +176,7 @@ internal class CompareCommand(
                 restart = restart,
             ),
             report = out::println,
+            running = running,
         )
         return plan.aggregates.keys.map { coverage.check(it) }.filterNot { it.passed }
     }
@@ -198,6 +204,7 @@ internal class CompareCommand(
             ledger = connections::failureLedger,
             pageSize = config.pageSize,
             report = out::println,
+            running = running,
         ).compare()
     }
 }

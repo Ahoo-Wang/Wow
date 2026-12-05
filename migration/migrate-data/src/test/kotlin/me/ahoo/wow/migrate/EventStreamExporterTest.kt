@@ -38,7 +38,7 @@ class EventStreamExporterTest {
     private val converter = StreamConverter(NineXExample.plan) { NineXExample.IMPORTED_AT }
 
     private fun exporter(options: ExportOptions = ExportOptions(pageSize = 2), into: NineXEventTarget = target) =
-        EventStreamExporter(NineXExample.plan, { log }, into, checkpoints, options, { 1_000L }) { reports += it }
+        EventStreamExporter(NineXExample.plan, { log }, into, checkpoints, options, { 1_000L }, { reports += it })
 
     @BeforeEach
     fun imported(): Unit = runTest {

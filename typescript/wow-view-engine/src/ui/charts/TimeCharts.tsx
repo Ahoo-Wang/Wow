@@ -66,6 +66,7 @@ export function TimeCharts({
         pickable,
         highlight,
         other,
+        none: messages.label('label.summary.unavailable'),
         ongoing: (period: string) =>
           messages.label('label.chart.ongoing', { period }),
       };

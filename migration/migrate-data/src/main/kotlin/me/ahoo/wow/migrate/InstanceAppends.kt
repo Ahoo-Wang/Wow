@@ -48,7 +48,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class InstanceAppends(
     private val source: NineXEventSource,
-    private val logOf: (String) -> EventLog,
+    private val logOf: suspend (String) -> EventLog,
     private val converter: StreamConverter,
     private val options: ImportOptions,
     private val cutover: CutoverRecorder? = null,

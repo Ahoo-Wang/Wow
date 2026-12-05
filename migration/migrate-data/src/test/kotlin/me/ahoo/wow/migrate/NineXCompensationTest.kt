@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.manifest.ContextManifest
@@ -100,7 +101,7 @@ class NineXCompensationTest {
     }
 
     @Test
-    fun `an execution on an instance the map excludes is not parked, naming the exclusion`() {
+    fun `an execution on an instance the map excludes is not parked, naming the exclusion`(): Unit = runBlocking {
         val execution = NineXCompensationExample.execution(1)
         NineXCompensationExample.plan.compensation.parkedOf(execution) { 0 }.assert()
             .isInstanceOf(ParkedTarget.Parked::class.java)

@@ -296,8 +296,16 @@ export function readThemeRiver(
     ],
     rows: data.times.map((time, at) => [
       ctx.label(river?.x, time),
+      // A point the river guessed at 0 has no number to read (#7949).
       ...streams.map((_stream, index) =>
-        number(data.values[at]?.[index] ?? 0, ctx, undefined, river?.value),
+        number(
+          data.guessed?.[at]?.[index] === true
+            ? null
+            : (data.values[at]?.[index] ?? 0),
+          ctx,
+          undefined,
+          river?.value,
+        ),
       ),
     ]),
   };

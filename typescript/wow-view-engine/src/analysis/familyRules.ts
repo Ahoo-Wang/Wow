@@ -218,7 +218,7 @@ export const FAMILY_RULES = Object.freeze({
       ...chart,
       cartesian: cartesianSlots(chart.cartesian, shape, chart.type),
     }),
-    shape: (chart, { config, rows, context, timeZone }) =>
+    shape: (chart, { config, rows, totals, context, timeZone }) =>
       chart.cartesian &&
       withUnfinished(
         shapeCartesian(
@@ -230,6 +230,7 @@ export const FAMILY_RULES = Object.freeze({
           context.cutShort,
           context.splitWhole,
           context.now,
+          totals,
         ),
         data =>
           data.timeline === true
@@ -414,7 +415,8 @@ export const FAMILY_RULES = Object.freeze({
       ...chart,
       gauge: gaugeSlots(chart.gauge, shape),
     }),
-    shape: (chart, { rows }) => chart.gauge && shapeGauge(chart.gauge, rows),
+    shape: (chart, { config, rows }) =>
+      chart.gauge && shapeGauge(chart.gauge, rows, rowReader(config)),
     validate: gaugeIssues,
     boundTo: UNBOUND,
   },
@@ -493,7 +495,7 @@ export const FAMILY_RULES = Object.freeze({
     shape: (chart, { config, rows, context, timeZone }) =>
       chart.themeRiver &&
       withUnfinished(
-        shapeThemeRiver(chart.themeRiver, config, rows, timeZone),
+        shapeThemeRiver(chart.themeRiver, config, rows, timeZone, context.now),
         data =>
           unfinishedBucket(
             config,

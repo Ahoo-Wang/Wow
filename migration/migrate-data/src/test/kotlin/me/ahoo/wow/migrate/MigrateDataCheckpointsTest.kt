@@ -87,7 +87,7 @@ internal class MigrateDataCheckpointsTest : MigrateDataFixtures() {
         }
 
     @Test
-    fun `a checkpoint kept in the target has a name of its own`() {
+    fun `a checkpoint kept in the target has a name of its own`(): Unit = runBlocking {
         assertThrows<IllegalArgumentException> {
             MigrationConfig(
                 map = "m",
@@ -105,7 +105,7 @@ internal class MigrateDataCheckpointsTest : MigrateDataFixtures() {
     }
 
     @Test
-    fun `checkpoints keep in a file, replaced whole`() {
+    fun `checkpoints keep in a file, replaced whole`(): Unit = runBlocking {
         val path = directory.resolve("checkpoint.json")
         val repository = FileCheckpointRepository(path)
         repository.load().aggregates.assert().isEmpty()

@@ -24,7 +24,8 @@ import java.io.PrintStream
  * The passes that write the 9.x history into V10 ([MigrateData]'s `import` and `tail`), each in its order: the
  * streams of every aggregate, then where the imported history ends in each log ([recordCutover]: where the pass's
  * import ended, which the importer also records as it goes), then the reservations and the compensation. They write
- * to [out]; the tail goes on while [running].
+ * to [out]; the tail goes on while [running], and the other passes stop at a settled page once it says the stop signal
+ * came ([stopIfAsked]).
  */
 internal class ImportPasses(
     private val out: PrintStream,
@@ -55,6 +56,7 @@ internal class ImportPasses(
             progress = { out.println(it.render()) },
             report = out::println,
             imported = keys,
+            running = running,
         )
         plan.reservations.keys.forEach { reservations.importAll(it) }
         connections.compensation?.let { compensation ->
@@ -67,6 +69,7 @@ internal class ImportPasses(
                 options = config.options(dryRun, RESTART in options),
                 progress = { out.println(it.render()) },
                 report = out::println,
+                running = running,
             ).importAll()
         }
         out.println(if (dryRun) "Dry run done: nothing was appended." else "Import done.")
@@ -112,6 +115,7 @@ internal class ImportPasses(
             progress = { out.println(it.render()) },
             report = out::println,
             imported = keys,
+            running = running,
         ).let { reservations -> plan.reservations.keys.forEach { reservations.importAll(it) } }
         connections.compensation?.let { compensation ->
             CompensationImporter(
@@ -123,6 +127,7 @@ internal class ImportPasses(
                 options = config.options(restart = true),
                 progress = { out.println(it.render()) },
                 report = out::println,
+                running = running,
             ).importAll()
         }
         out.println(
@@ -141,9 +146,9 @@ internal class ImportPasses(
         val source = connections.source
         if (source is CommitTimeIndexed) {
             if (config.source.createCommitTimeIndex) {
-                plan.aggregates.keys.forEach(source::ensureCommitTimeIndex)
+                blocking { plan.aggregates.keys.forEach(source::ensureCommitTimeIndex) }
             }
-            val missing = source.missingCommitTimeIndexes(plan.aggregates.keys)
+            val missing = blocking { source.missingCommitTimeIndexes(plan.aggregates.keys) }
             if (missing.isNotEmpty()) {
                 out.println(missingIndexes(missing))
                 return FAILED
@@ -201,5 +206,6 @@ internal class ImportPasses(
         options = options,
         progress = { out.println(it.render()) },
         cutover = cutover,
+        running = running,
     )
 }

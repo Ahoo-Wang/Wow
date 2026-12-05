@@ -31,7 +31,7 @@ import type { FieldKindRegistry } from '../filter/index.js';
 import { analysisScope } from './capability.js';
 import { companionsReading } from './currency.js';
 import { withProjectedNulls } from './chartRows.js';
-import { metricReach, withoutOutOfReach } from './metricWindow.js';
+import { bucketReach, metricReach, withoutOutOfReach } from './metricWindow.js';
 import { hostTimeZone, ongoingBucket } from './timeAxis.js';
 import { shapeChart, type ChartData, type ShapeContext } from './chart.js';
 import { analysisProbeLimit } from './compile.js';
@@ -285,12 +285,17 @@ export function projectAnalysis(
   const currencies = metricCurrencies(definition, config);
   // A metric whose own dates miss the question's counted nothing of the
   // span it names: null, not a 0 that reads as a period with no sales.
-  const reach = metricReach(config, {
+  // And one whose own dates miss a bucket's counted nothing of that bucket.
+  const asked = {
     now: context.now,
     timeZone: context.timeZone ?? hostTimeZone(),
-  });
+  };
+  const reach = metricReach(config, asked);
+  const inBucket = bucketReach(config, asked);
   const settle = (rows: readonly RecordData[]) =>
-    withoutOutOfReach(rows, reach).map(row => settleRow(row, currencies));
+    withoutOutOfReach(rows, reach, inBucket).map(row =>
+      settleRow(row, currencies),
+    );
   const kept = cutShort(definition, config, settle(result), limits);
   const cut = { ...kept, rows: undatedLast(config, kept.rows) };
   const ongoingOf = (alias: string) => {

@@ -104,7 +104,7 @@ internal class CompensationPlan(
      * The V10 parked entry of the unresolved 9.x [execution], in the log partition [partitionOf] gives its
      * aggregate, or why there is none: the map excludes the instance it failed on, among others.
      */
-    fun parkedOf(execution: NineXExecutionFailed, partitionOf: (AggregateRef) -> Int): ParkedTarget {
+    suspend fun parkedOf(execution: NineXExecutionFailed, partitionOf: suspend (AggregateRef) -> Int): ParkedTarget {
         val subscription = subscriptionOf(execution.function)
             ?: return ParkedTarget.Unresolved("the 9.x processor ${execution.function.owner} has no subscription mapping")
         problemOf(subscription, execution.aggregate)?.let { return ParkedTarget.Unresolved(it) }
@@ -168,7 +168,7 @@ internal class CompensationPlan(
      * execution is still unresolved in 9.x, of a context this run migrates, and still parks that aggregate for that
      * subscription from that version. Null [execution]: 9.x no longer has it.
      */
-    fun stillParks(entry: ParkedAggregate, execution: NineXExecutionFailed?): Boolean {
+    suspend fun stillParks(entry: ParkedAggregate, execution: NineXExecutionFailed?): Boolean {
         if (execution == null || !execution.unresolved || !covers(execution.function)) {
             return false
         }
@@ -272,12 +272,13 @@ internal data class CompensationProgress(
 internal class CompensationImporter(
     private val source: NineXCompensationSource,
     private val plan: MigrationPlan,
-    private val logOf: (String) -> EventLog,
-    private val ledger: () -> FailureLedger,
+    private val logOf: suspend (String) -> EventLog,
+    private val ledger: suspend () -> FailureLedger,
     private val checkpoints: CheckpointRepository,
     private val options: ImportOptions = ImportOptions(),
     private val progress: (CompensationProgress) -> Unit = {},
     private val report: (String) -> Unit = {},
+    private val running: () -> Boolean = { true },
 ) {
     /** Imports the unresolved executions not yet imported, and marks the import complete. */
     suspend fun importAll(): CompensationProgress {
@@ -307,6 +308,10 @@ internal class CompensationImporter(
             checkpoints.update { it.with(checkpoint) }
             if (!checkpoint.completed) {
                 progress(checkpoint.progress())
+                stopIfAsked(running) {
+                    "the 9.x compensation imported up to the execution ${checkpoint.after}, " +
+                        importResumes(options.dryRun, options.restart)
+                }
             }
         }
         return checkpoint.progress().also(progress)
@@ -329,7 +334,8 @@ internal class CompensationImporter(
     }
 
     /** The partition of [ref] in its context's V10 log, as the runtime places it. */
-    private fun partitionOf(ref: AggregateRef): Int = Partitioner.partitionOf(ref, logOf(ref.type.context).partitions)
+    private suspend fun partitionOf(ref: AggregateRef): Int =
+        Partitioner.partitionOf(ref, logOf(ref.type.context).partitions)
 
     private suspend fun import(execution: NineXExecutionFailed): Outcome {
         val compensation = plan.compensation
@@ -401,10 +407,11 @@ internal data class CompensationComparisonResult(
 internal class CompensationComparison(
     private val source: NineXCompensationSource,
     private val plan: MigrationPlan,
-    private val logOf: (String) -> EventLog,
-    private val ledger: () -> FailureLedger,
+    private val logOf: suspend (String) -> EventLog,
+    private val ledger: suspend () -> FailureLedger,
     private val pageSize: Int,
     private val report: (String) -> Unit = {},
+    private val running: () -> Boolean = { true },
 ) {
     suspend fun compare(): CompensationComparisonResult {
         var result = CompensationComparisonResult(0, 0, 0)
@@ -413,6 +420,12 @@ internal class CompensationComparison(
             val page = blocking { source.unresolved(after, pageSize) }
             page.filter { plan.compensation.covers(it.function) }.forEach { result = compare(it, result) }
             after = page.lastOrNull()?.id
+            if (page.isNotEmpty()) {
+                stopIfAsked(running) {
+                    "the 9.x compensation compared up to the execution $after: its comparison records no position, so " +
+                        "the next compare compares it again from the first execution"
+                }
+            }
         } while (page.isNotEmpty())
         var stale = 0L
         plan.compensation.importedEntries(ledger(), source, pageSize) { entry, execution ->

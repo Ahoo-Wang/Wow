@@ -100,19 +100,27 @@ internal interface CheckpointLock {
 internal class FileCheckpointLocks(path: Path, private val holder: CheckpointHolder) {
     private val file: Path = path.toAbsolutePath().normalize()
 
-    /** Runs [block] holding [roles]; fails, naming the holder, when another run holds one of them. */
+    /**
+     * Runs [block] holding [roles]; fails, naming the holder, when another run holds one of them. The locks are taken
+     * and released inside [blocking], off the run's own thread.
+     */
     suspend fun <T> holding(roles: Set<CheckpointRole>, block: suspend (CheckpointLock) -> T): T {
         if (roles.isEmpty()) {
             return block(CheckpointLock.None)
         }
         val held = mutableListOf<Pair<FileChannel, FileLock>>()
         try {
-            roles.sorted().forEach { role -> held += lock(role) }
+            // Kept in the block: a lock taken while the run is cancelled is still released below.
+            roles.sorted().forEach { role -> blocking { held += lock(role) } }
             return block(CheckpointLock.None)
         } finally {
-            held.forEach { (channel, lock) ->
-                lock.release()
-                channel.close()
+            withContext(NonCancellable) {
+                blocking {
+                    held.forEach { (channel, lock) ->
+                        lock.release()
+                        channel.close()
+                    }
+                }
             }
         }
     }

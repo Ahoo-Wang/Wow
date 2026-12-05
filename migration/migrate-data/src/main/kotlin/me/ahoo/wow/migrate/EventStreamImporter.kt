@@ -45,12 +45,13 @@ import me.ahoo.wow.spi.log.EventLog
 internal class EventStreamImporter(
     private val source: NineXEventSource,
     private val plan: MigrationPlan,
-    private val logOf: (String) -> EventLog,
+    private val logOf: suspend (String) -> EventLog,
     private val checkpoints: CheckpointRepository,
     private val options: ImportOptions = ImportOptions(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val progress: (ImportProgress) -> Unit = {},
     private val cutover: CutoverRecorder? = null,
+    private val running: () -> Boolean = { true },
 ) {
     private val appends = InstanceAppends(source, logOf, StreamConverter(plan, clock), options, cutover)
 
@@ -207,6 +208,10 @@ internal class EventStreamImporter(
             update(aggregate) { it.withRange(index, moved) }
         }
         progress(stats.report(done = false))
+        stopIfAsked(running) {
+            "$aggregate's streams imported up to ${moved.after} in range ${index + 1} (each range up to its own page), " +
+                importResumes(options.dryRun, options.restart)
+        }
         return moved
     }
 
@@ -306,7 +311,7 @@ internal class EventStreamImporter(
      * the tail never ran, or its last pass ended more than [maxTailAgeMillis] ago, so it did not follow 9.x
      * continuously; null when it can. A final pass that cannot be the tail is `import --restart`.
      */
-    fun finalProblem(aggregate: NineXAggregate, maxTailAgeMillis: Long): String? {
+    suspend fun finalProblem(aggregate: NineXAggregate, maxTailAgeMillis: Long): String? {
         val checkpoint = checkpoints.load().of(aggregate)
         val tailedAt = checkpoint?.tailedAt
         return when {
@@ -320,7 +325,7 @@ internal class EventStreamImporter(
         }
     }
 
-    private fun save(aggregate: NineXAggregate, checkpoint: AggregateCheckpoint) {
+    private suspend fun save(aggregate: NineXAggregate, checkpoint: AggregateCheckpoint) {
         if (!options.dryRun) {
             checkpoints.update { it.with(aggregate, checkpoint) }
         }
@@ -330,7 +335,7 @@ internal class EventStreamImporter(
      * Saves [change] of [aggregate]'s checkpoint as it is kept, in one step: each range moves only its own position,
      * whatever the others have saved since.
      */
-    private fun update(aggregate: NineXAggregate, change: (AggregateCheckpoint) -> AggregateCheckpoint) {
+    private suspend fun update(aggregate: NineXAggregate, change: (AggregateCheckpoint) -> AggregateCheckpoint) {
         if (!options.dryRun) {
             checkpoints.update { saved -> saved.with(aggregate, change(saved.of(aggregate)!!)) }
         }

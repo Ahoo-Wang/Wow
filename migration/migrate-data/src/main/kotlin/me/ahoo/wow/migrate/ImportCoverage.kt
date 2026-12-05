@@ -89,10 +89,11 @@ internal data class CoverageReport(
 internal class ImportCoverage(
     private val source: NineXEventSource,
     private val plan: MigrationPlan,
-    private val logOf: (String) -> EventLog,
+    private val logOf: suspend (String) -> EventLog,
     private val checkpoints: CheckpointRepository,
     private val options: CoverageOptions = CoverageOptions(),
     private val report: (String) -> Unit = {},
+    private val running: () -> Boolean = { true },
 ) {
     /** Checks that the log holds the streams 9.x committed to [aggregate] since its full import started. */
     suspend fun check(aggregate: NineXAggregate): CoverageReport {
@@ -108,8 +109,9 @@ internal class ImportCoverage(
         }
         val log = logOf(plan.of(aggregate).target.context)
         val instances = HashSet<NineXAggregateId>()
+        // By instance, as the instances: one whose streams of the window fall on two pages is one instance missing.
+        val missing = HashSet<NineXAggregateId>()
         var streams = 0L
-        var missing = 0L
         var after: NineXPosition? = null
         while (true) {
             val read = blocking { source.committedSince(aggregate, from, after, options.pageSize) }
@@ -118,13 +120,21 @@ internal class ImportCoverage(
             val latest = page.filterNot { plan.excludes(aggregate, it.aggregateId.id) }.groupBy { it.aggregateId }
                 .values.map { versions -> versions.maxBy { it.version } }
             instances += latest.map { it.aggregateId }
-            missing += missingOf(aggregate, log, latest).onEach { report(it) }.size
-            if (page.isEmpty() || page.size < read.size || read.size < options.pageSize) {
+            missingOf(aggregate, log, latest).forEach { (id, line) ->
+                report(line)
+                missing += id
+            }
+            if (lastPage(read, page)) {
                 break
             }
             after = page.last().let { NineXPosition(it.createTime, it.id) }
+            stopIfAsked(running) {
+                "the check of $aggregate's imported streams at ${Instant.ofEpochMilli(after.createTime)}: it records " +
+                    "where it read only once it completes, so the next compare checks them again from " +
+                    Instant.ofEpochMilli(from)
+            }
         }
-        if (missing == 0L) {
+        if (missing.isEmpty()) {
             checkpoints.update { it.with(aggregate, CoverageCheckpoint(to)) }
         }
         return CoverageReport(
@@ -133,12 +143,23 @@ internal class ImportCoverage(
             to,
             streams,
             instances.size.toLong(),
-            missing
+            missing.size.toLong(),
         ).also { report(it.render()) }
     }
 
-    /** The `MISSING` line of each of [latest] the log does not hold, [ImportCoverage]'s concurrency at a time. */
-    private suspend fun missingOf(aggregate: NineXAggregate, log: EventLog, latest: List<NineXStream>): List<String> {
+    /** Whether [page], what of [read] is before the check's end, is the window's last. */
+    private fun lastPage(read: List<NineXStream>, page: List<NineXStream>): Boolean =
+        page.isEmpty() || page.size < read.size || read.size < options.pageSize
+
+    /**
+     * The `MISSING` line of each of [latest] the log does not hold, by its instance, [ImportCoverage]'s concurrency at
+     * a time.
+     */
+    private suspend fun missingOf(
+        aggregate: NineXAggregate,
+        log: EventLog,
+        latest: List<NineXStream>,
+    ): List<Pair<NineXAggregateId, String>> {
         val target = plan.of(aggregate).target
         val permits = Semaphore(options.concurrency)
         return coroutineScope {
@@ -153,9 +174,9 @@ internal class ImportCoverage(
                             else -> log.read(ref, 1, stream.version).lastOrNull()?.let { "v${it.version}" }
                                 ?: "none of its versions"
                         }?.let { holds ->
-                            "MISSING $aggregate ${stream.aggregateId} v${stream.version}: 9.x stream ${stream.id} " +
-                                "(command ${stream.commandId}), committed at ${Instant.ofEpochMilli(stream.createTime)}, " +
-                                "is not in the log, which holds $holds"
+                            stream.aggregateId to "MISSING $aggregate ${stream.aggregateId} v${stream.version}: 9.x " +
+                                "stream ${stream.id} (command ${stream.commandId}), committed at " +
+                                "${Instant.ofEpochMilli(stream.createTime)}, is not in the log, which holds $holds"
                         }
                     }
                 }

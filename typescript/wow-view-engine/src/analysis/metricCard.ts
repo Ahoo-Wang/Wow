@@ -29,6 +29,8 @@ import {
   measure,
   orNull,
   rowReader,
+  type RowReader,
+  wholeReader,
   UNMEASURED,
 } from './chartRows.js';
 import {
@@ -40,7 +42,7 @@ import {
   withoutHoles,
   type DateGroup,
 } from './timeAxis.js';
-import { metricReach } from './metricWindow.js';
+import { bucketReach, metricReach } from './metricWindow.js';
 import { isAdditiveMetric, readsOffSums } from './additive.js';
 import { yearAgoAlias } from './serverLines.js';
 import { narrowsGroups } from './top.js';
@@ -223,12 +225,23 @@ export function metricCard(
     : cut
       ? {}
       : whole || !axis
-        ? (totals ?? (wholeUnknown ? {} : summed(config, rows)))
+        ? (totals ??
+          (wholeUnknown
+            ? {}
+            : summed(config, rows, bucketReach(config, context))))
         : (last?.row ?? {});
 
-  const value = orNull(measure(headline, spec.metric));
+  // The ungrouped answer — the one row without a trend, the totals row
+  // over one — reads an additive metric it answered null over no records
+  // as its known 0 (`answeredEmpty`).
+  const read: RowReader = !trend
+    ? rowReader(config)
+    : totals !== undefined && headline === totals
+      ? wholeReader(config)
+      : measure;
+  const value = orNull(read(headline, spec.metric));
   const compare = spec.compare
-    ? orNull(measure(headline, spec.compare.metric))
+    ? orNull(read(headline, spec.compare.metric))
     : null;
   const reach = spec.compare
     ? metricReach(config, context)
@@ -353,6 +366,7 @@ function trendRows(
     return forward.map(row => knownEmpty(row, config, empty));
   }
   const absent = absenceReader(config, rows);
+  const outAt = bucketReach(config, context);
   return withoutHoles(
     forward,
     row => row[x],
@@ -360,10 +374,13 @@ function trendRows(
     timeZone,
     key => {
       const empty = absent({ [x]: key });
+      // Nor where the metric's own dates miss the bucket (`bucketReach`).
+      const out = outAt({ [x]: key });
       const hole: RecordData = { [x]: key };
       const filled = new Set<string>();
       for (const metric of config.metrics) {
-        const zero = empty && isAdditiveMetric(metric);
+        const zero =
+          empty && isAdditiveMetric(metric) && !out.includes(metric.alias);
         hole[metric.alias] = zero ? 0 : null;
         if (zero) filled.add(metric.alias);
       }
@@ -574,11 +591,14 @@ export function periodRollover(
  * whose buckets nothing measured — a sum of several currencies, a metric out
  * of the question's dates: the whole it would add up to is not known, and a
  * sum that read the bucket as 0 would be a number of something else. A
- * bucket the source answered as empty is its known 0 (`rowReader`).
+ * bucket the source answered as empty is its known 0 (`rowReader`). A
+ * bucket the metric's own dates miss adds nothing to it (`bucketReach`):
+ * its records are not the metric's, so its whole is the other buckets'.
  */
 function summed(
   config: AnalysisViewConfig,
   rows: readonly RecordData[],
+  outAt: (row: RecordData) => readonly string[],
 ): RecordData {
   const row: RecordData = {};
   const read = rowReader(config);
@@ -588,6 +608,7 @@ function summed(
   for (const metric of config.metrics) {
     if (isAdditiveMetric(metric))
       row[metric.alias] = rows.reduce<number | null>((sum, bucket) => {
+        if (outAt(bucket).includes(metric.alias)) return sum;
         const value = read(bucket, metric.alias);
         return sum === null || value === UNMEASURED ? null : sum + value;
       }, 0);

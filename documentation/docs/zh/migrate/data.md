@@ -153,7 +153,7 @@ Job 以工具的退出码结束。检查失败、用法错误和发现差异会�
 
 ## 4. 导入 {#_4-import}
 
-`import` 先再检查一次，然后导入每个已映射的聚合、预留键和未解决的补偿执行。它把进度记在检查点里，可以是文件，也可以是 V10 目标（[检查点](../reference/migrate-data#checkpoints)），所以中途停下的运行会从停下的地方继续，最多重复它当时在处理的几页。它在追加一页的同时读取下一页，并同时遍历 `readParallelism` 个 id 区间，每个区间是对 9.x 存储的一次独立扫描。追加是幂等的：已经在日志里的流不会写两次。它按 9.x 自己的 `(aggregateId, version)` 索引读取每个聚合，一次扫描读出一页实例连同它们的流，所以无论这一页在存储中的哪个位置，代价都一样。
+`import` 先再检查一次，然后导入每个已映射的聚合、预留键和未解决的补偿执行。它把进度记在检查点里，可以是文件，也可以是 V10 目标（[检查点](../reference/migrate-data#checkpoints)），所以中途停下的运行会从停下的地方继续，最多重复它当时在处理的几页。停止信号（`SIGTERM`、Ctrl-C）让 `import`、`compare`、`snapshot` 和 `export` 停在已记录进度的一页之后，并各自说明下一次运行从哪里继续（`STOPPED`）。它在追加一页的同时读取下一页，并同时遍历 `readParallelism` 个 id 区间，每个区间是对 9.x 存储的一次独立扫描。追加是幂等的：已经在日志里的流不会写两次。它按 9.x 自己的 `(aggregateId, version)` 索引读取每个聚合，一次扫描读出一页实例连同它们的流，所以无论这一页在存储中的哪个位置，代价都一样。
 
 **导入的流何时写入。** 导入的流以 9.x 的 `createTime` 作为提交时间，所以快照的事件时间和历史保留它们在 9.x 中的日期；导入写入它的时间记在它的 `wow.commit.written-at` 头信息里。订阅的延迟、从某个时刻开始的订阅，以及导入的流设下的定时，都从这个时间算起：导入之后，延迟衡量的是订阅落后于导入多少，而不是落后于 9.x 的历史多少（[从其他系统导入](../guide/importing#what-the-declared-time-changes)）。
 
@@ -203,7 +203,7 @@ MISSING view-store.view t0/0VZwlu3X00016xF v4: 9.x stream 0VZwlu3X00016xG (comma
 
 **在服务的时区下比对。** 用系统时区把日期换成时刻的状态，例如 `LocalDate.atStartOfDay(ZoneId.systemDefault())`，换一个时区重建就会得到另一个时刻：在 9.x 运行的时区下运行 `compare`（`-Duser.timezone` 或 `TZ`），V10 服务也必须这样运行。
 
-**中途停止的比对只在相同的输入上继续。** `compare` 每比完一页就记录进度，所以中途停止的运行会从停下的地方继续，并保留之前发现的差异。否则已经比对过的结果就不再成立，它会从第一个实例重新开始，并说明原因：`<aggregate> is compared in full again from the first instance: <reason>`。这些情况是：
+**中途停止的比对只在相同的输入上继续。** `compare` 每比完一页就记录进度，完整比对和再次比对都是如此，所以中途停止的运行会从停下的地方继续，并保留之前发现的差异。否则已经比对过的结果就不再成立，它会从第一个实例重新开始，并说明原因：`<aggregate> is compared in full again from the first instance: <reason>`。这些情况是：
 
 - 抽样比例与保存的比对不同，无论那次比对是中途停止还是已经完成；
 - 那次比对由更早的版本停止，它没有记录输入；

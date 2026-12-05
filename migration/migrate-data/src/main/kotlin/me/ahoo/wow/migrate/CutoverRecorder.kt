@@ -41,7 +41,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal class CutoverRecorder(
     private val contexts: Collection<String>,
-    private val store: () -> CheckpointStore,
+    private val store: suspend () -> CheckpointStore,
 ) {
     /** The last imported stream's sequence the import settled, by context and partition. */
     private val imported = ConcurrentHashMap<String, ConcurrentHashMap<Int, Long>>()

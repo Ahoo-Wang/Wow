@@ -37,6 +37,7 @@ import {
   timeGroup,
   withoutHoles,
 } from './timeAxis.js';
+import { bucketReach } from './metricWindow.js';
 import { deriveLines, type CartesianGap, type DerivedLine } from './derived.js';
 import {
   placeLines,
@@ -169,6 +170,8 @@ export function shapeCartesian(
   splitWhole?: readonly RecordData[],
   /** When the question was asked: the moment its conditions resolved at. */
   now?: Date,
+  /** The totals row, when it ran: what vouches for a line's currency. */
+  whole?: RecordData,
 ): CartesianData {
   const byX = new Map<unknown, Record<string, number | null>>();
   // A histogram the source filled itself (`dense`) answers an empty bucket
@@ -211,18 +214,25 @@ export function shapeCartesian(
   // the analyst knows the rows better than the rule, and a line broken where
   // they end is a drawing choice — the rows and the query are the same.
   const fills = spec.missing !== 'gap';
+  // A bucket a metric's own dates miss counted nothing it names, records or
+  // none: no known 0 of it there (`bucketReach`).
+  const outAt = bucketReach(config, { now, timeZone });
   const missing = (
     entry: (typeof series)[number],
     x: unknown,
-  ): number | null =>
-    fills &&
-    additive.has(entry.key) &&
-    absent({
+  ): number | null => {
+    // The bucket's keys, the split's too: a date group may be the split.
+    const at = {
       [spec.x]: x,
       ...(spec.splitBy === undefined ? {} : { [spec.splitBy]: entry.value }),
-    })
+    };
+    return fills &&
+      additive.has(entry.key) &&
+      !outAt(at).includes(entry.metric) &&
+      absent(at)
       ? 0
       : null;
+  };
 
   /** A point at `x`: the values measured, the rest filled and named so. */
   const pointAt = (
@@ -287,7 +297,7 @@ export function shapeCartesian(
   const crowded = data.series.length > CHART_COLOR_SLOTS;
   return {
     ...data,
-    ...drawnOver(config, data, cutShort, rows),
+    ...drawnOver(config, data, cutShort, rows, whole),
     ...(crowded ? { crowded: true as const } : {}),
   };
 }
@@ -343,11 +353,12 @@ function drawnOver(
   data: CartesianData,
   cutShort: boolean,
   rows: readonly RecordData[],
+  whole: RecordData | undefined,
 ): Partial<CartesianData> {
   const spec = config.chart.cartesian;
   if (!spec) return {};
   const placed = placeLines(spec, data);
-  const derived = deriveLines(config, data, cutShort, rows);
+  const derived = deriveLines(config, data, cutShort, rows, whole);
   // Asked for, or what a long row of bars writes in place of a number
   // over each (`peaksOnlyLabels`): the drawing decides which it draws.
   const extremes =

@@ -67,25 +67,25 @@ internal abstract class MigrateDataFixtures {
 
         override val snapshots: NineXSnapshotSource get() = nineXSnapshots
 
-        override fun logOf(context: String): EventLog = target ?: log
+        override suspend fun logOf(context: String): EventLog = target ?: log
 
-        override fun snapshotStoreOf(context: String): SnapshotStore = snapshotStore
+        override suspend fun snapshotStoreOf(context: String): SnapshotStore = snapshotStore
 
         override val reservations: NineXReservationSource get() = prepared
 
-        override fun reservationStore(): ReservationStore = reservationStore
+        override suspend fun reservationStore(): ReservationStore = reservationStore
 
-        override fun checkpointStore(): CheckpointStore = checkpointStore
+        override suspend fun checkpointStore(): CheckpointStore = checkpointStore
 
         override val compensation: NineXCompensationSource? get() = nineXCompensation
 
-        override fun failureLedger(): FailureLedger = ledger
+        override suspend fun failureLedger(): FailureLedger = ledger
 
         override val nineXTarget: NineXEventTarget get() = exportTarget
 
-        override fun checkpointTable(): CheckpointTable = checkpointTable
+        override suspend fun checkpointTable(): CheckpointTable = checkpointTable
 
-        override fun leaseStore(): LeaseStore = leaseStore
+        override suspend fun leaseStore(): LeaseStore = leaseStore
 
         override fun close() {
             closed = true
@@ -97,6 +97,7 @@ internal abstract class MigrateDataFixtures {
         createIndex: Boolean = false,
         checkpoint: String = "migrate-data.checkpoint.json",
         manifests: String = "\"manifests\": [\"manifest.json\"],",
+        pageSize: Int = 500,
     ): Path {
         Files.writeString(directory.resolve("migration-map.json"), map)
         Files.writeString(directory.resolve("manifest.json"), NineXExample.MANIFEST_TEXT)
@@ -112,7 +113,8 @@ internal abstract class MigrateDataFixtures {
                               "createCommitTimeIndex": $createIndex },
                   "target": { "type": "postgres", "jdbcUrl": "jdbc:postgresql://localhost:5432/wow" },
                   "partitions": { "example": 4 },
-                  "pollIntervalMillis": 1
+                  "pollIntervalMillis": 1,
+                  "pageSize": $pageSize
                 }
                 """.trimIndent(),
             )
