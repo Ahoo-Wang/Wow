@@ -36,6 +36,7 @@ import {
   AggregationGroupType,
   AggregationMetricType,
   DerivedExpressionType,
+  SortDirection,
   WindowFunction,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
@@ -54,6 +55,7 @@ import {
 import type { MetricCardData } from '../src/analysis/metricCard.js';
 import { shapeChart } from '../src/analysis/chart.js';
 import { draftGap } from '../src/analysis/derived.js';
+import { memorySource } from '../src/testing/index.js';
 import { analysisConfig, ordersDefinition } from './fixtures.js';
 
 const D1 = '2026-09-01T00:00:00.000Z';
@@ -411,4 +413,38 @@ describe('a line that adds across rows in different currencies is not-additive',
       expect(drawn(lines([line]), rows).gaps).toBeUndefined();
     },
   );
+});
+
+describe('a tie at the cut edge (#7978 e)', () => {
+  // `readsKept` vouches for a running line the source computed over rows
+  // cut short because the result's ties stand in the window's order: the
+  // effective sort appends the group ascending, and a running window breaks
+  // ties by the group ascending. `/testing` holds the first half (it
+  // computes no windows); the server's two halves, #8012.
+  it('keeps the tied groups in ascending key order, whatever order the records come in', async () => {
+    const records = [
+      { id: '1', warehouse: 'C' },
+      { id: '2', warehouse: 'B' },
+      { id: '3', warehouse: 'A' },
+      { id: '4', warehouse: 'A' },
+    ];
+    const config = analysisConfig({
+      metrics: [ORDERS],
+      sort: [{ alias: 'orders', direction: SortDirection.DESC }],
+      limit: 2,
+    });
+    const query = compileAnalysis(ordersDefinition(), config, {
+      kinds: builtinFieldKindRegistry,
+      context: CONTEXT,
+    });
+    const result = await memorySource(records).aggregate(query);
+    const view = projectAnalysis(
+      ordersDefinition(),
+      config,
+      result as RecordData[],
+      { context: CONTEXT },
+    );
+    expect(view.rows.map(row => row.warehouse)).toEqual(['A', 'B']);
+    expect(view.truncated).toBe(true);
+  });
 });

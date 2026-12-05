@@ -385,6 +385,15 @@ function readsProjectedNull(
  * running total, a moving average or a previous period at a kept point
  * reads kept rows alone. A share reads the whole, which the cut lacks; the
  * first point's previous period is the one before the rows, cut or not.
+ *
+ * Along categories it vouches on the source's contract, not on the rows:
+ * groups with equal values at the cut's edge stand in the same order in the
+ * result and in the window only because a source orders the result by the
+ * query's effective sort (Wow's `AggregationQuery.effectiveSort`: the sort,
+ * then every group it does not name, ascending) and a running window by its
+ * field, then by the groups ascending (Wow's `GroupWindows`), as `/testing`
+ * does (`aggregate.ts`). A host's source that orders ties otherwise is
+ * outside what this vouches for.
  */
 function readsKept(
   config: AnalysisViewConfig,
