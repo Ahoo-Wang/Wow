@@ -20,6 +20,7 @@ import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.introspect.AnnotatedField
+import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.jsonFormatVisitors.JsonAnyFormatVisitor
 import tools.jackson.databind.jsonFormatVisitors.JsonArrayFormatVisitor
 import tools.jackson.databind.jsonFormatVisitors.JsonBooleanFormatVisitor
@@ -128,7 +129,7 @@ internal object StateQueryFields {
                 if (own != null && index < segments.lastIndex && writersOf(type).isNotEmpty()) {
                     return "below $at, which Wow's JSON writes by the property's own serializer, " +
                         "${own.javaClass.name}, not as ${type.rawClass.name} writes its properties" to
-                        propertyLeafRemedy(owner, declaredName(writer))
+                        propertyLeafRemedy(writer, owner)
                 }
                 if (at in paths) held = type.rawClass
             }
@@ -144,7 +145,7 @@ internal object StateQueryFields {
             return when {
                 renamed != null ->
                     "a property Wow's JSON writes as ${renamed.name}" to
-                        renameRemedy(type.rawClass, segment, renamed.name)
+                        renameRemedy(type.rawClass, renamed.member?.declaringClass, segment, renamed.name)
                 !hasMember(type.rawClass, segment) ->
                     "a name no property of ${type.rawClass.name} goes by, which Wow's JSON does not write" to
                         leafRemedy(type.rawClass)
@@ -154,12 +155,20 @@ internal object StateQueryFields {
 
         /**
          * Name [type]'s property [name] as Wow's JSON [writes] it, where the compiler reads a name, which changes
-         * nothing it writes or reads, or end the paths at [type].
+         * nothing it writes or reads, or end the paths at [type]. A property [type] inherits is named where its
+         * [declaring] class declares it, which applies wherever that class is written, and not on [type]'s
+         * constructor parameter, a name the compiler does not read there.
          */
-        private fun renameRemedy(type: Class<*>, name: String, writes: String): String =
-            "name ${type.name}'s property $name @JsonProperty(\"$writes\") where the compiler reads a name, on the " +
-                "property, its getter or its constructor parameter, which changes nothing Wow's JSON writes or " +
-                "reads, or ${leafRemedy(type)}"
+        private fun renameRemedy(type: Class<*>, declaring: Class<*>?, name: String, writes: String): String {
+            val mark = "name ${(declaring ?: type).name}'s property $name @JsonProperty(\"$writes\") where the " +
+                "compiler reads a name, on the property"
+            val places = if (declaring == null || declaring == type) {
+                "$mark, its getter or its constructor parameter, which changes nothing Wow's JSON writes or reads"
+            } else {
+                "$mark or its getter, which applies wherever ${declaring.name} is written"
+            }
+            return "$places, or ${leafRemedy(type)}"
+        }
 
         /**
          * End the paths at [type]: name it a query leaf, which changes nothing Wow's JSON writes or reads, and leaves
@@ -177,30 +186,47 @@ internal object StateQueryFields {
          * or read. Or end the paths at [type].
          */
         private fun ignoreRemedy(type: JavaType, name: String): String {
+            // The description lists a property the class's @JsonIgnoreProperties drops, which Jackson reads no more.
             val read = StateJson.mapper.deserializationConfig().let { config ->
                 val introspector = config.classIntrospectorInstance()
-                introspector.introspectForDeserialization(type, introspector.introspectClassAnnotations(type))
+                val annotated = introspector.introspectClassAnnotations(type)
+                val ignored = config.getDefaultPropertyIgnorals(type.rawClass, annotated)
+                    .findIgnoredForDeserialization()
+                name !in ignored && introspector.introspectForDeserialization(type, annotated)
                     .findProperties().any { it.name == name && it.couldDeserialize() }
             }
-            val owner = type.rawClass.name
+            val declaring = declaringOf(type.rawClass, name)
+            val inherited = declaring != type.rawClass
+            val owner = declaring.name
+            val applies = if (inherited) {
+                "which applies wherever $owner is written"
+            } else {
+                "which changes nothing Wow's JSON writes or reads"
+            }
             val mark = if (read) {
+                val places = if (inherited) {
+                    "its getter or its setter"
+                } else {
+                    "its getter, its setter or its primary constructor parameter"
+                }
                 "mark $owner's property $name @JsonProperty(access = WRITE_ONLY) where the compiler reads the mark, " +
-                    "on the property, its getter, its setter or its primary constructor parameter, which changes " +
-                    "nothing Wow's JSON writes or reads"
+                    "on the property, $places, $applies"
             } else {
                 "mark $owner's property $name @JsonIgnore where the compiler reads the mark, on the property or its " +
-                    "getter, which changes nothing Wow's JSON writes or reads, as it reads none either"
+                    "getter, $applies, as it reads none either"
             }
             return "$mark, or ${leafRemedy(type.rawClass)}"
         }
     }
 
     /**
-     * End the paths below [owner]'s property [name]: name the property a query leaf, which keeps its constant and
-     * changes nothing Wow's JSON writes or reads.
+     * End the paths below the property [writer] writes of [owner]: name it a query leaf, keyed by the class that
+     * declares it and the name it is declared under ([declaredName]), which keeps its constant and changes nothing
+     * Wow's JSON writes or reads.
      */
-    private fun propertyLeafRemedy(owner: Class<*>, name: String): String {
-        val key = "${owner.name}#$name"
+    private fun propertyLeafRemedy(writer: PropertyWriter, owner: Class<*>): String {
+        val member: AnnotatedMember? = writer.member
+        val key = "${(member?.declaringClass ?: owner).name}#${member?.let(::declaredName) ?: writer.name}"
         return "end the paths at $key with wow { queryLeaves.add(\"${scripted(key)}\") }, which keeps its constant " +
             "and changes nothing Wow's JSON writes or reads"
     }
@@ -221,19 +247,34 @@ internal object StateQueryFields {
      * Whether [type] has a member named [name], as Kotlin and Java compile a property: a field of the name, or an
      * accessor of it (`getName`, `isName`, `setName`, or `name` itself, a record's), its own or inherited.
      */
-    private fun hasMember(type: Class<*>, name: String): Boolean {
+    private fun hasMember(type: Class<*>, name: String): Boolean = membersOf(type, name).any()
+
+    /** The class of [type]'s hierarchy that declares its member [name] ([hasMember]), the nearest; [type] for none. */
+    private fun declaringOf(type: Class<*>, name: String): Class<*> =
+        membersOf(type, name).firstOrNull()?.declaringClass ?: type
+
+    /** [type]'s members named as [name]'s field or accessors, its own first, then each superclass's and interface's. */
+    private fun membersOf(type: Class<*>, name: String): Sequence<java.lang.reflect.Member> {
         val capital = name.replaceFirstChar(Char::uppercaseChar)
         val accessors = setOf("get$capital", "is$capital", "set$capital", name)
-        val classes = generateSequence(type) { it.superclass }.toList()
-        return classes.any { declared -> declared.declaredFields.any { it.name == name } } ||
-            (classes.flatMap { it.declaredMethods.asList() } + type.methods).any { it.name in accessors }
+        return generateSequence(type) { it.superclass }.flatMap { declared ->
+            declared.declaredFields.filter { it.name == name }.asSequence() +
+                declared.declaredMethods.filter { it.name in accessors }.asSequence()
+        } + type.methods.filter { it.name in accessors }.asSequence()
     }
 
-    /** The name [writer]'s property is declared under: its field's, else its getter's bean name, else the written one. */
-    private fun declaredName(writer: PropertyWriter): String = when (val member = writer.member) {
-        null -> writer.name
-        is AnnotatedField -> member.name
-        else -> beanName(member.name) ?: member.name
+    /**
+     * The name the property of [member] is declared under, as `wow { queryLeaves }` keys it: the field's, else, of a
+     * Kotlin class, the getter's own name where Kotlin keeps it (a property `isPrimary`), else its bean name.
+     */
+    private fun declaredName(member: AnnotatedMember): String {
+        val name = member.name
+        val kotlin = member.declaringClass.isAnnotationPresent(Metadata::class.java)
+        return when {
+            member is AnnotatedField -> name
+            kotlin && name.length > 2 && name.startsWith("is") && name[2].isUpperCase() -> name
+            else -> beanName(name) ?: name
+        }
     }
 
     private const val ANY_GETTER_REMEDY = "where a path is the place of its class's any-getter, Wow's JSON writes the " +
@@ -247,10 +288,14 @@ internal object StateQueryFields {
         return setOfNotNull(name, beanName(name))
     }
 
-    /** The bean name of the getter [name] (`getCity`, `isOpen`): its name past the prefix, the first letter lower case. */
+    /**
+     * The bean name of the getter [name] (`getCity`, `isOpen`): its name past the prefix, the first letter lower case
+     * unless the second is upper case too (`getURL`, `URL`), as Kotlin names a property and the compiler reads it.
+     */
     private fun beanName(name: String): String? = BEAN_PREFIXES.firstNotNullOfOrNull { prefix ->
-        name.removePrefix(prefix).takeIf { name.startsWith(prefix) && it.isNotEmpty() }
-            ?.replaceFirstChar(Char::lowercaseChar)
+        name.removePrefix(prefix).takeIf { name.startsWith(prefix) && it.isNotEmpty() }?.let { base ->
+            if (base.length > 1 && base[1].isUpperCase()) base else base.replaceFirstChar(Char::lowercaseChar)
+        }
     }
 
     private val BEAN_PREFIXES = listOf("get", "is")

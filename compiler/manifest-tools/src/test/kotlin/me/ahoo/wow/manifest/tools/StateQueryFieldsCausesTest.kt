@@ -26,8 +26,10 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import tools.jackson.core.JsonGenerator
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonNaming
 import tools.jackson.databind.annotation.JsonSerialize
 import java.io.File
 
@@ -88,6 +90,16 @@ class CausesSpotSerializer : ValueSerializer<CausesSpot>() {
 // A class whose properties Jackson writes among its owner's.
 class CausesPlace(val city: String)
 
+// Properties a subclass inherits, which it writes renamed or not at all, and does not read either.
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
+open class CausesParent {
+    var fullName: String = "f"
+    var gone: String = "g"
+}
+
+@JsonIgnoreProperties("gone")
+class CausesKid : CausesParent()
+
 // A state and the constants a compiler that knew none of these shapes would have generated for it.
 class CausesState(val id: String) {
     var text: CausesText = CausesText("t")
@@ -122,6 +134,16 @@ class CausesState(val id: String) {
 
     @JsonUnwrapped
     var place: CausesPlace = CausesPlace("c")
+
+    // Declared names a property query leaf keys them by, which no bean name gives.
+    @Suppress("VariableNaming")
+    @get:JsonSerialize(using = CausesSpotSerializer::class)
+    var URL: CausesSpot = CausesSpot("u")
+
+    @get:JsonSerialize(using = CausesSpotSerializer::class)
+    var isPrimary: CausesSpot = CausesSpot("i")
+
+    var kid: CausesKid = CausesKid()
 }
 
 object CausesStateProperties : SnapshotProperties() {
@@ -143,6 +165,10 @@ object CausesStateProperties : SnapshotProperties() {
     val STATE__SPOT__X: QueryField<String> = QueryField.of("state.spot.x")
     val STATE__PINNED__X: QueryField<String> = QueryField.of("state.pinned.x")
     val STATE__PLACE__CITY: QueryField<String> = QueryField.of("state.place.city")
+    val STATE__URL__X: QueryField<String> = QueryField.of("state.URL.x")
+    val STATE__IS_PRIMARY__X: QueryField<String> = QueryField.of("state.isPrimary.x")
+    val STATE__KID__FULL_NAME: QueryField<String> = QueryField.of("state.kid.fullName")
+    val STATE__KID__GONE: QueryField<String> = QueryField.of("state.kid.gone")
 }
 
 /**
@@ -200,6 +226,16 @@ class StateQueryFieldsCausesTest {
             "end the paths at $state#pinned with wow { queryLeaves.add(\"$state#pinned\") }",
             "names state.place.city, a property Wow's JSON writes unwrapped, its properties among $state's and no " +
                 "key of its own",
+            "end the paths at $state#URL with wow { queryLeaves.add(\"$state#URL\") }",
+            "end the paths at $state#isPrimary with wow { queryLeaves.add(\"$state#isPrimary\") }",
+            // A property the written class inherits is marked where its class declares it, which that class follows.
+            "names state.kid.fullName, a property Wow's JSON writes as full_name",
+            "name ${name("Parent")}'s property fullName @JsonProperty(\"full_name\") where the compiler reads a name, " +
+                "on the property or its getter, which applies wherever ${name("Parent")} is written, or end the " +
+                "paths at ${name("Kid")}",
+            "names state.kid.gone, a property Wow's JSON does not write",
+            "mark ${name("Parent")}'s property gone @JsonIgnore where the compiler reads the mark, on the property or " +
+                "its getter, which applies wherever ${name("Parent")} is written, as it reads none either",
         ).forEach { expected -> message.assert().contains(expected) }
         message.assert().doesNotContain("property ghost @JsonIgnore")
         message.assert().doesNotContain("state.id,")
@@ -217,6 +253,8 @@ class StateQueryFieldsCausesTest {
             "me.ahoo.wow.manifest.tools.CausesOuter\$Code" to """{"type":"string"}""",
             "me.ahoo.wow.manifest.tools.CausesState#spot" to """{"type":"string"}""",
             "me.ahoo.wow.manifest.tools.CausesState#pinned" to """{"type":"string"}""",
+            "me.ahoo.wow.manifest.tools.CausesState#URL" to """{"type":"string"}""",
+            "me.ahoo.wow.manifest.tools.CausesState#isPrimary" to """{"type":"string"}""",
         )
     }
 }
