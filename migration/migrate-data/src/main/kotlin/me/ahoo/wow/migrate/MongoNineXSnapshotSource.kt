@@ -15,9 +15,11 @@ package me.ahoo.wow.migrate
 
 import com.mongodb.client.MongoDatabase
 import com.mongodb.client.model.Filters
+import com.mongodb.client.model.Projections
 import com.mongodb.client.model.Sorts
 import me.ahoo.wow.migrate.NineXMongoFields.CONTEXT_NAME
 import me.ahoo.wow.migrate.NineXMongoFields.ID
+import me.ahoo.wow.migrate.NineXMongoFields.TENANT_ID
 import me.ahoo.wow.migrate.NineXMongoFields.VERSION
 import org.bson.Document
 
@@ -34,6 +36,17 @@ internal class MongoNineXSnapshotSource(private val database: MongoDatabase) : N
             .sort(Sorts.ascending(ID))
             .limit(limit)
             .map { NineXSnapshot.parse(NineXBson.toNode(it)) }
+            .toList()
+    }
+
+    override fun ids(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int): List<NineXAggregateId> {
+        val filters = listOfNotNull(Filters.eq(CONTEXT_NAME, aggregate.context), after?.let { Filters.gt(ID, it.id) })
+        return database.getCollection(aggregate.name + SUFFIX)
+            .find(Filters.and(filters))
+            .projection(Projections.include(TENANT_ID))
+            .sort(Sorts.ascending(ID))
+            .limit(limit)
+            .map { NineXAggregateId(it[ID].toString(), it[TENANT_ID] as? String ?: "") }
             .toList()
     }
 
