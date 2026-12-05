@@ -21,7 +21,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { Fetcher } from '@ahoo-wang/fetcher';
-import { WowHeaders } from '@ahoo-wang/wow-client';
+import { DevelopmentCallerHeaders, WowHeaders } from '@ahoo-wang/wow-client';
 import type {
   ViewConfig,
   ViewPermissions,
@@ -371,6 +371,26 @@ describe('the V10 WowViewStore', () => {
       const [read, rename] = fake.requests;
       expect(read).toMatchObject({ path: `/view-store/views/${made.id}` });
       expect(rename!.headers.get(WowHeaders.SCOPE)).toBe('owner="(shared)"');
+    });
+
+    it('is no shared view of the platform to a caller naming the system views, as the service answers (#7511)', async () => {
+      const fake = installFake();
+      const made = await storeOf().create(
+        { definitionId: 'orders', title: 'Ours', scope: 'shared', config },
+        write(),
+      );
+      const read = await fake.fetch(`${BASE_URL}view-store/views/${made.id}`, {
+        headers: {
+          [DevelopmentCallerHeaders.USER]: 'bob',
+          [DevelopmentCallerHeaders.TENANT]: 'acme',
+          [DevelopmentCallerHeaders.APP]: 'console',
+          [WowHeaders.SCOPE]: `tenant="${SYSTEM_TENANT_ID}", owner="(system)"`,
+        },
+      });
+      expect(read.status).toBe(404);
+      expect(await read.json()).toMatchObject({
+        code: WowViewStoreErrorCodes.NOT_FOUND,
+      });
     });
   });
 

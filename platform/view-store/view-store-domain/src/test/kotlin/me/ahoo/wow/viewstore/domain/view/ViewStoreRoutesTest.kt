@@ -136,9 +136,29 @@ class ViewStoreRoutesTest {
         val acting = call(ViewStoreContext.SYSTEM_OWNER_ID, tenant = ViewStoreContext.SYSTEM_TENANT_ID)
         val reads = Reads(mapOf(ViewStoreContext.SHARED_OWNER_ID to shared))
         refusal { ViewStoreRoutes(reads).view(acting, ID) }.assert().isEqualTo(ViewStoreRejections.NOT_FOUND)
-        reads.asked.assert().containsExactly("savedViews((platform), $APP, $ID, [(system)])")
+        reads.asked.assert().isEmpty()
         ViewStoreRoutes(Reads(mapOf(ViewStoreContext.SHARED_OWNER_ID to shared), listOf(system)))
             .view(acting, ID).scope.assert().isEqualTo(ViewAudience.SYSTEM)
+    }
+
+    /** A cross-scope or development caller may act as a reserved owner in any tenant: it reads no shared view there. */
+    @Test
+    fun `a caller acting as another reserved owner in any tenant should read no shared view`() = runBlocking<Unit> {
+        listOf(ViewStoreContext.SYSTEM_OWNER_ID, "(x)").forEach { owner ->
+            val reads = Reads(mapOf(ViewStoreContext.SHARED_OWNER_ID to shared, owner to personal))
+            refusal { ViewStoreRoutes(reads).view(call(owner), ID) }.assert().isEqualTo(ViewStoreRejections.NOT_FOUND)
+            reads.asked.assert().isEmpty()
+        }
+    }
+
+    /** A stored system view is a saved row under `(system)`: it is answered as a system view, never in that form. */
+    @Test
+    fun `a stored system view should be answered in its system form alone`() = runBlocking<Unit> {
+        val acting = call(ViewStoreContext.SYSTEM_OWNER_ID, tenant = ViewStoreContext.SYSTEM_TENANT_ID)
+        val stored = mapOf(ViewStoreContext.SYSTEM_OWNER_ID to saved(ViewAudience.SYSTEM, "Stored"))
+        refusal { ViewStoreRoutes(Reads(stored)).view(acting, ID) }.assert().isEqualTo(ViewStoreRejections.NOT_FOUND)
+        ViewStoreRoutes(Reads(stored, listOf(system))).view(acting, ID).source.assert()
+            .isEqualTo(SystemViewSource.STORED)
     }
 
     @Test

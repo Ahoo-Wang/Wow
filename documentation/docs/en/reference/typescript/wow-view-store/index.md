@@ -56,7 +56,7 @@ export declare class WowViewStore implements ViewStore {
 
 ### The reserved owners {#reserved-owners}
 
-A personal view belongs to the caller, so a request for it names no owner. A shared view belongs to the reserved owner `(shared)`, and a stored system view to `(system)` of the tenant `(platform)`, global whatever the caller's tenant. The store acts as those owners by sending `Wow-Scope` (`owner="(shared)"`, or `tenant="(platform)", owner="(system)"`), which the service admits only for a caller holding the role that writes them. The owner ids and their scopes are the view store contract's and stay inside the package.
+A personal view belongs to the caller, so a request for it names no owner. A shared view belongs to the reserved owner `(shared)`, and a stored system view to `(system)` of the tenant `(platform)`, global whatever the caller's tenant. The store acts as those owners by sending `Wow-Scope` (`owner="(shared)"`, or `tenant="(platform)", owner="(system)"`), which the service admits for any caller and grants for what it names alone: reading that owner's views, and writing them only with the role that writes them. The owner ids and their scopes are the view store contract's and stay inside the package.
 
 ### Error codes {#api-WowViewStoreErrorCodes}
 

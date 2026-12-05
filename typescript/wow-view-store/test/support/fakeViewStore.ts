@@ -1301,9 +1301,10 @@ export function fakeViewStore(
 
   /**
    * View `id` as `GET /view-store/views/{id}` answers it: the caller's own
-   * personal view (none while it acts as a reserved owner), else a shared
-   * view of its tenant, else a system view of its tenant and application,
-   * each of the caller's application.
+   * personal view, else a shared view of its tenant, else a system view of
+   * its tenant and application, each of the caller's application. A caller
+   * acting as a reserved owner reads that owner's views alone: `(shared)` the
+   * shared ones, `(system)` the system views and never a shared one (#7511).
    */
   function viewById(caller: Caller, id: string): Record<string, unknown> {
     const app = caller.app;
@@ -1313,7 +1314,11 @@ export function fakeViewStore(
         'view-store.app-required',
         "The request's CoSec scope has no application.",
       );
-    const owners = [caller.reserved ? null : caller.ownerId, SHARED];
+    const owners = caller.reserved
+      ? caller.ownerId === SHARED
+        ? [SHARED]
+        : []
+      : [caller.ownerId, SHARED];
     const saved = aggregates.get(keyOf('view', caller.tenantId, id));
     if (
       saved &&

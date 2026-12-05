@@ -393,7 +393,7 @@ CoSec's device id, `CoSec-Device-Id`, is no longer recorded in a command's reque
 
 A creation without an id is authorized and validated on `<aggregate>/(none)`: a `CommandAuthorizer`, a validator or a CoSec policy that matched the id a node drew for it changes ([Action names](./security#action-names)).
 
-A view store caller acting as the system owner (`Wow-Scope` naming the tenant `(platform)` and the owner `(system)`, which any caller may name) reads only the system views by id. A view the platform tenant shares (`(shared)`) is answered `view-store.not-found` to it now.
+A view store caller acting as the system owner (`Wow-Scope` naming the tenant `(platform)` and the owner `(system)`, which any caller may name) reads only the system views by id. A view the platform tenant shares (`(shared)`) is answered `view-store.not-found` to it now, unless a system view has the same id. The same holds for any call acting as a reserved owner other than `(shared)` (a cross-scope or development caller naming `(system)` in any tenant): it reads no shared view by id.
 
 A node now refuses to start when a type's events queries would be served by a store that cannot keep the history's access attributes current, naming the type, the store and the missing capability. Wow's own backends all keep them current, so no deployment on them is affected. A log written outside Wow cannot keep them current in 10.0, so its store does not serve events queries: a node whose events model it would serve does not start.
 
