@@ -212,8 +212,8 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
                 snapshot("b", """{"name":"Z","status":"S2","quantity":5}"""),
                 snapshot("a", """{"name":"N","status":"S1","quantity":5}""", tenantId = OTHER_TENANT),
                 snapshot("a", """{"name":"M","status":"S0","quantity":5}"""),
-                snapshot("d", """{"name":"A","status":"S5","quantity":5}""", tenantId = OTHER_TENANT),
                 snapshot("d", """{"name":"A","status":"S4","quantity":5}"""),
+                snapshot("d", """{"name":"A","status":"S5","quantity":5}""", tenantId = OTHER_TENANT),
                 snapshot("0", """{"name":null,"quantity":5}"""),
             ),
         )

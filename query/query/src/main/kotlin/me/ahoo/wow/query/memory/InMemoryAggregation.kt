@@ -275,8 +275,9 @@ internal class InMemoryAggregation(
      * FIRST / LAST: the value on the member with the least / greatest order value, among the members that hold both a
      * value and an order value. Members tied on it are ordered by the tie key ([AdmittedQuery.aggregationTieKey]),
      * ascending for FIRST and descending for LAST (#7933). Members tied on the key too, the elements of one record or
-     * the records of a model without one, answer the first of them for either: what PostgreSQL's and MongoDB's
-     * sorts keep. Elasticsearch inside `elements` orders no tie by the key (#8007).
+     * the records of a model without one, answer the first of them for either, as PostgreSQL's and MongoDB's sorts
+     * keep them on small inputs; no store promises that order. Elasticsearch inside `elements` orders no tie by the
+     * key (#8007).
      */
     private fun edge(metric: AggregationMetric.Edge, members: List<RecordScope>): JsonNode {
         val field = admitted.field(metric.field)

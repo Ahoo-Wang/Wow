@@ -206,14 +206,15 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
 
     /**
      * A count of 3, exact at scale 0, against operands it cannot equal: a store rounds the operand to the count's
-     * scale toward the operator's side, never scales the count up, and keeps an operand past a Decimal256's 76 digits
-     * a double (#7590).
+     * scale toward the operator's side, never scales the count up, and keeps an operand past an Int256's range (2^255
+     * and up, as 10^77 and 10^80 are) a double (#7590).
      */
     private suspend fun Target.countRows(): List<String> = listOf(
         "gt 2.5" to HavingExpression.Condition("n", ComparisonOperator.GT, 2.5),
         "gte 3.5" to HavingExpression.Condition("n", ComparisonOperator.GTE, 3.5),
         "eq 2.5" to HavingExpression.Condition("n", ComparisonOperator.EQ, 2.5),
         "ne 2.5" to HavingExpression.Condition("n", ComparisonOperator.NE, 2.5),
+        "lt 10^77" to HavingExpression.Condition("n", ComparisonOperator.LT, TEN_POW_77),
         "lt 10^80" to HavingExpression.Condition("n", ComparisonOperator.LT, TEN_POW_80),
     ).map { (label, having) ->
         val rows = aggregate(
@@ -230,7 +231,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
     private suspend fun Target.integerSumRows(): List<String> = listOf(
         "lte 2.5" to HavingExpression.Condition("total", ComparisonOperator.LTE, 2.5),
         "lt 3.5" to HavingExpression.Condition("total", ComparisonOperator.LT, 3.5),
-        "gte 2.5" to HavingExpression.Condition("total", ComparisonOperator.GTE, 2.5),
+        "gt 2.5" to HavingExpression.Condition("total", ComparisonOperator.GT, 2.5),
     ).map { (label, having) ->
         val rows = aggregate(
             AggregationQuery(
@@ -319,6 +320,7 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         val HAVING = QueryMatrixRow("dataset-having-exactness")
         const val TEN_POW_16 = 1.0E16
         const val TEN_POW_MINUS_75 = 1.0E-75
+        const val TEN_POW_77 = 1.0E77
         const val TEN_POW_80 = 1.0E80
 
         val ROWS = listOf(LITERALS, HISTOGRAM, NULL_GROUP, TIES, HAVING)
@@ -348,10 +350,11 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
                     "count gte 3.5 0",
                     "count eq 2.5 0",
                     "count ne 2.5 1",
+                    "count lt 10^77 1",
                     "count lt 10^80 1",
                     "integer sum lte 2.5 0",
                     "integer sum lt 3.5 1",
-                    "integer sum gte 2.5 1",
+                    "integer sum gt 2.5 1",
                 ),
             ),
             NULL_GROUP.key to QueryAnswer.Rows(

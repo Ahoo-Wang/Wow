@@ -52,11 +52,26 @@ class ClickHouseTieOrderSqlTest {
         compile(identity = true, table = table("UUID")).assert().contains(
             "argMinIfOrNull(`name`, toString(`id`), isNotNull(`name`)) AS __m0",
             "argMinIfOrNull(`name`, tuple(`rank`, toString(`id`)), isNotNull(`name`) AND isNotNull(`rank`)) AS __m1",
+            "argMaxIfOrNull(`name`, tuple(`rank`, toString(`id`)), isNotNull(`name`) AND isNotNull(`rank`)) AS __m2",
         )
     }
 
-    private fun compile(identity: Boolean, table: ClickHouseTable = TABLE): String {
-        val dataset = dataset(identity)
+    @Test
+    fun `an Enum position should order FIRST and LAST by its label, as its field compares it`() {
+        // ClickHouse orders an Enum by its number; the field, a STRING, by its label.
+        val table = table("String", rankType = "Enum8('Zebra' = 1, 'Alpha' = 2)")
+        compile(identity = true, table = table, rankType = QueryValueType.STRING).assert().contains(
+            "argMinIfOrNull(`name`, tuple(toString(`rank`), `id`), isNotNull(`name`) AND isNotNull(`rank`)) AS __m1",
+            "argMaxIfOrNull(`name`, tuple(toString(`rank`), `id`), isNotNull(`name`) AND isNotNull(`rank`)) AS __m2",
+        )
+    }
+
+    private fun compile(
+        identity: Boolean,
+        table: ClickHouseTable = TABLE,
+        rankType: QueryValueType = QueryValueType.INTEGER,
+    ): String {
+        val dataset = dataset(identity, rankType)
         val schema = ClickHouseQueryFixtures.schema(
             ClickHouseQueryFixtures.adapter(dataset, ClickHouseDatasetStorage("bi", "ranks")) { table },
             dataset,
@@ -78,7 +93,7 @@ class ClickHouseTieOrderSqlTest {
 
         val TABLE = table("String")
 
-        fun table(idType: String) = ClickHouseTable(
+        fun table(idType: String, rankType: String = "Nullable(Int32)") = ClickHouseTable(
             "bi",
             "ranks",
             "MergeTree",
@@ -86,22 +101,23 @@ class ClickHouseTieOrderSqlTest {
                 ClickHouseColumn("id", idType),
                 ClickHouseColumn("tenant_id", "String"),
                 ClickHouseColumn("name", "Nullable(String)"),
-                ClickHouseColumn("rank", "Nullable(Int32)"),
+                ClickHouseColumn("rank", rankType),
             ),
         )
 
-        fun dataset(identity: Boolean): QueryDataset = QueryDataset.of(AggregateType("bi", "ranks")) {
-            tenant("tenant_id")
-            if (identity) identity("id")
-            storage(WowJson.mapper.createObjectNode().put("table", "bi.ranks"))
-            listOf("id", "tenant_id").forEach {
-                field(it) {
-                    types(QueryValueType.STRING)
-                    nullable(false)
+        fun dataset(identity: Boolean, rankType: QueryValueType): QueryDataset =
+            QueryDataset.of(AggregateType("bi", "ranks")) {
+                tenant("tenant_id")
+                if (identity) identity("id")
+                storage(WowJson.mapper.createObjectNode().put("table", "bi.ranks"))
+                listOf("id", "tenant_id").forEach {
+                    field(it) {
+                        types(QueryValueType.STRING)
+                        nullable(false)
+                    }
                 }
+                field("name") { types(QueryValueType.STRING) }
+                field("rank") { types(rankType) }
             }
-            field("name") { types(QueryValueType.STRING) }
-            field("rank") { types(QueryValueType.INTEGER) }
-        }
     }
 }
