@@ -15,6 +15,7 @@ package me.ahoo.wow.spi.json
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
@@ -60,6 +61,12 @@ class CommandTextsTest {
             error("cannot write")
     }
 
+    /** A body whose getter meets the JVM's own failure, which no text takes the place of. */
+    class Exhausted {
+        @Suppress("unused")
+        val all: String get() = throw OutOfMemoryError("exhausted")
+    }
+
     /** A body that holds itself through another: a cycle. */
     class Node {
         @Suppress("unused")
@@ -87,6 +94,7 @@ class CommandTextsTest {
         CommandTexts.describe(cycle, fullName = true).assert().isEqualTo(Node::class.java.name)
         CommandTexts.describe(Draft()).assert().isEqualTo(Draft::class.java.name)
         CommandTexts.describe(Custom()).assert().isEqualTo(Custom::class.java.name)
+        assertThrownBy<OutOfMemoryError> { CommandTexts.describe(Exhausted()) }.hasMessage("exhausted")
     }
 
     @Test
