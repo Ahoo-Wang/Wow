@@ -16,6 +16,7 @@ package me.ahoo.wow.mongo.log
 import com.mongodb.MongoException
 import com.mongodb.client.model.Projections
 import com.mongodb.client.model.Sorts
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.mongo.ExactBson
 import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.isDuplicateKey
@@ -35,6 +36,10 @@ import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.store.StoreCallMarks
 import org.bson.BsonMaximumSizeExceededException
 import org.bson.Document
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * The appends of a context's log on MongoDB of a stream alone, at the sequence its partition's block gives it: its
@@ -51,6 +56,9 @@ internal class MongoLogAppender(
     private val lastSequences: LastSequences,
     private val placeholders: MongoLogPlaceholders,
 ) {
+    /** When this log last warned of each collection that refused a stream's insert for want of a grant ([unknown]). */
+    private val ungrantedWarned = ConcurrentHashMap<String, TimeMark>()
+
     /**
      * [stream] alone; [exact] when its command runs without the partition's lease ([MongoSequencer.allocate]). Its
      * round trips, the placeholders included, are within [deadline], the call's.
@@ -127,8 +135,8 @@ internal class MongoLogAppender(
         val sequence = allocation.sequence
         document[SEQUENCE] = sequence
         document[ID] = positionId(partition, sequence)
+        close(collection, allocation, deadline)
         val outcome = try {
-            allocation.closing?.let { placeholders.close(it, deadline) }
             deadline.of(collection.appends).insertOne(document)
             sequencer.settle(partition, sequence)
             lastSequences[stream.ref] = LastSequence(stream.version, sequence)
@@ -150,11 +158,15 @@ internal class MongoLogAppender(
                 throw thrown
             }
         } catch (
-            @Suppress("TooGenericExceptionCaught") // Whatever else failed, the sequence is filled before it is thrown.
+            // Any other failure out of the insert call, or after it: thrown only when it surely sent nothing (#8079).
+            @Suppress("TooGenericExceptionCaught")
             failure: RuntimeException,
         ) {
-            placeholders.fill(collection, partition, sequence, GAP_FAILED, deadline)
-            throw failure
+            if (MongoFailures.wroteNothing(failure)) {
+                placeholders.fill(collection, partition, sequence, GAP_FAILED, deadline)
+                throw failure
+            }
+            unknown(collection, failure)
         }
         lastSequences.remove(stream.ref)
         val reason = if (outcome is AppendOutcome.Unknown) GAP_UNKNOWN else GAP_FAILED
@@ -163,10 +175,31 @@ internal class MongoLogAppender(
     }
 
     /**
+     * Closes the block [allocation] replaced, before its stream's insert: a failure, whatever it is, sent nothing of
+     * the stream, whose sequence is filled before it is thrown, never read as the stream's own.
+     */
+    private fun close(
+        collection: AggregateCollection,
+        allocation: MongoSequencer.Allocation,
+        deadline: AppendDeadline,
+    ) {
+        try {
+            allocation.closing?.let { placeholders.close(it, deadline) }
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Whatever failed, the stream's insert was not sent.
+            failure: RuntimeException,
+        ) {
+            placeholders.fill(collection, allocation.partition, allocation.sequence, GAP_FAILED, deadline)
+            throw failure
+        }
+    }
+
+    /**
      * The outcome of [stream]'s insert that failed with [failure]. A duplicate key is a conflict or a duplicate
-     * request; a document beyond the size limit is refused; a write whose result the driver does not know (a timeout,
-     * a failed socket) is unknown; any other failure the server answered wrote nothing and is thrown,
-     * so the command is answered with the storage error.
+     * request; a document beyond the size limit is refused; a failure that surely applied nothing
+     * ([MongoFailures.wroteNothing]) is thrown, so the command is answered with the storage error and compensated; any
+     * other is unknown, since a retry's refusal may hide an attempt that was applied (#8079): the kernel answers it by
+     * what the log holds at the stream's version.
      */
     private fun outcomeOf(
         failure: MongoException,
@@ -176,14 +209,35 @@ internal class MongoLogAppender(
     ) =
         when {
             MongoFailures.isTooLarge(failure) -> AppendOutcome.Rejected(failure)
-            MongoFailures.isWriteUnknown(failure) -> AppendOutcome.Unknown(failure)
-            !failure.isDuplicateKey() -> throw failure
+            !failure.isDuplicateKey() ->
+                if (MongoFailures.wroteNothing(failure)) throw failure else unknown(collection, failure)
             failure.message.orEmpty().contains(REQUEST_KEY) ->
                 lookups.requestIn(collection, stream.ref, stream.requestId, deadline)
                     ?.let { AppendOutcome.AlreadyCommitted(it) } ?: AppendOutcome.Unknown(failure)
 
             else -> AppendOutcome.Conflict(lookups.currentVersion(collection, stream.ref, deadline))
         }
+
+    /**
+     * [failure], which may hide an applied attempt of an insert into [collection], as an unknown outcome; a refusal for
+     * want of a grant warns, naming the collection, at most once every [UNGRANTED_REPEAT] a collection: each append into
+     * it is then answered unknown, and an operator tells a missing grant from a failover by this line.
+     */
+    fun unknown(collection: AggregateCollection, failure: RuntimeException): AppendOutcome.Unknown {
+        if (failure is MongoException && failure.code == MongoFailures.UNAUTHORIZED) {
+            val warned = ungrantedWarned[collection.name]
+            if (warned == null || warned.elapsedNow() >= UNGRANTED_REPEAT) {
+                ungrantedWarned[collection.name] = TimeSource.Monotonic.markNow()
+                logger.warn {
+                    "The store's account may not insert into the log collection ${collection.name} (code " +
+                        "${failure.code}: ${failure.message}): each append into it is answered unknown, since the " +
+                        "refusal may hide an earlier attempt that was applied, and its command by whether its stream " +
+                        "is in the log. Grant the store's account insert on ${collection.name}."
+                }
+            }
+        }
+        return AppendOutcome.Unknown(failure)
+    }
 
     /**
      * [stream]'s document in [partition], its sequence still to be set: encoded before it is written, so a stream
@@ -212,3 +266,9 @@ internal class MongoLogAppender(
 
 /** Whether a duplicate key [message] is the position's: another writer's entry, or a placeholder, took it. */
 internal fun isPositionTaken(message: String): Boolean = message.contains(POSITION_INDEX)
+
+/** How long a warning of a collection that refused a stream's insert for want of a grant holds: a minute. */
+private val UNGRANTED_REPEAT = 1.minutes
+
+// The log's category, which the placeholders' lines keep.
+private val logger = KotlinLogging.logger(MongoEventLog::class.java.name)

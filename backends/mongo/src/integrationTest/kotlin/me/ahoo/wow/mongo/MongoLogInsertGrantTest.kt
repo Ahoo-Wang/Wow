@@ -16,7 +16,6 @@ package me.ahoo.wow.mongo
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
-import com.mongodb.MongoException
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoClients
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +41,6 @@ import org.bson.Document
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
-import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
@@ -84,7 +82,8 @@ class MongoLogInsertGrantTest {
             val log = granted.log()
             granted.revokeInsert(REFUND)
             warnings { logged ->
-                assertThrows<MongoException> { runBlocking { log.append(stream(REFUND, "r-2")) } }
+                // Unknown, not thrown: the refusal may hide an applied attempt (#8079).
+                log.append(stream(REFUND, "r-2")).assert().isInstanceOf(AppendOutcome.Unknown::class.java)
                 log.append(stream(ORDER, "o-2")).assert().isInstanceOf(AppendOutcome.Committed::class.java)
                 log.append(stream(ORDER, "o-3")).assert().isInstanceOf(AppendOutcome.Committed::class.java)
 
@@ -93,6 +92,34 @@ class MongoLogInsertGrantTest {
                 logged().any { "may not insert into the log collection ${collectionOf(REFUND)}" in it }
                     .assert().isTrue()
             }
+        }
+
+    @Test
+    fun `appends refused while the grant is missing are each unknown, warn once, and commit once it is given`(): Unit =
+        withAccount(handOff = true) { granted ->
+            // #8079: main failed each at once; each costs the kernel one majority read of its version now.
+            val log = granted.log()
+            granted.revokeInsert(REFUND)
+            warnings { logged ->
+                // Three on one stream, then one on each of two others: every one unknown, none of them written.
+                (List(3) { "r-2" } + listOf("r-3", "r-4")).forEach { id ->
+                    log.append(stream(REFUND, id)).assert().describedAs(id)
+                        .isInstanceOf(AppendOutcome.Unknown::class.java)
+                }
+                granted.documents(REFUND).filter { it.getString(MongoEventLog.GAP) == null }
+                    .map { it.getString(MongoEventLog.AGGREGATE_ID) }.assert().doesNotContain("r-2", "r-3", "r-4")
+                // Each refused sequence is moved by the tail once no attempt can apply: nothing stays to wait at.
+                log.append(stream(ORDER, "o-2")).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                withTimeout(WAIT) { log.tail(0, granted.last).take(1).toList() }.map { it.stream.ref.id }
+                    .assert().containsExactly("o-2")
+                // None is left unfilled: each of the five refused sequences has its placeholder in order's collection,
+                // which settled it, so the partition's lane holds no entry for it, however many appends were refused.
+                granted.documents(ORDER).count { it.getString(MongoEventLog.GAP) == MongoEventLog.GAP_UNKNOWN }
+                    .assert().isEqualTo(5)
+                logged().count { "(code 13:" in it && collectionOf(REFUND) in it }.assert().isEqualTo(1)
+            }
+            granted.grantInsert(REFUND)
+            runBlocking { log.append(stream(REFUND, "r-2")) }.assert().isInstanceOf(AppendOutcome.Committed::class.java)
         }
 
     @Test
@@ -125,8 +152,8 @@ class MongoLogInsertGrantTest {
             // The registry lists item first, before order: a placeholder there would create it without its keys.
             val log = granted.log(Ddl.NONE)
             granted.revokeInsert(REFUND)
-            assertThrows<MongoException> { runBlocking { log.append(stream(REFUND, "r-2")) } }
             runBlocking {
+                log.append(stream(REFUND, "r-2")).assert().isInstanceOf(AppendOutcome.Unknown::class.java)
                 log.append(stream(ORDER, "o-2")).assert().isInstanceOf(AppendOutcome.Committed::class.java)
                 withTimeout(WAIT) { log.tail(0, granted.last).take(1).toList() }.map { it.stream.ref.id }
                     .assert().containsExactly("o-2")
@@ -140,8 +167,8 @@ class MongoLogInsertGrantTest {
             val log = granted.log()
             granted.revokeInsert(REFUND)
             granted.revokeInsert(ORDER)
-            // Its placeholder finds no collection: the sequence is left to the tail, a stream that surely did not land.
-            assertThrows<MongoException> { runBlocking { log.append(stream(REFUND, "r-2")) } }
+            // Its placeholder finds no collection: the sequence is left to the tail, until no stream can land there.
+            runBlocking { log.append(stream(REFUND, "r-2")) }.assert().isInstanceOf(AppendOutcome.Unknown::class.java)
             granted.grantInsert(ORDER)
             runBlocking {
                 log.append(stream(ORDER, "o-2")).assert().isInstanceOf(AppendOutcome.Committed::class.java)

@@ -133,22 +133,34 @@ class MongoLogPlaceholdersTest {
     }
 
     @Test
-    fun `a placeholder refused for want of a grant whose stream's write is unknown waits for the tail there`() {
-        // The stream may still land in order's collection: a placeholder elsewhere would let the tails pass it unread.
+    fun `a placeholder refused for want of a grant whose stream's write is unknown moves once no attempt can apply`() {
+        // A timed-out or cut insert, or one a retry's refusal answered (#8079): while an attempt may still apply, the
+        // stream may land in order's collection, and a placeholder elsewhere would let the tails pass it unread; once
+        // the append's timeout has passed and the position is empty, none can, and it moves. Main kept it there,
+        // until the grant came back.
         val inserts = ArrayList<List<Document>>()
+        val finds = ArrayList<Bson>()
         placeholdersOn()
-        val (placeholders, collection) = placeholdersOn(ungranted(inserts))
+        val (placeholders, collection) =
+            placeholdersOn(ungranted(inserts, refused = setOf(1, 2), find = { finds += it }))
+        val young = TimeSource.Monotonic.markNow() - (APPEND_MILLIS - 1_000).milliseconds
 
-        placeholders.fill(collection, 0, SEQUENCE, MongoEventLog.GAP_UNKNOWN, deadline = null)
+        placeholders.fill(collection, 0, SEQUENCE, MongoEventLog.GAP_UNKNOWN, deadline = null, since = young)
 
-        inserts.size.assert().describedAs("placeholder inserts tried").isEqualTo(1)
+        finds.assert().describedAs("reads of the log while an attempt may apply").isEmpty()
         inCart(SEQUENCE).assert().isEmpty()
         verify(exactly = 0) { sequencer.settle(0, SEQUENCE) }
         verify(exactly = 1) { sequencer.unfilled(0, SEQUENCE, collection.name, MongoEventLog.GAP_UNKNOWN) }
+
+        placeholders.fill(collection, 0, SEQUENCE, MongoEventLog.GAP_UNKNOWN, deadline = null, since = longAgo)
+
+        finds.assert().describedAs("reads of the log once none can").hasSize(1)
+        inCart(SEQUENCE).map { it.getString("gap") }.assert().containsExactly(MongoEventLog.GAP_UNKNOWN)
+        verify(exactly = 1) { sequencer.settle(0, SEQUENCE) }
     }
 
     @Test
-    fun `a group's placeholders refused for want of a grant whose streams' writes are unknown all wait for the tail`() {
+    fun `a group's placeholders refused for want of a grant within its append all wait for the tail`() {
         val inserts = ArrayList<List<Document>>()
         placeholdersOn()
         val (placeholders, collection) = placeholdersOn(ungranted(inserts))
@@ -214,7 +226,8 @@ class MongoLogPlaceholdersTest {
     @Test
     fun `a placeholder refused for want of a grant while its stream's append may still apply waits for the tail there`() {
         // An attempt of the stream's insert may still be queued on the server within the append's timeout: a second
-        // short of it, or with no mark of when the append left it, the placeholder stays, unread.
+        // short of it, or with no mark of when the append left it, the placeholder stays, unread, whether the stream's
+        // insert was refused or its outcome unknown (#8079).
         val inserts = ArrayList<List<Document>>()
         val finds = ArrayList<Bson>()
         placeholdersOn()
@@ -234,29 +247,33 @@ class MongoLogPlaceholdersTest {
             inCart(sequence).assert().isEmpty()
             verify(exactly = 1) { sequencer.unfilled(0, sequence, collection.name, MongoEventLog.GAP_FAILED) }
         }
-        // The wait that lasts until the append's timeout warns once, and does not hide the unknown write's.
-        warned.map { it.formattedMessage }.assert().satisfiesExactly(
-            { it.assert().contains("may still be applying an attempt") },
-            { it.assert().contains("its stream's write is unknown") },
-        )
+        inCart(SEQUENCE + 2).assert().isEmpty()
+        verify(exactly = 1) { sequencer.unfilled(0, SEQUENCE + 2, collection.name, MongoEventLog.GAP_UNKNOWN) }
+        // The wait that lasts until the append's timeout warns once.
+        warned.map { it.formattedMessage }.single().assert().contains("may still be applying an attempt")
     }
 
     @Test
     fun `a placeholder refused for want of a grant whose position cannot be read waits for the tail there`() {
-        val inserts = ArrayList<List<Document>>()
-        placeholdersOn()
-        val (placeholders, collection) = placeholdersOn(
-            ungranted(inserts, find = { throw MongoException("read failed") }),
-        )
+        // Whatever its stream's outcome, refused or unknown: the read decides, and a read that fails moves nothing.
+        listOf(MongoEventLog.GAP_FAILED, MongoEventLog.GAP_UNKNOWN).forEachIndexed { at, reason ->
+            val sequence = SEQUENCE + at
+            val inserts = ArrayList<List<Document>>()
+            placeholdersOn()
+            val (placeholders, collection) = placeholdersOn(
+                ungranted(inserts, find = { throw MongoException("read failed") }),
+            )
 
-        val warned = warningsOf(collection) {
-            placeholders.fill(collection, 0, SEQUENCE, MongoEventLog.GAP_FAILED, deadline = null, since = longAgo)
+            val warned = warningsOf(collection) {
+                placeholders.fill(collection, 0, sequence, reason, deadline = null, since = longAgo)
+            }
+
+            inserts.size.assert().describedAs("placeholder inserts tried").isEqualTo(1)
+            inCart(sequence).assert().describedAs(reason).isEmpty()
+            verify(exactly = 1) { sequencer.unfilled(0, sequence, collection.name, reason) }
+            warned.map { it.formattedMessage }.single().assert().describedAs(reason)
+                .contains("the read of the collection at it failed")
         }
-
-        inserts.size.assert().describedAs("placeholder inserts tried").isEqualTo(1)
-        inCart(SEQUENCE).assert().isEmpty()
-        verify(exactly = 1) { sequencer.unfilled(0, SEQUENCE, collection.name, MongoEventLog.GAP_FAILED) }
-        warned.map { it.formattedMessage }.single().assert().contains("the read of the collection at it failed")
     }
 
     @Test
@@ -314,20 +331,21 @@ class MongoLogPlaceholdersTest {
     fun `refusals of different kinds in one collection each warn within the minute`() {
         val inserts = ArrayList<List<Document>>()
         placeholdersOn()
-        // The placeholder's first insert, its fill's in order, and the seal's are refused; its fill's in cart is not.
+        // The placeholder's first insert, its fill's in order, and the seal's are refused; its fill's in cart is not. An
+        // unknown write's moves as a refused one's does, once no attempt can apply and its position is empty (#8079).
         val (placeholders, collection) = placeholdersOn(ungranted(inserts, refused = setOf(1, 2, 4)))
         val block = MongoSequencer.OpenBlock("another", 2, MongoEventLog.BLOCK, listOf(collection.name))
 
         val warned = warningsOf(collection) {
             placeholders.fill(collection, 0, SEQUENCE, MongoEventLog.GAP_UNKNOWN, deadline = null)
-            placeholders.fill(collection, 0, SEQUENCE + 1, MongoEventLog.GAP_FAILED, deadline = null, since = longAgo)
+            placeholders.fill(collection, 0, SEQUENCE + 1, MongoEventLog.GAP_UNKNOWN, deadline = null, since = longAgo)
             placeholders.seal(0, block)
         }
 
         inCart(SEQUENCE + 1).size.assert().isEqualTo(1)
         verify(exactly = 0) { sequencer.remove(0, block) }
         warned.map { it.formattedMessage }.assert().satisfiesExactly(
-            { it.assert().contains("while a stream may still land there: its stream's write is unknown") },
+            { it.assert().contains("while a stream may still land there: its stream's append may still be applying") },
             { it.assert().contains("is sent to ${MongoNames.of("wow_log", context, CART)} instead") },
             { it.assert().contains("the seal of partition 0") },
         )

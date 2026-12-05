@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo.log
 
+import com.mongodb.MongoException
 import com.mongodb.MongoSocketReadTimeoutException
 import com.mongodb.ReadConcern
 import com.mongodb.ReadPreference
@@ -26,6 +27,7 @@ import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.model.InsertManyOptions
 import com.mongodb.client.result.InsertManyResult
 import com.mongodb.client.result.InsertOneResult
+import me.ahoo.wow.mongo.MongoFailures
 import org.bson.Document
 import org.bson.conversions.Bson
 import java.io.IOException
@@ -158,3 +160,13 @@ private class FaultyRegistry(
 }
 
 private val REGISTRIES = setOf("wow_log_aggregate", "wow_timer_aggregate")
+
+/**
+ * A server's refusal of an attempt it says wrote nothing (labelled `NoWritesPerformed`): an append throws it, where a
+ * refusal that may hide an applied attempt is unknown (#8079).
+ */
+internal fun wroteNothing(): MongoException =
+    MongoException(QUOTA_EXCEEDED, "refused").apply { addLabel(MongoFailures.NO_WRITES_PERFORMED) }
+
+/** A server error the driver does not take as a write of unknown outcome. */
+private const val QUOTA_EXCEEDED = 12_501

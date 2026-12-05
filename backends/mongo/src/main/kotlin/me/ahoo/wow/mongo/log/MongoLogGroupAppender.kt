@@ -280,15 +280,12 @@ internal class MongoLogGroupAppender(
             return landedOf(collection, members, gaps, deadline, thrown = null)
         } catch (failure: MongoException) {
             if (MongoFailures.isWriteUnknown(failure)) return members.map { it to unknown(it, failure, gaps) }
-            // A later batch's failure, thrown alone, leaves the batches before it written (#8068).
-            if (!maySplit(collection, members)) throw failure
-            return landedOf(collection, members, gaps, deadline, thrown = failure)
+            return failedCall(collection, members, gaps, deadline, failure)
         } catch (
-            @Suppress("TooGenericExceptionCaught") // A later batch's step may fail outside the driver's own errors.
+            @Suppress("TooGenericExceptionCaught") // Any other out of the insert call, by the same rule (#8079).
             failure: RuntimeException,
         ) {
-            if (!maySplit(collection, members)) throw failure
-            return landedOf(collection, members, gaps, deadline, thrown = failure)
+            return failedCall(collection, members, gaps, deadline, failure)
         }
         // Ordered, the insert stopped at its first failure: the members after it were not tried.
         val reached = if (ordered) (failures.keys.minOrNull()?.plus(1) ?: members.size) else members.size
@@ -298,11 +295,32 @@ internal class MongoLogGroupAppender(
     }
 
     /**
+     * The outcomes of [members] after their `insertMany` failed with [failure], whose write is not unknown on its face.
+     * Above the split gate, a later batch's failure, thrown alone, leaves the batches before it written (#8068): what
+     * landed is read ([landedOf]). Under it, one batch, whose retry's refusal may hide an attempt that was applied: it
+     * is thrown only when none was ([MongoFailures.wroteNothing]), each member unknown otherwise (#8079).
+     */
+    private fun failedCall(
+        collection: AggregateCollection,
+        members: List<Member>,
+        gaps: Gaps,
+        deadline: AppendDeadline,
+        failure: RuntimeException,
+    ): List<Pair<Member, AppendOutcome?>> {
+        if (maySplit(collection, members)) return landedOf(collection, members, gaps, deadline, thrown = failure)
+        if (MongoFailures.wroteNothing(failure)) throw failure
+        return members.map { it to unknown(it, failure, gaps) }
+    }
+
+    /**
      * The outcomes of [members] after an `insertMany` the driver may have sent in several batches failed part way, the
      * batches before the failure written: a member that landed is committed, the others are appended again alone, and
      * one whose read fails is unknown. Their positions are read with one `find`, and only when it fails one a member,
      * so that a read that fails leaves unknown only its own member. [thrown], when a batch failed rather than a
-     * document the driver refused before sending it, is thrown again when no member landed: no batch wrote one.
+     * document the driver refused before sending it, decides when no member landed. It is thrown again when it surely
+     * applied nothing ([MongoFailures.wroteNothing]). Otherwise each member is unknown (#8079): the read, a majority's,
+     * misses an attempt the primary applied whose retry's refusal hid it, and so would the lookup after the duplicate
+     * key that appending it again alone would meet, which answers a conflict for it.
      */
     private fun landedOf(
         collection: AggregateCollection,
@@ -320,6 +338,7 @@ internal class MongoLogGroupAppender(
             null
         }
         var written = false
+        val missing = ArrayList<Member>()
         val outcomes = members.map { member ->
             val landed = try {
                 read?.contains(member.index) ?: landed(collection, member, deadline)
@@ -334,10 +353,14 @@ internal class MongoLogGroupAppender(
                 written = true
                 member to outcomeOf(collection, member, null, gaps, deadline)
             } else {
-                gaps.add(member, GAP_FAILED)
+                missing += member
                 member to null
             }
         }
+        if (thrown != null && !written && !MongoFailures.wroteNothing(thrown)) {
+            return members.map { it to unknown(it, thrown, gaps) }
+        }
+        missing.forEach { gaps.add(it, GAP_FAILED) }
         if (thrown != null && !written) throw thrown
         return outcomes
     }
@@ -346,9 +369,11 @@ internal class MongoLogGroupAppender(
      * Whether the driver may have sent [members]' `insertMany` in more than one batch, so that a later batch's failure,
      * which it throws alone, leaves the batches before it written: more than one member, and more of them than
      * [SPLIT_MEMBERS] or more encoded bytes than [SPLIT_BYTES]. Both are below every limit at which the driver cuts a
-     * batch, whatever the server answers: the batch count a connection falls back to (512), and the message size past
+     * batch against a MongoDB server: the batch count a connection falls back to (512), and the message size past
      * which it cuts an insert's documents, the server's largest document (16 MiB), or 2 MiB on a client that encrypts.
-     * The documents are encoded only here, once the insert failed.
+     * A server that answers a `maxWriteBatchSize` under 512, which no MongoDB server does, has the driver cut below
+     * them, and a later batch's failure is then answered as a single batch's, with no read. The documents are encoded
+     * only here, once the insert failed.
      */
     private fun maySplit(collection: AggregateCollection, members: List<Member>): Boolean {
         if (members.size <= 1) return false
@@ -456,7 +481,7 @@ internal class MongoLogGroupAppender(
     private fun unknown(member: Member, failure: RuntimeException, gaps: Gaps): AppendOutcome {
         lastSequences.remove(member.stream.ref)
         gaps.add(member, GAP_UNKNOWN)
-        return AppendOutcome.Unknown(failure)
+        return single.unknown(member.collection, failure)
     }
 
     /**
