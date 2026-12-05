@@ -516,7 +516,7 @@ describe('a split folded past the palette', () => {
       cartesian: { x: 'day', series: [{ metric: 'total' }], splitBy: 'status' },
     },
   });
-  const rows = Array.from({ length: 10 }, (_, index) => ({
+  const rows: RecordData[] = Array.from({ length: 10 }, (_, index) => ({
     ...money('status', `s${index}`, index + 1, index < 5 ? 'USD' : 'JPY'),
     day: D1,
   }));
