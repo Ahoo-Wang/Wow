@@ -226,7 +226,7 @@ internal class EventStreamExporter(
                 progress(report(done = false))
                 stopIfAsked(running) {
                     "$context exported up to the sequence ${page.last().position.sequence} of partition $partition, " +
-                        "where the next export resumes"
+                        resumes("export", options.restart)
                 }
             }
         }

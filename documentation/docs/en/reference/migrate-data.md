@@ -66,11 +66,12 @@ An option a command does not take is a usage error.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Done; or stopped by its stop signal (`SIGTERM`, Ctrl-C) where its checkpoint is recorded, `STOPPED` (see [Output](#output)). |
+| `0` | Done. |
 | `1` | Failed: the check, a step that stopped, `import --final` refused, or `compare` or `snapshot` failed an instance, which it named and went past; also a configuration the tool cannot read, and any failure of the tool itself. |
 | `2` | Usage error. |
 | `3` | Not the tool's: the JVM ended it on an `OutOfMemoryError`, under `-XX:+ExitOnOutOfMemoryError`, which the image sets. Run it again: it resumes from its checkpoint. |
 | `4` | `compare` found differences, in this run or in earlier runs it resumed, or a stream 9.x committed that the log does not hold; or, after `export`, 9.x and V10 hold different numbers of streams of an aggregate. |
+| `143`, `130` | Not the tool's: the JVM's for its stop signal, `SIGTERM` or Ctrl-C, once the run has stopped where it recorded its checkpoint (`STOPPED`), or a tail after its pass. Run it again: it resumes from its checkpoint. |
 | `5` | A store or the network was unavailable or timed out: a dropped or refused connection, a timeout, a store the driver could not reach, or an append whose outcome stayed unknown for that reason. Run it again: it resumes from its checkpoint. |
 
 ### Output
@@ -81,7 +82,7 @@ Lines that need attention start with a marker:
 | --- | --- |
 | `PROBLEM` | The check found something that stops the import. |
 | `FAILED` | A step stopped, with the reason; or `import --final` refused an aggregate, whose import did not complete or whose tail did not follow 9.x until it stopped, and wrote nothing; or `snapshot` could not write an instance's snapshot; or `compare` could not compare an instance: its 9.x snapshot does not read, or its V10 state does not rebuild or compare. One instance never ends a run unnamed: `import`, `tail` and `export`, which copy histories in order, stop at an instance they cannot read or write, their checkpoints before it; `check --decode`, `compare` and `snapshot` go on past it, and fail once every aggregate is done. A failure that is not the instance's (a store's, other than a record the V10 store refuses or a 9.x snapshot that does not read) ends the run on the instance it names: `FAILED the run stopped at …, a failure not of the instance: …`. |
-| `STOPPED` | The stop signal (`SIGTERM`, Ctrl-C) stopped the run where a pass had settled a page and recorded its checkpoint: where it stood, and where the next run resumes. `import`, `snapshot` and `export` resume there, as does `compare` on the states, in full or compared again; a pass that runs pages at once (the import's ranges, the export's partitions) repeats the pages it had in flight. `compare`'s check of the imported streams, and of the reservations and the parked entries, records no position until it completes, so the next `compare` runs it again from the first. A dry run records nothing. The run exits with `0`, as a stopped `tail` does, which ends after its current pass (`Tail stopped.`). |
+| `STOPPED` | The stop signal (`SIGTERM`, Ctrl-C) stopped the run where a pass had settled a page and recorded its checkpoint: where it stood, and where the next run resumes. `import`, `snapshot` and `export` resume there, as does `compare` on the states, in full or compared again (a comparison again past 1000 instances differing or failing records no page, and resumes from the last it recorded); a pass that runs pages at once (the import's ranges, the export's partitions) repeats the pages it had in flight. Given `--restart` again, a command starts again from the first; a stopped `import --restart` or `import --final` is run again as it was, since a plain `import` would resume that pass alone. `compare`'s check of the imported streams, and of the reservations and the parked entries, records no position until it completes, so the next `compare` runs it again from the first; a catch-up of `snapshot` records once, at its end, and stops there. The scan and the count of `export`, `check` and `draft-map` do not stop. A dry run records nothing. The process ends with the signal's code, as a stopped `tail` does, which ends after its current pass (`Tail stopped.`). |
 | `WARNING` | The check found something that does not stop it, such as a mapping nothing uses. |
 | `DIFFERS` | `compare` found a difference: a state, a reservation or a parked entry. |
 | `MISSING` | `compare` found a stream 9.x committed since the import, before where the tail has read, that the log does not hold at its version with its command. |
@@ -381,7 +382,7 @@ It writes into the 9.x store of `source`, and only into a collection with 9.x's 
 
 The checkpoints, format 1, keep where each pass stands:
 
-- per 9.x aggregate: the import, the tail and when its last pass ended, the comparison, the snapshot writing, and how far `compare` found every stream 9.x committed in the log; the comparison and the snapshot writing also record where the V10 log ended when they started, the comparison its fingerprint, the instances that differed and those whose V10 state did not rebuild (at most 1000 of each), the snapshot writing the instances whose snapshot it could not write (at most 1000), which `compare` and `snapshot` go on from;
+- per 9.x aggregate: the import, the tail and when its last pass ended, the comparison, the snapshot writing, and how far `compare` found every stream 9.x committed in the log; the comparison and the snapshot writing also record where the V10 log ended when they started, the comparison its fingerprint, the instances that differed and those whose V10 state did not rebuild (at most 1000 of each), the snapshot writing the instances whose snapshot it could not write (at most 1000), which `compare` and `snapshot` go on from; a comparison again stopped half-way, where it started, the last instance it compared, and what it found so far;
 - per `PrepareKey`: the reservation import;
 - the compensation import;
 - per V10 context and partition: the export.

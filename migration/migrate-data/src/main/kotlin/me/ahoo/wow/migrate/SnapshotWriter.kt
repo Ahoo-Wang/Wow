@@ -156,8 +156,8 @@ internal class SnapshotWriter(
         val heads = saved?.heads
         if (saved?.completed == true && heads != null && saved.failedInstances != null) {
             // A catch-up records where it stands once, at its end: it stops there.
-            return catchUp(target, saved, heads).also(progress).also {
-                stopIfAsked(running) { "$aggregate's snapshots caught up and recorded; the next snapshot run goes on" }
+            return catchUp(target, saved, heads).also(progress).also { caught ->
+                stopIfAsked(running) { "$aggregate's snapshots caught up and recorded: ${caughtUpNext(caught)}" }
             }
         }
         var checkpoint = walkFrom(aggregate, saved) ?: target.log.heads().let { SnapshotCheckpoint(heads = it) }
@@ -184,11 +184,20 @@ internal class SnapshotWriter(
                 checkpoints.update { it.with(aggregate, checkpoint) }
                 progress(progressOf(aggregate, checkpoint))
                 stopIfAsked(running) {
-                    "$aggregate's snapshots written up to ${checkpoint.after?.id}, where the next snapshot run resumes"
+                    "$aggregate's snapshots written up to ${checkpoint.after?.id}, " +
+                        resumes("snapshot run", options.restart)
                 }
             }
         }
         return progressOf(aggregate, checkpoint).also(progress)
+    }
+
+    /** What the next snapshot run does after the catch-up [caught], stopped at its end. */
+    private fun caughtUpNext(caught: SnapshotProgress): String = when {
+        caught.failed == 0L -> "the next snapshot run goes on from there"
+        caught.failedInstances == null ->
+            "it could not write more than $MAX_FAILED instances, so the next snapshot run walks every instance again"
+        else -> "the next snapshot run writes the ${caught.failed} instances it could not write first, then goes on"
     }
 
     /**

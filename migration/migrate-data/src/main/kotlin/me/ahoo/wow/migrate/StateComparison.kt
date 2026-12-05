@@ -197,7 +197,9 @@ internal class StateComparison(
             checkpoints.update { it.with(aggregate, checkpoint) }
             if (!checkpoint.completed) {
                 report(reportOf(aggregate, instances, checkpoint).render())
-                stopIfAsked(running) { "$aggregate compared up to ${checkpoint.after}, where the next compare resumes" }
+                stopIfAsked(running) {
+                    "$aggregate compared up to ${checkpoint.after}, ${resumes("compare", options.restart)}"
+                }
             }
         }
         return reportOf(aggregate, instances, checkpoint).also { report(it.render()) }
@@ -332,8 +334,7 @@ internal class StateComparison(
         from: AgainFrom,
     ): ComparisonReport? {
         val aggregate = target.plan.source
-        // One stopped half-way on other inputs compares again from where the completed comparison started.
-        val resumed = saved.again?.takeIf { it.start.fingerprint == options.fingerprint }
+        val resumed = saved.again
         val start = resumed?.start ?: started(target.log)
         val since = from.since.at - options.lookbackMillis
         val taken = try {
@@ -345,19 +346,19 @@ internal class StateComparison(
             )
             return null
         }
-        val ids = LinkedHashSet(taken.keys)
-        ids += committedSince(aggregate, since)
-        target.log.changedSince(target.plan.target, from.since.heads, start.heads).forEach { ids += it.id }
-        ids += from.differs.keys
-        ids += from.failed
-        val changed = ids.filterNot { plan.excludes(aggregate, it) }.sorted()
+        val changed = changedOf(target, taken.keys, since, from, start)
         var at = resumed ?: AgainCheckpoint(start, differs = from.differs, failed = from.failed)
         val pages = changed.filter { id -> at.after.let { it == null || id > it } }.chunked(options.pageSize)
+        // Where a run stopped resumes: the last page recorded, none past MAX_RECORDED differing or failed instances.
+        var recorded = resumed?.after
         pages.forEachIndexed { index, page ->
             at = comparedAgain(target, page, taken, at)
-            if (index < pages.lastIndex && at.differs.size <= MAX_RECORDED && at.failed.size <= MAX_RECORDED) {
-                checkpoints.update { it.with(aggregate, saved.copy(again = at)) }
-                stopIfAsked(running) { "$aggregate compared again up to ${at.after}, where the next compare resumes" }
+            if (index < pages.lastIndex) {
+                if (at.differs.size <= MAX_RECORDED && at.failed.size <= MAX_RECORDED) {
+                    checkpoints.update { it.with(aggregate, saved.copy(again = at)) }
+                    recorded = at.after
+                }
+                stopIfAsked(running) { againStopped(aggregate, at.after, recorded) }
             }
         }
         val kinds = at.differs.values.flatten().groupingBy { it }.eachCount().mapValues { it.value.toLong() }
@@ -387,6 +388,35 @@ internal class StateComparison(
             recompared = at.recompared,
             failed = at.failed.size.toLong(),
         )
+    }
+
+    /**
+     * The ids, in order, of [target]'s instances a comparison again from [from] compares: those [taken] or committed in
+     * 9.x since [since], those the log changed up to [start]'s heads, and those found differing or failed; less those
+     * the map excludes.
+     */
+    private suspend fun changedOf(
+        target: Target,
+        taken: Set<String>,
+        since: Long,
+        from: AgainFrom,
+        start: ComparisonStart,
+    ): List<String> {
+        val aggregate = target.plan.source
+        val ids = LinkedHashSet(taken)
+        ids += committedSince(aggregate, since)
+        target.log.changedSince(target.plan.target, from.since.heads, start.heads).forEach { ids += it.id }
+        ids += from.differs.keys
+        ids += from.failed
+        return ids.filterNot { plan.excludes(aggregate, it) }.sorted()
+    }
+
+    /** Where a comparison again of [aggregate] stopped at [after] stood, and where the next resumes, [recorded]. */
+    private fun againStopped(aggregate: NineXAggregate, after: String?, recorded: String?): String = when (recorded) {
+        after -> "$aggregate compared again up to $after, where the next compare resumes"
+        else ->
+            "$aggregate compared again up to $after; past $MAX_RECORDED instances differing or failing it " +
+                "records no page, so the next compare resumes " + (recorded?.let { "after $it" } ?: "from the first")
     }
 
     /**

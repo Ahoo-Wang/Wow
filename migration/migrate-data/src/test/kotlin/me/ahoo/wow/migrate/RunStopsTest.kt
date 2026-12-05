@@ -210,6 +210,20 @@ internal class RunStopsTest : MigrateDataFixtures() {
                 resumedFrom = { test -> test.printed.assert().doesNotContain("were already in the log") },
             ),
             Case(
+                name = "import --restart: the stop says to run it again as it was, which walks from the first",
+                prepare = { it.imported() },
+                args = listOf("import", "--restart"),
+                stopIn = StopIn("EventStreamImporter"),
+                stopped = "example-service.order's streams imported up to",
+                atStop = { test ->
+                    test.printed.assert().contains(
+                        "this pass walks again from the first, so run the same import again (with --restart or " +
+                            "--final): a plain import would resume this pass alone",
+                    )
+                },
+                done = "Import done.",
+            ),
+            Case(
                 name = "import: a PrepareKey's keys",
                 prepare = { it.config(it.withKeys(), pageSize = 1).toString() },
                 args = listOf("import"),
@@ -323,7 +337,8 @@ internal class RunStopsTest : MigrateDataFixtures() {
                 },
                 args = listOf("snapshot"),
                 stopIn = StopIn("SnapshotWriter"),
-                stopped = "example-service.order's snapshots caught up and recorded",
+                stopped = "example-service.order's snapshots caught up and recorded: the next snapshot run goes on " +
+                    "from there",
                 done = "Snapshots done.",
             ),
             Case(

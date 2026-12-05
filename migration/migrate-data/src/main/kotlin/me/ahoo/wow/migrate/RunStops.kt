@@ -16,7 +16,8 @@ package me.ahoo.wow.migrate
 /**
  * A run that its stop signal (a `SIGTERM`, Ctrl-C) stopped at a settled page ([stopIfAsked]): [where] says where the
  * pass stood, its checkpoint recorded there, and where the next run resumes. [MigrateData] prints it as `STOPPED` and
- * ends with the tail's code for a stop. It is not a [MigrationException]: nothing failed.
+ * answers it as a stopped tail; the JVM ends the process with the signal's code. It is not a [MigrationException]:
+ * nothing failed.
  */
 internal class RunStopped(val where: String) : RuntimeException(where)
 
@@ -33,11 +34,26 @@ internal inline fun stopIfAsked(running: () -> Boolean, where: () -> String) {
 }
 
 /**
- * Where the next import resumes from the position a stop names: none for a [dryRun], which records nothing; a pass that
- * walks [again] from the first (`--restart`, `--final`) does so on its next run too.
+ * Where the next run of [command] resumes from the position a stop names; one given `--restart` again ([restart])
+ * starts again from the first instead.
+ */
+internal fun resumes(command: String, restart: Boolean): String =
+    if (restart) {
+        "where the next $command resumes, unless it is given --restart again, which starts again from the first"
+    } else {
+        "where the next $command resumes"
+    }
+
+/**
+ * Where the next import resumes from the position a stop names: none for a [dryRun], which records nothing. A pass
+ * that walks [again] from the first (`--restart`, `--final`) is run again as it was: a plain import would resume this
+ * pass alone, and leave the passes after it as the earlier import left them.
  */
 internal fun importResumes(dryRun: Boolean, again: Boolean): String = when {
     dryRun -> "a dry run records nothing, so the next one reads from the first again"
-    again -> "where the next import resumes; with --restart or --final it walks again from the first"
+    again ->
+        "recorded there; this pass walks again from the first, so run the same import again (with --restart or " +
+            "--final): a plain import would resume this pass alone and leave the passes after it as the import " +
+            "before left them"
     else -> "where the next import resumes"
 }

@@ -228,7 +228,7 @@ internal class MigrateData(
      * Runs [step]; a [MigrationException] it throws is printed as `FAILED`, and fails the run: with [UNAVAILABLE] when
      * a store or the network caused it ([retryable]), such as an append whose outcome stayed unknown, else [FAILED]. A
      * stop at a settled page ([RunStopped]) is printed as `STOPPED`, where it stopped and where the next run resumes,
-     * and ends the run as a stopped tail does.
+     * and answered as a stopped tail is.
      */
     private inline fun reported(step: () -> Int): Int = try {
         step()
@@ -549,8 +549,9 @@ internal class MigrateData(
 }
 
 /**
- * Runs the command line; a stop signal (Ctrl-C, a `SIGTERM`) ends a tail after its current pass, and the other
- * commands at their next settled page, where their checkpoint is recorded.
+ * Runs the command line; a stop signal (Ctrl-C, a `SIGTERM`) ends a tail after its current pass, and `import`,
+ * `compare`, `snapshot` and `export` at their next settled page, where their checkpoint is recorded. The JVM then ends
+ * the process with the signal's code (143, 130), whatever the run answers.
  */
 fun main(args: Array<String>) {
     val stopping = AtomicBoolean()
