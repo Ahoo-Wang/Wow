@@ -270,4 +270,18 @@ describe('the search box’s ✕ on a view whose root is an or', () => {
     expect(state.draft.filter).toEqual(EITHER);
     expect(state.dirty).toBe(false);
   });
+
+  it('gives back the bare or for a hand-built and around it, dirty: the cost', async () => {
+    const runtime = await opened(group('and', EITHER));
+    const { result } = renderHook(() => useSearchBox(runtime));
+    act(() => result.current!.set('late'));
+    act(() => result.current!.submit());
+
+    act(() => result.current!.clear());
+
+    const state = runtime.getSnapshot();
+    expect(state.applied.filter).toEqual(EITHER);
+    expect(state.draft.filter).toEqual(EITHER);
+    expect(state.dirty).toBe(true);
+  });
 });
