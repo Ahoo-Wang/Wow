@@ -182,6 +182,14 @@ export function shedsWrapper(before: FilterTree, after: FilterTree): boolean {
  * a view put back as it was saved (a revert, a handed condition taken back
  * to the saved tree) stays as it was saved, and clean.
  *
+ * The shed reads the filter in force before it, so a tree is shed or kept
+ * by how it came: a view saved as `{ and: [or] }`, shed by a removal and
+ * then edited back to the saved group by hand, would be the bare group — the
+ * saved question in another shape, and dirty. So the other way round as
+ * well: a bare group put in force that is the saved lone wrapper's group,
+ * with a draft that is a bare group too, goes back into that wrapper, in
+ * force and in the draft.
+ *
  * Shed only in force, never in the draft alone: the pending conditions are
  * read against what is in force, and a draft one level shallower would show
  * every condition of the group as changed. Never every apply either: a
@@ -198,10 +206,26 @@ export function shedOnApply<C extends { filter: FilterTree }>(
 ): { inForce: C; draft: C } | null {
   const asked = (tree: FilterTree) =>
     withoutBlankLeaves(view.fields, tree, view.kinds);
+  const filter = saved && 'filter' in saved ? saved.filter : null;
+  const kept = isFilterGroup(filter) ? filter : null;
+  const same = (left: FilterTree, right: FilterTree) =>
+    sameFilterTree(asked(left), asked(right));
+  // Back to a saved lone wrapper: the group, shed by an earlier apply, is
+  // put back as it was saved, so the view is clean again (#7992).
+  const group = kept && unwrapLoneGroup(kept);
+  if (
+    kept &&
+    group !== kept &&
+    isShedGroup(after.filter) &&
+    isShedGroup(draft.filter) &&
+    same(after.filter, group!)
+  )
+    return {
+      inForce: { ...after, filter: wrapped(after.filter) },
+      draft: { ...draft, filter: wrapped(draft.filter) },
+    };
   if (!shedsWrapper(asked(before.filter), after.filter)) return null;
-  const kept = saved && 'filter' in saved ? saved.filter : null;
-  if (isFilterGroup(kept) && sameFilterTree(asked(after.filter), asked(kept)))
-    return null;
+  if (kept && same(after.filter, kept)) return null;
   const drafted = unwrapLoneGroup(draft.filter);
   return drafted === draft.filter
     ? null
@@ -209,6 +233,11 @@ export function shedOnApply<C extends { filter: FilterTree }>(
         inForce: { ...after, filter: unwrapLoneGroup(after.filter) },
         draft: { ...draft, filter: drafted },
       };
+}
+
+/** `group` alone under a root `and`, as a removal left it. */
+function wrapped(group: FilterTree): FilterTree {
+  return { op: FilterOperators.AND, children: [group] };
 }
 
 /** What reads a filter as it asks: the view's fields and their kinds. */

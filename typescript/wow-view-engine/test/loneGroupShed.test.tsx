@@ -91,6 +91,7 @@ const EITHER = group('or', PAID, IN_CN);
 const EDITED = group('or', PAID, OVER_TEN);
 const NOT_PAID = group('nor', PAID);
 const NEITHER = group('nor', PAID, IN_CN);
+const PAID_ONLY = group('and', PAID);
 
 function definition(): DataViewDefinition {
   return ordersDefinition({
@@ -245,6 +246,35 @@ describe('shedOnApply', () => {
       inForce: of(EITHER),
       draft: of(EITHER),
     });
+  });
+
+  it('puts a bare group that is the saved lone wrapper’s back into it', () => {
+    const saved = of(group('and', EITHER));
+    expect(
+      shedOnApply(of(EDITED), of(EITHER), of(EITHER), saved, VIEW),
+    ).toEqual({ inForce: saved, draft: saved });
+    // Not another group, not a draft holding more, not a negation.
+    expect(
+      shedOnApply(of(EITHER), of(EDITED), of(EDITED), saved, VIEW),
+    ).toBeNull();
+    expect(
+      shedOnApply(
+        of(EDITED),
+        of(EITHER),
+        of(group('and', EITHER, PAID)),
+        saved,
+        VIEW,
+      ),
+    ).toBeNull();
+    expect(
+      shedOnApply(
+        of(PAID_ONLY),
+        of(NOT_PAID),
+        of(NOT_PAID),
+        of(group('and', NOT_PAID)),
+        VIEW,
+      ),
+    ).toBeNull();
   });
 
   it('reads a blank sibling as none: nothing beside the group asked anything', () => {
@@ -406,6 +436,7 @@ describe('the last condition beside a group, removed and put in force', () => {
     });
     act(() => editor.current.submit());
     stop();
+    expect(runtime.getSnapshot().applied.filter).toEqual(EITHER);
     expect(seen.length).toBeGreaterThan(0);
     for (const [draft, applied] of seen) expect(draft).toEqual(applied);
   });
@@ -446,6 +477,45 @@ describe('the last condition beside a group, removed and put in force', () => {
 });
 
 describe('a handed condition taken back', () => {
+  // The applied bar joins a range on one number field into one badge, whose
+  // ✕ hands over both paths: the earlier one taken out first moved the later
+  // one, and main left `amount < 50` in force (#7992's reader).
+  it('takes a handed range off whole, back to the saved view', async () => {
+    const { runtime } = await opened(group('and', IN_CN));
+    const from: FilterLeaf = { ...OVER_TEN, operator: FilterOperator.GTE };
+    const to: FilterLeaf = {
+      ...OVER_TEN,
+      operator: FilterOperator.LT,
+      value: 50,
+    };
+    const handed = group('and', from, to);
+    const config = requireRecordConfig(runtime.getSnapshot().draft);
+    act(() =>
+      runtime.edit({ filter: withHandedFilter(config, handed).filter }),
+    );
+    act(() => runtime.apply());
+    expect(runtime.getSnapshot().applied.filter).toEqual(
+      group('and', IN_CN, from, to),
+    );
+    const base = renderHook(() => useFilterEditor(runtime)).result;
+    const editor = renderHook(() =>
+      useHandedRemoval(base.current, {
+        handed: {
+          kind: 'view',
+          definitionId: 'orders',
+          instanceId: 'mine',
+          scopeFilter: null,
+          filter: handed,
+        },
+        runtime,
+      }),
+    ).result;
+
+    act(() => editor.current.unset([[1], [2]]));
+
+    expectOne(runtime, group('and', IN_CN), false);
+  });
+
   it('sheds after the group was edited, where the saved tree no longer comes back', async () => {
     const { runtime } = await opened(EITHER);
     const handed = group('and', OVER_TEN);
@@ -568,6 +638,36 @@ describe('the lone group is told by its shape and place, not by which it is', ()
     act(() => runtime.edit({ filter: group('and', NEITHER) }));
     act(() => runtime.apply());
     expectOne(runtime, NEITHER, true);
+  });
+});
+
+describe('a view saved as an and around an or, put back by hand', () => {
+  // A removal shed the wrapper; the group edited back to the saved one goes
+  // back into the saved wrapper, so the view is clean as on main.
+  it('takes the saved wrapper again, clean', async () => {
+    const { runtime } = await opened(group('and', EITHER));
+    act(() => runtime.edit({ filter: group('and', EITHER, OVER_TEN) }));
+    act(() => runtime.apply());
+    act(() => runtime.edit({ filter: group('and', EDITED) }));
+    act(() => runtime.apply());
+    expectOne(runtime, EDITED, true);
+
+    act(() => runtime.edit({ filter: EITHER }));
+    act(() => runtime.apply());
+    expectOne(runtime, group('and', EITHER), false);
+  });
+
+  it('leaves both bare while the draft holds more than the group', async () => {
+    const { runtime } = await opened(group('and', EITHER));
+    act(() => runtime.edit({ filter: group('and', EITHER, OVER_TEN) }));
+    act(() => runtime.apply());
+    act(() => runtime.edit({ filter: group('and', EDITED) }));
+    act(() => runtime.apply());
+    act(() => runtime.edit({ filter: group('and', EITHER, PAID) }));
+    act(() => runtime.apply({ filter: EITHER }));
+    const state = runtime.getSnapshot();
+    expect(state.applied.filter).toEqual(EITHER);
+    expect(state.draft.filter).toEqual(group('and', EITHER, PAID));
   });
 });
 

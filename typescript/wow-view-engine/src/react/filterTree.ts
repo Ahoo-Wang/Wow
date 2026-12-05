@@ -206,20 +206,22 @@ interface TreeControllerInput {
 
 /**
  * Whether `path` points at the tree's root search on `field`: the first
- * condition on that field among the root `and`'s own children.
+ * condition on that field among the root `and`'s own children, holding
+ * text — the one `rootSearch` reads.
  */
 function isRootSearchAt(
   tree: FilterTree,
   path: FilterPath,
   field: string | undefined,
 ): boolean {
+  if (field === undefined || path.length !== 1 || tree.op !== 'and')
+    return false;
+  const at = tree.children.findIndex(
+    node => !isFilterGroup(node) && node.field === field,
+  );
+  const leaf = tree.children[at];
   return (
-    field !== undefined &&
-    path.length === 1 &&
-    tree.op === 'and' &&
-    tree.children.findIndex(
-      node => !isFilterGroup(node) && node.field === field,
-    ) === path[0]
+    at === path[0] && !isFilterGroup(leaf) && typeof leaf.value === 'string'
   );
 }
 
