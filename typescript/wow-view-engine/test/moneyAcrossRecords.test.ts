@@ -31,6 +31,7 @@
 
 import {
   AggregationDateUnit,
+  AggregationExpressionOperator,
   AggregationExpressionType,
   AggregationFunction,
   AggregationGroupType,
@@ -39,8 +40,12 @@ import {
   SortDirection,
   WindowFunction,
 } from '@ahoo-wang/wow-client/dsl';
-import { describe, expect, it } from 'vitest';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  MemoryViewStore,
+  ViewEngine,
   builtinFieldKindRegistry,
   compileAnalysis,
   projectAnalysis,
@@ -56,7 +61,15 @@ import type { MetricCardData } from '../src/analysis/metricCard.js';
 import { shapeChart } from '../src/analysis/chart.js';
 import { draftGap } from '../src/analysis/derived.js';
 import { memorySource } from '../src/testing/index.js';
-import { analysisConfig, ordersDefinition } from './fixtures.js';
+import { DataWorkbench } from '../src/ui/index.js';
+import {
+  analysisConfig,
+  ordersDefinition,
+  resourcesOf,
+  testSource,
+} from './fixtures.js';
+
+afterEach(cleanup);
 
 const D1 = '2026-09-01T00:00:00.000Z';
 const D2 = '2026-09-02T00:00:00.000Z';
@@ -300,27 +313,49 @@ describe('an earlier period of money is asked with its own currencies', () => {
 describe('a point whose earlier bucket holds several currencies has no number', () => {
   it.each([
     {
-      name: 'the previous period, the bucket before the first point included',
+      // The first point's earlier bucket lies before the question's range,
+      // and its records are in two currencies. Every other point's earlier
+      // bucket is a row of the result, each in one currency, and says so.
+      name: 'the previous period: the bucket before the first point',
       line: { kind: 'previous', metric: 'total' } as DerivedSeries,
       alias: 'total__previous',
+      counts: [2, 1, 1],
+      values: [null, 1, 2],
     },
     {
+      // A year back, the first and the third point's buckets are each in
+      // two currencies.
       name: 'the same period a year earlier',
       line: { kind: 'previous-year', metric: 'total' } as DerivedSeries,
       alias: 'total__previousYear',
+      counts: [2, 1, 2],
+      values: [null, 1, null],
     },
-  ])('$name', ({ line, alias }) => {
-    // The first point's earlier bucket lies before the question's range,
-    // and its records are in two currencies; so are the third's.
+  ])('$name', ({ line, alias, counts, values }) => {
     const rows = [usd(D1, 1), usd(D2, 2), usd(D3, 3)].map((row, index) => ({
       ...row,
       [alias]: [9, 1, 2][index],
-      [`${alias}__currencies`]: [2, 1, 2][index],
+      [`${alias}__currencies`]: counts[index],
     }));
     expect(drawn(lines([line]), rows)).toEqual({
-      values: [[null, 1, null]],
+      values: [values],
       gaps: undefined,
     });
+  });
+
+  it('an earlier period beside rows each in their own currency is still drawn', () => {
+    // A point is the earlier bucket's own amount: it adds nothing across
+    // rows, so a yen day beside a dollar day leaves it a number.
+    const rows = [usd(D1, 1), jpy(D2, 200), usd(D3, 3)].map(
+      (row, index) => ({
+        ...row,
+        total__previous: [9, 1, 200][index],
+        total__previous__currencies: 1,
+      }),
+    );
+    expect(drawn(lines([{ kind: 'previous', metric: 'total' }]), rows)).toEqual(
+      { values: [[9, 1, 200]], gaps: undefined },
+    );
   });
 
   it('a previous period over rows cut short is read by its own companion, not vouched by a whole', () => {
@@ -368,6 +403,19 @@ describe('a point whose earlier bucket holds several currencies has no number', 
     }) as MetricCardData;
     expect(measured.period?.change).toEqual({ delta: 4, ratio: 0.5 });
   });
+
+  it('a card over money whose year-ago bucket came without its currencies measures against nothing', () => {
+    const rows = [usd(D1, 10), usd(D2, 12)].map(row => ({
+      ...row,
+      day: Date.parse(row.day as string),
+      total__previousYear: 8,
+    }));
+    const data = shapeChart(card(), rows, undefined, {
+      timeZone: 'UTC',
+    }) as MetricCardData;
+    expect(data.period?.against).toBe('previous-year');
+    expect(data.period).not.toHaveProperty('change');
+  });
 });
 
 describe('a line that adds across rows in different currencies is not-additive', () => {
@@ -393,6 +441,49 @@ describe('a line that adds across rows in different currencies is not-additive',
     expect(data.gaps?.map(gap => gap.gap)).toEqual(['not-additive']);
     // The options page greys it for the same reason.
     expect(draftGap(config, data, line, false, [], mixed)).toBe('not-additive');
+  });
+
+  it('a day whose currency nobody could read hides neither of the others', () => {
+    // The third day's records hold no currency: its count is 0. The first
+    // two are still a dollar day and a yen day.
+    const rows = [
+      ...mixed.slice(0, 2),
+      { day: D3, total: 3, total__currencies: 0, total__currency: null },
+    ];
+    expect(drawn(lines([KINDS[0].line]), rows).gaps).toEqual([
+      'not-additive',
+    ]);
+  });
+
+  it('a metric computed from money is read by its operand’s currencies', () => {
+    const HALF: AnalysisMetric = {
+      type: AggregationMetricType.DERIVED,
+      alias: 'half',
+      expression: {
+        type: DerivedExpressionType.BINARY,
+        operator: AggregationExpressionOperator.DIVIDE,
+        left: { type: DerivedExpressionType.METRIC_REF, metric: 'total' },
+        right: { type: DerivedExpressionType.CONSTANT, value: 2 },
+      },
+    };
+    const config = analysisConfig({
+      ...lines([{ kind: 'trend', metric: 'half' }], [TOTAL, HALF]),
+      chart: {
+        type: 'line',
+        cartesian: {
+          x: 'day',
+          series: [{ metric: 'half' }],
+          derived: [{ kind: 'trend', metric: 'half' }],
+        },
+      },
+    });
+    const rows = mixed.map(row => ({ ...row, half: Number(row.total) / 2 }));
+    expect(drawn(config, rows).gaps).toEqual(['not-additive']);
+    const one = [usd(D1, 1), usd(D2, 2), usd(D3, 3)].map(row => ({
+      ...row,
+      half: Number(row.total) / 2,
+    }));
+    expect(drawn(config, one).gaps).toBeUndefined();
   });
 
   it.each(KINDS)('computed by the source: $line.kind', ({ line, suffix }) => {
@@ -446,5 +537,74 @@ describe('a tie at the cut edge (#7978 e)', () => {
     );
     expect(view.rows.map(row => row.warehouse)).toEqual(['A', 'B']);
     expect(view.truncated).toBe(true);
+  });
+});
+
+describe('a chart edit that frees the windows a line and its companion need', () => {
+  it('runs the question again for the line and its companion', async () => {
+    // Asked with three shares and a running total, the previous period and
+    // its companion would make nine windows: neither went. Dropping the
+    // running total frees two, so the edit asks for both — though without
+    // the companion the line alone was already within the eight.
+    const source = testSource({
+      aggregate: vi.fn(() =>
+        Promise.resolve([usd(D1, 1), usd(D2, 2)] as RecordData[]),
+      ),
+    });
+    const before = [
+      { kind: 'cumulative-share', metric: 'orders' },
+      { kind: 'cumulative-share', metric: 'qty' },
+      { kind: 'cumulative-share', metric: 'total' },
+      { kind: 'cumulative', metric: 'orders' },
+      { kind: 'previous', metric: 'total' },
+    ] as DerivedSeries[];
+    const config = lines(before, [ORDERS, QTY, TOTAL]);
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition()], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'orders-1',
+            definitionId: definition().id,
+            title: 'Orders per day',
+            scope: 'personal',
+            revision: '1',
+            config,
+          },
+        ],
+      }),
+    });
+    render(
+      createElement(DataWorkbench, {
+        engine,
+        definitionId: definition().id,
+        instanceId: 'orders-1',
+        viewKinds: ['analysis'],
+      }),
+    );
+    await waitFor(() => expect(source.aggregate).toHaveBeenCalled());
+    const asked = () =>
+      vi
+        .mocked(source.aggregate)
+        .mock.calls.map(([query]) =>
+          query.metrics.map((metric: { alias: string }) => metric.alias),
+        );
+    expect(asked()[0]).not.toContain('total__previous');
+    const calls = asked().length;
+    act(() =>
+      engine.openRuntimes()[0].edit({
+        chart: {
+          ...config.chart,
+          cartesian: {
+            ...config.chart.cartesian!,
+            derived: before.filter(line => line.kind !== 'cumulative'),
+          },
+        },
+      }),
+    );
+    await waitFor(() => expect(asked()).toHaveLength(calls + 1));
+    expect(asked()[calls]).toEqual(
+      expect.arrayContaining(['total__previous', 'total__previous__currencies']),
+    );
   });
 });

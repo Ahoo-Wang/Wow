@@ -238,14 +238,19 @@ export function currenciesAcross(
 ): boolean {
   const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
   const measured = rows.filter(row => typeof row[metric] === 'number');
+  // A row whose currency nobody could read (its records hold none) says
+  // nothing either way; it must not hide a yen day beside a dollar day.
   return config.metrics
     .filter(entry => entry.alias === metric)
     .flatMap(entry => derivedOperands(entry, byAlias))
     .map(companionAliases)
     .some(
       companion =>
-        joinCurrencies(measured.map(row => companionReading(row, companion)))
-          ?.type === 'mixed',
+        joinCurrencies(
+          measured
+            .map(row => companionReading(row, companion))
+            .filter(reading => reading !== undefined),
+        )?.type === 'mixed',
     );
 }
 
