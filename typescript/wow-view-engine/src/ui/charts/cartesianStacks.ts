@@ -43,7 +43,10 @@ export type Stackable = Pick<DrawnSeries, 'side' | 'configured' | 'kind'>;
  * Stacked to 100% (`percentStack`): a bar or an area chart only — a
  * combo's line would stand on a scale of shares — whose stacks are then
  * drawn as each part's share of its stack at that category, so every
- * stack reaches the top. The reading table says the same shares. A stack
+ * stack spans 100%: a stack of positive parts reaches the top, and a
+ * negative part (a refund summed beside takings) keeps its sign and hangs
+ * below 0, on an axis that holds it (`CartesianPlan.sharesReach`, #7901).
+ * The reading table says the same shares. A stack
  * one of whose parts has no number there has no whole to share (#7900):
  * the rest added up made each share too large, so none is drawn or said.
  */

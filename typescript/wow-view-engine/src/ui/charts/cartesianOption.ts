@@ -131,13 +131,17 @@ export function optionOf(
           ? { min: owned.min, max: owned.max, interval: owned.interval }
           : {
               // Beside a bound the analyst set, the library rounds the other
-              // end; a reference line past the marks still stretches it.
-              min:
-                axis?.min ??
-                (shares ? 0 : reach.low < marks.low ? reach.low : undefined),
-              max:
-                axis?.max ??
-                (shares ? 1 : reach.high > marks.high ? reach.high : undefined),
+              // end; a reference line past the marks still stretches it. An
+              // axis of shares takes the plan's span, which holds every
+              // share drawn on it (#7901) and which the labels are fitted to.
+              min: shares
+                ? plan.span(side).min
+                : (axis?.min ??
+                  (reach.low < marks.low ? reach.low : undefined)),
+              max: shares
+                ? plan.span(side).max
+                : (axis?.max ??
+                  (reach.high > marks.high ? reach.high : undefined)),
               // A count between 0 and 2 otherwise took ticks at 0.5 and
               // 1.5, which a count's format rounds into a second 「1」.
               minInterval: plan.wholeOn(side) ? 1 : undefined,

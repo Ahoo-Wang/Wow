@@ -30,7 +30,7 @@ import type {
 } from './family.js';
 import type { MarkWords } from './markWords.js';
 import { measureText } from './measure.js';
-import { sharedScales, type NiceScale } from './scale.js';
+import { exact, sharedScales, type NiceScale } from './scale.js';
 import {
   derivedLines,
   drawnSeries,
@@ -238,7 +238,10 @@ export interface CartesianPlan {
    * library rounds, and two axes are lined up by its `alignTicks`.
    */
   scales: Partial<Record<Side, NiceScale>>;
-  /** The span each value axis runs, owned or as far as the marks reach. */
+  /**
+   * The span each value axis runs: owned, or the bounds the option writes
+   * for an axis of shares (`sharesReach`), or as far as the marks reach.
+   */
   span(side: Side): { min: number; max: number };
   /**
    * The highest and the lowest the marks reach on one axis, and — with
@@ -249,6 +252,13 @@ export interface CartesianPlan {
   wholeOn(side: Side): boolean;
   /** Whether an axis measures shares: a 100% stack stands on it. */
   sharesOn(side: Side): boolean;
+  /**
+   * How far an axis of shares runs: 0 to 100%, past either end only as far
+   * as a share drawn on it goes (#7901). A 100% stack's negative part hangs
+   * below 0, and a running share passes 100% where a part of the whole is
+   * negative.
+   */
+  sharesReach(side: Side): { high: number; low: number };
   /**
    * Whether an axis is stepped by powers of ten: the spec asks, and every
    * number on it is above zero (`logScaleFits`, D33 batch E).
@@ -446,7 +456,7 @@ export function cartesianPlan(
   const filledAt = (entry: DrawnSeries, index: number) =>
     data.points[index]?.filled?.includes(entry.key) === true;
   // An axis measures shares where a 100% stack stands on it, or where only
-  // running shares do (D38): 0 to 100%, whatever the series beside it.
+  // running shares do (D38): 0 to 100% or as far as a share on it goes.
   const sharesOn = (side: Side) => {
     const own = series.filter(entry => entry.side === side);
     const lines = derived.filter(line => line.side === side);
@@ -479,6 +489,7 @@ export function cartesianPlan(
       bands,
       derived,
     });
+  const sharesReach = (side: Side) => sharesReachOf(side, reachOn, derived);
   const wholeOn = (side: Side) => !sharesOn(side) && allWhole(valuesOn(side));
   const logAsked = (side: Side) => cartesian?.yAxis?.[side]?.scale === 'log';
   const logOn = (side: Side) => logAsked(side) && logScaleFits(valuesOn(side));
@@ -494,23 +505,18 @@ export function cartesianPlan(
     : sharedScales(
         sides.map(side =>
           sharesOn(side)
-            ? { low: 0, high: 1, whole: false }
+            ? { ...sharesReach(side), whole: false }
             : { ...reachOn(side), whole: wholeOn(side) },
         ),
       );
   const scales = bySide(sides, owned);
-
-  const span = (side: Side) => {
-    const scale = scales[side];
-    if (scale) return { min: scale.min, max: scale.max };
-    const axis = cartesian?.yAxis?.[side];
-    const reach = reachOn(side);
-    return {
-      min: axis?.min ?? reach.low,
-      // The library rounds the top up; a tenth is about what it adds.
-      max: axis?.max ?? (reach.high > 0 ? reach.high * 1.1 : 1),
-    };
-  };
+  const span = (side: Side) =>
+    spanOf(side, cartesian?.yAxis?.[side], {
+      scales,
+      sharesOn,
+      sharesReach,
+      reach: reachOn,
+    });
 
   const insideText = (entry: DrawnSeries, index: number): string => {
     const value = drawnAt(entry, index);
@@ -597,6 +603,7 @@ export function cartesianPlan(
     reach: reachOn,
     wholeOn,
     sharesOn,
+    sharesReach,
     logOn,
     logRefused: sides.filter(side => logAsked(side) && !logOn(side)),
     valuesOn,
@@ -605,4 +612,71 @@ export function cartesianPlan(
     derivedLegend,
     extremesOf,
   };
+}
+
+/**
+ * How far an axis of shares runs (`CartesianPlan.sharesReach`). Each part of
+ * a 100% stack keeps its sign: the library stacks the positive parts up from
+ * 0 and the negative ones down (`samesign`, which `reachOf` counts alike),
+ * so a stack spans 100% of the axis, from its lowest part to its highest.
+ * Pinned at 0, a negative part's share was not drawn while the tooltip and
+ * the reading table said it (#7901). A running share passes 100% where a
+ * part of the whole is negative. Reference lines and bands are not shares
+ * and do not stretch it. A sum of shares is a float (6, 23 and 1 add up to
+ * 1.0000000000000002): read to twelve digits, as `sharedScales` reads its
+ * steps, it is the whole it stands for, and a stack of positive parts keeps
+ * its axis at exactly 0 to 100%.
+ */
+function sharesReachOf(
+  side: Side,
+  reach: (side: Side, withLines: boolean) => { high: number; low: number },
+  derived: readonly DrawnDerived[],
+): { high: number; low: number } {
+  const marks = reach(side, false);
+  let low = Math.min(0, marks.low);
+  let high = Math.max(1, marks.high);
+  for (const line of derived)
+    if (line.side === side && line.kind === 'cumulative-share')
+      for (const value of line.values)
+        if (value !== null && Number.isFinite(value)) {
+          low = Math.min(low, value);
+          high = Math.max(high, value);
+        }
+  return { low: exact(low), high: exact(high) };
+}
+
+/**
+ * The span a value axis runs (`CartesianPlan.span`): its scale where the
+ * chart owns it, else a bound the analyst set and, for the other end, how
+ * far the marks reach. An axis of shares runs as far as its shares, out to
+ * the next tenth so its ends are round numbers: the option writes the same
+ * (but on a log axis, which takes `logBounds`), so the labels fitted and the
+ * words placed by the span stand where the marks do.
+ */
+function spanOf(
+  side: Side,
+  axis: { min?: number; max?: number } | undefined,
+  plan: Pick<CartesianPlan, 'scales' | 'sharesOn' | 'sharesReach' | 'reach'>,
+): { min: number; max: number } {
+  const scale = plan.scales[side];
+  if (scale) return { min: scale.min, max: scale.max };
+  if (plan.sharesOn(side)) {
+    const { low, high } = plan.sharesReach(side);
+    return {
+      min: axis?.min ?? tenthBelow(low),
+      max: axis?.max ?? -tenthBelow(-high),
+    };
+  }
+  const reach = plan.reach(side, true);
+  return {
+    min: axis?.min ?? reach.low,
+    // The library rounds the top up; a tenth is about what it adds.
+    max: axis?.max ?? (reach.high > 0 ? reach.high * 1.1 : 1),
+  };
+}
+
+/** The tenth at or below a number: -0.17 → -0.2, 0 → 0, 1 → 1. */
+function tenthBelow(value: number): number {
+  // A float a hair over a tenth (1.1 as 1.1000000000000001) is that tenth.
+  return exact(Math.floor(value * 10 + 1e-9) / 10) || 0;
 }
