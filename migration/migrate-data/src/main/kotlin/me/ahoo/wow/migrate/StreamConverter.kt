@@ -222,19 +222,23 @@ internal class StreamConverter(
 
     /**
      * Why [event]'s tags, the `tags` object it holds, would be lost unsaid, by the rules the check refuses the store
-     * with ([MappingCheck]): a key of an event mapped with `"tags": true` that has no tag mapping, or is mapped as
-     * derived, since the conversion writes the applied keys alone; a dropped event holding tags while the aggregate
-     * writes attributes; 9.x's tags event mapped without `"tags": true`. Null when none is, or it holds none: another
-     * event keeps its `tags` as a field of its payload.
+     * with ([MappingCheck]), which counts the keys of every event that holds one: a dropped event holding tags while
+     * the aggregate writes attributes; a key of an event mapped with `"tags": true`, or of a dropped one, that has no
+     * tag mapping, or is mapped as derived, since the conversion writes the applied keys alone, and of a dropped event
+     * none; 9.x's tags event mapped without `"tags": true`. Null when none is, or it holds none: another event keeps
+     * its `tags` object as a field of its payload, unread.
      */
     private fun tagsProblem(aggregate: AggregatePlan, event: NineXEvent, mapping: EventMapping): String? {
-        val tags = NineXTags.of(event.body.get(TAGS)) ?: return null
+        val tags = event.body.get(TAGS)?.takeIf { it.isObject } ?: return null
         val written = aggregate.mapping.tags.filter { it.written }
         return when {
-            mapping.tags -> tags.keys.firstNotNullOfOrNull { keyProblem(aggregate, it) }
             mapping.drop && written.isNotEmpty() ->
                 "the event writes tags and is dropped, so the attributes ${written.map { it.to }} would be lost: map " +
                     "it to the V10 event that sets them, with \"tags\": true"
+
+            mapping.tags || mapping.drop -> tags.propertyNames().asSequence().firstNotNullOfOrNull {
+                keyProblem(aggregate, it)
+            }
 
             event.name == MapDrafter.TAGS_EVENT ->
                 "9.x's tags event is mapped without \"tags\": true, so its tags would not reach the V10 attributes"
@@ -243,7 +247,7 @@ internal class StreamConverter(
         }
     }
 
-    /** Why the 9.x tag [key] a tags event holds would be dropped unsaid; null when the map writes or leaves it out. */
+    /** Why the 9.x tag [key] an event holds would be dropped unsaid; null when the map writes or leaves it out. */
     private fun keyProblem(aggregate: AggregatePlan, key: String): String? {
         val tag = aggregate.mapping.tagOf(key)
         return when {

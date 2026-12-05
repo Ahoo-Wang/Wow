@@ -22,9 +22,12 @@ import org.bson.Document
  * [TagValues.integerOf] reads it; a boolean is `true` or `false` in any case.
  */
 internal object MongoTags {
-    /** An integer's sign and its digits without leading zeros, as captures. */
-    private const val INTEGER = "^([+-]?)0*([0-9]+)$"
-    private const val BOOLEAN = "^(true|false)$"
+    /**
+     * An integer's sign and its digits without leading zeros, as captures; the whole value, to its very end (`\z`, where
+     * `$` would also match before a last line break, as the walk's whole-string match does not).
+     */
+    private const val INTEGER = "^([+-]?)0*([0-9]+)\\z"
+    private const val BOOLEAN = "^(true|false)\\z"
     private const val VALUES = "\$values"
 
     /** The digits of a 64-bit integer's largest magnitude, and of its smallest, negative one. */
@@ -116,8 +119,18 @@ internal object MongoTags {
         listOf(Document("\$map", Document("input", VALUES).append("in", Document("\$not", listOf(what))))),
     )
 
-    /** A value, `$$this`, as a string. */
-    private fun text(): Document = Document("\$toString", "\$\$this")
+    /**
+     * A value, `$$this`, as a string, as the walk reads it ([NineXBson.toNode]): a date as its milliseconds, where
+     * `$toString` would give an ISO date.
+     */
+    private fun text(): Document = Document(
+        "\$cond",
+        listOf(
+            Document("\$eq", listOf(Document("\$type", "\$\$this"), "date")),
+            Document("\$toString", Document("\$toLong", "\$\$this")),
+            Document("\$toString", "\$\$this"),
+        ),
+    )
 
     /**
      * Whether a value, `$$this` as a string, is an integer as [TagValues.integerOf] reads it. A double is none, even an

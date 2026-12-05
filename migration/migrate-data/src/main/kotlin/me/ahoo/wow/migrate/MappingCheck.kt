@@ -147,7 +147,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
         private val tags = reader.tags(subject)
 
         fun check() {
-            tags.events.forEach { (name, count) -> eventProblem(name, count) }
+            tags.events.forEach { (type, count) -> eventProblem(type, count) }
             (tags.applied.keys + tags.snapshots.keys).forEach(::keyProblem)
             mapping.tags.forEach(::attributeProblem)
             mapping.tags.filter { it.key !in tags.applied && it.key !in tags.snapshots }.forEach {
@@ -155,22 +155,26 @@ internal class MappingCheck(private val plan: MigrationPlan) {
             }
         }
 
-        /** The 9.x event [name], [count] of which hold tags: the tags event writes them, so maps with tags. */
-        private fun eventProblem(name: String, count: Long) {
-            val event = mapping.events.firstOrNull { it.from == name } ?: return // Its own problem: it has no mapping.
+        /**
+         * The 9.x event [type], [count] of which hold tags: the tags event writes them, so maps with tags. Its mapping
+         * is the one the conversion reads ([AggregatePlan.eventOf]), by name and revision.
+         */
+        private fun eventProblem(type: NineXEventType, count: Long) {
+            // Its own problem: it has no mapping.
+            val event = aggregate.eventOf(type.name, type.revision) ?: return
             when {
                 event.tags -> Unit
                 event.drop && mapping.tags.any { it.written } ->
-                    problems += "$subject: the 9.x event $name ($count events) writes tags and is dropped, so the " +
+                    problems += "$subject: the 9.x event $type ($count events) writes tags and is dropped, so the " +
                         "attributes ${mapping.tags.filter { it.written }.map { it.to }} would be lost: map it to the " +
                         "V10 event that sets them, with \"tags\": true"
 
-                name == MapDrafter.TAGS_EVENT ->
-                    problems += "$subject: the 9.x tags event $name ($count events) is mapped without \"tags\": true, " +
+                type.name == MapDrafter.TAGS_EVENT ->
+                    problems += "$subject: the 9.x tags event $type ($count events) is mapped without \"tags\": true, " +
                         "so the tags it wrote would not reach the V10 attributes"
 
                 else ->
-                    warnings += "$subject: the 9.x event $name ($count events) holds a tags object: if it " +
+                    warnings += "$subject: the 9.x event $type ($count events) holds a tags object: if it " +
                         "implements ResourceTagsApplied, map it with \"tags\": true"
             }
         }

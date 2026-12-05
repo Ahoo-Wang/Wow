@@ -28,6 +28,7 @@ import me.ahoo.wow.migrate.NineXMongoFields.BODY
 import me.ahoo.wow.migrate.NineXMongoFields.CONTEXT_NAME
 import me.ahoo.wow.migrate.NineXMongoFields.CREATE_TIME
 import me.ahoo.wow.migrate.NineXMongoFields.EVENT_NAME
+import me.ahoo.wow.migrate.NineXMongoFields.EVENT_REVISION
 import me.ahoo.wow.migrate.NineXMongoFields.ID
 import me.ahoo.wow.migrate.NineXMongoFields.OWNER_ID
 import me.ahoo.wow.migrate.NineXMongoFields.TENANT_ID
@@ -263,8 +264,9 @@ internal class MongoNineXEventSource(private val database: MongoDatabase) : Nine
     }
 
     /**
-     * One aggregation of [aggregate]'s collection: its events whose payload holds a `tags` object, counted by name,
-     * and their tag keys, each with its values' counts ([MongoTags.counts]).
+     * One aggregation of [aggregate]'s collection: its events whose payload holds a `tags` object, counted by name and
+     * revision as the inventory counts every event ([MongoNineXInventory]), and their tag keys, each with its values'
+     * counts ([MongoTags.counts]).
      */
     override fun tags(aggregate: NineXAggregate): NineXTags {
         val facets = collectionOf(aggregate).aggregate(
@@ -272,12 +274,22 @@ internal class MongoNineXEventSource(private val database: MongoDatabase) : Nine
                 Document("\$match", Document(CONTEXT_NAME, aggregate.context)),
                 Document("\$unwind", "\$$BODY"),
                 Document("\$match", Document("$BODY.$BODY.$TAGS", Document("\$type", "object"))),
-                Document("\$project", Document("name", "\$$BODY.$EVENT_NAME").append(TAGS, "\$$BODY.$BODY.$TAGS")),
+                Document(
+                    "\$project",
+                    Document("name", "\$$BODY.$EVENT_NAME").append(EVENT_REVISION, "\$$BODY.$EVENT_REVISION")
+                        .append(TAGS, "\$$BODY.$BODY.$TAGS"),
+                ),
                 Document(
                     "\$facet",
                     Document(
                         "events",
-                        listOf(Document("\$group", Document("_id", "\$name").append("count", Document("\$sum", 1))))
+                        listOf(
+                            Document(
+                                "\$group",
+                                Document("_id", Document("name", "\$name").append(EVENT_REVISION, "\$$EVENT_REVISION"))
+                                    .append("count", Document("\$sum", 1)),
+                            ),
+                        ),
                     )
                         .append("keys", MongoTags.counts("\$$TAGS")),
                 ),
@@ -286,7 +298,9 @@ internal class MongoNineXEventSource(private val database: MongoDatabase) : Nine
         return NineXTags(
             applied = MongoTags.stats(facets.getList("keys", Document::class.java)),
             events = facets.getList("events", Document::class.java).associate {
-                it.getString("_id") to (it.get("count") as Number).toLong()
+                val id = it.get("_id", Document::class.java)
+                val revision = id.getString(EVENT_REVISION) ?: NineXStream.DEFAULT_REVISION
+                NineXEventType(id.getString("name"), revision) to (it.get("count") as Number).toLong()
             },
         )
     }

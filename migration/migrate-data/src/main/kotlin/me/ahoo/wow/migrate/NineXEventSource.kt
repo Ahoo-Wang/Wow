@@ -145,14 +145,14 @@ internal interface NineXEventSource {
 
     /**
      * What [aggregate]'s 9.x tags events wrote ([NineXTags.applied], [NineXTags.events]): the events whose payload holds
-     * a `tags` object, by name, and the tag keys they wrote, each with its values' counts. A store counts them in one
-     * scan; this one reads every stream.
+     * a `tags` object, by name and revision, and the tag keys they wrote, each with its values' counts. A store counts
+     * them in one scan; this one reads every stream.
      */
     fun tags(aggregate: NineXAggregate): NineXTags {
         val applied = LinkedHashMap<String, TagValueStats>()
-        val events = LinkedHashMap<String, Long>()
+        val events = LinkedHashMap<NineXEventType, Long>()
         tagged(aggregate) { _, event, tags ->
-            events.merge(event.name, 1, Long::plus)
+            events.merge(NineXEventType(event.name, event.revision), 1, Long::plus)
             tags.forEach { (key, values) -> applied.merge(key, TagValueStats.of(values), TagValueStats::plus) }
             true
         }

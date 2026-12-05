@@ -103,12 +103,13 @@ internal enum class TagValueProblem {
 /**
  * What a 9.x aggregate's tags hold, for the check and for `draft-map`: per tag key, the values its tags events wrote
  * ([applied]: events whose payload holds a `tags` object, the 9.x `ResourceTagsApplied` shape), and the values its
- * snapshots hold ([snapshots]: applied, then derived); and the events by name that hold tags ([events]). A key the
- * snapshots hold and no event wrote was derived by the 9.x state.
+ * snapshots hold ([snapshots]: applied, then derived); and the events that hold tags ([events]), by name and revision,
+ * as the conversion reads their mapping ([AggregatePlan.eventOf]). A key the snapshots hold and no event wrote was
+ * derived by the 9.x state.
  */
 internal data class NineXTags(
     val applied: Map<String, TagValueStats> = emptyMap(),
-    val events: Map<String, Long> = emptyMap(),
+    val events: Map<NineXEventType, Long> = emptyMap(),
     val snapshots: Map<String, TagValueStats> = emptyMap(),
 ) {
     companion object {

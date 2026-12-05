@@ -290,7 +290,9 @@ The check fails when:
 - the tags events wrote values of an `APPLIED` key its attribute cannot hold: two values or more for a single attribute, a value that is no integer or boolean for such an attribute. The problem counts them and names up to three streams that hold them;
 - the tags event is mapped without `"tags": true`, or is dropped while it writes mapped keys.
 
-The conversion holds each stream to the same rules, as the store may have changed since the check and `tail` runs none: a stream fails, naming the stream and the event, when an event mapped with `"tags": true` holds a key without a mapping or mapped as `DERIVED`, as the conversion writes the applied keys alone; when an event holding tags is dropped while the aggregate writes attributes; or when 9.x's tags event is mapped without `"tags": true`. Another event keeps its `tags` object as a field of its payload.
+The check reads each event's entry as the conversion does, by its name and revision.
+
+The conversion holds each stream to the same rules, as the store may have changed since the check and `tail` runs none: a stream fails, naming the stream and the event, when an event holding tags is dropped while the aggregate writes attributes; when an event mapped with `"tags": true`, or a dropped one, holds a key without a mapping or mapped as `DERIVED`, as the conversion writes the applied keys alone, and of a dropped event none; or when 9.x's tags event is mapped without `"tags": true`. Another event keeps its `tags` object as a field of its payload, as it is.
 
 It warns of a key left out, quoting its reason; of a key mapped as `BOTH`; of a mapped key the store does not hold; of another event whose payload holds a `tags` object; and of snapshots holding values a derived key's attribute cannot hold, naming up to three instances. The import writes none of those, but `compare` reports them: 9.x merged what its state derived into the tags it kept, so a snapshot can hold a key's former values beside its current one.
 

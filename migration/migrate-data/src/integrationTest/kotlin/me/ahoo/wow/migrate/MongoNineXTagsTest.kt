@@ -13,9 +13,13 @@
 
 package me.ahoo.wow.migrate
 
+import com.mongodb.client.model.Filters
+import com.mongodb.client.model.Updates
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import java.util.Date
 
 /**
  * The 9.x store's tags, counted and sampled by MongoDB ([MongoTags]) as the sources' own walk counts them
@@ -38,9 +42,9 @@ class MongoNineXTagsTest {
         .replace("\"version\":4", "\"version\":$version")
         .replace(shippedEvent, events.joinToString(","))
 
-    /** The 9.x tags event of [tags], a JSON object, as 9.x wrote it. */
-    private fun tagsEvent(id: String, tags: String): String =
-        """{"id":"$id","name":"${MapDrafter.TAGS_EVENT}","revision":"0.0.1","bodyType":"me.ahoo.wow.modeling.DefaultResourceTagsApplied","body":{"tags":$tags}}"""
+    /** The 9.x tags event of [tags], a JSON object, at [revision], as 9.x wrote it. */
+    private fun tagsEvent(id: String, tags: String, revision: String = "0.0.1"): String =
+        """{"id":"$id","name":"${MapDrafter.TAGS_EVENT}","revision":"$revision","bodyType":"me.ahoo.wow.modeling.DefaultResourceTagsApplied","body":{"tags":$tags}}"""
 
     private fun snapshot(aggregateId: String, tags: String): String = NineXExample.resource("order-snapshot.json")
         .replace("0VY3GwaK4OmV00E", aggregateId)
@@ -48,8 +52,8 @@ class MongoNineXTagsTest {
 
     /**
      * Tag values by key, each with whether it is no integer as [TagValues.integerOf] reads it (#7879): ASCII digits,
-     * signed or not, within a 64-bit integer's range, leading zeros left out. Each is a string, as 9.x wrote them, but
-     * the double.
+     * signed or not, within a 64-bit integer's range, leading zeros left out, to the value's very end. Each is a string,
+     * as 9.x wrote them, but the double and the date ([BSON]).
      */
     private val integers = mapOf(
         "small" to ("-0" to 0L),
@@ -63,24 +67,29 @@ class MongoNineXTagsTest {
         "arabic" to ("\u0663" to 1L),
         "sign" to ("+" to 1L),
         "empty" to ("" to 1L),
+        "newline" to ("7\n" to 1L),
+        // No boolean either, to the walk: `true` with a line break after it.
+        "boolean-newline" to ("true\n" to 1L),
         "double" to ("3.0" to 1L),
+        "date" to (DATE.time.toString() to 0L),
     )
     private val integerTags = integers.entries.joinToString(",", "{", "}") { (key, value) ->
-        // A number 9.x never wrote, a double read as one: integral, yet no integer to the walk, which reads `3.0`.
-        if (key == "double") "\"$key\":[${value.first}]" else "\"$key\":[\"${value.first}\"]"
+        // The double and the date as numbers here, for the walk in memory; MongoDB holds them as BSON ([BSON]).
+        val text = if (key in BSON) value.first else WowJson.mapper.writeValueAsString(value.first)
+        "\"$key\":[$text]"
     }
     private val integerOrder = NineXAggregate("integer-service", "order")
 
     private val texts = listOf(
         stream("tags-5", "0VY3GwaK4OmV00E", 5, tagsEvent("e-5", """{"region":["west"],"team":["a","b"]}""")),
-        // A retag: 9.x replaced the whole map.
+        // A retag, at another revision: 9.x replaced the whole map.
         stream(
             "tags-6",
             "0VY3GwaK4OmV00E",
             6,
-            tagsEvent("e-6", """{"region":["east","north"],"level":["x"],"flag":["TRUE"]}""")
+            tagsEvent("e-6", """{"region":["east","north"],"level":["x"],"flag":["TRUE"]}""", "0.0.2")
         ),
-        // An event of the user's holding tags, one whose tags are no object, and a clear.
+        // An event of the user's holding tags, recording no revision; one whose tags are no object; and a clear.
         stream(
             "tags-1",
             "tagged-order",
@@ -107,6 +116,13 @@ class MongoNineXTagsTest {
     init {
         texts.forEach { NineXMongoStore.insert(database, it) }
         snapshotTexts.forEach { NineXMongoStore.saveSnapshot(database, it) }
+        // What JSON cannot write, as MongoDB holds it: a double (`3.0`, integral) and a date, which the walk reads as
+        // its milliseconds.
+        fun bson(path: String) = Updates.combine(BSON.map { (key, value) -> Updates.set("$path.$key", listOf(value)) })
+        database.getCollection("order${MongoNineXEventSource.SUFFIX}")
+            .updateOne(Filters.eq("_id", "integer-tags"), bson("body.0.body.tags"))
+        database.getCollection("order${MongoNineXSnapshotSource.SUFFIX}")
+            .updateOne(Filters.eq("_id", "integer-order"), bson("tags"))
     }
 
     /** The same store in memory, whose tags the sources' own walk counts. */
@@ -115,9 +131,15 @@ class MongoNineXTagsTest {
         InMemoryNineXSnapshotSource(NineXExample.snapshots() + snapshotTexts.map(NineXSnapshot::parse), inMemoryStreams)
 
     @Test
-    fun `the tags events and their keys count as the walk counts them, within the context`() {
+    fun `the tags events by name and revision and their keys count as the walk counts them, within the context`() {
         val tags = streams.tags(order)
-        tags.events.assert().isEqualTo(mapOf(MapDrafter.TAGS_EVENT to 3L, "order_noted" to 1L))
+        tags.events.assert().isEqualTo(
+            mapOf(
+                NineXEventType(MapDrafter.TAGS_EVENT, "0.0.1") to 2L,
+                NineXEventType(MapDrafter.TAGS_EVENT, "0.0.2") to 1L,
+                NineXEventType("order_noted", NineXStream.DEFAULT_REVISION) to 1L,
+            ),
+        )
         tags.applied.assert().isEqualTo(
             mapOf(
                 "region" to TagValueStats(count = 2, multiple = 1, notInteger = 2, notBoolean = 2),
@@ -179,5 +201,12 @@ class MongoNineXTagsTest {
         snapshots.tagSamples(order, "channel", TagValueProblem.NOT_BOOLEAN, 1).assert().containsExactly("tagged-order")
         streams.tagSamples(order, "a.b", TagValueProblem.MULTIPLE, 3).assert().isEmpty()
         snapshots.tagSamples(order, "\$a", TagValueProblem.MULTIPLE, 3).assert().isEmpty()
+    }
+
+    private companion object {
+        val DATE = Date(1792004186903L)
+
+        /** The tag values MongoDB holds as BSON rather than as the strings 9.x wrote, by key. */
+        val BSON: Map<String, Any> = mapOf("double" to 3.0, "date" to DATE)
     }
 }
