@@ -119,16 +119,23 @@ class CallWaitBoundTest {
     private data class Row(val name: String, val call: Boolean, val stated: WaitPlan?, val plan: WaitPlan)
 
     @Test
-    fun `a call should wait the timeout its caller states, at most the maximum, the default when it states none`(): Unit =
+    fun `a call should wait the timeout it states, at most the maximum, the default when it states none`(): Unit =
         runBlocking {
             val handled = Hop.handled("CartSaga.onItemAdded", CONTEXT)
             val rows = listOf(
-                Row("a call stating less than the default", true, WaitPlan.DEFAULT.within(3.seconds), committed(3.seconds)),
-                Row("a call stating more than the maximum", true, WaitPlan.DEFAULT.within(60.seconds), committed(MAX)),
-                Row("a call stating more than the default", true, WaitPlan.DEFAULT.within(20.seconds), committed(20.seconds)),
+                Row("a call stating less than the default", true, stated(3.seconds), committed(3.seconds)),
+                Row("a call stating more than the maximum", true, stated(60.seconds), committed(MAX)),
+                Row("a call stating more than the default", true, stated(20.seconds), committed(20.seconds)),
                 Row("a call stating no wait", true, null, committed(DEFAULT)),
-                Row("a call stating a plan of its own", true, WaitPlan.of(handled).within(3.seconds), committed(3.seconds)),
-                Row("a request stating its wait", false, WaitPlan.DEFAULT.within(3.seconds), WaitPlan.DEFAULT.within(3.seconds)),
+                // The plan the edge builds from a Wow-Wait with no Wow-Wait-Timeout: the gateway's own default.
+                Row("a call stating a plan and no timeout", true, edgeFilled(handled), committed(DEFAULT)),
+                Row(
+                    "a call stating a plan of its own",
+                    true,
+                    WaitPlan.of(handled).within(3.seconds),
+                    committed(3.seconds),
+                ),
+                Row("a request stating its wait", false, stated(3.seconds), stated(3.seconds)),
             )
             val waited = rows.mapIndexed { index, row ->
                 commands.clear()
@@ -157,6 +164,10 @@ class CallWaitBoundTest {
         }
 
     private fun committed(timeout: Duration): WaitPlan = WaitPlan.COMMITTED.within(timeout)
+
+    private fun stated(timeout: Duration): WaitPlan = WaitPlan.DEFAULT.within(timeout)
+
+    private fun edgeFilled(hop: Hop): WaitPlan = WaitPlan.of(hop).within(gateway.defaultWaitTimeout(CONTEXT))
 
     private companion object {
         const val CONTEXT = "shop"

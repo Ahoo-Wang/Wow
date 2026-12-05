@@ -76,9 +76,10 @@ class OwnSourcedHopsTest {
     @Test
     fun `a wait plan naming the node's own sourced subscription should be checked as at a peer`() {
         val stock = AggregateType("inventory", "stock")
-        fun check(directory: SubscriptionDirectory, subscription: String): String? =
-            (WaitChain.of(WaitPlan.of(Hop.handled(subscription, SHOP)), stock, directory, MAX_HOPS) as? WaitChain.Invalid)
-                ?.reason
+        fun check(directory: SubscriptionDirectory, subscription: String): String? {
+            val plan = WaitPlan.of(Hop.handled(subscription, SHOP))
+            return (WaitChain.of(plan, stock, directory, MAX_HOPS) as? WaitChain.Invalid)?.reason
+        }
         val atOwn = rows.map { it.subscription to check(own, it.subscription) }
         val atPeer = rows.map { it.subscription to check(peer, it.subscription) }
         atOwn.assert().isEqualTo(atPeer)
