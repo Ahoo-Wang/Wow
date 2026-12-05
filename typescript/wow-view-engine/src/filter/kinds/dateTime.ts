@@ -29,6 +29,7 @@ import type { FieldKindDescription, FilterSummaryValue } from '../describe.js';
 import { issue, readValue, type FieldKind } from '../fieldKind.js';
 import {
   dayIn,
+  invertedInEveryZone,
   isValidTimeZone,
   periodOf,
   resolveDateTimeBound,
@@ -424,19 +425,22 @@ function createDateKind(id: FieldKindId, withTime: boolean): FieldKind {
           return [issue('filter.value.unparsable-date', path)];
         if (value.to !== undefined && !isParsableInstant(value.to))
           return [issue('filter.value.unparsable-date', path)];
-        if (
-          value.to !== undefined &&
-          Date.parse(value.to) < Date.parse(value.from)
-        )
-          return [issue('filter.value.inverted-range', path)];
         // A zone no runtime knows makes the compiler throw rather than
-        // produce a query, so it is refused here where it can be reported.
+        // produce a query, so it is refused here where it can be reported —
+        // and before the range is read in it.
         if (value.timeZone !== undefined && !isValidTimeZone(value.timeZone))
           return [
             issue('filter.value.unknown-time-zone', path, {
               timeZone: value.timeZone,
             }),
           ];
+        // Read as the compiler reads it, in whatever zone it may run in: a
+        // range only some zones invert is no error here (#7902).
+        if (
+          value.to !== undefined &&
+          invertedInEveryZone(value.from, value.to, value.timeZone)
+        )
+          return [issue('filter.value.inverted-range', path)];
       }
       // Past the bound the arithmetic runs off the calendar, and a compiler
       // that clamps would quietly answer a different question.

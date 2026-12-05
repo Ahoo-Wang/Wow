@@ -262,6 +262,42 @@ function instantIn(text: string, timeZone: string, edge: RangeEdge): string {
 }
 
 /**
+ * The zones at either end of the clock: UTC−12 and UTC+14 (the `Etc/`
+ * names count the other way round). No zone in use reads a wall clock
+ * earlier or later than these.
+ */
+const CLOCK_ENDS = ['Etc/GMT+12', 'Etc/GMT-14'] as const;
+
+/**
+ * Whether an absolute range ends before it starts in every zone it could be
+ * read in: `timeZone`, the zone the condition pins, or else every zone,
+ * which the validator cannot narrow — the zone the runtime will read it in
+ * is not known until it runs. Each bound is read as the compiler reads it
+ * (`instantIn`): a date alone on `to` is that day's last millisecond, so
+ * `from: 2026-01-01T08:00, to: 2026-01-01` runs from eight to midnight.
+ *
+ * The two clock ends stand for every zone: a later zone moves a bound with
+ * no offset of its own earlier by just as much and a bound with one not at
+ * all, so `to − from` moves one way as the offset grows, and a range
+ * inverted at both ends is inverted in every zone between (#7902). A range
+ * inverted in some zones only — a fixed `…Z` instant beside a wall-clock
+ * time — is not refused: in the zone the runtime reads it in, it may well
+ * be a range.
+ */
+export function invertedInEveryZone(
+  from: string,
+  to: string,
+  timeZone?: string,
+): boolean {
+  const zones = timeZone === undefined ? CLOCK_ENDS : [timeZone];
+  return zones.every(
+    zone =>
+      Date.parse(instantIn(to, zone, 'end')) <
+      Date.parse(instantIn(from, zone, 'start')),
+  );
+}
+
+/**
  * The calendar day `instant` falls on in `timeZone`, as `YYYY-MM-DD`: how a
  * bound the window arithmetic resolved in a zone is sent to a field that
  * holds days (`kind: 'date'`, `temporal: { type: 'date' }`), which the
