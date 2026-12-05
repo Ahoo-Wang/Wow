@@ -90,7 +90,17 @@ internal interface EntrySource {
     /** Fails unless [partition] is one of the source's. */
     fun requirePartition(partition: Int)
 
-    /** The entries of [partition] after the sequence [after] (exclusive; null from the start); it never completes. */
+    /**
+     * The entries of [partition] after the sequence [after] (exclusive; null from the start); it never completes.
+     *
+     * What a record of a topic holds never throws out of the flow, nor out of [retryEntries] (#8127): a failure there
+     * stops the partition's read, every aggregate of it waiting on the one record, with nothing an operator can skip.
+     * A record that cannot be read or built into an entry is the entry of an [UndecodableMessage] when its key names
+     * an aggregate, which parks it there, and is passed over otherwise. The one exception is a record that is no Wow
+     * envelope at all on a published topic ([me.ahoo.wow.runtime.source.ForeignTopicRecordException]): it says the
+     * topic is the wrong one, which parking its aggregates one by one would hide, so that read fails loudly until the
+     * configuration is fixed. A store's own rows (the log's) are its data, not a record of a topic.
+     */
     fun tail(partition: Int, after: Long?): Flow<SourcedEntry>
 
     /** The checkpoint a subscription without one starts from in [partition], as [start] says. */
