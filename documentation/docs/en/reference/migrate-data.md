@@ -58,7 +58,7 @@ It runs as user 10001. Its heap is 75% of the container's memory limit, and an `
 | `--snapshots` | After `import`, runs `snapshot`. |
 | `--once` | `tail` makes one pass and ends. |
 | `--sample <percent>` | `compare` compares that share of the instances, chosen by a hash of tenant and id, so every run compares the same ones. Another sample restarts the comparison. |
-| `--force` | `draft-map` replaces an existing map. |
+| `--force` | `draft-map` replaces an existing map, whole: a crash leaves the old map or the new one, never a partial one. |
 
 An option a command does not take is a usage error.
 

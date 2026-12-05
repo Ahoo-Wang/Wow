@@ -58,7 +58,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | `--snapshots` | 在 `import` 之后运行 `snapshot`。 |
 | `--once` | `tail` 跑一轮就结束。 |
 | `--sample <percent>` | `compare` 只比对这个比例的实例，按租户和 ID 的哈希挑选，所以每次运行比对的都是同一批。换一个比例会重新开始比对。 |
-| `--force` | `draft-map` 替换已有的映射文件。 |
+| `--force` | `draft-map` 整体替换已有的映射文件：崩溃时留下的要么是旧文件，要么是新文件，不会是写了一半的文件。 |
 
 命令不接受的选项属于用法错误。
 

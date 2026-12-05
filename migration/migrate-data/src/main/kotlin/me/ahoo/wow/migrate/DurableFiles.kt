@@ -14,7 +14,6 @@
 package me.ahoo.wow.migrate
 
 import java.io.Closeable
-import java.io.IOException
 import java.io.Writer
 import java.nio.channels.Channels
 import java.nio.channels.FileChannel
@@ -29,12 +28,15 @@ import java.nio.file.StandardOpenOption
  * - [replacing] replaces a file so that a crash leaves the old content or the new one whole, never an empty or a
  *   partial file: the new content goes to a temporary file of its own beside the file, which is forced to the disk
  *   before it is moved over the file atomically, and the directory is forced after the move;
+ * - [write] writes a file's whole content by [replacing] it;
  * - [named] forces the name of a file into its directory, as its synced content is on the disk.
  *
- * A directory is forced where the platform opens one as a channel (not Windows); a force that fails fails the write.
- * [force] forces a channel opened on the path it is given to the disk.
+ * A directory is forced where the platform opens one as a channel ([opensDirectories], every platform but Windows):
+ * there a directory that does not open, as a force that fails, fails the write. [force] forces a channel opened on
+ * the path it is given to the disk.
  */
 internal class DurableFiles(
+    private val opensDirectories: Boolean = OPENS_DIRECTORIES,
     private val force: (Path, FileChannel) -> Unit = { _, channel -> channel.force(true) },
 ) {
     /** A replacement of [file]: write the new content to its [Replacement.writer], then [Replacement.commit]. */
@@ -69,22 +71,35 @@ internal class DurableFiles(
         }
     }
 
+    /** Writes [text] as the whole content of [file], replacing it as [replacing] does: the old content or the new. */
+    fun write(file: Path, text: String) {
+        replacing(file).use { replacement ->
+            replacement.writer.write(text)
+            replacement.commit()
+        }
+    }
+
     /** Forces the entry of [file] into its directory, a file created in it included: its name outlives a crash. */
     fun named(file: Path) {
         forceDirectory(file.toAbsolutePath().parent)
     }
 
     /**
-     * Forces [directory]'s entries, a move or a file created in it included, to the disk; not every platform opens a
-     * directory. Only opening it is passed over: a force that fails is the write's failure.
+     * Forces [directory]'s entries, a move or a file created in it included, to the disk, where the platform opens a
+     * directory ([opensDirectories]). There a directory that does not open, such as one the run may write in but not
+     * read, fails the write as a force that fails does.
      */
     private fun forceDirectory(directory: Path) {
-        val channel = try {
-            FileChannel.open(directory, StandardOpenOption.READ)
-        } catch (_: IOException) {
+        if (!opensDirectories) {
             // Windows does not open a directory as a channel; the entry is as durable as the platform makes it.
             return
         }
-        channel.use { force(directory, it) }
+        FileChannel.open(directory, StandardOpenOption.READ).use { force(directory, it) }
     }
 }
+
+/** Whether this platform opens a directory as a channel ([opensDirectories]). */
+private val OPENS_DIRECTORIES = opensDirectories(System.getProperty("os.name"))
+
+/** Whether the platform named [osName] (`os.name`) opens a directory as a channel to force it: every one but Windows. */
+internal fun opensDirectories(osName: String): Boolean = !osName.startsWith("Windows")

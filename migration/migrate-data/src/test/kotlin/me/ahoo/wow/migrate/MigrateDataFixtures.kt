@@ -116,8 +116,11 @@ internal abstract class MigrateDataFixtures {
         }
     }
 
+    /** How a command forces the files it writes itself, the map draft. */
+    protected var files: DurableFiles = DurableFiles()
+
     protected fun run(vararg args: String, running: () -> Boolean = { true }): Int =
-        MigrateData(PrintStream(output, true), { _, _ -> connections }, running).run(args.toList())
+        MigrateData(PrintStream(output, true), { _, _ -> connections }, running, files = files).run(args.toList())
 
     protected val printed: String get() = output.toString()
 }

@@ -26,6 +26,7 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
@@ -131,7 +132,8 @@ internal class DurableFilesTest {
                 if (failing) {
                     throw IOException("Input/output error")
                 }
-                forced += "directory"
+                // The record's own directory, or which one was forced instead.
+                forced += if (at == directory) "directory" else "directory $at"
             } else {
                 forced += "temporary"
             }
@@ -147,10 +149,16 @@ internal class DurableFilesTest {
     }
 
     @Test
-    fun `a directory that does not open as a channel is passed over, as on Windows`() {
+    fun `a directory that does not open fails the write, and only a platform that opens none passes over it`() {
         val forced = mutableListOf<Path>()
-        DurableFiles { at, _ -> forced.add(at) }.named(directory.resolve("gone").resolve("checkpoint.json"))
+        assertThrows<NoSuchFileException> {
+            DurableFiles { at, _ -> forced.add(at) }.named(directory.resolve("gone").resolve("checkpoint.json"))
+        }
+        // As on Windows, which opens no directory as a channel: nothing is forced, and nothing fails.
+        DurableFiles(opensDirectories = false) { at, _ -> forced.add(at) }.named(directory.resolve("checkpoint.json"))
         forced.assert().isEmpty()
+        val platforms = listOf("Windows Server 2022", "Linux", "Mac OS X")
+        platforms.map(::opensDirectories).assert().containsExactly(false, true, true)
     }
 
     private fun leftovers(): List<String> =
@@ -170,16 +178,26 @@ internal class DurableFilesTest {
         private suspend fun add(directory: Path, files: DurableFiles = DurableFiles()) =
             keys(directory, files).add(listOf(ImportedKey.of("order_no", "NO-1", scope, owner)))
 
-        /** Two adds through one record of the imported keys, as one run makes them. */
-        private suspend fun addTwice(directory: Path, files: DurableFiles) {
+        /** Two adds through one record of the imported keys, as one run makes them; its file [removedBetween] them. */
+        private suspend fun addTwice(directory: Path, files: DurableFiles, removedBetween: Boolean = false) {
             val keys = keys(directory, files)
             keys.add(listOf(ImportedKey.of("order_no", "NO-1", scope, owner)))
+            if (removedBetween) {
+                Files.delete(directory.resolve("checkpoint.json.reservations.jsonl"))
+            }
             keys.add(listOf(ImportedKey.of("order_no", "NO-2", scope, owner)))
         }
 
         private suspend fun retain(files: DurableFiles, directory: Path) {
             add(directory)
             keys(directory, files).retain("order_no") { false }
+        }
+
+        /** `draft-map --force`'s write of the map over one a person may have edited. */
+        private fun draft(files: DurableFiles, directory: Path) {
+            val map = directory.resolve("migration-map.json")
+            Files.writeString(map, "{\"edited\": true}")
+            files.write(map, "{\"drafted\": true}")
         }
 
         private fun save(files: DurableFiles, directory: Path) = checkpoints(directory, files).save(ImportCheckpoints())
@@ -203,6 +221,8 @@ internal class DurableFilesTest {
                 }, expected = "directory"),
             "the imported keys: a later add of the run, the name forced by its first" to
                 row({ files, at -> addTwice(at, files) }, expected = "directory"),
+            "the imported keys: a later add of the run that creates the record again, removed since" to
+                row({ files, at -> addTwice(at, files, removedBetween = true) }, expected = "directory, directory"),
             "the imported keys: retain, replacing the record" to
                 row({ files, at -> retain(files, at) }, expected = REPLACED),
             "the checkpoints: the first save, creating the file" to
@@ -215,6 +235,12 @@ internal class DurableFilesTest {
                 row({ files, at -> retain(files, at) }, failing = true, expected = FAILED),
             "a force of the directory that fails: the checkpoints' save" to
                 row({ files, at -> save(files, at) }, failing = true, expected = FAILED),
+            "a force of the directory that fails: the checkpoints' update" to
+                row({ files, at -> update(files, at) }, failing = true, expected = FAILED),
+            "the map draft: written over a map" to
+                row({ files, at -> draft(files, at) }, expected = REPLACED),
+            "a force of the directory that fails: the map draft" to
+                row({ files, at -> draft(files, at) }, failing = true, expected = FAILED),
         )
 
         private fun row(write: suspend (DurableFiles, Path) -> Unit, failing: Boolean = false, expected: String) =

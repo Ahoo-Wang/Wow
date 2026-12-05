@@ -100,6 +100,8 @@ internal class MigrateData(
     private val models: (MigrationConfig) -> MigrationModels = { config ->
         MigrationModels.load(MigrationModels.classLoaderOf(config.classpath, MigrateData::class.java.classLoader))
     },
+    /** Writes the map draft durably: replaced whole, forced to the disk. */
+    private val files: DurableFiles = DurableFiles(),
 ) {
     /**
      * Runs [args]; returns the process exit code: 0 done, 1 the check, the import or another step failed, 2 a usage
@@ -257,7 +259,8 @@ internal class MigrateData(
             out.println(draft.render())
             out.println("Dry run: ${draft.summary()} Nothing was written.")
         } else {
-            Files.writeString(path, draft.render())
+            // Over a map a person may have edited: a crash leaves the old map or the new one whole, never a partial one.
+            files.write(path.toAbsolutePath(), draft.render())
             out.println("Draft written to $path: ${draft.summary()} Resolve them, then run check.")
         }
         return OK
