@@ -166,6 +166,13 @@ class ServiceLinksTest {
         )
         ServiceLinks.of(links + beside).variables.assert().isEqualTo(links.keys)
         keys.unknown(environment(links + beside)).assert().containsExactlyInAnyOrderElementsOf(beside.keys)
+        // A named port's variable naming the port beside: checked, not the group's.
+        val namedBeside = links + beside + ("WOW_KAFKA_SERVICE_PORT_ADMIN" to "9093")
+        ServiceLinks.of(namedBeside).variables.assert().isEqualTo(links.keys)
+        // Two of the container's values in one port that is not the first: that port is beside the group.
+        val two = service("wow-kafka", "10.96.0.12", Port(9092), Port(9093, "UDP"))
+        val twoOwn = two + ("WOW_KAFKA_PORT_9093_UDP_PROTO" to "tcp") + ("WOW_KAFKA_PORT_9093_UDP_PORT" to "9092")
+        ServiceLinks.of(twoOwn).variables.assert().isEqualTo(two.keys.filterNot { it.contains("9093") }.toSet())
         // A group missing _SERVICE_PORT or _PORT is no group, whatever else agrees.
         listOf("WOW_KAFKA_SERVICE_PORT", "WOW_KAFKA_PORT").forEach { missing ->
             ServiceLinks.of(links - missing).variables.assert().isEmpty()
@@ -182,6 +189,7 @@ class ServiceLinksTest {
         val name: String,
         val value: String,
         val checked: Set<String> = setOf(name),
+        val unknown: Set<String> = setOf(name),
     ) {
         override fun toString(): String = "$label the container sets $name"
     }
@@ -194,13 +202,13 @@ class ServiceLinksTest {
         val variables = links + (name to value)
         ServiceLinks.of(variables).variables.assert().isEqualTo(links.keys - own.checked)
         val environment = environment(variables)
-        if (name == "WOW_INTERNAL_PORT") {
+        if (own.checked == setOf("WOW_INTERNAL_PORT")) {
             // The key wow.internal.port, its value one it takes: nothing to refuse.
             keys.unknown(environment).assert().isEmpty()
             keys.refused(environment).assert().isEmpty()
             keys.check(environment)
         } else {
-            keys.unknown(environment).assert().containsExactly(name)
+            keys.unknown(environment).assert().containsExactlyInAnyOrderElementsOf(own.unknown)
         }
         if ("WOW_INTERNAL_PORT" !in own.checked) {
             // The kubelet's WOW_INTERNAL_PORT, still the Service's, is refused naming the Service.
@@ -251,6 +259,14 @@ class ServiceLinksTest {
                 "9091",
                 setOf("WOW_INTERNAL_SERVICE_PORT", "WOW_INTERNAL_PORT"),
             ),
+            Own(
+                "a tie on the first port:",
+                "WOW_INTERNAL_PORT",
+                "udp://10.96.0.5:9091",
+                setOf("WOW_INTERNAL_SERVICE_PORT", "WOW_INTERNAL_PORT"),
+                setOf("WOW_INTERNAL_SERVICE_PORT"),
+            ),
+
         )
     }
 }

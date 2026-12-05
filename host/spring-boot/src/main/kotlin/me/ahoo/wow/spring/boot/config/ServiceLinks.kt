@@ -25,7 +25,9 @@ package me.ahoo.wow.spring.boot.config
  * setting by their names and values together: a group is one only when every variable it needs is there and every
  * value but one at most agrees with the others. The one that does not is configuration, checked as any other: as a
  * rule the container's own, which replaces the kubelet's (`WOW_INTERNAL_PORT=9090` for the key `wow.internal.port`),
- * while the rest of its group is still the Service's. Two that do not, or a group missing one, are no group.
+ * while the rest of its group is still the Service's. A port whose values disagree in two places is beside the group,
+ * its variables all checked; a value that fits two readings of the first port leaves out both variables that tell
+ * them apart. Two values that disagree otherwise, or a group missing a variable, are no group.
  */
 internal class ServiceLinks private constructor(val services: Map<String, Set<String>>) {
     /** The variables of the services' groups. */
@@ -36,7 +38,10 @@ internal class ServiceLinks private constructor(val services: Map<String, Set<St
         private val LINK = Regex("""^(.+)_PORT_(\d+)_([A-Z]+)(_PROTO|_PORT|_ADDR)?$""")
         private val URL_PORT = Regex("""^[a-z]+://.+:(\d+)$""")
 
-        /** How many of a group's values may disagree with the others: the one a container set itself. */
+        /**
+         * How many of a group's values may disagree with the others, the one a container set itself, and how many of
+         * a port's may before it is beside the group.
+         */
         private const val OWN = 1
         private val IPV4 = Regex("""^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$""")
         private val IPV6 = Regex("""^[0-9A-Fa-f:.]+$""")
@@ -74,19 +79,25 @@ internal class ServiceLinks private constructor(val services: Map<String, Set<St
                     port.values(prefix, ip).count { (name, value) -> variables[name] != value } <= OWN
                 }
                 firsts.flatMap { first ->
-                    linked.filter { it.number == first }.map { expected(prefix, ip, it, linked) }
+                    linked.filter { it.number == first }.map { expected(prefix, ip, it, linked) to linked }
                 }
-            }.filter { expected -> expected.keys.all { it in variables } }
-                .map { expected -> expected.filter { (name, value) -> variables[name] == value }.keys to expected.size }
-                .filter { (agreeing, size) -> size - agreeing.size <= OWN }
-            val best = readings.maxOfOrNull { (agreeing, _) -> agreeing.size } ?: return null
-            val agreeing = readings.filter { it.first.size == best }.map { it.first }
-                .reduce { all, one -> all intersect one }
+            }.filter { (expected, _) -> expected.keys.all { it in variables } }
+                .map { (expected, linked) ->
+                    Reading(expected.filter { (name, value) -> variables[name] == value }.keys, expected.size, linked)
+                }
+                .filter { it.size - it.agreeing.size <= OWN }
+            val best = readings.maxOfOrNull { it.agreeing.size } ?: return null
+            val tied = readings.filter { it.agreeing.size == best }
+            val agreeing = tied.map { it.agreeing }.reduce { all, one -> all intersect one }
+            // A named port's variable is the group's when it names a port of the group, not one beside it.
             val named = variables.filter { (name, value) ->
-                name.startsWith("${prefix}_SERVICE_PORT_") && ports.any { it.number == value }
+                name.startsWith("${prefix}_SERVICE_PORT_") && tied.first().ports.any { it.number == value }
             }.keys
             return agreeing + named
         }
+
+        /** A reading of a group: the variables that agree with it, how many it expects, and the ports it holds. */
+        private class Reading(val agreeing: Set<String>, val size: Int, val ports: List<Port>)
 
         /** The variables a Service of [ports] at [ip] whose first port is [first] has, and their values. */
         private fun expected(prefix: String, ip: String, first: Port, ports: List<Port>): Map<String, String> =
