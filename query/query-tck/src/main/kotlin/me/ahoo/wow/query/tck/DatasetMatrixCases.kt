@@ -70,18 +70,27 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
 
     @Test
     fun `matrix - a histogram over a decimal column at a fractional interval`() = blocking {
-        val decimals = table("matrix_decimals", DatasetColumn.Type.DECIMAL, BigDecimal("10.50"), BigDecimal("0.3"))
-        val target = target(decimals)
+        val decimals = target(
+            table("matrix_decimals", DatasetColumn.Type.DECIMAL, BigDecimal("10.50"), BigDecimal("0.3")),
+        )
+        val integers = target(table("matrix_integers", DatasetColumn.Type.INTEGER, 7L, 1L))
+        val value = QueryField(VALUE)
         matrixCell(HISTOGRAM, matrixColumn, KNOWN, EXPECTED.getValue(HISTOGRAM.key)) {
             blocking {
                 answerOf {
-                    listOf(0.07, 0.1).flatMap { interval ->
+                    // A column in decimals, an integer column too; a group over an expression in doubles.
+                    val expression = AggregationExpression.Field(value)
+                    val groups = listOf(
+                        "0.07" to AggregationGroup.Histogram(value, "bucket", 0.07),
+                        "0.1" to AggregationGroup.Histogram(value, "bucket", 0.1),
+                        "integer 0.07" to AggregationGroup.Histogram(value, "bucket", 0.07),
+                        "expression 0.07" to AggregationGroup.Histogram(null, "bucket", 0.07, expression),
+                    )
+                    groups.flatMap { (label, group) ->
+                        val target = if (label.startsWith("integer")) integers else decimals
                         target.aggregate(
-                            AggregationQuery(
-                                groupBy = listOf(AggregationGroup.Histogram(QueryField(VALUE), "bucket", interval)),
-                                metrics = listOf(AggregationMetric.Count("n")),
-                            ),
-                        ).map { "$interval " + canonical(it) }.sorted()
+                            AggregationQuery(groupBy = listOf(group), metrics = listOf(AggregationMetric.Count("n"))),
+                        ).map { "$label " + canonical(it) }.sorted()
                     }
                 }
             }
@@ -155,7 +164,18 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
 
         val EXPECTED: Map<String, QueryAnswer> = mapOf(
             LITERALS.key to SnapshotMatrixKnown.expected(SnapshotMatrixKnown.LITERAL_CONTROLS.key),
-            HISTOGRAM.key to SnapshotMatrixKnown.expected(SnapshotMatrixKnown.DECIMAL_HISTOGRAM.key),
+            HISTOGRAM.key to QueryAnswer.Rows(
+                listOf(
+                    "0.07 {bucket:0.28,n:1}",
+                    "0.07 {bucket:10.5,n:1}",
+                    "0.1 {bucket:0.3,n:1}",
+                    "0.1 {bucket:10.5,n:1}",
+                    "integer 0.07 {bucket:0.98,n:1}",
+                    "integer 0.07 {bucket:7,n:1}",
+                    "expression 0.07 {bucket:0.28,n:1}",
+                    "expression 0.07 {bucket:10.430000000000001,n:1}",
+                ),
+            ),
             NULL_GROUP.key to QueryAnswer.Rows(
                 listOf(
                     "histogram {key:null,n:2}",

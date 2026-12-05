@@ -96,9 +96,9 @@ internal class ElasticsearchAggregationPager(
 
     /**
      * The first [limit] groups of a native top-N ([ElasticsearchAggregationPlan.metricOrder]): one `terms` request
-     * ordered by the metric, on an index whose one primary shard makes the order exact, and beside it a `missing`
-     * aggregation, the null group a `terms` leaves out (#7547), ranked among them by the same order. One search, so no
-     * point in time.
+     * ordered by the metric, on an index whose one primary shard makes the order exact, and beside it a
+     * [missingAggregation], the null group a `terms` leaves out (#7547), ranked among them by the same order. One
+     * search, so no point in time.
      */
     private fun executeTopN(plan: ElasticsearchAggregationPlan, limit: Int): Flow<ObjectNode> = flow {
         val group = plan.groupSources.single()

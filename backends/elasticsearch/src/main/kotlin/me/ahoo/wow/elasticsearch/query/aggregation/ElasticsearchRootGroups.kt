@@ -20,6 +20,7 @@ import co.elastic.clients.elasticsearch._types.aggregations.CalendarInterval
 import co.elastic.clients.elasticsearch._types.aggregations.CompositeAggregationSource
 import co.elastic.clients.elasticsearch._types.aggregations.CompositeBucket
 import co.elastic.clients.elasticsearch._types.aggregations.TermsAggregateBase
+import co.elastic.clients.elasticsearch._types.query_dsl.Query
 import co.elastic.clients.util.NamedValue
 import me.ahoo.wow.elasticsearch.query.toObjectNode
 import tools.jackson.databind.node.ObjectNode
@@ -38,7 +39,7 @@ internal fun innerMissingAggregationName(index: Int): String = "__wow_inner_miss
 
 /**
  * The element groups of [plan] as nested bucket aggregations, the metrics under the last, at most [size] keys each.
- * Beside each group that keeps a null group, a `missing` aggregation holds it, since a bucket aggregation leaves out
+ * Beside each group that keeps a null group, a [missingAggregation] holds it, since a bucket aggregation leaves out
  * every document without a value (#7547).
  */
 internal fun ElasticsearchAggregationPlan.innerGroupAggregations(
@@ -61,6 +62,9 @@ internal fun ElasticsearchAggregationPlan.innerGroupAggregations(
  * The documents without a value of a group whose composite source keeps them as the null group (`missing_bucket`), with
  * [subAggregations]: a `terms` or `histogram` aggregation built from the source leaves them out. Null for a source that
  * keeps no null group (a date group, a TERMS group with a missing key).
+ *
+ * One keyed `filters` bucket of the documents without the field, not a `missing` aggregation: a derived metric's
+ * `bucket_script` needs a multi-bucket parent, and Elasticsearch refuses one under a single-bucket aggregation.
  */
 internal fun CompositeAggregationSource.missingAggregation(subAggregations: Map<String, Aggregation>): Aggregation? {
     val field = when {
@@ -68,12 +72,19 @@ internal fun CompositeAggregationSource.missingAggregation(subAggregations: Map<
         isHistogram -> histogram().takeIf { it.missingBucket() == true }?.field()
         else -> null
     } ?: return null
-    return Aggregation.of { builder -> builder.missing { it.field(field) }.aggregations(subAggregations) }
+    val withoutValue = Query.of { query -> query.bool { it.mustNot { not -> not.exists { e -> e.field(field) } } } }
+    return Aggregation.of { builder ->
+        builder.filters { filters -> filters.filters { it.keyed(mapOf(NULL_GROUP_KEY to withoutValue)) } }
+            .aggregations(subAggregations)
+    }
 }
 
-/** The null group's bucket from its `missing` aggregate, or null when no document is without a value. */
+private const val NULL_GROUP_KEY = "_wow_null"
+
+/** The null group's bucket from its [missingAggregation], or null when no document is without a value. */
 internal fun Aggregate?.nullGroup(): KeyedBucket? =
-    this?.missing()?.takeIf { it.docCount() > 0 }?.let { KeyedBucket(null, it.docCount(), it.aggregations()) }
+    this?.filters()?.buckets()?.keyed()?.get(NULL_GROUP_KEY)?.takeIf { it.docCount() > 0 }
+        ?.let { KeyedBucket(null, it.docCount(), it.aggregations()) }
 
 /** [buckets] in key order with [nullGroup] among them: first ascending and last descending, as a composite orders it. */
 internal fun CompositeAggregationSource.withNullGroup(

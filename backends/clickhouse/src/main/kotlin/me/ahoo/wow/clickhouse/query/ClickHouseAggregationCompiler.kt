@@ -132,8 +132,8 @@ internal class ClickHouseAggregationCompiler(
     }
 
     /**
-     * The bucket of a column's value: a `Decimal` or an integer column's exactly, in a `Decimal256` of the column's and
-     * the interval's fraction digits, as the value less its floored remainder (10.50 at 0.07 is 10.50, #7586); a float
+     * The bucket of a column's value: a `Decimal` or an integer column's exactly, in the narrowest `Decimal` of the
+     * column's and the interval's digits, as the value less its floored remainder (10.50 at 0.07 is 10.50, #7586); a float
      * column's in doubles, as the column holds it.
      */
     private fun columnHistogram(field: QueryField<*>, interval: Double): String {
@@ -148,16 +148,17 @@ internal class ClickHouseAggregationCompiler(
             ClickHouseTypeFamily.INTEGER -> (column.bits() * LOG10_2).toInt() + 1 to 0
             else -> return histogram("toFloat64($name)", interval)
         }
-        val step = BigDecimal.valueOf(interval)
+        val step = BigDecimal.valueOf(interval).stripTrailingZeros()
         val scale = maxOf(digits, step.scale(), 0)
-        if (maxOf(whole, step.precision() - step.scale()) + scale > DECIMAL256_DIGITS) {
-            throw QueryViolation.StorageUnsupported(
+        val precision = maxOf(whole, step.precision() - step.scale()) + scale
+        // The narrowest Decimal that holds every value and the step; a 256-bit integer holds more than any.
+        val width = DECIMAL_WIDTHS.firstOrNull { (_, digits) -> precision <= digits }?.first
+            ?: throw QueryViolation.StorageUnsupported(
                 "a histogram bucket of more than $DECIMAL256_DIGITS digits",
                 field,
             ).rejection()
-        }
-        val value = "toDecimal256($name, $scale)"
-        return "$value - positiveModulo($value, toDecimal256('${step.setScale(scale).toPlainString()}', $scale))"
+        val value = "toDecimal$width($name, $scale)"
+        return "$value - positiveModulo($value, toDecimal$width('${step.setScale(scale).toPlainString()}', $scale))"
     }
 
     /**
@@ -365,6 +366,7 @@ internal class ClickHouseAggregationCompiler(
 
         /** The digits a `Decimal256` holds. */
         const val DECIMAL256_DIGITS = 76
+        val DECIMAL_WIDTHS = listOf(32 to 9, 64 to 18, 128 to 38, 256 to DECIMAL256_DIGITS)
 
         /** The digits of a power of two by its bits. */
         const val LOG10_2 = 0.30103

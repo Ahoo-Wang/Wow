@@ -315,12 +315,12 @@ class ClickHouseSqlCompilerTest {
         // A decimal or an integer column is bucketed in decimals (#7586); every histogram keeps its NULL group (#7547).
         grouped(AggregationGroup.Histogram(AMOUNT, "g", 10.0)).assert()
             .contains(
-                "toDecimal256(`amount`, 2) - positiveModulo(toDecimal256(`amount`, 2), toDecimal256('10.00', 2)) AS __g0",
+                "toDecimal64(`amount`, 2) - positiveModulo(toDecimal64(`amount`, 2), toDecimal64('10.00', 2)) AS __g0",
             )
             .doesNotContain("isNotNull(__g0)")
         grouped(AggregationGroup.Histogram(QUANTITY, "g", 0.25)).assert()
             .contains(
-                "toDecimal256(`quantity`, 2) - positiveModulo(toDecimal256(`quantity`, 2), toDecimal256('0.25', 2))"
+                "toDecimal128(`quantity`, 2) - positiveModulo(toDecimal128(`quantity`, 2), toDecimal128('0.25', 2))"
             )
         // A float column holds doubles, and is bucketed in them.
         grouped(AggregationGroup.Histogram(RATE, "g", 0.5)).assert()

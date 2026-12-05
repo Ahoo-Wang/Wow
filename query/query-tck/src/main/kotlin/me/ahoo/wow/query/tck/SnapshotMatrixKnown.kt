@@ -33,7 +33,13 @@ internal object SnapshotMatrixKnown {
     /** U-F1 (#7547): the null group of a native top-N by count, and of element groups under a root group. */
     val NULL_GROUP = QueryMatrixRow("null-group-top-n-and-inner")
 
-    /** T-F2 (#7586, decided exact): a histogram's keys over a decimal field at 0.07 and 0.1. */
+    /** #7547: the null group of a top-N and of element groups beside a derived metric, and descending. */
+    val NULL_GROUP_DERIVED = QueryMatrixRow("null-group-derived-descending")
+
+    /**
+     * T-F2 (#7586, decided exact): a histogram's keys over a decimal and an integer field at fractional intervals,
+     * and over an expression, which stays in doubles.
+     */
     val DECIMAL_HISTOGRAM = QueryMatrixRow("decimal-histogram-fractional")
 
     /** T-F6 (#7590, the reference's answer): HAVING a sum past 2^53, and an average of 1/3 equal to its double. */
@@ -63,6 +69,7 @@ internal object SnapshotMatrixKnown {
     val ROWS: List<QueryMatrixRow> = listOf(
         ELEMENT_EXPANSION,
         NULL_GROUP,
+        NULL_GROUP_DERIVED,
         DECIMAL_HISTOGRAM,
         HAVING_EXACTNESS,
         SEARCH_TERMS,
@@ -104,11 +111,37 @@ internal object SnapshotMatrixKnown {
             "inner histogram {bucket:20,n:1,status:null}",
             "inner histogram {bucket:0,n:1,status:\"NEW\"}",
         ),
+        // A derived metric beside the null group; descending, each level's null group comes last.
+        NULL_GROUP_DERIVED.key to rows(
+            "top derived {d:6,n:3,status:null}",
+            "top derived {d:4,n:2,status:\"NEW\"}",
+            "inner desc {bucket:0,d:2,n:1,sku:\"B\",status:\"NEW\"}",
+            "inner desc {bucket:0,d:2,n:1,sku:\"B\",status:null}",
+            "inner desc {bucket:10,d:2,n:1,sku:\"A\",status:null}",
+            "inner desc {bucket:null,d:2,n:1,sku:\"A\",status:null}",
+            "inner desc {bucket:20,d:2,n:1,sku:null,status:null}",
+            "inner desc {bucket:0,d:2,n:1,sku:null,status:null}",
+        ),
         DECIMAL_HISTOGRAM.key to rows(
             "0.07 {bucket:0.28,n:1}",
             "0.07 {bucket:10.5,n:1}",
+            "0.07 {bucket:29.96,n:1}",
+            "0.07 {bucket:null,n:2}",
             "0.1 {bucket:0.3,n:1}",
             "0.1 {bucket:10.5,n:1}",
+            "0.1 {bucket:29.9,n:1}",
+            "0.1 {bucket:null,n:2}",
+            "3.0 {bucket:0,n:1}",
+            "3.0 {bucket:27,n:1}",
+            "3.0 {bucket:9,n:1}",
+            "3.0 {bucket:null,n:2}",
+            "quantity 0.07 {bucket:0.98,n:1}",
+            "quantity 0.07 {bucket:7,n:1}",
+            "quantity 0.07 {bucket:null,n:3}",
+            "expression 0.07 {bucket:0.28,n:1}",
+            "expression 0.07 {bucket:10.430000000000001,n:1}",
+            "expression 0.07 {bucket:29.960000000000004,n:1}",
+            "expression 0.07 {bucket:null,n:2}",
         ),
         // The reference compares a HAVING operand in doubles: a sum of 2^53 + 1 is not past 2^53, an average of 1/3
         // equals its double.

@@ -269,6 +269,8 @@ A plain field's aggregation is computed in the stored decimals, but where the st
 | A plain field's `sum`, `avg`, `min` and `max` | memory, PostgreSQL, MongoDB, ClickHouse (a `Decimal` column) | Elasticsearch |
 | A `histogram` key over a plain field: 10.50 at an `interval` of 0.07 is 10.50 | memory, PostgreSQL, MongoDB, ClickHouse (a `Decimal` or integer column) | Elasticsearch, ClickHouse (a float column) |
 
+On ClickHouse a `histogram` whose bucket needs more than 76 digits, as one over an `Int256` or a `UInt256` column does, is refused (`storage-unsupported`). On MongoDB a field stored as a double enters a `histogram` at its 15 significant digits.
+
 ### Combinators
 
 | `op` | Properties | Matches |
