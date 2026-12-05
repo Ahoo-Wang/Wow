@@ -116,6 +116,11 @@ class QueryCallerTest {
         assertThrows<IllegalArgumentException> {
             QueryCaller(Caller(tenantId = "t1", subject = "alice"), QueryEntry.HTTP, revealsDisplay = true)
         }.message.assert().contains("end caller")
+        // The refusal names the caller's attributes, never their values (#8118); so does the caller's text.
+        val claimed = Caller(tenantId = "t1", subject = "alice", attributes = mapOf("email" to listOf("a@b.c")))
+        assertThrows<IllegalArgumentException> { QueryCaller(claimed, QueryEntry.HTTP, revealsDisplay = true) }
+            .message.assert().contains("attributes=[email]").doesNotContain("a@b.c")
+        QueryCaller.of(claimed).toString().assert().contains("attributes=[email]").doesNotContain("a@b.c")
         assertThrows<IllegalArgumentException> {
             QueryCaller.of(Caller(tenantId = "t1", subject = "alice")).copy(revealsDisplay = true)
         }
