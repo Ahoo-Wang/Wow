@@ -52,22 +52,30 @@ internal class WrittenHierarchies(
     }
 
     /**
-     * The class the reader reads a value of abstract [type] as, at [property]: `@JsonDeserialize(as = …)` on the
-     * property (its `contentAs` where [type] is the content of a container or reference, its [holder]), then on the
-     * class it names or on [type]'s. None where it names none, an abstract class or a class that is no subtype: Jackson
-     * reads such a value nowhere (it cannot construct it, or refuses to narrow the type).
+     * The class the reader reads a value of abstract [type] as, at [property], as its deserializer cache finds it: the
+     * property's `@JsonDeserialize(as = …)` where [type] is the property's own type, its `contentAs` where [type] is the
+     * content of the property's own container or reference [holder] (not deeper); then the class the reader's
+     * configuration maps the type to; then the `as` on that class. None where a deserializer of the class's own reads
+     * it, or where it names no class, an abstract class or a class that is no subtype: Jackson reads such a value
+     * nowhere (it cannot construct it, or refuses to narrow the type).
      */
-    fun readAs(type: JavaType, property: BeanProperty?, holder: JavaType?): List<Class<*>> {
+    fun readClassesOf(type: JavaType, property: BeanProperty?, holder: JavaType?): List<Class<*>> {
         val reads = reading.config
+        val introspector = reads.annotationIntrospector
         val refined = attempt {
             val member = property?.member
+            val own = property?.type
             val byProperty = when {
                 member == null -> type
-                holder == null -> reads.annotationIntrospector.refineDeserializationType(reads, member, type)
-                else -> reads.annotationIntrospector.refineDeserializationType(reads, member, holder).contentType
+                holder == null && type == own -> introspector.refineDeserializationType(reads, member, type)
+                holder != null && holder == own ->
+                    introspector.refineDeserializationType(reads, member, holder).contentType
+                else -> type
             }
-            val annotated = reads.classIntrospectorInstance().introspectClassAnnotations(byProperty)
-            reads.annotationIntrospector.refineDeserializationType(reads, annotated, byProperty)
+            val mapped = if (byProperty.isAbstract) reads.mapAbstractType(byProperty) else byProperty
+            val annotated = reads.classIntrospectorInstance().introspectClassAnnotations(mapped)
+            if (introspector.findDeserializer(reads, annotated) != null) return emptyList()
+            introspector.refineDeserializationType(reads, annotated, mapped)
         } ?: return emptyList()
         return listOf(refined.rawClass).filter { it != type.rawClass && !isAbstract(it) }
     }

@@ -216,7 +216,8 @@ internal sealed interface WrittenNode {
     /**
      * A polymorphic value: its [typeId] (null for a sealed type with none, written as its subclass without an id) and
      * the [branches] a value is written as; [readAs] where its one branch is the class the reader reads an abstract type
-     * as (`@JsonDeserialize(as = …)`), which no type id names.
+     * as (`@JsonDeserialize(as = …)`), which no type id names: the writer writes each value as its own class, which may
+     * be another, so the branch says what the reader reads and needs, not what every value writes.
      */
     data class Union(
         override val type: JavaType,

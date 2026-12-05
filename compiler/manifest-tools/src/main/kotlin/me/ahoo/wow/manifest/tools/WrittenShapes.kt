@@ -61,8 +61,6 @@ internal object WrittenShapes {
         "${ANNOTATION}JacksonAnnotation" to emptySet(),
         "${ANNOTATION}JacksonAnnotationsInside" to emptySet(),
         "${ANNOTATION}JsonFormat" to setOf(Shape.SCALAR, Shape.ENUM, Shape.SHAPE_FORMAT),
-        // The growing-type check (GrowingTypes) reads a member's own mark, from the declaration alone.
-        "${ANNOTATION}JsonIgnore" to setOf(Shape.IGNORAL),
         // Read through the introspector (JacksonReads), as the ignorals Jackson finds: the code names them as the outer
         // classes of the values it reads (JsonIgnoreProperties.Value), which the inventory's scan finds.
         "${ANNOTATION}JsonIgnoreProperties" to setOf(Shape.IGNORAL),

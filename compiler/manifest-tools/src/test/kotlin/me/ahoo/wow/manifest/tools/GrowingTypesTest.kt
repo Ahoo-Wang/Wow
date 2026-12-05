@@ -13,12 +13,26 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonAutoDetect
+import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonIgnoreType
+import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import tools.jackson.core.JsonParser
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.ser.std.ToStringSerializer
 
 /** Its arguments grow through its supertype, which holds it back under the supertype's argument. */
 class GtThroughSuper<T> : GtSuper<List<T>>()
@@ -79,22 +93,104 @@ class GtThroughIsMethod<T>(val value: T?) {
     fun isDeeper(): GtThroughIsMethod<List<T>>? = GtThroughIsMethod(null)
 }
 
+/** Its arguments grow only through a constructor Jackson never creates it by: not its creator, which is the primary. */
+class GtSecondary<T>(val items: List<T>) {
+    @Suppress("UNUSED_PARAMETER")
+    constructor(pages: GtSecondary<List<T>>, flatten: Boolean) : this(emptyList())
+}
+
+/** Its arguments grow only through a property whose field is marked `@JsonIgnore`, which removes its getter too. */
+class GtFieldIgnored<T>(val value: T?) {
+    @JsonIgnore
+    val deeper: GtFieldIgnored<List<T>>? = null
+}
+
+/** The same, by the class's own `@JsonIgnoreProperties`. */
+@JsonIgnoreProperties("deeper")
+class GtClassIgnored<T>(val value: T?) {
+    val deeper: GtClassIgnored<List<T>>? = null
+}
+
+/** The same, left out by the class's own `@JsonIncludeProperties`. */
+@JsonIncludeProperties("value")
+class GtOnlyValue<T>(val value: T?) {
+    val deeper: GtOnlyValue<List<T>>? = null
+}
+
+/** Its arguments grow only through a property of a type Jackson ignores wherever it is held (`@JsonIgnoreType`). */
+class GtHoldsIgnoredType<T>(val value: T?) {
+    val deeper: GtIgnoredKind<GtHoldsIgnoredType<List<T>>>? = null
+}
+
+@JsonIgnoreType
+class GtIgnoredKind<X>(val value: X?)
+
+/** Its arguments grow only through a private field that a Jackson annotation of no visibility marks. */
+class GtIncluded<T>(val value: T?) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private val memo: GtIncluded<List<T>>? = null
+
+    fun memoized(): Boolean = memo != null
+}
+
+/** Its arguments grow through a private field its own `@JsonAutoDetect` makes visible. */
+@JsonAutoDetect(fieldVisibility = JsonAutoDetect.Visibility.ANY)
+open class GtAutoDetected<T> {
+    private var next: GtAutoDetected<List<T>>? = null
+
+    fun hasNext(): Boolean = next != null
+}
+
+/** Its arguments grow through a private field, made a property by a mix-in only ([GtMixedInMixIn]). */
+class GtMixedIn<T>(val value: T?) {
+    private val next: GtMixedIn<List<T>>? = null
+
+    fun hasNext(): Boolean = next != null
+}
+
+/** Its arguments grow only through a property written and read by serializers of its own: none deeper is built. */
+class GtWrittenWhole<T>(
+    val value: T?,
+    @get:JsonSerialize(using = ToStringSerializer::class)
+    @param:JsonDeserialize(using = GtWholeReader::class)
+    val next: GtWrittenWhole<List<T>>?,
+)
+
+class GtWholeReader : ValueDeserializer<GtWrittenWhole<*>>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): GtWrittenWhole<*> =
+        GtWrittenWhole<String>(null, null).also { p.skipChildren() }
+}
+
+abstract class GtMixedInMixIn {
+    @field:JsonProperty("next")
+    private val next: Any? = null
+}
+
 /**
- * Which classes grow is told from their declarations alone ([GrowingTypes]): a cycle of type parameters along which an
- * argument is wrapped, through the class itself, another class or a supertype. A recursive type whose arguments stay,
- * swap or are fixed does not grow, nor does a class that only holds one that does, nor one whose arguments grow only
- * in a member Jackson does not read (a private field, an ignored getter, a method of no getter's name, a lower bound).
+ * Which classes grow is told from what Jackson reads of them ([GrowingTypes]): a cycle of type parameters along which
+ * an argument is wrapped, through the class itself, another class, a supertype's member or a class it is read as. A
+ * recursive type whose arguments stay, swap or are fixed does not grow, nor does a class that only holds one that
+ * does, nor one whose arguments grow only in a member Jackson does not read (a private field, an ignored property, a
+ * method of no getter's name, a lower bound, a constructor that is not the creator, a supertype's argument), as the
+ * mappers' own configuration says.
  */
 class GrowingTypesTest {
     @ParameterizedTest
     @MethodSource("rows")
-    fun `a class grows where a cycle of its declarations wraps an argument`(type: Class<*>, grows: Boolean) {
-        GrowingTypes().isGrowing(type).assert().describedAs(type.name).isEqualTo(grows)
+    fun `a class grows where a cycle of what Jackson reads of it wraps an argument`(type: Class<*>, grows: Boolean) {
+        growingTypes().isGrowing(type).assert().describedAs(type.name).isEqualTo(grows)
+    }
+
+    @Test
+    fun `a member a mix-in of the mapper's makes a property grows the class, and only with that mix-in`() {
+        val mixed = StateJson.mapper.rebuild().addMixIn(GtMixedIn::class.java, GtMixedInMixIn::class.java).build()
+        growingTypes(mixed).isGrowing(GtMixedIn::class.java).assert().isTrue()
+        growingTypes().isGrowing(GtMixedIn::class.java).assert().isFalse()
     }
 
     @Test
     fun `a class judged after another that reaches it gets the same answer`() {
-        val types = GrowingTypes()
+        val types = growingTypes()
         types.isGrowing(WoDeepHolder::class.java).assert().isFalse()
         types.isGrowing(WoDeep::class.java).assert().isTrue()
         types.isGrowing(WoGrowsB::class.java).assert().isTrue()
@@ -102,6 +198,14 @@ class GrowingTypesTest {
     }
 
     companion object {
+        /** The check as a walk of what [writer] writes and [reader] reads holds it. */
+        internal fun growingTypes(writer: JsonMapper = StateJson.mapper, reader: JsonMapper = writer): GrowingTypes {
+            val writing = writer._serializationContext()
+            val reading = reader._deserializationContext()
+            val factory = writer.rebuild().serializerFactory()
+            return GrowingTypes(writing, reading, WrittenHierarchies(writing, reading), factory)
+        }
+
         @JvmStatic
         fun rows(): List<Arguments> = listOf(
             WmDeep::class.java to true,
@@ -109,7 +213,8 @@ class GrowingTypesTest {
             WoGrowsA::class.java to true,
             WoGrowsB::class.java to true,
             GtThroughSuper::class.java to true,
-            GtSuper::class.java to true,
+            // It holds one that grows (GtThroughSuper), as WoDeepHolder does, and none of its own arguments grows.
+            GtSuper::class.java to false,
             GtThroughCreator::class.java to true,
             GtThroughAnnotated::class.java to true,
             GtThroughWildcard::class.java to true,
@@ -130,6 +235,24 @@ class GrowingTypesTest {
             WoDeepHolder::class.java to false,
             WoWrittenAsDeep::class.java to false,
             WmChain::class.java to false,
+            // Through the classes it is written and read as: its subclass, the class it is read `as`.
+            WoNest::class.java to true,
+            WoNest.Leaf::class.java to true,
+            WoNestOf::class.java to true,
+            WoNestImpl::class.java to true,
+            GtAutoDetected::class.java to true,
+            GtSecondary::class.java to false,
+            GtFieldIgnored::class.java to false,
+            GtClassIgnored::class.java to false,
+            GtOnlyValue::class.java to false,
+            GtHoldsIgnoredType::class.java to false,
+            GtIncluded::class.java to false,
+            // Written whole: by serializers of a property's own (writer and reader), or by its class's own.
+            GtWrittenWhole::class.java to false,
+            WoCoded::class.java to false,
+            WoValued::class.java to false,
+            JavaSupplied::class.java to false,
+            JavaIsDeeper::class.java to false,
         ).map { (type, grows) -> Arguments.of(type, grows) }
     }
 }

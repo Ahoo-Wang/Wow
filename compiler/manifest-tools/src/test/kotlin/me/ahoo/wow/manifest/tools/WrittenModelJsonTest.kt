@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.NullNode
 import tools.jackson.databind.node.ObjectNode
 import java.util.Optional
 
@@ -34,6 +35,12 @@ class WjIncluded(
 class WjNullWriting(
     @get:JsonInclude(JsonInclude.Include.NON_NULL) val reference: Optional<String>,
     @get:JsonInclude(JsonInclude.Include.NON_NULL) val maybe: WmMaybe,
+    // A reference holding a value that writes null: present, so written under NON_ABSENT and NON_EMPTY.
+    @get:JsonInclude(JsonInclude.Include.NON_ABSENT) val present: Optional<WmMaybe>,
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY) val filled: Optional<WmMaybe>,
+    // A tree's NullNode: Jackson leaves out a null itself only.
+    @get:JsonInclude(JsonInclude.Include.NON_NULL) val tree: JsonNode,
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY) val emptyTree: JsonNode,
 )
 
 /**
@@ -59,9 +66,18 @@ class WrittenModelJsonTest {
     }
 
     @Test
-    fun `a null a value writes that is not null itself passes, an empty reference or an enumeration's null value`() {
-        val written = StateJson.mapper.valueToTree<JsonNode>(WjNullWriting(Optional.empty(), WmMaybe.NONE))
-        written.toString().assert().isEqualTo("""{"reference":null,"maybe":null}""")
+    fun `a null a value writes that is not null itself passes, a reference, a tree's null or an enumeration's null value`() {
+        val value = WjNullWriting(
+            Optional.empty(),
+            WmMaybe.NONE,
+            Optional.of(WmMaybe.NONE),
+            Optional.of(WmMaybe.NONE),
+            NullNode.instance,
+            NullNode.instance,
+        )
+        val written = StateJson.mapper.valueToTree<JsonNode>(value)
+        written.toString().assert()
+            .isEqualTo("""{"reference":null,"maybe":null,"present":null,"filled":null,"tree":null,"emptyTree":null}""")
         val model = WrittenModel.of(WjNullWriting::class.java)
         WrittenModelJson(model).apply { check(written) }.problems.assert().isEmpty()
     }
