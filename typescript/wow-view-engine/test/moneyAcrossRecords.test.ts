@@ -321,6 +321,21 @@ describe('a point whose earlier bucket holds several currencies has no number', 
     });
   });
 
+  it('a previous period over rows cut short is read by its own companion, not vouched by a whole', () => {
+    // Two groups asked, three came back: cut short, and no totals row ran
+    // to vouch for one currency. Each point's bucket says its own.
+    const rows = [usd(D1, 1), usd(D2, 2), usd(D3, 3)].map((row, index) => ({
+      ...row,
+      total__previous: [9, 1, 2][index],
+      total__previous__currencies: 1,
+    }));
+    const config = {
+      ...lines([{ kind: 'previous', metric: 'total' }]),
+      limit: 2,
+    };
+    expect(drawn(config, rows)).toEqual({ values: [[9, 1]], gaps: undefined });
+  });
+
   it('a line whose companion the rows lack is one the source did not compute', () => {
     const rows = [usd(D1, 1), usd(D2, 2)].map(row => ({
       ...row,
