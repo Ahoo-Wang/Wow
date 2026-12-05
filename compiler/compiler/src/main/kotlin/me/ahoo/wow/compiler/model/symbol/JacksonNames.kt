@@ -19,17 +19,15 @@ import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
-import com.google.devtools.ksp.findActualType
-import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.getDeclaredProperties
 import com.google.devtools.ksp.isPublic
+import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSAnnotation
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
-import com.google.devtools.ksp.symbol.KSTypeAlias
 import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Origin
 import tools.jackson.databind.PropertyNamingStrategies
@@ -282,13 +280,45 @@ internal fun KSClassDeclaration.jsonListsAlternatives(): Boolean {
 }
 
 /**
- * This class and its supertypes, nearest first, as Jackson reads a class with them: a supertype written through a type
- * alias is the alias's class, which KSP gives as the alias.
+ * This class and its supertypes, each once, in the order Jackson finds a class annotation among them (#7851): the class,
+ * then each interface it lists with its own super-interfaces, depth first, then its superclass the same way, a type
+ * already found skipped with its supertypes; `Any` is none. A supertype written through a type alias is the alias's
+ * class, which KSP gives as the alias.
  */
-private fun KSClassDeclaration.selfAndSupertypes(): Sequence<KSClassDeclaration> =
-    sequenceOf(this) + getAllSuperTypes().mapNotNull { type ->
-        (type.declaration as? KSTypeAlias)?.findActualType() ?: type.declaration as? KSClassDeclaration
+internal fun KSClassDeclaration.selfAndSupertypes(): Sequence<KSClassDeclaration> {
+    val found = linkedMapOf<String, KSClassDeclaration>()
+    fun KSClassDeclaration.direct(): List<KSClassDeclaration> =
+        superTypes.mapNotNull { it.resolve().declaration.classOf() }.toList()
+
+    fun interfaces(type: KSClassDeclaration) {
+        if (found.putIfAbsent(type.binaryName(), type) != null) return
+        type.direct().filter { it.classKind == ClassKind.INTERFACE }.forEach(::interfaces)
     }
+
+    fun types(type: KSClassDeclaration?) {
+        if (type == null || type.qualifiedName?.asString() in OBJECTS) return
+        if (found.putIfAbsent(type.binaryName(), type) != null) return
+        val direct = type.direct()
+        direct.filter { it.classKind == ClassKind.INTERFACE }.forEach(::interfaces)
+        types(direct.firstOrNull { it.classKind != ClassKind.INTERFACE })
+    }
+    types(this)
+    return found.values.asSequence()
+}
+
+/** The root class, which Jackson reads no annotation of. */
+private val OBJECTS = setOf("kotlin.Any", "java.lang.Object")
+
+/**
+ * Where an annotation of this property stands, as Jackson reads a member with those it overrides ([declarations]), each
+ * with what the compiler reads there: the property, its field, its getter and its primary constructor parameter, where
+ * it reads a name ([AnnotationPlace.NAMED]), and its setter ([AnnotationPlace.SETTER]).
+ */
+internal fun KSPropertyDeclaration.annotationSites(): List<Pair<KSAnnotated, AnnotationPlace>> =
+    declarations().flatMap { declaration ->
+        declaration.ownHolders().map { it to AnnotationPlace.NAMED } +
+            listOfNotNull(declaration.setter, declaration.setter?.parameter).map { it to AnnotationPlace.SETTER }
+    }.toList()
 
 private const val GETTER = "getter"
 private const val SETTER = "setter"

@@ -22,6 +22,7 @@ import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Nested
 import javax.inject.Inject
 
@@ -35,6 +36,7 @@ import javax.inject.Inject
  *     contractPackage = "com.example.shop.api"
  *     service = "shop-service"
  *     schemaOverrides.put("sample.Money", """{"type":"string"}""")
+ *     queryLeaves.add("sample.Audience")
  * }
  * ```
  *
@@ -127,9 +129,21 @@ abstract class WowExtension {
      * of a property, by the binary name of the class that declares the accessor Jackson writes it by, `#` and the
      * property's declared name (`sample.Order#id`). Introspection follows Jackson's annotations, naming and Kotlin
      * module, but cannot see inside a custom serializer: a class or a property written by one declares its schema
-     * here, and the build stops for one until it does, printing the line to add.
+     * here, and the build stops for one until it does, printing the line to add. A class or a property declared here is
+     * a query leaf too ([queryLeaves]).
      */
     abstract val schemaOverrides: MapProperty<String, String>
+
+    /**
+     * The classes and properties no query path of a state's generated `<State>Properties` continues into or below,
+     * keyed as [schemaOverrides] keys them: a class by its JVM binary name (`sample.Audience`), a property by the binary
+     * name of the class that declares it, `#` and its declared name (`sample.Order#extra`). Each keeps its own constant
+     * (`STATE__AUDIENCE`), and none names a path inside it. It changes nothing Wow's JSON writes: it is the way out
+     * when the compiler takes for a plain bean a class that Jackson writes otherwise (a module's serializer, a shape the
+     * compiler cannot see), which the build reports, naming the line to add. The compiler gets them, with the keys of
+     * [schemaOverrides], as the KSP option `wow.query.leaves`.
+     */
+    abstract val queryLeaves: SetProperty<String>
 }
 
 /**

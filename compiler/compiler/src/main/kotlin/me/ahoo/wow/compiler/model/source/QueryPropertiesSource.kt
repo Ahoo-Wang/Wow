@@ -18,18 +18,24 @@ import com.google.devtools.ksp.isPublic
 import com.google.devtools.ksp.processing.CodeGenerator
 import com.google.devtools.ksp.processing.Dependencies
 import com.google.devtools.ksp.processing.Resolver
-import com.google.devtools.ksp.symbol.ClassKind
+import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSFile
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeAlias
 import com.google.devtools.ksp.symbol.KSTypeParameter
-import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Nullability
 import com.google.devtools.ksp.symbol.Variance
 import me.ahoo.wow.compiler.model.KotlinNames
+import me.ahoo.wow.compiler.model.symbol.AnnotationKind
+import me.ahoo.wow.compiler.model.symbol.AnnotationPlace
+import me.ahoo.wow.compiler.model.symbol.JacksonAnnotationKinds
 import me.ahoo.wow.compiler.model.symbol.JavaBeans
+import me.ahoo.wow.compiler.model.symbol.QueryBeans
+import me.ahoo.wow.compiler.model.symbol.QueryLeaves
+import me.ahoo.wow.compiler.model.symbol.annotationSites
+import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.aliased
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
@@ -40,7 +46,6 @@ import me.ahoo.wow.compiler.model.symbol.jsonAnyGetterNames
 import me.ahoo.wow.compiler.model.symbol.jsonIgnored
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredAt
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
-import me.ahoo.wow.compiler.model.symbol.jsonListsAlternatives
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
 import me.ahoo.wow.compiler.model.symbol.overriddenChain
 import me.ahoo.wow.compiler.model.symbol.render
@@ -61,23 +66,26 @@ import tools.jackson.databind.PropertyNamingStrategies
  * names, and without the one whose place an any-getter's entries take, whose key Jackson does not write: a property
  * whose getter is the any-getter, one of its field's own name whose field is, and one of the name of an any-getter
  * function, a mark merged from a member it overrides or bundled in an annotation counting as Jackson counts it.
- * It descends into a property of an application class or interface, an interface's properties being those its
- * getters give, a default one included, as the schema describes them, and into the element class of whatever Jackson
- * writes as an array, decided by the type's hierarchy: a collection in any shape (a list, a set, a `SortedSet`, a
- * `Deque`, a class extending `ArrayList<Line>`), an object array, and a property declared as an `Iterable` (an
- * element's fields are named inside its `ELEMENT_MATCH`, which the DSL reads relative to the element). A `Sequence` of
- * a class is a problem naming the property: Jackson reads its elements back as maps. A map, an enum, a sealed
- * interface, an abstract or sealed class, a value class and the `kotlin.` and `java.` types are leaves, and so is a
- * class already on the path. So is a Jackson tree, a class whose supertypes reach Jackson's `JsonNode` (an
- * `ObjectNode`, an `ArrayNode`, a value node, an application's class extending one), decided by the type and not by a
- * package (#7940): Jackson 3 writes it as the JSON it holds, which the state schema describes with no path below the
- * property, and a Jackson 2 tree, which it writes as a bean of its getters, stops the Manifest's generation. So is a
- * class or an interface that lists two or more subtypes (`@JsonSubTypes` on it), a plain interface or an open class
- * among them (#7869): Jackson writes a value held as it as one of the classes
- * listed, the Manifest's generator describes it as their alternatives (`anyOf`), below which the state schema holds no
- * path, and it holds every constant to a path of that schema (`StateQueryFields`). The property holding one keeps its
- * own constant, and a listed class held as itself is a class of its own properties. A type that lists one subtype is
- * described as that class alone, whose paths the schema holds, so a path continues into the type as into any other.
+ * It descends into a property of a class the compiler can tell Jackson writes as a plain bean, and into the element
+ * class of whatever Jackson writes as an array, decided by the type's hierarchy: a collection in any shape (a list, a
+ * set, a `SortedSet`, a `Deque`, a class extending `ArrayList<Line>` that no annotation writes otherwise), an object
+ * array, and a property declared as an `Iterable` (an element's fields are named inside its `ELEMENT_MATCH`, which the
+ * DSL reads relative to the element). A `Sequence` of a class is a problem naming the property: Jackson reads its
+ * elements back as maps. Every other class is a leaf ([QueryBeans], contract shapes design §4.3): the compiler reads
+ * symbols, not Jackson's serializers, so a path continues only where it is sure of the names Jackson writes, and fewer
+ * constants is a loss a query makes up with the path's text, where a constant naming a path Jackson does not write
+ * stops the build (`StateQueryFields`). A plain bean is a class or a plain interface of the application, not an enum,
+ * an object, a value, abstract or sealed class or a sealed interface, nor a class that lists two or more subtypes
+ * (`@JsonSubTypes`, which the Manifest's generator describes as their alternatives, #7869); none of its supertypes is
+ * one Jackson writes otherwise (a container, a map, text, a number, a date, a Jackson tree, #7940, a class that writes
+ * itself), decided by the type relation and not by a package; no annotation on it, a supertype or a member is one the
+ * compiler does not read (a `@JsonValue`, a `@JsonFormat` on the class, any Jackson annotation it has no row of,
+ * bundled or not, #7871: [JacksonAnnotationKinds]); and the module names it no query leaf (`wow { queryLeaves }`, and
+ * the classes of `wow { schemaOverrides }`). The state itself is one, or it has no constant of its own. A class already
+ * on the path is a leaf too. A property whose annotations change how its value is written (a `@JsonFormat`, a
+ * `@JsonSerialize`, ... on it), or that the module names a query leaf (`<class>#<property>`), keeps its own constant
+ * and ends its path; one they hide or rename as the compiler cannot tell (`@JsonUnwrapped`, a name on its setter,
+ * `@get:JvmName`), and one of a type marked `@JsonIgnoreType`, has none.
  * Each constant is named after its path, as
  * `wow-manifest`'s [QueryFieldNames] names it, the same function the api module's generated `<Context>Contract` names
  * the state schema's paths with: the JSON property names in upper snake case, a nested one after
@@ -107,33 +115,31 @@ internal object QueryPropertiesSource {
         SEQUENCE,
     )
 
-    /**
-     * The base classes of Jackson's trees: Jackson 3's, which Wow's JSON writes as the JSON a tree holds, and Jackson
-     * 2's, which it writes as a bean of its getters and on which the Manifest's generator stops. A class whose
-     * supertypes reach one is a leaf (#7940).
-     */
-    private val TREES = setOf("tools.jackson.databind.JsonNode", "com.fasterxml.jackson.databind.JsonNode")
-
     /** One generated constant: its [name], the logical [path] it holds and the Kotlin [type] of its values. */
     data class Property(val name: String, val path: String, val type: String = ANY)
+
+    /** A property Jackson writes under [wireName], of [type]; [leaf] when its path ends at it. */
+    private data class Member(val wireName: String, val type: KSType, val leaf: Boolean)
 
     /** Whether the module has `wow-query-api` on its class path. */
     fun available(resolver: Resolver): Boolean =
         resolver.getClassDeclarationByName(resolver.getKSNameFromString(SNAPSHOT_PROPERTIES)) != null
 
     /**
-     * Writes [state]'s `<State>Properties`, unless [generated], the states already written, holds it. The problems of
-     * its paths' Jackson annotations, an argument without a value, are what it returns instead, writing nothing.
+     * Writes [state]'s `<State>Properties`, unless [generated], the states already written, holds it, with no path
+     * continuing into a class or below a property of the module's query [leaves]. The problems of its paths' Jackson
+     * annotations, an argument without a value, are what it returns instead, writing nothing.
      *
      * An isolating output, whose origins are every file its paths are read from: the [root]'s, the state's, those of
-     * each class a path walks into, their supertypes included, and that of a class a path ends at by the alternatives
-     * it lists. So KSP writes it again whenever one of them changes, not only when the state's own file does.
+     * each class a path walks into or ends at, their supertypes included, and those of the annotations they bundle. So
+     * KSP writes it again whenever one of them changes, not only when the state's own file does.
      */
     fun generate(
         codeGenerator: CodeGenerator,
         state: KSClassDeclaration,
         root: KSClassDeclaration,
         generated: MutableSet<String>,
+        leaves: QueryLeaves,
     ): List<String> {
         if (!generated.add(state.qualifiedName!!.asString())) {
             return emptyList()
@@ -141,7 +147,7 @@ internal object QueryPropertiesSource {
         val problems = mutableListOf<String>()
         val origins = linkedSetOf<KSFile>()
         listOfNotNull(root.containingFile).forEach(origins::add)
-        val properties = properties(state, problems, origins)
+        val properties = properties(state, leaves, problems, origins)
         if (problems.isNotEmpty()) {
             return problems.distinct()
         }
@@ -159,16 +165,21 @@ internal object QueryPropertiesSource {
             "Properties"
 
     /**
-     * The paths of [state] a query names, in declaration order, each once; their annotations' in [problems], and the
-     * files of the classes they are read from in [origins].
+     * The paths of [state] a query names, in declaration order, each once, none into or below one of [leaves]; their
+     * annotations' in [problems], and the files of the classes they are read from in [origins]. None when the state
+     * is no plain bean ([QueryBeans.isBean]).
      */
     fun properties(
         state: KSClassDeclaration,
+        leaves: QueryLeaves,
         problems: MutableList<String>,
         origins: MutableSet<KSFile>,
     ): List<Property> {
         val properties = linkedMapOf<String, Property>()
-        collect(state, STATE, listOf(state.qualifiedName!!.asString()), properties, problems, origins)
+        val qualified = state.qualifiedName!!.asString()
+        if (QueryBeans.isBean(state, qualified, leaves, origins)) {
+            collect(state, STATE, listOf(qualified), leaves, properties, problems, origins)
+        }
         return properties.values.toList()
     }
 
@@ -197,6 +208,7 @@ internal object QueryPropertiesSource {
         owner: KSClassDeclaration,
         path: String,
         visited: List<String>,
+        leaves: QueryLeaves,
         properties: MutableMap<String, Property>,
         problems: MutableList<String>,
         origins: MutableSet<KSFile>,
@@ -206,20 +218,22 @@ internal object QueryPropertiesSource {
             .mapNotNull { it.containingFile }.forEach(origins::add)
         val ignored = owner.jsonIgnoredProperties(problems)
         val naming = owner.jsonNaming(problems)
-        val members = fieldsOf(owner, ignored, naming, problems) + gettersOf(owner, ignored, naming, problems)
+        val members = fieldsOf(owner, ignored, naming, leaves, problems, origins) +
+            gettersOf(owner, ignored, naming, leaves, problems, origins)
         // An any-getter function takes the place of the property of its name, whose key Jackson does not write.
         val anyGetters = owner.jsonAnyGetterNames(problems)
-        members.forEach { (wireName, type) ->
+        members.forEach { (wireName, type, leaf) ->
             if (!QueryFieldNames.isSegment(wireName) || wireName in anyGetters) return@forEach
             val childPath = "$path.$wireName"
             val childName = QueryFieldNames.constantOf(childPath)
             if (properties.putIfAbsent(childName, Property(childName, childPath, type.kotlinType())) != null) {
                 return@forEach
             }
-            val nested = type.nestedClass(owner, wireName, problems, origins) ?: return@forEach
+            if (leaf) return@forEach
+            val nested = type.nestedClass(owner, wireName, leaves, problems, origins) ?: return@forEach
             val qualified = nested.qualifiedName!!.asString()
             if (qualified !in visited) {
-                collect(nested, childPath, visited + qualified, properties, problems, origins)
+                collect(nested, childPath, visited + qualified, leaves, properties, problems, origins)
             }
         }
     }
@@ -227,14 +241,17 @@ internal object QueryPropertiesSource {
     /**
      * The properties of [owner] Jackson writes, each under its name, with its type. A Java bean's private field is
      * written through its public getter, whose annotations count too (#6839), a base class's as the class's own
-     * (#6974).
+     * (#6974). One whose annotations hide or rename it as the compiler cannot tell, or of an ignored type, is none
+     * ([member]).
      */
     private fun fieldsOf(
         owner: KSClassDeclaration,
         ignored: Set<String>,
         naming: PropertyNamingStrategies.NamingBase?,
+        leaves: QueryLeaves,
         problems: MutableList<String>,
-    ): List<Pair<String, KSType>> = owner.hierarchyProperties()
+        origins: MutableSet<KSFile>,
+    ): List<Member> = owner.hierarchyProperties()
         .distinctBy { it.simpleName.asString() }
         .mapNotNull { property ->
             val getter = JavaBeans.getterOf(property, owner)
@@ -249,9 +266,14 @@ internal object QueryPropertiesSource {
             val anyGetter = property.jsonAnyGetterByGetter(problems) ||
                 getter != null && jsonAnyGetterAt(getter.overriddenChain(), problems) ||
                 property.jsonAnyGetterByField(problems) && wireName == property.simpleName.asString()
-            (wireName to property.type.resolve()).takeIf {
-                property.isQueryable(getter != null, wireName, ignored, problems) && !getterIgnored && !anyGetter
-            }
+            val sites = property.annotationSites() +
+                getter?.overriddenChain().orEmpty().map { it to AnnotationPlace.NAMED }
+            val declaring = property.declarations().mapNotNull { it.parentDeclaration }.toList() + owner
+            val named = leaves.named(declaring, property.simpleName.asString())
+            member(wireName, property.type.resolve(), sites, named, origins)
+                ?.takeIf {
+                    property.isQueryable(getter != null, wireName, ignored, problems) && !getterIgnored && !anyGetter
+                }
         }.toList()
 
     /** The getters of a Java bean [owner] that read no field of their name, which Jackson writes all the same. */
@@ -259,17 +281,39 @@ internal object QueryPropertiesSource {
         owner: KSClassDeclaration,
         ignored: Set<String>,
         naming: PropertyNamingStrategies.NamingBase?,
+        leaves: QueryLeaves,
         problems: MutableList<String>,
-    ): List<Pair<String, KSType>> {
+        origins: MutableSet<KSFile>,
+    ): List<Member> {
         val fields = owner.hierarchyProperties().mapTo(HashSet()) { it.simpleName.asString() }
         return JavaBeans.computed(owner, fields).mapNotNull { (name, getter) ->
             val wireName = wireNameAt(name, listOf(getter), problems, naming)
-            (wireName to getter.returnType!!.resolve())
-                .takeIf {
+            val chain = getter.overriddenChain()
+            val declaring = chain.mapNotNull { it.parentDeclaration } + owner
+            member(wireName, getter.returnType!!.resolve(), chain.map { it to AnnotationPlace.NAMED },
+                leaves.named(declaring, name), origins)
+                ?.takeIf {
                     name !in ignored && wireName !in ignored && !jsonIgnoredAt(listOf(getter), problems) &&
-                        !jsonAnyGetterAt(getter.overriddenChain(), problems)
+                        !jsonAnyGetterAt(chain, problems)
                 }
         }
+    }
+
+    /**
+     * The member Jackson writes under [wireName], of [type], as the annotations at its [sites] make it: none when they
+     * hide or rename it as the compiler cannot tell, or its type is marked `@JsonIgnoreType`; a leaf when they change
+     * how its value is written, or the module [named] it a query leaf.
+     */
+    private fun member(
+        wireName: String,
+        type: KSType,
+        sites: List<Pair<KSAnnotated, AnnotationPlace>>,
+        named: Boolean,
+        origins: MutableSet<KSFile>,
+    ): Member? {
+        val kind = QueryBeans.memberKind(sites, origins)
+        if (kind == AnnotationKind.SKIP || QueryBeans.ignoredType(type)) return null
+        return Member(wireName, type, named || kind == AnnotationKind.VALUE)
     }
 
     /**
@@ -314,15 +358,21 @@ internal object QueryPropertiesSource {
     private fun KSType.nestedClass(
         owner: KSClassDeclaration,
         wireName: String,
+        leaves: QueryLeaves,
         problems: MutableList<String>,
         origins: MutableSet<KSFile>,
     ): KSClassDeclaration? {
-        (declaration as? KSTypeAlias)?.let { return aliased(it).nestedClass(owner, wireName, problems, origins) }
+        (declaration as? KSTypeAlias)?.let {
+            return aliased(it).nestedClass(owner, wireName, leaves, problems, origins)
+        }
         val type = declaration as? KSClassDeclaration ?: return null
         // A public property's type is never local: Kotlin approximates a local type to a supertype that has a name.
         val qualified = type.qualifiedName!!.asString()
-        val element = elementOf(type, qualified) ?: return type.nestedClassOf(qualified, origins)
-        val nested = element.nestedClass(owner, wireName, problems, origins)
+        val element = elementOf(type, qualified)
+            ?: return type.takeIf { QueryBeans.isBean(it, qualified, leaves, origins) }
+        // An application's collection an annotation writes otherwise, or one the module names, is a leaf.
+        if (!QueryBeans.isArray(type, qualified, leaves, origins)) return null
+        val nested = element.nestedClass(owner, wireName, leaves, problems, origins)
         if (nested != null && qualified == SEQUENCE) {
             problems += "${owner.qualifiedName!!.asString()}.$wireName is a Sequence of " +
                 "${nested.qualifiedName!!.asString()}: Jackson writes a Sequence as an array but reads its elements " +
@@ -350,40 +400,5 @@ internal object QueryPropertiesSource {
         // Every collection has `iterator()`, which a collection's class declares or inherits.
         val iterator = type.getAllFunctions().first { it.simpleName.asString() == ITERATOR }
         return iterator.asMemberOf(makeNotNullable()).returnType!!.arguments.single().type?.resolve()
-    }
-
-    /**
-     * This class, [qualified], when a path continues into its properties: an application's class not a leaf. A Jackson
-     * tree ([isTree]) is a leaf: Jackson 3 writes it as the JSON it holds, which the state's schema describes with no
-     * path below it, and the generation stops on a Jackson 2 tree (#7940). One that lists alternatives ([jsonListsAlternatives]) is a leaf whatever kind of class or interface it is, as the
-     * Manifest's generator describes it (#7869), and its file one of the [origins]: the path ends there by what that
-     * file lists, and continues when it lists one class fewer.
-     */
-    private fun KSClassDeclaration.nestedClassOf(qualified: String, origins: MutableSet<KSFile>): KSClassDeclaration? {
-        val platform = qualified.startsWith("kotlin.") || qualified.startsWith("java.") ||
-            qualified.startsWith("javax.")
-        if (platform || isTree(qualified)) return null
-        if (jsonListsAlternatives()) {
-            containingFile?.let(origins::add)
-            return null
-        }
-        return if (isLeaf()) null else this
-    }
-
-    /**
-     * Whether this class, [qualified], is a Jackson tree: one of [TREES] or a class whose supertypes reach one, an
-     * `ObjectNode`, an `ArrayNode`, a value node or an application's class extending one, whatever its package.
-     */
-    private fun KSClassDeclaration.isTree(qualified: String): Boolean =
-        qualified in TREES || getAllSuperTypes().any { it.declaration.qualifiedName?.asString() in TREES }
-
-    /** Whether no path continues into this class: it is no class or plain interface whose properties are its own. */
-    private fun KSClassDeclaration.isLeaf(): Boolean = when (classKind) {
-        ClassKind.CLASS -> modifiers.any {
-            it == Modifier.ABSTRACT || it == Modifier.SEALED || it == Modifier.VALUE || it == Modifier.INLINE
-        }
-        // A sealed interface is its subtypes' alternatives, each with properties of its own.
-        ClassKind.INTERFACE -> Modifier.SEALED in modifiers
-        else -> true
     }
 }

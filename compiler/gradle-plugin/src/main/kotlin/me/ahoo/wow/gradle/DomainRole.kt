@@ -237,6 +237,7 @@ internal object DomainRole {
         kspArg(project, MODEL_OPTION, "generate")
         kspArg(project, MODULE_OPTION, fragmentName(project.path))
         kspArg(project, ContextArgument(extension.context))
+        kspArg(project, QueryLeavesArgument(extension.queryLeaves, extension.schemaOverrides.keySet()))
         // Added at once, not when `ksp` resolves: KSP wires a compilation's processors only when it sees a declared
         // one. A wow-compiler the module declares itself takes its place.
         project.configurations.named(KSP_CONFIGURATION) { configuration ->
@@ -317,6 +318,21 @@ internal object DomainRole {
         override fun asArguments(): Iterable<String> = listOfNotNull(context.orNull?.let { "$CONTEXT_OPTION=$it" })
     }
 
+    /**
+     * `wow.query.leaves`, only when the module names one: the classes and properties of [queryLeaves] and of the keys of
+     * [schemaOverrides] (what the module declares the schema of), each once, sorted, comma-separated.
+     */
+    internal class QueryLeavesArgument(
+        @get:Input @get:Optional val queryLeaves: Provider<Set<String>>,
+        @get:Input @get:Optional val schemaOverrides: Provider<Set<String>>,
+    ) : CommandLineArgumentProvider {
+        override fun asArguments(): Iterable<String> {
+            val leaves = (queryLeaves.getOrElse(emptySet()) + schemaOverrides.getOrElse(emptySet()))
+                .map(String::trim).filter(String::isNotEmpty).toSortedSet()
+            return if (leaves.isEmpty()) emptyList() else listOf("$QUERY_LEAVES_OPTION=${leaves.joinToString(",")}")
+        }
+    }
+
     private const val COMPILER = "wow-compiler"
     private const val KERNEL = "wow-kernel"
     internal const val FRAGMENT_DIRECTORY = "wow/manifest-fragment"
@@ -334,4 +350,5 @@ internal object DomainRole {
     private const val MODEL_OPTION = "wow.model"
     private const val MODULE_OPTION = "wow.manifest.module"
     private const val CONTEXT_OPTION = "wow.context"
+    private const val QUERY_LEAVES_OPTION = "wow.query.leaves"
 }
