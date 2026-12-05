@@ -93,7 +93,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     ): Node {
         if (typed != null) return unionOf(type, typed, property)
         // Written as its runtime class, unless the property gave it a serializer of its own.
-        if (isOpenHierarchy(type) && (serializer == null || isPlain(serializer, type))) {
+        if (isOpen(type) && (serializer == null || isPlain(serializer, type))) {
             val leaves = leavesOf(type.rawClass, property)
             if (leaves.isNotEmpty()) return Node.Union(type, null, branchesOf(type, leaves, null, property))
         }
@@ -298,7 +298,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     }
 
     /** Whether [type] is an application's abstract class or interface, whose values are written as their own classes. */
-    private fun isOpenHierarchy(type: JavaType): Boolean {
+    private fun isOpen(type: JavaType): Boolean {
         val raw = type.rawClass
         return !type.isContainerType && !type.isReferenceType && !raw.isPrimitive && !raw.isEnum && isAbstract(raw) &&
             WrittenShapes.UNWALKED_PACKAGES.none { raw.name.startsWith(it) }
