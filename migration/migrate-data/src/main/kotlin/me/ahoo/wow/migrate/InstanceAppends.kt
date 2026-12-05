@@ -103,6 +103,9 @@ internal class InstanceAppends(
         val outcomes = stats.timed(stats.append) {
             logOf(plan.target.context).appendAll(records.flatten().map { Append.of(it) })
         }
+        // A stream the log cannot take as it stands: the import fails with what its append alone throws, before it
+        // claims the type's walk, as when the group threw it.
+        outcomes.firstNotNullOfOrNull { (it as? AppendOutcome.Unwritable)?.cause }?.let { throw it }
         claimImport(plan.target)
         var at = 0
         instances.forEachIndexed { index, instance ->

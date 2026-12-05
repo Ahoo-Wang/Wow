@@ -90,6 +90,25 @@ class MongoAppendAllRefusedTypeTest {
     }
 
     @Test
+    fun `a refused collection is asked for again on the next call, never answered from a cache`(): Unit = runBlocking {
+        val database = newDatabase()
+        val context = MongoLogFixture.newContext("refused")
+        val forgotten = AggregateType(context, REFUND)
+        val log = log(database, context, Ddl.NONE, on = CountedMongo.client)
+        val refund = MongoNames.of("wow_log", context, REFUND)
+
+        val calls = listOf("x", "y").map { id ->
+            val streams = listOf(id, "$id-2").map { Append.of(stream(forgotten.ref("t", it))) }
+            val (outcomes, sent) = CountedMongo.commandsOf { runBlocking { log.appendAll(streams) } }
+            outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Unwritable::class.java) }
+            sent.filter { it.name == "listIndexes" && it.collection == refund }
+        }
+
+        // Each call is the store's own answer in that call: it lists the collection's indexes again.
+        calls.forEach { it.assert().hasSize(1) }
+    }
+
+    @Test
     fun `a group on a closed client still fails the whole call as unavailable`(): Unit = runBlocking {
         val context = MongoLogFixture.newContext("refused")
         val closing = MongoClients.create(WowContainers.mongoUrl)

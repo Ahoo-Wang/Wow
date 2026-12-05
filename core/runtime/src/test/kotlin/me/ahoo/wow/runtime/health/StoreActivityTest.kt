@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
@@ -28,6 +29,10 @@ import me.ahoo.wow.runtime.subscription.Appender
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
+import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.readSnapshotTailApart
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -195,6 +200,30 @@ class StoreActivityTest {
         activity.failingSince.assert().isNotEqualTo(StoreActivity.NONE)
         activity.lastError.assert().isEqualTo("StorageUnavailableException")
     }
+
+    @Test
+    fun `a group the store answers all Unwritable is a call it answered, so it ends an outage`(): Unit =
+        runBlocking {
+            val activity = StoreActivity(StoreActivity.LOG, "bank")
+            val refusal = IllegalStateException("no collection for bank.refund")
+            val refusing = trackedLog(
+                object : me.ahoo.wow.spi.log.EventLog by InMemoryEventLog(2) {
+                    override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
+                        streams.map { AppendOutcome.Unwritable.of(refusal) }
+                },
+                activity,
+            )
+            activity.failed(StorageUnavailableException("down"))
+            activity.failingSince.assert().isNotEqualTo(StoreActivity.NONE)
+
+            val ref = me.ahoo.wow.runtime.subscription.cart("c-1")
+            val events = listOf(EventRecord("Added", 1, "{}"))
+            val stream = EventStreamRecord(ref, 1, "c-1", "r-1", "Act", 0L, events, Scope.NONE)
+            refusing.appendAll(listOf(Append.of(stream))).assert().containsExactly(AppendOutcome.Unwritable.of(refusal))
+
+            activity.failingSince.assert().isEqualTo(StoreActivity.NONE)
+            activity.lastSuccess.assert().isNotEqualTo(StoreActivity.NONE)
+        }
 
     @Test
     fun `a tracked log that walks should pass on the schemas its node serves, so its stores record their walks`(): Unit =

@@ -292,6 +292,12 @@ private open class TrackedEventLog(
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
         timed { activity.call(::unavailable) { log.append(stream, transport) } }.also(::record)
 
+    /**
+     * A call that answers counts as a success, even when every stream is [AppendOutcome.Rejected] or
+     * [AppendOutcome.Unwritable]: on each of Wow's backends an `Unwritable` is the store's answer in that call (it
+     * looked the type's collection or table up and refused it), and a store that is down throws for the whole call
+     * instead. A store that answered `Unwritable` without asking would be counted healthy here.
+     */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
         timed {
             activity.call(
