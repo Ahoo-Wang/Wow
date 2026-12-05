@@ -97,6 +97,7 @@ internal abstract class MigrateDataFixtures {
         createIndex: Boolean = false,
         checkpoint: String = "migrate-data.checkpoint.json",
         manifests: String = "\"manifests\": [\"manifest.json\"],",
+        pageSize: Int = 500,
     ): Path {
         Files.writeString(directory.resolve("migration-map.json"), map)
         Files.writeString(directory.resolve("manifest.json"), NineXExample.MANIFEST_TEXT)
@@ -112,7 +113,8 @@ internal abstract class MigrateDataFixtures {
                               "createCommitTimeIndex": $createIndex },
                   "target": { "type": "postgres", "jdbcUrl": "jdbc:postgresql://localhost:5432/wow" },
                   "partitions": { "example": 4 },
-                  "pollIntervalMillis": 1
+                  "pollIntervalMillis": 1,
+                  "pageSize": $pageSize
                 }
                 """.trimIndent(),
             )

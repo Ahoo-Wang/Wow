@@ -66,7 +66,7 @@ An option a command does not take is a usage error.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Done. |
+| `0` | Done; or stopped by its stop signal (`SIGTERM`, Ctrl-C) where its checkpoint is recorded, `STOPPED` (see [Output](#output)). |
 | `1` | Failed: the check, a step that stopped, `import --final` refused, or `compare` or `snapshot` failed an instance, which it named and went past; also a configuration the tool cannot read, and any failure of the tool itself. |
 | `2` | Usage error. |
 | `3` | Not the tool's: the JVM ended it on an `OutOfMemoryError`, under `-XX:+ExitOnOutOfMemoryError`, which the image sets. Run it again: it resumes from its checkpoint. |
@@ -81,6 +81,7 @@ Lines that need attention start with a marker:
 | --- | --- |
 | `PROBLEM` | The check found something that stops the import. |
 | `FAILED` | A step stopped, with the reason; or `import --final` refused an aggregate, whose import did not complete or whose tail did not follow 9.x until it stopped, and wrote nothing; or `snapshot` could not write an instance's snapshot; or `compare` could not compare an instance: its 9.x snapshot does not read, or its V10 state does not rebuild or compare. One instance never ends a run unnamed: `import`, `tail` and `export`, which copy histories in order, stop at an instance they cannot read or write, their checkpoints before it; `check --decode`, `compare` and `snapshot` go on past it, and fail once every aggregate is done. A failure that is not the instance's (a store's, other than a record the V10 store refuses or a 9.x snapshot that does not read) ends the run on the instance it names: `FAILED the run stopped at …, a failure not of the instance: …`. |
+| `STOPPED` | The stop signal (`SIGTERM`, Ctrl-C) stopped the run where a pass had settled a page and recorded its checkpoint: where it stood, and where the next run resumes. `import`, `snapshot` and `export` resume there, as does `compare` on the states, in full or compared again; a pass that runs pages at once (the import's ranges, the export's partitions) repeats the pages it had in flight. `compare`'s check of the imported streams, and of the reservations and the parked entries, records no position until it completes, so the next `compare` runs it again from the first. A dry run records nothing. The run exits with `0`, as a stopped `tail` does, which ends after its current pass (`Tail stopped.`). |
 | `WARNING` | The check found something that does not stop it, such as a mapping nothing uses. |
 | `DIFFERS` | `compare` found a difference: a state, a reservation or a parked entry. |
 | `MISSING` | `compare` found a stream 9.x committed since the import, before where the tail has read, that the log does not hold at its version with its command. |

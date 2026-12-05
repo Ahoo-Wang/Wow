@@ -66,7 +66,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 
 | 代码 | 含义 |
 | --- | --- |
-| `0` | 完成。 |
+| `0` | 完成；或者在检查点已记录之处被停止信号（`SIGTERM`、Ctrl-C）停下，打印 `STOPPED`（见[输出](#output)）。 |
 | `1` | 失败：检查未通过、某一步停下了、`import --final` 拒绝执行，或者 `compare` 或 `snapshot` 有实例失败，已写明并越过它；工具读不了的配置，以及工具自身的任何故障，也是这个退出码。 |
 | `2` | 用法错误。 |
 | `3` | 不是工具给出的：JVM 因 `OutOfMemoryError` 结束了它，用的是镜像设置的 `-XX:+ExitOnOutOfMemoryError`。再运行一次即可，它会从检查点续做。 |
@@ -81,6 +81,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | --- | --- |
 | `PROBLEM` | 检查发现了会阻止导入的问题。 |
 | `FAILED` | 某一步停下了，并给出原因；或者 `import --final` 拒绝了某个聚合（它的导入没有完成，或者它的追尾没有一直追到 9.x 停止），并且什么都没写；或者 `snapshot` 无法写入某个实例的快照；或者 `compare` 无法比对某个实例：它的 9.x 快照读不出来，或者它的 V10 状态重建不出来、无法比较。单个实例绝不会在不写明它的情况下结束一次运行：按顺序复制历史的 `import`、`tail` 和 `export` 停在读不了或写不了的实例处，检查点留在它之前；`check --decode`、`compare` 和 `snapshot` 越过它继续，所有聚合处理完之后失败。不属于实例的失败（存储的失败，V10 存储拒绝该记录、9.x 快照读不出这两种除外）会在它写明的实例处结束运行：`FAILED the run stopped at …, a failure not of the instance: …`。 |
+| `STOPPED` | 停止信号（`SIGTERM`、Ctrl-C）让运行停在某一遍处理完一页并记录检查点之处：它停在哪里，下一次运行从哪里继续。`import`、`snapshot` 和 `export` 从那里继续，`compare` 的状态比对（完整比对或再次比对）也是如此；同时处理多页的一遍（导入的各个区间、导出的各个分区）会重复它当时在处理的几页。`compare` 对导入的流、预留键和挂起条目的检查在完成之前不记录位置，所以下一次 `compare` 会从头再查一遍。演练（dry run）什么都不记录。运行以 `0` 退出，和停下的 `tail` 一样；`tail` 在当前一轮结束后停下（`Tail stopped.`）。 |
 | `WARNING` | 检查发现了不阻止导入的问题，例如没有被用到的映射。 |
 | `DIFFERS` | `compare` 发现了差异：状态、预留或停放的条目。 |
 | `MISSING` | `compare` 发现一条导入以来、在追尾读到的位置之前 9.x 提交的流，日志没有在它的版本上以它的命令持有它。 |

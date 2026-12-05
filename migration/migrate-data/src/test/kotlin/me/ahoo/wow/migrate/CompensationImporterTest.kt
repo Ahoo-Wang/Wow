@@ -73,7 +73,7 @@ class CompensationImporterTest {
             log
         }, { ledger }, checkpoints, options, { reports += it.render() }, { reports += it })
 
-    private fun comparison() = CompensationComparison(source, plan, { log }, { ledger }, 2) { reports += it }
+    private fun comparison() = CompensationComparison(source, plan, { log }, { ledger }, 2, { reports += it })
 
     @Test
     fun `unresolved executions park their aggregates for the mapped subscriptions, with their retry state`(): Unit =

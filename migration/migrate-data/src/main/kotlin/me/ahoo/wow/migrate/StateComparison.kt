@@ -123,7 +123,8 @@ internal data class ComparisonReport(
  *   without one cannot be compared.
  * - **Paging and checkpoints.** Snapshots are read [CompareOptions.pageSize] at a time in aggregate id order, compared
  *   [CompareOptions.concurrency] at a time, and the checkpoint ([CompareCheckpoint]) moves after each page, its
- *   counts kept, so a stopped comparison resumes and still reports what it found before.
+ *   counts kept, so a stopped comparison resumes and still reports what it found before. The run's stop signal
+ *   ([running]) stops it there.
  * - **Again, only what changed.** A full comparison records, before its first snapshot, where the V10 log ends
  *   ([EventLog.head]), the tool's clock, and the [CompareOptions.fingerprint]; as it goes, the instances that differ. Once it
  *   has completed, `compare` compares again only: the 9.x snapshots taken since, less [CompareOptions.lookbackMillis]
@@ -131,7 +132,9 @@ internal data class ComparisonReport(
  *   ([NineXEventSource.committedSince]); those the V10 log holds entries of after the heads ([changedSince]); and those
  *   found differing. Every other instance compares as it did: one comparison reads the instance's 9.x snapshot, its V10
  *   log up to that version, which only grows, and what the fingerprint holds. Its result then stands for every
- *   instance, and it records where it started, as the full comparison did. It compares in full instead, saying why,
+ *   instance, and it records where it started, as the full comparison did. It compares the instances in id order, a
+ *   page at a time, recording after each where it stands ([AgainCheckpoint]), so one stopped half-way resumes from
+ *   there; while more than [MAX_RECORDED] differ or fail it records only at its end. It compares in full instead, saying why,
  *   when the checkpoint holds no positions (an earlier version's), the fingerprint changed, more than [MAX_RECORDED]
  *   instances differed, or the 9.x store lacks the commit-time index ([CommitTimeIndexed]).
  *   A comparison stopped half-way resumes only on the inputs it started with; one on another sample, or stopped by an
@@ -156,6 +159,7 @@ internal class StateComparison(
     private val report: (String) -> Unit = {},
     private val codec: EventCodec = EventCodec(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val running: () -> Boolean = { true },
 ) {
     /**
      * Compares the 9.x snapshots of [aggregate] not yet compared, or, once a full comparison has completed, those changed
@@ -193,6 +197,7 @@ internal class StateComparison(
             checkpoints.update { it.with(aggregate, checkpoint) }
             if (!checkpoint.completed) {
                 report(reportOf(aggregate, instances, checkpoint).render())
+                stopIfAsked(running) { "$aggregate compared up to ${checkpoint.after}, where the next compare resumes" }
             }
         }
         return reportOf(aggregate, instances, checkpoint).also { report(it.render()) }
@@ -315,8 +320,10 @@ internal class StateComparison(
 
     /**
      * Compares again the instances of [saved]'s aggregate changed on either side since it started ([AgainFrom.since]),
-     * those it found differing and those that failed, then records where this comparison started, what differs now and
-     * what fails; null, which is reported, when a 9.x snapshot taken since does not read, and it compares in full.
+     * those it found differing and those that failed, a page at a time in id order, recording after each where it
+     * stands ([AgainCheckpoint]: a comparison again stopped half-way resumes from there, with where it started); then
+     * records where this comparison started, what differs now and what fails; null, which is reported, when a 9.x
+     * snapshot taken since does not read, and it compares in full.
      */
     private suspend fun again(
         target: Target,
@@ -325,7 +332,9 @@ internal class StateComparison(
         from: AgainFrom,
     ): ComparisonReport? {
         val aggregate = target.plan.source
-        val start = started(target.log)
+        // One stopped half-way on other inputs compares again from where the completed comparison started.
+        val resumed = saved.again?.takeIf { it.start.fingerprint == options.fingerprint }
+        val start = resumed?.start ?: started(target.log)
         val since = from.since.at - options.lookbackMillis
         val taken = try {
             takenSince(aggregate, since)
@@ -341,23 +350,28 @@ internal class StateComparison(
         target.log.changedSince(target.plan.target, from.since.heads, start.heads).forEach { ids += it.id }
         ids += from.differs.keys
         ids += from.failed
-        val changed = ids.filterNot { plan.excludes(aggregate, it) }
-        val compared = comparedAgain(target, changed, taken)
-        val differs = from.differs - changed.toSet() + compared.mapNotNull { (id, found) ->
-            found?.takeIf { it.isNotEmpty() }?.let { id to kindsOf(it) }
+        val changed = ids.filterNot { plan.excludes(aggregate, it) }.sorted()
+        var at = resumed ?: AgainCheckpoint(start, differs = from.differs, failed = from.failed)
+        val pages = changed.filter { id -> at.after.let { it == null || id > it } }.chunked(options.pageSize)
+        pages.forEachIndexed { index, page ->
+            at = comparedAgain(target, page, taken, at)
+            if (index < pages.lastIndex && at.differs.size <= MAX_RECORDED && at.failed.size <= MAX_RECORDED) {
+                checkpoints.update { it.with(aggregate, saved.copy(again = at)) }
+                stopIfAsked(running) { "$aggregate compared again up to ${at.after}, where the next compare resumes" }
+            }
         }
-        val failed = from.failed - changed.toSet() + compared.filter { it.second == null }.map { it.first }
-        val kinds = differs.values.flatten().groupingBy { it }.eachCount().mapValues { it.value.toLong() }
+        val kinds = at.differs.values.flatten().groupingBy { it }.eachCount().mapValues { it.value.toLong() }
         checkpoints.update {
             it.with(
                 aggregate,
                 saved.copy(
-                    differing = differs.size.toLong(),
+                    differing = at.differs.size.toLong(),
                     kinds = kinds,
                     since = start,
-                    differs = differs.takeIf { found -> found.size <= MAX_RECORDED },
-                    failed = failed.size.toLong(),
-                    failedInstances = emptyList<String>().recording(failed),
+                    differs = at.differs.takeIf { found -> found.size <= MAX_RECORDED },
+                    failed = at.failed.size.toLong(),
+                    failedInstances = emptyList<String>().recording(at.failed),
+                    again = null,
                 ),
             )
         }
@@ -366,28 +380,30 @@ internal class StateComparison(
             instances = instances,
             snapshots = saved.snapshots,
             compared = saved.compared,
-            differing = differs.size.toLong(),
+            differing = at.differs.size.toLong(),
             kinds = kinds,
             done = true,
             changed = changed.size.toLong(),
-            recompared = compared.size.toLong(),
-            failed = failed.size.toLong(),
+            recompared = at.recompared,
+            failed = at.failed.size.toLong(),
         )
     }
 
     /**
-     * The differences of each of [ids] compared again, [CompareOptions.concurrency] at a time, null for one that failed;
-     * each by its 9.x snapshot [taken] since, or read now. One without a 9.x snapshot, or out of the sample, is left
-     * out; one whose snapshot does not read has no tenant to sample it by, and is named whatever the sample.
+     * [at] moved past [page], its instances compared again, [CompareOptions.concurrency] at a time, what they differ in
+     * or fail kept: each by its 9.x snapshot [taken] since, or read now. One without a 9.x snapshot, or out of the
+     * sample, is left out; one whose snapshot does not read has no tenant to sample it by, and is named whatever the
+     * sample.
      */
     private suspend fun comparedAgain(
         target: Target,
-        ids: List<String>,
+        page: List<String>,
         taken: Map<String, NineXSnapshot>,
-    ): List<Pair<String, List<FieldDifference>?>> {
+        at: AgainCheckpoint,
+    ): AgainCheckpoint {
         val permits = Semaphore(options.concurrency)
-        return coroutineScope {
-            ids.map { id ->
+        val compared = coroutineScope {
+            page.map { id ->
                 async {
                     permits.withPermit {
                         val read = taken[id]?.let { Read(it.aggregateId, Result.success(it)) }
@@ -398,6 +414,14 @@ internal class StateComparison(
                 }
             }.awaitAll()
         }.filterNotNull()
+        return at.copy(
+            after = page.last(),
+            recompared = at.recompared + compared.size,
+            differs = at.differs - page.toSet() + compared.mapNotNull { (id, found) ->
+                found?.takeIf { it.isNotEmpty() }?.let { id to kindsOf(it) }
+            },
+            failed = at.failed - page.toSet() + compared.filter { it.second == null }.map { it.first },
+        )
     }
 
     /** The 9.x snapshots of [aggregate] taken at or after [from], by aggregate id. */

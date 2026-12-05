@@ -126,6 +126,7 @@ internal class ReservationImporter(
     private val report: (String) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
     private val imported: ImportedKeys = InMemoryImportedKeys(),
+    private val running: () -> Boolean = { true },
 ) {
     /** Imports the keys of the 9.x `PrepareKey` [name] not yet imported, and marks its import complete. */
     suspend fun importAll(name: String): ReservationProgress {
@@ -164,6 +165,10 @@ internal class ReservationImporter(
             checkpoints.update { it.with(name, checkpoint) }
             if (!checkpoint.completed) {
                 progress(checkpoint.progress(name))
+                stopIfAsked(running) {
+                    "the PrepareKey $name imported up to the key ${checkpoint.after}, " +
+                        importResumes(options.dryRun, options.restart)
+                }
             }
         }
         return checkpoint.progress(name).also(progress)
@@ -314,6 +319,7 @@ internal class ReservationComparison(
     private val pageSize: Int,
     private val imported: ImportedKeys = InMemoryImportedKeys(),
     private val report: (String) -> Unit = {},
+    private val running: () -> Boolean = { true },
 ) {
     suspend fun compare(name: String): ReservationComparisonResult {
         val reservationPlan = plan.reservations[name]
@@ -324,6 +330,12 @@ internal class ReservationComparison(
             val page = blocking { reservations.keys(name, after, pageSize) }
             page.filter { it.confirmed }.forEach { key -> result = compare(reservationPlan, key, result) }
             after = page.lastOrNull()?.key
+            if (page.isNotEmpty()) {
+                stopIfAsked(running) {
+                    "the PrepareKey $name compared up to the key $after: its comparison records no position, so the " +
+                        "next compare compares it again from the first key"
+                }
+            }
         } while (page.isNotEmpty())
         var stale = 0L
         val reservations = store()

@@ -150,6 +150,7 @@ internal class EventStreamExporter(
     private val options: ExportOptions = ExportOptions(),
     private val clock: () -> Long = System::currentTimeMillis,
     private val progress: (ExportProgress) -> Unit = {},
+    private val running: () -> Boolean = { true },
 ) {
     private val reverter = StreamReverter(plan, target::revisionsOf)
 
@@ -223,6 +224,10 @@ internal class EventStreamExporter(
                     )
                 }
                 progress(report(done = false))
+                stopIfAsked(running) {
+                    "$context exported up to the sequence ${page.last().position.sequence} of partition $partition, " +
+                        "where the next export resumes"
+                }
             }
         }
         return report(done = true).also(progress)

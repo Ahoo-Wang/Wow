@@ -51,6 +51,7 @@ internal class EventStreamImporter(
     private val clock: () -> Long = System::currentTimeMillis,
     private val progress: (ImportProgress) -> Unit = {},
     private val cutover: CutoverRecorder? = null,
+    private val running: () -> Boolean = { true },
 ) {
     private val appends = InstanceAppends(source, logOf, StreamConverter(plan, clock), options, cutover)
 
@@ -207,6 +208,10 @@ internal class EventStreamImporter(
             update(aggregate) { it.withRange(index, moved) }
         }
         progress(stats.report(done = false))
+        stopIfAsked(running) {
+            "$aggregate's streams imported up to ${moved.after} in range ${index + 1} (each range up to its own page), " +
+                importResumes(options.dryRun, options.restart)
+        }
         return moved
     }
 

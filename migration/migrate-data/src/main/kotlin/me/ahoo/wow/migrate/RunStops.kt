@@ -1,0 +1,43 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.migrate
+
+/**
+ * A run that its stop signal (a `SIGTERM`, Ctrl-C) stopped at a settled page ([stopIfAsked]): [where] says where the
+ * pass stood, its checkpoint recorded there, and where the next run resumes. [MigrateData] prints it as `STOPPED` and
+ * ends with the tail's code for a stop. It is not a [MigrationException]: nothing failed.
+ */
+internal class RunStopped(val where: String) : RuntimeException(where)
+
+/**
+ * Stops the run here, once [running] says its stop signal came: called where a pass has settled a page and recorded
+ * its checkpoint, so the run ends at the point the next one resumes from, which [where] says. A pass that runs pages
+ * at once (the import's ranges, the export's partitions) stops the others with it, their pages in flight repeated by
+ * the next run as a killed run's are.
+ */
+internal inline fun stopIfAsked(running: () -> Boolean, where: () -> String) {
+    if (!running()) {
+        throw RunStopped(where())
+    }
+}
+
+/**
+ * Where the next import resumes from the position a stop names: none for a [dryRun], which records nothing; a pass that
+ * walks [again] from the first (`--restart`, `--final`) does so on its next run too.
+ */
+internal fun importResumes(dryRun: Boolean, again: Boolean): String = when {
+    dryRun -> "a dry run records nothing, so the next one reads from the first again"
+    again -> "where the next import resumes; with --restart or --final it walks again from the first"
+    else -> "where the next import resumes"
+}
