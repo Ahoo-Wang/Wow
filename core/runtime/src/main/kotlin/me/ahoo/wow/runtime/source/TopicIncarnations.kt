@@ -128,10 +128,12 @@ internal class TopicIncarnations(
         null
     }
 
-    private suspend fun refusalOf(current: String?, readers: Set<String>?): UnadoptedCheckpointsException? =
-        unadopted(current, readers).takeIf { it.isNotEmpty() }?.let {
-            UnadoptedCheckpointsException(topic, base, checkNotNull(current), it)
+    private suspend fun refusalOf(current: String?, readers: Set<String>?): UnadoptedCheckpointsException? {
+        current ?: return null
+        return unadopted(current, readers).takeIf { it.isNotEmpty() }?.let {
+            UnadoptedCheckpointsException(topic, base, current, it)
         }
+    }
 
     /** Whether [checkpoint] is of a subscription of the topic ([readers]). */
     private fun ofReader(checkpoint: Checkpoint): Boolean = readers?.contains(checkpoint.subscription) ?: true

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.source
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.StartFrom
@@ -156,6 +157,10 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
             }
             TopicIncarnations(ORDER_TOPIC, base, away).unadoptedAtStart { A }.assert().isNull()
             incarnations.unadoptedAtStart { null }.assert().isNull()
+            // A start cancelled while it asks is cancelled, not taken for a source that cannot be read.
+            assertThrows<CancellationException> {
+                runBlocking { incarnations.unadoptedAtStart { throw CancellationException("The start is stopped.") } }
+            }
 
             incarnations.unadoptedAtStart { A }!!.checkpoints.size.assert().isEqualTo(3)
         }
