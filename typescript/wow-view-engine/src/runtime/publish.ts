@@ -96,36 +96,51 @@ export async function requireSystemPanels(
   scope: ViewScope = 'system',
 ): Promise<void> {
   if (!isSystemScope(scope) || config.kind !== 'dashboard') return;
-  const named: string[] = [];
+  const refused: string[] = [];
   // A board published as it was stored reaches here past `requireReadable`
   // alone (#7897), so a click that is no object names no saved view.
   for (const panel of config.panels) {
     if (!isViewPanel(panel)) continue;
     const click: unknown = panel.click;
-    const ids = [
-      panel.owned === undefined ? panel.instanceId : undefined,
-      panel.opens,
-      isPlainObject(click) ? click.instanceId : undefined,
-    ].filter((id): id is string => typeof id === 'string' && id !== '');
+    // Each slot keeps its place, so the view a panel shows is read as its
+    // own and never as the one it opens (#8071).
     const read = await Promise.all(
-      ids.map(async id =>
-        isSystemInstanceId(id)
-          ? { scope: 'system' as const, title: '' }
-          : referenceOf(id),
+      [
+        panel.owned === undefined ? panel.instanceId : undefined,
+        panel.opens,
+        isPlainObject(click) ? click.instanceId : undefined,
+      ].map(async id =>
+        isNamedId(id) ? readReference(id, referenceOf) : null,
       ),
     );
-    if (read.every(found => found !== undefined && isSystemScope(found.scope)))
+    const named = read.filter(found => found !== null);
+    if (named.every(found => found !== undefined && isSystemScope(found.scope)))
       continue;
-    const shown = panel.owned === undefined ? read[0]?.title : undefined;
-    named.push(panel.title ?? shown ?? panel.id);
+    // A code-declared view has no title to read here, so an untitled panel
+    // showing one is named by its id rather than by an empty name.
+    const shown = read[0]?.title || undefined;
+    refused.push(panel.title ?? shown ?? panel.id);
   }
-  if (named.length > 0)
+  if (refused.length > 0)
     throw new ViewCommandError(
       issue('dashboard.system.non-system-panels', [], {
-        panels: listParam(named),
-        count: named.length,
+        panels: listParam(refused),
+        count: refused.length,
       }),
     );
+}
+
+const isNamedId = (id: unknown): id is string =>
+  typeof id === 'string' && id !== '';
+
+/** A saved view a panel names, a code-declared one counting as a system view. */
+function readReference(
+  id: string,
+  referenceOf: ReferenceOf,
+): ReturnType<ReferenceOf> {
+  return isSystemInstanceId(id)
+    ? Promise.resolve({ scope: 'system', title: '' })
+    : referenceOf(id);
 }
 
 /**

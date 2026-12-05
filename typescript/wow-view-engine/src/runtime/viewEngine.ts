@@ -451,7 +451,9 @@ export class ViewEngine {
       revision: saved.revision,
       config: storable(target, state.draft),
     };
-    return (await this.ledger.dispatch(payload, target)) as ViewInstance;
+    return (await this.ledger.dispatch(payload, target, {
+      scope: saved.scope,
+    })) as ViewInstance;
   }
 
   /**
