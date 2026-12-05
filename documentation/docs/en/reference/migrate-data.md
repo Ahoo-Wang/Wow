@@ -98,7 +98,7 @@ Lines that need attention start with a marker:
 
 ## Configuration file
 
-A JSON file. Relative paths resolve against the file's directory. A string written `env:NAME` is read from the environment variable `NAME`. A property the tool does not define is refused.
+A JSON file. Relative paths resolve against the file's directory. A connection string written `env:NAME` is read from the environment variable `NAME`: `source.uri`, `source.database`, `target.jdbcUrl`, `target.username`, `target.password`, `target.uri`, `target.database`, `compensation.uri` and `compensation.database`. Every other value is read as written, and one written `env:NAME`, a path say, is refused, as is a key of `partitions` or `tenants` written so. A property the tool does not define is refused.
 
 <!-- sample: migration/migrate-data/src/test/resources/docs/migrate-data.json -->
 
@@ -132,7 +132,7 @@ A JSON file. Relative paths resolve against the file's directory. A string writt
 | `map` | required | The migration map. |
 | `manifests` | the classpath's | The merged V10 Manifests of the services the streams go to. Left out, the tool assembles each service's Manifest from the fragments of its modules on `classpath`, as the service's node does at startup, one per `classpath` entry. It fails, naming them, when no entry holds a context the map imports into. |
 | `checkpoint` | `migrate-data.checkpoint.json` | The checkpoint file; or `target:<name>`, which keeps the checkpoints in the V10 target under that name (letters, digits, `.`, `_` and `-`, at most 128): see [Checkpoints](#checkpoints). |
-| `source.uri`, `source.database` | required | The 9.x MongoDB event store. `draft-map` and `check` fail when the database holds no event stream, naming it: a misspelt name, or an unset `env:` variable's, reads as an empty store. |
+| `source.uri`, `source.database` | required | The 9.x MongoDB event store. `draft-map` and `check` fail when the database holds no event stream, naming it: a misspelt name reads as an empty store. An unset `env:` variable fails before any connection, naming it. |
 | `source.createCommitTimeIndex` | `false` | Lets `tail` create the `(createTime, _id)` index it needs on each event stream collection, a write to the 9.x store. Otherwise it refuses to start without it and prints the command. `check` warns of each mapped collection without it, and creates none. |
 | `target.type` | required | `postgres` or `mongo`. |
 | `target.jdbcUrl`, `target.username`, `target.password` | | The PostgreSQL target. |

@@ -127,8 +127,9 @@ internal class MigrateData(
             out.println("$problem\n$USAGE")
             return USAGE_ERROR
         }
-        val config = MigrationConfig.read(Path.of(configPath))
         return reported {
+            // Inside: a configuration that refuses a value is a FAILED line and a failed run, as an unset variable is.
+            val config = MigrationConfig.read(Path.of(configPath))
             if (command == DRAFT_MAP) {
                 val manifest = manifestOf(config, null)
                 connect(config, emptyList()).use { draftMap(config, manifest, it, options) }
