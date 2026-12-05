@@ -23,6 +23,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventType
 import me.ahoo.wow.test.query.InventoryModels.Companion.STOCK
 import me.ahoo.wow.test.query.InventoryModels.Stock
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
@@ -38,15 +39,15 @@ class SnapshotGivenAgainTest {
 
     /**
      * A row: the mug's stock given as 7 at version 1, then [again]: both reads answer [state] at [version] in
-     * [scope]; when [refused] is true, [again]'s last snapshot is refused naming the version held and its own, and both
-     * reads keep the one held.
+     * [scope]; when [refused] names the versions, [again]'s last snapshot is refused naming them, the one held and its
+     * own, and both reads keep the one held.
      */
     class Row(
         private val name: String,
         val state: Stock,
         val version: Int,
         val scope: Scope = Scope.NONE,
-        val refused: Boolean = false,
+        val refused: List<String> = emptyList(),
         val again: MemoryQueries.() -> Unit,
     ) {
         override fun toString(): String = name
@@ -54,11 +55,10 @@ class SnapshotGivenAgainTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
-    fun `a snapshot given again is what both reads answer`(row: Row): Unit = runBlocking {
+    fun `a snapshot given again should be what both reads answer`(row: Row): Unit = runBlocking {
         val queries = memoryQueries { snapshot(STOCK, "mug", Stock(7), tenantId = TENANT) }
-        if (row.refused) {
-            assertThrows<IllegalArgumentException> { row.again(queries) }.message.assert()
-                .contains("version 3", "not at 2")
+        if (row.refused.isNotEmpty()) {
+            assertThrows<IllegalArgumentException> { row.again(queries) }.message.assert().contains(row.refused)
         } else {
             row.again(queries)
         }
@@ -67,6 +67,17 @@ class SnapshotGivenAgainTest {
         val listed = stocks.list(listQuery { }).toList().single()
         listOf(read.state, read.version, read.scope).assert().containsExactly(row.state, row.version, row.scope)
         listOf(listed.state, listed.version, listed.scope).assert().containsExactly(row.state, row.version, row.scope)
+    }
+
+    @Test
+    fun `snapshots refused for one of them should hold none of them`(): Unit = runBlocking {
+        val queries = memoryQueries { snapshot(STOCK, "mug", Stock(7), tenantId = TENANT, version = 2) }
+        assertThrows<IllegalArgumentException> {
+            queries.snapshots(STOCK, "cup" to Stock(1), "mug" to Stock(0), tenantId = TENANT)
+        }.message.assert().contains("version 2", "not at 1", "snapshots(...)")
+        val stocks = queries.tenant(TENANT).snapshots<Stock>()
+        stocks.state("cup").assert().isNull()
+        stocks.list(listQuery { }).toList().map { it.ref.id to it.state }.assert().containsExactly("mug" to Stock(7))
     }
 
     companion object {
@@ -103,9 +114,23 @@ class SnapshotGivenAgainTest {
             Row("a state given again at a later version", Stock(0), 2) {
                 snapshot(STOCK, "mug", Stock(0), tenantId = TENANT, version = 2)
             },
-            Row("a state given again at an earlier version is refused", Stock(5), 3, refused = true) {
+            Row(
+                "a state given again at an earlier version is refused",
+                Stock(5),
+                3,
+                refused = listOf("version 3", "not at 2")
+            ) {
                 snapshot(STOCK, "mug", Stock(5), tenantId = TENANT, version = 3)
                 snapshot(STOCK, "mug", Stock(0), tenantId = TENANT, version = 2)
+            },
+            Row(
+                "a state given again from fewer events than the one held is refused",
+                Stock(3),
+                2,
+                refused = listOf("version 2", "not at 1", "the count of its events"),
+            ) {
+                snapshot(stockModel, "mug", Received(1), Received(2), tenantId = TENANT)
+                snapshot(stockModel, "mug", Received(5), tenantId = TENANT)
             },
         )
     }
