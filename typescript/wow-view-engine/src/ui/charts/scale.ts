@@ -114,6 +114,6 @@ export function sharedScales(axes: readonly AxisReach[]): NiceScale[] {
 }
 
 /** A float as the decimal it stands for: 3 × 0.1 is 0.3, not 0.30000000000000004. */
-function exact(value: number): number {
+export function exact(value: number): number {
   return Number(value.toPrecision(12));
 }

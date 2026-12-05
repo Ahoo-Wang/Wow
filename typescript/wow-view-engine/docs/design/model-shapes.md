@@ -76,7 +76,7 @@ export interface CartesianSpec {
     window?: number; // 移动平均的期数，2～366；不写按单位（日 7、周 4、月 3、季 4、时 24，其余 3）
   }[];
   missing?: 'zero' | 'gap'; // 缺的点：不写／zero 按内核规则（确知为空且可加才补 0），gap 一律留空（断开）；只改画法
-  percentStack?: boolean; // 百分比堆叠：柱与面积的每一摞画成占比、顶到 100%；只用于可加指标，未堆叠时不读
+  percentStack?: boolean; // 百分比堆叠：柱与面积的每一摞画成占比、占满 100%（负的一段在 0 下面）；只用于可加指标，未堆叠时不读
 }
 
 export interface AxisSpec {
