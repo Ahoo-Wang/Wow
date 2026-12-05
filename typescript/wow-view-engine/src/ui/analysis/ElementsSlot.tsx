@@ -13,7 +13,7 @@
 
 import { useState } from 'react';
 import { ChevronRightIcon, FunnelIcon, PlusIcon, XIcon } from 'lucide-react';
-import { describeFilter } from '../../filter/index.js';
+import { countLeaves, describeFilter } from '../../filter/index.js';
 import type { AnalysisElement, FieldOption } from '../../model/index.js';
 import type { AnalysisEditorController } from '../../react/index.js';
 import { cn } from 'cn';
@@ -175,8 +175,15 @@ function ElementCard({
       : [];
   // Opening writes nothing (#7918): the gate is in the draft once it names
   // a condition, and an open gate that names none is settled by the press
-  // that runs or stores the draft (`ConditionsBlock`).
-  const toggle = () => setConditioning(!conditioning);
+  // that runs or stores the draft (`ConditionsBlock`). Closing over no
+  // condition, by the ✕ or this button, leaves none, the empty group such
+  // a press wrote included.
+  const close = () => {
+    if (element.filter && countLeaves(element.filter) === 0)
+      analysis.setElementFilter(index, undefined);
+    setConditioning(false);
+  };
+  const toggle = () => (conditioning ? close() : setConditioning(true));
   return (
     <>
       {index > 0 && (
@@ -242,7 +249,7 @@ function ElementCard({
               analysis.setElementFilter(index, undefined);
               setConditioning(false);
             }}
-            onClose={() => setConditioning(false)}
+            onClose={close}
           />
         ) : (
           <ConditionLine items={items} />

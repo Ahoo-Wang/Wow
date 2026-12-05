@@ -31,8 +31,10 @@
  * edits; `settleOpenConditions` asks each. Kept by runtime, so a hook that
  * applies or saves a runtime settles it without knowing which surface drew
  * the blocks: `useFilterEditor` and `useAnalysisEditor` before `submit`,
- * the analysis sort, the refresh interval, and `useSaveCommands` before a
- * save or a save-as. Auto-run does not settle: it is not a press, and it
+ * the refresh interval, `useSaveCommands` before a save or a save-as, and
+ * the new-analysis dialog before it puts the draft on a board. The sort
+ * pressed on a result header does not: it runs only when nothing but the
+ * sort waits, so what it puts in force was already in force. Auto-run does not settle: it is not a press, and it
  * runs the draft as it stands (the block open and empty adds nothing).
  * With no block open it writes nothing at all.
  */

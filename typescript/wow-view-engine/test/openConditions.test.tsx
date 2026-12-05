@@ -456,6 +456,20 @@ describe('an expansion level’s gate (#7918)', () => {
     expect(block()).not.toBeNull();
   });
 
+  it('leaves no gate once pressed again after a press refused it', async () => {
+    const { engine } = await open();
+    await expandItems();
+    fireEvent.click(gate());
+    fireEvent.click(applyButton());
+    expect(draft(engine).elements?.[0]?.filter).toEqual(EMPTY);
+
+    fireEvent.click(gate());
+
+    expect(block()).toBeNull();
+    expect(draft(engine).elements?.[0]).toEqual({ path: 'items' });
+    expect(codes(engine)).toEqual([]);
+  });
+
   /** What admission refuses in a stored config, it still refuses. */
   it('leaves a stored empty gate refused', async () => {
     const { engine, source } = await open({
@@ -524,9 +538,77 @@ describe('a metric’s conditions (#7918)', () => {
     fireEvent.click(funnel());
     await addEmptyGroup();
 
+    const [orders, amount] = draft(engine).metrics;
+    act(() =>
+      runtimeOf(engine).edit({
+        metrics: [{ ...orders!, label: 'Orders' }, amount!],
+      }),
+    );
     editLimit(engine);
 
+    expect(draft(engine).metrics[1]).toBe(amount);
     expect(groupsDrawn()).toBe(2);
+  });
+
+  /**
+   * A press wrote the empty group and admission refused. However the block
+   * is closed — its funnel pressed again, another card's block opened, a
+   * copy made and opened — closing over no condition leaves none.
+   */
+  describe('closed after a press refused it', () => {
+    async function refused() {
+      const opened = await open();
+      fireEvent.click(funnel());
+      fireEvent.click(applyButton());
+      expect(draft(opened.engine).metrics[1]).toMatchObject({ filter: EMPTY });
+      return opened;
+    }
+
+    it('by its funnel pressed again', async () => {
+      const { engine } = await refused();
+
+      fireEvent.click(funnel());
+
+      expect(block()).toBeNull();
+      expect('filter' in draft(engine).metrics[1]!).toBe(false);
+      expect(codes(engine)).toEqual([]);
+    });
+
+    it('by another card’s block opened', async () => {
+      const { engine } = await refused();
+
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: label('label.analysis.condition-of', { name: 'Record count' }),
+        }),
+      );
+
+      expect(
+        document.querySelector('[data-slot="metric-card"]')!.contains(block()),
+      ).toBe(true);
+      expect('filter' in draft(engine).metrics[1]!).toBe(false);
+      expect(codes(engine)).toEqual([]);
+    });
+
+    it('by a copy made and opened', async () => {
+      const { engine } = await refused();
+
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: label('label.analysis.card-menu', { name: AMOUNT }),
+        }),
+      );
+      fireEvent.click(
+        await screen.findByRole('menuitem', {
+          name: label('label.analysis.copy-with-condition', { name: AMOUNT }),
+        }),
+      );
+
+      await waitFor(() => expect(draft(engine).metrics).toHaveLength(3));
+      expect('filter' in draft(engine).metrics[1]!).toBe(false);
+      expect('filter' in draft(engine).metrics[2]!).toBe(false);
+      expect(codes(engine)).toEqual([]);
+    });
   });
 
   /** Its metric moved to another place: the held group and the settle follow it. */
@@ -566,7 +648,7 @@ describe('a metric’s conditions (#7918)', () => {
   });
 
   /** Another view opened: the block goes with the view, and holds nothing reopened. */
-  it('holds nothing over another view opened in its place', async () => {
+  it('closes with another view opened, and holds nothing reopened', async () => {
     const { engine, rerender } = await open({}, [instance('orders-2')]);
     fireEvent.click(funnel());
     await addEmptyGroup();

@@ -21,6 +21,7 @@ import {
   type FieldOption,
 } from '../../model/index.js';
 import { summaryChoices } from '../../analysis/index.js';
+import { countLeaves } from '../../filter/index.js';
 import type { AnalysisEditorController } from '../../react/index.js';
 import { useAnnouncer } from '../kit/Announcer.js';
 import {
@@ -80,9 +81,7 @@ export function MetricSlot({
    * Which card has its conditions open, by the alias that names it. Held
    * above the cards, because the one gesture that opens a card's conditions
    * from *another* card is the copy — 「复制并加条件」 makes the copy and
-   * opens it, which is the condition it promised — and above the slot,
-   * because Apply, in the tray's footer, has to know whether it is running
-   * past a condition the analyst opened and left empty (`Tray`).
+   * opens it, which is the condition it promised. One open at a time.
    */
   conditioning: string | null;
   setConditioning(alias: string | null): void;
@@ -102,6 +101,20 @@ export function MetricSlot({
     add: '[data-slot="add-metric"]',
   });
   const { metrics } = analysis;
+  // A block closed over no condition leaves none, however it closes: its
+  // ✕, its funnel pressed again, another card's opened, a copy's (#7918).
+  // An empty group a press wrote into it (`ConditionsBlock`) goes with it.
+  const leave = () => {
+    const at = metrics.findIndex(metric => metric.alias === conditioning);
+    const left = metrics[at];
+    if (
+      left &&
+      left.type !== AggregationMetricTypes.DERIVED &&
+      left.filter &&
+      countLeaves(left.filter) === 0
+    )
+      analysis.setMetricFilter(at, undefined);
+  };
   const keys = metrics.map(metric => metric.alias);
   const stopped = stop?.order === keys.join('\n') ? stop.why : null;
   const nameOf = (alias: string) => {
@@ -203,12 +216,14 @@ export function MetricSlot({
                     disabled={disabled}
                     optionsFor={optionsFor}
                     conditioning={conditioning === metric.alias}
-                    onConditioning={open =>
-                      setConditioning(open ? metric.alias : null)
-                    }
-                    onDuplicate={() =>
-                      setConditioning(analysis.duplicateMetric(index) ?? null)
-                    }
+                    onConditioning={open => {
+                      leave();
+                      setConditioning(open ? metric.alias : null);
+                    }}
+                    onDuplicate={() => {
+                      leave();
+                      setConditioning(analysis.duplicateMetric(index) ?? null);
+                    }}
                   />
                 )}
               </MetricRow>

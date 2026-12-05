@@ -156,8 +156,10 @@ const NO_CONDITION: FilterTree = { op: 'and', children: [] };
  * another view gives the card another object, and the held tree goes. A
  * press that puts the draft in force or stores it settles the block first
  * (`openConditions.ts`): open and naming nothing, it writes the empty
- * group, and admission says why the draft does not run. Closing the block
- * over no condition leaves none.
+ * group, and admission says why the draft does not run. Closing it over
+ * no condition leaves none, the empty group a press wrote included: the
+ * owner of the open state does that, however the block closes
+ * (`MetricSlot`, `ElementCard`).
  */
 export function ConditionsBlock({
   name,
@@ -271,10 +273,7 @@ export function ConditionsBlock({
           label={messages.label('label.analysis.condition-close')}
           variant="ghost"
           size="icon-xs"
-          onClick={() => {
-            if (tree !== undefined && !named) onChange(undefined);
-            onClose();
-          }}
+          onClick={onClose}
         >
           <XIcon />
         </IconButton>
