@@ -22,6 +22,8 @@ import org.bson.Document
 import java.util.TreeSet
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * The sequences one [MongoEventLog] hands its appends, per partition.
@@ -115,10 +117,11 @@ internal class MongoSequencer(
     /**
      * [sequence] of [partition], allocated to an append to [collection], could not be written nor filled: [resolve]
      * fills it again later, in that collection, where the stream would have landed, for [reason]: whether its stream
-     * surely did not land ([MongoEventLog.GAP_FAILED]) or its write is unknown.
+     * surely did not land ([MongoEventLog.GAP_FAILED]) or its write is unknown. A sequence left unfilled again keeps
+     * when it was first left ([Resolution.Fill.since]).
      */
     fun unfilled(partition: Int, sequence: Long, collection: String, reason: String) {
-        lanes[partition].unfilled(sequence, Unfilled(collection, reason))
+        lanes[partition].unfilled(sequence, Unfilled(collection, reason, TimeSource.Monotonic.markNow()))
     }
 
     /**
@@ -286,8 +289,10 @@ internal class MongoSequencer(
             }
         }
 
-        fun unfilled(sequence: Long, unfilled: Unfilled) =
-            lock.withLock { block(sequence)?.unfilled?.put(sequence, unfilled) }
+        fun unfilled(sequence: Long, unfilled: Unfilled) = lock.withLock {
+            val left = block(sequence)?.unfilled ?: return@withLock
+            left[sequence] = left[sequence]?.let { Unfilled(unfilled.collection, unfilled.reason, it.since) } ?: unfilled
+        }
 
         fun abandon(sequence: Long) = lock.withLock {
             val block = block(sequence) ?: return@withLock
@@ -314,7 +319,7 @@ internal class MongoSequencer(
             }
             when {
                 sequence in block.unfilled ->
-                    block.unfilled.getValue(sequence).let { Resolution.Fill(it.collection, it.reason) }
+                    block.unfilled.getValue(sequence).let { Resolution.Fill(it.collection, it.reason, it.since) }
                 sequence < block.next -> Resolution.Wait
                 block === current -> Resolution.Close(checkNotNull(retire(block)))
                 // Closed, its range not written yet (the write failed): write it again.
@@ -328,8 +333,11 @@ internal class MongoSequencer(
             (listOfNotNull(current) + retired).firstOrNull { sequence in it.from..it.to }
     }
 
-    /** A sequence left unfilled: the [collection] its append wrote to, and why it holds no stream ([unfilled]). */
-    private class Unfilled(val collection: String, val reason: String)
+    /**
+     * A sequence left unfilled: the [collection] its append wrote to, why it holds no stream, and [since] when it was
+     * first left so ([unfilled]).
+     */
+    private class Unfilled(val collection: String, val reason: String, val since: TimeMark)
 
     /** A sequence for one append, and the remainder of the block it replaced, to be closed first. */
     class Allocation(val partition: Int, val sequence: Long, val closing: Closing?)
@@ -355,8 +363,11 @@ internal class MongoSequencer(
 
         class Close(val closing: Closing) : Resolution
 
-        /** Fill the sequence in [collection], the one its append wrote to, for [reason] ([unfilled]). */
-        class Fill(val collection: String, val reason: String) : Resolution
+        /**
+         * Fill the sequence in [collection], the one its append wrote to, for [reason], left unfilled first [since]
+         * ([unfilled]).
+         */
+        class Fill(val collection: String, val reason: String, val since: TimeMark) : Resolution
 
         class Seal(val block: OpenBlock) : Resolution
     }

@@ -120,7 +120,8 @@ internal class MongoMissingSequences(
                     partition,
                     sequence,
                     resolution.reason,
-                    deadline = null
+                    deadline = null,
+                    since = resolution.since,
                 )
 
             is MongoSequencer.Resolution.Seal -> sealListed(sequence, resolution.block)

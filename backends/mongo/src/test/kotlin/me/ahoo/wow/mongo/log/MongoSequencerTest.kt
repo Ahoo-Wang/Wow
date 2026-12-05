@@ -165,6 +165,12 @@ class MongoSequencerTest {
         fill.collection.assert().isEqualTo(CART)
         // The reason it was left with: whether its stream surely did not land decides where its placeholder may go.
         fill.reason.assert().isEqualTo(MongoEventLog.GAP_FAILED)
+        // Left unfilled again, by the tail's own fill, it keeps when its append first left it: the stream's attempts
+        // are bounded from then.
+        sequencer.unfilled(0, sequence, ORDER, MongoEventLog.GAP_FAILED)
+        val again = sequencer.resolve(0, sequence, mine) as MongoSequencer.Resolution.Fill
+        again.collection.assert().isEqualTo(ORDER)
+        again.since.assert().isSameAs(fill.since)
         sequencer.settle(0, sequence)
         sequencer.resolve(0, sequence, mine).assert().isEqualTo(MongoSequencer.Resolution.Wait)
     }

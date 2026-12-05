@@ -109,7 +109,8 @@ internal class MongoLogCollections(
     private val countersName: String,
     private val ddl: Ddl,
     private val sharded: Boolean,
-    private val appendMillis: Long,
+    /** How long an append may take, in milliseconds: its stream's write, once refused, can no longer land after it. */
+    val appendMillis: Long,
 ) {
     /** The aggregate collections whose creation and registration this log has made sure of, each once. */
     private val ensured = EnsuredOnce<String, AggregateCollection>()
