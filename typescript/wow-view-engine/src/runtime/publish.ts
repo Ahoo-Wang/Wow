@@ -28,7 +28,8 @@ import {
   type ViewScope,
 } from '../model/index.js';
 import { isViewPanel } from '../dashboard/index.js';
-import { issue } from '../filter/index.js';
+import { shape } from '../dashboard/shape.js';
+import { isPlainObject, issue } from '../filter/index.js';
 import { requireStorable } from './commandChecks.js';
 import type { ViewStore } from '../store/ViewStore.js';
 import type { PermissionGuard } from './permissions.js';
@@ -97,14 +98,21 @@ export async function requireSystemPanels(
 ): Promise<void> {
   if (!isSystemScope(scope) || config.kind !== 'dashboard') return;
   const named: string[] = [];
-  for (const panel of config.panels) {
+  // A board may arrive as it was stored, with no admission run over it
+  // (`publishAsSystem` opens no runtime), so it is read as the untrusted
+  // thing a stored config is (#7897): panels that are not a list are
+  // refused as admission refuses them on `open`, and a click that is no
+  // object names no saved view.
+  const panels: unknown = config.panels;
+  if (!Array.isArray(panels))
+    throw new ViewCommandError(shape(['panels'], 'array'));
+  for (const panel of panels as unknown[]) {
     if (!isViewPanel(panel)) continue;
+    const click: unknown = panel.click;
     const ids = [
       panel.owned === undefined ? panel.instanceId : undefined,
       panel.opens,
-      panel.click && 'instanceId' in panel.click
-        ? panel.click.instanceId
-        : undefined,
+      isPlainObject(click) ? click.instanceId : undefined,
     ].filter((id): id is string => typeof id === 'string' && id !== '');
     const read = await Promise.all(
       ids.map(async id =>
