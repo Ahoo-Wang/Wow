@@ -65,7 +65,8 @@ internal class WowBindFailureAnalyzer :
                 append("failed to convert ${conversion.sourceType} to ${conversion.targetType}")
                 root?.let { append(" (caused by ${described(it, shows)})") }
             } else {
-                append(described(root ?: cause, shows))
+                // Without a conversion the root's message is no converter's, and may quote any value: never shown.
+                append(described(root ?: cause, shows = false))
             }
             if (!shows) {
                 append("; the value is not shown, as a value of this type may hold a credential")
@@ -82,7 +83,9 @@ internal class WowBindFailureAnalyzer :
         } else {
             "$ACTION. The following values are valid:\n" + values.joinToString("") { "\n    $it" }
         }
-        return FailureAnalysis(description, action, cause)
+        // A converter's message only of a shown type: the cause is Spring Boot's to log then, as it is on main.
+        val logged = if (shows && conversion != null) cause else standIn(description, cause)
+        return FailureAnalysis(description, action, logged)
     }
 
     /** Elements of a list or a map binding left unbound: each named with where it was set, never with its value. */
@@ -94,7 +97,7 @@ internal class WowBindFailureAnalyzer :
                 append("\n    Reason: ${unbound.message}")
             }
         }
-        return FailureAnalysis(description, ACTION, cause)
+        return FailureAnalysis(description, ACTION, standIn(description, cause))
     }
 
     /** A validation that refused bound values: each field named with where it was set, its value only if shown. */
@@ -110,8 +113,15 @@ internal class WowBindFailureAnalyzer :
                 append("\n    Reason: ${error.defaultMessage}\n")
             }
         }
-        return FailureAnalysis(description, ACTION, cause)
+        return FailureAnalysis(description, ACTION, standIn(description, cause))
     }
+
+    /**
+     * What the analysis hands Spring Boot as its cause in place of [cause], whose messages and causes' may hold the
+     * value: Spring Boot logs the analysis' cause at DEBUG. It holds [description] alone, at [cause]'s stack.
+     */
+    private fun standIn(description: String, cause: BindException): Throwable =
+        IllegalStateException(description).apply { stackTrace = cause.stackTrace }
 
     private fun StringBuilder.described(property: ConfigurationProperty, shows: Boolean) {
         append("\n    Property: ${property.name}")

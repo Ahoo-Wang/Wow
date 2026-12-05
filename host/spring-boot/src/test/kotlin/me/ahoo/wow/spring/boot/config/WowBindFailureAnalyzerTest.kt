@@ -19,10 +19,13 @@ import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import org.springframework.boot.context.properties.bind.BindContext
 import org.springframework.boot.context.properties.bind.BindException
+import org.springframework.boot.context.properties.bind.BindHandler
 import org.springframework.boot.context.properties.bind.Bindable
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.context.properties.bind.validation.ValidationBindHandler
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource
 import org.springframework.boot.diagnostics.FailureAnalyzer
 import org.springframework.core.annotation.AnnotationAwareOrderComparator
@@ -56,6 +59,31 @@ class WowBindFailureAnalyzerTest {
         WowBindFailureAnalyzer().analyze(refused("spring.x")).assert().isNull()
         WowBindFailureAnalyzer().analyze(refused("wowx.url")).assert().isNull()
         WowBindFailureAnalyzer().analyze(refused("wow.x")).assert().isNotNull()
+        WowBindFailureAnalyzer().analyze(refused("wow"))!!.description.assert().contains("Property: wow\n")
+    }
+
+    /**
+     * A failure of a shown type that no converter made (a bind handler's, a placeholder's) may quote any value: neither
+     * its message nor the cause Spring Boot logs at DEBUG holds it.
+     */
+    @Test
+    fun `a failure without a conversion should show no message and hand Spring Boot no cause holding it`() {
+        val handler = object : BindHandler {
+            override fun onSuccess(
+                name: ConfigurationPropertyName,
+                target: Bindable<*>,
+                context: BindContext,
+                result: Any,
+            ): Any = throw IllegalStateException("refused beside wow.y = s3cret")
+        }
+        val refused = assertThrows<BindException> {
+            Binder(MapConfigurationPropertySource(mapOf("wow.x" to "9")))
+                .bind("wow.x", Bindable.of(Int::class.java), handler)
+        }
+        val analysis = WowBindFailureAnalyzer().analyze(refused)!!
+        analysis.description.assert().contains("Property: wow.x", "java.lang.IllegalStateException")
+            .doesNotContain("s3cret")
+        generateSequence(analysis.cause) { it.cause }.forEach { it.message.orEmpty().assert().doesNotContain("s3cret") }
     }
 
     /** A bean a validator refuses: Spring Boot's analysis prints each rejected value; Wow's, those of a shown type. */

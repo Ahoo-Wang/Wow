@@ -37,7 +37,9 @@ class SettingCredentialsTest {
         analysis: List<String>,
         output: CapturedOutput,
     ) {
-        assertThrows<Exception> { startHost(key to value) }
+        // Spring Boot logs the analysis' cause at DEBUG: that line holds no credential either.
+        // A peer the public URL's row needs a URL of; each row's own setting comes after, and wins.
+        assertThrows<Exception> { startHost(PEER to "http://127.0.0.1:1", key to value, DEBUG to "debug") }
         // The whole capture, standard error included: what prints the exception, if anything does, prints there.
         output.all.assert().contains(*analysis.toTypedArray())
             .doesNotContain(SECRET)
@@ -57,6 +59,9 @@ class SettingCredentialsTest {
 
     companion object {
         private const val SECRET = "s3cret"
+        private const val PEER = "wow.peers.ordering.url"
+        private const val DEBUG = "logging.level.org.springframework.boot.diagnostics"
+        private const val HIDDEN = "(not shown, as it may hold a credential)"
         private const val FAILED = "APPLICATION FAILED TO START"
         private const val UNPARSED = "http://admin:$SECRET@[bad/"
 
@@ -87,17 +92,32 @@ class SettingCredentialsTest {
             Arguments.of(
                 "wow.peers.ordering.url",
                 "ftp://admin:$SECRET@ordering:9090",
-                listOf("wow.peers.ordering.url is not an http or https URL; it is not shown"),
+                listOf("The internal URL of context ordering (wow.peers.ordering.url) is not an http or https URL"),
+            ),
+            Arguments.of(
+                "wow.peers.ordering.public-url",
+                "ftp://admin:$SECRET@ordering:9090",
+                listOf("The public URL of context ordering (wow.peers.ordering.public-url) is not an http or https"),
+            ),
+            Arguments.of(
+                "wow.node.address",
+                "node:9191/?token=$SECRET",
+                listOf(FAILED, "Property: wow.node.address", "wow.node.address $HIDDEN"),
+            ),
+            Arguments.of(
+                "wow.internal.host",
+                "admin:$SECRET@node",
+                listOf(FAILED, "Property: wow.internal.host", "wow.internal.host $HIDDEN"),
             ),
             Arguments.of(
                 "wow.node.address",
                 "admin:$SECRET@node:9191",
-                listOf(FAILED, "Property: wow.node.address", "wow.node.address (not shown, as it holds user info)"),
+                listOf(FAILED, "Property: wow.node.address", "wow.node.address $HIDDEN"),
             ),
             Arguments.of(
                 "wow.node.address",
                 "admin:p@$SECRET@node:9191",
-                listOf(FAILED, "Property: wow.node.address", "wow.node.address (not shown, as it holds user info)"),
+                listOf(FAILED, "Property: wow.node.address", "wow.node.address $HIDDEN"),
             ),
             Arguments.of(
                 "wow.peer.forwarded-headers[2]",

@@ -55,3 +55,15 @@ inline fun <T : Any> configNotNull(
     configured: Any? = null,
     reason: () -> String,
 ): T = value ?: throw WowConfigurationException(key, configured, reason(), fix)
+
+/**
+ * [value], a configured address or list of them, as a refusal may show it: whole when it holds only letters, digits,
+ * spaces and `.`, `-`, `_`, `:`, `,`, `[`, `]`, `%` (host names, ports, IP literals and their zones), else null, since
+ * user info, a path or a query may hold a credential, which no start's log prints (#7640).
+ */
+@InternalWowApi
+fun shownAddress(value: String): String? =
+    value.takeIf { text -> text.all { it.isLetterOrDigit() || it in ADDRESS_CHARACTERS } }
+
+/** What [shownAddress] shows besides letters and digits. */
+private const val ADDRESS_CHARACTERS: String = " .-_:,[]%"
