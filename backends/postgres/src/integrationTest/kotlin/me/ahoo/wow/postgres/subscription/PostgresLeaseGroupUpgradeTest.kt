@@ -100,6 +100,25 @@ class PostgresLeaseGroupUpgradeTest {
         }
 
     @Test
+    fun `a topic's statement given a context's log group by mistake neither moves nor deletes its checkpoints`(): Unit =
+        runBlocking {
+            PostgresFixture.isolated("misnamed_checkpoints").use { dataSource ->
+                // The earlier store's log subscription's checkpoint under the context's group, and the intake's.
+                earlierStore(dataSource)
+                execute(dataSource, "INSERT INTO wow_checkpoint VALUES ('$GROUP', 'wow.commands', 1, 5)")
+                statements().forEach { execute(dataSource, it) }
+
+                // The first statement of each, the topic's, with the intake's group where the topic's is.
+                listOf(ADOPT, UNNAMED).forEach { resource ->
+                    execute(dataSource, statements(resource).first().replace(TOPIC_GROUP, GROUP))
+                }
+
+                PostgresCheckpointStore(dataSource).list(GROUP).map { it.subscription }.assert()
+                    .containsExactlyInAnyOrder(SUBSCRIPTION, "wow.commands")
+            }
+        }
+
+    @Test
     fun `the published stamp adopts a topic's and an intake's checkpoints of no incarnation under its id, positions kept`(): Unit =
         runBlocking {
             PostgresFixture.isolated("adopt_checkpoints").use { dataSource ->

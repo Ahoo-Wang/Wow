@@ -298,6 +298,7 @@ class UnadoptedCheckpointsException(
 
     override val message: String = "$reason $fix"
 
+    @InternalWowApi
     companion object {
         private const val GUIDE = "operate/upgrades#stores-and-formats"
 

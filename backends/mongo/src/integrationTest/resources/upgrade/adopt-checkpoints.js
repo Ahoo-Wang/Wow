@@ -3,7 +3,8 @@
 const group = 'shop-service/topic:wow.sales.order.state';
 const incarnation = 'qHN7g6eVTvKORde9xAkaOw';
 db.wow_checkpoint.updateMany(
-  { lease_group: group, subscription: { $not: /^wow\.incarnation#/ } },
+  // A topic's group alone: given a context's log group by mistake, it moves nothing.
+  { lease_group: { $eq: group, $regex: '/topic:' }, subscription: { $not: /^wow\.incarnation#/ } },
   { $set: { lease_group: group + '#' + incarnation } },
 );
 // A context's log group and its command topic's id: its intake's checkpoints alone; the log subscriptions' stay.

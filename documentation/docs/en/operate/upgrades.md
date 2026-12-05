@@ -285,7 +285,8 @@ The stamp, on PostgreSQL:
 
 ```sql
 UPDATE wow_checkpoint SET lease_group = 'shop-service/topic:wow.sales.order.state#qHN7g6eVTvKORde9xAkaOw'
-WHERE lease_group = 'shop-service/topic:wow.sales.order.state' AND NOT starts_with(subscription, 'wow.incarnation#');
+WHERE lease_group = 'shop-service/topic:wow.sales.order.state' AND strpos(lease_group, '/topic:') > 0
+  AND NOT starts_with(subscription, 'wow.incarnation#');
 UPDATE wow_checkpoint SET lease_group = 'shop-service/shop#Zt3k9JvXQyWmB2c8LwA1Rg'
 WHERE lease_group = 'shop-service/shop' AND subscription IN ('wow.commands', 'wow.ledger.commands');
 ```
@@ -300,7 +301,8 @@ On MongoDB, in `mongosh` on the store's database:
 const group = 'shop-service/topic:wow.sales.order.state';
 const incarnation = 'qHN7g6eVTvKORde9xAkaOw';
 db.wow_checkpoint.updateMany(
-  { lease_group: group, subscription: { $not: /^wow\.incarnation#/ } },
+  // A topic's group alone: given a context's log group by mistake, it moves nothing.
+  { lease_group: { $eq: group, $regex: '/topic:' }, subscription: { $not: /^wow\.incarnation#/ } },
   { $set: { lease_group: group + '#' + incarnation } },
 );
 // A context's log group and its command topic's id: its intake's checkpoints alone; the log subscriptions' stay.
@@ -318,7 +320,8 @@ The deleting statements name a group the refusal names, as the stamp does, and d
 
 ```sql
 DELETE FROM wow_checkpoint
-WHERE lease_group = 'shop-service/topic:wow.sales.order.state' AND NOT starts_with(subscription, 'wow.incarnation#');
+WHERE lease_group = 'shop-service/topic:wow.sales.order.state' AND strpos(lease_group, '/topic:') > 0
+  AND NOT starts_with(subscription, 'wow.incarnation#');
 DELETE FROM wow_checkpoint
 WHERE lease_group = 'shop-service/shop' AND subscription IN ('wow.commands', 'wow.ledger.commands');
 ```
@@ -331,7 +334,11 @@ On MongoDB, in `mongosh` on the store's database:
 // A topic's lease group, as the node's refusal names it: its subscriptions' checkpoints of no incarnation go, and
 // each then reads the topic from where it starts. The markers stay. Run once per group the refusal names.
 const group = 'shop-service/topic:wow.sales.order.state';
-db.wow_checkpoint.deleteMany({ lease_group: group, subscription: { $not: /^wow\.incarnation#/ } });
+// A topic's group alone: given a context's log group by mistake, it deletes nothing.
+db.wow_checkpoint.deleteMany({
+  lease_group: { $eq: group, $regex: '/topic:' },
+  subscription: { $not: /^wow\.incarnation#/ },
+});
 // A context's log group, as the refusal names it: its intake's checkpoints alone; the log subscriptions' stay.
 const intake = 'shop-service/shop';
 db.wow_checkpoint.deleteMany({ lease_group: intake, subscription: { $in: ['wow.commands', 'wow.ledger.commands'] } });

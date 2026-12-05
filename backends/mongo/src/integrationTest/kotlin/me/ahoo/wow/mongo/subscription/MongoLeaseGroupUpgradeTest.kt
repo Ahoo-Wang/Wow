@@ -27,6 +27,7 @@ import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.testcontainers.images.builder.Transferable
 import org.testcontainers.mongodb.MongoDBContainer
 import org.testcontainers.utility.MountableFile
 
@@ -124,6 +125,32 @@ class MongoLeaseGroupUpgradeTest {
         }
 
     @Test
+    fun `a topic's statement given a context's log group by mistake neither moves nor deletes its checkpoints`(): Unit =
+        runBlocking {
+            WowContainers.newMongo().use { mongo ->
+                mongo.start()
+                MongoClients.create(mongo.replicaSetUrl).use { client ->
+                    // The earlier store's log subscription's checkpoint under the context's group, and the intake's.
+                    earlierStore(client, MISNAMED_DATABASE)
+                    client.getDatabase(MISNAMED_DATABASE).getCollection(CHECKPOINTS)
+                        .insertOne(checkpoint(GROUP, "wow.commands", 5))
+                    mongosh(mongo, MISNAMED_DATABASE, STATEMENTS)
+                    open(client, MISNAMED_DATABASE, Ddl.AUTO)
+
+                    // Each statement whole, with the intake's group where the topic's is: the intake's own rows go,
+                    // or move, by the intake's statement; the log subscription's stay where they are.
+                    listOf(ADOPT, UNNAMED).forEach { resource ->
+                        val text = checkNotNull(javaClass.classLoader.getResource(resource)).readText()
+                        mongosh(mongo, MISNAMED_DATABASE, resource, text.replace("'$TOPIC_GROUP'", "'$GROUP'"))
+                    }
+
+                    MongoCheckpointStore(client, MISNAMED_DATABASE).list(GROUP).map { it.subscription }.assert()
+                        .containsExactly(SUBSCRIPTION)
+                }
+            }
+        }
+
+    @Test
     fun `the published stamp adopts a topic's and an intake's checkpoints of no incarnation under its id, positions kept`(): Unit =
         runBlocking {
             WowContainers.newMongo().use { mongo ->
@@ -162,9 +189,13 @@ class MongoLeaseGroupUpgradeTest {
         }
 
     /** Runs the statements of the resource [statements] in `mongosh` on [database] of [mongo], as an operator does. */
-    private fun mongosh(mongo: MongoDBContainer, database: String, statements: String) {
+    private fun mongosh(mongo: MongoDBContainer, database: String, statements: String, text: String? = null) {
         val script = "/tmp/" + statements.substringAfterLast('/')
-        mongo.copyFileToContainer(MountableFile.forClasspathResource(statements), script)
+        if (text == null) {
+            mongo.copyFileToContainer(MountableFile.forClasspathResource(statements), script)
+        } else {
+            mongo.copyFileToContainer(Transferable.of(text), script)
+        }
         val run = mongo.execInContainer("mongosh", "--quiet", database, script)
         run.exitCode.assert().describedAs(run.stderr).isEqualTo(0)
     }
@@ -222,6 +253,7 @@ class MongoLeaseGroupUpgradeTest {
         const val UNNAMED_DATABASE = "wow_unnamed_checkpoints"
         const val ADOPT = "upgrade/adopt-checkpoints.js"
         const val ADOPT_DATABASE = "wow_adopt_checkpoints"
+        const val MISNAMED_DATABASE = "wow_misnamed_checkpoints"
         const val COMMANDS = "Zt3k9JvXQyWmB2c8LwA1Rg"
         const val TOPIC_GROUP = "shop-service/topic:wow.sales.order.state"
         const val KEPT_TOPIC = "shop-service/topic:wow.stock.state"
