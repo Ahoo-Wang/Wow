@@ -186,6 +186,19 @@ class DomainRoleTest {
     }
 
     @Test
+    fun `the query leaves argument should list the module's leaves and declared schemas, only when it names one`() {
+        val project = project()
+        val extension = project.extensions.getByType(WowExtension::class.java)
+        val argument = DomainRole.QueryLeavesArgument(extension.queryLeaves, extension.schemaOverrides.keySet())
+        argument.asArguments().toList().assert().isEmpty()
+        extension.queryLeaves.addAll("sample.Order#extra", "sample.Audience")
+        extension.schemaOverrides.put("sample.Money", """{"type":"string"}""")
+        extension.schemaOverrides.put("sample.Audience", """{"type":"object"}""")
+        argument.asArguments().toList().assert()
+            .containsExactly("wow.query.leaves=sample.Audience,sample.Money,sample.Order#extra")
+    }
+
+    @Test
     fun `the contract variant should be wired, and no Manifest variant published`() {
         val project = project()
         val contract = project.configurations.getByName(WowPlugin.CONTRACT_ELEMENTS)

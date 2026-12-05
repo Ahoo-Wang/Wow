@@ -220,12 +220,16 @@ class StateQueryFieldsTest {
         @TempDir dir: File,
     ) {
         val refused = assertThrows<IllegalStateException> { complete(dir, LeakyState::class.java) }
+        val leaky = LeakyState::class.java.name
+        // Jackson writes no such property: marking it changes nothing written, nor read, as it reads none either.
         refused.message.assert().isEqualTo(
             "Query fields of states that name paths their state's schema does not hold: " +
-                "${LeakyState::class.java.name}: LeakyStateProperties.STATE__SECRET names state.secret. Jackson " +
-                "writes no such path, so every query naming the constant is refused: mark the property @JsonIgnore " +
-                "where the compiler reads the mark, on the property or its getter, and the compiler generates no " +
-                "constant for it.",
+                "$leaky: LeakyStateProperties.STATE__SECRET names state.secret, a property Wow's JSON does not " +
+                "write. Jackson writes no such path, so every query naming the constant is refused: mark $leaky's " +
+                "property secret @JsonIgnore where the compiler reads the mark, on the property or its getter, " +
+                "which changes nothing Wow's JSON writes or reads, as it reads none either, or end the paths at " +
+                "$leaky with wow { queryLeaves.add(\"$leaky\") }, which leaves the state no constant of its own " +
+                "and changes nothing Wow's JSON writes or reads.",
         )
         assertThrows<IllegalStateException> { complete(dir, NestedState::class.java) }.message.assert()
             .contains("${NestedState::class.java.name}: StateQueryFieldsTestNestedStateProperties.STATE__SECRET")

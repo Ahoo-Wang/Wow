@@ -27,6 +27,7 @@ import com.tschuchort.compiletesting.configureKsp
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.compiler.model.aggregate.RootStateResolver
 import me.ahoo.wow.compiler.model.source.QueryPropertiesSource
+import me.ahoo.wow.compiler.model.symbol.QueryLeaves
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 import java.io.OutputStream
@@ -118,7 +119,8 @@ class QueryPropertiesOriginsTest {
             resolver.getSymbolsWithAnnotation("me.ahoo.wow.api.annotation.AggregateRoot")
                 .filterIsInstance<KSClassDeclaration>().forEach { root ->
                     val state = RootStateResolver.stateOf(root)
-                    QueryPropertiesSource.generate(recording, state, root, mutableSetOf()).assert().isEmpty()
+                    QueryPropertiesSource.generate(recording, state, root, mutableSetOf(), QueryLeaves.parse(null))
+                        .assert().isEmpty()
                 }
             recorded += recording.origins
             return emptyList()

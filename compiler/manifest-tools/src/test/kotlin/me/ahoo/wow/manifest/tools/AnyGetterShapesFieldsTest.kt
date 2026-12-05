@@ -193,24 +193,36 @@ class AnyGetterShapesFieldsTest {
     fun `below the state the any-getter's class is named, and a constant not its place keeps the mark's remedy`(
         @TempDir dir: File,
     ) {
+        val state = AnyShapeNestedState::class.java.name
+        val line = AnyShapeLine::class.java.name
         refusal(dir, AnyShapeNestedState::class.java).assert().isEqualTo(
             "Query fields of states that name paths their state's schema does not hold: " +
-                "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__LINE__SKU names " +
-                "state.line.sku, the place of the entries of AnyShapeLine's any-getter; " +
-                "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__LINES__SKU names " +
-                "state.lines.sku, the place of the entries of AnyShapeLine's any-getter; " +
-                "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__LINE__NOTE names " +
-                "state.line.note; " +
-                "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__MAYBE__SKU names " +
-                "state.maybe.sku, the place of the entries of AnyShapeLine's any-getter; " +
-                "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__GONE__SKU names " +
-                "state.gone.sku; " +
-                "${AnyShapeNestedState::class.java.name}: AnyShapeNestedStateProperties.STATE__SECRET names " +
-                "state.secret. Jackson writes no such path, so every query naming the constant is refused: mark " +
-                "the property @JsonIgnore where the compiler reads the mark, on the property or its getter, and the " +
-                "compiler generates no constant for it; $ANY_GETTER_REMEDY.",
+                "$state: AnyShapeNestedStateProperties.STATE__LINE__SKU names state.line.sku, the place of the " +
+                "entries of AnyShapeLine's any-getter; " +
+                "$state: AnyShapeNestedStateProperties.STATE__LINES__SKU names state.lines.sku, the place of the " +
+                "entries of AnyShapeLine's any-getter; " +
+                "$state: AnyShapeNestedStateProperties.STATE__LINE__NOTE names state.line.note, a property Wow's " +
+                "JSON does not write; " +
+                "$state: AnyShapeNestedStateProperties.STATE__MAYBE__SKU names state.maybe.sku, the place of the " +
+                "entries of AnyShapeLine's any-getter; " +
+                "$state: AnyShapeNestedStateProperties.STATE__GONE__SKU names state.gone.sku, a name no property of " +
+                "$state goes by, which Wow's JSON does not write; " +
+                "$state: AnyShapeNestedStateProperties.STATE__SECRET names state.secret, a property Wow's JSON does " +
+                "not write. Jackson writes no such path, so every query naming the constant is refused: " +
+                "$ANY_GETTER_REMEDY; ${ignoreRemedy(line, "note", state = false)}; " +
+                "end the paths at $state with wow { queryLeaves.add(\"$state\") }, which leaves the state no " +
+                "constant of its own and changes nothing Wow's JSON writes or reads; " +
+                "${ignoreRemedy(state, "secret", state = true)}.",
         )
     }
+
+    /** The remedy of a property [name] of [owner] that Wow's JSON neither writes nor reads; [state] when it is one. */
+    private fun ignoreRemedy(owner: String, name: String, state: Boolean): String =
+        "mark $owner's property $name @JsonIgnore where the compiler reads the mark, on the property or its getter, " +
+            "which changes nothing Wow's JSON writes or reads, as it reads none either, or end the paths at $owner " +
+            "with wow { queryLeaves.add(\"$owner\") }, which " +
+            (if (state) "leaves the state no constant of its own and " else "") +
+            "changes nothing Wow's JSON writes or reads"
 
     /** The paths of [state]'s schema, its fragment completed as the plugin's worker completes it, sorted. */
     private fun complete(dir: File, state: Class<*>): List<String> {

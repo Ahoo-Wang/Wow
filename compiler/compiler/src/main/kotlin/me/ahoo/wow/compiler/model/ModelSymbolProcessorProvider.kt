@@ -16,6 +16,7 @@ package me.ahoo.wow.compiler.model
 import com.google.devtools.ksp.processing.SymbolProcessor
 import com.google.devtools.ksp.processing.SymbolProcessorEnvironment
 import com.google.devtools.ksp.processing.SymbolProcessorProvider
+import me.ahoo.wow.compiler.model.symbol.QueryLeaves
 
 /**
  * Creates the [ModelSymbolProcessor] of a module's KSP run, as its options say.
@@ -39,7 +40,8 @@ class ModelSymbolProcessorProvider : SymbolProcessorProvider {
             module = environment.options[MODULE_OPTION]?.ifBlank { null },
             context = environment.options[CONTEXT_OPTION]?.ifBlank { null },
         )
-        return ModelSymbolProcessor(mode, environment.codeGenerator, environment.logger, manifest)
+        val leaves = QueryLeaves.parse(environment.options[QUERY_LEAVES_OPTION])
+        return ModelSymbolProcessor(mode, environment.codeGenerator, environment.logger, manifest, leaves)
     }
 
     internal companion object {
@@ -51,5 +53,11 @@ class ModelSymbolProcessorProvider : SymbolProcessorProvider {
 
         /** The KSP option naming the bounded context of the module's aggregates and subscriptions. */
         internal const val CONTEXT_OPTION = "wow.context"
+
+        /**
+         * The KSP option listing the module's query leaves, comma-separated: the classes and properties no query path
+         * continues into or below ([QueryLeaves]), `wow { queryLeaves }` and the keys of `wow { schemaOverrides }`.
+         */
+        internal const val QUERY_LEAVES_OPTION = "wow.query.leaves"
     }
 }

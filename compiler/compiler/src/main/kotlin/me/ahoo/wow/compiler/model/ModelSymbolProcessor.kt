@@ -53,6 +53,7 @@ import me.ahoo.wow.compiler.model.subscription.SubscriptionBinding
 import me.ahoo.wow.compiler.model.subscription.SubscriptionResolver
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.ModelNames.REACTOR_TYPES
+import me.ahoo.wow.compiler.model.symbol.QueryLeaves
 import me.ahoo.wow.compiler.model.symbol.isValid
 import me.ahoo.wow.compiler.model.symbol.neverValidated
 import me.ahoo.wow.compiler.model.symbol.render
@@ -99,7 +100,9 @@ import tools.jackson.databind.json.JsonMapper
  * ([ManifestFragmentBuilder]): `META-INF/wow/manifest/<module>.json` holds the module's aggregates and subscriptions
  * under its bounded context, with schemas left as references for the build to fill in. The KSP option
  * `wow.context` names the context (else the module's one `@BoundedContext` does; with neither, no fragment is
- * written), and `wow.manifest.module` names the file, a path that may hold `/`, else the context does. Beside the
+ * written), and `wow.manifest.module` names the file, a path that may hold `/`, else the context does;
+ * `wow.query.leaves` lists the classes and properties no query path of a state continues into or below
+ * ([QueryLeaves]). Beside the
  * fragment goes the module's binding index ([ModelProviderSource]): a `ModelProvider` that builds every model of the
  * module with the factories' parameters from the host's `Dependencies`, registered for `ServiceLoader`.
  *
@@ -130,6 +133,7 @@ internal class ModelSymbolProcessor(
     private val codeGenerator: CodeGenerator,
     private val logger: KSPLogger,
     private val manifest: ManifestOptions,
+    private val queryLeaves: QueryLeaves = QueryLeaves.parse(null),
 ) : SymbolProcessor {
     enum class Mode { OFF, GENERATE, REPORT }
 
@@ -566,7 +570,7 @@ internal class ModelSymbolProcessor(
         val state = RootStateResolver.stateOf(root)
         AccessSource.generate(codeGenerator, state, root, binding.access, binding.internal, accessOf)
         if (queryApi == true) {
-            QueryPropertiesSource.generate(codeGenerator, state, root, propertiesOf)
+            QueryPropertiesSource.generate(codeGenerator, state, root, propertiesOf, queryLeaves)
                 .forEach { logger.error("${binding.root}: $it", root) }
         }
     }

@@ -15,21 +15,22 @@ package me.ahoo.wow.compiler.model.symbol
 
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
 import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
-import com.google.devtools.ksp.findActualType
-import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.getDeclaredProperties
+import com.google.devtools.ksp.isConstructor
 import com.google.devtools.ksp.isPublic
+import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSAnnotation
 import com.google.devtools.ksp.symbol.KSClassDeclaration
 import com.google.devtools.ksp.symbol.KSDeclaration
 import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
-import com.google.devtools.ksp.symbol.KSTypeAlias
+import com.google.devtools.ksp.symbol.KSValueParameter
 import com.google.devtools.ksp.symbol.Modifier
 import com.google.devtools.ksp.symbol.Origin
 import tools.jackson.databind.PropertyNamingStrategies
@@ -48,6 +49,16 @@ internal fun KSPropertyDeclaration.wireName(
     problems: MutableList<String>,
     naming: PropertyNamingStrategies.NamingBase?,
 ): String = wireNameAt(simpleName.asString(), jacksonHolders(), problems, naming)
+
+/**
+ * The name Jackson writes this property under when it writes the class [owner]: as [wireName] reads it, at the sites
+ * Jackson reads a name at for [owner] ([namedHoldersIn]).
+ */
+internal fun KSPropertyDeclaration.wireNameIn(
+    owner: KSClassDeclaration,
+    problems: MutableList<String>,
+    naming: PropertyNamingStrategies.NamingBase?,
+): String = wireNameAt(simpleName.asString(), namedHoldersIn(owner), problems, naming)
 
 /**
  * The name Jackson writes the member [name], whose annotations stand at [sites] (nearest first), under: the first
@@ -125,7 +136,8 @@ internal fun KSPropertyDeclaration.jsonIgnored(problems: MutableList<String>): B
 }
 
 /**
- * The declaration whose mark makes this property of the state [owner] write-only (#7828), itself or one it overrides;
+ * The declaration whose mark makes this property of [owner], a state or a class its query paths walk into, write-only
+ * (#7828), itself or one it overrides;
  * null when none does. A mark is the `access` of a `@JsonProperty` ([accessMark]), and each accessor's is the nearest
  * along the declarations, as [jsonIgnored] weighs them: the getter's and the setter's along every declaration, the
  * field's along those whose field it is. The property is write-only when the first accessor that says anything but
@@ -163,7 +175,7 @@ internal fun KSFunctionDeclaration.jsonWriteOnlyIn(
     val getter = overriddenChain().accessMark(problems) { it }
     val property = jsonBeanProperty(owner) ?: return getter?.takeIf { (_, access) -> access == WRITE_ONLY }?.first
     val name = property.simpleName.asString()
-    val setter = owner.getAllFunctions().firstOrNull { it.parameters.size == 1 && it.beanName(SET) == name }
+    val setter = owner.beanSetter(name)
         ?.overriddenChain()?.accessMark(problems) { it }?.let { (_, access) -> property to access }
     return property.declarations().toList().writeOnlyIn(owner, getter, setter, problems)
 }
@@ -213,6 +225,41 @@ private fun List<KSPropertyDeclaration>.writeOnlyIn(
  */
 internal fun jsonIgnoredAt(sites: List<KSAnnotated>, problems: MutableList<String>): Boolean =
     sites.firstNotNullOfOrNull { it.ignoreMark(problems) } == true
+
+/**
+ * Whether one of [sites], where Jackson reads a member's name, carries a mark Jackson takes or infers the name it
+ * writes the member under from ([SERIALIZATION_NAMING_MARKS]), directly or in a bundle (`@JacksonAnnotationsInside`):
+ * an explicit accessor, beside which Jackson drops only an ignored setter and goes on writing the property (the
+ * read-only idiom of a named getter and an ignored setter).
+ */
+internal fun jsonNamedExplicitlyAt(sites: List<KSAnnotated>): Boolean =
+    sites.any { site -> site.annotations.any { it.namesForSerialization(emptySet()) } }
+
+/**
+ * The annotations Jackson 3's `findNameForSerialization` finds a member's name from: `@JsonGetter` and `@JsonProperty`,
+ * with or without a value, and those it infers one from (`ANNOTATIONS_TO_INFER_SER`).
+ */
+private val SERIALIZATION_NAMING_MARKS = setOf(
+    "com.fasterxml.jackson.annotation.JsonGetter",
+    JsonProperty::class.java.name,
+    "tools.jackson.databind.annotation.JsonSerialize",
+    "com.fasterxml.jackson.annotation.JsonSerializeAs",
+    "com.fasterxml.jackson.annotation.JsonView",
+    "com.fasterxml.jackson.annotation.JsonFormat",
+    "com.fasterxml.jackson.annotation.JsonTypeInfo",
+    "com.fasterxml.jackson.annotation.JsonRawValue",
+    "com.fasterxml.jackson.annotation.JsonUnwrapped",
+    "com.fasterxml.jackson.annotation.JsonBackReference",
+    "com.fasterxml.jackson.annotation.JsonManagedReference",
+)
+
+/** Whether this annotation is one of [SERIALIZATION_NAMING_MARKS], or a bundle carrying one at any depth. */
+private fun KSAnnotation.namesForSerialization(seen: Set<KSDeclaration>): Boolean {
+    if (SERIALIZATION_NAMING_MARKS.any { isOf(it) }) return true
+    val bundle = annotationType.resolve().declaration
+    return bundle !in seen && bundle.annotations.any { it.isOf(JacksonAnnotationsInside::class.java.name) } &&
+        bundle.annotations.any { it.namesForSerialization(seen + bundle) }
+}
 
 /**
  * Whether a getter of this property, its own or one it overrides, is marked `@JsonAnyGetter` (#7761): Jackson writes
@@ -282,13 +329,143 @@ internal fun KSClassDeclaration.jsonListsAlternatives(): Boolean {
 }
 
 /**
- * This class and its supertypes, nearest first, as Jackson reads a class with them: a supertype written through a type
- * alias is the alias's class, which KSP gives as the alias.
+ * This class and its supertypes, each once, in the order Jackson finds a class annotation among them (#7851): the class,
+ * then each interface it lists with its own super-interfaces, depth first, then its superclass the same way, a type
+ * already found skipped with its supertypes; `Any` is none. A supertype written through a type alias is the alias's
+ * class, which KSP gives as the alias.
  */
-private fun KSClassDeclaration.selfAndSupertypes(): Sequence<KSClassDeclaration> =
-    sequenceOf(this) + getAllSuperTypes().mapNotNull { type ->
-        (type.declaration as? KSTypeAlias)?.findActualType() ?: type.declaration as? KSClassDeclaration
+internal fun KSClassDeclaration.selfAndSupertypes(): Sequence<KSClassDeclaration> {
+    val found = linkedMapOf<String, KSClassDeclaration>()
+    fun KSClassDeclaration.direct(): List<KSClassDeclaration> =
+        superTypes.mapNotNull { it.resolve().declaration.classOf() }.toList()
+
+    fun interfaces(type: KSClassDeclaration) {
+        if (found.putIfAbsent(type.binaryName(), type) != null) return
+        type.direct().filter { it.classKind == ClassKind.INTERFACE }.forEach(::interfaces)
     }
+
+    fun types(type: KSClassDeclaration?) {
+        if (type == null || type.qualifiedName?.asString() in OBJECTS) return
+        if (found.putIfAbsent(type.binaryName(), type) != null) return
+        val direct = type.direct()
+        direct.filter { it.classKind == ClassKind.INTERFACE }.forEach(::interfaces)
+        types(direct.firstOrNull { it.classKind != ClassKind.INTERFACE })
+    }
+    types(this)
+    return found.values.asSequence()
+}
+
+/** The root class, which Jackson reads no annotation of. */
+private val OBJECTS = setOf("kotlin.Any", "java.lang.Object")
+
+/**
+ * Where an annotation of this property stands when Jackson writes the class [owner], as Jackson reads a member with
+ * those it overrides ([declarations]), each with what the compiler reads there: where Jackson reads a name for [owner]
+ * ([namedHoldersIn], [AnnotationPlace.NAMED]); its setter ([AnnotationPlace.SETTER]); and the primary constructor
+ * parameters of its name Jackson may or may not take ([AnnotationPlace.PARAMETER]). Those are the marks of a
+ * superclass's whose field is the property's ([fieldDeclarations]) that the module does not compile onto that field
+ * ([ParameterMarks]), and [owner]'s when it does not take that constructor as its creator: for a
+ * property it inherits, the state's schema describing the property under its declaring class's name where Jackson
+ * writes the parameter's, or when another creator is marked `@JsonCreator`. A superclass's whose field a nearer
+ * declaration hides marks nothing Jackson reads.
+ */
+internal fun KSPropertyDeclaration.annotationSites(
+    owner: KSClassDeclaration,
+): List<Pair<KSAnnotated, AnnotationPlace>> {
+    val named = namedHoldersIn(owner)
+    val name = simpleName.asString()
+    val fieldParameters = fieldDeclarations().mapNotNull { declaration ->
+        (declaration.parentDeclaration as? KSClassDeclaration)?.constructorParameter(name)
+    }
+    val parameters = fieldParameters.filterNot { it in named }.map { ParameterMarks(it, onField = false) } +
+        listOfNotNull(owner.constructorParameter(name)?.takeIf { it !in named && it !in fieldParameters })
+    return named.map { it to AnnotationPlace.NAMED } +
+        parameters.map { it to AnnotationPlace.PARAMETER } +
+        declarations().flatMap { declaration ->
+            listOfNotNull(declaration.setter, declaration.setter?.parameter).map { it to AnnotationPlace.SETTER }
+        }
+}
+
+/**
+ * Where Jackson reads this property's name when it writes the class [owner], nearest first: the getter of each
+ * declaration, as Jackson reads a method with those it overrides; the field of those declarations whose field it is,
+ * up to the nearest that declares one, a field declared anew hiding a supertype's and its mark, with the marks their
+ * class's primary constructor parameter compiles onto that field ([ParameterMarks]); and [owner]'s primary constructor
+ * parameter of its name, all its marks, when [owner] declares the property and takes that constructor as its creator,
+ * marking no other `@JsonCreator`.
+ */
+private fun KSPropertyDeclaration.namedHoldersIn(owner: KSClassDeclaration): List<KSAnnotated> {
+    val chain = declarations().toList()
+    val fields = fieldDeclarations()
+    val name = simpleName.asString()
+    val own = chain.first().let { it.parentDeclaration == owner && (it.findOverridee() == null || it.declaresField()) }
+    val parameter = owner.constructorParameter(name)?.takeIf { own && !owner.marksOtherCreator() }
+    return chain.flatMap { declaration ->
+        val field = declaration.takeIf { it in fields }
+        val fieldMarks = field?.let { (it.parentDeclaration as? KSClassDeclaration)?.constructorParameter(name) }
+            ?.takeIf { it != parameter }
+            ?.let { ParameterMarks(it, onField = true) }
+        listOfNotNull(field, declaration.getter, parameter.takeIf { declaration == chain.first() }, fieldMarks)
+    }
+}
+
+/**
+ * The marks of a primary constructor parameter that the compiler compiles onto the property's field ([onField]), which
+ * Jackson reads with the field, or the others, which reach the property only where Jackson links the parameter: those
+ * with no use-site target on a Kotlin `val` or `var` parameter (Kotlin 2.4 puts them on the parameter and the field),
+ * against a `@param:` one, a plain parameter's or a Java constructor's. A library's carry no target either way.
+ */
+internal class ParameterMarks(
+    val parameter: KSValueParameter,
+    private val onField: Boolean,
+) : KSAnnotated by parameter {
+    override val annotations: Sequence<KSAnnotation>
+        get() = parameter.annotations.filter { parameter.compilesOntoField(it) == onField }
+}
+
+private fun KSValueParameter.compilesOntoField(annotation: KSAnnotation): Boolean = when (origin) {
+    Origin.KOTLIN -> (isVal || isVar) && annotation.useSiteTarget == null
+    Origin.KOTLIN_LIB -> annotation.useSiteTarget == null
+    else -> false
+}
+
+/**
+ * The parameters of the creators Jackson may take for this class other than its primary constructor, by name
+ * ([AnnotationPlace.PARAMETER]): its other constructors, its static functions (a Java class's) and its companion
+ * object's functions. Jackson links a constructor's parameter to the property of its name, a constructor marked
+ * `@JsonCreator` or not, and a factory's (`@JsonCreator`, a companion's `@JvmStatic` one), and takes its marks as the
+ * property's: a name there renames the property, which the compiler does not read. Every static and companion
+ * function is counted, a factory's among them: a mark on a parameter of no creator costs at most a constant. An
+ * instance function is never a creator, a data class's `copy` among them, whose parameters carry the primary
+ * constructor's marks.
+ */
+internal fun KSClassDeclaration.parameterSites(): Map<String, List<KSValueParameter>> =
+    otherCreators()
+        .flatMap { it.parameters.asSequence() }
+        .mapNotNull { parameter -> parameter.name?.asString()?.let { name -> name to parameter } }
+        .groupBy({ it.first }, { it.second })
+
+/** The functions Jackson may take as this class's creator besides its primary constructor ([parameterSites]). */
+private fun KSClassDeclaration.otherCreators(): Sequence<KSFunctionDeclaration> {
+    val own = declarations.filterIsInstance<KSFunctionDeclaration>()
+        .filter { it != primaryConstructor && (it.isConstructor() || Modifier.JAVA_STATIC in it.modifiers) }
+    val companion = declarations.filterIsInstance<KSClassDeclaration>().filter { it.isCompanionObject }
+        .flatMap { it.declarations.filterIsInstance<KSFunctionDeclaration>() }
+        .filterNot { it.isConstructor() }
+    return own + companion
+}
+
+/** Whether another creator of this class is marked `@JsonCreator`, which Jackson takes over the primary constructor. */
+private fun KSClassDeclaration.marksOtherCreator(): Boolean =
+    otherCreators().any { creator -> creator.annotations.any { it.isOf(JsonCreator::class.java.name) } }
+
+/**
+ * The bean setter of the property [name] this class has, its own or inherited: a function of one parameter named
+ * `set` and the name (`setCity`), as Jackson's default takes it, whatever its visibility (a Java bean's, or a Kotlin
+ * class's beside a `val`); null when it has none. A Kotlin property's own setter is no function KSP lists here.
+ */
+internal fun KSClassDeclaration.beanSetter(name: String): KSFunctionDeclaration? =
+    getAllFunctions().firstOrNull { it.parameters.size == 1 && it.beanName(SET) == name }
 
 private const val GETTER = "getter"
 private const val SETTER = "setter"
@@ -385,12 +562,21 @@ private fun KSAnnotation.bundledIgnore(problems: MutableList<String>, seen: Set<
 private fun KSPropertyDeclaration.jacksonHolders(): List<KSAnnotated> =
     declarations().flatMap { it.ownHolders() }.toList()
 
+/**
+ * The declarations whose field is this property's, nearest first: up to the nearest that declares a field of its own,
+ * which hides a supertype's.
+ */
+private fun KSPropertyDeclaration.fieldDeclarations(): List<KSPropertyDeclaration> {
+    val chain = declarations().toList()
+    return chain.indexOfFirst { it.declaresField() }.let { if (it < 0) chain else chain.take(it + 1) }
+}
+
 /** Where a Jackson annotation of a declaration stands: the property, its getter and its constructor parameter. */
 private fun KSPropertyDeclaration.ownHolders(): List<KSAnnotated> =
     listOfNotNull(this, getter, (parentDeclaration as? KSClassDeclaration)?.constructorParameter(simpleName.asString()))
 
 /** The parameter of this class's primary constructor named [name], a property's or a plain one; null for none. */
-private fun KSClassDeclaration.constructorParameter(name: String): KSAnnotated? =
+private fun KSClassDeclaration.constructorParameter(name: String): KSValueParameter? =
     primaryConstructor?.parameters?.firstOrNull { it.name?.asString() == name }
 
 /**
