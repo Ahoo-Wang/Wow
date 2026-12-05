@@ -214,9 +214,15 @@ internal sealed interface WrittenNode {
 
     /**
      * A polymorphic value: its [typeId] (null for a sealed type with none, written as its subclass without an id) and
-     * the [branches] a value is written as.
+     * the [branches] a value is written as; [readAs] where its one branch is the class the reader reads an abstract type
+     * as (`@JsonDeserialize(as = …)`), which no type id names.
      */
-    data class Union(override val type: JavaType, val typeId: TypeId?, val branches: List<Branch>) : WrittenNode
+    data class Union(
+        override val type: JavaType,
+        val typeId: TypeId?,
+        val branches: List<Branch>,
+        val readAs: Boolean = false,
+    ) : WrittenNode
 
     /** How a union writes its type id: where ([inclusion]), under which [property], and of which kind ([id]). */
     data class TypeId(val inclusion: TypeIdInclusion, val property: String?, val id: TypeIdKind)

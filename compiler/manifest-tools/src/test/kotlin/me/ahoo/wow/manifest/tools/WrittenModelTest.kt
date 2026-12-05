@@ -615,7 +615,7 @@ class WrittenModelTest {
             .assert().isEqualTo(WrittenNode.Read.BUILDER)
         WrittenModel.of(WmAnySetter::class.java).let { it.objectOf(it.root)!!.anySetter }.assert().isTrue()
         (WrittenModel.of(WmDeep::class.java).root as WrittenNode.Unknown).reason.assert()
-            .isEqualTo("the writer finds no serializer of it")
+            .isEqualTo("a type whose arguments grow at each level")
         // A class without properties is an empty object; `Any` is what the writer finds no property of until it writes.
         WrittenModel.of(WmEmpty::class.java).let { it.objectOf(it.root)!!.properties }.assert().isEmpty()
         (WrittenModel.of(Any::class.java).root as WrittenNode.Unknown).reason.assert()
