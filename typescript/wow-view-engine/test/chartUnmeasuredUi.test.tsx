@@ -78,6 +78,24 @@ describe('a group with nothing measured', () => {
     expect(readingRows(container)).toEqual([['south', '10', '2']]);
   });
 
+  it('is said after a log scale the points refuse', async () => {
+    const { container } = draw(
+      {
+        type: 'scatter',
+        points: [{ category: 'south', x: 0, y: 2 }],
+        omitted: 1,
+      },
+      { ...scatter, scatter: { ...scatter.scatter!, xAxis: { scale: 'log' } } },
+    );
+    const chart = await frame(container, 'scatter');
+    const notes = [
+      ...chart.querySelectorAll('[data-slot="chart-gap-note"]'),
+    ].map(note => note.textContent);
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toContain('Horizontal axis');
+    expect(notes[1]).toBe('1 group missing a number is not drawn');
+  });
+
   it('says nothing over a scatter that measured every group', async () => {
     const { container } = draw(
       { type: 'scatter', points: [{ category: 'south', x: 10, y: 2 }] },
@@ -209,7 +227,9 @@ describe('the way a run went, over a period nothing measured', () => {
   it('fits the line through the measured periods only', () => {
     expect(fittedDirection([10, 12, 14, null])).toBe('up');
     expect(fittedDirection([null, 14, 12, 10])).toBe('down');
-    expect(fittedDirection([10, null])).toBe('flat');
+    // One measured period is no line: the run went no way anyone can say.
+    expect(fittedDirection([10, null])).toBe('uncertain');
+    expect(fittedDirection([null, null])).toBe('uncertain');
     // Its place is kept: two points a period apart or three apart are the
     // same line, which only the measured ones decide.
     expect(fittedDirection([10, null, null, 20])).toBe('up');
@@ -241,6 +261,61 @@ describe('the way a run went, over a period nothing measured', () => {
     );
     await frame(container, 'line');
     expect(sentence(container)).toContain('rising overall');
+  });
+
+  it('says no way a line went when one period alone had a number', async () => {
+    const { container } = draw(
+      {
+        type: 'cartesian',
+        chart: 'line',
+        timeline: true,
+        points: [
+          { x: '2026-01-01T00:00:00.000Z', values: { avg: null } },
+          { x: '2026-01-02T00:00:00.000Z', values: { avg: 12 } },
+          { x: '2026-01-03T00:00:00.000Z', values: { avg: null } },
+        ],
+        series: [{ key: 'avg', label: 'avg', metric: 'avg' }],
+      },
+      { type: 'line', cartesian: { x: 'day', series: [{ metric: 'avg' }] } },
+    );
+    await frame(container, 'line');
+    expect(sentence(container)).toContain(
+      'with some points that have no number',
+    );
+    expect(sentence(container)).not.toContain('level');
+  });
+
+  it('says no way a card’s sparkline went over periods nothing measured', async () => {
+    // The card's sentence is its sparkline's; three periods, the middle one
+    // measured alone, and a rising run whose last period has no number
+    // (read as 0, it falls).
+    const card = (values: (number | null)[]) =>
+      draw(
+        {
+          type: 'metric',
+          value: null,
+          trend: values.map((value, day) => ({
+            x: `2026-01-0${day + 1}T00:00:00.000Z`,
+            value,
+          })),
+          whole: true,
+        },
+        {
+          type: 'metric',
+          metric: { metric: 'avg', trend: { x: 'day', headline: 'whole' } },
+        },
+      ).container;
+    const said = (container: HTMLElement) =>
+      waitFor(() => {
+        const text = sentence(container);
+        expect(text).not.toBe('');
+        return text;
+      });
+    const lone = await said(card([null, 12, null]));
+    expect(lone).toContain('with some points that have no number');
+    expect(lone).not.toContain('level');
+    cleanup();
+    expect(await said(card([10, 20, 30, null]))).toContain('rising overall');
   });
 
   it('reads a split’s period as no point when one of its parts has no number', async () => {

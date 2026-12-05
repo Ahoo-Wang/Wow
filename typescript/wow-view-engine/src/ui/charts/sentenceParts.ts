@@ -63,18 +63,21 @@ export function said(
  * One outlying first or last period no longer decides it. A period nothing
  * measured (null) is no point of the line: it keeps its place in the run,
  * so the periods either side stay as far apart as they are, and it pulls
- * the line nowhere — read as 0 it would bend it to the floor (#7900).
+ * the line nowhere — read as 0 it would bend it to the floor (#7900). With
+ * fewer than two measured periods there is no line: a run with a period
+ * nothing measured then went no way anyone can say (`uncertain`), not
+ * 「总体持平」.
  */
 export function fittedDirection(
   values: readonly (number | null)[],
-): 'up' | 'down' | 'flat' {
+): 'up' | 'down' | 'flat' | 'uncertain' {
   const points = values.flatMap((value, index) =>
     value === null ? [] : [{ x: index, y: value }],
   );
   const n = points.length;
   const first = points[0];
   const last = points[n - 1];
-  if (n < 2 || !first || !last) return 'flat';
+  if (n < 2 || !first || !last) return n < values.length ? 'uncertain' : 'flat';
   const meanX = points.reduce((sum, point) => sum + point.x, 0) / n;
   const meanY = points.reduce((sum, point) => sum + point.y, 0) / n;
   let across = 0;
