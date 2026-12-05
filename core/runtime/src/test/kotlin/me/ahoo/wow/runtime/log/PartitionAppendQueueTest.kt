@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.runtime.log
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +36,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -44,6 +47,7 @@ import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
@@ -155,6 +159,35 @@ class PartitionAppendQueueTest {
         }
         queue.append(stream(refs[3], 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
         queue.close()
+    }
+
+    @Test
+    fun `a stream the log cannot take is its caller's outcome, not a failed batch`(): Unit = runBlocking {
+        // #7622: a group answers a refused type's streams Unwritable; on main the log threw for the whole batch, which
+        // failed every caller and logged the batch failed.
+        val refusal = IllegalStateException("The collection does not exist.")
+        val refusing = object : EventLog by InMemoryEventLog(PARTITIONS) {
+            override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> =
+                streams.map { AppendOutcome.Unwritable.of(refusal) }
+        }
+        val queue = PartitionAppendQueue(refusing, AppendQueueOptions())
+        val parent = LoggerFactory.getLogger("me.ahoo.wow.runtime.log") as Logger
+        val level = parent.level
+        parent.level = Level.DEBUG
+        try {
+            LoggedEvents(parent).use { logged ->
+                val (grouped, alone) = refsOfOnePartition(2)
+                queue.appendAll(listOf(Append.of(stream(grouped, 1))))
+                    .assert().containsExactly(AppendOutcome.Unwritable.of(refusal))
+                // An append alone keeps the log's contract: the refusal is thrown (or its recovered copy).
+                assertThrows<IllegalStateException> { runBlocking { queue.append(stream(alone, 1)) } }.message
+                    .assert().isEqualTo(refusal.message)
+                logged.messages.filter { it.contains("appends failed") }.assert().isEmpty()
+            }
+        } finally {
+            parent.level = level
+            queue.close()
+        }
     }
 
     @Test

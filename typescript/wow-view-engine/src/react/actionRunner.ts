@@ -13,6 +13,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RecordKey } from '../model/index.js';
+import { sameRecordKey } from './useRecordDetail.js';
 import {
   ABANDONED,
   ActionRefusedError,
@@ -164,6 +165,22 @@ export interface ActionRunner {
   dismiss(): void;
 }
 
+/**
+ * The engine's own runner: the public one, and which records its command
+ * is for. Not in any entry.
+ */
+export interface KeyedActionRunner extends ActionRunner {
+  /**
+   * Whether the command in flight, or the last one while its outcome
+   * stands, was handed the record `key` (`sameRecordKey`). Nothing is
+   * before the first command and once the outcome is put away; the next
+   * command's records replace the last's as it starts, as its outcome
+   * does. What a record's detail asks before it draws the line as that
+   * record's.
+   */
+  isFor(key: RecordKey): boolean;
+}
+
 /** Where a failure the runner reports happened. */
 export interface ActionFailureContext {
   /** The record the command failed, or went unanswered, for. */
@@ -244,7 +261,7 @@ async function readSafely(error: unknown): Promise<SourceFailure> {
  */
 export function useActionRunner(
   options: ActionRunnerOptions = {},
-): ActionRunner {
+): KeyedActionRunner {
   const concurrency = Math.max(
     1,
     Math.floor(options.concurrency ?? CONCURRENCY),
@@ -257,6 +274,7 @@ export function useActionRunner(
   });
   const [running, setRunning] = useState<BulkRunning | null>(null);
   const [outcome, setOutcome] = useState<BulkOutcome | null>(null);
+  const [records, setRecords] = useState<readonly RecordKey[] | null>(null);
   // Refs as well as state: two presses in one frame both see the old state,
   // and the workers read the stop between records, not between renders.
   const busy = useRef(false);
@@ -415,6 +433,7 @@ export function useActionRunner(
         }
       };
       setOutcome(null);
+      setRecords(keys);
       report();
       const workers = Array.from(
         { length: Math.min(concurrency, keys.length) },
@@ -434,8 +453,17 @@ export function useActionRunner(
     stopping.current = true;
     setRunning(current => (current ? { ...current, stopping: true } : current));
   }, []);
-  const dismiss = useCallback(() => setOutcome(null), []);
-  return { run, stop, running, outcome, dismiss };
+  const dismiss = useCallback(() => {
+    setOutcome(null);
+    // Put away with the outcome; a command still in flight keeps its own.
+    if (!busy.current) setRecords(null);
+  }, []);
+  const isFor = useCallback(
+    (key: RecordKey) =>
+      records?.some(each => sameRecordKey(each, key)) ?? false,
+    [records],
+  );
+  return { run, stop, running, outcome, dismiss, isFor };
 }
 
 /**

@@ -6,6 +6,8 @@ me.ahoo.wow.spring.boot.security.CoSecModeEnvironmentPostProcessor,\
 me.ahoo.wow.spring.boot.config.ConnectionDefaultsEnvironmentPostProcessor
 org.springframework.boot.diagnostics.FailureAnalyzer=\
 me.ahoo.wow.spring.boot.config.WowConfigurationFailureAnalyzer,\
-me.ahoo.wow.spring.boot.config.JacksonVersionFailureAnalyzer
+me.ahoo.wow.spring.boot.config.WowBindFailureAnalyzer,\
+me.ahoo.wow.spring.boot.config.JacksonVersionFailureAnalyzer,\
+me.ahoo.wow.spring.boot.config.UnadoptedCheckpointsFailureAnalyzer
 org.springframework.context.ApplicationContextInitializer=\
 me.ahoo.wow.spring.boot.config.JacksonVersionsInitializer

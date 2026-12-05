@@ -55,6 +55,7 @@ import { useSwitching } from './workbench/switching.js';
 import { useLeaveGuard, type LeaveGuard } from './workbench/leaveGuard.js';
 import type { NewViewOptions } from './workbench/newView.js';
 import { useReleaseDeleted } from './workbench/releaseDeleted.js';
+import { useAutoRun } from './workbench/autoRun.js';
 import {
   namedState,
   useHeldCommands,
@@ -166,6 +167,14 @@ export interface WorkbenchController {
    * for Apply either way.
    */
   autoRun: boolean;
+  /**
+   * Writes `autoRun` and reloads the list. A write that fails still rejects,
+   * but only once its outcome is let go and the preferences read again
+   * (`autoRun` then reads what the store holds): there is nothing left to
+   * retry or for the view manager to settle, and a retry is a new call. When
+   * that read fails too, it rejects with an error that says so, and
+   * `autoRun` keeps its value from before the call.
+   */
   setAutoRun(on: boolean): Promise<void>;
   /** The views of this definition, of those kinds, in the user's order. */
   list: ViewListState;
@@ -409,7 +418,7 @@ export function useWorkbench(
     wrongKind ? null : byId.runtime,
   );
   const state = useMemo(() => namedState(current, held), [current, held]);
-  const autoRun = list.preferences.value?.autoRun ?? true;
+  const { autoRun, setAutoRun } = useAutoRun(engine, definitionId, list);
   // The preference reaches every runtime alike; which members run on their
   // own is the model's to say per kind (`autoRunMembers`), and a kind that
   // declares none never does. Read whenever it or the open view changes.
@@ -537,13 +546,7 @@ export function useWorkbench(
   return {
     viewKinds: kinds,
     autoRun,
-    setAutoRun: useCallback(
-      async (on: boolean) => {
-        await engine.setAutoRun(definitionId, on);
-        reload();
-      },
-      [engine, definitionId, reload],
-    ),
+    setAutoRun,
     list,
     manager,
     openId,

@@ -193,7 +193,10 @@ private fun requestOf(element: Any?): CommandRequest<*> = when (element) {
             "or body.toCommandRequest(to = ref).",
     )
 
-    else -> throw InvalidDerivedRequestException("A saga derives command requests, not $element.")
+    // Named by its class: a body returned in a request's place holds the command's write-only values.
+    else -> throw InvalidDerivedRequestException(
+        "A saga derives command requests, not ${element?.let { "a ${it.javaClass.name}" } ?: "null"}.",
+    )
 }
 
 /**

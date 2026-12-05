@@ -16,6 +16,7 @@ import { Maximize2Icon, Minimize2Icon } from 'lucide-react';
 import { Button } from '../components/button.js';
 import { IconButton } from './IconButton.js';
 import { useViewMessages } from './MessagesProvider.js';
+import { isComposingKey } from './composing.js';
 
 /** Whether a surface fills the screen, and the one way to change it. */
 export interface ViewExpansion {
@@ -390,9 +391,7 @@ export function useViewExpansion(
       // it cancels the candidate list — and the native event still reads
       // `Escape` on an ordinary input, un-prevented. Collapsing the view
       // there would take the half-typed word and the focus with it.
-      // `keyCode === 229` is the same signal on browsers that leave
-      // `isComposing` unset.
-      if (event.isComposing || event.keyCode === 229) return;
+      if (isComposingKey(event)) return;
       // Only the surface in front answers. Every expansion listens on the
       // same document, so without this one Escape would collapse all of them
       // at once and leave two of them fighting over where focus lands.

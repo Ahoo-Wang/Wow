@@ -13,7 +13,7 @@
 
 import { useState } from 'react';
 import { ChevronRightIcon, FunnelIcon, PlusIcon, XIcon } from 'lucide-react';
-import { describeFilter } from '../../filter/index.js';
+import { countLeaves, describeFilter } from '../../filter/index.js';
 import type { AnalysisElement, FieldOption } from '../../model/index.js';
 import type { AnalysisEditorController } from '../../react/index.js';
 import { cn } from 'cn';
@@ -173,11 +173,17 @@ function ElementCard({
     element.filter && analysis.kinds
       ? describeFilter(fields, element.filter, analysis.kinds)
       : [];
-  const toggle = () => {
-    if (!conditioning && !held)
-      analysis.setElementFilter(index, { op: 'and', children: [] });
-    setConditioning(!conditioning);
+  // Opening writes nothing (#7918): the gate is in the draft once it names
+  // a condition, and an open gate that names none is settled by the press
+  // that runs or stores the draft (`ConditionsBlock`). Closing over no
+  // condition, by the ✕ or this button, leaves none, the empty group such
+  // a press wrote included.
+  const close = () => {
+    if (element.filter && countLeaves(element.filter) === 0)
+      analysis.setElementFilter(index, undefined);
+    setConditioning(false);
   };
+  const toggle = () => (conditioning ? close() : setConditioning(true));
   return (
     <>
       {index > 0 && (
@@ -194,7 +200,7 @@ function ElementCard({
             明细项」, where a metric's is a bare funnel: a level's card holds
             nothing else to read, and the words are what the analyst looks
             for. Its name begins with them. One element whether a gate is
-            held or not, so a press that writes one keeps the keyboard. */}
+            held or not, so the keyboard stays on it as one is named. */}
         <Button
           variant={held ? 'secondary' : 'ghost'}
           size="xs"
@@ -230,7 +236,8 @@ function ElementCard({
             label={messages.label('label.analysis.element-condition-of', {
               name,
             })}
-            tree={element.filter ?? { op: 'and', children: [] }}
+            tree={element.filter}
+            owner={element}
             fields={fields}
             issues={analysis.issues}
             at={['elements', index, 'filter']}
@@ -242,7 +249,7 @@ function ElementCard({
               analysis.setElementFilter(index, undefined);
               setConditioning(false);
             }}
-            onClose={() => setConditioning(false)}
+            onClose={close}
           />
         ) : (
           <ConditionLine items={items} />

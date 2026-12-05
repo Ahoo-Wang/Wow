@@ -57,6 +57,7 @@ import { cellValue } from './cells.js';
 import { blockOf } from './DetailStructure.js';
 import { placeSections } from './detailPlacement.js';
 import { useCharacterKeys } from '../kit/characterKeys.js';
+import { keyboardFell } from '../kit/focus.js';
 import type { RecordDetailController } from '../../react/useRecordDetail.js';
 
 interface RecordDetailProps {
@@ -86,11 +87,13 @@ interface RecordDetailProps {
    */
   rows?: readonly RecordRow[];
   /**
-   * The surface's command line (`BulkStatus`), drawn in the panel too: a
-   * command pressed in its header says how it went here, where the reader
-   * is looking, rather than under rows the panel covers.
+   * The surface's command line (`BulkStatus`) for the record open, drawn in
+   * the panel too: a command pressed in its header says how it went here,
+   * where the reader is looking, rather than under rows the panel covers.
+   * Asked anew for each record stepped to, so what it says is that
+   * record's own (`ActionSurface.detailStatus`).
    */
-  status?: ReactNode;
+  status?(key: RecordKey): ReactNode;
 }
 
 /**
@@ -153,6 +156,13 @@ export function RecordDetail({
   const last = useRef<RecordKey | null>(null);
   useEffect(() => {
     if (key !== null) last.current = key;
+  }, [key]);
+  // A step takes away what was the record left's — its command line — and
+  // the keyboard may have been on it (its Dismiss, its Stop): it lands on
+  // the key of the record stepped to, where a reader starts, rather than
+  // falling to the page, out of reach of the next J.
+  useEffect(() => {
+    if (key !== null && keyboardFell()) heading.current?.focus();
   }, [key]);
   const error = detail.error;
   // Opened from inside another detail: a sheet over a sheet. It stands in
@@ -241,7 +251,7 @@ export function RecordDetail({
                 <RowActions>{actions(row)}</RowActions>
               </div>
             )}
-            {row && actions && status}
+            {row && actions && status?.(row.key)}
           </SheetHeader>
           <div className="fve:relative fve:flex fve:min-h-0 fve:flex-1 fve:flex-col fve:gap-4 fve:overflow-y-auto fve:px-4 fve:pb-4">
             {error && (
@@ -284,7 +294,14 @@ export function RecordDetail({
               <DetailLayerContext.Provider
                 value={{ parent: row.key, section: title ?? String(row.key) }}
               >
-                <RenderBoundary name="detail" onFailure={onRenderFailure}>
+                {/* A failure is the record's it was drawn for: a step to
+                    another record draws that one (#8002). By the key's
+                    value, so the record read again is not drawn again. */}
+                <RenderBoundary
+                  name="detail"
+                  resetKeys={[row.key]}
+                  onFailure={onRenderFailure}
+                >
                   <RenderSlot render={() => render(row)} />
                 </RenderBoundary>
               </DetailLayerContext.Provider>
@@ -418,7 +435,13 @@ function HostSection({
         {say(section.title)}
       </h3>
       <DetailLayerContext.Provider value={{ parent, section: section.title }}>
-        <RenderBoundary name="detail" onFailure={onRenderFailure}>
+        {/* The section is the same across a step (keyed by its id), and
+            what it caught is the record's it was drawn for (#8002). */}
+        <RenderBoundary
+          name="detail"
+          resetKeys={[parent]}
+          onFailure={onRenderFailure}
+        >
           <RenderSlot render={section.render} />
         </RenderBoundary>
       </DetailLayerContext.Provider>
@@ -491,6 +514,11 @@ function stepKey(
   const key = event.key.toLowerCase();
   if (key !== 'j' && key !== 'k') return;
   if (typing(event.target)) return;
+  // A key pressed in a detail opened over this one (a second layer, drawn
+  // in a portal of its own) reaches here through React's tree: it is that
+  // layer's, and stepping this one would put B under a layer opened from
+  // A's section (#8002).
+  if (!event.currentTarget.contains(event.target as Node)) return;
   const place = neighbours(detail.key, rows);
   const to = key === 'j' ? place?.next : place?.previous;
   if (!to) return;

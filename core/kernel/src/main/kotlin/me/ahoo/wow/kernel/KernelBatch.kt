@@ -252,7 +252,10 @@ internal class Batching(
                     val transport = member.attempt.transport(observations[at].trace, member.stream.rejection != null)
                     Append.of(member.stream, transport?.let(TransportCodec::encode))
                 }
-            )
+            ).onEach {
+                // An error the store answers is not settled per command: it leaves the batch, as when thrown.
+                if (it is AppendOutcome.Unwritable && it.cause !is Exception) throw it.cause
+            }
         } catch (
             @Suppress("TooGenericExceptionCaught") // Compensates whatever failed; each command fails with it.
             failure: Exception,
@@ -263,6 +266,12 @@ internal class Batching(
         var stopped = false
         var surely = false
         batch.mapIndexed { at, member ->
+            // The failure its append alone throws: it fails its own command, wherever it stands, as a thrown one does.
+            (appended[at] as? AppendOutcome.Unwritable)?.let { unwritable ->
+                stopped = true
+                surely = true
+                return@mapIndexed member.failedWith(unwritable.cause, observations[at], alone = batch.size == 1)
+            }
             val settled = if (stopped) {
                 // Not appended: handed back, and observed by the run that settles it.
                 behindStopped(appended[at], surely) ?: run {
@@ -278,34 +287,44 @@ internal class Batching(
                 stopped = true
                 surely = settled !is AppendOutcome.Unknown
             }
-            // A stream that conflicts is decided again: the first command's at once, alone, in the same execution's
-            // observation (an attempt that conflicted, as a command alone's), any other's handed back.
-            if (settled !is AppendOutcome.Conflict || at == 0) {
-                observations[at].run {
-                    outcome(settled.observedName)
-                    end()
-                }
-            }
-            // Its outcome, its execution's observation ended with it; a conflict is decided again, and observed by the
-            // run that settles it.
-            member.executing.within {
-                try {
-                    appends.settleAppend(settled, member)?.let { outcome ->
-                        member.executing.outcome(outcome.observedName)
-                        member.executing.end()
-                        BatchOutcome.Done(outcome)
-                    } ?: BatchOutcome.Again
-                } catch (
-                    @Suppress("TooGenericExceptionCaught") // A refused stream fails its own command, as in execute.
-                    failure: Exception,
-                ) {
-                    member.executing.ended(failure)
-                    BatchOutcome.Failed(failure)
-                }
-            }
+            settle(member, settled, observations[at], first = at == 0)
         }.also {
             // A stream after the last committed one evolved the cached state: it is dropped, and reloaded.
             if (stopped) states.take(batch.first().stream.ref)
+        }
+    }
+
+    /**
+     * The outcome of [member], whose stream's append [settled], observed by [appending]: its command's outcome, its
+     * execution's observation ended with it; a conflict is decided again, and observed by the run that settles it,
+     * but the [first] command's, decided again at once, alone, in the same execution's observation (an attempt that
+     * conflicted, as a command alone's). Inline, as it was the batch's loop body: it adds no continuation per command.
+     */
+    @Suppress("NOTHING_TO_INLINE")
+    private suspend inline fun settle(
+        member: BatchMember,
+        settled: AppendOutcome,
+        appending: Observation,
+        first: Boolean,
+    ): BatchOutcome {
+        if (settled !is AppendOutcome.Conflict || first) {
+            appending.outcome(settled.observedName)
+            appending.end()
+        }
+        return member.executing.within {
+            try {
+                appends.settleAppend(settled, member)?.let { outcome ->
+                    member.executing.outcome(outcome.observedName)
+                    member.executing.end()
+                    BatchOutcome.Done(outcome)
+                } ?: BatchOutcome.Again
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // A refused stream fails its own command, as in execute.
+                failure: Exception,
+            ) {
+                member.executing.ended(failure)
+                BatchOutcome.Failed(failure)
+            }
         }
     }
 
@@ -318,20 +337,29 @@ internal class Batching(
         observations: List<Observation>,
         failure: Exception,
     ): List<BatchOutcome> {
-        batch.forEachIndexed { at, member ->
-            // Every command is answered with this one instance: what a compensation meets joins it only when it is a
-            // single command's, and is logged otherwise, so no command's answer carries another's.
-            if (batch.size == 1) {
-                member.attempt.compensate(failure)
-            } else {
-                member.attempt.compensateLogged(member.command, failure)
-            }
-            observations[at].ended(failure)
-            member.executing.ended(failure)
+        val outcomes = batch.mapIndexed { at, member ->
+            member.failedWith(failure, observations[at], alone = batch.size == 1)
         }
         states.take(batch.first().stream.ref)
-        return batch.map { BatchOutcome.Failed(failure) }
+        return outcomes
     }
+}
+
+/**
+ * This member's command failed with [failure], which wrote nothing of its stream: compensated, and the observations of
+ * its execution and of its append, [appending], ended with it. Every command of a batch is answered with one instance,
+ * so what a compensation meets joins it only when the command is [alone] in its batch, and is logged otherwise: no
+ * command's answer carries another's.
+ */
+private suspend fun BatchMember.failedWith(
+    failure: Throwable,
+    appending: Observation,
+    alone: Boolean,
+): BatchOutcome.Failed {
+    if (alone) attempt.compensate(failure) else attempt.compensateLogged(command, failure)
+    appending.ended(failure)
+    executing.ended(failure)
+    return BatchOutcome.Failed(failure)
 }
 
 /**
@@ -357,12 +385,14 @@ private val logger = KotlinLogging.logger(Kernel::class.java.name)
 
 /**
  * [own], the outcome of a stream behind one of its batch that did not commit, when it may have committed with it: own
- * unknown, behind streams none of which [surely] did not commit. A stream that may have committed is never undone, as on
- * the single path: it is answered unknown, as execute answers it, not read again, since the read that left the one
- * before it unknown failed or found nothing. Null when it surely was not appended.
+ * unknown, behind streams none of which [surely] did not commit, or committed, which the log holds whatever came
+ * before it (a write that carried it, the one before it left unknown by a read that failed). A stream that may have
+ * committed is never undone, as on the single path: an unknown one is answered unknown, as execute answers it, not read
+ * again, since the read that left the one before it unknown failed or found nothing. Null when it surely was not
+ * appended.
  */
 private fun behindStopped(own: AppendOutcome, surely: Boolean): AppendOutcome? =
-    own.takeIf { !surely && it is AppendOutcome.Unknown }
+    own.takeIf { it is AppendOutcome.Committed || !surely && it is AppendOutcome.Unknown }
 
 /**
  * Throws [failure], which abandons this attempt of [command] while it is decided in a batch, once it is compensated:

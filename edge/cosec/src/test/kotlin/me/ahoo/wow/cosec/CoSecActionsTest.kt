@@ -98,7 +98,7 @@ class CoSecActionsTest {
     }
 
     @Test
-    fun `a mounted command's routes are not mapped`() {
+    fun `a mounted command's routes are its action, as every command route the public port serves`() {
         val mounted = Manifest(
             contexts = manifest.contexts.map { context ->
                 context.copyWith(
@@ -116,6 +116,22 @@ class CoSecActionsTest {
             },
         )
         val mapped = RouteMap.of(CoSecActions.routes(mounted).routes.map { RouteMap.Located(it, "cosec-routes.json") })
+        fun decided(path: String): String {
+            val resolved = mapped.resolve("POST", path) as RouteResolution.Mapped
+            val resource = resolved.resource.let { if (it.id.isEmpty()) it.type else "${it.type}/${it.id}" }
+            return "${resolved.action.namespace}:${resolved.action.verb} $resource"
+        }
+        decided("/shop/cart/import-cart").assert().isEqualTo("shop:ImportCart cart")
+        decided("/shop/cart/c-1/import-cart").assert().isEqualTo("shop:ImportCart cart/c-1")
+        decided("/shop/cart/c-1/add-item").assert().isEqualTo("shop:AddItem cart/c-1")
+    }
+
+    @Test
+    fun `a command both mounted and internal is not mapped, as the public port does not serve it`() {
+        val mapped = RouteMap.of(
+            CoSecActions.routes(cartManifest(mounted = true, internal = setOf("ImportCart"))).routes
+                .map { RouteMap.Located(it, "cosec-routes.json") },
+        )
         mapped.resolve("POST", "/shop/cart/import-cart").assert().isSameAs(RouteResolution.Unmapped)
         mapped.resolve("POST", "/shop/cart/c-1/import-cart").assert().isSameAs(RouteResolution.Unmapped)
         mapped.resolve("POST", "/shop/cart/c-1/add-item").assert().isNotSameAs(RouteResolution.Unmapped)

@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.node.ServiceNodeOptions
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.id.GlobalIdGenerator
+import me.ahoo.wow.spi.json.CommandTexts
 import me.ahoo.wow.spi.log.Partitioner
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
@@ -95,7 +96,7 @@ internal class PartitionJobs(
         if (settlement.outcome is CommandOutcome.Committed) {
             logger.info {
                 "$node brought the job instance ${command.ref} in line by its own definition of the job as it " +
-                    "acquired partition $partition of $context: ${command.body}."
+                    "acquired partition $partition of $context: ${CommandTexts.describe(command.body)}."
             }
         }
     }

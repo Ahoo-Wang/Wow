@@ -150,29 +150,32 @@ class PostgresEventLog(
     fun createTable(aggregateName: String) = catalog.createTable(aggregateName)
 
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
-        appendOne(stream, transport, null)
+        appendOne(stream, transport, null, grouped = false)
 
+    /** [stream] alone; when [grouped], a group's of one stream, its table's refusal is its outcome, not thrown. */
     private suspend fun appendOne(
         stream: EventStreamRecord,
         transport: ByteArray?,
         marks: StoreCallMarks?,
+        grouped: Boolean,
     ): AppendOutcome = dispatcher.jdbc {
         marks?.onThread()
         require(stream.ref.type.context == context) { "${stream.ref} is not in context $context." }
         val partition = Partitioner.partitionOf(stream.ref, partitions)
-        appender.append(partition, stream, transport, marks)
+        appender.append(partition, stream, transport, marks, grouped)
             .also { if (it is AppendOutcome.Committed) pacer.committed(partition) }
             .also { marks?.released() }
     }
 
     /**
-     * Group commit: [PostgresLogAppender.appendAll]. A call clocked by the append queue ([StoreCallMarks] in its
+     * Group commit: [PostgresLogAppender.appendAll]. Each stream of an aggregate type whose table the store cannot make
+     * sure of is [AppendOutcome.Unwritable], carrying what [append] throws for it ([EventLog.appendAll]). A call clocked by the append queue ([StoreCallMarks] in its
      * context) is marked from its entry to its connection given back.
      */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         val marks = currentCoroutineContext()[StoreCallMarks]?.apply { entered() }
         if (streams.size <= 1) {
-            return streams.map { appendOne(it.stream, it.transport, marks) }
+            return streams.map { appendOne(it.stream, it.transport, marks, grouped = true) }
         }
         require(streams.all { it.stream.ref.type.context == context }) {
             "A group commit appends streams of $context."

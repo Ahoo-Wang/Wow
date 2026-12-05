@@ -65,6 +65,7 @@ import {
   type QuestionEditing,
 } from './analysisEditing.js';
 import { fieldOptions, type AnalysisFieldOption } from './analysisFields.js';
+import { openCondition, settleOpenConditions } from './openConditions.js';
 import {
   useReshape,
   type DropNotice,
@@ -265,7 +266,14 @@ export interface AnalysisEditorController extends QuestionEditing {
   setChartType(type: ChartType): void;
   updateChart(patch: Partial<ChartSpec>): void;
   setTotals(totals: boolean): void;
+  /** Runs the draft, the condition blocks open over it settled first. */
   submit(): void;
+  /**
+   * Registers an open condition block's settle against this editor's
+   * runtime, for every press that runs or stores the draft to call first
+   * (`openConditions.ts`, #7918); the result unregisters it.
+   */
+  openCondition(settle: () => void): () => void;
   /** Auto-refresh pauses between these two, so typing is never interrupted. */
   focus(): void;
   blur(): void;
@@ -601,7 +609,15 @@ export function useAnalysisEditor(
         change(current => ({ table: { ...current.table, totals } })),
       [change],
     ),
-    submit: useCallback(() => runtime?.apply(), [runtime]),
+    submit: useCallback(() => {
+      settleOpenConditions(runtime);
+      runtime?.apply();
+    }, [runtime]),
+    openCondition: useCallback(
+      (settle: () => void) =>
+        runtime ? openCondition(runtime, settle) : () => {},
+      [runtime],
+    ),
     focus: useCallback(() => runtime?.setEditing(true), [runtime]),
     blur: useCallback(() => runtime?.setEditing(false), [runtime]),
   };

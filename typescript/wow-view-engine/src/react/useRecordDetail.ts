@@ -235,5 +235,16 @@ function sameRecord(
   runtime: RecordViewRuntime | null,
   key: RecordKey,
 ): boolean {
-  return held.runtime === runtime && held.key === key;
+  return held.runtime === runtime && sameRecordKey(held.key, key);
+}
+
+/**
+ * Whether two keys name the same record, as the detail judges it: the
+ * same value of the same type, so `1` and `"1"` are two records. Asked
+ * too of which records a command is for (`KeyedActionRunner.isFor`); the
+ * detail's boundaries compare their key by the same `===`, as
+ * react-error-boundary's `Object.is`.
+ */
+export function sameRecordKey(a: RecordKey, b: RecordKey): boolean {
+  return a === b;
 }

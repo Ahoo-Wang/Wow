@@ -35,6 +35,7 @@ import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.config.WowConfigurationException
+import me.ahoo.wow.spi.json.CommandTexts
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 
@@ -222,7 +223,10 @@ internal object ScheduleJobRuntime {
             false
         } else {
             settlement.rejection?.let {
-                logger.info { "The job instance ${command.ref} refused ${command.body}: ${it.code} ${it.message}" }
+                logger.info {
+                    "The job instance ${command.ref} refused ${CommandTexts.describe(command.body)}: " +
+                        "${it.code} ${it.message}"
+                }
             }
             true
         }

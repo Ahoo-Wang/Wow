@@ -50,10 +50,19 @@ class ViewStoreRoutes(private val reads: ViewReads) {
     )
     suspend fun view(call: RouteCall, id: String): ViewEntry {
         val appId = call.appId()
-        // A caller acting as a reserved owner has no personal view.
-        val owner = call.scope.ownerId?.takeUnless(ViewStoreContext::isReserved)
-        val owners = setOfNotNull(owner, ViewStoreContext.SHARED_OWNER_ID)
-        val saved = reads.savedViews(call.tenantId, appId, id, owners)
+        val owner = call.scope.ownerId
+        // A caller acting as a reserved owner has no personal view, and reads that owner's views alone (#7333,
+        // #7511): `(shared)` the shared ones; any other reserved owner, such as `(system)` under the tenant
+        // `(platform)` any caller may name, no saved view but the system views, never a tenant's shared ones. The
+        // stored system views are read as system views, never in their saved form. (Not in the KDoc: the Manifest
+        // takes it.)
+        val owners = when {
+            owner == null -> setOf(ViewStoreContext.SHARED_OWNER_ID)
+            !ViewStoreContext.isReserved(owner) -> setOf(owner, ViewStoreContext.SHARED_OWNER_ID)
+            owner == ViewStoreContext.SHARED_OWNER_ID -> setOf(owner)
+            else -> emptySet()
+        }
+        val saved = if (owners.isEmpty()) emptyList() else reads.savedViews(call.tenantId, appId, id, owners)
         return PRECEDENCE.firstNotNullOfOrNull { scope -> saved.firstOrNull { it.scope == scope } }
             ?: reads.systemView(call.tenantId, appId, id)?.toEntry()
             ?: throw RouteRefusal(ViewStoreRejections.NOT_FOUND, "View [$id] is not found.")

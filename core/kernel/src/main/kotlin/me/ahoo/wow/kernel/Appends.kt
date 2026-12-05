@@ -113,6 +113,12 @@ internal class Appends(
             attempt.compensate()
             throw appended.cause
         }
+
+        // The failure an append of the stream alone throws: settled as [appendCompensating] settles that failure.
+        is AppendOutcome.Unwritable -> {
+            attempt.compensate(appended.cause)
+            throw appended.cause
+        }
     }
 
     /** [outcome] of [stream]'s append, settled as [append] settles it. */
@@ -134,7 +140,7 @@ internal class Appends(
      * again would run the decision's I/O twice.
      */
     private suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
-        settled(stream, log.append(stream, transport))
+        settled(stream, log.append(stream, transport).thrownWhenUnwritable())
 
     /** [duplicate] of [stream]: [stream] itself committed when it names this very append. */
     private suspend fun duplicateOf(
@@ -218,4 +224,13 @@ internal val AppendOutcome.observedName: ObservedOutcome
         is AppendOutcome.Conflict -> ObservedOutcome.CONFLICT
         is AppendOutcome.Unknown -> ObservedOutcome.UNKNOWN
         is AppendOutcome.Rejected -> ObservedOutcome.REJECTED
+        // Observed as the failure it is: its append's observation ends with its cause, as a thrown one's does.
+        is AppendOutcome.Unwritable -> ObservedOutcome.ERROR
     }
+
+/**
+ * This outcome, or its cause thrown when it is [AppendOutcome.Unwritable]: what an append of the stream alone throws,
+ * so the append is observed and compensated as that failure is ([Appends.appendCompensating]).
+ */
+internal fun AppendOutcome.thrownWhenUnwritable(): AppendOutcome =
+    if (this is AppendOutcome.Unwritable) throw cause else this

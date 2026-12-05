@@ -27,6 +27,7 @@ import {
   InputGroupInput,
 } from '../components/input-group.js';
 import { IconTooltip } from './IconButton.js';
+import { isComposingKey } from './composing.js';
 
 interface RenameInputProps {
   /**
@@ -118,6 +119,9 @@ export function RenameInput({
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== 'Enter' && event.key !== 'Escape') return;
+    // Enter accepts a reading and Escape drops the candidates while a word
+    // is being composed: the input method's keys, not the rename's.
+    if (isComposingKey(event)) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.key === 'Enter' && refused) return;

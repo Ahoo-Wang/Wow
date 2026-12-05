@@ -206,6 +206,96 @@ describe('content panels', () => {
     expect(screen.getByText('This image could not be loaded')).toBeTruthy();
   });
 
+  /**
+   * That a picture did not arrive is true of one address (#7921). 「改内容…」
+   * replaces the address in the same panel, so in the same instance: the
+   * new address is tried, and the placeholder is said only for an address
+   * that failed.
+   */
+  describe('an image panel whose address failed', () => {
+    const picture = () =>
+      document.querySelector<HTMLImageElement>('[data-slot="image-panel"]');
+    const placeholder = () =>
+      document.querySelector('[data-slot="image-panel-placeholder"]');
+
+    it('tries a replaced address, and shows its picture', () => {
+      const { rerender } = render(
+        <ImagePanel src="https://example.com/missing.png" alt="Chart" />,
+      );
+      fireEvent.error(screen.getByRole('img', { name: 'Chart' }));
+      expect(screen.queryByRole('img')).toBeNull();
+
+      rerender(<ImagePanel src="https://example.com/found.png" alt="Chart" />);
+
+      expect(
+        screen.getByRole('img', { name: 'Chart' }).getAttribute('src'),
+      ).toBe('https://example.com/found.png');
+      expect(placeholder()).toBeNull();
+    });
+
+    it('says the placeholder again when the replaced address fails too', () => {
+      const { rerender } = render(<ImagePanel src="/a.png" alt="Chart" />);
+      fireEvent.error(screen.getByRole('img'));
+      rerender(<ImagePanel src="/b.png" alt="Chart" />);
+      fireEvent.error(screen.getByRole('img'));
+
+      expect(placeholder()?.textContent).toBe('Chart');
+      expect(picture()).toBeNull();
+    });
+
+    it('keeps the placeholder while the address stays, its words following the alt', () => {
+      const { rerender } = render(<ImagePanel src="/a.png" alt="Chart" />);
+      fireEvent.error(screen.getByRole('img'));
+
+      rerender(
+        <ImagePanel
+          src="/a.png"
+          alt="Sales"
+          fit="cover"
+          href="https://example.com"
+          title="Sales trend"
+        />,
+      );
+
+      expect(placeholder()?.textContent).toBe('Sales');
+      expect(picture()).toBeNull();
+    });
+
+    it('tries an address again that failed before another one was shown', () => {
+      const { rerender } = render(<ImagePanel src="/a.png" alt="Chart" />);
+      fireEvent.error(screen.getByRole('img'));
+      rerender(<ImagePanel src="/b.png" alt="Chart" />);
+      rerender(<ImagePanel src="/a.png" alt="Chart" />);
+
+      expect(picture()?.getAttribute('src')).toBe('/a.png');
+      expect(placeholder()).toBeNull();
+    });
+
+    it('tries an address that follows an unsafe one', () => {
+      const { rerender } = render(<ImagePanel src="/a.png" alt="Chart" />);
+      fireEvent.error(screen.getByRole('img'));
+      rerender(<ImagePanel src="javascript:alert(1)" alt="Chart" />);
+      // An unsafe address is never loaded.
+      expect(picture()).toBeNull();
+      expect(placeholder()).not.toBeNull();
+
+      rerender(<ImagePanel src="/b.png" alt="Chart" />);
+
+      expect(picture()?.getAttribute('src')).toBe('/b.png');
+    });
+
+    it('does not let a late error of the old address fall on the new one', () => {
+      const { rerender } = render(<ImagePanel src="/a.png" alt="Chart" />);
+      const old = screen.getByRole('img');
+      rerender(<ImagePanel src="/b.png" alt="Chart" />);
+
+      fireEvent.error(old);
+
+      expect(picture()?.getAttribute('src')).toBe('/b.png');
+      expect(placeholder()).toBeNull();
+    });
+  });
+
   it('wraps a linked image in an anchor that cannot reach the opener', () => {
     render(<ImagePanel src="/a.png" href="https://example.com" alt="A" />);
 

@@ -62,9 +62,17 @@ fun Host.assertHandoff(commands: Int = 10) {
         answer.body!!["hop"]["subscription"].asString().assert().isEqualTo("wow.snapshot")
     }
 
+    // The hand-over counts an entry once it has delivered it, and the delivery is what answers the caller: the last
+    // answer can be back before its entry is counted (#7784). Wait for the count, then check the store was not read.
+    val expected = delivered + commands
+    val countDeadline = System.nanoTime() + COUNT_TIMEOUT_NANOS
+    while (logs.sumOf { it.delivered } < expected && System.nanoTime() < countDeadline) {
+        Thread.sleep(POLL_MILLIS)
+    }
+    logs.sumOf { it.delivered }.assert().isGreaterThanOrEqualTo(expected)
     logs.sumOf { it.storeReads }.assert().isEqualTo(reads)
-    (logs.sumOf { it.delivered } - delivered).assert().isGreaterThanOrEqualTo(commands.toLong())
 }
 
 private const val OPEN_TIMEOUT_NANOS = 10_000_000_000L
+private const val COUNT_TIMEOUT_NANOS = 10_000_000_000L
 private const val POLL_MILLIS = 20L

@@ -256,6 +256,7 @@ export interface AnalysisEditorController extends QuestionEditing {
     metrics: AnalysisMetric[];
     metricSortAllowed: boolean;
     moments: ReadonlySet<string>;
+    openCondition(settle: () => void): () => void;
     optionSource?(remote: string): OptionSource | null;
     pending: boolean;
     ranHaving: AnalysisHavingExpression | undefined;
@@ -274,7 +275,6 @@ export interface AnalysisEditorController extends QuestionEditing {
     sort: AnalysisSort[];
     sortNow(sort: AnalysisSort[]): boolean;
     stale: boolean;
-    // (undocumented)
     submit(): void;
     top: AnalysisTop | undefined;
     topAllowed: boolean;
@@ -4525,7 +4525,6 @@ export interface WorkbenchController {
     openId: string | null;
     refresh: RefreshController;
     runtime: AnyViewRuntime | null;
-    // (undocumented)
     setAutoRun(on: boolean): Promise<void>;
     state: ViewRuntimeState<ViewConfig> | null;
     toDashboard(): void;

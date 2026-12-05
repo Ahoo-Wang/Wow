@@ -239,8 +239,15 @@ class PartitionAppendQueue(
     /** The appends queued and not taken into a batch yet (the queue depth gauge). */
     val queued: Int get() = waiting.get()
 
+    /**
+     * [stream] in a batch with what other callers queued. A stream the log cannot take as it now stands, which the
+     * batch answers [AppendOutcome.Unwritable], is thrown with its cause, as an append alone throws it
+     * ([EventLog.append]).
+     */
     override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
-        return await(listOf(enqueue(listOf(Append.of(stream, transport))))).single().single()
+        val outcome = await(listOf(enqueue(listOf(Append.of(stream, transport))))).single().single()
+        if (outcome is AppendOutcome.Unwritable) throw outcome.cause
+        return outcome
     }
 
     /**

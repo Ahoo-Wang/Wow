@@ -3015,6 +3015,8 @@ const enCatalogue: {
     'label.analysis.auto-run': string;
     'label.analysis.auto-run-hint': string;
     'label.analysis.auto-run-held': string;
+    'label.analysis.auto-run-unsaved': string;
+    'label.analysis.auto-run-unread': string;
     'label.analysis.grouping-of': string;
     'label.analysis.card-menu': string;
     'label.analysis.condition-of': string;
@@ -3734,6 +3736,7 @@ const enCatalogue: {
     'label.record.detail.loading': string;
     'label.record.detail.missing': string;
     'label.record.detail.partial': string;
+    'label.record.detail.other-running': string;
     'label.record.detail.other': string;
     'label.record.detail.element': string;
     'label.record.detail.retry': string;

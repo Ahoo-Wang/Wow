@@ -33,6 +33,7 @@ import { useViewMessages } from '../kit/MessagesProvider.js';
 import { TEXT_UI } from '../kit/layout.js';
 import { resultCount } from './resultCount.js';
 import { cn } from 'cn';
+import { isComposingKey } from '../kit/composing.js';
 
 /** What of a record table the pager reads and steps through. */
 export type RecordPaginationTable = Pick<
@@ -457,7 +458,7 @@ function PageInput({
       defaultValue={String(index)}
       onBlur={commit}
       onKeyDown={event => {
-        if (event.key !== 'Enter') return;
+        if (event.key !== 'Enter' || isComposingKey(event)) return;
         // The bar sits inside whatever the host wrapped it in; Enter here
         // means this box and not a form somewhere above it.
         event.preventDefault();

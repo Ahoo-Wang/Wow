@@ -35,13 +35,15 @@ class ClickHouseDatasetSettingsTest {
         refusal("enable_extended_results_for_datetime_functions", "0").assert().contains("leave it out")
     }
 
+    /** The refusal names the setting, never its value: a dataset setting is free text (#7640). */
     @Test
     fun `an overflow mode that answers part of a result is refused`() {
         refusal("result_overflow_mode", "break").assert()
-            .contains("[result_overflow_mode=break]").contains("set it to [throw] or leave it out")
-        refusal("read_overflow_mode", "break").assert().contains("[read_overflow_mode=break]")
-        refusal("read_overflow_mode_leaf", "break").assert().contains("[read_overflow_mode_leaf=break]")
-        refusal("group_by_overflow_mode", "any").assert().contains("[group_by_overflow_mode=any]")
+            .contains("[result_overflow_mode]").contains("set it to [throw] or leave it out").doesNotContain("break")
+        refusal("read_overflow_mode", "break").assert().contains("[read_overflow_mode]").doesNotContain("break")
+        refusal("read_overflow_mode_leaf", "s3cret").assert().contains("[read_overflow_mode_leaf]")
+            .doesNotContain("s3cret")
+        refusal("group_by_overflow_mode", "any").assert().contains("[group_by_overflow_mode]").doesNotContain("=any")
     }
 
     @Test

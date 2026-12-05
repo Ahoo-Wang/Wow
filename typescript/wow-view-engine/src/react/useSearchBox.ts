@@ -123,29 +123,21 @@ function searchInDraft(runtime: ViewRuntime<DataViewConfig>, text: string) {
  * editor is not theirs to run. They applied the whole draft before, so a
  * search also ran whatever else had been left undecided.
  *
- * A blank search taken out of force takes the wrapper around an `or` with
- * it only when the draft can shed its own the same way, so the two trees
- * keep one shape: with a condition added beside the group in the draft,
- * both keep their `and`.
+ * A blank search taken out of force leaves the root `and` around an `or`
+ * to the rule every apply goes through (`shedOnApply`): the wrapper goes
+ * from both trees when the draft can shed its own the same way, so the two
+ * keep one shape — with a condition added beside the group in the draft,
+ * both keep their `and` — and a view saved as `{ and: [or] }` keeps it.
  */
 function searchInForce(runtime: ViewRuntime<DataViewConfig>) {
   const field = searchFieldOf(runtime.definition.fields);
   if (!field) return;
   const { draft, applied } = runtime.getSnapshot();
   const text = rootSearch(draft.filter, field.name);
-  if (text.trim().length > 0) {
-    runtime.apply({
-      filter: withRootSearch(applied.filter, field.name, text),
-    });
-    return;
-  }
-  const left = withoutSearchLeaf(applied.filter, field.name);
-  const inForce = unwrapLoneGroup(left);
-  const drafted = unwrapLoneGroup(draft.filter);
-  if (left !== applied.filter && inForce !== left && drafted !== draft.filter) {
-    runtime.edit({ filter: drafted });
-    runtime.apply({ filter: inForce });
-    return;
-  }
-  runtime.apply({ filter: left });
+  runtime.apply({
+    filter:
+      text.trim().length > 0
+        ? withRootSearch(applied.filter, field.name, text)
+        : withoutSearchLeaf(applied.filter, field.name),
+  });
 }

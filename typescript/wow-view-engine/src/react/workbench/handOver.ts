@@ -45,6 +45,7 @@ import {
   withHandedFilter,
 } from '../../runtime/navigation.js';
 import { listenerSet } from '../../runtime/listeners.js';
+import { lastFirst } from '../filterTree.js';
 import type { FilterEditorController } from '../useFilterEditor.js';
 import type { HeldView } from './heldView.js';
 
@@ -246,7 +247,8 @@ export function useHandedRemoval(
       // draft (below), which is not an edit `unset` can make on what is in
       // force as well: here the ✕ applies the draft, as it always did.
       unset(paths: readonly FilterPath[]) {
-        for (const path of paths) this.clearValue(path);
+        // The last first: a condition taken out moves the paths after it.
+        for (const path of lastFirst(paths)) this.clearValue(path);
         filter.submit();
       },
       clearValue(path: FilterPath) {

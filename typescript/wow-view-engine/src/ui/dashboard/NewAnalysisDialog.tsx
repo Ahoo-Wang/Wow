@@ -23,6 +23,8 @@ import type { ViewEngine, ViewRuntime } from '../../runtime/index.js';
 import { stopsSave } from '../../runtime/dashboard/panels.js';
 import { toIssue } from '../../runtime/failure/issues.js';
 import { useFilterEditor, useViewRuntime } from '../../react/index.js';
+import { settleOpenConditions } from '../../react/openConditions.js';
+import { useHeldAutoRun } from '../../react/workbench/autoRun.js';
 import { analysisReading } from '../analysis/AnalysisToolbar.js';
 import { ignore } from '../analysis/VisualizationPanel.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -65,6 +67,7 @@ import {
 import { ShellResult } from '../workbench/ResultBlock.js';
 import type { FinalFocus } from '../kit/focus.js';
 import type { WorkbenchFeatures } from '../kit/features.js';
+import { isComposingKey } from '../kit/composing.js';
 
 /** The dialog's analysis offers no export of its own (D25 Q28). */
 const NO_EXPORT: WorkbenchFeatures = { export: false };
@@ -180,22 +183,7 @@ function NewAnalysisForm({
   const filter = useFilterEditor(runtime);
 
   // 「改了就跑」 as the reader has it for this data, as in the workbench.
-  const [autoRun, setAutoRunState] = useState(true);
-  useEffect(() => {
-    if (!definitionId) return;
-    let live = true;
-    const reading = new AbortController();
-    engine.preferences(definitionId, { signal: reading.signal }).then(
-      preferences => {
-        if (live) setAutoRunState(preferences.autoRun ?? true);
-      },
-      () => undefined,
-    );
-    return () => {
-      live = false;
-      reading.abort();
-    };
-  }, [engine, definitionId]);
+  const { autoRun, setAutoRun } = useHeldAutoRun(engine, definitionId);
   useEffect(() => {
     runtime?.setAutoApply(autoRun);
   }, [runtime, autoRun]);
@@ -204,10 +192,7 @@ function NewAnalysisForm({
     filter,
     state,
     autoRun,
-    setAutoRun: async on => {
-      setAutoRunState(on);
-      if (definitionId) await engine.setAutoRun(definitionId, on);
-    },
+    setAutoRun,
     canDrill: false,
     drill: ignore,
     follow: ignore,
@@ -231,8 +216,15 @@ function NewAnalysisForm({
     !blocked &&
     title.trim().length > 0;
   const add = () => {
-    if (!ready || !definitionId || !draft) return;
-    setFull(!onAdd({ definitionId, config: draft, title: title.trim() }));
+    if (!ready || !definitionId || !runtime) return;
+    // Adding stores the draft on the board, so a condition block open and
+    // naming nothing settles first, and admission refuses it (#7918).
+    settleOpenConditions(runtime);
+    const settled = runtime.getSnapshot();
+    if (stopsSave('analysis', settled.issues)) return;
+    setFull(
+      !onAdd({ definitionId, config: settled.draft, title: title.trim() }),
+    );
   };
 
   return (
@@ -412,7 +404,8 @@ function NewAnalysisForm({
             disabled={!runtime}
             onChange={event => setTyped(event.target.value)}
             onKeyDown={event => {
-              if (event.key === 'Enter') add();
+              // A word still being composed is the input method's.
+              if (event.key === 'Enter' && !isComposingKey(event)) add();
             }}
           />
           {full ? (

@@ -432,7 +432,7 @@ src/
     index.ts                  — Entry — `useReactRouter`, React Router's location and `navigate` as a `ViewRouter`
   react/                      — Headless hooks and controllers; never imports ui
     actions.ts                — The three slots a host fills beside its declared actions — global, bulk, row — the escape hatch; a row's and a selection's context carry the surface's `run` and `busy`
-    actionRunner.ts           — `useActionRunner`: a record surface's one runner — a command over some records a few at a time, progress, stop, each refusal's reason (an action's own kept as written), the unfinished left selected, a refresh after
+    actionRunner.ts           — `useActionRunner`: a record surface's one runner — a command over some records a few at a time, progress, stop, each refusal's reason (an action's own kept as written), the unfinished left selected, a refresh after; and, for the engine alone (`KeyedActionRunner.isFor`), whether its command is for a record
     engineContext.ts          — `EngineContext`, the engine the `ViewHost` above holds, and `useEngine`, which reads it (a surface's own engine first)
     environment.ts            — `documentVisibility` / `browserRuntimeEnvironment`: page visibility, so a hidden tab stops polling
     issues.ts                 — Turns a thrown command into one Issue
@@ -446,8 +446,9 @@ src/
     useAnalysisResult.ts      — The analysis result as a host draws it: the rows that ran, the question before any have (`question`, its `columns`), the chart over them, the picker's fits; the follow-ups on a pressed group are `followUp.ts`'s
     followUp.ts               — The follow-ups on a pressed group (`FollowUp`, `FollowUpGroup`, `FollowUpAction`, `SplitOption`): the group by dimension, and what each opens — its records, the group split by another field, the group alone (`followUpOf`)
     analysisEditing.ts        — The edits to the question as plain functions over the draft (`questionEditing`): dimensions, metrics and their order (`moveMetric`), conditions, copies, formulas, derived metrics, durations and their bands (`addDuration`, `groupByDuration`, `durationEnds`), having
+    openConditions.ts         — The condition blocks open over a runtime's draft that name nothing yet (#7918): a block registers `openCondition` while open; every press that runs or stores the draft calls `settleOpenConditions` first, and an open, empty block writes the empty group then
     useAutoRefresh.ts         — `RefreshController`: refresh now, the cadence ladder cut to the limits, the countdown
-    useRecordActions.ts       — `useRecordActions`: the declared actions of one record surface — what a record and the selection are offered, the press that asks first or runs, the question or form pending (able, refused by reason, what is missing), only-the-able, and the runner
+    useRecordActions.ts       — `useRecordActions`: the declared actions of one record surface — what a record and the selection are offered, the press that asks first or runs, the question or form pending (able, refused by reason, what is missing), only-the-able, and the runner; `useKeyedRecordActions`, the engine's, asks which records its command is for
     rulesClock.ts             — The clock the record actions' rules are asked at (`useAskedAt`), and the timer that moves it to the next moment a record on screen changes on its own (`useRulesClock`, `changesAt`)
     useSearchBox.ts           — The view's search kept on hand: the definition's search field, the draft's and the applied text, set / submit / clear; whether the source searches it by words (`byWords`)
     useReferenceLabels.ts     — `useReferenceLabels`: the version of what reference ids read as (`ViewRuntime.labels`, D354), followed so a reader draws again as names arrive
@@ -482,6 +483,7 @@ src/
       useCommandRunner.ts     — The protocol every manager command runs under
       wording.ts              — The dataset's wording the manager edits, where `editDatasetWording` is granted (D91)
     workbench/                — What `useWorkbench` composes: instance sync, the leave guard, a new view, a deleted one let go
+      autoRun.ts              — 「改了就跑」 as each host of the tray's switch holds it: `useAutoRun` (the workbench), `useHeldAutoRun` (the new-analysis dialog), and `writeAutoRun`, the write and how a failed one is settled
       instanceSync.ts         — Keeping the host's `instanceId` and the workbench's open view in agreement
       leaveGuard.ts           — Headless leave protection; `/ui` draws `LeaveDialog` from it
       newView.ts              — What `create` makes: the kind's default config and the audience it goes to
@@ -505,7 +507,7 @@ src/
       ActionButtons.tsx       — A record's buttons and 「⋯」 menu (primary inline, reasons on the button and atop the menu, a choice's options), and the selection bar's buttons
       ActionDialog.tsx        — The question and the form in one `AlertDialog`: the host's words or the engine's, the fields as the condition editor's controls, the refused by reason with 「只选能做的」
       kanbanMove.ts           — `kanbanMove`: a kanban's drag bound to the host's declared move (`RecordAction.moves`, D83) — its rule asked for a lane with the lane's value, its run through the surface's controller
-      BulkStatus.tsx          — The runner's line above the rows — how far it has come with a Stop, then what it came to and why — and its sentences, said aloud
+      BulkStatus.tsx          — The runner's line above the rows — how far it has come with a Stop, then what it came to and why — and its sentences, said aloud; in a record's detail the same line quiet, and `ElsewhereStatus` under a record another command does not run on
     analysis/                 — What the analysis view is made of
       AnalysisToolbar.tsx     — The result's first row: the reading (dimensions · metrics) and how the result is looked at — table or chart as two icon segments, the chart one drawing the chart type in force, the visualization panel, and 「导出」 over the groups on screen (D25 Q28)
       chartIcons.ts           — `CHART_ICON`, one glyph per chart type and the table, shared by the picker's tiles and the toolbar's chart segment; `glyphType` falls back to the generic chart (the bar) for a type this package does not draw
@@ -733,8 +735,9 @@ src/
       FilterValueEditor.tsx   — The switch over `EditorDescriptor.input`; the only place that knows the union
     kit/                      — Shared building blocks every feature folder takes — the buttons, popups, toolbar and focus, the drag vocabulary, the words and the surface; imports only `components`, `lib`, `theme` and `messages`
       Announcer.tsx           — `useAnnouncer`: one live region per surface, handed back rather than rendered by the caller, the same words twice said twice; `SurfaceAnnouncer`／`useSurfaceAnnouncer`: a surface's one voice handed to the parts drawn inside it (a board's grid, tabs, filters, building)
-      CopyButton.tsx          — A value's own copy button: the clipboard, the tick, and the two words a press comes back with
+      CopyButton.tsx          — A value's own copy button: the clipboard, the tick, and the two words a press comes back with, held with the value copied
       characterKeys.ts        — `useCharacterKeys`: whether the surface's three single-character keys act (「/」, J and K), as `ViewHost`'s `characterKeys` says through `ViewEngineProvider`; on where no host says otherwise
+      composing.ts            — `isComposingKey`: whether a key belongs to an input method's composition (`isComposing`, or Safari's `keyCode` 229 after `compositionend`); every key handler that commits, cancels or moves the focus in a text field asks it first (#7922)
       copyText.ts             — `copyText`: the Clipboard API, or the document's `copy` command where there is none (plain HTTP) or it was refused
       DragHandle.tsx          — The one handle every ordered list is carried by (「可排序的列表一律拖拽排序」): a pointer drags it, ↑／↓ (←／→ on a bar) move a place, Space picks up, a click opens the menu of four places (WCAG 2.5.7); `HandleMove`, `moveTarget`
       ExportDialog.tsx        — The export window: scope, name, progress and outcome in one journey (D14), controlled so a panel's menu can open it, what the file holds said in the surface's own unit where its rows are an analysis's groups (`holds`, D25 Q28); `ExportButton`, the toolbar's own trigger for it, drawn in two halves in a toolbar (`DetachedDialog`)
@@ -879,6 +882,7 @@ src/
       pairs.ts                — `GROUNDS` and `contrastPairs`: every pair the surface paints and the line it owes (`LINES`, `PRESET_LINES`, `linesOf`) — the one list the jsdom arithmetic and Storybook's contrast matrix both expand; `PENDING` / `isPending`, a preset's known shortfalls owed by its retuning batch, excused only while still short
     workbench/                — The shell and its private parts — the view list and header, saving and its confirmations, refresh, the result toolbar, the engine's provider — and the parts each kind of view puts into it
       AnalysisParts.tsx       — What makes an analysis view an analysis view: its editor and its table or chart, handed to the shell as slots
+      autoRunSwitch.ts        — `useAutoRunSwitch`: the tray's auto-run switch over its host, and the line a failed press leaves under it
       ConditionBlock.tsx      — The view's editor on a tray of its own: the fold's band when it folds, an open block when it does not, behind one boundary
       configRemedy.ts         — Where a record config that will not run is fixed: the part of it the first error is about
       NewView.tsx             — The "new view" command drawn as a press or as a menu of the kinds, in the sidebar, the empty work area and the switcher (D20 Ⅱ)

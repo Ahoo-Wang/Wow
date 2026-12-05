@@ -13,6 +13,7 @@
 
 import { useId, useState, type ReactNode } from 'react';
 import { ArrowDownIcon, ArrowUpIcon } from 'lucide-react';
+import { without } from '../../model/index.js';
 import type { DatasetOverrides } from '../../runtime/datasetResources.js';
 import type { FieldSpec } from '../../runtime/define/spec.js';
 import type { ManagedWording } from '../../react/index.js';
@@ -69,7 +70,11 @@ function rowsOf(
   });
 }
 
-/** The wording the form says: every field in its order, so the order is kept. */
+/**
+ * The wording the form says: every field in its order, so the order is kept.
+ * An emptied box writes no label, whatever form the field's wording has, so
+ * the field reads the derived word again; a spec keeps its other members.
+ */
 function wordingOf(
   title: string,
   noun: string,
@@ -81,7 +86,9 @@ function wordingOf(
     fields[row.name] = !row.shown
       ? false
       : row.spec
-        ? { ...row.spec, ...(label ? { label } : {}) }
+        ? label
+          ? { ...row.spec, label }
+          : without(row.spec, 'label')
         : label || {};
   }
   return {

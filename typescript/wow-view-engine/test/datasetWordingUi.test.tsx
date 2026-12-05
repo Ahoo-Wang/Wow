@@ -37,6 +37,7 @@ import {
   type DatasetOverrides,
   type DatasetWordingStore,
   type DataViewDefinition,
+  type FieldSpec,
   MemoryViewStore,
   ViewEngine,
   type ViewPermissions,
@@ -85,7 +86,18 @@ function permitting(editDatasetWording?: boolean) {
   });
 }
 
-async function setup(editDatasetWording?: boolean) {
+/** Where the wording in force comes from: the store, else the host's code. */
+interface Wording {
+  /** The wording the store holds for the dataset, at revision `'1'`. */
+  stored?: DatasetOverrides;
+  /** The host's `overrides`, in force while nothing is stored. */
+  overrides?: DatasetOverrides;
+}
+
+async function setup(
+  editDatasetWording?: boolean,
+  { stored, overrides }: Wording = {},
+) {
   const engine = new ViewEngine({
     resources: [],
     store: new MemoryViewStore({ permissions: permitting(editDatasetWording) }),
@@ -95,7 +107,10 @@ async function setup(editDatasetWording?: boolean) {
       Promise.resolve(String(Number(revision) + 1)),
   );
   const wordings: DatasetWordingStore = {
-    list: () => Promise.resolve(new Map()),
+    list: () =>
+      Promise.resolve(
+        new Map(stored ? [[ID, { wording: stored, revision: '1' }]] : []),
+      ),
     set,
   };
   await new DatasetResources(engine, {
@@ -111,6 +126,7 @@ async function setup(editDatasetWording?: boolean) {
         ]),
       source: () => sourceOf(descriptor()),
       wordings,
+      ...(overrides ? { overrides: () => overrides } : {}),
     },
   }).refresh();
   render(
@@ -193,5 +209,104 @@ describe('the wording tab of the view manager (D91)', () => {
     );
     const manager = await screen.findByRole('dialog');
     expect(within(manager).queryByRole('tab', { name: 'Wording' })).toBeNull();
+  });
+
+  /**
+   * An emptied box means the derived word, whatever form the field's wording
+   * has (#7920): a spec loses its `label` and keeps its other members, as a
+   * string becomes `{}`. The stored wording replaces the host's overrides
+   * and is not merged with them, so a field whose label came from code reads
+   * the derived word once `{}` is saved.
+   */
+  it.each([
+    {
+      row: "a stored spec's label emptied (#7920)",
+      wording: { stored: { fields: { city: { label: '城市' } } } },
+      typed: '',
+      saved: {},
+      revision: '1',
+    },
+    {
+      row: "a stored spec's label emptied, its other members kept",
+      wording: {
+        stored: { fields: { city: { label: '城市', sortable: false } } },
+      },
+      typed: '',
+      saved: { sortable: false },
+      revision: '1',
+    },
+    {
+      row: "a stored spec's label left as spaces",
+      wording: {
+        stored: { fields: { city: { label: '城市', sortable: false } } },
+      },
+      typed: '   ',
+      saved: { sortable: false },
+      revision: '1',
+    },
+    {
+      row: "the host's spec in code, nothing stored, its label emptied",
+      wording: { overrides: { fields: { city: { label: '城市' } } } },
+      typed: '',
+      saved: {},
+      revision: '0',
+    },
+    {
+      row: 'a stored spec relabelled',
+      wording: {
+        stored: { fields: { city: { label: '城市', sortable: false } } },
+      },
+      typed: ' 市区 ',
+      saved: { label: '市区', sortable: false },
+      revision: '1',
+    },
+    {
+      row: 'a stored string emptied',
+      wording: { stored: { fields: { city: '城市' } } },
+      typed: '',
+      saved: {},
+      revision: '1',
+    },
+  ] satisfies {
+    row: string;
+    wording: Wording;
+    typed: string;
+    saved: FieldSpec;
+    revision: string;
+  }[])('$row', async ({ wording, typed, saved, revision }) => {
+    const { engine, set } = await setup(true, wording);
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage views' }),
+    );
+    const manager = await screen.findByRole('dialog');
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+
+    const city = within(manager).getByLabelText('Name of city');
+    expect(city).toHaveProperty('value', '城市');
+    const derived = city.getAttribute('placeholder');
+    expect(derived).toBeTruthy();
+    expect(derived).not.toBe('城市');
+    fireEvent.change(city, { target: { value: typed } });
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(
+        'Saved. Views opened from now on read the new words.',
+      ),
+    );
+    expect(set).toHaveBeenCalledWith(
+      ID,
+      { fields: { city: saved, order_id: {}, channel: {} } },
+      revision,
+      expect.objectContaining({ requestId: expect.any(String) }),
+    );
+    // Strict: a `label` left as `undefined` is not a label taken out.
+    expect(set.mock.calls[0][1].fields?.city).toStrictEqual(saved);
+    const definition = engine.definitions.get(ID) as DataViewDefinition;
+    expect(definition.fields.find(field => field.name === 'city')?.label).toBe(
+      saved.label ?? derived,
+    );
   });
 });

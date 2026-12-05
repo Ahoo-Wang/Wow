@@ -23,6 +23,7 @@ import { IconButton } from '../kit/IconButton.js';
 import { keptKey, useSay, useViewMessages } from '../kit/MessagesProvider.js';
 import { DropdownMenuContent } from '../kit/popups.js';
 import { PillInput } from '../kit/pills.js';
+import { isComposingKey } from '../kit/composing.js';
 
 /**
  * A tray card's name, and the way to change it. At rest it is
@@ -120,6 +121,8 @@ function NameBox({ name, given, label, onRename, onDone }: CardNameProps) {
       onChange={event => setText(event.target.value)}
       onBlur={() => leave(true)}
       onKeyDown={event => {
+        // A word still being composed takes Enter and Escape for itself.
+        if (isComposingKey(event)) return;
         if (event.key === 'Enter') {
           event.preventDefault();
           leave(true);

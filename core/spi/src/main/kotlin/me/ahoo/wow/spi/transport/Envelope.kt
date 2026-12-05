@@ -87,8 +87,9 @@ class Envelope @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // Its payload's type alone, not the payload, which holds a command's write-only values and a domain's data.
     override fun toString(): String =
-        "Envelope(kind=$kind, id=$id, type=$type, payload=$payload, transport=$transport, format=$format)"
+        "Envelope(kind=$kind, id=$id, type=$type, transport=$transport, format=$format)"
 
     private fun valueFields(): List<Any?> = listOf(kind, id, type, payload, transport, format)
 

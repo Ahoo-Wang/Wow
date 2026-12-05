@@ -109,7 +109,7 @@ A command and a service route have one CoSec name, whether CoSec decides the HTT
 | What | Action | Resource |
 | --- | --- | --- |
 | A command | `<context>:<command>`, its name as the Manifest lists it: `eshop-ordering:CreateOrder`, `shop:wow.lifecycle.DeleteAggregate` | `<aggregate>/<id>`: `order/o-1` |
-| A command route that names no aggregate id, such as a creation | `<context>:<command>` | `<aggregate>`: `order` |
+| A command route that names no aggregate id, such as a creation or a mounted command | `<context>:<command>` | `<aggregate>`: `order` |
 | The snapshot rebuild of an aggregate type | `<context>:wow.snapshot.RebuildSnapshot` | `snapshot/<aggregate>` |
 | A scheduled job's command | `<context>:wow.schedule.EnableJob` and the other job commands | `schedule/<job>` |
 | A service route | `<context>:<route>` | `route/<route>` |

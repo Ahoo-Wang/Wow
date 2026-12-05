@@ -47,7 +47,9 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
          *   know is let through when the context's name is legal: its subscription and kind are
          *   checked where the chain arrives, and a HANDLED hop of it may be followed by more hops;
          * - a snapshot hop of the command itself (its first HANDLED hop) is one [type] has: the snapshot subscription
-         *   of [type]'s context covers [type] ([SubscriptionDirectory.covers]).
+         *   of [type]'s context covers [type] ([SubscriptionDirectory.covers]);
+         * - the command's own HANDLED hop, of [type]'s context, names no subscription the node knows only as a sourced
+         *   one ([SourcedHops]): one that reads another context's published streams never handles [type]'s commits.
          *
          * Only the default plan ([WaitPlan.isDefault]) waits for COMMITTED instead where [type] has no snapshot to
          * wait for: the aggregate has its snapshots disabled, or its context has no snapshot subscription.
@@ -83,7 +85,7 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
                 last = hop.stage
                 if (hop.stage == Stage.HANDLED) {
                     val followed = index < hops.lastIndex
-                    handledProblem(hop, followed, directory, unknownContexts)?.let { return Invalid(it) }
+                    handledProblem(hop, followed, saga, context, directory, unknownContexts)?.let { return Invalid(it) }
                     if (followed) {
                         last = null
                         saga = hop
@@ -96,12 +98,15 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
         }
 
         /**
-         * Why the HANDLED [hop] cannot be reached, or null: it names a known subscription, a saga's when [followed];
-         * or, when [unknownContexts] allows it, any subscription of a context [directory] does not know.
+         * Why the HANDLED [hop] cannot be reached, or null: it names a known subscription, not one [ownSourcedProblem]
+         * refuses after [saga] in the command's [context], and a saga's when [followed]; or, when [unknownContexts]
+         * allows it, any subscription of a context [directory] does not know.
          */
         private fun handledProblem(
             hop: Hop,
             followed: Boolean,
+            saga: Hop?,
+            context: String,
             directory: SubscriptionDirectory,
             unknownContexts: UnknownContexts,
         ): String? {
@@ -111,9 +116,29 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
             }
             val kind = directory.kindOf(of, hop.subscription!!)
                 ?: return "Hop $hop names an unknown subscription."
+            ownSourcedProblem(hop, saga, context, directory)?.let { return it }
             return "Only a saga's hop may be followed by more hops; $hop is a $kind.".takeIf {
                 followed && kind != FunctionKind.SAGA
             }
+        }
+
+        /**
+         * Why the command's own HANDLED [hop], one that follows no [saga] hop, is never reached, or null: it names a
+         * subscription of the command's [context] that the node knows only as a sourced one ([SourcedHops]), which
+         * reads another context's published streams and never the command's commits. Refused as an unknown
+         * subscription, as the node answered it before it knew its sourced subscriptions (#7857). A root hop that
+         * cannot read the command's type is otherwise let through, a log subscription's or a receipt handler's, and
+         * times out: the general rule is #8054.
+         */
+        private fun ownSourcedProblem(
+            hop: Hop,
+            saga: Hop?,
+            context: String,
+            directory: SubscriptionDirectory,
+        ): String? {
+            val sourced = directory as? SourcedHops ?: return null
+            val never = saga == null && hop.context == context && sourced.isSourcedOnly(context, hop.subscription!!)
+            return "Hop $hop names an unknown subscription.".takeIf { never }
         }
 
         /**

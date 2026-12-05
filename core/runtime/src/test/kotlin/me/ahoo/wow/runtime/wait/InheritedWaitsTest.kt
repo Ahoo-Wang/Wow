@@ -39,6 +39,7 @@ import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.ExecutorBusyException
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.CommandRouter
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -143,6 +144,34 @@ class InheritedWaitsTest {
             Hop.committed("shop"),
             Hop.handled("wow.snapshot", "shop")
         )
+    }
+
+    @Test
+    fun `a derived command's own hop that its node has only as a sourced subscription is logged as never reached`():
+        Unit = runBlocking {
+        // The node knows the board from its Manifest, as a reader of another context's published streams.
+        val sourced = object : SubscriptionDirectory by directory, SourcedHops {
+            override fun kindOf(context: String, subscription: String): FunctionKind = FunctionKind.PROJECT
+
+            override fun isSourcedOnly(context: String, subscription: String): Boolean = subscription == "Board.onStock"
+        }
+        val waits = InheritedWaits(
+            CommandRouter.LOCAL,
+            local,
+            signals,
+            sourced,
+            deadlines,
+            WaitOptions(),
+            clock,
+            Observer.NONE,
+            executions,
+        )
+        LoggedEvents.of(WaitCoordinator::class.java.name).use { logged ->
+            waits.forward(model, command, waitFor(Hop.handled("Board.onStock", "shop")))
+            waits.forward(model, command, waitFor(Hop.handled("Orders.onOrder", "shop")))
+            logged.messages.filter { "never reached" in it }.map { it.substringBefore(", a subscription") }
+                .assert().containsExactly("Wait w-1 of node-1 names hop handled(shop/Board.onStock)")
+        }
     }
 
     @Test

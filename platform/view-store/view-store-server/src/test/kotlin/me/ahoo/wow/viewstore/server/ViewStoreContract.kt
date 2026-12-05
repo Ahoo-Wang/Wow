@@ -162,6 +162,23 @@ abstract class ViewStoreContract {
             .assertProblem(FORBIDDEN, ViewStoreRejections.SYSTEM_VIEW_READ_ONLY)
     }
 
+    /** The system target, which any caller names, reads the system views by id, never the platform's shared views. */
+    @Test
+    fun `a caller naming the system views should read a view by id as a system view alone (#7511)`() {
+        val definition = definition()
+        val sharing = Who.user("pat", ViewStoreContext.SYSTEM_TENANT_ID, ViewStoreRoles.SHARED_WRITER)
+        val platformShared = create(sharing.shared, definition)
+        // A caller of the platform's tenant reads it, as any tenant's caller reads its tenant's shared views.
+        store.get("$VIEW_BY_ID/$platformShared", sharing).assertOk().json["scope"].asString().assert()
+            .isEqualTo("shared")
+        store.get("$VIEW_BY_ID/$platformShared", ALICE.system).assertProblem(NOT_FOUND, ViewStoreRejections.NOT_FOUND)
+        val stored = create(ADMIN.system, definition)
+        store.get("$VIEW_BY_ID/$stored", ALICE.system).assertOk().json.let { view ->
+            view["scope"].asString().assert().isEqualTo("system")
+            view["source"].asString().assert().isEqualTo("stored")
+        }
+    }
+
     @Test
     fun `the system writer held in another tenant than the platform's should be refused on every request (#7346)`() {
         val elsewhere = Who.user("mallory", null, ViewStoreRoles.SYSTEM_WRITER)

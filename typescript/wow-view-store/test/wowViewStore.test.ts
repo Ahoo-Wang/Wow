@@ -21,7 +21,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { Fetcher } from '@ahoo-wang/fetcher';
-import { WowHeaders } from '@ahoo-wang/wow-client';
+import { DevelopmentCallerHeaders, WowHeaders } from '@ahoo-wang/wow-client';
 import type {
   ViewConfig,
   ViewPermissions,
@@ -371,6 +371,65 @@ describe('the V10 WowViewStore', () => {
       const [read, rename] = fake.requests;
       expect(read).toMatchObject({ path: `/view-store/views/${made.id}` });
       expect(rename!.headers.get(WowHeaders.SCOPE)).toBe('owner="(shared)"');
+    });
+
+    it('is no shared view of the platform to a caller naming the system views, as the service answers (#7511)', async () => {
+      const fake = installFake();
+      const made = await storeOf().create(
+        { definitionId: 'orders', title: 'Ours', scope: 'shared', config },
+        write(),
+      );
+      const read = await fake.fetch(`${BASE_URL}view-store/views/${made.id}`, {
+        headers: {
+          [DevelopmentCallerHeaders.USER]: 'bob',
+          [DevelopmentCallerHeaders.TENANT]: 'acme',
+          [DevelopmentCallerHeaders.APP]: 'console',
+          [WowHeaders.SCOPE]: `tenant="${SYSTEM_TENANT_ID}", owner="(system)"`,
+        },
+      });
+      expect(read.status).toBe(404);
+      expect(await read.json()).toMatchObject({
+        code: WowViewStoreErrorCodes.NOT_FOUND,
+      });
+    });
+
+    it('is no shared view to a development caller acting as a reserved owner, and a stored system view in its system form', async () => {
+      const fake = installFake();
+      const shared = await storeOf().create(
+        { definitionId: 'orders', title: 'Ours', scope: 'shared', config },
+        write(),
+      );
+      const asOwner = (owner: string) => ({
+        [DevelopmentCallerHeaders.USER]: 'bob',
+        [DevelopmentCallerHeaders.TENANT]: SYSTEM_TENANT_ID,
+        [DevelopmentCallerHeaders.OWNER]: owner,
+        [DevelopmentCallerHeaders.APP]: 'console',
+      });
+      for (const owner of ['(system)', '(x)']) {
+        const read = await fake.fetch(
+          `${BASE_URL}view-store/views/${shared.id}`,
+          { headers: asOwner(owner) },
+        );
+        expect(read.status).toBe(404);
+      }
+      const stored = await storeOf().create(
+        { definitionId: 'orders', title: 'Everyone', scope: 'system', config },
+        write(),
+      );
+      const read = await fake.fetch(
+        `${BASE_URL}view-store/views/${stored.id}`,
+        {
+          headers: {
+            ...asOwner('bob'),
+            [WowHeaders.SCOPE]: `tenant="${SYSTEM_TENANT_ID}", owner="(system)"`,
+          },
+        },
+      );
+      expect(await read.json()).toMatchObject({
+        id: stored.id,
+        scope: 'system',
+        source: 'stored',
+      });
     });
   });
 

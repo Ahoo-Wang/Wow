@@ -47,7 +47,7 @@
 ## D7 已应用条的 badge 保留 ✕
 
 - **日期**：2026-09-19
-- **决定**：`AppliedBar` 里每个自有条件的 badge 带一个 ✕，把对应条件的值设回未填写并重新应用，字段行留在编辑器里（`clearValue(path)` + `submit()`）。宿主注入的作用域 badge 不带 ✕；`EmbeddedView` 整条 bar 只读。
+- **决定**：`AppliedBar` 里每个自有条件的 badge 带一个 ✕，把对应条件的值设回未填写并重新应用，字段行留在编辑器里（`clearValue(path)` + `submit()`）。宿主注入的作用域 badge 不带 ✕；`EmbeddedView` 整条 bar 只读。（#7992 起，根上的搜索由 ✕ 拿掉而不是置空。）
 - **依据**：作用域不在 draft 里，也没有一条编辑器的路径指向它，给一个删不掉的 ✕ 等于许诺一次做不到的放宽。
 - **落点**：[ui/README.md#三态各有一处凭据](ui/README.md#三态各有一处凭据)
 
@@ -1041,7 +1041,7 @@
   - **存储由目录带来**：`DatasetCatalog.wordings?: DatasetWordingStore`（`list`、`set`），`WowDatasetWordings` 就是一个。`DatasetResources` 每次 `refresh` 前读一遍（读不到经 `onWordingError` 说，沿用上次读到的），按定义 id（`{context}.{dataset}`）取存着的措辞，**整份**取代宿主的 `overrides`。
   - **编辑器随定义登记**：给了 `wordings` 时，每个数据集登记时带一个 `DatasetWordingEditor`——描述符派生的字段（名字与派生的口径，未加措辞时的样子）、派生标题、在用的措辞与版本、`save`。`save` 按版本整份写入，再用登记时的描述符**重新派生并登记**这一个数据集，不再 `describe`；之后打开的视图读新词，已经打开的照旧，与 D84 的再登记同一条规则。`engine.wordingOf(id)` 取它。
   - **许可**：`ViewPermissions.editDatasetWording?`，**缺省为 false**（与 `editSystem` 同理：措辞对本租户所有读者生效）。给了、且数据集带编辑器时，`useViewManager` 的控制器多一个 `wording`，管理器即使没有别的可管也可打开（`can.anything`）。
-  - **界面**：管理器分「视图」「措辞」两个页签。措辞页：标题、记录的叫法两个输入框（空着用派生的词，派生的词作占位），字段一行一个——显示／隐藏、名称（空着用派生的口径）、上移／下移、路径；保存后状态行说「已保存。之后打开的视图使用新的措辞。」，失败说「措辞没能保存，请重试。」。保存时字段按屏上的次序**整份**写：改了名的写字符串，没改的写 `{}`（只占次序），隐藏的写 `false`，原有的收窄（`FieldSpec`）保留、改名并入它的 `label`。
+  - **界面**：管理器分「视图」「措辞」两个页签。措辞页：标题、记录的叫法两个输入框（空着用派生的词，派生的词作占位），字段一行一个——显示／隐藏、名称（空着用派生的口径）、上移／下移、路径；保存后状态行说「已保存。之后打开的视图使用新的措辞。」，失败说「措辞没能保存，请重试。」。保存时字段按屏上的次序**整份**写：改了名的写字符串，没改的写 `{}`（只占次序），隐藏的写 `false`，原有的收窄（`FieldSpec`）保留、改名并入它的 `label`；名称清空时去掉它的 `label`、其余成员照旧，与字符串清空写 `{}` 同一条规则：空着就是派生的口径（#7920）。
 - **落点**：`src/runtime/datasetResources.ts`、`src/runtime/resources.ts`（`wordingOf`）、`src/react/manager/wording.ts`、`src/ui/manage/DatasetWordingForm.tsx`；`@ahoo-wang/wow-view-store` 的 `WowDatasetWordings`；[host-integration.md 3.2](host-integration.md)、[management.md](management.md)。
 
 ## D92 展开元素时按根字段分组：描述符给出 `rootGroups` 才放开，根维度排在前（2026-10-11，落实 H）

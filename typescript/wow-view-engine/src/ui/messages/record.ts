@@ -138,6 +138,8 @@ export const recordMessages = {
   'label.record.detail.missing':
     'This record is no longer there — it may have been deleted, or it is outside what you can see.',
   'label.record.detail.partial': 'Showing the fields the list had.',
+  'label.record.detail.other-running':
+    'Another command is running, not on this record. The actions here wait until it is done.',
   'label.record.detail.other': 'Other',
   'label.record.detail.element': 'Item {index}',
   'label.record.detail.retry': 'Try again',

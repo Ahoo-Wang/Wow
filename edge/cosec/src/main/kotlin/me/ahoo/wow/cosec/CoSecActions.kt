@@ -81,7 +81,7 @@ object CoSecActions {
         val routes = buildList {
             manifest.contexts.forEach { context ->
                 context.aggregates.forEach { aggregate ->
-                    aggregate.commands.filterNot { it.mounted || it.internal }.forEach { command ->
+                    aggregate.commands.filterNot { it.internal }.forEach { command ->
                         command.routes.forEach { route ->
                             val resource = when {
                                 command.name == SnapshotRebuilds.REBUILD_SNAPSHOT ->

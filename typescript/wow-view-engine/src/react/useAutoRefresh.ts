@@ -33,6 +33,7 @@ import type {
 import { listenerSet } from '../runtime/listeners.js';
 import { refreshIntervalOf } from '../runtime/refreshTimer.js';
 import { useViewRuntime } from './useViewRuntime.js';
+import { settleOpenConditions } from './openConditions.js';
 
 // The ladder itself is the engine's (`RuntimeLimits.refreshIntervals`, with
 // the reasoning for its three rungs); this hook only cuts it to the bounds
@@ -219,6 +220,8 @@ export function useAutoRefresh(
           (runtime as unknown as DashboardRuntime).setRefreshInterval(next);
           return;
         }
+        // Choosing runs the draft, so an open, empty condition says so.
+        settleOpenConditions(runtime);
         runtime.edit({ refresh: { interval: next } });
         runtime.apply();
       },

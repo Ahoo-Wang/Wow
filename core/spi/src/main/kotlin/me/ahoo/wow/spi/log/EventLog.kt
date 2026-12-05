@@ -72,21 +72,26 @@ interface EventLog {
      * queued (group commit): a backend may commit them together to share the round trips, as long as every
      * outcome is what [append] would have returned:
      * a stream the backend refuses ([AppendOutcome.Rejected]) fails alone, and a group whose commit is unknown is
-     * [AppendOutcome.Unknown] for each stream, never appended again one by one.
+     * [AppendOutcome.Unknown] for each stream, never appended again one by one. Where [append] throws because the store,
+     * as it now stands, cannot take a stream's aggregate type (a collection or table it cannot make sure of), the group
+     * answers each stream of that type [AppendOutcome.Unwritable], carrying what [append] throws, and goes on with the
+     * other types; a group of such streams alone is answered so too, never thrown.
      *
      * Several streams of one aggregate come in consecutive versions, in order (a kernel's batch of the commands its
      * aggregate had queued). They commit as a prefix: once one of them does not commit, the
-     * aggregate's later streams are not appended, each [AppendOutcome.Conflict] at the version that stream's outcome
-     * leaves the aggregate at ([notAppendedAfter]), whether the backend tried them or not. By default the streams are
-     * appended one by one, an aggregate's later streams skipped once one did not commit.
+     * aggregate's later streams that no write may have carried are not appended, each [AppendOutcome.Conflict] at the
+     * version that stream's outcome leaves the aggregate at ([notAppendedAfter]). A later stream that a write may have
+     * carried (a write whose outcome is unknown) is answered by what is known of it, [AppendOutcome.Committed] or
+     * [AppendOutcome.Unknown], never a conflict. By default the streams are appended one by one, an aggregate's later
+     * streams skipped once one did not commit.
      *
      * Across partitions, each partition's streams take its sequences in the order they come, and one partition's
      * outcomes do not depend on another's: a stream that does not commit stops only its own aggregate's later streams.
      *
      * A failure of the store is thrown only while nothing of the call may have been written. Once any stream of the
-     * call may have committed, the call returns an outcome for every stream: a stream whose write failed, and those
-     * after it that were not tried, are [AppendOutcome.Unknown], so that a caller never answers a committed stream as
-     * one that wrote nothing.
+     * call may have committed, the call returns an outcome for every stream: a stream whose write failed, and the other
+     * aggregates' streams after it that were not tried, are [AppendOutcome.Unknown], so that a caller never answers a
+     * committed stream as one that wrote nothing.
      */
     suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         val failed = HashMap<AggregateRef, AppendOutcome>()
@@ -95,7 +100,10 @@ interface EventLog {
         return streams.map { next ->
             val stream = next.stream
             failed[stream.ref]?.let { return@map it }
-            stopped?.let { return@map AppendOutcome.Unknown(it) }
+            stopped?.let { cause ->
+                // Not tried: its aggregate's later streams, which no write carries either, follow it.
+                return@map AppendOutcome.Unknown(cause).also { failed[stream.ref] = notAppendedAfter(stream, it) }
+            }
             val outcome = try {
                 append(stream, next.transport)
             } catch (cancelled: CancellationException) {

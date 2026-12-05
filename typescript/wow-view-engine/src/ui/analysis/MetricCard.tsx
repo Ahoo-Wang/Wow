@@ -311,8 +311,9 @@ export function MetricCard({
             // no condition, and writing one used to make the draft refuse
             // itself the moment the block opened — red under the card, Save
             // greyed out, before the analyst had done anything (2026-09-23
-            // audit). The block edits `metric.filter ?? {}` and writes on the
-            // first condition; Apply over a block still empty says so then.
+            // audit). The block writes on the first condition, and a press
+            // that runs or stores the draft past it still empty says so then
+            // (`ConditionsBlock`, #7918).
             onToggle={() => onConditioning(!conditioning)}
           />
         )}

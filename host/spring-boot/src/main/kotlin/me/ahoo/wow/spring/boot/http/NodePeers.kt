@@ -109,7 +109,7 @@ internal class NodePeers {
             properties.peer.timeout.toKotlinDuration(),
             properties.peerTimeouts(),
             contracts.fragments.map { it.manifest },
-            // A call that goes on with no wait states this node's own: the side that pays for the wait sets it.
+            // A call states at least this node's own wait: the side that pays for the wait sets it.
             properties.wait.defaultTimeout.toKotlinDuration(),
             silent,
         )
