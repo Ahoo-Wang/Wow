@@ -31,9 +31,9 @@ import type {
 import { dequal } from 'dequal';
 import { drillFilter } from '../analysis/index.js';
 import {
+  besideRootSearch,
   isSimpleTree,
   searchFieldOf,
-  withRootSearch,
 } from '../filter/index.js';
 
 /**
@@ -219,7 +219,7 @@ export function lookedOnly(
     delete rest.sort;
     delete rest.pageSize;
     if (search !== null && 'filter' in config)
-      rest.filter = withRootSearch(config.filter, search, '');
+      rest.filter = besideRootSearch(config.filter, search);
     return rest;
   };
   return dequal(asked(draft), asked(saved));
