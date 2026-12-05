@@ -58,7 +58,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | `--snapshots` | 在 `import` 之后运行 `snapshot`。 |
 | `--once` | `tail` 跑一轮就结束。 |
 | `--sample <percent>` | `compare` 只比对这个比例的实例，按租户和 ID 的哈希挑选，所以每次运行比对的都是同一批。换一个比例会重新开始比对。 |
-| `--force` | `draft-map` 替换已有的映射文件。 |
+| `--force` | `draft-map` 整体替换已有的映射文件：崩溃时留下的要么是旧文件，要么是新文件，不会是写了一半的文件。 |
 
 命令不接受的选项属于用法错误。
 
@@ -383,7 +383,7 @@ V10 订阅的名字是 `<processor>.<function>`。
 
 导入还会在预留每个键之前先记下它，这样之后的导入可以释放 9.x 已放弃的键。停下的运行最多重复它当时在处理的几页：正在追加的两页，以及预先读取的一页。
 
-**保存在文件里**，这是默认方式。检查点文件旁边是 `<checkpoint>.reservations.jsonl`，即预留的键。把这两个文件放在一起。每次改动都持有 `<checkpoint>.lock` 上的锁，并原子地替换文件。
+**保存在文件里**，这是默认方式。检查点文件旁边是 `<checkpoint>.reservations.jsonl`，即预留的键。把这两个文件放在一起。每次改动都持有 `<checkpoint>.lock` 上的锁，并原子地替换文件。两个文件在运行依赖其记录之前都已落盘，包括它们在目录中的名字：即使断电，键也在预留之前就已记下。落盘失败时，运行失败。
 
 **保存在目标里**，即 `"checkpoint": "target:<name>"`。在另一台机器上的运行，或重启后的 Pod，都能在日志旁边找到它们：
 
