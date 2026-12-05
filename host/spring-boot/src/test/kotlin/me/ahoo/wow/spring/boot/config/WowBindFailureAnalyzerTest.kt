@@ -32,6 +32,7 @@ import org.springframework.core.annotation.AnnotationAwareOrderComparator
 import org.springframework.util.unit.DataSize
 import org.springframework.validation.Errors
 import org.springframework.validation.Validator
+import java.math.BigDecimal
 import java.net.InetAddress
 import java.net.URI
 import java.net.URL
@@ -101,6 +102,9 @@ class WowBindFailureAnalyzerTest {
             override fun validate(target: Any, errors: Errors) {
                 errors.rejectValue("url", "refused", "is refused")
                 errors.rejectValue("port", "refused", "is refused")
+                // A field never set: no value, no origin. And an error of the whole bean, of no field.
+                errors.rejectValue("name", "refused", "is required")
+                errors.reject("refused", "the pair is refused")
             }
         }
         val source = MapConfigurationPropertySource(
@@ -114,6 +118,7 @@ class WowBindFailureAnalyzerTest {
         val analysis = analyzed.description
         analysis.assert()
             .contains("Property: wow.x.url", "Property: wow.x.port", "Value: \"9\"", "Reason: is refused")
+            .contains("Property: wow.x.name\n    Reason: is required", "Reason: the pair is refused")
             .doesNotContain("s3cret")
     }
 
@@ -121,6 +126,7 @@ class WowBindFailureAnalyzerTest {
     class Validated {
         var url: URI? = null
         var port: Int = 0
+        var name: String? = null
     }
 
     @ParameterizedTest(name = "{0}: {1}")
@@ -136,6 +142,7 @@ class WowBindFailureAnalyzerTest {
             Arguments.of(Int::class.javaObjectType, true),
             Arguments.of(Long::class.javaObjectType, true),
             Arguments.of(Boolean::class.javaObjectType, true),
+            Arguments.of(BigDecimal::class.java, true),
             Arguments.of(ChronoUnit::class.java, true),
             Arguments.of(Duration::class.java, true),
             Arguments.of(Period::class.java, true),
