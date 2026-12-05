@@ -192,6 +192,23 @@ class OwnSourcedWaitTest {
         }
 
     @Test
+    fun `the command's own hop naming the node's own sourced subscription should stay refused`(): Unit = runBlocking {
+        salesNode().start()
+        val stock = stockNode().also { it.start() }
+        val request = ServerCommandRequest.of(
+            Reserve(1),
+            ITEM.ref(TENANT, "i-2"),
+            caller = Caller(TENANT, Scope("clerk"), subject = "clerk"),
+            wait = WaitPlan.of(Hop.handled(BOARD, STOCK)).within(10.seconds),
+        )
+        // The projection reads the sales orders, never the stock's own commits: refused, and the command not run.
+        val result = stock.gateway.execute(request)
+        result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        result.error!!.code.assert().isEqualTo(ResultCodes.WAIT_INVALID)
+        result.error!!.message.assert().isEqualTo("Hop handled(stock/Board.onOrder) names an unknown subscription.")
+    }
+
+    @Test
     fun `a peer's command naming the node's own sourced subscription should stay refused for its topic`(): Unit =
         runBlocking {
             salesNode().start()

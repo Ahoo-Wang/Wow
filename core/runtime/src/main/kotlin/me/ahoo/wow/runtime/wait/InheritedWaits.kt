@@ -109,9 +109,9 @@ internal class InheritedWaits(
      *   connection closed) does not cancel the command half-way through its commit, and a stopping node joins it
      *   ([WaitCoordinator.join]). It runs in the caller's trace.
      * - Its plan's timeout bounds it: the timeout the call states, else the admission's default wait timeout, at most
-     *   the maximum ([WaitOptions.defaultTimeout], [WaitOptions.maxTimeout]). A command whose outcome is not known by then is
-     *   answered FAILED with [ResultCodes.WAIT_TIMEOUT] at ACCEPTED and goes on executing, its outcome logged: the
-     *   calling saga retries with the same request id, which the kernel deduplicates.
+     *   the maximum ([WaitOptions.defaultTimeout], [WaitOptions.maxTimeout]). A command whose outcome is not known by
+     *   then is answered FAILED with [ResultCodes.WAIT_TIMEOUT] at ACCEPTED and goes on executing, its outcome logged:
+     *   the calling saga retries with the same request id, which the kernel deduplicates.
      */
     suspend fun call(model: AggregateModel<*>, command: Command<*>, wait: WaitContext?): CommandResult {
         val timeout = minOf(command.wait.timeout, options.maxTimeout)

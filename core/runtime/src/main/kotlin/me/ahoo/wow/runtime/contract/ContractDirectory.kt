@@ -31,6 +31,7 @@ import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.ServiceBuild
 import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionManifest
+import me.ahoo.wow.runtime.wait.SourcedHops
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.config.WowConfigurationException
@@ -289,13 +290,17 @@ class ContractDirectory @InternalWowApi constructor(
     fun over(
         runtime: SubscriptionDirectory,
         ownContext: String
-    ): SubscriptionDirectory = object : SubscriptionDirectory {
+    ): SubscriptionDirectory = object : SubscriptionDirectory, SourcedHops {
         override fun kindOf(context: String, subscription: String): FunctionKind? =
             if (context == ownContext) {
                 runtime.kindOf(context, subscription) ?: sourcedKindOf(context, subscription)
             } else {
                 this@ContractDirectory.kindOf(context, subscription)
             }
+
+        override fun isSourcedOnly(context: String, subscription: String): Boolean =
+            context == ownContext && runtime.kindOf(context, subscription) == null &&
+                sourcedKindOf(context, subscription) != null
 
         override fun covers(subscription: String, type: AggregateType): Boolean =
             if (type.context == ownContext) {

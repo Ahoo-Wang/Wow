@@ -27,10 +27,12 @@ import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.wire.WaitHeader
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.manifest.CommandIndex
 import me.ahoo.wow.spi.call.OutgoingCall
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import org.junit.jupiter.api.AfterEach
@@ -106,10 +108,11 @@ class WaitBoundTest {
     fun `a saga's call to a peer that never answers ends at its wait and the grace, not the transport's timeout`() {
         peer.reply(Reply.HELD)
         val elapsed = timed {
-            caught<WowProblemException> { runBlocking { caller().call(call(left = 300.milliseconds)) } }
-                .code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            caught<WowProblemException> {
+                runBlocking { caller(defaultWait = 300.milliseconds).call(call(left = 100.milliseconds)) }
+            }.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
         }
-        // The client's bound, the wait's 300 ms and the grace, ended it: nothing else could.
+        // The client's bound, the caller's 300 ms (longer than the wait's 100 ms left) and the grace, ended it.
         elapsed.assert().isGreaterThanOrEqualTo(300.milliseconds + HttpCommandCaller.ANSWER_GRACE)
         elapsed.assert().isLessThan(PEER_TIMEOUT / 3)
         // It told the peer: the peer's wait ends where the caller's does.
@@ -129,8 +132,53 @@ class WaitBoundTest {
         val short = caller(timeouts = mapOf("mail" to 500.milliseconds)).requestOf(call())
         short.headers[WowHeaders.WAIT_TIMEOUT].assert().isEqualTo("500ms")
         short.timeout.assert().isEqualTo(500.milliseconds + HttpCommandCaller.ANSWER_GRACE)
-        // A wait that ran out still asks the target to try for a millisecond: it answers 504 at once.
-        caller().requestOf(call(left = (-5).seconds)).headers[WowHeaders.WAIT_TIMEOUT].assert().isEqualTo("1ms")
+    }
+
+    /**
+     * #7787: a saga's call is the saga's own work, so its bound is the caller's default wait; a waiter upstream with
+     * more time left lengthens it, one with less or none does not shorten it, and the context's timeout caps it.
+     */
+    @Test
+    fun `a call should state the caller's default wait, or the longer wait its waiter has left, at most the cap`() {
+        val rows = listOf(
+            "a waiter with less left than the default" to (caller().requestOf(call(left = 3.seconds)) to "10s"),
+            "a waiter whose wait ran out" to (caller().requestOf(call(left = (-5).seconds)) to "10s"),
+            "a waiter with more left than the default" to (caller().requestOf(call(left = 20.seconds)) to "20s"),
+            "no waiter" to (caller().requestOf(call()) to "10s"),
+            "a waiter with more left than the cap" to
+                (caller(timeouts = mapOf("mail" to 15.seconds)).requestOf(call(left = 20.seconds)) to "15s"),
+        )
+        rows.map { (name, row) -> name to row.first.headers[WowHeaders.WAIT_TIMEOUT] }
+            .assert().isEqualTo(rows.map { (name, row) -> name to row.second })
+        rows.map { (name, row) -> name to row.first.timeout }
+            .assert().isEqualTo(
+                rows.map { (name, row) ->
+                    name to WaitHeader.parseTimeout(row.second) + HttpCommandCaller.ANSWER_GRACE
+                },
+            )
+    }
+
+    /**
+     * #7787's scenario: a command slower than what its waiter has left, and than the grace after it, answers its
+     * result, as it does with no waiter, where the call gave up before (`wow.command.unknown`).
+     */
+    @Test
+    fun `a call whose waiter has little or no time left should still take the answer within the caller's default`() {
+        val slow = Reply(
+            200,
+            mapOf("Content-Type" to "application/json"),
+            WowJson.mapper.writeValueAsBytes(resultOf(ref)),
+            afterMillis = (HttpCommandCaller.ANSWER_GRACE + 500.milliseconds).inWholeMilliseconds,
+        )
+        peer.reply(slow)
+        val caller = caller(defaultWait = 5.seconds)
+        listOf(100.milliseconds, (-5).seconds).map { left ->
+            left to runBlocking { caller.call(call(left = left)) }.status
+        }.assert().containsExactly(
+            100.milliseconds to CommandResult.Status.SUCCEEDED,
+            (-5).seconds to CommandResult.Status.SUCCEEDED,
+        )
+        peer.taken.map { it.headers[WowHeaders.WAIT_TIMEOUT] }.assert().containsExactly("5s", "5s")
     }
 
     @Test

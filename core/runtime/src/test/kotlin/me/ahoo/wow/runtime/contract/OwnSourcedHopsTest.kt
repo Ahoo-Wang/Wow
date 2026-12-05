@@ -87,6 +87,36 @@ class OwnSourcedHopsTest {
             .containsExactly("OrderSaga.onStock", "StockBoard.onStock")
     }
 
+    /**
+     * A sourced subscription of the command's own context never handles the command's commits: as the command's own
+     * HANDLED hop it stays refused, as it was before the node knew its sourced subscriptions; after a saga's hop, which
+     * hands the chain to the commands the saga derives, it is a known hop.
+     */
+    @Test
+    fun `the command's own hop should not name the node's own sourced subscription, a hop after a saga may`() {
+        val cart = AggregateType(SHOP, "cart")
+        // The shop node's runtime runs its cart saga on its log.
+        val runtime = object : SubscriptionDirectory by SubscriptionDirectory.NONE {
+            override fun kindOf(context: String, subscription: String): FunctionKind? =
+                FunctionKind.SAGA.takeIf { context == SHOP && subscription == "CartSaga.onCart" }
+        }
+        val withSaga = shop(
+            listOf(
+                subscription("CartSaga.onCart"),
+                subscription("StockBoard.onStock", SubscriptionKind.PROJECTION, source = INVENTORY_STOCK),
+            ),
+        )
+        val node = ContractDirectory(withSaga, ContractFixtures.peers).over(runtime, SHOP)
+        fun check(vararg hops: Hop): String? =
+            (WaitChain.of(WaitPlan.of(*hops), cart, node, MAX_HOPS) as? WaitChain.Invalid)?.reason
+        val board = Hop.handled("StockBoard.onStock", SHOP)
+        check(board).assert().isEqualTo("Hop handled(shop/StockBoard.onStock) names an unknown subscription.")
+        check(Hop.committed(SHOP), board).assert().isEqualTo(
+            "Hop handled(shop/StockBoard.onStock) names an unknown subscription.",
+        )
+        check(Hop.handled("CartSaga.onCart", SHOP), board).assert().isNull()
+    }
+
     @Test
     fun `a subscription of the node's own log should be the runtime's to know, not the Manifest's`() {
         // The Manifest lists it, a peer knows it, but this node does not run it: a hop of it is never reached here.
