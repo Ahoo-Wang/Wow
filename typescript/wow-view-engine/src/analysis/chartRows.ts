@@ -216,11 +216,16 @@ export function measuredRows(
  * is a day with no records.
  *
  * "Before" is the source's order. A leading value some row holds is before
- * the last row's exactly when it is not that row's: the rows came back in
- * that order. One no row holds — a stage the funnel names, a hole the time
- * axis places — is before it only where the engine knows how the source
- * orders the two (`sourceOrder`): a day's, not a warehouse name's, whose
- * collation is the source's. Where it cannot tell, it is not known.
+ * the edge exactly when it is not the edge's: the rows came back in that
+ * order, but for one move. Sorted by a date, the projection puts the group
+ * with no date last, wherever the source put it (`undatedLast`); a source
+ * that sorts it first ended on the last dated row. So where the last row
+ * has no date, both it and the last dated row may be the edge, and neither
+ * is known whole. One no row holds — a stage the funnel names, a hole the
+ * time axis places — is before the last dated row only where the engine
+ * knows how the source orders the two (`sourceOrder`): a day's, not a
+ * warehouse name's, whose collation is the source's. Where it cannot tell,
+ * it is not known.
  */
 export function absenceReader(
   config: AnalysisViewConfig,
@@ -233,19 +238,34 @@ export function absenceReader(
   const last = rows[rows.length - 1];
   if (sort === undefined || last === undefined) return () => false;
   const lead = sort.alias;
-  const edge = seriesKey(last[lead]);
   const held = new Set(rows.map(row => seriesKey(row[lead])));
   const order = sourceOrder(config, lead);
-  const edgeAt = order(last[lead]);
+  const placed = lastPlaced(rows, value => order(value[lead]));
+  const edges = new Set(
+    [last, placed?.row].flatMap(row => (row ? [seriesKey(row[lead])] : [])),
+  );
+  const edgeAt = placed?.at;
   const descending = sort.direction === SortDirections.DESC;
   return at => {
     if (!owns(at, lead)) return false;
     const key = seriesKey(at[lead]);
-    if (held.has(key)) return key !== edge;
+    if (held.has(key)) return !edges.has(key);
     const place = order(at[lead]);
     if (place === undefined || edgeAt === undefined) return false;
     return descending ? place > edgeAt : place < edgeAt;
   };
+}
+
+/** The last row `place` puts somewhere in the source's order, and where. */
+function lastPlaced(
+  rows: readonly RecordData[],
+  place: (row: RecordData) => number | undefined,
+): { row: RecordData; at: number } | undefined {
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const at = place(rows[index]);
+    if (at !== undefined) return { row: rows[index], at };
+  }
+  return undefined;
 }
 
 /**

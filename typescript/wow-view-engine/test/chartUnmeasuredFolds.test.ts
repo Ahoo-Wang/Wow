@@ -491,4 +491,95 @@ describe('a funnel stage no row holds', () => {
       ),
     ).toEqual([null, null, 2]);
   });
+
+  it('names no largest drop where a stage has no number', () => {
+    // 100, then none, then 10: one of the two steps around the stage with
+    // no number lost at least two thirds, more than 10 → 9 lost.
+    const largest = (values: (number | null)[]) => {
+      const aliases = values.map((_, index) => `m${index}`);
+      const data = shapeChart(
+        analysisConfig({
+          groups: [],
+          metrics: aliases.map(sum) as [AnalysisMetric, ...AnalysisMetric[]],
+          sort: [],
+          chart: {
+            type: 'funnel',
+            funnel: {
+              stages: {
+                from: 'metrics',
+                items: aliases.map(metric => ({ metric })),
+              },
+            },
+          },
+        }),
+        [Object.fromEntries(aliases.map((alias, i) => [alias, values[i]]))],
+        undefined,
+        { timeZone: 'UTC' },
+      ) as FunnelData;
+      return data.largestDrop;
+    };
+    expect(largest([100, null, 10, 9])).toBeUndefined();
+    expect(largest([100, 90, null, 10, 9])).toBeUndefined();
+    expect(largest([100, 90, 10, null])).toBeUndefined();
+    expect(largest([null, 100, 10, 9])).toBeUndefined();
+    // Every step known: the one that lost the most.
+    expect(largest([100, 90, 10, 9])).toBe(2);
+  });
+});
+
+/**
+ * A theme river past the palette folds its smallest streams into one
+ * 「其他」: a folded cell nothing measured is drawn 0 there, as a stream's
+ * own cell is, and counted.
+ */
+describe('a theme river’s 「其他」 over a cell nothing measured', () => {
+  it('adds the folded cells it measured, and counts the one it did not', () => {
+    const houses = Array.from({ length: 9 }, (_, index) => `w${index}`);
+    const data = shapeChart(
+      analysisConfig({
+        groups: [
+          {
+            type: AggregationGroupType.DATE_HISTOGRAM,
+            field: 'createTime',
+            alias: 'day',
+            unit: AggregationDateUnit.DAY,
+            timeZone: 'UTC',
+          },
+          WH,
+        ],
+        metrics: [sum('a')],
+        sort: [],
+        chart: {
+          type: 'themeRiver',
+          themeRiver: { x: 'day', splitBy: 'wh', value: 'a' },
+        },
+      }),
+      [
+        // Larger streams first; the last two fold, and on the second day
+        // nothing measured w8.
+        ...houses.map((wh, index) => ({
+          day: '2026-01-01',
+          wh,
+          a: 90 - index,
+        })),
+        ...houses.map((wh, index) => ({
+          day: '2026-01-02',
+          wh,
+          a: wh === 'w8' ? null : 90 - index,
+        })),
+      ],
+      undefined,
+      { timeZone: 'UTC' },
+    );
+    if (data?.type !== 'themeRiver') throw new Error('not a theme river');
+    expect(data.streams[data.streams.length - 1]).toEqual({
+      key: OTHER_SERIES_KEY,
+      other: true,
+    });
+    expect(data.values.map(values => values[values.length - 1])).toEqual([
+      83 + 82,
+      83 + 0,
+    ]);
+    expect(data.uncertain).toBe(1);
+  });
 });
