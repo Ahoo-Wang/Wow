@@ -2229,6 +2229,7 @@ export interface MetricCardData {
     type: 'metric';
     value: number | string | null;
     whole?: true;
+    wholeUnknown?: true;
 }
 
 // @public

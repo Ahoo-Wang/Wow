@@ -238,7 +238,8 @@ function trendLine(values: readonly number[]): number[] {
 /**
  * Why `derived` cannot be drawn, judged before the query that would compute
  * it (the options page's boxes): as `derivedGap`, but a line the source
- * would compute (`windows`) is judged as computed by it.
+ * would compute (`windows`) is judged as computed by it, over the rows on
+ * screen (`rows`), as `deriveLines` judges it once computed.
  */
 export function draftGap(
   config: AnalysisViewConfig,
@@ -246,6 +247,7 @@ export function draftGap(
   derived: Pick<DerivedSeries, 'kind' | 'metric' | 'window'>,
   cutShort: boolean,
   windows: readonly string[],
+  rows: readonly RecordData[] = [],
 ): DerivedGap | undefined {
   const spec = config.chart.cartesian;
   const asked =
@@ -258,14 +260,44 @@ export function draftGap(
       },
       line => movingWindow(config, line),
     ).length > 0;
-  const rows = asked
+  const served = asked
     ? new Map<unknown, number | null>(
         data.points
           .filter(point => !point.filled?.includes(derived.metric))
           .map(point => [point.x, null]),
       )
     : undefined;
-  return derivedGap(config, data, derived, cutShort, rows);
+  return (
+    derivedGap(config, data, derived, cutShort, served) ??
+    (served && readsProjectedNull(derived, data, rows, spec?.x)
+      ? 'holes'
+      : undefined)
+  );
+}
+
+/**
+ * Whether a line the source computed (D87, D88) holds a number the
+ * projection read as null in `rows` (`projectedNull`: out of the question's
+ * dates, several currencies). The source computed the line from the number
+ * it gave, and the hidden metric is never nulled (#7967). A running total
+ * past such a row holds it, and so does every share and a moving average
+ * over it. The period after it holds it as its previous one, so the last
+ * point's own null reaches no point (a row the axis does not show counts:
+ * which point follows it is not known). A year ago is records the
+ * projection never read: what it declared of this year's says nothing of
+ * them.
+ */
+function readsProjectedNull(
+  derived: Pick<DerivedSeries, 'kind' | 'metric'>,
+  data: CartesianData,
+  rows: readonly RecordData[],
+  x: string | undefined,
+): boolean {
+  if (derived.kind === 'previous-year') return false;
+  const nulled = rows.filter(row => projectedNull(row, derived.metric));
+  if (derived.kind !== 'previous') return nulled.length > 0;
+  const last = data.points[data.points.length - 1]?.x;
+  return nulled.some(row => x === undefined || row[x] !== last);
 }
 
 /**
@@ -290,18 +322,14 @@ export function deriveLines(
       derived.kind === 'trend' || x === undefined
         ? undefined
         : serverLineValues(rows, x, serverLineAlias(derived, window));
-    // A line the source computed is computed from the numbers it gave, the
-    // ones the projection read as null too (out of the question's dates,
-    // several currencies): a running total past one holds it, and so does
-    // every share, a moving average over it and the period after it. What
-    // the projection declares of a metric it declares of the lines drawn
-    // from it — the hole the kernel's own line would refuse (#7967).
-    const declared =
-      server !== undefined &&
-      rows.some(row => projectedNull(row, derived.metric));
+    // What the projection declares of a metric it declares of the lines
+    // the source drew from it: the hole the kernel's own running line and
+    // moving average would refuse (#7967).
     const gap =
       derivedGap(config, data, derived, cutShort, server) ??
-      (declared ? 'holes' : undefined);
+      (server && readsProjectedNull(derived, data, rows, x)
+        ? 'holes'
+        : undefined);
     if (gap) {
       gaps.push({
         kind: derived.kind,

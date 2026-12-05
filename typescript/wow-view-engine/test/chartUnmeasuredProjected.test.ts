@@ -343,8 +343,10 @@ describe('a group the rows lack, past the projection’s cut', () => {
     { day: D2, orders: 2 },
     { day: D3, orders: 3 },
   ];
+  const read = (config: Partial<AnalysisViewConfig>, totals?: RecordData[]) =>
+    cut({ chart: card, ...config }, DAYS, totals) as MetricCardData;
   const whole = (config: Partial<AnalysisViewConfig>, totals?: RecordData[]) =>
-    (cut({ chart: card, ...config }, DAYS, totals) as MetricCardData).value;
+    read(config, totals).value;
 
   it('adds up no whole over buckets the limit cut or 「只保留」 dropped', () => {
     // The whole's own query did not answer: the two days on hand are not
@@ -360,10 +362,17 @@ describe('a group the rows lack, past the projection’s cut', () => {
         },
       }),
     ).toBeNull();
+    // And says why it has none: not for want of records.
+    expect(read({ limit: 2 }).wholeUnknown).toBe(true);
   });
 
   it('adds up the buckets when they are every group, and reads the whole when it answered', () => {
     expect(whole({ limit: 3 })).toBe(6);
     expect(whole({ limit: 2 }, [{ orders: 40 }])).toBe(40);
+    expect(
+      [read({ limit: 3 }), read({ limit: 2 }, [{ orders: 40 }])].map(
+        data => data.wholeUnknown,
+      ),
+    ).toEqual([undefined, undefined]);
   });
 });

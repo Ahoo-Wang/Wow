@@ -38,6 +38,7 @@ import { AnalysisChart, ViewSurface } from '../src/ui/index.js';
 import {
   sankeyOption,
   sunburstOption,
+  treeOption,
 } from '../src/ui/charts/hierarchyOption.js';
 import { CHART_FALLBACK, type ChartTheme } from '../src/ui/charts/theme.js';
 import { analysisConfig } from './fixtures.js';
@@ -244,6 +245,77 @@ describe('a number that leaves out a group with none, in its tooltip', () => {
   });
 });
 
+type Label = (params: unknown) => string;
+const labelOf = (option: Record<string, unknown>) =>
+  (option.series as { label: { formatter: Label } }[])[0]!.label.formatter;
+
+describe('a number that leaves out a group with none, on the plot', () => {
+  it('is marked on a tree’s parent, and nowhere else', () => {
+    const data: HierarchyData = {
+      type: 'tree',
+      nodes: [
+        {
+          group: 'east',
+          value: 5,
+          path: { region: 'east' },
+          partial: true,
+          children: [
+            { group: 'south', value: 5, path: { region: 'east', wh: 'south' } },
+          ],
+        },
+      ],
+      depth: 2,
+      omitted: 1,
+      unmeasured: 1,
+    };
+    const name = labelOf(
+      treeOption(
+        data,
+        {
+          ...words,
+          spec: {
+            type: 'tree',
+            tree: { levels: ['region', 'wh'], value: 'v' },
+          },
+        },
+        theme,
+      ),
+    );
+    expect(name({ data: { id: 'h0' } })).toBe('east  5 *');
+    expect(name({ data: { id: 'h1' } })).toBe('south  5');
+  });
+
+  it('is marked on a sankey node marked partial', () => {
+    const data: SankeyData = {
+      type: 'sankey',
+      nodes: [
+        { level: 0, group: 'app', value: 5, partial: true },
+        { level: 1, group: 'card', value: 5 },
+      ],
+      links: [{ from: 0, to: 1, value: 5 }],
+      omitted: 1,
+      unmeasured: 1,
+    };
+    const name = labelOf(
+      sankeyOption(
+        data,
+        {
+          ...words,
+          spec: {
+            type: 'sankey',
+            sankey: { levels: ['channel', 'pay'], value: 'v' },
+          },
+        },
+        theme,
+      ),
+    );
+    expect([name({ dataIndex: 0 }), name({ dataIndex: 1 })]).toEqual([
+      'app  5 *',
+      'card  5',
+    ]);
+  });
+});
+
 function draw(data: ChartData, spec: ChartSpec, cutShort = false) {
   return render(
     <ViewSurface>
@@ -282,7 +354,9 @@ describe('what the drawing says over parts it left out', () => {
     const { container } = draw(
       {
         type: 'sunburst',
-        nodes: [{ group: 'east', value: 5, path: { region: 'east' } }],
+        nodes: [
+          { group: 'east', value: 5, path: { region: 'east' }, partial: true },
+        ],
         depth: 1,
         omitted: 2,
         unmeasured: 2,
@@ -297,6 +371,8 @@ describe('what the drawing says over parts it left out', () => {
     expect(notes).toContain('Shares of the groups shown');
     expect(notes).toContain('2 groups without a number are not drawn');
     expect(notes).not.toContain('not above zero');
+    // Its arcs write names, not numbers: nothing is marked.
+    expect(notes).not.toContain('marked');
   });
 
   it('reads a sankey band that leaves out a group with no number with its basis', async () => {
@@ -321,6 +397,10 @@ describe('what the drawing says over parts it left out', () => {
       return found.map(row => [...row.children].map(cell => cell.textContent));
     });
     expect(rows[0]?.[2]).toBe('5 · Of the groups with a number only');
+    expect(await noted(container, 'sankey-notes')).toEqual([
+      '1 group without a number is not drawn',
+      '* A marked number is of the groups with a number only',
+    ]);
   });
 
   it('says a pie’s share basis with no legend to say it in', async () => {

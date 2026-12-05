@@ -159,7 +159,14 @@ export function visualizationPanel({
     const gapOf: OptionsPageProps['gapOf'] =
       data &&
       (derived => {
-        const gap = draftGap(drafted, data, derived, cutShort, windows);
+        const gap = draftGap(
+          drafted,
+          data,
+          derived,
+          cutShort,
+          windows,
+          view?.rows ?? NO_ROWS,
+        );
         return gap && { gap, limit: drafted.limit };
       });
     return (

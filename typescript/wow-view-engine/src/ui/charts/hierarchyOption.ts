@@ -341,8 +341,12 @@ export function treeOption(
           formatter: ({ data: datum }: { data?: { id?: string } }) => {
             const place = partOf(datum);
             const part = place === undefined ? undefined : parts[place];
+            // A number that leaves out a group with none is marked; the
+            // mark is read over the chart (`measured-mark`).
             return part
-              ? `${part.name}  ${label(value, part.value, true)}`
+              ? `${part.name}  ${label(value, part.value, true)}${
+                  part.partial ? PARTIAL_MARK : ''
+                }`
               : '';
           },
         },
@@ -354,6 +358,13 @@ export function treeOption(
     ],
   };
 }
+
+/**
+ * After a number a tree's or sankey's node writes on the plot that leaves
+ * out a group with none (`partial`), read over the chart as
+ * `label.chart.treemap.measured-mark`.
+ */
+const PARTIAL_MARK = ' *';
 
 /** Each option node's fill, by its place, in the order drawn. */
 function flatFills(nodes: readonly object[]): string[] {
@@ -530,7 +541,7 @@ export function sankeyOption(
               spec?.sankey?.value,
               data.nodes[dataIndex]?.value,
               true,
-            )}`,
+            )}${data.nodes[dataIndex]?.partial ? PARTIAL_MARK : ''}`,
         },
         lineStyle: { curveness: 0.5 },
         emphasis: { focus: 'adjacency', lineStyle: { opacity: 0.6 } },

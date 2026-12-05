@@ -315,6 +315,10 @@ export const chartMessages = {
     '{count} groups without a number are not drawn',
   'label.chart.treemap.unmeasured-one': '1 group without a number is not drawn',
   'label.chart.treemap.measured': 'Of the groups with a number only',
+  // A tree's or sankey's node writes its number on the plot: one that
+  // leaves a group out is marked, and the mark is read over the chart.
+  'label.chart.treemap.measured-mark':
+    '* A marked number is of the groups with a number only',
   // Wow computes a percentile approximately: a box's quartiles and median
   // are, and the chart says so over itself, as the table's 「≈」 does.
   'label.chart.boxplot.approximate': 'Quartiles and median are approximate',

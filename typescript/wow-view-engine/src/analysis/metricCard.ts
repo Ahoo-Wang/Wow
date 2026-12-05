@@ -97,6 +97,13 @@ export interface MetricCardData {
    * the one the rows stopped at.
    */
   cut?: { limit: number };
+  /**
+   * Over a trend read as `whole`: the totals row did not answer and the
+   * buckets are not every group (cut by the limit, or 「只保留」 in force),
+   * so the whole has no number — `value` is null for that reason, not for
+   * want of records.
+   */
+  wholeUnknown?: true;
 }
 
 /**
@@ -205,12 +212,18 @@ export function metricCard(
     lastBefore && trend?.against === 'previous-year'
       ? yearAgo(spec.metric, lastBefore)
       : lastBefore;
+  const wholeUnknown =
+    trend !== undefined &&
+    !cut &&
+    (whole || !axis) &&
+    totals === undefined &&
+    !everyGroup(config, context);
   const headline: RecordData = !trend
     ? (rows[0] ?? {})
     : cut
       ? {}
       : whole || !axis
-        ? (totals ?? (everyGroup(config, context) ? summed(config, rows) : {}))
+        ? (totals ?? (wholeUnknown ? {} : summed(config, rows)))
         : (last?.row ?? {});
 
   const value = orNull(measure(headline, spec.metric));
@@ -252,6 +265,7 @@ export function metricCard(
     ...(last ? { period: last.period } : {}),
     ...(trend && whole ? { whole: true as const } : {}),
     ...(cut ? { cut: { limit: config.limit } } : {}),
+    ...(wholeUnknown ? { wholeUnknown: true as const } : {}),
   };
 }
 

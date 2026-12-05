@@ -258,6 +258,7 @@ export const chartZhCN = {
   'label.chart.treemap.unmeasured': '{count} 组没有数值，没有画出',
   'label.chart.treemap.unmeasured-one': '1 组没有数值，没有画出',
   'label.chart.treemap.measured': '只含有数值的组',
+  'label.chart.treemap.measured-mark': '* 标星号的数只含有数值的组',
   'label.chart.boxplot.approximate': '四分位与中位数是近似值',
   'label.chart.boxplot.omitted': '{count} 组缺少五个数，没有画出',
   'label.chart.boxplot.omitted-one': '1 组缺少五个数，没有画出',

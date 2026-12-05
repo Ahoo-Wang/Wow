@@ -333,6 +333,41 @@ describe('the way a run went, over a period nothing measured', () => {
     expect(await said(card([10, 20, 30, null]))).toContain('rising overall');
   });
 
+  it('says why a card read as the whole has no number over some of the groups', async () => {
+    const card = (wholeUnknown: boolean) =>
+      draw(
+        {
+          type: 'metric',
+          value: null,
+          trend: [
+            { x: '2026-01-01T00:00:00.000Z', value: 1 },
+            { x: '2026-01-02T00:00:00.000Z', value: 2 },
+          ],
+          whole: true,
+          ...(wholeUnknown ? { wholeUnknown: true as const } : {}),
+        },
+        {
+          type: 'metric',
+          metric: { metric: 'avg', trend: { x: 'day', headline: 'whole' } },
+        },
+      ).container;
+    const unknown = card(true);
+    const note = await waitFor(() => {
+      const found = unknown.querySelector('[data-slot="metric-whole-unknown"]');
+      expect(found).not.toBeNull();
+      return found!.textContent;
+    });
+    expect(note).toContain('only some of the groups');
+    cleanup();
+    const plain = card(false);
+    await waitFor(() =>
+      expect(plain.querySelector('[data-slot="metric-value"]')).not.toBeNull(),
+    );
+    expect(
+      plain.querySelector('[data-slot="metric-whole-unknown"]'),
+    ).toBeNull();
+  });
+
   it('reads a split’s period as no point when one of its parts has no number', async () => {
     // East and West added up: the third month's West has no number, so the
     // month's whole is not known, and is no point of the trend rather than
