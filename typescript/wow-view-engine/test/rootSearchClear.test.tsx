@@ -132,6 +132,14 @@ describe('clearing the root search', () => {
       false,
     ],
     // What is not the wrapper stays.
+    // The cost of keeping a negation wrapped: a root `not x` searched and
+    // cleared comes back as the simple tree with one negated condition.
+    [
+      'a root negation searched, then cleared',
+      withRootSearch(NOT_PAID, 'keyword', 'late'),
+      group('and', NOT_PAID),
+      false,
+    ],
     [
       'a negation beside a search',
       group('and', NOT_PAID, search('x')),

@@ -58,9 +58,18 @@ export function rootSearch(tree: FilterTree, field: string): string {
  * an `or` — `{ and: [or] }`, which removing the last condition beside the
  * group in the editor leaves — comes back from a cleared search as the bare
  * `or`: the same question, one level shallower, and a draft that differs
- * from its saved config in shape. A negation (`nor` over one condition) is
- * never unwrapped: `{ and: [not x] }` is a simple tree, and a root that
- * negates itself has no simple reading and no pill (`isSimpleTree`).
+ * from its saved config in shape.
+ *
+ * A negation (`nor` over one condition) left alone under the root `and` is
+ * the same question from the other side: `{ and: [not x] }` may have been a
+ * simple tree with one negated condition, or a root `not x` that typing
+ * wrapped. Keeping the `and` favours the common start, the simple-mode
+ * reader with one negated condition, whose tree stays simple
+ * (`isSimpleTree`; a root that negates itself has no simple reading and no
+ * pill). Its cost is a root `not x` searched and cleared, which comes back
+ * as `{ and: [not x] }`: the same filter, shown in simple mode. Unwrapping
+ * the `or` favours the other start, the advanced tree an `or` root began
+ * as. Neither choice changes what the filter matches.
  */
 export function withRootSearch(
   tree: FilterTree,
