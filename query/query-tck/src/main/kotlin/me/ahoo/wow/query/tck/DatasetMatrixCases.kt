@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.tck
 
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
@@ -21,6 +22,7 @@ import me.ahoo.wow.api.query.ContainsFilter
 import me.ahoo.wow.api.query.EndsWithFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.StartsWithFilter
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.query.tck.DatasetQueryBackendSpec.Companion.ID
@@ -68,18 +70,65 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
 
     @Test
     fun `matrix - a histogram over a decimal column at a fractional interval`() = blocking {
-        val decimals = table("matrix_decimals", DatasetColumn.Type.DECIMAL, BigDecimal("10.50"), BigDecimal("0.3"))
-        val target = target(decimals)
+        val decimals = target(
+            table("matrix_decimals", DatasetColumn.Type.DECIMAL, BigDecimal("10.50"), BigDecimal("0.3")),
+        )
+        val integers = target(table("matrix_integers", DatasetColumn.Type.INTEGER, 7L, 1L))
+        val value = QueryField(VALUE)
         matrixCell(HISTOGRAM, matrixColumn, KNOWN, EXPECTED.getValue(HISTOGRAM.key)) {
             blocking {
                 answerOf {
-                    listOf(0.07, 0.1).flatMap { interval ->
+                    // A column in decimals, an integer column too; a group over an expression in doubles.
+                    val expression = AggregationExpression.Field(value)
+                    val groups = listOf(
+                        "0.07" to AggregationGroup.Histogram(value, "bucket", 0.07),
+                        "0.1" to AggregationGroup.Histogram(value, "bucket", 0.1),
+                        "integer 0.07" to AggregationGroup.Histogram(value, "bucket", 0.07),
+                        "expression 0.07" to AggregationGroup.Histogram(null, "bucket", 0.07, expression),
+                    )
+                    groups.flatMap { (label, group) ->
+                        val target = if (label.startsWith("integer")) integers else decimals
+                        target.aggregate(
+                            AggregationQuery(groupBy = listOf(group), metrics = listOf(AggregationMetric.Count("n"))),
+                        ).map { "$label " + canonical(it) }.sorted()
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `matrix - the null group of a histogram and an expression group over a nullable column`() = blocking {
+        val nulls = DatasetTable(
+            name = "matrix_null_groups",
+            columns = listOf(
+                DatasetColumn(ID, DatasetColumn.Type.STRING),
+                DatasetColumn(TENANT, DatasetColumn.Type.STRING),
+                DatasetColumn(VALUE, DatasetColumn.Type.DECIMAL, nullable = true),
+            ),
+            rows = listOf(
+                mapOf(ID to "r1", TENANT to "t1", VALUE to BigDecimal("12")),
+                mapOf(ID to "r2", TENANT to "t1", VALUE to null),
+                mapOf(ID to "r3", TENANT to "t1"),
+                mapOf(ID to "r4", TENANT to "t1", VALUE to BigDecimal("4")),
+            ),
+        )
+        val target = target(nulls)
+        val value = QueryField(VALUE)
+        matrixCell(NULL_GROUP, matrixColumn, KNOWN, EXPECTED.getValue(NULL_GROUP.key)) {
+            blocking {
+                answerOf {
+                    listOf(
+                        "histogram" to AggregationGroup.Histogram(value, "key", 10.0),
+                        "terms" to AggregationGroup.Terms(alias = "key", expression = AggregationExpression.Field(value)),
+                    ).flatMap { (label, group) ->
                         target.aggregate(
                             AggregationQuery(
-                                groupBy = listOf(AggregationGroup.Histogram(QueryField(VALUE), "bucket", interval)),
+                                groupBy = listOf(group),
                                 metrics = listOf(AggregationMetric.Count("n")),
+                                sort = listOf(Sort(QueryField("key"), Sort.Direction.ASC)),
                             ),
-                        ).map { "$interval " + canonical(it) }.sorted()
+                        ).map { "$label " + canonical(it) }
                     }
                 }
             }
@@ -108,30 +157,38 @@ abstract class DatasetMatrixCases internal constructor() : DatasetDateBucketCase
         /** T-F2 (#7586, decided exact) on a dataset's decimal column. */
         val HISTOGRAM = QueryMatrixRow("dataset-decimal-histogram")
 
-        val ROWS = listOf(LITERALS, HISTOGRAM)
+        /** U-F3 (#7547): the NULL group of a HISTOGRAM and of an expression TERMS over a nullable column. */
+        val NULL_GROUP = QueryMatrixRow("dataset-null-group")
+
+        val ROWS = listOf(LITERALS, HISTOGRAM, NULL_GROUP)
 
         val EXPECTED: Map<String, QueryAnswer> = mapOf(
             LITERALS.key to SnapshotMatrixKnown.expected(SnapshotMatrixKnown.LITERAL_CONTROLS.key),
-            HISTOGRAM.key to SnapshotMatrixKnown.expected(SnapshotMatrixKnown.DECIMAL_HISTOGRAM.key),
+            HISTOGRAM.key to QueryAnswer.Rows(
+                listOf(
+                    "0.07 {bucket:0.28,n:1}",
+                    "0.07 {bucket:10.5,n:1}",
+                    "0.1 {bucket:0.3,n:1}",
+                    "0.1 {bucket:10.5,n:1}",
+                    "integer 0.07 {bucket:0.98,n:1}",
+                    "integer 0.07 {bucket:7,n:1}",
+                    "expression 0.07 {bucket:0.28,n:1}",
+                    "expression 0.07 {bucket:10.430000000000001,n:1}",
+                ),
+            ),
+            NULL_GROUP.key to QueryAnswer.Rows(
+                listOf(
+                    "histogram {key:null,n:2}",
+                    "histogram {key:0,n:1}",
+                    "histogram {key:10,n:1}",
+                    "terms {key:null,n:2}",
+                    "terms {key:4,n:1}",
+                    "terms {key:12,n:1}",
+                ),
+            ),
         )
 
         /** The cells that answer otherwise on `main`, each with its issue and the answer it gives there. */
-        val KNOWN: List<KnownDifference<QueryAnswer>> = listOf(
-            // The reference buckets a decimal column in doubles, as it does a snapshot's decimal field.
-            KnownDifference(
-                HISTOGRAM.key,
-                WowColumns.MEMORY,
-                7586,
-                SnapshotMatrixKnown.ENTRIES.single { it.row == SnapshotMatrixKnown.DECIMAL_HISTOGRAM.key }.answer,
-            ),
-            // ClickHouse holds Decimal(18, 2) and buckets it as toFloat64 (ClickHouseAggregationCompiler), added to
-            // #7586.
-            KnownDifference(
-                HISTOGRAM.key,
-                WowColumns.CLICKHOUSE,
-                7586,
-                SnapshotMatrixKnown.ENTRIES.single { it.row == SnapshotMatrixKnown.DECIMAL_HISTOGRAM.key }.answer,
-            ),
-        )
+        val KNOWN: List<KnownDifference<QueryAnswer>> = emptyList()
     }
 }

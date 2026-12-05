@@ -262,11 +262,14 @@ outline: deep
 
 计算值在每个后端上都是双精度，正如 `AggregationExpression` 所声明的：`expression` 过滤、基于表达式的指标或分组，以及派生指标。所以 `amount * 3 > 0.3` 会匹配 `amount` 为 0.1 的记录，因为 0.1 × 3 是 0.30000000000000004；`amount / 0.1 < 3` 会匹配 0.3。需要精确的地方（如金额），比较存储的字段，而不是计算值：在每个存储十进制数的后端上，字段与值的比较都是精确的。超出双精度范围的计算值是无值，下溢的计算值是 0；只有 PostgreSQL 例外，它会拒绝该查询（`wow.query.out-of-range`），下溢也是如此。作为常量或比较值的次正规双精度数（小于 2.2250738585072014E-308 的非零值），除 ClickHouse 外的每个后端都会计算；ClickHouse 读不了这种值，会拒绝该查询（`storage-unsupported`）。
 
-普通字段的聚合按存储的十进制数计算，只有一个后端例外：
+普通字段的聚合按存储的十进制数计算，只有存储把值存为 double 的地方例外：
 
 | 计算 | 按存储的十进制数 | 按双精度 |
 | --- | --- | --- |
 | 普通字段的 `sum`、`avg`、`min` 和 `max` | 内存、PostgreSQL、MongoDB、ClickHouse（`Decimal` 列） | Elasticsearch |
+| 普通字段上 `histogram` 的键：10.50 在 `interval` 为 0.07 时是 10.50 | 内存、PostgreSQL、MongoDB、ClickHouse（`Decimal` 或整数列） | Elasticsearch、ClickHouse（浮点列） |
+
+在 ClickHouse 上，桶需要超过 76 位数字的 `histogram` 会被拒绝（`storage-unsupported`），基于 `Int256` 或 `UInt256` 列的就是如此。在 MongoDB 上，存为 double 的字段按它的 15 位有效数字进入 `histogram`。
 
 ### 组合 {#combinators}
 
@@ -411,8 +414,8 @@ outline: deep
 
 每一行包含分组别名和指标别名。别名是一个不以 `__wow` 开头的路径段。在 MongoDB 上，指标不能以 `_id` 为别名，那是分组键所在的字段：这样的查询是 `storage-unsupported`；以 `_id` 为别名的分组照常接受。
 
-- **`elements`**：`[{"path": "state.lines", "filter": …}]` 展开一个集合，让分组和指标在它的元素上运行（至多 5 层）；此后字段相对于最内层的元素，带 `"scope": "root"` 的分组则读取记录的绝对路径。
-- **`groupBy`**：`terms`（`field` 或 `expression`，可选的 `missingKey`）、`histogram`（`field` 或 `expression`，`interval`）、`date-histogram`（`field`，`unit`：`year`、`quarter`、`month`、`week`、`day`、`hour`、`minute`、`second`，`timeZone`，`dense`）和 `date-part`（`field`，`part`：`day-of-week`、`day-of-month`、`hour-of-day`、`month-of-year`，`timeZone`，`dense`）；每个都有一个 `alias`。`dense` 填充空的桶，并要求这个分组是唯一的分组。`date-histogram` 的键是记录所在的本地 `unit` 周期在 `timeZone` 中开始的时刻（毫秒时间戳），按该周期自己的偏移：夏令时回拨重复的那个小时是两个桶，春季跳过的那个小时没有桶；沿它的 `previous` 一步走到前一个桶（带 `period` 时走到上一个周期里同一本地时间所在的桶）。有一个限制：在时区偏移的变化量不是单位整数倍的那一天（历史上以分、秒计的变化，如 Africa/Monrovia 在 1972 年的变化），各存储按自己的截断放置那天的 HOUR 与 MINUTE 的桶，可能与这条规则不同。在 ClickHouse 上，1970 年以前的每个这样的日子也是如此，多是时区从地方平太阳时的切换（如 Asia/Shanghai 在 1901-01-01 的切换）。
+- **`elements`**：`[{"path": "state.lines", "filter": …}]` 展开一个集合，让分组和指标在它的元素上运行，只取其中的对象：数组里的 `null` 或标量不是元素（至多 5 层）；此后字段相对于最内层的元素，带 `"scope": "root"` 的分组则读取记录的绝对路径。
+- **`groupBy`**：`terms`（`field` 或 `expression`，可选的 `missingKey`）、`histogram`（`field` 或 `expression`，`interval`）、`date-histogram`（`field`，`unit`：`year`、`quarter`、`month`、`week`、`day`、`hour`、`minute`、`second`，`timeZone`，`dense`）和 `date-part`（`field`，`part`：`day-of-week`、`day-of-month`、`hour-of-day`、`month-of-year`，`timeZone`，`dense`）；每个都有一个 `alias`。没有分组取值（字段的或表达式的，如除以零）的记录归入 `terms` 或 `histogram` 的 `null` 分组，在每个后端、每条路径上都如此，按指标取前 N 也不例外；`date-histogram` 与 `date-part` 不把它放进任何桶。`dense` 填充空的桶，并要求这个分组是唯一的分组。`date-histogram` 的键是记录所在的本地 `unit` 周期在 `timeZone` 中开始的时刻（毫秒时间戳），按该周期自己的偏移：夏令时回拨重复的那个小时是两个桶，春季跳过的那个小时没有桶；沿它的 `previous` 一步走到前一个桶（带 `period` 时走到上一个周期里同一本地时间所在的桶）。有一个限制：在时区偏移的变化量不是单位整数倍的那一天（历史上以分、秒计的变化，如 Africa/Monrovia 在 1972 年的变化），各存储按自己的截断放置那天的 HOUR 与 MINUTE 的桶，可能与这条规则不同。在 ClickHouse 上，1970 年以前的每个这样的日子也是如此，多是时区从地方平太阳时的切换（如 Asia/Shanghai 在 1901-01-01 的切换）。
 - **`metrics`**：`count`、`numeric`（`function`：`sum`、`avg`、`min`、`max`、`stddev`、`variance`，`expression`）、`distinct-count`（`expression`）、`percentile`（`expression`、`percentile`）、`any`（`field`）、`first` 和 `last`（`field`，`orderBy`：默认为模型的事件时间，快照上为 `lastEventTime`，事件上为 `commitTime`；在 `elements` 内必须写明，否则为 `first-last-requires-order-by`），以及 `derived`（基于其他指标的 `expression`：`metric-ref`、`constant`、`binary`、`total`、`running`、`previous`、`rank`）。除 `derived` 之外，每个指标都接收一个可选的 `filter`，只统计匹配的部分。
 - **`sort`** 指明分组别名和指标别名；没有指明的分组排在它们之后，按升序。
 - **`having`** 保留指标匹配的分组：`condition`（`metric`、`operator`、`value`）、`between`（`metric`、`lower`、`upper`）、`in`（`metric`、`values`）、`is-null`（`metric`、`negated`）、`and` 和 `or`（`operands`）。

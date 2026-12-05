@@ -20,6 +20,7 @@ import co.elastic.clients.elasticsearch._types.aggregations.CalendarInterval
 import co.elastic.clients.elasticsearch._types.aggregations.CompositeAggregationSource
 import co.elastic.clients.elasticsearch._types.aggregations.CompositeBucket
 import co.elastic.clients.elasticsearch._types.aggregations.TermsAggregateBase
+import co.elastic.clients.elasticsearch._types.query_dsl.Query
 import co.elastic.clients.util.NamedValue
 import me.ahoo.wow.elasticsearch.query.toObjectNode
 import tools.jackson.databind.node.ObjectNode
@@ -34,18 +35,65 @@ import tools.jackson.databind.node.ObjectNode
 
 internal fun innerGroupAggregationName(index: Int): String = "__wow_inner_group_$index"
 
-/** The element groups of [plan] as nested bucket aggregations, the metrics under the last, at most [size] keys each. */
+internal fun innerMissingAggregationName(index: Int): String = "__wow_inner_missing_$index"
+
+/**
+ * The element groups of [plan] as nested bucket aggregations, the metrics under the last, at most [size] keys each.
+ * Beside each group that keeps a null group, a [missingAggregation] holds it, since a bucket aggregation leaves out
+ * every document without a value (#7547).
+ */
 internal fun ElasticsearchAggregationPlan.innerGroupAggregations(
     size: Int,
     metrics: Map<String, Aggregation>,
 ): Map<String, Aggregation> {
     var aggregations = metrics
     groupSources.indices.reversed().forEach { index ->
-        aggregations = mapOf(
-            innerGroupAggregationName(index) to groupSources[index].value().toBucketAggregation(size, aggregations),
-        )
+        val source = groupSources[index].value()
+        val nested = aggregations
+        aggregations = buildMap {
+            put(innerGroupAggregationName(index), source.toBucketAggregation(size, nested))
+            source.missingAggregation(nested)?.let { put(innerMissingAggregationName(index), it) }
+        }
     }
     return aggregations
+}
+
+/**
+ * The documents without a value of a group whose composite source keeps them as the null group (`missing_bucket`), with
+ * [subAggregations]: a `terms` or `histogram` aggregation built from the source leaves them out. Null for a source that
+ * keeps no null group (a date group, a TERMS group with a missing key).
+ *
+ * One keyed `filters` bucket of the documents without the field, not a `missing` aggregation: a derived metric's
+ * `bucket_script` needs a multi-bucket parent, and Elasticsearch refuses one under a single-bucket aggregation.
+ */
+internal fun CompositeAggregationSource.missingAggregation(subAggregations: Map<String, Aggregation>): Aggregation? {
+    val field = when {
+        isTerms -> terms().takeIf { it.missingBucket() == true }?.field()
+        isHistogram -> histogram().takeIf { it.missingBucket() == true }?.field()
+        else -> null
+    } ?: return null
+    val withoutValue = Query.of { query -> query.bool { it.mustNot { not -> not.exists { e -> e.field(field) } } } }
+    return Aggregation.of { builder ->
+        builder.filters { filters -> filters.filters { it.keyed(mapOf(NULL_GROUP_KEY to withoutValue)) } }
+            .aggregations(subAggregations)
+    }
+}
+
+private const val NULL_GROUP_KEY = "_wow_null"
+
+/** The null group's bucket from its [missingAggregation], or null when no document is without a value. */
+internal fun Aggregate?.nullGroup(): KeyedBucket? =
+    this?.filters()?.buckets()?.keyed()?.get(NULL_GROUP_KEY)?.takeIf { it.docCount() > 0 }
+        ?.let { KeyedBucket(null, it.docCount(), it.aggregations()) }
+
+/** [buckets] in key order with [nullGroup] among them: first ascending and last descending, as a composite orders it. */
+internal fun CompositeAggregationSource.withNullGroup(
+    buckets: List<KeyedBucket>,
+    nullGroup: KeyedBucket?
+): List<KeyedBucket> {
+    if (nullGroup == null) return buckets
+    val order = if (isTerms) terms().order() else histogram().order()
+    return if (order == SortOrder.Desc) buckets + nullGroup else listOf(nullGroup) + buckets
 }
 
 /**
@@ -114,7 +162,9 @@ private fun ElasticsearchAggregationPlan.collectInnerRows(
     rows: MutableList<ObjectNode>,
 ) {
     val alias = groupSources[index].name()
-    aggregations.getValue(innerGroupAggregationName(index)).keyedBuckets(alias, size).forEach { bucket ->
+    val buckets = aggregations.getValue(innerGroupAggregationName(index)).keyedBuckets(alias, size)
+    val nullGroup = aggregations[innerMissingAggregationName(index)].nullGroup()
+    groupSources[index].value().withNullGroup(buckets, nullGroup).forEach { bucket ->
         val bucketKey = key + (alias to bucket.key)
         if (index + 1 < groupSources.size) {
             collectInnerRows(bucket.aggregations, index + 1, bucketKey, size, rows)

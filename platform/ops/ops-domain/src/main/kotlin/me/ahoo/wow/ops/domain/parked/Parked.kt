@@ -22,6 +22,7 @@ import me.ahoo.wow.api.ledger.Ledger
 import me.ahoo.wow.ops.api.parked.ActionRefused
 import me.ahoo.wow.ops.api.parked.ApplyRetrySpec
 import me.ahoo.wow.ops.api.parked.ApplyRetrySpecRequested
+import me.ahoo.wow.ops.api.parked.EntryAggregate
 import me.ahoo.wow.ops.api.parked.MarkRecoverable
 import me.ahoo.wow.ops.api.parked.MarkRecoverableRequested
 import me.ahoo.wow.ops.api.parked.ParkedEntry
@@ -37,15 +38,16 @@ import me.ahoo.wow.ops.api.parked.SkipRequested
 import java.time.Instant
 
 /**
- * One service's entry of one parked aggregate, its id a hash of the entry's service, subscription and aggregate
- * (`Ledger.parkedId`): the read model of the owning service's failure ledger, and where an operator acts on it.
+ * One service's entry of one parked aggregate, its id a hash of the entry's service, context, subscription and
+ * aggregate (`Ledger.parkedId`): the read model of the owning service's failure ledger, and where an operator acts on it.
  *
  * - **Records**: the owning service publishes the entry as it stands ([RecordParked]), again on every scan, and that
  *   it is resolved ([RecordResolved]). A record that says what the entry holds already changes nothing, so the scans
  *   leave the log as it is; a record of a parking at or before the latest one resolved (one a scan sent before the
  *   resolution, delivered after it), and one published before the record the entry holds, change nothing either.
- *   A record whose service, subscription and aggregate do not hash to the entry's id, or that names another entry
- *   than the one recorded under that id, is refused ([ParkedRejections.MISMATCHED]): two entries never merge.
+ *   A record, the parking or the resolution, whose service, context, subscription and aggregate do not hash to the
+ *   entry's id, or that names another entry than the one recorded under that id, is refused
+ *   ([ParkedRejections.MISMATCHED]): two entries never merge.
  * - **Actions**: [Retry], [Skip], [MarkRecoverable] and [ApplyRetrySpec] record the operator's request
  *   ([RetryRequested], ...), which [ParkedOperationSaga] sends to the owning service; what came of it arrives as the
  *   service's next record, or, when the service refuses the request, as the saga's [RecordActionRefused]
@@ -62,30 +64,37 @@ import java.time.Instant
 class Parked(private val state: ParkedState) {
     fun onCommand(command: Command<RecordParked>): ParkedRecorded? {
         val entry = command.body.entry
-        rejectMismatched(command.ref.id, entry)
+        rejectMismatched(command.ref.id, entry.service, entry.context, entry.subscription, entry.aggregate)
         return recorded(entry)
     }
 
     /**
-     * Refuses a record that is not this entry's: its fields hash to another id than [id] (`Ledger.parkedId`), or the
-     * entry recorded under [id] is another one, which only a hash collision could bring.
+     * Refuses a record that is not this entry's, whichever record it is: the [service], [context], [subscription] and
+     * [aggregate] it names hash to another id than [id] (`Ledger.parkedId`), or the entry recorded under [id] is
+     * another one, which only a hash collision could bring.
      */
-    private fun rejectMismatched(id: String, entry: ParkedEntry) {
+    private fun rejectMismatched(
+        id: String,
+        service: String,
+        context: String,
+        subscription: String,
+        aggregate: EntryAggregate,
+    ) {
         val named = runCatching {
-            Ledger.parkedId(entry.service, entry.context, entry.subscription, entry.aggregate.toRef())
+            Ledger.parkedId(service, context, subscription, aggregate.toRef())
         }.getOrElse { reject(ParkedRejections.INVALID, it.message ?: "Not a ledger entry.") }
         if (named != id) {
             reject(
                 ParkedRejections.MISMATCHED,
-                "The entry of ${entry.service}'s ${entry.subscription} on ${entry.aggregate.toRef()} is named $named, " +
+                "The entry of $service's $subscription on ${aggregate.toRef()} is named $named, " +
                     "not $id: it is recorded under its own id.",
             )
         }
-        if (state.service.isNotEmpty() && !state.names(entry)) {
+        if (state.service.isNotEmpty() && !state.names(service, context, subscription, aggregate)) {
             reject(
                 ParkedRejections.MISMATCHED,
                 "$id records ${state.service}'s ${state.subscription} on ${state.aggregate.toRef()}, not " +
-                    "${entry.service}'s ${entry.subscription} on ${entry.aggregate.toRef()}.",
+                    "$service's $subscription on ${aggregate.toRef()}.",
             )
         }
     }
@@ -102,13 +111,14 @@ class Parked(private val state: ParkedState) {
     }
 
     /**
-     * Resolves the entry: the parking the resolution names ([command]`.resolution.failedAt`), or, undated, the one it
-     * holds. A resolution of a parking older than the one recorded, or of one resolved already, changes nothing; one of
-     * a later parking than the one resolved (its record never arrived, or not yet) is recorded, so that parking's late
-     * record changes nothing either.
+     * Resolves the entry: the parking the resolution names ([command]`.body.resolution.failedAt`), or, undated, the one
+     * it holds. A resolution of another entry is refused, as a parking record of one is. A resolution of a parking older
+     * than the one recorded, or of one resolved already, changes nothing; one of a later parking than the one resolved
+     * (its record never arrived, or not yet) is recorded, so that parking's late record changes nothing either.
      */
-    fun onCommand(command: RecordResolved): ParkedResolved? {
-        val resolution = command.resolution
+    fun onCommand(command: Command<RecordResolved>): ParkedResolved? {
+        val resolution = command.body.resolution
+        with(resolution) { rejectMismatched(command.ref.id, service, context, subscription, aggregate) }
         val failedAt = resolution.failedAt
         val stale = if (failedAt == null) {
             state.resolved

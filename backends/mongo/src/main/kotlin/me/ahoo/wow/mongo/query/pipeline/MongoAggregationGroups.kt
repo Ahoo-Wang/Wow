@@ -28,6 +28,8 @@ import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.query.schema.Temporal
 import org.bson.Document
 import org.bson.conversions.Bson
+import org.bson.types.Decimal128
+import java.math.BigDecimal
 import java.time.ZoneId
 import java.time.ZoneOffset
 
@@ -40,29 +42,52 @@ import java.time.ZoneOffset
  */
 internal fun AggregationGroup.compile(admitted: AdmittedQuery<*>, index: Int): Pair<Bson?, Any> = when (this) {
     is AggregationGroup.Terms -> null to termsKey(admitted, index)
-    is AggregationGroup.Histogram -> {
-        val computed = expression?.let { numericParticipation(it, nullGuarded = true, admitted).first }
-        val input = computed ?: scalarOrSingleton("\$${admitted.path(checkNotNull(field))}")
-        null to Document(
-            "\$let",
-            Document("vars", Document("value", input)).append(
-                "in",
-                Document(
-                    "\$cond",
-                    listOf(
-                        Document("\$isNumber", "\$\$value"),
-                        Document(
-                            "\$multiply",
-                            listOf(Document("\$floor", Document("\$divide", listOf("\$\$value", interval))), interval),
-                        ),
-                        null,
-                    ),
-                ),
-            ),
-        )
-    }
+    is AggregationGroup.Histogram ->
+        null to (expression?.let { histogramKey(it.toMongoExpression(admitted)) } ?: decimalHistogramKey(admitted))
     is AggregationGroup.DateHistogram -> dateHistogramKey(admitted)
     is AggregationGroup.DatePart -> datePartKey(admitted)
+}
+
+/** An expression's bucket, in doubles: `floor(value / interval) * interval`, `null` without a value. */
+private fun AggregationGroup.Histogram.histogramKey(input: Any): Any = Document(
+    "\$let",
+    Document("vars", Document("value", input)).append(
+        "in",
+        Document(
+            "\$cond",
+            listOf(
+                Document("\$isNumber", "\$\$value"),
+                Document(
+                    "\$multiply",
+                    listOf(Document("\$floor", Document("\$divide", listOf("\$\$value", interval))), interval),
+                ),
+                null,
+            ),
+        ),
+    ),
+)
+
+/**
+ * A field's bucket in decimals, as the reference computes it (#7586): `value - ((value mod step) + step) mod step`,
+ * exact in Decimal128 for an integer, a decimal or a double alike, with the step the interval's shortest decimal text.
+ * A value that is not a number forms the `null` bucket.
+ */
+private fun AggregationGroup.Histogram.decimalHistogramKey(admitted: AdmittedQuery<*>): Any {
+    val step = Decimal128(BigDecimal.valueOf(interval))
+    val value = scalarOrSingleton("\$${admitted.path(checkNotNull(field))}")
+    val decimal = Document("\$toDecimal", "\$\$value")
+    val signed = Document("\$mod", listOf(decimal, step))
+    val remainder = Document("\$mod", listOf(Document("\$add", listOf(signed, step)), step))
+    return Document(
+        "\$let",
+        Document("vars", Document("value", value)).append(
+            "in",
+            Document(
+                "\$cond",
+                listOf(Document("\$isNumber", "\$\$value"), Document("\$subtract", listOf(decimal, remainder)), null),
+            ),
+        ),
+    )
 }
 
 /**
@@ -107,7 +132,8 @@ internal fun termsValue(index: Int): String = "__wow_terms_$index"
 
 /** A terms key: the expression's value, or the field's value (one of them, unwound), `null` or the missing key without. */
 private fun AggregationGroup.Terms.termsKey(admitted: AdmittedQuery<*>, index: Int): Any {
-    expression?.let { return numericParticipation(it, nullGuarded = true, admitted).first }
+    // An expression's key is its double, a bare field's too, as the reference keys it.
+    expression?.let { return it.toMongoExpression(admitted) }
     val value = if (multiValued(admitted)) "\$${termsValue(index)}" else "\$${admitted.path(checkNotNull(field))}"
     // A missing key is a value: `$literal` keeps one starting with `$` from reading a field.
     return Document("\$ifNull", listOf(value, missingKey?.let { Document("\$literal", it) }))

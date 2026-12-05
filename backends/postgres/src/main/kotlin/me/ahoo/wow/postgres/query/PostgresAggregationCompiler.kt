@@ -139,9 +139,11 @@ internal class PostgresAggregationCompiler(
                 "(floor($value / ${interval()}) * ${interval()})"
             } else {
                 val value = compiler.typed(groupField(compiler, group)).first
-                val interval = BigDecimal.valueOf(group.interval)
-                "(floor($value / ${parameters.bind(SqlParameter.Numeric(interval))}) * " +
-                    "${parameters.bind(SqlParameter.Numeric(interval))})"
+
+                // The value less its floored remainder: `mod` is exact, where `floor(value / step)` rounds the
+                // quotient to a scale first. Each `?` binds its own value: the step is bound three times.
+                fun step() = parameters.bind(SqlParameter.Numeric(BigDecimal.valueOf(group.interval)))
+                "($value - mod(mod($value, ${step()}) + ${step()}, ${step()}))"
             }
         }
         is AggregationGroup.DateHistogram -> {
