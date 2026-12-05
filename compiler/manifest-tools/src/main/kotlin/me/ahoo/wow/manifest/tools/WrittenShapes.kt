@@ -75,8 +75,8 @@ internal object WrittenShapes {
         "${ANNOTATION}JsonTypeInfo" to setOf(Shape.UNION),
         "${ANNOTATION}JsonUnwrapped" to setOf(Shape.UNWRAPPED),
         "${ANNOTATION}JsonValue" to setOf(Shape.VALUE),
+        // `@JsonDeserialize(as = …)` is read through the introspector, which names it (the class a value is read as).
         "${DATABIND}JsonAppend" to setOf(Shape.OPEN_OBJECT),
-        "${DATABIND}JsonDeserialize" to emptySet(),
         "${DATABIND}JsonSerialize" to setOf(Shape.VALUE),
     )
 

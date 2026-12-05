@@ -68,6 +68,10 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     /** Each object's index, by the serializer met (the same instance) and its type. */
     private val foundBy = HashMap<Triple<JavaType, AnnotatedMember?, Boolean>, ValueSerializer<*>?>()
     private val refs = IdentityHashMap<ValueSerializer<*>, MutableMap<JavaType, Int>>()
+    private val growing = GrowingTypes()
+
+    /** How many times Jackson's stack ended as it built for this walk ([built]). */
+    private var overflows = 0
 
     /** The names an unwrapped value's properties take in the owner's place, while the walk is in one. */
     private var unwrapping: NameTransformer = NameTransformer.NOP
@@ -93,13 +97,22 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     ): Node {
         if (typed != null) return unionOf(type, typed, property)
         // Written as its runtime class, unless the property gave it a serializer of its own.
-        if (isOpenHierarchy(type) && (serializer == null || isPlain(serializer, type))) {
-            val leaves = leavesOf(type.rawClass, property)
+        val open = isOpenHierarchy(type) && (serializer == null || isPlain(serializer, type))
+        if (open) {
+            // Its named subtypes; else the one class the reader reads it as, which reads back whatever was written.
+            val leaves = leavesOf(type.rawClass, property).ifEmpty { readAs(type, property) }
             if (leaves.isNotEmpty()) return Node.Union(type, null, branchesOf(type, leaves, null, property))
         }
+        // Jackson would build another type at each level of it, each deeper, until its stack ends.
+        if (growing.isGrowing(type.rawClass)) return Node.Unknown(type, "", "a type whose arguments grow at each level")
         // Contextual, as the writer writes a value: a class's own format (an array's shape) applies.
+        val before = overflows
         val found = serializer ?: found(type, property, content = true)
-            ?: return Node.Unknown(type, "", "the writer finds no serializer of it")
+            ?: return Node.Unknown(type, "", if (overflows != before) WRITER_OVERFLOWED else NO_SERIALIZER)
+        // Not the abstract type's own getters: the writer writes each value as its own class, which none names.
+        if (open && found is BeanSerializerBase) {
+            return Node.Unknown(type, found.javaClass.name, "an abstract type no subtype of which is named")
+        }
         return classed(type, found, property)
     }
 
@@ -110,17 +123,12 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
      */
     private fun found(type: JavaType, property: BeanProperty?, content: Boolean = false): ValueSerializer<*>? =
         foundBy.getOrPut(Triple(type, property?.member, content)) {
-            try {
-                attempt {
-                    when {
-                        property == null -> writing.findRootValueSerializer(type)
-                        content -> writing.findContentValueSerializer(type, property)
-                        else -> writing.findPrimaryPropertySerializer(type, property)
-                    }
+            built {
+                when {
+                    property == null -> writing.findRootValueSerializer(type)
+                    content -> writing.findContentValueSerializer(type, property)
+                    else -> writing.findPrimaryPropertySerializer(type, property)
                 }
-            } catch (refused: StackOverflowError) {
-                // Jackson's own refusal of a type whose arguments grow at each level, as it resolves them.
-                null
             }
         }
 
@@ -297,6 +305,22 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         return (listOf(type).filterNot(::isAbstract) + subtypes.flatMap { leavesOf(it, seen) }).distinct()
     }
 
+    /**
+     * The class the reader reads a value of abstract [type] as, at [property]: `@JsonDeserialize(as = …)` on the
+     * property, then on the class it names or on [type]'s. None where it names none, an abstract class or a class that
+     * is no subtype: Jackson reads such a value nowhere (it cannot construct it, or refuses to narrow the type).
+     */
+    private fun readAs(type: JavaType, property: BeanProperty?): List<Class<*>> {
+        val reads = reading.config
+        val refined = attempt {
+            val byProperty = property?.member
+                ?.let { reads.annotationIntrospector.refineDeserializationType(reads, it, type) } ?: type
+            val annotated = reads.classIntrospectorInstance().introspectClassAnnotations(byProperty)
+            reads.annotationIntrospector.refineDeserializationType(reads, annotated, byProperty)
+        } ?: return emptyList()
+        return listOf(refined.rawClass).filter { it != type.rawClass && !isAbstract(it) }
+    }
+
     /** Whether [type] is an application's abstract class or interface, whose values are written as their own classes. */
     private fun isOpenHierarchy(type: JavaType): Boolean {
         val raw = type.rawClass
@@ -310,12 +334,13 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         // The object met at this position: the same class has another where a property gave it a serializer of its own.
         val met = refs.getOrPut(serializer) { HashMap() }
         met[type]?.let { return Node.Bean(type, it) }
+        // Not the root's, which a type id's reader wraps: the bean's own reader. One Jackson refuses to build, by an
+        // exception or by its stack ending, reads no property.
+        val deserializer = built { reading.findContextualValueDeserializer(type, null) } as? BeanDeserializerBase
         val ref = objects.size
         objects += null
         met[type] = ref
         val writes = writing.introspectBeanDescription(type).findProperties()
-        // Not the root's, which a type id's reader wraps: the bean's own reader.
-        val deserializer = attempt { reading.findContextualValueDeserializer(type, null) } as? BeanDeserializerBase
         val reads = reading.introspectBeanDescription(type).findProperties()
         val shapes = objectShapesOf(serializer, writes + reads)
         val (unwrappedCreators, named) = settablesOf(deserializer).partition { it.name.startsWith(UNWRAPPED_CREATOR) }
@@ -324,6 +349,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
         var anyGetter: String? = null
         val appended = mutableListOf<String>()
         val properties = mutableListOf<Node.Property>()
+        val paired = HashSet<String>()
         // A bean serializer holds its writers as bean property writers, whatever its iterator's type says.
         for (written in serializer.properties().asSequence().filterIsInstance<BeanPropertyWriter>()) {
             when (written) {
@@ -333,12 +359,13 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
                     // Inside an unwrapped value, a writer is renamed: its definition's name is the one the reader reads.
                     val read = settable[definitionOf(written, writes)?.name ?: written.name]
                         ?: unwrappedCreators.firstOrNull { written.isUnwrapping && it.type == written.type }
+                    read?.let { paired += it.name }
                     properties += writtenOf(written, read, builder, writes, reads)
                 }
             }
         }
-        val names = properties.mapTo(HashSet()) { it.internalName } + properties.map { it.name }
-        settable.values.filter { it.name !in names }.forEach { properties += readOf(it, builder, writes, reads) }
+        // What the reader sets under a name no writer is paired with, though it may share a written one's member.
+        settable.values.filter { it.name !in paired }.forEach { properties += readOf(it, builder, writes, reads) }
         val open = if (anyGetter != null || appended.isNotEmpty()) Node.Open(anyGetter, appended) else null
         objects[ref] =
             Node.Object(type, properties, open, deserializer?.hasAnySetter() == true, readsProperties(deserializer), shapes)
@@ -549,6 +576,24 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             type.rawClass.isAnnotationPresent(Sensitive::class.java)
     }
 
+    /**
+     * What Jackson builds in [block], a serializer or a deserializer, or null where it refuses to: by an exception, or
+     * by overflowing its own stack on a class that holds a type whose arguments grow ([GrowingTypes]), as it resolves
+     * the serializers of a final class's properties and every property's deserializer at once, a level deeper each
+     * time. An overflow is counted ([overflows]) and both mappers' caches are cleared: Jackson caches a serializer
+     * before it resolves it and keeps it when the resolution fails, so a later walk would find it half built.
+     */
+    // The one error caught, at the two calls that build: anywhere else, an error is a walk gone wrong.
+    @Suppress("SwallowedException")
+    private inline fun <T> built(block: () -> T): T? = try {
+        attempt(block)
+    } catch (refused: StackOverflowError) {
+        overflows++
+        writer.clearCaches()
+        reader.clearCaches()
+        null
+    }
+
     /** [block]'s answer, or null where Jackson refuses to build what it asks. */
     // An exception only: an error (a stack overflow among them) is a walk gone wrong, which fails loudly.
     @Suppress("TooGenericExceptionCaught", "SwallowedException")
@@ -563,5 +608,8 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
 
         /** The name Jackson gives a creator's parameter it unwraps (`@JsonUnwrapped`), its index after it. */
         const val UNWRAPPED_CREATOR = "@JsonUnwrapped"
+
+        const val NO_SERIALIZER = "the writer finds no serializer of it"
+        const val WRITER_OVERFLOWED = "the writer's stack ends as it builds a serializer of it"
     }
 }
