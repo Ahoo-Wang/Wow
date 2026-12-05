@@ -49,6 +49,7 @@ import java.util.ServiceLoader
 import java.util.concurrent.ConcurrentHashMap
 import javax.naming.NameNotFoundException
 import javax.naming.NamingException
+import javax.naming.ServiceUnavailableException
 import javax.naming.directory.InitialDirContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -207,9 +208,10 @@ data class SrvRecord(val priority: Int, val weight: Int, val port: Int, val targ
  * waits for it, so a peer holds one blocked thread at most, and a peer not reached while it runs is not looked up
  * again at once.
  *
- * Each of a peer's warnings is logged once, apart from the others: a lookup that finds no record (naming the keys that
- * place the records), one that fails (naming the failure: the configuration may be right), and one that does not
- * answer.
+ * A peer's warnings are logged apart from one another: a lookup that finds no record (naming the keys that place the
+ * records) and one that does not answer, each once for the peer's life; a lookup that fails (naming the failure, which
+ * says what went wrong, not keys to set), once per outage, which a lookup the resolver answers, with records or without,
+ * ends.
  */
 internal class DnsPeerTargets(
     private val template: String,
@@ -246,6 +248,11 @@ internal class DnsPeerTargets(
             if (warned.add(kind)) logger.warn(message)
         }
 
+        /** The resolver answered: an outage, if one was warned of, is over, and the next one is warned of again. */
+        fun answered() {
+            warned.remove(Warning.FAILED)
+        }
+
         /** The lookup under way, or the last one; under [lock]. */
         @Volatile
         var underWay: Deferred<List<SrvRecord>>? = null
@@ -256,7 +263,7 @@ internal class DnsPeerTargets(
         fun fresh(): Boolean = looked?.let { it.elapsedNow() < REFRESH } == true
     }
 
-    /** A peer's warnings, each logged once: no record found, a lookup that failed, one that did not answer. */
+    /** A peer's warnings: no record found, a lookup that failed, one that did not answer. */
     private enum class Warning { NO_RECORD, FAILED, SLOW }
 
     override suspend fun targetsOf(service: String, context: String): List<URI> {
@@ -278,10 +285,11 @@ internal class DnsPeerTargets(
                 } else {
                     peer.warnOnce(Warning.FAILED) {
                         "The SRV lookup of $name, the internal port of peer $service (context $context), failed " +
-                            "($failure): $kept."
+                            "(${failure.message}): $kept."
                     }
                 }
             } else {
+                peer.answered()
                 val targets = found.sortedWith(compareBy<SrvRecord> { it.priority }.thenByDescending { it.weight })
                     .map { URI.create("http://${NodeAddress.of(it.target.trimEnd('.'), it.port)}") }
                 if (targets.isNotEmpty()) {
@@ -376,23 +384,33 @@ class JndiSrvLookup(
     private val ndots: Int = ndots(resolvConf)
 
     /**
-     * The records of the first of [name]'s [candidates] that has some. A candidate whose query fails does not stop the
-     * others, as a resolver goes on past it; when none has records and one failed, the lookup fails with the first
-     * failure, the others suppressed in it, since a name it could not read may hold them.
+     * The records of the first of [name]'s [candidates] that has some. A candidate the resolver answers with a server
+     * failure (SERVFAIL, the provider's [ServiceUnavailableException]) does not stop the others, as the node's resolver
+     * goes on past it; when none has records, the lookup fails, since a name it could not read may hold them, even
+     * when the others answered that they have none. Any other failure (a resolver that refuses, does not answer or is
+     * not there) ends the lookup at once, as it ends the resolver's: the next candidates would ask the same resolver.
+     * A failure names the candidates that failed, the first one's failure its cause. The candidates are tried within
+     * one lookup, which its peer awaits within the lookup's one bound however many it tries ([DnsPeerTargets]).
      */
     override fun srv(name: String): List<SrvRecord> {
-        var failure: NamingException? = null
+        val failed = mutableListOf<Pair<String, NamingException>>()
         for (candidate in candidates(name)) {
             val records = try {
                 query(candidate)
-            } catch (failed: NamingException) {
-                if (failure == null) failure = failed else failure.addSuppressed(failed)
+            } catch (failure: ServiceUnavailableException) {
+                failed += candidate to failure
                 continue
+            } catch (failure: NamingException) {
+                failed += candidate to failure
+                break
             }
             if (records.isNotEmpty()) return records
         }
-        failure?.let { throw it }
-        return emptyList()
+        if (failed.isEmpty()) return emptyList()
+        val (_, first) = failed.first()
+        throw NamingException("${first.explanation}, asking ${failed.joinToString { it.first }}").apply {
+            rootCause = first
+        }
     }
 
     /** The names [name] is tried as, in order. */
@@ -415,7 +433,8 @@ class JndiSrvLookup(
          * The SRV records of the absolute [name], as the JDK's DNS provider finds them, from the node's DNS servers
          * unless [settings] names others (`java.naming.provider.url`); none when the resolver answers that the name has
          * none or does not exist. Any other answer, or none (a resolver that refuses, fails or does not answer), is a
-         * failure, thrown as the provider's [NamingException]: it is no answer about the records.
+         * failure, thrown as the provider's [NamingException]: it is no answer about the records. An answer the provider
+         * takes as one (a truncated answer whose retry over TCP failed) is read as it came.
          */
         @JvmOverloads
         fun records(name: String, settings: Map<String, String> = emptyMap()): List<SrvRecord> = try {

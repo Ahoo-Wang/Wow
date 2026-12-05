@@ -38,6 +38,9 @@ import org.junit.jupiter.api.io.TempDir
 import org.springframework.beans.factory.support.StaticListableBeanFactory
 import org.springframework.context.support.StaticApplicationContext
 import org.springframework.mock.env.MockEnvironment
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.URI
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
@@ -314,9 +317,11 @@ class DnsPeerDiscoveryTest {
 
     @Test
     fun `the JDK's DNS should fail where no server answers, not find no record`() {
-        // A DNS server on a loopback port nothing listens on: the lookup fails at once, without the network.
+        // A DNS server on a loopback port the test held and let go, where nothing listens: the lookup fails at once on
+        // the port's refusal, without the network or a timeout.
+        val port = DatagramSocket(InetSocketAddress(InetAddress.getLoopbackAddress(), 0)).use { it.localPort }
         val silent = mapOf(
-            "java.naming.provider.url" to "dns://127.0.0.1:1",
+            "java.naming.provider.url" to "dns://127.0.0.1:$port",
             "com.sun.jndi.dns.timeout.initial" to "100",
             "com.sun.jndi.dns.timeout.retries" to "1",
         )

@@ -20,6 +20,7 @@ import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -32,16 +33,26 @@ import java.net.InetSocketAddress
 import java.net.SocketException
 import java.net.URI
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import javax.naming.CommunicationException
 import javax.naming.NamingException
+import javax.naming.OperationNotSupportedException
+import javax.naming.ServiceUnavailableException
 import kotlin.io.path.writeText
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TestTimeSource
+import kotlin.time.TimeSource
 
 /**
  * The rule of a peer's SRV lookup's outcome ([DnsPeerTargets], [JndiSrvLookup]): a lookup that fails is told apart from
  * one that finds no records (#8020). The JDK's provider answers no records only when the resolver says the name has
  * none or does not exist; a resolver that refuses, fails or is not there is a failure. A failure keeps the targets
- * found last and warns once of its own, leaving the no-record warning, which names the keys to set, unused.
+ * found last and warns of its own, once per outage, leaving the no-record warning, which names the keys to set, unused.
+ * Of the search candidates, a server failure lets the next be tried, any other failure ends the lookup, all within the
+ * lookup's one bound.
  */
 class DnsLookupFailureTest {
     /** What one lookup meets. */
@@ -57,23 +68,29 @@ class DnsLookupFailureTest {
 
         /** The JDK's provider against a port where no resolver listens. */
         data object NoResolver : Answer
+
+        /** A resolver that does not answer: the lookup blocks until the test ends, or [HANG] at most. */
+        data object Silent : Answer
     }
 
     /** One of a peer's warnings, by what its message says. */
     enum class Warning(val says: String) {
         FAILED("failed ("),
         NO_RECORD("No SRV record"),
+        SLOW("did not answer within"),
     }
 
     /**
-     * A row: the peer's lookups meet [answers] in order, its records growing stale between them; the last request
-     * answers [targets], and the peer has logged [warnings], in order.
+     * A row: the peer's lookups meet [answers] in order, its records growing stale between them, then [again] more
+     * requests come before they are stale; the last request answers [targets], and the peer has logged [warnings], in
+     * order.
      */
     class Row(
         private val name: String,
         val answers: List<Answer>,
         val targets: List<URI>,
         val warnings: List<Warning>,
+        val again: Int = 0,
     ) {
         override fun toString(): String = name
     }
@@ -86,6 +103,7 @@ class DnsLookupFailureTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
     fun `a lookup that fails should keep the targets found last and warn of its own, not as no record`(row: Row) {
+        val release = CountDownLatch(1)
         val lookups = AtomicInteger()
         val lookup = SrvLookup { name ->
             when (val answer = row.answers[lookups.getAndIncrement()]) {
@@ -95,7 +113,10 @@ class DnsLookupFailureTest {
                     resolver.rcode = answer.rcode
                     jdk(resolver.url).srv(name)
                 }
-                Answer.NoResolver -> jdk(NO_RESOLVER).srv(name)
+                Answer.NoResolver -> jdk(noResolver()).srv(name)
+                Answer.Silent -> emptyList<SrvRecord>().also {
+                    release.await(HANG.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                }
             }
         }
         val clock = TestTimeSource()
@@ -104,18 +125,26 @@ class DnsLookupFailureTest {
             lookup,
             namespace = "default",
             clock = clock,
+            lookupTimeout = LOOKUP_BOUND,
         )
-        val logged = warningsOf {
-            var answered: List<URI> = emptyList()
-            repeat(row.answers.size) {
-                answered = runBlocking { targets.targetsOf(SERVICE, SERVICE) }
-                clock += DnsPeerTargets.REFRESH
+        val logged = try {
+            warningsOf {
+                var answered: List<URI> = emptyList()
+                row.answers.indices.forEach { index ->
+                    if (index > 0) clock += DnsPeerTargets.REFRESH
+                    answered = runBlocking { targets.targetsOf(SERVICE, SERVICE) }
+                }
+                repeat(row.again) { answered = runBlocking { targets.targetsOf(SERVICE, SERVICE) } }
+                answered.assert().containsExactlyElementsOf(row.targets)
             }
-            answered.assert().containsExactlyElementsOf(row.targets)
+        } finally {
+            release.countDown()
         }
         lookups.get().assert().describedAs("the lookups").isEqualTo(row.answers.size)
-        logged.map { message -> Warning.entries.single { message.contains(it.says) } }.assert()
-            .describedAs("the warnings: %s", logged).containsExactlyElementsOf(row.warnings)
+        val kinds = logged.map { message -> Warning.entries.single { message.contains(it.says) } }
+        kinds.assert().describedAs("the warnings: %s", logged).containsExactlyElementsOf(row.warnings)
+        // A failure's warning names the failure, not keys to set.
+        logged.filter { it.contains(Warning.FAILED.says) }.forEach { it.assert().doesNotContain("wow.peer") }
     }
 
     @ParameterizedTest(name = "{0}")
@@ -128,25 +157,84 @@ class DnsLookupFailureTest {
         val asked = mutableListOf<String>()
         val lookup = JndiSrvLookup(resolvConf) { name ->
             asked += name
-            row.answers.getValue(name) ?: throw NamingException("$name failed")
+            when (val answer = row.answers.getValue(name)) {
+                is Candidate.Has -> answer.records
+                is Candidate.Fails -> throw answer.failure(name)
+            }
         }
         if (row.records == null) {
             val failure = assertThrows<NamingException> { lookup.srv("x") }
-            failure.message.assert().isEqualTo("${row.failedFirst} failed")
+            val failedNames = asked.filter { row.answers.getValue(it) is Candidate.Fails }
+            failure.message.assert().isEqualTo("${row.failedFirst} failed, asking ${failedNames.joinToString()}")
+            failure.rootCause.message.assert().isEqualTo("${row.failedFirst} failed")
         } else {
             lookup.srv("x").assert().isEqualTo(row.records)
         }
         asked.assert().isEqualTo(lookup.candidates("x").take(row.asked))
     }
 
+    @Test
+    fun `a lookup that goes on past a server failure should stay inside the peer's lookup bound`(@TempDir dir: Path) {
+        val release = CountDownLatch(1)
+        val asked = ConcurrentLinkedQueue<String>()
+        // The peer's name, without a dot, is tried under the search domain, then as given.
+        val resolvConf = dir.resolve("resolv.conf").apply { writeText("search a.example\n") }
+        val lookup = JndiSrvLookup(resolvConf) { name ->
+            asked += name
+            if (asked.size == 1) throw ServiceUnavailableException("$name failed")
+            // The next candidate's resolver does not answer.
+            release.await(HANG.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+            listOf(NODE)
+        }
+        val targets = DnsPeerTargets(
+            "{service}",
+            lookup,
+            clock = TestTimeSource(),
+            lookupTimeout = LOOKUP_BOUND,
+        )
+        try {
+            val started = TimeSource.Monotonic.markNow()
+            runBlocking { targets.targetsOf(SERVICE, SERVICE) }.assert().isEmpty()
+            started.elapsedNow().assert().describedAs("the caller's wait").isLessThan(BOUND)
+            asked.toList().assert().describedAs("the names asked").containsExactly("$SERVICE.a.example", SERVICE)
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `the JDK's provider should fail apart by kind, and answer no record only when the resolver says so`() {
+        fun records(url: String) = JndiSrvLookup.records("_internal._tcp.x.example.", settingsOf(url))
+        resolver.rcode = SERVFAIL
+        assertThrows<ServiceUnavailableException> { records(resolver.url) }
+        resolver.rcode = REFUSED
+        assertThrows<OperationNotSupportedException> { records(resolver.url) }
+        assertThrows<CommunicationException> { records(noResolver()) }
+        resolver.rcode = NXDOMAIN
+        records(resolver.url).assert().isEmpty()
+        resolver.rcode = 0
+        records(resolver.url).assert().isEmpty()
+    }
+
+    /** What one search candidate meets. */
+    sealed interface Candidate {
+        /** The resolver answers [records], none when empty. */
+        data class Has(val records: List<SrvRecord>) : Candidate
+
+        /** The resolver fails the candidate with [failure]. */
+        data class Fails(val failure: (name: String) -> NamingException) : Candidate {
+            override fun toString(): String = failure("x").javaClass.simpleName
+        }
+    }
+
     /**
-     * A row of [JndiSrvLookup.srv] over the candidates of `x` (`x.a.example`, `x.b.example`, `x`): each answers its
-     * records, or fails where null; the lookup answers [records] after asking the first [asked], or fails, with the
-     * failure of [failedFirst], where [records] is null.
+     * A row of [JndiSrvLookup.srv] over the candidates of `x` (`x.a.example`, `x.b.example`, `x`), each meeting its
+     * answer; the lookup answers [records] after asking the first [asked], or fails, with the failure of
+     * [failedFirst], where [records] is null.
      */
     class CandidateRow(
         private val name: String,
-        val answers: Map<String, List<SrvRecord>?>,
+        val answers: Map<String, Candidate>,
         val records: List<SrvRecord>?,
         val asked: Int,
         val failedFirst: String? = null,
@@ -192,8 +280,22 @@ class DnsLookupFailureTest {
     companion object {
         private const val SERVICE = "eshop-ordering"
 
-        /** A DNS server on a loopback port nothing listens on: the lookup fails at once, without the network. */
-        private const val NO_RESOLVER = "dns://127.0.0.1:1"
+        private val LOOKUP_BOUND = 300.milliseconds
+
+        /** What a caller waits at most: the lookup's bound, with room for a slow machine. */
+        private val BOUND = 2_000.milliseconds
+
+        /** How long a lookup that does not answer blocks: past [BOUND], so a caller that waits for it shows. */
+        private val HANG = 4_000.milliseconds
+
+        /**
+         * A DNS server on a loopback port the test held and let go, where nothing listens: the lookup fails at once on
+         * the port's refusal, without the network or a timeout.
+         */
+        private fun noResolver(): String {
+            val port = DatagramSocket(InetSocketAddress(InetAddress.getLoopbackAddress(), 0)).use { it.localPort }
+            return "dns://127.0.0.1:$port"
+        }
 
         private val NODE = SrvRecord(0, 100, 9093, "192-168-0-1.eshop-ordering-cluster.default.svc.cluster.local.")
         private val NODE_URI = URI.create("http://192-168-0-1.eshop-ordering-cluster.default.svc.cluster.local:9093")
@@ -204,15 +306,14 @@ class DnsLookupFailureTest {
 
         /** The JDK's provider, asking [url], with no search domain. */
         private fun jdk(url: String): JndiSrvLookup = JndiSrvLookup(Path.of("absent-resolv.conf")) {
-            JndiSrvLookup.records(
-                it,
-                mapOf(
-                    "java.naming.provider.url" to url,
-                    "com.sun.jndi.dns.timeout.initial" to "100",
-                    "com.sun.jndi.dns.timeout.retries" to "1",
-                ),
-            )
+            JndiSrvLookup.records(it, settingsOf(url))
         }
+
+        private fun settingsOf(url: String) = mapOf(
+            "java.naming.provider.url" to url,
+            "com.sun.jndi.dns.timeout.initial" to "100",
+            "com.sun.jndi.dns.timeout.retries" to "1",
+        )
 
         /** The messages [DnsPeerTargets] warned of while [block] ran. */
         private fun warningsOf(block: () -> Unit): List<String> {
@@ -228,8 +329,16 @@ class DnsLookupFailureTest {
         }
 
         @JvmStatic
-        fun rows(): List<Row> = listOf(
-            Row("#8020 a custom lookup that fails", listOf(Answer.Fails), emptyList(), listOf(Warning.FAILED)),
+        fun rows(): List<Row> = outages() + jdkRows()
+
+        /** The rows of a custom lookup's outcomes over a peer's life. */
+        private fun outages(): List<Row> = listOf(
+            Row(
+                "#8020 a first lookup that fails answers no target, as on main, and warns of the failure",
+                listOf(Answer.Fails),
+                emptyList(),
+                listOf(Warning.FAILED),
+            ),
             Row(
                 "#8020 a lookup that fails keeps the targets found last and leaves the no-record warning unused",
                 listOf(Answer.Found(listOf(NODE)), Answer.Fails, Answer.Found(emptyList())),
@@ -237,11 +346,46 @@ class DnsLookupFailureTest {
                 listOf(Warning.FAILED, Warning.NO_RECORD),
             ),
             Row(
-                "#8020 a peer's failures warn once",
-                listOf(Answer.Fails, Answer.Fails),
+                "#8020 one outage warns once, however many refreshes it lasts",
+                listOf(Answer.Fails, Answer.Fails, Answer.Fails),
                 emptyList(),
                 listOf(Warning.FAILED),
             ),
+            Row(
+                "#8020 a peer that recovers warns again at its next outage, keeping the targets found",
+                listOf(Answer.Fails, Answer.Found(listOf(NODE)), Answer.Fails),
+                listOf(NODE_URI),
+                listOf(Warning.FAILED, Warning.FAILED),
+            ),
+            Row(
+                "an answer with no record ends an outage too",
+                listOf(Answer.Fails, Answer.Found(emptyList()), Answer.Fails),
+                emptyList(),
+                listOf(Warning.FAILED, Warning.NO_RECORD, Warning.FAILED),
+            ),
+            Row(
+                "a failure is not looked up again before its records are stale",
+                listOf(Answer.Fails),
+                emptyList(),
+                listOf(Warning.FAILED),
+                again = 2,
+            ),
+            Row(
+                "a failure and a lookup that does not answer warn apart",
+                listOf(Answer.Fails, Answer.Silent),
+                emptyList(),
+                listOf(Warning.FAILED, Warning.SLOW),
+            ),
+            Row(
+                "the no-record warning stays once for the peer's life",
+                listOf(Answer.Found(emptyList()), Answer.Found(listOf(NODE)), Answer.Found(emptyList())),
+                listOf(NODE_URI),
+                listOf(Warning.NO_RECORD),
+            ),
+        )
+
+        /** The rows of the JDK's provider, against a resolver on loopback or none. */
+        private fun jdkRows(): List<Row> = listOf(
             Row(
                 "#8020 the JDK's provider against a resolver that refuses",
                 listOf(Answer.Resolver(REFUSED)),
@@ -284,37 +428,64 @@ class DnsLookupFailureTest {
         private const val B = "x.b.example"
         private const val X = "x"
 
+        private val SERVFAIL_ = Candidate.Fails { ServiceUnavailableException("$it failed") }
+        private val NO_ANSWER = Candidate.Fails { CommunicationException("$it failed") }
+        private val REFUSAL = Candidate.Fails { OperationNotSupportedException("$it failed") }
+        private val NONE = Candidate.Has(emptyList())
+        private val RECORDS = Candidate.Has(listOf(NODE))
+
         @JvmStatic
         fun candidates(): List<CandidateRow> = listOf(
             CandidateRow(
-                "#8020 a candidate that fails does not stop the one that has the records",
-                mapOf(A to null, B to listOf(NODE), X to emptyList()),
+                "#8020 a candidate the resolver fails does not stop the one that has the records",
+                mapOf(A to SERVFAIL_, B to RECORDS, X to NONE),
                 listOf(NODE),
                 2,
             ),
             CandidateRow(
-                "#8020 a candidate that fails among none that has records fails the lookup",
-                mapOf(A to emptyList(), B to null, X to emptyList()),
+                "#8020 a server failure among candidates that have no record fails the lookup",
+                mapOf(A to NONE, B to SERVFAIL_, X to NONE),
                 null,
                 3,
                 B,
             ),
             CandidateRow(
-                "candidates that fail fail the lookup with the first failure",
-                mapOf(A to null, B to null, X to emptyList()),
+                "server failures fail the lookup with the first",
+                mapOf(A to SERVFAIL_, B to SERVFAIL_, X to NONE),
                 null,
                 3,
                 A,
             ),
             CandidateRow(
+                "a candidate the resolver does not answer ends the lookup, the others not asked",
+                mapOf(A to NO_ANSWER, B to RECORDS, X to NONE),
+                null,
+                1,
+                A,
+            ),
+            CandidateRow(
+                "a candidate the resolver does not answer after a server failure ends the lookup, naming both",
+                mapOf(A to SERVFAIL_, B to NO_ANSWER, X to RECORDS),
+                null,
+                2,
+                A,
+            ),
+            CandidateRow(
+                "a candidate the resolver refuses ends the lookup, the others not asked",
+                mapOf(A to NONE, B to REFUSAL, X to RECORDS),
+                null,
+                2,
+                B,
+            ),
+            CandidateRow(
                 "candidates that have none have no record",
-                mapOf(A to emptyList(), B to emptyList(), X to emptyList()),
+                mapOf(A to NONE, B to NONE, X to NONE),
                 emptyList(),
                 3,
             ),
             CandidateRow(
                 "the first candidate that has records answers",
-                mapOf(A to listOf(NODE), B to null, X to emptyList()),
+                mapOf(A to RECORDS, B to SERVFAIL_, X to NONE),
                 listOf(NODE),
                 1,
             ),
