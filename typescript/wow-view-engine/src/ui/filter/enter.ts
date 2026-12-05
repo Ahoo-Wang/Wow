@@ -12,6 +12,7 @@
  */
 
 import type { KeyboardEvent } from 'react';
+import { isComposingKey } from '../kit/composing.js';
 
 /**
  * Whether this is a press of Enter the filter editor may act on at all.
@@ -20,7 +21,8 @@ import type { KeyboardEvent } from 'react';
  * for reasons that have nothing to do with which control was focused:
  *
  * - one an IME is using to accept the characters being composed, which is
- *   not a press of Enter at all as far as the user is concerned;
+ *   not a press of Enter at all as far as the user is concerned
+ *   (`isComposingKey`);
  * - one held with a modifier, which is some other shortcut — very possibly
  *   the host page's, and the host cannot get it back from a control that
  *   swallowed it.
@@ -32,6 +34,6 @@ import type { KeyboardEvent } from 'react';
  */
 export function isPlainEnter(event: KeyboardEvent<HTMLElement>): boolean {
   if (event.key !== 'Enter') return false;
-  if (event.nativeEvent.isComposing) return false;
+  if (isComposingKey(event)) return false;
   return !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
 }

@@ -49,6 +49,7 @@ import type { MessageKey } from '../kit/messages.js';
 import { keptKey, useViewMessages } from '../kit/MessagesProvider.js';
 import { DialogContent } from '../kit/popups.js';
 import type { FinalFocus } from '../kit/focus.js';
+import { isComposingKey } from '../kit/composing.js';
 
 /**
  * What the form needs of the save commands: which audiences a create may go
@@ -335,7 +336,9 @@ function SaveAsForm({
             onFocus={event => event.currentTarget.select()}
             onChange={event => setNext(event.target.value)}
             onKeyDown={event => {
-              if (event.key === 'Enter' && !stopped) submit();
+              // A word still being composed is the input method's.
+              if (event.key !== 'Enter' || isComposingKey(event)) return;
+              if (!stopped) submit();
             }}
           />
         </Field>

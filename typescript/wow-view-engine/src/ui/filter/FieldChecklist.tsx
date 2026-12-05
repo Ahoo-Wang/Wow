@@ -49,6 +49,7 @@ import { FOCUSABLE, isBarred } from '../kit/focus.js';
 import { PopoverContent } from '../kit/popups.js';
 import { conditionAt, ownerOf } from './conditionFocus.js';
 import { Truncated } from '../kit/Truncated.js';
+import { isComposingKey } from '../kit/composing.js';
 
 /**
  * The fields of a group, as a grid of checkboxes to tick rather than a menu
@@ -362,6 +363,9 @@ function searchKey(
   held: ReadonlyMap<string, unknown>,
   toggle: ((field: FieldDefinition, ticked: boolean) => void) | null,
 ) {
+  // While a word is being composed, Enter accepts it and the arrows walk
+  // the candidates: the input method's keys, not the list's.
+  if (isComposingKey(event)) return;
   if (event.key === 'ArrowDown') {
     const first = firstControl(
       event.currentTarget
