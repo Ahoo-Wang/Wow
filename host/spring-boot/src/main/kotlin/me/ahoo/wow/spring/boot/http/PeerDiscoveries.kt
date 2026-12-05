@@ -285,7 +285,7 @@ internal class DnsPeerTargets(
                 } else {
                     peer.warnOnce(Warning.FAILED) {
                         "The SRV lookup of $name, the internal port of peer $service (context $context), failed " +
-                            "(${failure.message}): $kept."
+                            "(${failure.message ?: failure.javaClass.simpleName}): $kept."
                     }
                 }
             } else {
@@ -385,11 +385,12 @@ class JndiSrvLookup(
 
     /**
      * The records of the first of [name]'s [candidates] that has some. A candidate the resolver answers with a server
-     * failure (SERVFAIL, the provider's [ServiceUnavailableException]) does not stop the others, as the node's resolver
+     * failure (SERVFAIL, the provider's [ServiceUnavailableException]) does not stop the others, as glibc's resolver
      * goes on past it; when none has records, the lookup fails, since a name it could not read may hold them, even
      * when the others answered that they have none. Any other failure (a resolver that refuses, does not answer or is
      * not there) ends the lookup at once, as it ends the resolver's: the next candidates would ask the same resolver.
-     * A failure names the candidates that failed, the first one's failure its cause. The candidates are tried within
+     * A failure names the first failure, with its own cause, and the candidates that failed; its cause is that first
+     * failure. The candidates are tried within
      * one lookup, which its peer awaits within the lookup's one bound however many it tries ([DnsPeerTargets]).
      */
     override fun srv(name: String): List<SrvRecord> {
@@ -408,9 +409,8 @@ class JndiSrvLookup(
         }
         if (failed.isEmpty()) return emptyList()
         val (_, first) = failed.first()
-        throw NamingException("${first.explanation}, asking ${failed.joinToString { it.first }}").apply {
-            rootCause = first
-        }
+        val why = listOfNotNull(first.explanation ?: first.javaClass.simpleName, first.rootCause).joinToString(": ")
+        throw NamingException("$why, asking ${failed.joinToString { it.first }}").apply { rootCause = first }
     }
 
     /** The names [name] is tried as, in order. */

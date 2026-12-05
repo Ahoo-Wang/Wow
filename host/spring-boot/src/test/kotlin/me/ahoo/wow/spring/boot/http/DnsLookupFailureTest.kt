@@ -31,6 +31,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -165,7 +166,8 @@ class DnsLookupFailureTest {
         if (row.records == null) {
             val failure = assertThrows<NamingException> { lookup.srv("x") }
             val failedNames = asked.filter { row.answers.getValue(it) is Candidate.Fails }
-            failure.message.assert().isEqualTo("${row.failedFirst} failed, asking ${failedNames.joinToString()}")
+            val why = row.why ?: "${row.failedFirst} failed"
+            failure.message.assert().isEqualTo("$why, asking ${failedNames.joinToString()}")
             failure.rootCause.message.assert().isEqualTo("${row.failedFirst} failed")
         } else {
             lookup.srv("x").assert().isEqualTo(row.records)
@@ -203,6 +205,42 @@ class DnsLookupFailureTest {
     }
 
     @Test
+    fun `a lookup that does not answer should not end an outage`() {
+        val release = CountDownLatch(1)
+        val exited = CountDownLatch(1)
+        val lookups = AtomicInteger()
+        val lookup = SrvLookup {
+            if (lookups.incrementAndGet() == 2) {
+                // Does not answer within the bound, then fails: still the outage.
+                try {
+                    release.await(HANG.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+                } finally {
+                    exited.countDown()
+                }
+            }
+            throw NamingException("DNS is down")
+        }
+        val clock = TestTimeSource()
+        val targets = DnsPeerTargets("{service}", lookup, clock = clock, lookupTimeout = LOOKUP_BOUND)
+        val logged = try {
+            warningsOf {
+                runBlocking { targets.targetsOf(SERVICE, SERVICE) }
+                clock += DnsPeerTargets.REFRESH
+                runBlocking { targets.targetsOf(SERVICE, SERVICE) }
+                release.countDown()
+                exited.await()
+                clock += DnsPeerTargets.REFRESH
+                // The lookup left running is awaited, or a new one fails: a failure of the same outage either way.
+                runBlocking { targets.targetsOf(SERVICE, SERVICE) }
+            }
+        } finally {
+            release.countDown()
+        }
+        logged.map { message -> Warning.entries.single { message.contains(it.says) } }.assert()
+            .describedAs("the warnings: %s", logged).containsExactly(Warning.FAILED, Warning.SLOW)
+    }
+
+    @Test
     fun `the JDK's provider should fail apart by kind, and answer no record only when the resolver says so`() {
         fun records(url: String) = JndiSrvLookup.records("_internal._tcp.x.example.", settingsOf(url))
         resolver.rcode = SERVFAIL
@@ -230,7 +268,7 @@ class DnsLookupFailureTest {
     /**
      * A row of [JndiSrvLookup.srv] over the candidates of `x` (`x.a.example`, `x.b.example`, `x`), each meeting its
      * answer; the lookup answers [records] after asking the first [asked], or fails, with the failure of
-     * [failedFirst], where [records] is null.
+     * [failedFirst], where [records] is null, saying [why] (by default that failure's message).
      */
     class CandidateRow(
         private val name: String,
@@ -238,6 +276,7 @@ class DnsLookupFailureTest {
         val records: List<SrvRecord>?,
         val asked: Int,
         val failedFirst: String? = null,
+        val why: String? = null,
     ) {
         override fun toString(): String = name
     }
@@ -429,7 +468,9 @@ class DnsLookupFailureTest {
         private const val X = "x"
 
         private val SERVFAIL_ = Candidate.Fails { ServiceUnavailableException("$it failed") }
-        private val NO_ANSWER = Candidate.Fails { CommunicationException("$it failed") }
+        private val NO_ANSWER = Candidate.Fails {
+            CommunicationException("$it failed").apply { rootCause = SocketTimeoutException("timed out") }
+        }
         private val REFUSAL = Candidate.Fails { OperationNotSupportedException("$it failed") }
         private val NONE = Candidate.Has(emptyList())
         private val RECORDS = Candidate.Has(listOf(NODE))
@@ -462,6 +503,7 @@ class DnsLookupFailureTest {
                 null,
                 1,
                 A,
+                "$A failed: java.net.SocketTimeoutException: timed out",
             ),
             CandidateRow(
                 "a candidate the resolver does not answer after a server failure ends the lookup, naming both",
