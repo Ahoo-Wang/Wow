@@ -205,7 +205,8 @@ internal class PostgresLogAppender(
                 val appended = try {
                     appendTaken(connection, parts, group, refusals, marks) { sent = true }
                 } catch (failure: PSQLException) {
-                    // A table is gone: the statement ran nothing ([withTable]); make sure of them again, once.
+                    // A table is gone, the statement ran nothing ([withTable]): make sure of them again, once. After a
+                    // partition at a time committed some, those are appended again and answered AlreadyCommitted.
                     if (failure.sqlState != UNDEFINED_TABLE) throw failure
                     group.map { it.stream.ref.type }.distinct().filter { it !in refusals }
                         .forEach { catalog.forget(it.name, catalog.tableOf(connection, it)) }
