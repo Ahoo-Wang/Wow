@@ -18,7 +18,10 @@ import me.ahoo.wow.manifest.tools.UnwrittenReads.KeptAtMain
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.COMMAND_BODY
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.WOW_JSON
+import me.ahoo.wow.manifest.tools.UnwrittenReadsModelMainRows.NOTHING
+import me.ahoo.wow.manifest.tools.UnwrittenReadsModelMainRows.SAME
 import me.ahoo.wow.spi.json.CommandBodyJson
+import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
@@ -42,301 +45,66 @@ class UnwrittenReadsModelTest {
 
     companion object {
         private const val PACKAGE = "me.ahoo.wow.manifest.tools."
-        private const val KNOCK = "a constructor parameter of UnwrittenReadsTest\$Knock"
+        internal const val KNOCK = "a constructor parameter of UnwrittenReadsTest\$Knock"
+        private const val CARD = "a constructor parameter of WoCard"
 
-        /** The fixtures on which `main` found nothing on either writer, nor does the model. */
-        private val NOTHING: List<Class<*>> = listOf(
-            UrUnwrapped::class.java,
-            UrDelegating::class.java,
-            UrHoldsReadAsSecret::class.java,
-            UrPaid::class.java,
-            UrHoldsNarrowed::class.java,
-            UrBag::class.java,
-            UrHoldsTag::class.java,
-            UrHoldsPrivatelyGrowing::class.java,
-            UrHoldsWrittenAs::class.java,
-            // Read unwrapped in its owner's place and written nowhere on an event: a loss for step 4 (see the body).
-            WoUnwrappedWriteOnly::class.java,
-            CsAmount::class.java,
-            CsBean::class.java,
-            CsByArray::class.java,
-            CsByDeduction::class.java,
-            CsByExisting::class.java,
-            CsByProperty::class.java,
-            CsByWrapper::class.java,
-            CsCircle::class.java,
-            CsCode::class.java,
-            CsContainer::class.java,
-            CsEnum::class.java,
-            CsHolder::class.java,
-            CsIgnoral::class.java,
-            CsInclusion::class.java,
-            CsObjectIdentity::class.java,
-            CsOpenObject::class.java,
-            CsReference::class.java,
-            CsRename::class.java,
-            CsSealedUnion::class.java,
-            CsShape::class.java,
-            CsShapeFormat::class.java,
-            CsSquare::class.java,
-            CsTags::class.java,
-            CsTree::class.java,
-            CsUnion::class.java,
-            CsUnwrapped::class.java,
-            CsValue::class.java,
-            CsView::class.java,
-            CsViewed::class.java,
-            CsWideBean::class.java,
-            CsWritten::class.java,
-            HsReadArray::class.java,
-            HsReadList::class.java,
-            HsReadMapValue::class.java,
-            HsReadProperty::class.java,
-            HsReadReference::class.java,
-            HsReadTypeArgument::class.java,
-            UnwrittenReadsTest.Account::class.java,
-            UnwrittenReadsTest.Coded::class.java,
-            UnwrittenReadsTest.CodedReader::class.java,
-            UnwrittenReadsTest.Computed::class.java,
-            UnwrittenReadsTest.Delegated::class.java,
-            UnwrittenReadsTest.Entries::class.java,
-            UnwrittenReadsTest.Ignored::class.java,
-            UnwrittenReadsTest.Listed::class.java,
-            WmAnimal::class.java,
-            WmBeanKeyed::class.java,
-            WmBuilt::class.java,
-            WmCat::class.java,
-            WmConflict::class.java,
-            WmContexts::class.java,
-            WmDelegated::class.java,
-            WmEmpty::class.java,
-            WmEnums::class.java,
-            WmFormats::class.java,
-            WmIncluded::class.java,
-            WmIterables::class.java,
-            WmKinds::class.java,
-            WmLeakChild::class.java,
-            WmLeakMid::class.java,
-            WmLeakOuter::class.java,
-            WmMaybeKeyed::class.java,
-            WmMid::class.java,
-            WmNoneFilter::class.java,
-            WmOpenMid::class.java,
-            WmOpenOne::class.java,
-            WmOpenTwo::class.java,
-            WmOthers::class.java,
-            WmOuter::class.java,
-            WmOuterOpen::class.java,
-            WmPlain::class.java,
-            WmPlainA::class.java,
-            WmPlainB::class.java,
-            WmPlainHolder::class.java,
-            WmPlainWriter::class.java,
-            WmReadOnly::class.java,
-            WmSelfWritten::class.java,
-            WmSensitive::class.java,
-            WmSetterless::class.java,
-            WmTree::class.java,
-            WmTwice::class.java,
-            WmTwo::class.java,
-            WmUnwrappedField::class.java,
-            WmUnwrappedVar::class.java,
-        )
-
-        /** `main`'s answers that stand. */
-        private val SAME: List<Row> = listOf(
-            // Kept as main walked: below an array-shaped object, a platform object at its holder's path; and where a
-            // mechanism keeps main's answer (`STEP_4`): behind a write-only property, through an `Iterable`'s argument.
-            Row(UrIterableBoxes::class.java, COMMAND_BODY, listOf("knocks.value.pin, $KNOCK")),
-            Row(UrIterableBoxes::class.java, WOW_JSON, listOf("knocks.value.pin, $KNOCK")),
-            Row(
-                UrHoldsIgnoredDeeper::class.java,
-                WOW_JSON,
-                listOf("box.secret, a constructor parameter of UrIgnoredDeeper"),
-            ),
-            Row(UrHoldsSingle::class.java, COMMAND_BODY, listOf("held<Only>.knock.pin, $KNOCK")),
-            Row(UrHoldsSingle::class.java, WOW_JSON, listOf("held<Only>.knock.pin, $KNOCK")),
-            Row(UrListAs::class.java, WOW_JSON, listOf("items[].kept, a setter of UrField")),
-            Row(UrDelegatingBeside::class.java, WOW_JSON, listOf("pin, a constructor parameter of UrDelegatingBeside")),
-            Row(UrBehindWriteOnly::class.java, WOW_JSON, listOf("knock, a constructor parameter of UrBehindWriteOnly")),
-            Row(
-                UrArrayShaped::class.java,
-                COMMAND_BODY,
-                listOf("knock.pin, $KNOCK")
-            ),
-            Row(
-                UrArrayShaped::class.java,
-                WOW_JSON,
-                listOf("knock.pin, $KNOCK")
-            ),
-            Row(
-                UrIterable::class.java,
-                COMMAND_BODY,
-                listOf("knocks.pin, $KNOCK")
-            ),
-            Row(
-                UrIterable::class.java,
-                WOW_JSON,
-                listOf("knocks.pin, $KNOCK")
-            ),
-            Row(
-                UrPair::class.java,
-                COMMAND_BODY,
-                listOf("pair.pin, $KNOCK")
-            ),
-            Row(UrPair::class.java, WOW_JSON, listOf("pair.pin, $KNOCK")),
-            Row(Auth.Mfa::class.java, WOW_JSON, listOf("primary.secret, a constructor parameter of Auth\$Password")),
-            Row(CardPin::class.java, WOW_JSON, listOf("pin, a setter of CardPin")),
-            Row(Credential.Pin::class.java, WOW_JSON, listOf("code, a constructor parameter of Credential\$Pin")),
-            Row(CsAccess::class.java, WOW_JSON, listOf("w, a constructor parameter of CsAccess")),
-            Row(CsChild::class.java, COMMAND_BODY, listOf("parent, a constructor parameter of CsChild")),
-            Row(CsChild::class.java, WOW_JSON, listOf("parent, a constructor parameter of CsChild")),
-            Row(
-                CsManagedReference::class.java,
-                COMMAND_BODY,
-                listOf("child.parent, a constructor parameter of CsChild")
-            ),
-            Row(CsManagedReference::class.java, WOW_JSON, listOf("child.parent, a constructor parameter of CsChild")),
-            Row(Lock.Keyed::class.java, WOW_JSON, listOf("key, a constructor parameter of Lock\$Keyed")),
-            Row(
-                Login::class.java,
-                WOW_JSON,
-                listOf("auth<Mfa>.primary.secret, a constructor parameter of Auth\$Password")
-            ),
-            Row(Payment.Card::class.java, WOW_JSON, listOf("cvv, a constructor parameter of Payment\$Card")),
-            Row(SplitNamesPin::class.java, COMMAND_BODY, listOf("pin, a setter of SplitNamesPin")),
-            Row(SplitNamesPin::class.java, WOW_JSON, listOf("pin, a setter of SplitNamesPin")),
-            Row(Tender.ByCard::class.java, WOW_JSON, listOf("card.number, a constructor parameter of TenderCard")),
-            Row(
-                UnwrittenReadsTest.Bag::class.java,
-                COMMAND_BODY,
-                listOf("the entries the @JsonAnySetter of UnwrittenReadsTest\$Bag reads")
-            ),
-            Row(
-                UnwrittenReadsTest.Bag::class.java,
-                WOW_JSON,
-                listOf("the entries the @JsonAnySetter of UnwrittenReadsTest\$Bag reads")
-            ),
-            Row(
-                UnwrittenReadsTest.Bagged::class.java,
-                COMMAND_BODY,
-                listOf("bag, the entries the @JsonAnySetter of UnwrittenReadsTest\$Bag reads")
-            ),
-            Row(
-                UnwrittenReadsTest.Bagged::class.java,
-                WOW_JSON,
-                listOf("bag, the entries the @JsonAnySetter of UnwrittenReadsTest\$Bag reads")
-            ),
-            Row(
-                UnwrittenReadsTest.Batch::class.java,
-                COMMAND_BODY,
-                listOf("knocks[].pin, $KNOCK")
-            ),
-            Row(
-                UnwrittenReadsTest.Batch::class.java,
-                WOW_JSON,
-                listOf("knocks[].pin, $KNOCK")
-            ),
-            Row(
-                UnwrittenReadsTest.Built::class.java,
-                COMMAND_BODY,
-                listOf("pin, a property of its builder UnwrittenReadsTest\$Built\$Builder")
-            ),
-            Row(
-                UnwrittenReadsTest.Built::class.java,
-                WOW_JSON,
-                listOf("pin, a property of its builder UnwrittenReadsTest\$Built\$Builder")
-            ),
-            Row(
-                UnwrittenReadsTest.FieldRead::class.java,
-                COMMAND_BODY,
-                listOf("code, a field of UnwrittenReadsTest\$FieldRead")
-            ),
-            Row(
-                UnwrittenReadsTest.FieldRead::class.java,
-                WOW_JSON,
-                listOf("code, a field of UnwrittenReadsTest\$FieldRead")
-            ),
-            Row(
-                UnwrittenReadsTest.Hidden::class.java,
-                COMMAND_BODY,
-                listOf("pin, a constructor parameter of UnwrittenReadsTest\$Hidden")
-            ),
-            Row(
-                UnwrittenReadsTest.Hidden::class.java,
-                WOW_JSON,
-                listOf("pin, a constructor parameter of UnwrittenReadsTest\$Hidden")
-            ),
-            Row(
-                UnwrittenReadsTest.Holder::class.java,
-                COMMAND_BODY,
-                listOf("knock.pin, $KNOCK")
-            ),
-            Row(
-                UnwrittenReadsTest.Holder::class.java,
-                WOW_JSON,
-                listOf("knock.pin, $KNOCK")
-            ),
-            Row(
-                UnwrittenReadsTest.Knock::class.java,
-                COMMAND_BODY,
-                listOf("pin, $KNOCK")
-            ),
-            Row(
-                UnwrittenReadsTest.Knock::class.java,
-                WOW_JSON,
-                listOf("pin, $KNOCK")
-            ),
-            Row(
-                UnwrittenReadsTest.Pinned::class.java,
-                WOW_JSON,
-                listOf("pin, a constructor parameter of UnwrittenReadsTest\$Pinned")
-            ),
-            Row(
-                UnwrittenReadsTest.Plain::class.java,
-                COMMAND_BODY,
-                listOf("pin, a constructor parameter of UnwrittenReadsTest\$Plain")
-            ),
-            Row(
-                UnwrittenReadsTest.Plain::class.java,
-                WOW_JSON,
-                listOf("pin, a constructor parameter of UnwrittenReadsTest\$Plain")
-            ),
-            Row(
-                UnwrittenReadsTest.SetOnly::class.java,
-                COMMAND_BODY,
-                listOf("pin, a setter of UnwrittenReadsTest\$SetOnly")
-            ),
-            Row(
-                UnwrittenReadsTest.SetOnly::class.java,
-                WOW_JSON,
-                listOf("pin, a setter of UnwrittenReadsTest\$SetOnly")
-            ),
-            Row(WmAnySetter::class.java, COMMAND_BODY, listOf("the entries the @JsonAnySetter of WmAnySetter reads")),
-            Row(WmAnySetter::class.java, WOW_JSON, listOf("the entries the @JsonAnySetter of WmAnySetter reads")),
-            // Read as the class it is read as, which reads a value it writes none of.
-            Row(UrField::class.java, WOW_JSON, listOf("kept, a setter of UrField")),
-            Row(UrHoldsField::class.java, WOW_JSON, listOf("field.kept, a setter of UrField")),
-            Row(UrHoldsBareFieldAs::class.java, WOW_JSON, listOf("field.kept, a setter of UrBareField")),
+        /**
+         * The abstract `WoHeld`, read `as` `WoCard`, written as itself (`@JsonSerialize(typing = STATIC)`, by the property
+         * or by its holder class) where a property or a list holds it, and its path there. Each holds it where its
+         * static typing does not depend on the serializer Jackson built first; an `Optional`'s does (a test of its own).
+         */
+        private val STATIC_HELD: List<Pair<Class<*>, String>> = listOf(
+            WoStaticHolder::class.java to "held",
+            WoStaticHolders::class.java to "held[]",
+            WoStaticClass::class.java to "held",
+            WoBothHolders::class.java to "static[]",
         )
 
         /**
          * The other tests' types whose walk `main` ended in a stack overflow, each a type whose arguments grow at each
-         * level or one that holds or is written as one.
+         * level or one that holds or is written as one. In a build each overflows first in a check that runs before
+         * this one ([StoredQueryTypes] on an event, [NestedUnwrapping] on a command), so the build's answer is `main`'s.
          */
         private val GROWING: List<Class<*>> = listOf(
+            GtAutoDetected::class.java,
+            GtBaseNode::class.java,
+            GtConverted::class.java,
             GtCycleA::class.java,
             GtCycleB::class.java,
             GtCycleC::class.java,
+            GtElementsWhole::class.java,
+            GtHoldsOverridden::class.java,
+            GtListed::class.java,
+            GtRefWhole::class.java,
+            GtRefWrittenOnly::class.java,
+            GtRefined::class.java,
+            GtSubNode::class.java,
             GtSuper::class.java,
             GtThroughAnnotated::class.java,
             GtThroughIsMethod::class.java,
             GtThroughSuper::class.java,
             GtThroughWildcard::class.java,
+            GtTypedBase::class.java,
+            GtTypedSub::class.java,
+            GtWrittenOnly::class.java,
+            GtWrittenOnlyWhole::class.java,
+            GtWrittenWhole::class.java,
+            WgContextual::class.java,
+            WgHoldsQuiet::class.java,
+            WgHoldsTyped::class.java,
+            WgLoop::class.java,
+            WgQuiet::class.java,
+            WgTyped::class.java,
+            WgTypedLeaf::class.java,
+            WgTypedList::class.java,
             WoDeep::class.java,
             WoDeepHolder::class.java,
             WoGrowsA::class.java,
             WoGrowsB::class.java,
+            WoHoldsCustom::class.java,
+            WoHoldsNest::class.java,
+            WoNest::class.java,
+            WoNest.Leaf::class.java,
             WoWrittenAsDeep::class.java,
         )
 
@@ -378,6 +146,16 @@ class UnwrittenReadsModelTest {
          * - a concrete class listing a subtype with no type id (`UrHoldsListedParent`), which Jackson writes as the
          *   value's own class and reads as the declared class only, and an abstract class whose named subtype reads its
          *   value through its own constructor (`UrHoldsNamedParent`): `main` judged classes Jackson does not read there;
+         * - a type whose arguments grow only through a builder's property (`GtBuilt`), a creator's parameter of an
+         *   ignored type (`GtCreatesIgnoredType`) or an `Optional` only read (`GtReadRefWhole`), which `main` refused
+         *   for that member: the model says unknown, and step 4 refuses it as unknown;
+         * - a field Jackson reads no more than it writes, its type `@JsonIgnoreType` (`GtHoldsIgnoredType`) or left out
+         *   by the class's `@JsonIncludeProperties` (`GtOnlyValue`): `main` judged a field Jackson ignores;
+         * - an abstract class no subtype of which is named as a map's value or a reference's content (`WoKeptByKey`,
+         *   `WoMaybeKept`), as at a property: unknown, for step 4;
+         * - two getters under one name (`WoConflicting`), whose walk of the format visitor `main` ended in an exception:
+         *   the model says unknown (the writer finds no serializer of it), and in a build the walk of [NestedUnwrapping]
+         *   (on a command) or of [StoredQueryTypes] (on an event) runs first and refuses it the same way;
          * - a label only: a sealed type between a union and its leaf (`UrHoldsOuter`) is not named; a concrete union's
          *   own class is walked first, at the union's path (`UrHoldsFirstBase`); a builder's property is named by the
          *   builder that declares its method (`UrInheritedBuilt`).
@@ -526,6 +304,25 @@ class UnwrittenReadsModelTest {
             Row(UrHoldsNamedParent::class.java, WOW_JSON, listOf("held.pin, a constructor parameter of UrNamedParent"), emptyList()),
             Row(UrContentAs::class.java, WOW_JSON, listOf("items[].pin, a constructor parameter of UrPlain"), emptyList()),
             Row(UrOptionalContentAs::class.java, WOW_JSON, listOf("item.pin, a constructor parameter of UrPlain"), emptyList()),
+            // Growing, through a builder's property or a creator's parameter of an ignored type: `Unknown`, for step 4.
+            Row(GtBuilt::class.java, COMMAND_BODY, listOf("next, a property of its builder GtBuilt\$Builder"), emptyList()),
+            Row(GtBuilt::class.java, WOW_JSON, listOf("next, a property of its builder GtBuilt\$Builder"), emptyList()),
+            Row(GtCreatesIgnoredType::class.java, COMMAND_BODY, listOf("deeper, a constructor parameter of GtCreatesIgnoredType"), emptyList()),
+            Row(GtCreatesIgnoredType::class.java, WOW_JSON, listOf("deeper, a constructor parameter of GtCreatesIgnoredType"), emptyList()),
+            // Growing only through a field Jackson reads no more than it writes: its type `@JsonIgnoreType`, or left out
+            // by the class's `@JsonIncludeProperties`.
+            Row(GtHoldsIgnoredType::class.java, COMMAND_BODY, listOf("deeper, a field of GtHoldsIgnoredType"), emptyList()),
+            Row(GtHoldsIgnoredType::class.java, WOW_JSON, listOf("deeper, a field of GtHoldsIgnoredType"), emptyList()),
+            Row(GtOnlyValue::class.java, COMMAND_BODY, listOf("deeper, a field of GtOnlyValue"), emptyList()),
+            Row(GtOnlyValue::class.java, WOW_JSON, listOf("deeper, a field of GtOnlyValue"), emptyList()),
+            // Growing through an `Optional` only read: `Unknown`, for step 4.
+            Row(GtReadRefWhole::class.java, WOW_JSON, listOf("next, a setter of GtReadRefWhole"), emptyList()),
+            // An abstract class no subtype of which is named, as a map's value and a reference's content: `Unknown`.
+            Row(WoKeptByKey::class.java, WOW_JSON, listOf("kept{}.kept, a setter of AttrKept"), emptyList()),
+            Row(WoMaybeKept::class.java, WOW_JSON, listOf("kept.kept, a setter of AttrKept"), emptyList()),
+            // Two getters under one name: the writer finds no serializer of it (`Unknown`).
+            Row(WoConflicting::class.java, COMMAND_BODY, listOf("THROWS InvalidDefinitionException"), emptyList()),
+            Row(WoConflicting::class.java, WOW_JSON, listOf("THROWS InvalidDefinitionException"), emptyList()),
         ) + (GROWING + listOf(UrAbstractDeep::class.java, UrHoldsSerializedDeep::class.java)).flatMap { type ->
             Writer.entries.map { Row(type, it, listOf("THROWS StackOverflowError"), now = emptyList()) }
         }
@@ -568,7 +365,13 @@ class UnwrittenReadsModelTest {
             // What the class read beyond the declared type's own declaration reads, which the writer leaves out.
             KeptAtMain.OWN_DECLARATIONS to listOf(
                 Row(UrHoldsReadAsSecret::class.java, WOW_JSON, emptyList(), listOf("held.secret, a constructor parameter of UrReadAsSecretImpl")),
-            ) + Writer.entries.flatMap {
+            ) + STATIC_HELD.flatMap { (type, path) ->
+                // `WoHeld` written as itself and read as `WoCard`: the body writes nothing of it, Wow's JSON no `number`.
+                listOf(
+                    Row(type, COMMAND_BODY, emptyList(), listOf("$path.holder, $CARD", "$path.number, $CARD")),
+                    Row(type, WOW_JSON, emptyList(), listOf("$path.number, $CARD")),
+                )
+            } + Writer.entries.flatMap {
                 listOf(
                     Row(UrHoldsNarrowed::class.java, it, emptyList(), listOf("held.extra, a constructor parameter of UrNarrowedSub")),
                     Row(UrBag::class.java, it, emptyList(), listOf("the entries the @JsonAnySetter of UrBag reads")),
@@ -609,8 +412,51 @@ class UnwrittenReadsModelTest {
 
     @Test
     fun `a non-final class holding a final growing type, whose serializer Jackson cannot build, ends the walk of it`() {
-        // `main` ended in a stack overflow. Walked once, not in the table: each overflow builds thousands of levels.
-        UnwrittenReads.problems("x", UrHoldsOpenMid::class.java, WOW_JSON, WrittenModels()).assert().isEmpty()
+        // `main` ended in a stack overflow (or ran out of heap once an overflow had left Jackson's caches half built).
+        // Walked once each on a small stack, not in the table: each overflow builds thousands of levels.
+        val answers = listOf(UrHoldsOpenMid::class.java, WoMidAndSku::class.java, WoTwiceMid::class.java).flatMap { type ->
+            Writer.entries.map { writer ->
+                "${type.simpleName} $writer: " + onSmallStack { UnwrittenReads.problems("x", type, writer, WrittenModels()) }
+            }
+        }
+        answers.assert().allMatch { it.endsWith(": []") }
+    }
+
+    @Test
+    fun `an abstract type written as itself in an Optional passes as on main, whichever serializer Jackson built first`() {
+        // Jackson keeps one serializer of `Optional<WoHeld>`, whose static typing follows the position it was built for
+        // first (#8096, item 7), and the model follows it. Kept as `main` judged `WoHeld`, by its own declaration, the
+        // answer is `main`'s in either order; deleted, the model's follows the order, for step 4.
+        fun answers(kept: Set<KeptAtMain>, vararg types: Class<*>): List<String> {
+            StateJson.mapper.clearCaches()
+            WowJson.mapper.clearCaches()
+            val models = WrittenModels()
+            return types.flatMap { type ->
+                Writer.entries.flatMap { writer ->
+                    UnwrittenReads.problems("x", type, writer, models, kept)
+                        .map { "${type.simpleName} $writer ${it.what.replace(PACKAGE, "")}" }
+                }
+            }
+        }
+        val all = KeptAtMain.entries.toSet()
+        val model = all - KeptAtMain.OWN_DECLARATIONS
+        answers(all, WoStaticClassMaybe::class.java, WoBothMaybe::class.java, WoStaticMaybe::class.java).assert().isEmpty()
+        answers(all, WoBothMaybe::class.java, WoStaticMaybe::class.java, WoStaticClassMaybe::class.java).assert().isEmpty()
+        // Written as itself first: every `Optional<WoHeld>` after it is written so, `plain` included.
+        answers(model, WoStaticClassMaybe::class.java, WoBothMaybe::class.java).assert().containsExactly(
+            "WoStaticClassMaybe COMMAND_BODY held.holder, $CARD",
+            "WoStaticClassMaybe COMMAND_BODY held.number, $CARD",
+            "WoStaticClassMaybe WOW_JSON held.number, $CARD",
+            "WoBothMaybe COMMAND_BODY plain.holder, $CARD",
+            "WoBothMaybe COMMAND_BODY plain.number, $CARD",
+            "WoBothMaybe WOW_JSON plain.number, $CARD",
+        )
+        // Written as its runtime class first: only the property's own `typing` writes it as itself.
+        answers(model, WoBothMaybe::class.java, WoStaticClassMaybe::class.java).assert().containsExactly(
+            "WoBothMaybe COMMAND_BODY static.holder, $CARD",
+            "WoBothMaybe COMMAND_BODY static.number, $CARD",
+            "WoBothMaybe WOW_JSON static.number, $CARD",
+        )
     }
 
     @Test
@@ -648,12 +494,14 @@ class UnwrittenReadsModelTest {
     @Test
     fun `the model on the body a node writes writes of each class what CommandBodyJson says it writes`() {
         val types = NOTHING + (SAME + CHANGED).map { it.type }
-        val classes = types.distinct().flatMap { WrittenModel.of(it, body, WowJson.mapper).objects }
-            .map {
-                it.type.rawClass
-            }.distinct().filterNot { type -> WrittenShapes.UNWALKED_PACKAGES.any { type.name.startsWith(it) } }
-        val differ = classes.mapNotNull { type ->
-            val own = WrittenModel.of(type, body, WowJson.mapper).objects.first { it.type.rawClass == type }
+        val held = types.distinct().flatMap { WrittenModel.of(it, body, WowJson.mapper).objects }
+            .filterNot { held -> WrittenShapes.UNWALKED_PACKAGES.any { held.type.rawClass.name.startsWith(it) } }
+            .distinctBy { it.type.rawClass }
+        val classes = held.map { it.type.rawClass }
+        val differ = held.mapNotNull { first ->
+            val type = first.type.rawClass
+            // An abstract type written as itself has no object of its own where nothing holds it: the one held is it.
+            val own = WrittenModel.of(type, body, WowJson.mapper).objects.firstOrNull { it.type.rawClass == type } ?: first
             val modelled = if (own.open?.anyGetter != null) {
                 null
             } else {

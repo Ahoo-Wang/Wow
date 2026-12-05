@@ -126,7 +126,10 @@ internal object UnwrittenReads {
         /**
          * An object is held to, and walked below, only what its declared type declares, as before: not what the class
          * it is read as reads beyond that (the one class an abstract type is read `as`, or a concrete class's own
-         * `as`), nor the entries its builder's `@JsonAnySetter` reads.
+         * `as`), nor the entries its builder's `@JsonAnySetter` reads. A property is held as read by the member that
+         * reads it, not the one that writes it: one the declared type writes and the class it is read as reads (an
+         * abstract type written as itself, `@JsonSerialize(typing = STATIC)`, and read `as` another class) is that
+         * class's read, not the declared type's.
          */
         OWN_DECLARATIONS,
 
@@ -267,13 +270,15 @@ internal object UnwrittenReads {
 
         /**
          * Whether [type]'s own declaration holds [owner]'s [property] (its `@JsonAnySetter`, for none), where
-         * [KeptAtMain.OWN_DECLARATIONS] keeps to it: a builder's property where [type] is the class built, and no
-         * builder's any-setter.
+         * [KeptAtMain.OWN_DECLARATIONS] keeps to it: a builder's property where [type] is the class built, no
+         * builder's any-setter, and, of a property held as read ([read]), the class of the member that reads it, not
+         * of the one that writes it.
          */
-        private fun declares(type: Class<*>, owner: Node.Object, property: Node.Property?): Boolean =
+        private fun declares(type: Class<*>, owner: Node.Object, property: Node.Property?, read: Boolean = false) =
             KeptAtMain.OWN_DECLARATIONS !in kept || when {
                 property == null -> owner.properties.none { it.read == Node.Read.BUILDER }
                 property.read == Node.Read.BUILDER -> owner.type.rawClass == type
+                read -> property.reading?.isAssignableFrom(type) != false
                 else -> property.declaring?.isAssignableFrom(type) != false
             }
 
@@ -296,7 +301,8 @@ internal object UnwrittenReads {
             if (!owner.readsProperties) return emptyList()
             // An unwrapped value's properties are written in place, and its value is walked as any value's.
             val properties = owner.properties
-                .filter { it.read != null && it.name !in written && it.unwrapped == null && declares(declared, owner, it) }
+                .filter { it.read != null && it.name !in written && it.unwrapped == null }
+                .filter { declares(declared, owner, it, read = true) }
                 .map { "${at(path, it.name)}, ${siteOf(it)}" }
             val entries = if (owner.anySetter && declares(declared, owner, null)) {
                 val reads = "the entries the @JsonAnySetter of ${owner.type.rawClass.name} reads"
@@ -314,14 +320,17 @@ internal object UnwrittenReads {
                 ?: owner
         }
 
-        /** Where [property] is read: a constructor's parameter, a setter, a field, or a builder's property. */
+        /**
+         * Where [property] is read: a constructor's parameter, a setter, a field, or a builder's property, of the class
+         * that declares the member reading it.
+         */
         private fun siteOf(property: Node.Property): String {
-            val declaring = property.declaring?.name
+            val reading = (property.reading ?: property.declaring)?.name
             return when (property.read) {
-                Node.Read.BUILDER -> "a property of its builder $declaring"
-                Node.Read.CREATOR -> "a constructor parameter of $declaring"
-                Node.Read.SETTER -> "a setter of $declaring"
-                else -> "a field of $declaring"
+                Node.Read.BUILDER -> "a property of its builder $reading"
+                Node.Read.CREATOR -> "a constructor parameter of $reading"
+                Node.Read.SETTER -> "a setter of $reading"
+                else -> "a field of $reading"
             }
         }
     }

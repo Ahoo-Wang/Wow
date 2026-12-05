@@ -405,6 +405,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             name = written.name,
             internalName = internalName,
             declaring = member?.declaringClass,
+            reading = settable?.member?.declaringClass,
             node = if (names != null && written.type.rawClass in unwrappedClasses) {
                 // Jackson builds another unwrapping serializer at each level: a walk of it would never end.
                 Node.Unknown(written.type, "", "a value that unwraps a value of its own class")
@@ -495,6 +496,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             name = settable.name,
             internalName = internalName,
             declaring = member?.declaringClass,
+            reading = member?.declaringClass,
             node = if (isReadWhole(reading, settable.member, settable.type)) {
                 // The walk goes on to nothing such a reader reads ([GrowingTypes] holds none of it).
                 Node.Declared(settable.type, "a deserializer of its property's own")
