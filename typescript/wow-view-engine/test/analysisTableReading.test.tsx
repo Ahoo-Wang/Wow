@@ -229,14 +229,15 @@ const CASES: Case[] = [
     name: 'the totals row over a range with no records: a sum is 0 under every 0',
     config: {
       groups: [DAY],
-      metrics: [TOTAL],
+      // An ANY the totals row leaves out: it reads a copy of the whole.
+      metrics: [TOTAL, ANY_WAREHOUSE],
       table: { columns: [], totals: true },
     },
     result: [
-      { day: D1, total: null },
-      { day: D2, total: null },
+      { day: D1, total: null, some: null },
+      { day: D2, total: null, some: null },
     ],
-    totals: [{ total: null }],
+    totals: [{ total: null, some: null }],
     alias: 'total',
     table: { rows: ['0', '0'], totals: '0' },
     file: { rows: ['0', '0'], totals: '0' },
