@@ -24,6 +24,10 @@ import me.ahoo.wow.spi.call.OutgoingCall
 import me.ahoo.wow.spi.transport.Envelope
 import me.ahoo.wow.spi.transport.EnvelopeKind
 import org.junit.jupiter.api.Test
+import tools.jackson.core.JsonGenerator
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonSerialize
 
 /**
  * A command's body in a text (#7658): [CommandTexts.describe] where a message shows it, and never in a `toString`.
@@ -39,6 +43,21 @@ class CommandTextsTest {
     class Throwing {
         @Suppress("unused")
         val broken: String get() = error("not readable")
+    }
+
+    /** A body whose getter is not written yet: it throws a NotImplementedError, an Error Jackson lets through. */
+    class Draft {
+        @Suppress("unused")
+        val total: Int get() = TODO()
+    }
+
+    /** A body whose own serializer throws, which Jackson lets through at the root unwrapped. */
+    @JsonSerialize(using = Failing::class)
+    class Custom
+
+    class Failing : ValueSerializer<Custom>() {
+        override fun serialize(value: Custom, gen: JsonGenerator, ctxt: SerializationContext): Unit =
+            error("cannot write")
     }
 
     /** A body that holds itself through another: a cycle. */
@@ -66,6 +85,8 @@ class CommandTextsTest {
         val cycle = Node().also { first -> first.next = Node().also { it.next = first } }
         CommandTexts.describe(cycle).assert().isEqualTo(Node::class.java.name)
         CommandTexts.describe(cycle, fullName = true).assert().isEqualTo(Node::class.java.name)
+        CommandTexts.describe(Draft()).assert().isEqualTo(Draft::class.java.name)
+        CommandTexts.describe(Custom()).assert().isEqualTo(Custom::class.java.name)
     }
 
     @Test

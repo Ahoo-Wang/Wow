@@ -152,6 +152,27 @@ class DecidingCommandTest {
         }
     }
 
+    /** A body its target reads (a computed value is left out of that) and Wow's JSON cannot write. */
+    class Priced(val sku: String, val quantity: Int) {
+        @Suppress("unused")
+        val total: Int get() = error("no price")
+    }
+
+    @Test
+    fun `two calls named by their class alone, differing in a plain value, are said to differ in what is not shown`() {
+        val deciding = deciding()
+        deciding.nextRequestId(CommandRequest.of(Priced("sku-1", 1), "i-1", stock))
+        deciding.nextAttempt()
+
+        val failure = runCatching { deciding.nextRequestId(CommandRequest.of(Priced("sku-1", 2), "i-1", stock)) }
+            .exceptionOrNull()
+
+        failure.assert().isInstanceOf(Misuse.State::class.java)
+        failure!!.message.assert().contains("sent ${Priced::class.java.name} to stock.item/i-1 as its call #1")
+            .contains("the two differ in a body Wow's JSON cannot write, which is not shown")
+            .doesNotContain("write-only")
+    }
+
     /** Another class of [Note]'s simple name, written as the same JSON. */
     object Other {
         class Note(val text: String)

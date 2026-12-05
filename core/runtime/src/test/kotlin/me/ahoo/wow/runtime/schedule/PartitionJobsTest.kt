@@ -39,7 +39,6 @@ import me.ahoo.wow.runtime.node.ServiceNodeOptions
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.id.GlobalIdGenerator
-import me.ahoo.wow.spi.json.CommandTexts
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
@@ -139,9 +138,8 @@ class PartitionJobsTest {
             inLine.startPartition(home)
             eventually { logged.messages.isNotEmpty() }
             inLine.stop()
-            logged.messages.single().assert()
-                .endsWith("acquired partition $home of shop: ${CommandTexts.describe(EnableJob("nightly"))}.")
-                .contains("EnableJob {")
+            val definition = """EnableJob {"job":"nightly","rule":null,"partition":null}"""
+            logged.messages.single().assert().endsWith("acquired partition $home of shop: $definition.")
         }
     }
 

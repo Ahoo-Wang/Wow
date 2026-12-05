@@ -89,11 +89,13 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
             first.command.javaClass.simpleName == call.command.javaClass.simpleName
         val sent = describe(call, full)
         val earlier = describe(first, full)
-        // Two calls that differ only in a write-only value, which the descriptions leave out, read alike.
-        val hidden = if (sent == earlier && treeOf(first.command) != treeOf(call.command)) {
-            " (the two differ in a write-only value, which is not shown)"
-        } else {
-            ""
+        // Two calls that differ only in a write-only value, which the descriptions leave out, read alike; so do two
+        // whose bodies Wow's JSON cannot write, which are named by their class alone.
+        val hidden = when {
+            sent != earlier || treeOf(first.command) == treeOf(call.command) -> ""
+            CommandTexts.describe(call.command) == call.command.javaClass.name ->
+                " (the two differ in a body Wow's JSON cannot write, which is not shown)"
+            else -> " (the two differ in a write-only value, which is not shown)"
         }
         return Misuse.State(
             "$ref, decided again for request $requestId, sent $sent as its call #${index + 1}, where an earlier " +
