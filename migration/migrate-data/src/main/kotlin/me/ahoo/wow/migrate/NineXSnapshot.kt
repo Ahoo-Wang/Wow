@@ -79,6 +79,13 @@ internal interface NineXSnapshotSource {
      */
     fun snapshots(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int): List<NineXSnapshot>
 
+    /**
+     * At most [limit] ids of [aggregate]'s snapshots after the instance [after] (from the first when null), in aggregate
+     * id order, each with its tenant: read without parsing a snapshot, the page a comparison reads one by one when a
+     * snapshot does not read. A snapshot is keyed by its id, so each id comes once.
+     */
+    fun ids(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int): List<NineXAggregateId>
+
     /** The snapshot of [aggregate]'s instance [id], or null when 9.x has none. */
     fun snapshot(aggregate: NineXAggregate, id: String): NineXSnapshot?
 

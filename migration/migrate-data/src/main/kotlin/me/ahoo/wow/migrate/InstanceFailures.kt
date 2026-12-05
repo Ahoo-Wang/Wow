@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate
 
+import me.ahoo.wow.spi.StorageRefusedException
 import kotlin.coroutines.cancellation.CancellationException
 
 /*
@@ -28,13 +29,19 @@ import kotlin.coroutines.cancellation.CancellationException
  *   `snapshot` record it in their checkpoints ([recording]), and their next run takes it first. The command exits 1
  *   once every aggregate is done.
  *
- * A store or the network unavailable is not the instance's ([retryable]): it ends the run, which the next one resumes.
+ * Whose a failure is, is said by where it is thrown, positively ([instance], [record]): the instance's own work (its
+ * replay, the comparison of its two states), whatever fails; a call of the V10 log or snapshot store, only the store's
+ * refusal of the record ([StorageRefusedException], the one failure of a record the SPI defines); the 9.x read, a
+ * [MigrationException] (the snapshot that does not read). Any other failure is the run's, a store unavailable
+ * ([retryable]) as much as a lost permission or a closed client: it ends the run, naming the instance it was on, and
+ * the next run resumes at it.
  */
 
 /**
- * What [block] gives for one instance; null when it gives none, having reported why, or when it fails. A failure is
- * [report]ed as `FAILED`, [subject] and its reason ([reasonOf]). A cancellation, and a store or the network unavailable
- * ([retryable]), are not the instance's: they end the run.
+ * What [block] gives for one instance; null when it gives none, having reported why, or when the instance fails. The
+ * instance's failure ([InstanceFailure]) is [report]ed as `FAILED`, [subject] and its reason ([reasonOf]). A
+ * cancellation ends the run as it is; any other failure is the run's, and ends it as a [MigrationException] naming
+ * [subject], its cause kept, so that one of a store unavailable stays [retryable].
  */
 internal suspend fun <T : Any> orFailed(
     subject: () -> String,
@@ -42,14 +49,36 @@ internal suspend fun <T : Any> orFailed(
     block: suspend () -> T?,
 ): T? = try {
     block()
+} catch (failure: InstanceFailure) {
+    report("FAILED ${subject()}: ${reasonOf(failure.cause)}")
+    null
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (@Suppress("TooGenericExceptionCaught") failure: RuntimeException) {
-    if (retryable(failure)) {
-        throw failure
-    }
-    report("FAILED ${subject()}: ${reasonOf(failure)}")
-    null
+    throw MigrationException("the run stopped at ${subject()}, a failure not of the instance: ${reasonOf(failure)}")
+        .apply { initCause(failure) }
+}
+
+/** A failure that is one instance's, by where it was thrown ([instance], [record]): [orFailed] reports it. */
+internal class InstanceFailure(override val cause: Throwable) : RuntimeException(cause.message, cause)
+
+/** [block], an instance's own work: its replay, or the comparison of its two states. Whatever fails in it is its. */
+internal suspend fun <T> instance(block: suspend () -> T): T = try {
+    block()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (@Suppress("TooGenericExceptionCaught") failure: RuntimeException) {
+    throw InstanceFailure(failure)
+}
+
+/**
+ * [block], a call of the V10 log or snapshot store for one instance's record. Only the store's refusal of the record
+ * ([StorageRefusedException]) is the instance's; any other failure of the store is the run's.
+ */
+internal suspend fun <T> record(block: suspend () -> T): T = try {
+    block()
+} catch (refused: StorageRefusedException) {
+    throw InstanceFailure(refused)
 }
 
 /**

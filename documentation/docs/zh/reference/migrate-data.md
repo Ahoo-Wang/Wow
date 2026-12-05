@@ -80,7 +80,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 | 标记 | 含义 |
 | --- | --- |
 | `PROBLEM` | 检查发现了会阻止导入的问题。 |
-| `FAILED` | 某一步停下了，并给出原因；或者 `import --final` 拒绝了某个聚合（它的导入没有完成，或者它的追尾没有一直追到 9.x 停止），并且什么都没写；或者 `snapshot` 无法写入某个实例的快照；或者 `compare` 无法比对某个实例：它的 9.x 快照读不出来，或者它的 V10 状态重建不出来、无法比较。单个实例绝不会在不写明它的情况下结束一次运行：按顺序复制历史的 `import`、`tail` 和 `export` 停在读不了或写不了的实例处，检查点留在它之前；`check --decode`、`compare` 和 `snapshot` 越过它继续，所有聚合处理完之后失败。 |
+| `FAILED` | 某一步停下了，并给出原因；或者 `import --final` 拒绝了某个聚合（它的导入没有完成，或者它的追尾没有一直追到 9.x 停止），并且什么都没写；或者 `snapshot` 无法写入某个实例的快照；或者 `compare` 无法比对某个实例：它的 9.x 快照读不出来，或者它的 V10 状态重建不出来、无法比较。单个实例绝不会在不写明它的情况下结束一次运行：按顺序复制历史的 `import`、`tail` 和 `export` 停在读不了或写不了的实例处，检查点留在它之前；`check --decode`、`compare` 和 `snapshot` 越过它继续，所有聚合处理完之后失败。不属于实例的失败（存储的失败，V10 存储拒绝该记录、9.x 快照读不出这两种除外）会在它写明的实例处结束运行：`FAILED the run stopped at …, a failure not of the instance: …`。 |
 | `WARNING` | 检查发现了不阻止导入的问题，例如没有被用到的映射。 |
 | `DIFFERS` | `compare` 发现了差异：状态、预留或停放的条目。 |
 | `MISSING` | `compare` 发现一条导入以来、在追尾读到的位置之前 9.x 提交的流，日志没有在它的版本上以它的命令持有它。 |

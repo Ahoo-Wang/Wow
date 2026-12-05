@@ -326,15 +326,15 @@ internal class SnapshotWriter(
     private suspend fun write(target: Target, id: NineXAggregateId): Written? {
         val ref = target.plan.target.ref(id.tenantId, id.id)
         val subject = "$ref, the 9.x instance ${target.aggregate}/$id"
-        // An event the model does not read or an evolve function that fails, as the kernel reports it, and a snapshot
-        // the store refuses, such as one beyond its size limit: the instance's, which the walk goes on past.
+        // The replay, whatever fails in it (an event the model does not read, an evolve function that fails), and a
+        // snapshot the store refuses, such as one beyond its size limit, are the instance's: the walk goes on past it.
         return orFailed({ subject }, report) { written(target, ref, subject) }
     }
 
     /** [write] of the instance [ref], named [subject] in what it reports. */
     private suspend fun written(target: Target, ref: AggregateRef, subject: String): Written? {
-        val streams = target.log.read(ref).toList()
-        val state = target.kernel.replayed(target.model, ref, streams)
+        val streams = record { target.log.read(ref).toList() }
+        val state = instance { target.kernel.replayed(target.model, ref, streams) }
         if (state == null) {
             // The full import completed, so 9.x wrote the instance after it.
             report(
@@ -345,11 +345,11 @@ internal class SnapshotWriter(
         }
         val first = streams.first()
         val last = streams.last()
-        val access = codec.accessOf(target.model, state.state)
-        val current = AccessValues.ofStream(access, state.scope)
-        val stamp = streams.firstOrNull { it.access != current }
-            ?.let { AccessStamp(ref, current, last.version, it.version, last.version + 1) }
-        val saved = target.store.save(
+        val (snapshot, stamp) = instance {
+            val access = codec.accessOf(target.model, state.state)
+            val current = AccessValues.ofStream(access, state.scope)
+            val stamp = streams.firstOrNull { it.access != current }
+                ?.let { AccessStamp(ref, current, last.version, it.version, last.version + 1) }
             codec.snapshotOf(
                 target.model,
                 ref,
@@ -363,9 +363,9 @@ internal class SnapshotWriter(
                 first.operator,
                 state.schedules,
                 access,
-            ),
-        )
-        return Written(saved, stamp)
+            ) to stamp
+        }
+        return Written(record { target.store.save(snapshot) }, stamp)
     }
 
     /**

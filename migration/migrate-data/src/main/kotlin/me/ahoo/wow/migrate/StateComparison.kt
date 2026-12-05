@@ -140,7 +140,8 @@ internal data class ComparisonReport(
  *   rebuild, a state that does not compare, or a 9.x snapshot that does not read is printed as `FAILED` with the
  *   reason, counted apart and recorded ([CompareCheckpoint.failedInstances]), and the comparison goes on; the next
  *   one compares it again, and past [MAX_RECORDED] compares in full. A page holding a snapshot that does not read is
- *   read one instance at a time, by the ids the 9.x event store holds ([pageAfter]).
+ *   read one snapshot at a time, by the ids of the snapshot collection ([pageAfter]). A failure that is not the
+ *   instance's ends the run, naming it.
  *
  * The full import of the aggregate must be complete. Nothing is written but the checkpoint.
  */
@@ -232,27 +233,33 @@ internal class StateComparison(
 
     /**
      * The walk's page of [aggregate] after [after]: its next [CompareOptions.pageSize] 9.x snapshots. When one of them
-     * does not read, the snapshots of its next [CompareOptions.pageSize] instances in the 9.x event store, read one by
-     * one, so that one that does not read fails alone ([compare]); a snapshot of no such instance is not read, and one
-     * past the last instance that does not read ends the comparison, naming it.
+     * does not read, the same snapshots read one by one, by the ids of the snapshot collection alone
+     * ([NineXSnapshotSource.ids]), so that one that does not read fails alone ([compare]): each id once, as a snapshot
+     * is keyed by its id, and only ids after [after]'s.
      */
     private suspend fun pageAfter(aggregate: NineXAggregate, after: NineXAggregateId?): Page = try {
         val page = blocking { snapshots.snapshots(aggregate, after, options.pageSize) }
         Page(page.map { Read(it.aggregateId, Result.success(it)) }, page.lastOrNull()?.aggregateId)
     } catch (unreadable: MigrationException) {
-        val ids = blocking { events.aggregateIds(aggregate, after, options.pageSize) }
+        val ids = blocking { snapshots.ids(aggregate, after, options.pageSize) }
         if (ids.isEmpty()) {
             throw unreadable
         }
         Page(ids.mapNotNull { read(aggregate, it) }, ids.last())
     }
 
-    /** What the 9.x store holds of [aggregate]'s instance [id]: its snapshot, or why it does not read; null when none. */
-    private suspend fun read(aggregate: NineXAggregate, id: NineXAggregateId): Read? = try {
-        blocking { snapshots.snapshot(aggregate, id.id) }?.let { Read(it.aggregateId, Result.success(it)) }
-    } catch (unreadable: MigrationException) {
-        Read(id, Result.failure(unreadable))
-    }
+    /**
+     * What the 9.x store holds of [aggregate]'s instance [id]: its snapshot, or why it does not read (a
+     * [MigrationException], the instance's); null when none. Any other failure of the read is the run's ([orFailed]).
+     */
+    private suspend fun read(aggregate: NineXAggregate, id: NineXAggregateId): Read? =
+        orFailed({ "the 9.x snapshot ${id.id} of $aggregate" }, report) {
+            try {
+                blocking { snapshots.snapshot(aggregate, id.id) }?.let { Read(it.aggregateId, Result.success(it)) }
+            } catch (unreadable: MigrationException) {
+                Read(id, Result.failure(unreadable))
+            }
+        }
 
     /**
      * Where the completed comparison [saved] of [aggregate] compares again from, with the instances it found differing;
@@ -425,8 +432,9 @@ internal class StateComparison(
     /**
      * The differences of [read]'s snapshot from the V10 state at its version, empty when equal; null when the instance
      * fails ([orFailed]): its 9.x snapshot does not read, its V10 state does not rebuild (an event the model does not
-     * read, or a sourcing or an upgrade function that fails, as the kernel reports it), or the state does not compare.
-     * That is [report]ed and leaves the instance not compared, as the snapshot writing answers it.
+     * read, or a sourcing or an upgrade function that fails, as the kernel reports it), the state does not compare, or
+     * the V10 log refuses its record. That is [report]ed and leaves the instance not compared, as the snapshot writing
+     * answers it. Any other failure of the log ends the run, naming the instance.
      */
     private suspend fun compare(target: Target, read: Read): List<FieldDifference>? {
         val snapshot = read.snapshot.getOrElse { unreadable ->
@@ -445,13 +453,15 @@ internal class StateComparison(
         ref: AggregateRef,
         snapshot: NineXSnapshot,
     ): List<FieldDifference> {
-        val streams = target.log.read(ref, 1, snapshot.version).toList()
-        val rebuilt = streams.takeIf { it.lastOrNull()?.version == snapshot.version }
-            ?.let { target.kernel.replayed(target.model, ref, it) }
-        val differences = if (rebuilt == null) {
-            listOf(FieldDifference(VERSION, node(snapshot.version), streams.lastOrNull()?.version?.let(::node)))
-        } else {
-            differencesOf(target.plan, snapshot, rebuilt) + accessDifferences(target, snapshot, rebuilt)
+        val streams = record { target.log.read(ref, 1, snapshot.version).toList() }
+        val differences = instance {
+            val rebuilt = streams.takeIf { it.lastOrNull()?.version == snapshot.version }
+                ?.let { target.kernel.replayed(target.model, ref, it) }
+            if (rebuilt == null) {
+                listOf(FieldDifference(VERSION, node(snapshot.version), streams.lastOrNull()?.version?.let(::node)))
+            } else {
+                differencesOf(target.plan, snapshot, rebuilt) + accessDifferences(target, snapshot, rebuilt)
+            }
         }
         if (differences.isNotEmpty()) {
             report(

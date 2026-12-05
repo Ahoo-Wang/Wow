@@ -13,8 +13,11 @@
 
 package me.ahoo.wow.migrate
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -38,6 +41,9 @@ import kotlin.coroutines.cancellation.CancellationException
  * that copies histories in order (`import`) stops at it, naming it, its checkpoint before it, and resumes there.
  */
 internal class InstanceFailuresTest : MigrateDataFixtures() {
+    /** Whether the defects that wait for it are on: set once the commands a row prepares with have run. */
+    private var failing = false
+
     /**
      * A row: [defect] breaks one instance, [prepare] runs before [command], which exits [exit], prints each of [named]
      * and [wentOn] (that it went on past the instance), and leaves [checkpoint] true; run again, it names it again.
@@ -58,6 +64,7 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
         row.defect(this)
         val config = config().toString()
         row.prepare.forEach { run(it, "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK) }
+        failing = true
         output.reset()
 
         run(*row.command.toTypedArray(), "--config", config).assert().describedAs(printed).isEqualTo(row.exit)
@@ -73,14 +80,22 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
 
     @Test
     @Suppress("ThrowsCount") // One failure of each kind the rule tells apart.
-    fun `the rule reports an instance's failure, and leaves a cancellation or a store unavailable to end the run`() {
+    fun `the rule reports the instance's failure by where it is thrown, and ends the run on any other`() {
         val reported = ArrayList<String>()
-        fun instance(block: suspend () -> String?) = runBlocking { orFailed({ "the instance" }, reported::add, block) }
-        instance { throw IllegalStateException("broken") }.assert().isNull()
-        instance { "done" }.assert().isEqualTo("done")
-        assertThrows<CancellationException> { instance { throw CancellationException("stopped") } }
-        assertThrows<StorageUnavailableException> { instance { throw StorageUnavailableException("down") } }
-        reported.assert().containsExactly("FAILED the instance: broken")
+        fun outcome(block: suspend () -> String?) = runBlocking { orFailed({ "the instance" }, reported::add, block) }
+        // The instance's own work, whatever fails in it, and the store's refusal of its record.
+        outcome { instance { throw IllegalStateException("broken") } }.assert().isNull()
+        outcome { record { throw StorageRefusedException("too large") } }.assert().isNull()
+        outcome { "done" }.assert().isEqualTo("done")
+        assertThrows<CancellationException> { outcome { throw CancellationException("stopped") } }
+        assertThrows<CancellationException> { outcome { instance { throw CancellationException("stopped") } } }
+        // Any other failure of the store, or one thrown outside the instance's work, is the run's.
+        assertThrows<MigrationException> { outcome { record { throw IllegalStateException("closed") } } }.message
+            .assert().isEqualTo("the run stopped at the instance, a failure not of the instance: closed")
+        assertThrows<MigrationException> { outcome { throw IllegalStateException("elsewhere") } }
+        val down = assertThrows<MigrationException> { outcome { record { throw StorageUnavailableException("down") } } }
+        retryable(down).assert().describedAs("a store unavailable stays retryable").isTrue()
+        reported.assert().containsExactly("FAILED the instance: broken", "FAILED the instance: too large")
     }
 
     @Test
@@ -91,7 +106,7 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
     }
 
     @Test
-    fun `a 9x snapshot of no instance that does not read ends the comparison, naming it`() {
+    fun `a 9x snapshot of no instance in the event store that does not read fails alone, as any other`() {
         val orphan = NineXExample.resource("cart-snapshot.json").replace(NineXExample.CART_ID, ORPHAN)
         nineXSnapshots = UnreadableSnapshot(
             InMemoryNineXSnapshotSource(NineXExample.snapshots() + NineXSnapshot.parse(orphan), source),
@@ -101,7 +116,51 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
         run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
 
         run("compare", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+        printed.assert().contains(
+            "FAILED the 9.x snapshot $ORPHAN of example-service.cart: 9.x snapshot $ORPHAN has no version.",
+            "FAILED 1 instances of [example-service.cart] were not compared",
+        )
+        checkpoints().comparisonOf(CART)?.failedInstances.assert().isEqualTo(listOf(ORPHAN))
+    }
+
+    @Test
+    fun `a snapshot whose id the event store holds under two tenants is read once, in a page read one by one`() {
+        // The cart's first stream under a second tenant: the event store holds its id twice, a snapshot once.
+        NineXExample.streams().first { it.aggregate == CART && it.version == 1 }.let { first ->
+            source.add(first.copy(id = "${first.id}-acme", aggregateId = first.aggregateId.copy(tenantId = "acme")))
+        }
+        unreadableSnapshot()
+        val config = config().toString()
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+        output.reset()
+
+        run("compare", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
+        Regex("FAILED the 9.x snapshot ${NineXExample.CART_ID} ").findAll(printed).count().assert().isOne()
+        checkpoints().comparisonOf(CART)?.failedInstances.assert().isEqualTo(listOf(NineXExample.CART_ID))
+    }
+
+    @Test
+    fun `a page that does not read, whose snapshots are gone when read one by one, ends the comparison with its reason`() {
+        val read = nineXSnapshots
+        nineXSnapshots = object : NineXSnapshotSource by read {
+            override fun snapshots(
+                aggregate: NineXAggregate,
+                after: NineXAggregateId?,
+                limit: Int,
+            ): List<NineXSnapshot> =
+                if (aggregate == CART) throw MigrationException("9.x snapshot $ORPHAN has no version.") else emptyList()
+
+            override fun ids(aggregate: NineXAggregate, after: NineXAggregateId?, limit: Int) =
+                emptyList<NineXAggregateId>()
+        }
+        val config = config().toString()
+        run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+
+        output.reset()
+
+        run("compare", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
         printed.assert().contains("FAILED 9.x snapshot $ORPHAN has no version.")
+        checkpoints().comparisonOf(CART)?.after.assert().isNull()
     }
 
     @Test
@@ -142,6 +201,45 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
                 if (snapshot.ref.id == NineXExample.CART_ID) {
                     throw StorageRefusedException("The snapshot of ${snapshot.ref} is beyond the size limit.")
                 }
+                return store.save(snapshot)
+            }
+        }
+    }
+
+    /**
+     * The V10 log's reads of the cart [NineXExample.CART_ID] fail once [failing], as an account that lost its read
+     * permission: neither a store unavailable nor a refusal of the record.
+     */
+    private fun failingRead() {
+        target = object : EventLog by log {
+            override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                if (failing && ref.id == NineXExample.CART_ID) {
+                    flow { throw IllegalStateException("The account lost its read permission.") }
+                } else {
+                    log.read(ref, fromVersion, toVersion)
+                }
+        }
+    }
+
+    /**
+     * The 9.x snapshot of the cart [NineXExample.CART_ID] does not read, and its read alone fails once [failing], as a
+     * connection closed while the page is read one snapshot at a time: not a snapshot that does not read.
+     */
+    private fun closedSnapshotRead() {
+        val unreadable = UnreadableSnapshot(nineXSnapshots, NineXExample.CART_ID)
+        nineXSnapshots = object : NineXSnapshotSource by unreadable {
+            override fun snapshot(aggregate: NineXAggregate, id: String): NineXSnapshot? {
+                check(!failing || id != NineXExample.CART_ID) { "The 9.x connection is closed." }
+                return unreadable.snapshot(aggregate, id)
+            }
+        }
+    }
+
+    /** The V10 snapshot store's saves of the cart [NineXExample.CART_ID] fail once [failing], as a closed client. */
+    private fun failingSave() {
+        snapshotStore = object : SnapshotStore by store {
+            override suspend fun save(snapshot: SnapshotRecord): Boolean {
+                check(!failing || snapshot.ref.id != NineXExample.CART_ID) { "The client is closed." }
                 return store.save(snapshot)
             }
         }
@@ -259,6 +357,50 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
                 checkpoint = {
                     checkpoints().snapshotsOf(CART)?.failedInstances?.map { it.id } == listOf(NineXExample.CART_ID) &&
                         checkpoints().snapshotsOf(ORDER)?.written == 1L
+                },
+            ),
+            "compare, a log read that fails, neither unavailable nor a refusal: the run's" to Row(
+                defect = { failingRead() },
+                prepare = listOf("import"),
+                command = listOf("compare"),
+                exit = MigrateData.FAILED,
+                named = listOf(
+                    "FAILED the run stopped at example.cart/(0)/${NineXExample.CART_ID}, the 9.x instance " +
+                        "example-service.cart/(0)/${NineXExample.CART_ID} v",
+                    "a failure not of the instance: The account lost its read permission.",
+                ),
+                wentOn = null,
+                checkpoint = {
+                    checkpoints().comparisonOf(CART).let { it?.after == null && it?.failedInstances.isNullOrEmpty() }
+                },
+            ),
+            "compare, a 9.x snapshot read alone that fails, other than one that does not read: the run's" to Row(
+                defect = { closedSnapshotRead() },
+                prepare = listOf("import"),
+                command = listOf("compare"),
+                exit = MigrateData.FAILED,
+                named = listOf(
+                    "FAILED the run stopped at the 9.x snapshot ${NineXExample.CART_ID} of example-service.cart, " +
+                        "a failure not of the instance: The 9.x connection is closed.",
+                ),
+                wentOn = null,
+                checkpoint = {
+                    checkpoints().comparisonOf(CART).let { it?.after == null && it?.failedInstances.isNullOrEmpty() }
+                },
+            ),
+            "snapshot, a save that fails, neither unavailable nor a refusal: the run's" to Row(
+                defect = { failingSave() },
+                prepare = listOf("import"),
+                command = listOf("snapshot"),
+                exit = MigrateData.FAILED,
+                named = listOf(
+                    "FAILED the run stopped at example.cart/(0)/${NineXExample.CART_ID}, the 9.x instance " +
+                        "example-service.cart/(0)/${NineXExample.CART_ID}, a failure not of the instance: ",
+                    "The client is closed.",
+                ),
+                wentOn = null,
+                checkpoint = {
+                    checkpoints().snapshotsOf(CART).let { it?.after == null && it?.failedInstances.isNullOrEmpty() }
                 },
             ),
             "import, a stream the log refuses" to Row(
