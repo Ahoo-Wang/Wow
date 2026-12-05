@@ -18,37 +18,55 @@ import java.io.File
 import java.util.jar.JarFile
 
 /**
- * The classes the code of a jar or a class directory names: the `CONSTANT_Class` entries of its class files' constant
- * pools (an `instanceof`, a class literal handed to `getAnnotation`, a call's owner), by qualified name. The
- * annotations a class itself carries appear only as descriptors, so they are not found this way.
+ * What the code of a jar or a class directory names, read from its class files' constant pools: the classes
+ * (`CONSTANT_Class`: an `instanceof`, a class literal handed to `getAnnotation`, a call's owner) and the string
+ * constants (`CONSTANT_String`: a qualified name the code matches as text, as the compiler matches an annotation's).
+ *
+ * It cannot see a name the code builds at run time from parts that are not one constant, a class reached only through
+ * another (a bundle's annotations, a serializer a module registers), or an annotation a class itself carries, which
+ * appears only as a descriptor. A pass says that every name these constants hold has a row, no more.
  */
 internal object ConstantPools {
-    /** The classes named by the code where [type]'s class file is: a jar, or a directory of classes. */
-    fun namedBy(type: Class<*>): Set<String> {
+    /** The classes and the string constants of one class file or of many. */
+    data class Names(val classes: Set<String>, val strings: Set<String>) {
+        operator fun plus(other: Names) = Names(classes + other.classes, strings + other.strings)
+    }
+
+    /** What the code where [type]'s class file is names: a jar, or a directory of classes. */
+    fun namedBy(type: Class<*>): Names {
         val location = File(type.protectionDomain.codeSource.location.toURI())
+        val empty = Names(emptySet(), emptySet())
         if (location.isDirectory) {
             return location.walkTopDown().filter { it.isFile && it.name.endsWith(".class") }
-                .flatMap { file -> file.inputStream().use { classesOf(DataInputStream(it.buffered())) } }.toSet()
+                .map { file ->
+                    file.inputStream().use {
+                        namesOf(
+                            DataInputStream(it.buffered())
+                        )
+                    }
+                }.fold(empty, Names::plus)
         }
         return JarFile(location).use { jar ->
             jar.entries().asSequence().filter { it.name.endsWith(".class") }
-                .flatMap { entry -> jar.getInputStream(entry).use { classesOf(DataInputStream(it.buffered())) } }
-                .toSet()
+                .map { entry -> jar.getInputStream(entry).use { namesOf(DataInputStream(it.buffered())) } }
+                .fold(empty, Names::plus)
         }
     }
 
-    /** The classes a class file's constant pool names (its `CONSTANT_Class` entries), by qualified name. */
-    fun classesOf(input: DataInputStream): List<String> {
+    /** What a class file's constant pool names: its `CONSTANT_Class` entries by qualified name, and its strings. */
+    fun namesOf(input: DataInputStream): Names {
         input.readInt()
         input.readInt()
         val count = input.readUnsignedShort()
         val texts = HashMap<Int, String>()
         val classes = ArrayList<Int>()
+        val strings = ArrayList<Int>()
         var index = 1
         while (index < count) {
             when (val tag = input.readUnsignedByte()) {
                 UTF8 -> texts[index] = input.readUTF()
                 CLASS -> classes += input.readUnsignedShort()
+                STRING -> strings += input.readUnsignedShort()
                 in TWO_BYTES -> input.skipNBytes(2)
                 METHOD_HANDLE -> input.skipNBytes(3)
                 in FOUR_BYTES -> input.skipNBytes(4)
@@ -60,13 +78,17 @@ internal object ConstantPools {
             }
             index++
         }
-        return classes.mapNotNull { texts[it] }.filterNot { it.startsWith("[") }.map { it.replace('/', '.') }
+        return Names(
+            classes.mapNotNull { texts[it] }.filterNot { it.startsWith("[") }.map { it.replace('/', '.') }.toSet(),
+            strings.mapNotNull { texts[it] }.toSet(),
+        )
     }
 
     private const val UTF8 = 1
     private const val CLASS = 7
+    private const val STRING = 8
     private const val METHOD_HANDLE = 15
-    private val TWO_BYTES = setOf(8, 16, 19, 20)
+    private val TWO_BYTES = setOf(16, 19, 20)
     private val FOUR_BYTES = setOf(3, 4, 9, 10, 11, 12, 17, 18)
 
     /** `CONSTANT_Long` and `CONSTANT_Double`, which take two slots of the pool. */

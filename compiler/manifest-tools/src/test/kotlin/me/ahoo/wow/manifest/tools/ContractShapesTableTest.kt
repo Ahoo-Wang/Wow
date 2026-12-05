@@ -15,8 +15,9 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.ContractShapes
-import me.ahoo.wow.manifest.ContractShapes.AnnotationKind
+import me.ahoo.wow.compiler.model.symbol.AnnotationKind
+import me.ahoo.wow.compiler.model.symbol.JacksonAnnotationKinds
+import me.ahoo.wow.compiler.model.symbol.JacksonLeafTypes
 import me.ahoo.wow.manifest.ContractShapes.Shape
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.ObjectMapper
@@ -26,11 +27,11 @@ import java.io.File
 import java.util.jar.JarFile
 
 /**
- * The table of contract shapes ([ContractShapes]) holds every annotation Wow's JSON mappers honour, as the build's
- * jars hold them: every annotation class of the packages Jackson 3 reads, and every other annotation class the code of
- * `jackson-databind` and `jackson-module-kotlin` names. An upgrade that adds one fails here first; until it has a row,
- * a Jackson one is a leaf to the compiler, of an unknown shape. A row names a class that exists, a class's kind is one
- * a class can have, and every shape but the unknown one has a row that produces it.
+ * The compiler's table of annotations ([JacksonAnnotationKinds]) holds every annotation Wow's JSON mappers honour, as
+ * the build's jars hold them: every annotation class of the packages Jackson 3 reads, and every other annotation class
+ * the code of `jackson-databind` and `jackson-module-kotlin` names. An upgrade that adds one fails here first; until it
+ * has a row, a Jackson one is a leaf to the compiler, of an unknown shape. A row of either side names a class that
+ * exists, a class's kind is one a class can have, and each side's rows produce every shape it can see.
  */
 class ContractShapesTableTest {
     /** The annotation classes of [packageName] in the jar that holds [type], by qualified name. */
@@ -50,8 +51,8 @@ class ContractShapesTableTest {
         annotationsOf(JsonSerialize::class.java, "tools.jackson.databind.annotation")
 
     /** The annotation classes outside Jackson's packages that the code of the jar holding [type] names. */
-    private fun annotationsNamedBy(type: Class<*>): Set<String> = ConstantPools.namedBy(type).filter { name ->
-        ContractShapes.JACKSON_PACKAGES.none { name.startsWith("$it.") } &&
+    private fun annotationsNamedBy(type: Class<*>): Set<String> = ConstantPools.namedBy(type).classes.filter { name ->
+        JacksonAnnotationKinds.JACKSON_PACKAGES.none { name.startsWith("$it.") } &&
             runCatching { Class.forName(name, false, type.classLoader).isAnnotation }.getOrDefault(false)
     }.toSet()
 
@@ -75,11 +76,11 @@ class ContractShapesTableTest {
     @Test
     fun `every annotation class of Jackson's packages has a row, and every row is of a class`() {
         jackson.assert().isNotEmpty().allSatisfy { name ->
-            ContractShapes.ANNOTATIONS.keys.assert().describedAs("a row of $name").contains(name)
+            JacksonAnnotationKinds.TABLE.keys.assert().describedAs("a row of $name").contains(name)
         }
-        val here = ContractShapes.ANNOTATIONS.keys - laterMinors
+        val here = JacksonAnnotationKinds.TABLE.keys - laterMinors
         here.filter { name ->
-            ContractShapes.JACKSON_PACKAGES.any { name.startsWith("$it.") }
+            JacksonAnnotationKinds.JACKSON_PACKAGES.any { name.startsWith("$it.") }
         }.assert().allSatisfy { name -> jackson.assert().describedAs("$name, a class of the jars").contains(name) }
         here.forEach { name -> Class.forName(name) }
     }
@@ -95,18 +96,18 @@ class ContractShapesTableTest {
             "kotlin.jvm.JvmInline",
         )
         (named - metaAnnotations).assert().allSatisfy { name ->
-            ContractShapes.ANNOTATIONS.keys.assert().describedAs("a row of $name").contains(name)
+            JacksonAnnotationKinds.TABLE.keys.assert().describedAs("a row of $name").contains(name)
         }
         // No mapper reads these as annotations: they change the JVM members Jackson collects.
         listOf("kotlin.jvm.JvmField", "kotlin.jvm.JvmName", "kotlin.jvm.JvmSynthetic", "kotlin.jvm.Transient")
             .assert().allSatisfy { name ->
-                ContractShapes.ANNOTATIONS.keys.assert().describedAs("a row of $name").contains(name)
+                JacksonAnnotationKinds.TABLE.keys.assert().describedAs("a row of $name").contains(name)
             }
     }
 
     @Test
     fun `a class's kind is read, neutral or a leaf, and every row says why`() {
-        ContractShapes.ANNOTATIONS.forEach { (name, row) ->
+        JacksonAnnotationKinds.TABLE.forEach { (name, row) ->
             row.onClass.assert().describedAs(name)
                 .isIn(AnnotationKind.READ, AnnotationKind.NEUTRAL, AnnotationKind.LEAF)
             row.why.assert().describedAs(name).isNotBlank()
@@ -115,20 +116,20 @@ class ContractShapesTableTest {
 
     @Test
     fun `a Jackson annotation without a row is a leaf of an unknown shape, and another annotation is none of Jackson's`() {
-        val later = ContractShapes.annotation("com.fasterxml.jackson.annotation.JsonLater")
+        val later = JacksonAnnotationKinds.kindsOf("com.fasterxml.jackson.annotation.JsonLater")
         listOf(later?.onClass, later?.onMember).assert().containsExactly(AnnotationKind.LEAF, AnnotationKind.LEAF)
         later?.shapes.assert().isEqualTo(setOf(Shape.UNKNOWN))
-        ContractShapes.annotation("tools.jackson.databind.annotation.JsonLater")?.onClass.assert()
+        JacksonAnnotationKinds.kindsOf("tools.jackson.databind.annotation.JsonLater")?.onClass.assert()
             .isEqualTo(AnnotationKind.LEAF)
-        ContractShapes.annotation("sample.Audited").assert().isNull()
-        ContractShapes.annotation("com.fasterxml.jackson.annotation.JsonValue")?.onMember.assert()
+        JacksonAnnotationKinds.kindsOf("sample.Audited").assert().isNull()
+        JacksonAnnotationKinds.kindsOf("com.fasterxml.jackson.annotation.JsonValue")?.onMember.assert()
             .isEqualTo(AnnotationKind.LEAF)
     }
 
     @Test
     fun `every class a type or a serializer row names exists`() {
-        val names = ContractShapes.LEAF_SUPERTYPES.keys.filterNot { it.startsWith("kotlin.") } +
-            ContractShapes.WOW_WRITTEN.keys + ContractShapes.SERIALIZERS.keys
+        val names = JacksonLeafTypes.LEAF_SUPERTYPES.keys.filterNot { it.startsWith("kotlin.") } +
+            JacksonLeafTypes.WOW_WRITTEN.keys + WrittenShapes.SERIALIZERS.keys + WrittenShapes.ANNOTATIONS.keys
         // A nested class by its binary name: java.util.Map.Entry is java.util.Map$Entry.
         names.map { if (it.endsWith(".Entry")) it.substringBeforeLast('.') + "\$Entry" else it }
             .assert().allSatisfy { name ->
@@ -136,12 +137,19 @@ class ContractShapesTableTest {
             }
     }
 
+    /**
+     * The shapes no row of the compiler's produces: a bean is what it reads of a declaration with no row.
+     */
+    private val compilerUnproduced = setOf(Shape.BEAN)
+
     @Test
-    fun `every shape but the unknown one has a row that produces it`() {
-        val produced = ContractShapes.ANNOTATIONS.values.flatMap { it.shapes } +
-            ContractShapes.LEAF_SUPERTYPES.values + ContractShapes.WOW_WRITTEN.values + ContractShapes.SERIALIZERS.values
-        (Shape.entries - Shape.UNKNOWN).assert().allSatisfy { shape ->
-            produced.assert().describedAs("a row of $shape").contains(shape)
-        }
+    fun `each side's rows produce every shape but the unknown one, and those a side reads without a row`() {
+        val compiled = JacksonAnnotationKinds.TABLE.values.flatMap { it.shapes } +
+            JacksonLeafTypes.LEAF_SUPERTYPES.values + JacksonLeafTypes.WOW_WRITTEN.values
+        val written = WrittenShapes.SERIALIZERS.values + WrittenShapes.ANNOTATIONS.values.flatten()
+        (Shape.entries - Shape.UNKNOWN - compiled.toSet()).assert().describedAs("the compiler's")
+            .containsExactlyInAnyOrderElementsOf(compilerUnproduced)
+        (Shape.entries - Shape.UNKNOWN - written.toSet()).assert().describedAs("the Manifest tools'")
+            .containsExactlyInAnyOrderElementsOf(WrittenShapes.UNCLASSED)
     }
 }
