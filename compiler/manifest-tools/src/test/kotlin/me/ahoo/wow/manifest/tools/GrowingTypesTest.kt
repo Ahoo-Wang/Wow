@@ -156,6 +156,19 @@ class GtWrittenWhole<T>(
     val next: GtWrittenWhole<List<T>>?,
 )
 
+/** The same through a list whose elements a property writes and reads by serializers of its own (`contentUsing`). */
+class GtElementsWhole<T>(
+    val value: T?,
+    @get:JsonSerialize(contentUsing = ToStringSerializer::class)
+    @param:JsonDeserialize(contentUsing = GtElementReader::class)
+    val next: List<GtElementsWhole<List<T>>>,
+)
+
+class GtElementReader : ValueDeserializer<GtElementsWhole<*>>() {
+    override fun deserialize(p: JsonParser, ctxt: DeserializationContext): GtElementsWhole<*> =
+        GtElementsWhole<String>(null, emptyList()).also { p.skipChildren() }
+}
+
 class GtWholeReader : ValueDeserializer<GtWrittenWhole<*>>() {
     override fun deserialize(p: JsonParser, ctxt: DeserializationContext): GtWrittenWhole<*> =
         GtWrittenWhole<String>(null, null).also { p.skipChildren() }
@@ -249,6 +262,7 @@ class GrowingTypesTest {
             GtIncluded::class.java to false,
             // Written whole: by serializers of a property's own (writer and reader), or by its class's own.
             GtWrittenWhole::class.java to false,
+            GtElementsWhole::class.java to false,
             WoCoded::class.java to false,
             WoValued::class.java to false,
             JavaSupplied::class.java to false,

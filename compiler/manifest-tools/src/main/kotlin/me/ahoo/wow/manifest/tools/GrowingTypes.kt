@@ -41,15 +41,12 @@ import tools.jackson.databind.util.IgnorePropertiesUtil
  * What a class holds is what the walk goes on to: Jackson's own introspection of the class with each parameter bound to
  * a placeholder, through [writing]'s and [reading]'s configurations, so their visibility, ignorals, creators, mix-ins
  * and `@JsonAutoDetect` decide it, and a supertype's members come with the class's arguments. That is a container's or
- * a reference's content; else the types of the members of each property the writer writes, unless by a serializer of
- * the property's own, and of each the reader reads (a builder's, where the reader builds the class) under a name no
- * writer writes, each also as its annotations refine it, with the subtypes a property lists, none where the writer
- * writes the class whole; and the classes a value of it is written and read as ([WrittenHierarchies]), bound as the
- * walk binds a branch. A type a class holds is read at any depth, an argument of an argument included.
- *
- * It errs toward growing only where the walk would not go on: a container's or reference's content a property writes
- * by a serializer of its own (`contentUsing`) is read as any other. The walk answers such a class unknown where Jackson
- * writes it property by property, and never walks it without end.
+ * a reference's content; else the types of the members of each property the writer writes, unless whole (by a
+ * serializer of the property's own, a container's elements by its `contentUsing`), and of each the reader reads (a
+ * builder's, where the reader builds the class) under a name no writer writes, each also as its annotations refine it,
+ * with the subtypes a property lists, none where the writer writes the class whole; and the classes a value of it is
+ * written and read as ([WrittenHierarchies]), bound as the walk binds a branch. A type a class holds is read at any
+ * depth, an argument of an argument included.
  */
 internal class GrowingTypes(
     private val writing: SerializationContext,
@@ -139,9 +136,16 @@ internal class GrowingTypes(
         }
     }
 
-    /** Whether the writer writes [definition]'s value by a serializer of the property's own, building none of it. */
+    /**
+     * Whether the writer writes [definition]'s value by a serializer of the property's own, or each element of its
+     * container by the property's `contentUsing`, building none of it. Not a reference's content: the walk reads it as
+     * the content's own type.
+     */
     private fun isWrittenWhole(definition: BeanPropertyDefinition): Boolean = attempt {
-        definition.accessor?.let { writing.annotationIntrospector.findSerializer(writing.config, it) }
+        val accessor = definition.accessor ?: return@attempt null
+        val introspector = writing.annotationIntrospector
+        introspector.findSerializer(writing.config, accessor)
+            ?: introspector.findContentSerializer(writing.config, accessor)?.takeIf { accessor.type.isContainerType }
     } != null
 
     /** The builder the reader builds a value of [reads]' class with, bound by its arguments as Jackson binds it. */
