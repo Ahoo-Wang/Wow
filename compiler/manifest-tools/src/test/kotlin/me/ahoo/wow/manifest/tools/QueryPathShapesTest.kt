@@ -150,7 +150,14 @@ class QueryPathShapesTest {
         const val ARRAY_FORMAT = "@JsonFormat(shape = ARRAY) writes it as an array, which its schema describes as an object"
 
         /** `wow { queryLeaves }` of the module. */
-        val QUERY_LEAVES = setOf("sample.LeafNamed", "sample.LeafListLines", "sample.LeafPropertyState#item")
+        val QUERY_LEAVES = setOf(
+            "sample.LeafNamed",
+            "sample.LeafListLines",
+            "sample.LeafPropertyState#item",
+            // Keys as a refused constant's remedy prints them: a property's declared name.
+            "sample.LeafKeyState#isPrimary",
+            "sample.LeafKeyState#URL",
+        )
 
         /** `wow { schemaOverrides }` of the module, whose keys are query leaves too. */
         val OVERRIDES = mapOf(
@@ -1028,10 +1035,12 @@ class QueryPathShapesTest {
                     ON_SOURCING
                 }
                 """,
-                // Jackson writes renamed's property as zone, where the state's schema describes it as city.
+                // Jackson writes renamed's property as zone, where the state's schema describes it as city; line's
+                // follows the base's parameter, as Kotlin 2.4 compiles a name with no use-site target onto the field.
                 listOf("state.id", "state.base", "state.base.town", "state.line", "state.line.town", "state.renamed"),
-                "a name on a superclass's constructor parameter names the property where a subclass is written too; " +
-                    "a name on the written class's own parameter, for a property it inherits, leaves it no constant",
+                "a name on a constructor parameter names the property where its class is written; for a property " +
+                    "the written class inherits, the superclass's names it through the field, the subclass's own " +
+                    "parameter leaves it no constant",
                 absent = listOf("state.line.city"),
             ),
             Row(
@@ -1060,6 +1069,174 @@ class QueryPathShapesTest {
                     public void onSourcing(JavaInterfaceFormatStateDone event) { }
                 }
                 """,
+            ),
+            // Where the independent read of c3e63b5d19 found Jackson reading a mark the compiler did not.
+            Row(
+                "SetterWriteOnlyState",
+                """
+                class SetterWriteOnlyState(val id: String) {
+                    val pin: String get() = "p"
+                    val shown: String = ""
+                    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+                    fun setPin(value: String) = Unit
+                    ON_SOURCING
+                }
+                """,
+                listOf("state.id", "state.shown"),
+                "WRITE_ONLY on a bean setter function leaves the property no constant, a getter saying nothing",
+            ),
+            Row(
+                "JavaSetterWriteOnlyState",
+                "",
+                listOf("state.id", "state.shown"),
+                "WRITE_ONLY on a Java bean's setter leaves the property no constant, beside a computed getter or a " +
+                    "public field",
+                java = """
+                package sample;
+
+                import com.fasterxml.jackson.annotation.JsonProperty;
+
+                public class JavaSetterWriteOnlyState {
+                    public String id = "";
+                    public String code = "";
+                    private String shown = "";
+
+                    public String getPin() { return "p"; }
+                    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+                    public void setPin(String pin) { }
+                    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+                    public void setCode(String code) { this.code = code; }
+                    public String getShown() { return shown; }
+
+                    public void onSourcing(JavaSetterWriteOnlyStateDone event) { }
+                }
+                """,
+            ),
+            Row(
+                "CreatorWriteOnlyState",
+                """
+                class CreatorWriteOnlyLine(val city: String) {
+                    val zip: String = ""
+                    @JsonCreator
+                    constructor(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) city: String, n: Int) : this(city)
+                }
+                class CreatorWriteOnlyState(val id: String) {
+                    var line: CreatorWriteOnlyLine = CreatorWriteOnlyLine("l")
+                    ON_SOURCING
+                }
+                """,
+                listOf("state.id", "state.line", "state.line.zip"),
+                "WRITE_ONLY on another constructor's parameter leaves the property no constant",
+            ),
+            Row(
+                "JavaCreatorWriteOnlyState",
+                "",
+                listOf("state.id", "state.line", "state.line.zip"),
+                "WRITE_ONLY on a Java creator's parameter leaves the property no constant",
+                java = """
+                package sample;
+
+                import com.fasterxml.jackson.annotation.JsonCreator;
+                import com.fasterxml.jackson.annotation.JsonProperty;
+
+                public class JavaCreatorWriteOnlyState {
+                    public String id = "";
+                    public Line line = new Line("l");
+
+                    public static class Line {
+                        private final String city;
+                        private String zip = "";
+
+                        @JsonCreator
+                        public Line(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String city) {
+                            this.city = city;
+                        }
+
+                        public String getCity() { return city; }
+                        public String getZip() { return zip; }
+                    }
+
+                    public void onSourcing(JavaCreatorWriteOnlyStateDone event) { }
+                }
+                """,
+            ),
+            Row(
+                "HiddenNameState",
+                """
+                open class HiddenParamBase(@param:JsonProperty("town") val city: String)
+                class HiddenParamLine(city: String) : HiddenParamBase(city)
+                open class HiddenFieldBase(@JsonProperty("town") open val city: String)
+                class HiddenFieldLine(override val city: String) : HiddenFieldBase(city)
+                class HiddenCreatorLine(@param:JsonProperty("town") val city: String, val zip: String) {
+                    @JsonCreator constructor(zip: String, n: Int) : this("c", zip)
+                }
+                class HiddenNameState(val id: String) {
+                    var param: HiddenParamLine = HiddenParamLine("p")
+                    var field: HiddenFieldLine = HiddenFieldLine("f")
+                    var creator: HiddenCreatorLine = HiddenCreatorLine("c", "z")
+                    ON_SOURCING
+                }
+                """,
+                listOf(
+                    "state.id",
+                    "state.param",
+                    "state.field",
+                    "state.field.city",
+                    "state.creator",
+                    "state.creator.zip",
+                ),
+                "a @param: name on a superclass's parameter, a name on one whose field a subclass declares anew, or " +
+                    "a @param: name on the primary constructor's beside another @JsonCreator, is one Jackson may not " +
+                    "read: never the constant",
+                absent = listOf("state.field.town"),
+            ),
+            Row(
+                "HideParamState",
+                """
+                @Target(AnnotationTarget.VALUE_PARAMETER, AnnotationTarget.ANNOTATION_CLASS)
+                @Retention(AnnotationRetention.RUNTIME)
+                @JacksonAnnotationsInside
+                @JsonIgnore
+                annotation class HideParam
+                open class HideParamBase(val city: String, val zip: String)
+                class HideParamLine(@HideParam city: String, zip: String) : HideParamBase(city, zip)
+                class HideParamState(val id: String) {
+                    var line: HideParamLine = HideParamLine("c", "z")
+                    ON_SOURCING
+                }
+                """,
+                listOf("state.id", "state.line", "state.line.zip"),
+                "@JsonIgnore bundled on a creator's parameter drops the property",
+            ),
+            Row(
+                "InheritedWriteOnlyState",
+                """
+                open class InheritedWriteOnlyBase(
+                    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String,
+                    val shown: String,
+                )
+                class InheritedWriteOnlySub(pin: String, shown: String) : InheritedWriteOnlyBase(pin, shown)
+                class InheritedWriteOnlyState(val id: String) {
+                    var sub: InheritedWriteOnlySub = InheritedWriteOnlySub("p", "s")
+                    ON_SOURCING
+                }
+                """,
+                listOf("state.id", "state.sub", "state.sub.shown"),
+                "WRITE_ONLY on a superclass's constructor parameter leaves the property no constant where a subclass " +
+                    "is written",
+            ),
+            Row(
+                "LeafKeyState",
+                """
+                class LeafKeyItem(val code: String)
+                class LeafKeyState(val id: String) {
+                    var isPrimary: LeafKeyItem = LeafKeyItem("p")
+                    var URL: LeafKeyItem = LeafKeyItem("u")
+                    ON_SOURCING
+                }
+                """,
+                listOf("state.id", "state.isPrimary", "state.URL"),
+                "a property query leaf is keyed by the property's declared name, isPrimary and URL as Kotlin names them",
             ),
         )
     }

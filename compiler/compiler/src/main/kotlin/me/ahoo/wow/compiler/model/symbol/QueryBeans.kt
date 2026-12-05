@@ -14,6 +14,7 @@
 package me.ahoo.wow.compiler.model.symbol
 
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonIgnoreType
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -298,6 +299,12 @@ internal object QueryBeans {
     ): AnnotationKind = when (name) {
         JSON_PROPERTY -> onJsonProperty(annotation, place, bundled)
         JSON_SETTER -> if (named(annotation)) AnnotationKind.SKIP else row.onMember
+        // Bundled on a creator's parameter (it cannot stand there itself), it drops the property, which no reader sees.
+        JSON_IGNORE -> if (place == AnnotationPlace.PARAMETER && annotation.argument(VALUE) != false) {
+            AnnotationKind.SKIP
+        } else {
+            row.onMember
+        }
         JSON_UNWRAPPED -> if (annotation.argument(ENABLED) == false) AnnotationKind.NEUTRAL else row.onMember
         BEANS_TRANSIENT -> if (annotation.argument(VALUE) == false) AnnotationKind.NEUTRAL else row.onMember
         // A synthetic setter hides the setter alone; the getter still writes the property.
@@ -306,14 +313,15 @@ internal object QueryBeans {
     }
 
     /**
-     * The kind of a member's `@JsonProperty` [annotation] at [place]: a name the compiler reads at the property, its
-     * getter, its field and its primary constructor parameter, and its access where it reads names
-     * (`jsonWriteOnlyIn`), not at another creator's parameter.
+     * The kind of a member's `@JsonProperty` [annotation] at [place]: a name and an access the compiler reads at the
+     * property, its getter, its field and its primary constructor parameter (`wireNameAt`, `jsonWriteOnlyIn`). On a
+     * setter or another creator's parameter, a name or `WRITE_ONLY` leaves the property no constant: Jackson may take
+     * either, where an accessor before it in its order says nothing.
      */
     private fun onJsonProperty(annotation: KSAnnotation, place: AnnotationPlace, bundled: Boolean): AnnotationKind =
         when {
             named(annotation) && (bundled || place in UNREAD_NAME_PLACES) -> AnnotationKind.SKIP
-            place == AnnotationPlace.PARAMETER && annotation.enumArgument(ACCESS) == WRITE_ONLY -> AnnotationKind.SKIP
+            place in UNREAD_NAME_PLACES && annotation.enumArgument(ACCESS) == WRITE_ONLY -> AnnotationKind.SKIP
             else -> AnnotationKind.READ
         }
 
@@ -341,6 +349,7 @@ internal object QueryBeans {
     private const val ACCESS = "access"
     private val WRITE_ONLY = JsonProperty.Access.WRITE_ONLY.name
     private val JSON_PROPERTY = JsonProperty::class.java.name
+    private val JSON_IGNORE = JsonIgnore::class.java.name
     private val JSON_SETTER = JsonSetter::class.java.name
     private val JSON_UNWRAPPED = JsonUnwrapped::class.java.name
     private val JSON_TYPE_INFO = JsonTypeInfo::class.java.name

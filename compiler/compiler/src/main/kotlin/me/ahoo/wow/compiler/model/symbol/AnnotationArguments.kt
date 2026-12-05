@@ -102,6 +102,7 @@ internal class AnnotationArguments(private val type: KClass<out Annotation>, pri
             ", so the model takes nothing from it; an argument must be a constant KSP can read, a literal or a const val"
 
     private fun KSAnnotated.describe(): String = when (this) {
+        is ParameterMarks -> parameter.describe()
         is KSValueParameter -> "parameter ${name?.asString()} of ${(parent as? KSAnnotated)?.describe()}"
         is KSPropertyAccessor -> "accessor of ${receiver.describe()}"
         // A constructor has no qualified name: it is its class's `<init>`.

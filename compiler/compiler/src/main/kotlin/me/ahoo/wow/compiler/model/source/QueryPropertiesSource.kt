@@ -54,8 +54,8 @@ import me.ahoo.wow.compiler.model.symbol.overriddenChain
 import me.ahoo.wow.compiler.model.symbol.parameterSites
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.sourceName
-import me.ahoo.wow.compiler.model.symbol.wireName
 import me.ahoo.wow.compiler.model.symbol.wireNameAt
+import me.ahoo.wow.compiler.model.symbol.wireNameIn
 import me.ahoo.wow.manifest.QueryFieldNames
 import tools.jackson.databind.PropertyNamingStrategies
 
@@ -282,7 +282,7 @@ internal object QueryPropertiesSource {
                 val name = property.simpleName.asString()
                 val getter = JavaBeans.getterOf(property, owner)
                 val wireName = if (getter == null) {
-                    property.wireName(problems, written.naming)
+                    property.wireNameIn(owner, problems, written.naming)
                 } else {
                     wireNameAt(name, listOf(property, getter), problems, written.naming)
                 }
