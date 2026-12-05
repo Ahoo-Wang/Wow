@@ -19,13 +19,13 @@ import me.ahoo.wow.test.AggregateSpec
 import me.ahoo.wow.test.aggregateSpec
 import me.ahoo.wow.viewstore.api.preferences.SetViewPreferences
 import me.ahoo.wow.viewstore.api.preferences.ViewPreferencesSet
+import me.ahoo.wow.viewstore.domain.ScopedIds
 import me.ahoo.wow.viewstore.domain.ViewFixtures.ALICE
 import me.ahoo.wow.viewstore.domain.ViewFixtures.APP
 import me.ahoo.wow.viewstore.domain.ViewFixtures.BOB
 import me.ahoo.wow.viewstore.domain.ViewFixtures.OTHER_APP
 import me.ahoo.wow.viewstore.domain.ViewFixtures.TENANT
 import me.ahoo.wow.viewstore.domain.ViewFixtures.user
-import me.ahoo.wow.viewstore.domain.ScopedIds
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import me.ahoo.wow.viewstore.domain.view.ViewConfigs
 import org.junit.jupiter.api.Test

@@ -22,6 +22,7 @@ import me.ahoo.wow.viewstore.api.wording.ClearDatasetWording
 import me.ahoo.wow.viewstore.api.wording.DatasetWordingCleared
 import me.ahoo.wow.viewstore.api.wording.DatasetWordingSet
 import me.ahoo.wow.viewstore.api.wording.SetDatasetWording
+import me.ahoo.wow.viewstore.domain.ScopedIds
 import me.ahoo.wow.viewstore.domain.ViewFixtures.ALICE
 import me.ahoo.wow.viewstore.domain.ViewFixtures.APP
 import me.ahoo.wow.viewstore.domain.ViewFixtures.BOB
@@ -29,7 +30,6 @@ import me.ahoo.wow.viewstore.domain.ViewFixtures.OTHER_APP
 import me.ahoo.wow.viewstore.domain.ViewFixtures.TENANT
 import me.ahoo.wow.viewstore.domain.ViewFixtures.nobody
 import me.ahoo.wow.viewstore.domain.ViewFixtures.user
-import me.ahoo.wow.viewstore.domain.ScopedIds
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import me.ahoo.wow.viewstore.domain.view.ViewConfigs
 import org.junit.jupiter.api.Test

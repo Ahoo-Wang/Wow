@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-
 package me.ahoo.wow.viewstore.domain
 
 import me.ahoo.test.asserts.assert
@@ -83,117 +82,65 @@ class DerivedIdsTest {
         private val ORDERS = ScopedIds.wording(TENANT, APP, "orders")
         private val ORDERS_SET = DatasetWordingSet("orders", APP, "Orders", null, null)
 
+        /** A row of the preferences, Alice's `orders` in [APP] unless [command] and [caller] say otherwise. */
+        private fun preferences(
+            name: String,
+            id: String,
+            committed: KClass<*>? = null,
+            caller: Caller = user(ALICE),
+            command: Any = SetViewPreferences("orders"),
+        ) = Row(name, viewPreferencesModel(), id, emptyList(), command, caller, committed)
+
+        /** A row of the tenant's wording, the one over `orders` in [APP] unless [command] says otherwise. */
+        private fun wording(
+            name: String,
+            id: String,
+            command: Any,
+            given: List<Any> = emptyList(),
+            committed: KClass<*>? = null,
+        ) = Row(name, datasetWordingModel(), id, given, command, nobody(), committed)
+
         @JvmStatic
         fun rows(): List<Row> {
-            val preferences = viewPreferencesModel()
-            val wording = datasetWordingModel()
+            val set = SetDatasetWording("orders", title = "Orders")
+            val written = listOf(ORDERS_SET)
             return listOf(
-                Row(
-                    "#7806 preferences under the id the command topic gives",
-                    preferences,
-                    RANDOM,
-                    emptyList(),
-                    SetViewPreferences("orders"),
-                    user(ALICE),
-                    null,
-                ),
-                Row(
-                    "#7806 a wording under the id the command topic gives",
-                    wording,
-                    RANDOM,
-                    emptyList(),
-                    SetDatasetWording("orders", title = "Orders"),
-                    nobody(),
-                    null,
-                ),
-                Row(
-                    "Alice's preferences under Bob's id",
-                    preferences,
-                    ScopedIds.preferences(TENANT, BOB, APP, "orders"),
-                    emptyList(),
-                    SetViewPreferences("orders"),
-                    user(ALICE),
-                    null,
-                ),
-                Row(
+                preferences("#7806 preferences under the id the command topic gives", RANDOM),
+                wording("#7806 a wording under the id the command topic gives", RANDOM, set),
+                preferences("Alice's preferences under Bob's id", ScopedIds.preferences(TENANT, BOB, APP, "orders")),
+                preferences(
                     "preferences under another application's id",
-                    preferences,
                     ScopedIds.preferences(TENANT, ALICE, OTHER_APP, "orders"),
-                    emptyList(),
-                    SetViewPreferences("orders"),
-                    user(ALICE),
-                    null,
                 ),
-                Row(
+                preferences(
                     "preferences of one definition under another one's id",
-                    preferences,
                     ScopedIds.preferences(TENANT, ALICE, APP, "items"),
-                    emptyList(),
-                    SetViewPreferences("orders"),
-                    user(ALICE),
-                    null,
                 ),
-                Row(
+                wording(
                     "a wording of one dataset under another one's id",
-                    wording,
                     ScopedIds.wording(TENANT, APP, "items"),
-                    emptyList(),
-                    SetDatasetWording("orders", title = "Orders"),
-                    nobody(),
-                    null,
+                    set,
                 ),
-                Row(
-                    "a clear of another dataset's wording",
-                    wording,
-                    ORDERS,
-                    listOf(ORDERS_SET),
-                    ClearDatasetWording("items"),
-                    nobody(),
-                    null,
-                ),
-                Row(
+                wording("a clear of another dataset's wording", ORDERS, ClearDatasetWording("items"), written),
+                wording(
                     "a clear of the wording under the id the command topic gives",
-                    wording,
                     RANDOM,
-                    listOf(ORDERS_SET),
                     ClearDatasetWording("orders"),
-                    nobody(),
-                    null,
+                    written,
                 ),
-                Row(
-                    "Alice's preferences under their derived id",
-                    preferences,
-                    ALICES,
-                    emptyList(),
-                    SetViewPreferences("orders"),
-                    user(ALICE),
-                    ViewPreferencesSet::class,
-                ),
-                Row(
+                preferences("Alice's preferences under their derived id", ALICES, ViewPreferencesSet::class),
+                preferences(
                     "a tenant-level caller's preferences under their derived id",
-                    preferences,
                     ScopedIds.preferences(TENANT, null, APP, "orders"),
-                    emptyList(),
-                    SetViewPreferences("orders"),
-                    nobody(),
                     ViewPreferencesSet::class,
-                ),
-                Row(
-                    "a wording under its derived id",
-                    wording,
-                    ORDERS,
-                    emptyList(),
-                    SetDatasetWording("orders", title = "Orders"),
-                    user(ALICE),
-                    DatasetWordingSet::class,
-                ),
-                Row(
-                    "a clear of the wording under its derived id",
-                    wording,
-                    ORDERS,
-                    listOf(ORDERS_SET),
-                    ClearDatasetWording("orders"),
                     nobody(),
+                ),
+                wording("a wording under its derived id", ORDERS, set, committed = DatasetWordingSet::class),
+                wording(
+                    "a clear of the wording under its derived id",
+                    ORDERS,
+                    ClearDatasetWording("orders"),
+                    written,
                     DatasetWordingCleared::class,
                 ),
             )

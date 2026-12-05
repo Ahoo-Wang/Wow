@@ -11,7 +11,6 @@
  * limitations under the License.
  */
 
-
 package me.ahoo.wow.ops.domain.parked
 
 import me.ahoo.test.asserts.assert
