@@ -481,11 +481,14 @@ const CASES: { readonly [F in ChartFamily]: readonly Case[] } = {
         { day: D2, wh: 'north', a: 4 },
         { day: D2, wh: 'south', a: 6 },
       ],
+      // The declared exception, and nothing looser: the cell drawn at 0
+      // and counted as the one point the river could not know. A cell
+      // drawn at any other number is a number read off nothing measured.
       numbers: data => {
         const river = data as Data<'themeRiver'>;
         const stream = river.streams.findIndex(s => s.value === 'north');
         const value = river.values[river.times.indexOf(D1)]?.[stream];
-        return river.uncertain > 0 ? [] : numeric([value]);
+        return value === 0 && river.uncertain === 1 ? [] : numeric([value]);
       },
       told: data => (data as Data<'themeRiver'>).uncertain,
     },
@@ -509,16 +512,31 @@ const CASES: { readonly [F in ChartFamily]: readonly Case[] } = {
   ],
 };
 
-/** A funnel stage's numbers, unless it is the place nothing measured. */
+/**
+ * Every number a funnel draws from one stage: its own value, conversion,
+ * share and drop; the next stage's conversion and drop, which are against
+ * it; every stage's share where it is the first, which they are of; and
+ * the largest drop, which in these two-stage funnels is always one of its
+ * own or the next stage's.
+ */
 function stageNumbers(
   data: Data<'funnel'>,
   which: (stage: Data<'funnel'>['stages'][number]) => boolean,
 ): unknown[] {
-  return data.stages
-    .filter(which)
-    .flatMap(stage =>
-      numeric([stageValue(stage), stage.conversion, stage.share]),
-    );
+  const at = data.stages.findIndex(which);
+  const stage = data.stages[at];
+  if (stage === undefined) return [];
+  const next = data.stages[at + 1];
+  return numeric([
+    stageValue(stage),
+    stage.conversion,
+    stage.share,
+    stage.drop,
+    next?.conversion,
+    next?.drop,
+    ...(at === 0 ? data.stages.map(each => each.share) : []),
+    data.largestDrop,
+  ]);
 }
 
 /** The north part's size, wherever in the hierarchy it stands. */
