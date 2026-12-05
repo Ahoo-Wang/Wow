@@ -30,7 +30,13 @@ import { inCurrency, joinCurrencies } from '../model/currency.js';
 import type { FieldKindRegistry } from '../filter/index.js';
 import { analysisScope } from './capability.js';
 import { companionsReading } from './currency.js';
-import { withProjectedNulls } from './chartRows.js';
+import {
+  readWith,
+  rowReader,
+  wholeReader,
+  withProjectedNulls,
+  withoutAliases,
+} from './chartRows.js';
 import { bucketReach, metricReach, withoutOutOfReach } from './metricWindow.js';
 import { hostTimeZone, ongoingBucket } from './timeAxis.js';
 import { shapeChart, type ChartData, type ShapeContext } from './chart.js';
@@ -169,10 +175,7 @@ function wholeOf(row: RecordData, config: AnalysisViewConfig): RecordData {
   const wholeless = config.metrics
     .filter(metric => metric.type === AggregationMetricTypes.ANY)
     .map(metric => metric.alias);
-  if (wholeless.length === 0) return row;
-  return Object.fromEntries(
-    Object.entries(row).filter(([alias]) => !wholeless.includes(alias)),
-  );
+  return wholeless.length === 0 ? row : withoutAliases(row, wholeless);
 }
 
 /** How `projectAnalysis` reads a result, beside the result itself. */
@@ -311,6 +314,13 @@ export function projectAnalysis(
   const settledTotals = totals && settle(totals);
   const overall =
     settledTotals && settledTotals.length > 0 ? settledTotals[0] : undefined;
+  const whole =
+    overall && config.table.totals && config.groups.length > 0
+      ? wholeOf(overall, config)
+      : undefined;
+  // How the table and its file read these rows: as the charts read them.
+  readWith(cut.rows, rowReader(config));
+  if (whole) readWith([whole], wholeReader(config));
   const splitWhole = context.splitWhole && settle(context.splitWhole);
   const withCurrency = (
     alias: string,
@@ -401,9 +411,7 @@ export function projectAnalysis(
     ...cut,
     ...(overall ? { overall } : {}),
     ...(splitWhole ? { splitWhole } : {}),
-    ...(overall && config.table.totals && config.groups.length > 0
-      ? { totals: wholeOf(overall, config) }
-      : {}),
+    ...(whole ? { totals: whole } : {}),
     ...(narrowsGroups(config) && config.groups.length > 0
       ? { narrowed: true as const }
       : {}),

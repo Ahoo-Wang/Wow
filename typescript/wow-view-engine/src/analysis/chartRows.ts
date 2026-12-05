@@ -201,6 +201,55 @@ export function wholeReader(
   return rowReader({ groups: [], metrics: config.metrics });
 }
 
+/**
+ * The reader the projection read each of its rows with, by the row: its
+ * question's `rowReader` for a group's row, `wholeReader` for the totals
+ * row and the whole. A surface that draws a row as text and has no config
+ * — the result table, the file it exports (`analysisCellValue`) — reads
+ * it here, so one number has one reading on the chart and in the table.
+ * By identity, as `PROJECTED_NULLS` is, and for the same reason: the rows
+ * are the projection's own objects all the way to the surface. A row the
+ * projection wrote no null in is the source's own object, so a host that
+ * projects one answer twice under two configs reads both with the later
+ * one's reader; the engine projects an answer under one config only.
+ */
+const READERS = new WeakMap<RecordData, RowReader>();
+
+/** Marks each of `rows` as read with `read` (`READERS`). */
+export function readWith(rows: readonly RecordData[], read: RowReader): void {
+  for (const row of rows) READERS.set(row, read);
+}
+
+/**
+ * `row[alias]` as a surface that shows it as text reads it: a null the
+ * source answered for a bucket with no records, in a metric that adds, is
+ * its known 0, as every chart reads it (`answeredEmpty`); everything else —
+ * a group key, a null the projection wrote, a metric that does not add — is
+ * the value the row holds. A row no projection read (a view built by hand)
+ * is read as it is.
+ */
+export function analysisCellValue(row: RecordData, alias: string): unknown {
+  const value = row[alias];
+  return value === null && READERS.get(row)?.(row, alias) === 0 ? 0 : value;
+}
+
+/**
+ * `row` without `aliases`, with the nulls the projection wrote in it still
+ * marked (`PROJECTED_NULLS`): a copy that loses the marks reads a sum of
+ * several currencies as a bucket the source answered empty.
+ */
+export function withoutAliases(
+  row: RecordData,
+  aliases: readonly string[],
+): RecordData {
+  const kept = Object.fromEntries(
+    Object.entries(row).filter(([alias]) => !aliases.includes(alias)),
+  );
+  const marked = PROJECTED_NULLS.get(row);
+  if (marked) PROJECTED_NULLS.set(kept, marked);
+  return kept;
+}
+
 /** A measured value as the families whose data hold "no number" as null. */
 export function orNull(value: Measured): number | null {
   return value === UNMEASURED ? null : value;

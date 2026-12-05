@@ -17,6 +17,7 @@ import {
   type AnalysisColumnView,
   type AnalysisProjection,
 } from '../../analysis/index.js';
+import { analysisCellValue } from '../../analysis/chartRows.js';
 import type { Issue, RecordData } from '../../model/index.js';
 import {
   writeCsv,
@@ -96,7 +97,7 @@ export function analysisFile(
   // tell the other apart.
   const read = (row: RecordData): CsvCell[] =>
     columns.flatMap(column => {
-      const value = row[column.alias];
+      const value = analysisCellValue(row, column.alias);
       const currency = rowCurrency(row, column);
       const cell: CsvCell = {
         value,

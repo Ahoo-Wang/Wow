@@ -219,9 +219,9 @@ class ProcessorDslTest {
             assertThrownBy<AssertionError> { expectCommands(ReserveStock("order-1", 6), Cancel("x")) }
                 .hasMessageContaining(
                     "expected 2 commands, was 1"
-                ).hasMessageContaining("[1]: missing Cancel(reason=x)")
+                ).hasMessageContaining("[1]: missing Cancel {\"reason\":\"x\"}")
             assertThrownBy<AssertionError> { expectCommands(*emptyArray<Any>()) }
-                .hasMessageContaining("[0]: unexpected ReserveStock(orderId=order-1, quantity=6) to")
+                .hasMessageContaining("[0]: unexpected ReserveStock {\"orderId\":\"order-1\",\"quantity\":6} to")
             assertThrownBy<AssertionError> { expectCommand(Cancel("x")) }
                 .hasMessage("The command differs:\n  [0]: expected a Cancel, was a ReserveStock")
             assertThrownBy<AssertionError> { expectScheduled("reminder", Cancel("paid")) }
@@ -231,7 +231,8 @@ class ProcessorDslTest {
                 .hasMessageStartingWith("The schedule reminder differs:\n  rule.")
             expectScheduled("reminder", Cancel("unpaid"), ScheduleRule.after(30.minutes))
             assertThrownBy<AssertionError> { expectCalls(Cancel("x")) }
-                .hasMessageContaining("The calls differ:").hasMessageContaining("[0]: missing Cancel(reason=x)")
+                .hasMessageContaining("The calls differ:")
+                .hasMessageContaining("[0]: missing Cancel {\"reason\":\"x\"}")
         }
     }
 

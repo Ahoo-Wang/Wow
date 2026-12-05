@@ -193,12 +193,14 @@ class AggregateSpec<S : Any> private constructor(
      * show that none is, after a schedule was cancelled, say.
      */
     fun advanceTime(duration: Duration, expect: (Expectations<S>.() -> Unit)? = null) = step("advanceTime($duration)") {
-        val fired = tick(duration)
+        val sent = ArrayList<String>()
+        val fired = tick(duration) { sent += it.id }
         if (expect != null) {
             val last = fired.lastOrNull() ?: throw AssertionError(
                 "No command the aggregate scheduled was due by $now: expectNothingDue checks that none is.",
             )
-            verify(last, "advanceTime($duration)", "command-$sequence", expect)
+            // The check names the command it judges, the last one fired, by its id: its timer's request id.
+            verify(last, "advanceTime($duration)", sent.last(), expect)
         }
     }
 
@@ -219,11 +221,16 @@ class AggregateSpec<S : Any> private constructor(
         tick(within)
     }
 
-    /** Moves the time on and sends the due commands, as [advanceTime] does: the outcome of each, in order. */
-    private fun tick(duration: Duration): List<Result<CommandOutcome>> {
+    /** Moves the time on by [duration] and sends the due commands, each handed to [sending] first: their outcomes. */
+    private fun tick(duration: Duration, sending: (Command<*>) -> Unit = {}): List<Result<CommandOutcome>> {
         require(!duration.isNegative()) { "Time only moves on." }
         millis += duration.inWholeMilliseconds
-        return runBlocking { timers.fire(millis) { execute(it) } }.also { replays.verify(::located) }
+        return runBlocking {
+            timers.fire(millis) {
+                sending(it)
+                execute(it)
+            }
+        }.also { replays.verify(::located) }
     }
 
     /** Executes [command], recording the schedules it commits; a decide function's exception is the failure. */

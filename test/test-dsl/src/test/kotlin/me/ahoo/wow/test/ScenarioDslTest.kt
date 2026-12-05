@@ -218,7 +218,7 @@ class ScenarioDslTest {
     fun `an outcome should read as its decoded events, version or rejection`() {
         assertThrownBy<AssertionError> {
             aggregateSpec(plenty) { whenCommand(Open("alice")) { expectUnchanged() } }
-        }.hasMessageEndingWith("Expected no change but it was committed [Opened(owner=alice)] at v1.")
+        }.hasMessageEndingWith("Expected no change but it was committed [Opened {\"owner\":\"alice\"}] at v1.")
         assertThrownBy<AssertionError> {
             aggregateSpec(model { 0 }) {
                 given(Opened("alice"))

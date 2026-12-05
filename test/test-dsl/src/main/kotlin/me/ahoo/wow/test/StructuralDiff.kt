@@ -117,7 +117,24 @@ internal object StructuralDiff {
     private fun sameKind(expected: Any, actual: Any): Boolean =
         expected is Map<*, *> && actual is Map<*, *> || expected is Collection<*> && actual is Collection<*>
 
-    private fun text(value: Any?): String = value?.let { "${it.javaClass.simpleName} ${wowTree(it).render()}" } ?: "null"
+    /**
+     * [value] as a failing check names a command, an event or a schedule it lists: its class's simple name and its
+     * [json], so a write-only value, which a client sends and no read answers, is left out (never its `toString`,
+     * which a data class writes whole).
+     */
+    fun text(value: Any?): String = value?.let { "${it.javaClass.simpleName} ${json(it)}" } ?: "null"
+
+    /**
+     * [value] as Wow's JSON writes it, as a failing check names a value that is not a message (a decision's result).
+     * A value Wow's JSON cannot write (a cycle, a getter that throws) is named by why, so the message still says what
+     * failed.
+     */
+    fun json(value: Any?): String = runCatching { wowTree(value).render() }.getOrElse { failure ->
+        "(not writable as Wow's JSON: ${failure.javaClass.simpleName})"
+    }
+
+    /** [values] as [text] names each, in brackets. */
+    fun texts(values: List<*>): String = values.joinToString(prefix = "[", postfix = "]") { text(it) }
 
     private fun JsonNode.render(): String = if (isMissingNode) "nothing" else toString()
 
