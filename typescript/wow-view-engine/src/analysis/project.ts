@@ -30,6 +30,7 @@ import { inCurrency, joinCurrencies } from '../model/currency.js';
 import type { FieldKindRegistry } from '../filter/index.js';
 import { analysisScope } from './capability.js';
 import { companionsReading } from './currency.js';
+import { withProjectedNulls } from './chartRows.js';
 import { metricReach, withoutOutOfReach } from './metricWindow.js';
 import { hostTimeZone, ongoingBucket } from './timeAxis.js';
 import { shapeChart, type ChartData, type ShapeContext } from './chart.js';
@@ -498,20 +499,22 @@ function cutShort(
 /**
  * A row with every metric whose records are in several currencies taken
  * out: a sum of yuan and yen is no amount, so it reaches no cell, bar or
- * card as one. The companions stay, so a reader is told why it is blank.
+ * card as one. The companions stay, so a reader is told why it is blank,
+ * and the null is marked as the projection's (`withProjectedNulls`): the
+ * bucket had records, so a source-filled histogram does not read it as 0.
  */
 function settleRow(
   row: RecordData,
   currencies: ReadonlyMap<string, ColumnCurrency>,
 ): RecordData {
-  let settled = row;
-  for (const [alias, currency] of currencies) {
-    if (typeof row[alias] !== 'number') continue;
-    if (companionsReading(row, currency.companions)?.type !== 'mixed') continue;
-    if (settled === row) settled = { ...row };
-    settled[alias] = null;
-  }
-  return settled;
+  const mixed = [...currencies]
+    .filter(
+      ([alias, currency]) =>
+        typeof row[alias] === 'number' &&
+        companionsReading(row, currency.companions)?.type === 'mixed',
+    )
+    .map(([alias]) => alias);
+  return withProjectedNulls(row, mixed);
 }
 
 /**

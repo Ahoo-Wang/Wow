@@ -23,6 +23,7 @@ import {
 } from '../model/index.js';
 import { filterFields } from '../filter/index.js';
 import { appliedWindow } from './timeAxis.js';
+import { withProjectedNulls } from './chartRows.js';
 
 /**
  * How a metric's own dates sit in the question's: `out` where the two do
@@ -79,19 +80,24 @@ export function metricReach(
 /**
  * `rows` with every metric out of the question's dates (`metricReach`)
  * read as null: it was not measured over any of them, and its 0 is no
- * number of the period it names.
+ * number of the period it names. The nulls are marked as the projection's
+ * (`withProjectedNulls`), so a bucket the source filled does not read one
+ * as its known 0.
  */
 export function withoutOutOfReach(
   rows: readonly RecordData[],
   reach: ReadonlyMap<string, MetricReach>,
 ): RecordData[] {
-  const out = [...reach].filter(([, how]) => how === 'out');
+  const out = [...reach]
+    .filter(([, how]) => how === 'out')
+    .map(([alias]) => alias);
   if (out.length === 0) return [...rows];
-  return rows.map(row => {
-    const kept: RecordData = { ...row };
-    for (const [alias] of out) if (alias in kept) kept[alias] = null;
-    return kept;
-  });
+  return rows.map(row =>
+    withProjectedNulls(
+      row,
+      out.filter(alias => alias in row),
+    ),
+  );
 }
 
 function metricFilter(

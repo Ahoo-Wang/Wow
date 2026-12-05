@@ -20,6 +20,7 @@ import {
 } from '../model/index.js';
 import {
   absenceReader,
+  answeredEmpty,
   groupKeyText,
   measure,
   orNull,
@@ -170,6 +171,13 @@ export function shapeCartesian(
   now?: Date,
 ): CartesianData {
   const byX = new Map<unknown, Record<string, number | null>>();
+  // A histogram the source filled itself (`dense`) answers an empty bucket
+  // with counts 0 and value metrics null: what adds is a known 0 there,
+  // filled and named so (Q14), as a hole the kernel places itself is —
+  // unless the projection wrote that null (`answeredEmpty`). What does not
+  // add stays no number. Asked to leave gaps, nothing is filled.
+  const answered = spec.missing === 'gap' ? () => false : answeredEmpty(config);
+  const emptyAt = new Map<unknown, Set<string>>();
   const seriesKeys = new Map<
     string,
     { label: string; metric: string; value?: unknown }
@@ -188,6 +196,8 @@ export function shapeCartesian(
         ...(spec.splitBy === undefined ? {} : { value: split }),
       });
       values[key] = orNull(measure(row, series.metric));
+      if (answered(row, series.metric))
+        emptyAt.set(x, (emptyAt.get(x) ?? new Set()).add(key));
     }
     byX.set(x, values);
   }
@@ -214,14 +224,6 @@ export function shapeCartesian(
       ? 0
       : null;
 
-  // A histogram the source filled itself (`dense`) answers an empty bucket
-  // as Wow's `EmptyAggregationValues` does: counts 0, value metrics null.
-  // Every bucket it answers is one it cut, and a sum over records that are
-  // there is never null — so a null there is a bucket known to be empty,
-  // and a metric that adds is 0 over it, filled and named so (Q14), as a
-  // hole the kernel places itself is. What does not add stays no number.
-  const sourceFilled = fills && timeGroup(config, spec.x)?.dense === true;
-
   /** A point at `x`: the values measured, the rest filled and named so. */
   const pointAt = (
     x: unknown,
@@ -231,9 +233,8 @@ export function shapeCartesian(
     const drawn = Object.fromEntries(
       series.map(entry => {
         if (owns(values, entry.key)) {
-          const value = values[entry.key];
-          if (value !== null || !sourceFilled || !additive.has(entry.key))
-            return [entry.key, value];
+          if (emptyAt.get(x)?.has(entry.key) !== true)
+            return [entry.key, values[entry.key]];
           filled.push(entry.key);
           return [entry.key, 0];
         }

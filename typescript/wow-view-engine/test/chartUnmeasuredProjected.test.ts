@@ -1,0 +1,270 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * The nulls the projection writes itself, over a histogram the source
+ * filled (`dense`), through `projectAnalysis` (#7900): a sum of several
+ * currencies (`settleRow`) and a metric out of the question's dates
+ * (`withoutOutOfReach`). Each is a bucket with records nobody measured, so
+ * no chart reads it as the known 0 of a bucket the source answered empty —
+ * which, in the same rows, still is one. The family table over such a
+ * histogram is test/chartUnmeasuredDense.test.ts.
+ */
+
+import {
+  AggregationDateUnit,
+  AggregationExpressionType,
+  AggregationFunction,
+  AggregationGroupType,
+  AggregationMetricType,
+  FilterOperator,
+} from '@ahoo-wang/wow-client/dsl';
+import { describe, expect, it } from 'vitest';
+import {
+  projectAnalysis,
+  type AnalysisGroup,
+  type AnalysisMetric,
+  type AnalysisViewConfig,
+  type CartesianData,
+  type ChartData,
+  type DataViewDefinition,
+  type FilterNode,
+  type MetricCardData,
+  type RecordData,
+} from '../src/index.js';
+import { analysisConfig, ordersDefinition } from './fixtures.js';
+
+const D1 = '2026-09-01T00:00:00.000Z';
+const D2 = '2026-09-02T00:00:00.000Z';
+const D3 = '2026-09-03T00:00:00.000Z';
+const NOW = new Date('2026-09-10T00:00:00.000Z');
+
+const DENSE_DAY: AnalysisGroup = {
+  type: AggregationGroupType.DATE_HISTOGRAM,
+  field: 'createdAt',
+  alias: 'day',
+  unit: AggregationDateUnit.DAY,
+  timeZone: 'UTC',
+  dense: true,
+};
+
+/** Orders whose amount is money in the currency each order holds, by day. */
+function definition(): DataViewDefinition {
+  return ordersDefinition({
+    fields: [
+      { name: 'id', label: 'Order', kind: 'string', sortable: true },
+      { name: 'currency', label: 'Currency', kind: 'string' },
+      {
+        name: 'amount',
+        label: 'Amount',
+        kind: 'number',
+        summary: [AggregationFunction.SUM],
+        numeric: { type: 'money', scale: 2, currencyField: 'currency' },
+      },
+      { name: 'createdAt', label: 'Created', kind: 'datetime' },
+    ],
+    analysis: {
+      count: true,
+      fields: [
+        {
+          field: 'currency',
+          groups: [AggregationGroupType.TERMS],
+          functions: [],
+          any: true,
+          distinctCount: true,
+        },
+        { field: 'amount', groups: [], functions: [AggregationFunction.SUM] },
+        {
+          field: 'createdAt',
+          groups: [AggregationGroupType.DATE_HISTOGRAM],
+          functions: [],
+          dateUnits: [AggregationDateUnit.DAY],
+        },
+      ],
+    },
+  });
+}
+
+const TOTAL: AnalysisMetric = {
+  type: AggregationMetricType.NUMERIC,
+  alias: 'total',
+  function: AggregationFunction.SUM,
+  expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+};
+
+const between = (from: string, to: string): FilterNode => ({
+  field: 'createdAt',
+  operator: FilterOperator.BETWEEN,
+  value: { type: 'absolute', from, to },
+});
+
+/** Orders counted over August, asked of three days in September: out. */
+const AUGUST: AnalysisMetric = {
+  type: AggregationMetricType.COUNT,
+  alias: 'august',
+  filter: { op: 'and', children: [between('2026-08-01', '2026-08-31')] },
+};
+
+const ORDERS: AnalysisMetric = {
+  type: AggregationMetricType.COUNT,
+  alias: 'orders',
+};
+
+const project = (
+  metrics: AnalysisMetric[],
+  chart: AnalysisViewConfig['chart'],
+  rows: RecordData[],
+): ChartData | undefined =>
+  projectAnalysis(
+    definition(),
+    analysisConfig({
+      filter: { op: 'and', children: [between('2026-09-01', '2026-09-03')] },
+      groups: [DENSE_DAY],
+      metrics: metrics as [AnalysisMetric, ...AnalysisMetric[]],
+      sort: [],
+      layout: 'chart',
+      chart,
+    }),
+    rows,
+    { context: { timeZone: 'UTC', now: NOW } },
+  ).chart;
+
+const line = (...series: string[]): AnalysisViewConfig['chart'] => ({
+  type: 'line',
+  cartesian: { x: 'day', series: series.map(metric => ({ metric })) },
+});
+
+const card = (
+  metric: string,
+  headline?: 'whole',
+): AnalysisViewConfig['chart'] => ({
+  type: 'metric',
+  metric: {
+    metric,
+    trend: { x: 'day', ...(headline ? { headline } : {}) },
+  },
+});
+
+describe('a sum of several currencies, in a bucket the source filled', () => {
+  // As Wow answers: the second day's orders are in two currencies, and the
+  // third day had none, so the source filled it (counts 0, values null).
+  const rows: RecordData[] = [
+    { day: D1, total: 4, total__currencies: 1, total__currency: 'USD' },
+    { day: D2, total: 1234.5, total__currencies: 2, total__currency: 'JPY' },
+    { day: D3, total: null, total__currencies: 0, total__currency: null },
+  ];
+
+  it('is a gap on a line, beside the known 0 of the empty day', () => {
+    expect(
+      (project([TOTAL], line('total'), rows) as CartesianData).points,
+    ).toEqual([
+      { x: D1, values: { total: 4 } },
+      { x: D2, values: { total: null } },
+      { x: D3, values: { total: 0 }, filled: ['total'] },
+    ]);
+  });
+
+  it('leaves the card’s whole and its trend point with no number', () => {
+    const whole = project([TOTAL], card('total', 'whole'), rows);
+    expect((whole as MetricCardData).value).toBeNull();
+    expect((whole as MetricCardData).trend).toEqual([
+      { x: D1, value: 4 },
+      { x: D2, value: null },
+      { x: D3, value: 0, filled: true },
+    ]);
+  });
+
+  it('is no slice, counted, beside the empty day’s slice of 0', () => {
+    expect(
+      project(
+        [TOTAL],
+        { type: 'pie', pie: { category: 'day', value: 'total' } },
+        rows,
+      ),
+    ).toEqual({
+      type: 'pie',
+      slices: [
+        { category: D1, value: 4 },
+        { category: D3, value: 0 },
+      ],
+      omitted: 1,
+    });
+  });
+});
+
+describe('a metric out of the question’s dates, in a bucket the source filled', () => {
+  // The second day had no orders, so the source filled it: counts 0.
+  const rows: RecordData[] = [
+    { day: D1, orders: 3, august: 0 },
+    { day: D2, orders: 0, august: 0 },
+    { day: D3, orders: 2, august: 0 },
+  ];
+
+  it('is a gap on every day of a line, the count beside it measured', () => {
+    expect(
+      (
+        project(
+          [ORDERS, AUGUST],
+          line('orders', 'august'),
+          rows,
+        ) as CartesianData
+      ).points,
+    ).toEqual([
+      { x: D1, values: { orders: 3, august: null } },
+      { x: D2, values: { orders: 0, august: null } },
+      { x: D3, values: { orders: 2, august: null } },
+    ]);
+  });
+
+  it('leaves the card’s last period with no number and no change', () => {
+    const data = project(
+      [ORDERS, AUGUST],
+      card('august'),
+      rows,
+    ) as MetricCardData;
+    expect(data.value).toBeNull();
+    expect(data.period?.change ?? null).toBeNull();
+    expect(data.trend?.map(point => point.value)).toEqual([null, null, null]);
+    expect(data.trend?.some(point => point.filled)).toBe(false);
+  });
+});
+
+describe('a bucket the projection nulls twice', () => {
+  it('keeps both nulls apart from a known 0', () => {
+    // Out of reach first, then mixed currencies on the same row: the second
+    // copy carries the first one's mark.
+    expect(
+      (
+        project([TOTAL, AUGUST], line('total', 'august'), [
+          {
+            day: D1,
+            total: 4,
+            total__currencies: 1,
+            total__currency: 'USD',
+            august: 0,
+          },
+          {
+            day: D2,
+            total: 9,
+            total__currencies: 2,
+            total__currency: 'JPY',
+            august: 0,
+          },
+        ]) as CartesianData
+      ).points,
+    ).toEqual([
+      { x: D1, values: { total: 4, august: null } },
+      { x: D2, values: { total: null, august: null } },
+    ]);
+  });
+});
