@@ -70,6 +70,10 @@ export function rootSearch(tree: FilterTree, field: string): string {
  * as `{ and: [not x] }`: the same filter, shown in simple mode. Unwrapping
  * the `or` favours the other start, the advanced tree an `or` root began
  * as. Neither choice changes what the filter matches.
+ *
+ * This answers for one tree. The search box holds two, the draft and the
+ * filter in force, and takes the pieces (`withoutSearchLeaf`,
+ * `unwrapLoneGroup`) so that both shed the wrapper together or neither does.
  */
 export function withRootSearch(
   tree: FilterTree,
@@ -93,21 +97,45 @@ export function withRootSearch(
 
 /**
  * The tree without its root search: the tree itself when it has none, and
- * otherwise the root `and` without the search leaf — unwrapped when what is
- * left is one group that is neither an `and` nor a negation, the wrapper
- * `withRootSearch` puts around an `or` it searches.
+ * otherwise the root `and` without the search leaf, with the wrapper
+ * `withRootSearch` puts around an `or` taken off (`unwrapLoneGroup`).
  */
-export function withoutRootSearch(tree: FilterTree, field: string): FilterTree {
+function withoutRootSearch(tree: FilterTree, field: string): FilterTree {
+  const left = withoutSearchLeaf(tree, field);
+  return left === tree ? tree : unwrapLoneGroup(left);
+}
+
+/**
+ * The tree without its root search leaf, its shape kept: the tree itself
+ * when it has none. The search box takes the search out of its draft this
+ * way while the filter in force still holds it, so the two trees keep one
+ * shape around the search's neighbours (`useSearchBox`).
+ */
+export function withoutSearchLeaf(tree: FilterTree, field: string): FilterTree {
   const at = tree.op === FilterOperators.AND ? searchAt(tree, field) : -1;
-  if (at < 0) return tree;
-  const children = tree.children.filter((_, i) => i !== at);
-  const [only] = children;
-  return children.length === 1 &&
+  return at < 0
+    ? tree
+    : { ...tree, children: tree.children.filter((_, i) => i !== at) };
+}
+
+/**
+ * A root `and` holding one `or` group, or one `nor` group that is not a
+ * negation, as that group: the wrapper typing a search puts around such a
+ * root, once the search has left it. Any other tree comes back as it is:
+ * an `and` inside (whose own search would then read as the root's), a
+ * negation (`{ and: [not x] }` is a simple tree), a lone leaf, and a group
+ * whose operator is none of the three, which stays where admission reports
+ * it.
+ */
+export function unwrapLoneGroup(tree: FilterTree): FilterTree {
+  const [only] = tree.children;
+  return tree.op === FilterOperators.AND &&
+    tree.children.length === 1 &&
     isFilterGroup(only) &&
-    only.op !== FilterOperators.AND &&
+    (only.op === FilterOperators.OR || only.op === FilterOperators.NOR) &&
     !isNegation(only)
     ? only
-    : { ...tree, children };
+    : tree;
 }
 
 /**

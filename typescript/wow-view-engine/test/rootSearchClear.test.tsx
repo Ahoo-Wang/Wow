@@ -37,6 +37,8 @@ import { withRootSearch } from '../src/filter/search.js';
 import { validateFilter } from '../src/filter/validate.js';
 import { lookedOnly } from '../src/runtime/navigation.js';
 import { useSearchBox } from '../src/react/useSearchBox.js';
+import { useFilterEditor } from '../src/react/index.js';
+import { comparePending } from '../src/runtime/pending.js';
 import {
   nextTask,
   ordersDefinition,
@@ -144,6 +146,24 @@ describe('clearing the root search', () => {
       'a negation beside a search',
       group('and', NOT_PAID, search('x')),
       group('and', NOT_PAID),
+      false,
+    ],
+    [
+      'a nor of several beside a search',
+      group('and', group('nor', PAID, IN_CN), search('x')),
+      group('nor', PAID, IN_CN),
+      false,
+    ],
+    [
+      'a nor over a group beside a search',
+      group('and', group('nor', EITHER), search('x')),
+      group('nor', EITHER),
+      false,
+    ],
+    [
+      'a group of no known operator beside a search',
+      group('and', { op: 'xor', children: [PAID] } as never, search('x')),
+      group('and', { op: 'xor', children: [PAID] } as never),
       false,
     ],
     [
@@ -291,5 +311,105 @@ describe('the search box’s ✕ on a view whose root is an or', () => {
     expect(state.applied.filter).toEqual(EITHER);
     expect(state.draft.filter).toEqual(EITHER);
     expect(state.dirty).toBe(true);
+  });
+
+  const OVER_TEN: FilterLeaf = {
+    field: 'amount',
+    operator: FilterOperator.GT,
+    value: 10,
+  };
+  const waiting = (runtime: RecordViewRuntime) => {
+    const { draft, applied, issues } = runtime.getSnapshot();
+    return comparePending(draft, applied, issues).count;
+  };
+
+  it('keeps the and in the draft while the search is still in force', async () => {
+    const runtime = await opened(EITHER);
+    const { result } = renderHook(() => useSearchBox(runtime));
+    act(() => result.current!.set('late'));
+    act(() => result.current!.submit());
+
+    act(() => result.current!.set(''));
+
+    // One edit waits, the search taken out, and every other path still
+    // names what it names in force.
+    expect(runtime.getSnapshot().draft.filter).toEqual(group('and', EITHER));
+    expect(waiting(runtime)).toBe(1);
+
+    act(() => result.current!.submit());
+    const state = runtime.getSnapshot();
+    expect(state.applied.filter).toEqual(EITHER);
+    expect(state.draft.filter).toEqual(EITHER);
+    expect(waiting(runtime)).toBe(0);
+  });
+
+  it('lets an applied condition’s ✕ find it in the draft once the box is emptied', async () => {
+    const runtime = await opened(EITHER);
+    const box = renderHook(() => useSearchBox(runtime)).result;
+    const editor = renderHook(() => useFilterEditor(runtime)).result;
+    act(() => box.current!.set('late'));
+    act(() => box.current!.submit());
+    act(() => box.current!.set(''));
+
+    act(() => editor.current.unset([[0]]));
+
+    const state = runtime.getSnapshot();
+    expect(state.draft.filter.children[0]).toEqual(
+      state.applied.filter.children[0],
+    );
+    expect(state.draft.filter.children[0]).not.toEqual(EITHER);
+  });
+
+  it('keeps both ands when the draft holds a condition beside the group', async () => {
+    const runtime = await opened(EITHER);
+    const { result } = renderHook(() => useSearchBox(runtime));
+    act(() => result.current!.set('late'));
+    act(() => result.current!.submit());
+    const { draft } = runtime.getSnapshot();
+    act(() =>
+      runtime.edit({
+        filter: {
+          ...draft.filter,
+          children: [...draft.filter.children, OVER_TEN],
+        },
+      }),
+    );
+
+    act(() => result.current!.clear());
+
+    const state = runtime.getSnapshot();
+    expect(state.applied.filter).toEqual(group('and', EITHER));
+    expect(state.draft.filter).toEqual(group('and', EITHER, OVER_TEN));
+    expect(waiting(runtime)).toBe(1);
+  });
+
+  it('leaves a hand-built and around an or as it was when the search never ran', async () => {
+    const runtime = await opened(group('and', EITHER));
+    const before = runtime.getSnapshot();
+    const { result } = renderHook(() => useSearchBox(runtime));
+    act(() => result.current!.set('late'));
+
+    act(() => result.current!.clear());
+
+    const state = runtime.getSnapshot();
+    expect(state.applied.filter).toBe(before.applied.filter);
+    expect(state.draft.filter).toEqual(group('and', EITHER));
+    expect(waiting(runtime)).toBe(0);
+    expect(state.dirty).toBe(false);
+  });
+
+  it('gives back the or a search typed and never run was put beside', async () => {
+    const runtime = await opened(EITHER);
+    const before = runtime.getSnapshot();
+    const { result } = renderHook(() => useSearchBox(runtime));
+    act(() => result.current!.set('late'));
+
+    act(() => result.current!.clear());
+
+    const state = runtime.getSnapshot();
+    expect(state.applied.filter).toBe(before.applied.filter);
+    expect(state.draft.filter).toEqual(EITHER);
+    expect(waiting(runtime)).toBe(0);
+    expect(state.dirty).toBe(false);
   });
 });
