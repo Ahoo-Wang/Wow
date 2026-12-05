@@ -15,11 +15,13 @@ package me.ahoo.wow.runtime
 
 import io.mockk.mockk
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.runtime.state.CommitView
 import me.ahoo.wow.runtime.state.EventView
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 
@@ -53,5 +55,32 @@ class ValueTextsTest {
         val other = WowJson.mapper.readTree("""{"pin":"4321"}""")
         event.assert().isNotEqualTo(event.copy(body = other))
         commit.assert().isNotEqualTo(commit.copy(state = other))
+    }
+
+    @Test
+    fun `a trace's commit names its access attributes, never their values (#8117)`() {
+        val access = mapOf("owner" to "alice", "region" to "north-7")
+        val commit =
+            CommitView(1, 7, "c-1", "r-1", "shop.locker.Lock", emptyList(), Scope("alice"), false, access, json)
+        commit.toString().assert().doesNotContain("north-7").contains("access=[owner, region]")
+        // Equal by their values still: the text alone changed.
+        commit.assert().isNotEqualTo(commit.copy(access = access + ("region" to "south-1")))
+    }
+
+    @Test
+    fun `a subscribed entry names its stream's access attributes, never their values (#8117)`() {
+        val stream = EventStreamRecord.of(
+            ref = AggregateType("shop", "locker").ref("t", "l-1"),
+            version = 1,
+            commandId = "c-1",
+            requestId = "r-1",
+            commandType = "shop.locker.Lock",
+            commitTime = 7L,
+            events = listOf(EventRecord.of("shop.locker.Locked", 1, "{}")),
+            scope = Scope("alice"),
+            access = mapOf("owner" to "alice", "space" to null, "region" to "north-7"),
+        )
+        SubscribedEntry(stream, null, emptyList()).toString().assert().doesNotContain("north-7")
+            .contains("access=[owner, space, region]")
     }
 }

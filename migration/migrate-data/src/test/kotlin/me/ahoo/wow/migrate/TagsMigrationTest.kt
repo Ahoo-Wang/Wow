@@ -39,9 +39,9 @@ internal class TagsMigrationTest : TagsMigrationFixtures() {
                 tagged(8, """{"region": ["east", "west"]}""")
             )
         }
-        failure.message!!.assert().contains(
-            "the 9.x tag region holds 2 values, [east, west], which the single attribute region cannot.",
-        )
+        // The values left out (#8117): they are the domain's, and the position names the record.
+        failure.message!!.assert().doesNotContain("east", "west")
+            .contains("the 9.x tag region holds 2 values, which the single attribute region cannot.")
     }
 
     @Test
@@ -158,9 +158,11 @@ internal class TagsMigrationTest : TagsMigrationFixtures() {
         TagValues.valueOf(level, listOf("+3")).assert().isEqualTo(3L)
         val flag = AccessAttributeManifest("flag", AccessAttributeManifest.Type.BOOLEAN)
         TagValues.valueOf(flag, listOf("TRUE")).assert().isEqualTo(true)
+        // A value the attribute cannot hold, named by what it is not, never quoted (#8117).
         assertThrows<TagValueException> { TagValues.valueOf(level, listOf("three")) }.message.assert()
-            .isEqualTo("holds three, which the integer attribute level cannot")
-        assertThrows<TagValueException> { TagValues.valueOf(flag, listOf("yes")) }
+            .isEqualTo("holds a value that is not an integer, which the integer attribute level cannot")
+        assertThrows<TagValueException> { TagValues.valueOf(flag, listOf("yes")) }.message.assert()
+            .isEqualTo("holds a value that is not true or false, which the boolean attribute flag cannot")
         TagValueStats.of(
             listOf("a", "1")
         ).assert().isEqualTo(TagValueStats(1, multiple = 1, notInteger = 1, notBoolean = 1))

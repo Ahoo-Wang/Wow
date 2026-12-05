@@ -99,6 +99,17 @@ class ValueTextsTest {
     }
 
     @Test
+    fun `a read row names its access attributes, never their values (#8117)`() {
+        val access = mapOf("owner" to "alice", "region" to "north-7")
+        fun snapshot(access: Map<String, Any?>) =
+            Snapshot.of(ref, 1, Scope("alice"), access, false, null, 1, 2, Locker("l-1", secret))
+        val snapshot = snapshot(access)
+        snapshot.toString().assert().doesNotContain("north-7").contains("access=[owner, region]")
+        // Equal by their values still: the text alone changed.
+        snapshot.assert().isNotEqualTo(snapshot(access + ("region" to "south-1")))
+    }
+
+    @Test
     fun `a decision names its events by class, a rejection keeping its code and message`() {
         Decision.Events.of(listOf(Locked("l-1", secret))).toString().assert()
             .isEqualTo("Events(events=[${Locked::class.java.name}])")

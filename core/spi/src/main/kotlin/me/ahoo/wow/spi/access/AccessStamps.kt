@@ -61,4 +61,8 @@ data class AccessStamp(
     val asOf: Int,
     val from: Int,
     val until: Int,
-)
+) {
+    // The attributes by name: their values are the domain's.
+    override fun toString(): String =
+        "AccessStamp(ref=$ref, access=${access.keys}, asOf=$asOf, from=$from, until=$until)"
+}

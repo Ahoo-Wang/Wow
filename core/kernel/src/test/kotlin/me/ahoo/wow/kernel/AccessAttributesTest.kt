@@ -102,6 +102,35 @@ class AccessAttributesTest {
     }
 
     @Test
+    fun `a multiple attribute's value of another type is named by its classes, never quoted (#8117)`() {
+        val secret = Document("d-1").apply { department = "north-7" }
+
+        @Suppress("UNCHECKED_CAST")
+        fun reading(read: (Document) -> Any?) = read as (Document) -> Collection<String>
+        val notCollection = aggregate<Document>("office", "document") {
+            initial { Document(it.id) }
+            access(sharedWith, reading { it.department })
+        }
+        assertThrownBy<IllegalStateException> { notCollection.accessOf(secret) }.hasMessage(
+            "The access attribute sharedWith of office.document is a collection of java.lang.String, not " +
+                "java.lang.String.",
+        )
+        val mixed = aggregate<Document>("office", "document") {
+            initial { Document(it.id) }
+            access(sharedWith, reading { listOf(it.department, it.pages, null) })
+        }
+        assertThrownBy<IllegalStateException> { mixed.accessOf(secret) }.hasMessage(
+            "The access attribute sharedWith of office.document is a collection of java.lang.String, not a " +
+                "collection of [java.lang.String, java.lang.Long, null].",
+        )
+        val absent = aggregate<Document>("office", "document") {
+            initial { Document(it.id) }
+            access(sharedWith, reading { null })
+        }
+        assertThrownBy<IllegalStateException> { absent.accessOf(secret) }.hasMessageEndingWith(", not null.")
+    }
+
+    @Test
     fun `the names of a model's access attributes differ ignoring case, and none is built in`() {
         assertThrownBy<IllegalArgumentException> {
             aggregate<Document>("office", "document") {

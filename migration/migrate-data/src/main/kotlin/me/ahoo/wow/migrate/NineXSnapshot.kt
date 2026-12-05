@@ -36,10 +36,10 @@ internal data class NineXSnapshot(
     val state: JsonNode,
     val snapshotTime: Long? = null,
 ) {
-    // The state left out: it holds the domain's data.
+    // The state left out and the tags by key: their values are the domain's data.
     override fun toString(): String =
         "NineXSnapshot(aggregate=$aggregate, aggregateId=$aggregateId, version=$version, ownerId=$ownerId, " +
-            "spaceId=$spaceId, deleted=$deleted, tags=$tags, snapshotTime=$snapshotTime)"
+            "spaceId=$spaceId, deleted=$deleted, tags=${tags.keys}, snapshotTime=$snapshotTime)"
 
     companion object {
         /** Reads the JSON [text] of a snapshot. */
