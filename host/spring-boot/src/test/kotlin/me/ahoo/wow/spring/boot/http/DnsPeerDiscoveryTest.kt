@@ -313,14 +313,14 @@ class DnsPeerDiscoveryTest {
     }
 
     @Test
-    fun `the JDK's DNS should find no record where no server answers`() {
+    fun `the JDK's DNS should fail where no server answers, not find no record`() {
         // A DNS server on a loopback port nothing listens on: the lookup fails at once, without the network.
         val silent = mapOf(
             "java.naming.provider.url" to "dns://127.0.0.1:1",
             "com.sun.jndi.dns.timeout.initial" to "100",
             "com.sun.jndi.dns.timeout.retries" to "1",
         )
-        JndiSrvLookup.records("_internal._tcp.nothing.invalid.", silent).assert().isEmpty()
+        assertThrows<NamingException> { JndiSrvLookup.records("_internal._tcp.nothing.invalid.", silent) }
     }
 
     @Test
