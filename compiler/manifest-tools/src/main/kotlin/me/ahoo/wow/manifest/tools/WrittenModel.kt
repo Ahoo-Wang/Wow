@@ -72,21 +72,31 @@ internal class WrittenModel(val root: WrittenNode, val objects: List<WrittenNode
         }
 
     companion object {
-        private val models = ConcurrentHashMap<Walked, WrittenModel>()
-
         /**
-         * The model of [root] as [writer] writes it and [reader] reads it: Wow's state mapper both ways by default,
-         * which writes a state, an event and what they hold, and reads a snapshot back. One walk for each root and
-         * pair of mappers, which every user of a build shares.
+         * The model of [root] as [writer] writes it and [reader] reads it, walked anew: Wow's state mapper both ways
+         * by default, which writes a state, an event and what they hold, and reads a snapshot back. A build's users
+         * share one walk of each through [WrittenModels].
          */
         fun of(root: Class<*>, writer: JsonMapper = StateJson.mapper, reader: JsonMapper = writer): WrittenModel =
-            models.computeIfAbsent(Walked(root, writer, reader)) {
-                WrittenModelWalk(writer, reader).model(writer.constructType(root))
-            }
-
-        /** A root and its mappers, which are equal as the same instances. */
-        private data class Walked(val root: Class<*>, val writer: JsonMapper, val reader: JsonMapper)
+            WrittenModelWalk(writer, reader).model(writer.constructType(root))
     }
+}
+
+/**
+ * The models one run of the Manifest tools walks, one for each root and pair of mappers, which every user of the run
+ * shares. The run holds it and drops it at its end: nothing static holds a root's class, its class loader or a mapper
+ * past the run (a Gradle daemon keeps the plugin's classes between builds). Mappers are the same only as the same
+ * instances, so two mappers configured otherwise never share a model.
+ */
+internal class WrittenModels {
+    private val models = ConcurrentHashMap<Walked, WrittenModel>()
+
+    /** [root]'s model as [writer] writes it and [reader] reads it, walked once in this run. */
+    fun of(root: Class<*>, writer: JsonMapper = StateJson.mapper, reader: JsonMapper = writer): WrittenModel =
+        models.computeIfAbsent(Walked(root, writer, reader)) { WrittenModel.of(root, writer, reader) }
+
+    /** A root and its mappers; `JsonMapper` keeps `Object`'s equality, so its mappers are equal as the same instances. */
+    private data class Walked(val root: Class<*>, val writer: JsonMapper, val reader: JsonMapper)
 }
 
 /** A node of what Wow's JSON writes, of its [type]. */

@@ -448,7 +448,15 @@ class WrittenModelTest {
         // An open class's is unwrapped as it is written, under both: the outer renames what the inner gave.
         val open = WrittenModel.of(WmOuterOpen::class.java)
         open.writtenOf(open.objectOf(open.root)!!).map { it.name }.assert().containsExactly("o_x", "o_i_a")
-        WrittenModel.of(WmOuter::class.java).assert().isSameAs(model)
+    }
+
+    @Test
+    fun `a run walks each root and pair of mappers once, and mappers configured otherwise apart`() {
+        val models = WrittenModels()
+        models.of(WmTwo::class.java).assert().isSameAs(models.of(WmTwo::class.java))
+        val other = JsonMapper.builder().build()
+        models.of(WmTwo::class.java, other).assert().isNotSameAs(models.of(WmTwo::class.java))
+        WrittenModels().of(WmTwo::class.java).assert().isNotSameAs(models.of(WmTwo::class.java))
     }
 
     @Test
