@@ -33,9 +33,9 @@ import org.junit.jupiter.api.Test
 /** The view store's own reads: in the caller's application, a view by id read personal first, then shared, then system. */
 class ViewStoreRoutesTest {
     /** A call of [owner] in [app]: the view store's reads send no command and run no query of the node. */
-    private fun call(owner: String?, app: String? = APP) = routeCall(
+    private fun call(owner: String?, app: String? = APP, tenant: String = TENANT) = routeCall(
         caller = Caller.of(
-            tenantId = TENANT,
+            tenantId = tenant,
             scope = Scope(ownerId = owner),
             attributes = app?.let { mapOf(Caller.APP to listOf(it)) }.orEmpty(),
         ),
@@ -125,6 +125,20 @@ class ViewStoreRoutesTest {
             "savedViews($TENANT, $APP, $ID, [(shared)])",
             "savedViews($TENANT, $APP, $ID, [(shared)])",
         )
+    }
+
+    /**
+     * The reserved target `(platform)` with the owner `(system)`, which any caller names, is granted for what it names
+     * alone (#7333): the system views, never the platform tenant's shared views (#7511).
+     */
+    @Test
+    fun `a caller acting as the system owner should read the system view and no shared view`() = runBlocking<Unit> {
+        val acting = call(ViewStoreContext.SYSTEM_OWNER_ID, tenant = ViewStoreContext.SYSTEM_TENANT_ID)
+        val reads = Reads(mapOf(ViewStoreContext.SHARED_OWNER_ID to shared))
+        refusal { ViewStoreRoutes(reads).view(acting, ID) }.assert().isEqualTo(ViewStoreRejections.NOT_FOUND)
+        reads.asked.assert().containsExactly("savedViews((platform), $APP, $ID, [(system)])")
+        ViewStoreRoutes(Reads(mapOf(ViewStoreContext.SHARED_OWNER_ID to shared), listOf(system)))
+            .view(acting, ID).scope.assert().isEqualTo(ViewAudience.SYSTEM)
     }
 
     @Test

@@ -40,7 +40,9 @@ class ViewStoreRoutes(private val reads: ViewReads) {
 
     /**
      * The view [id] as the caller reads it: its own personal view, else a shared view of its tenant, else a system
-     * view of its tenant and application; `view-store.not-found` when none is.
+     * view of its tenant and application; `view-store.not-found` when none is. A caller acting as a reserved owner
+     * reads that owner's views alone (#7333, #7511): `(shared)` the shared ones, and `(system)`, under the tenant
+     * `(platform)` any caller may name, no saved view but the system views, never the platform's shared ones.
      */
     @ServiceRoute(
         method = RouteMethod.GET,
@@ -50,9 +52,13 @@ class ViewStoreRoutes(private val reads: ViewReads) {
     )
     suspend fun view(call: RouteCall, id: String): ViewEntry {
         val appId = call.appId()
-        // A caller acting as a reserved owner has no personal view.
-        val owner = call.scope.ownerId?.takeUnless(ViewStoreContext::isReserved)
-        val owners = setOfNotNull(owner, ViewStoreContext.SHARED_OWNER_ID)
+        val owner = call.scope.ownerId
+        // A caller acting as a reserved owner has no personal view, and reads what that owner names alone.
+        val owners = if (owner != null && ViewStoreContext.isReserved(owner)) {
+            setOf(owner)
+        } else {
+            setOfNotNull(owner, ViewStoreContext.SHARED_OWNER_ID)
+        }
         val saved = reads.savedViews(call.tenantId, appId, id, owners)
         return PRECEDENCE.firstNotNullOfOrNull { scope -> saved.firstOrNull { it.scope == scope } }
             ?: reads.systemView(call.tenantId, appId, id)?.toEntry()
