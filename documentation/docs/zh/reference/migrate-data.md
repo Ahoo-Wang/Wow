@@ -96,7 +96,7 @@ docker run --rm -v /path/to/migration:/config:ro -e WOW_PG_PASSWORD \
 
 ## 配置文件 {#configuration-file}
 
-一个 JSON 文件。相对路径相对于该文件所在目录解析。写作 `env:NAME` 的字符串从环境变量 `NAME` 读取。工具没有定义的属性会被拒绝。
+一个 JSON 文件。相对路径相对于该文件所在目录解析。写作 `env:NAME` 的连接字符串从环境变量 `NAME` 读取：`source.uri`、`source.database`、`target.jdbcUrl`、`target.username`、`target.password`、`target.uri`、`target.database`、`compensation.uri` 和 `compensation.database`。其他值都按原样读取，写作 `env:NAME` 的（例如路径）会被拒绝。工具没有定义的属性会被拒绝。
 
 <!-- sample: migration/migrate-data/src/test/resources/docs/migrate-data.json -->
 

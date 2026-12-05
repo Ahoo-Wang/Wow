@@ -96,7 +96,7 @@ Lines that need attention start with a marker:
 
 ## Configuration file
 
-A JSON file. Relative paths resolve against the file's directory. A string written `env:NAME` is read from the environment variable `NAME`. A property the tool does not define is refused.
+A JSON file. Relative paths resolve against the file's directory. A connection string written `env:NAME` is read from the environment variable `NAME`: `source.uri`, `source.database`, `target.jdbcUrl`, `target.username`, `target.password`, `target.uri`, `target.database`, `compensation.uri` and `compensation.database`. Every other value is read as written, and one written `env:NAME`, a path say, is refused. A property the tool does not define is refused.
 
 <!-- sample: migration/migrate-data/src/test/resources/docs/migrate-data.json -->
 

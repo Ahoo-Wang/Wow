@@ -53,8 +53,9 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The configuration file of `wow-migrate-data`, JSON. Relative paths are relative to the file; a value written
- * `env:NAME` is read from the environment variable `NAME`, so a password need not be in the file.
+ * The configuration file of `wow-migrate-data`, JSON. Relative paths are relative to the file; a connection string
+ * written `env:NAME` is read from the environment variable `NAME`, so a password need not be in the file ([resolved]).
+ * Every other value is read as written, and one written `env:NAME` is refused ([read]).
  *
  * ```json
  * {
@@ -157,9 +158,19 @@ internal data class MigrationConfig(
     companion object {
         private val READER = WowJson.builder().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build()
 
-        /** Reads the configuration file at [path], resolving its relative paths against the file's directory. */
+        /**
+         * Reads the configuration file at [path], resolving its relative paths against the file's directory. A value
+         * read as written, not a connection string ([resolved]), that is written `env:NAME` is refused, naming it: it
+         * would name a file or a tenant of that literal name.
+         */
         fun read(path: Path): MigrationConfig {
             val config = READER.readValue(Files.readString(path), MigrationConfig::class.java)
+            config.asWritten().firstOrNull { (_, value) -> value.startsWith(ENV_PREFIX) }?.let { (property, value) ->
+                throw MigrationException(
+                    "The configuration's \"$property\" is \"$value\", but only the connection strings are read from " +
+                        "the environment ($CONNECTION_STRINGS): give it as it is.",
+                )
+            }
             val directory = path.toAbsolutePath().parent
             return config.copy(
                 map = directory.resolve(config.map).toString(),
@@ -183,6 +194,23 @@ internal data class MigrationConfig(
         }
 
         private const val ENV_PREFIX = "env:"
+
+        /** The values [resolved] reads from the environment when written `env:NAME`. */
+        private const val CONNECTION_STRINGS = "source.uri, source.database, target.jdbcUrl, target.username, " +
+            "target.password, target.uri, target.database, compensation.uri, compensation.database"
+
+        /**
+         * The string values of [MigrationConfig] read as written, by property, the connection strings left out; the
+         * target's `type`, `ddl` and `sharding`, which take one of their own words, refuse any other as they are read.
+         */
+        private fun MigrationConfig.asWritten(): List<Pair<String, String>> = buildList {
+            add("map" to map)
+            manifests.forEach { add("manifests" to it) }
+            add("checkpoint" to checkpoint)
+            classpath.forEach { add("classpath" to it) }
+            tenants.forEach { (type, tenant) -> add("tenants.$type" to tenant) }
+            compensation?.let { add("compensation.service" to it.service) }
+        }
 
         /** The prefix of a checkpoint kept in the target. */
         const val TARGET_PREFIX = "target:"
