@@ -43,8 +43,8 @@ It runs as user 10001. Its heap is 75% of the container's memory limit, and an `
 | `check` | `--decode` | Checks the map against the 9.x store and the V10 Manifests. Writes nothing. |
 | `import` | `--dry-run`, `--restart` or `--final`, `--snapshots` | Checks, then imports every mapped 9.x aggregate, then the reserved keys and the unresolved compensation executions, resuming from the checkpoint. |
 | `tail` | `--once` | Follows what 9.x commits after the import, until stopped. |
-| `compare` | `--sample <percent>`, `--restart` | Compares each 9.x snapshot with the state V10 rebuilds from the log at the snapshot's version, checks that the log holds every stream 9.x committed since the import up to where the tail has read, then compares the reservations and the parked entries. Once a full comparison has completed, compares again only the instances changed on either side since and those that differed, or compares in full and says why ([Compare](../migrate/data#_5-compare)). |
-| `snapshot` | `--restart` | Writes the V10 snapshot of every imported aggregate at its last version, and stamps its history with the state's access attributes; records the access walk of each V10 type whose snapshots all completed without a failure ([The access attributes](../migrate/data#_7-the-access-attributes)). Prints each instance whose state does not rebuild, goes on, and fails once it has walked every aggregate, naming them; the next run writes those instances first. Once a walk has completed, writes only the snapshots of those instances and of the instances the V10 log changed since ([Write the snapshots](../migrate/data#_6-write-the-snapshots)). |
+| `compare` | `--sample <percent>`, `--restart` | Compares each 9.x snapshot with the state V10 rebuilds from the log at the snapshot's version, checks that the log holds every stream 9.x committed since the import up to where the tail has read, then compares the reservations and the parked entries. An instance that does not compare (its 9.x snapshot does not read, its V10 state does not rebuild, or the state does not compare) is printed `FAILED` and not compared; the comparison goes on, and the command fails once every aggregate is compared. Once a full comparison has completed, compares again only the instances changed on either side since and those that differed or failed, or compares in full and says why ([Compare](../migrate/data#_5-compare)). |
+| `snapshot` | `--restart` | Writes the V10 snapshot of every imported aggregate at its last version, and stamps its history with the state's access attributes; records the access walk of each V10 type whose snapshots all completed without a failure ([The access attributes](../migrate/data#_7-the-access-attributes)). Prints each instance whose snapshot it cannot write (a state that does not rebuild, or a snapshot the store refuses, such as one beyond its size limit), goes on, and fails once it has walked every aggregate, naming them; the next run writes those instances first. Once a walk has completed, writes only the snapshots of those instances and of the instances the V10 log changed since ([Write the snapshots](../migrate/data#_6-write-the-snapshots)). |
 | `export` | `--dry-run`, `--restart` | Writes back to the 9.x store the streams V10 wrote after the cut-over, for a rollback; refuses streams with V10-only types. |
 
 | Option | Meaning |
@@ -67,7 +67,7 @@ An option a command does not take is a usage error.
 | Code | Meaning |
 | --- | --- |
 | `0` | Done. |
-| `1` | Failed: the check, a step that stopped, or `import --final` refused; also a configuration the tool cannot read, and any failure of the tool itself. |
+| `1` | Failed: the check, a step that stopped, `import --final` refused, or `compare` or `snapshot` failed an instance, which it named and went past; also a configuration the tool cannot read, and any failure of the tool itself. |
 | `2` | Usage error. |
 | `3` | Not the tool's: the JVM ended it on an `OutOfMemoryError`, under `-XX:+ExitOnOutOfMemoryError`, which the image sets. Run it again: it resumes from its checkpoint. |
 | `4` | `compare` found differences, in this run or in earlier runs it resumed, or a stream 9.x committed that the log does not hold; or, after `export`, 9.x and V10 hold different numbers of streams of an aggregate. |
@@ -80,7 +80,7 @@ Lines that need attention start with a marker:
 | Marker | Meaning |
 | --- | --- |
 | `PROBLEM` | The check found something that stops the import. |
-| `FAILED` | A step stopped, with the reason; or `import --final` refused an aggregate, whose import did not complete or whose tail did not follow 9.x until it stopped, and wrote nothing; or `snapshot` could not write an instance's snapshot. |
+| `FAILED` | A step stopped, with the reason; or `import --final` refused an aggregate, whose import did not complete or whose tail did not follow 9.x until it stopped, and wrote nothing; or `snapshot` could not write an instance's snapshot; or `compare` could not compare an instance: its 9.x snapshot does not read, or its V10 state does not rebuild or compare. One instance never ends a run unnamed: `import`, `tail` and `export`, which copy histories in order, stop at an instance they cannot read or write, their checkpoints before it; `check --decode`, `compare` and `snapshot` go on past it, and fail once every aggregate is done. A failure that is not the instance's (a store's, other than a record the V10 store refuses or a 9.x snapshot that does not read) ends the run on the instance it names: `FAILED the run stopped at …, a failure not of the instance: …`. |
 | `WARNING` | The check found something that does not stop it, such as a mapping nothing uses. |
 | `DIFFERS` | `compare` found a difference: a state, a reservation or a parked entry. |
 | `MISSING` | `compare` found a stream 9.x committed since the import, before where the tail has read, that the log does not hold at its version with its command. |
@@ -376,7 +376,7 @@ It writes into the 9.x store of `source`, and only into a collection with 9.x's 
 
 The checkpoints, format 1, keep where each pass stands:
 
-- per 9.x aggregate: the import, the tail and when its last pass ended, the comparison, the snapshot writing, and how far `compare` found every stream 9.x committed in the log; the comparison and the snapshot writing also record where the V10 log ended when they started, the comparison its fingerprint and the instances that differed (at most 1000), the snapshot writing the instances whose snapshot it could not write (at most 1000), which `compare` and `snapshot` go on from;
+- per 9.x aggregate: the import, the tail and when its last pass ended, the comparison, the snapshot writing, and how far `compare` found every stream 9.x committed in the log; the comparison and the snapshot writing also record where the V10 log ended when they started, the comparison its fingerprint, the instances that differed and those whose V10 state did not rebuild (at most 1000 of each), the snapshot writing the instances whose snapshot it could not write (at most 1000), which `compare` and `snapshot` go on from;
 - per `PrepareKey`: the reservation import;
 - the compensation import;
 - per V10 context and partition: the export.

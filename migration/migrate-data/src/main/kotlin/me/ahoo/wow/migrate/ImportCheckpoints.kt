@@ -70,6 +70,13 @@ internal data class RangeCheckpoint(
  * comparison again; and [differs], the instances found differing, by 9.x aggregate id, each with its kinds of
  * difference, null once more than [StateComparison.MAX_RECORDED] did. A checkpoint an earlier version wrote has
  * neither.
+ *
+ * [failed] counts the instances that failed ([orFailed]: a 9.x snapshot that does not read, a V10 state that does not
+ * rebuild, or a state that does not compare), which were not compared, and [failedInstances] names them by 9.x
+ * aggregate id, a comparison again comparing them again; it is null once more than [StateComparison.MAX_RECORDED]
+ * failed, too many to record, and the next comparison then compares in full. A checkpoint written before these fields
+ * has neither, and reads as no instance failed, which it is: until then a failure ended the comparison before its
+ * checkpoint moved past the instance, so a resumed comparison compares it again.
  */
 internal data class CompareCheckpoint(
     val sample: Int = 100,
@@ -81,6 +88,8 @@ internal data class CompareCheckpoint(
     val kinds: Map<String, Long> = emptyMap(),
     val since: ComparisonStart? = null,
     val differs: Map<String, List<String>>? = null,
+    val failed: Long = 0,
+    val failedInstances: List<String>? = emptyList(),
 )
 
 /**

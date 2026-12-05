@@ -219,7 +219,7 @@ class NineXExampleImportTest {
         output.toString().assert()
             .contains(
                 "example-service.order compared again: 1 instances changed since the last comparison or differing " +
-                    "then, 1 compared; 1 differ in all; differing fields: status (1)",
+                    "or failed then, 1 compared; 1 differ in all; differing fields: status (1)",
             )
             .contains("example-service.cart compared again: 0 instances changed")
 
