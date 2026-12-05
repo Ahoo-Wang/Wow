@@ -40,8 +40,65 @@ internal class SqlParameters {
         return "{$name:$type}"
     }
 
-    fun statement(sql: String): ClickHouseStatement = ClickHouseStatement(sql, values.toMap())
+    /**
+     * The statement of [sql] with the parameters bound so far, refused here, before any request, as the storage's
+     * limit ([QueryViolation.StorageUnsupported]) where ClickHouse would refuse it unparsed (#7934):
+     * - a text of more than [MAX_QUERY_BYTES] bytes ("Max query size exceeded"): a long `in`, each of whose values is
+     *   a placeholder of its own;
+     * - a parameter of more than [ClickHouseFilterCompiler.MAX_PARAMETER_BYTES] bytes as the client sends it
+     *   ("Field value too long"), whichever value it binds;
+     * - parameters of more than [MAX_PARAMETERS_URI_BYTES] bytes in all: the client sends each in the request's URI
+     *   (`param_p0=…`), which ClickHouse reads up to its `http_max_uri_size`.
+     */
+    fun statement(sql: String): ClickHouseStatement {
+        val bytes = sql.toByteArray(Charsets.UTF_8).size
+        if (bytes > MAX_QUERY_BYTES) {
+            throw QueryViolation.StorageUnsupported(
+                "a statement of $bytes bytes, past the $MAX_QUERY_BYTES ClickHouse reads of one",
+            ).rejection()
+        }
+        requireParametersFit()
+        return ClickHouseStatement(sql, values.toMap())
+    }
+
+    private fun requireParametersFit() {
+        var uri = 0L
+        values.forEach { (name, value) ->
+            val length = ClickHouseFilterCompiler.encodedLength(value.toString())
+            if (length > ClickHouseFilterCompiler.MAX_PARAMETER_BYTES) {
+                throw QueryViolation.StorageUnsupported(
+                    "a value of $length bytes as a query parameter, past the " +
+                        "${ClickHouseFilterCompiler.MAX_PARAMETER_BYTES} a ClickHouse query parameter holds",
+                ).rejection()
+            }
+            // `param_`, the name, `=`, the value and the `&` before the next.
+            uri += PARAMETER_PREFIX.length + name.length + 2 + length
+        }
+        if (uri > MAX_PARAMETERS_URI_BYTES) {
+            throw QueryViolation.StorageUnsupported(
+                "query parameters of $uri bytes in the request's URI, past the $MAX_PARAMETERS_URI_BYTES " +
+                    "ClickHouse reads of them",
+            ).rejection()
+        }
+    }
+
+    private companion object {
+        const val PARAMETER_PREFIX = "param_"
+    }
 }
+
+/**
+ * The longest statement sent, in UTF-8 bytes: ClickHouse's default `max_query_size`. The bound is fixed: a server whose
+ * setting is raised does not raise it, since a query is compiled without reading the server's settings.
+ */
+internal const val MAX_QUERY_BYTES: Int = 262_144
+
+/**
+ * The most bytes a statement's parameters take in the request's URI, percent-encoded: ClickHouse's default
+ * `http_max_uri_size` (1 MiB), less 16 KiB for the rest of the URI (the endpoint, the query id and the settings).
+ * Fixed, as [MAX_QUERY_BYTES] is.
+ */
+internal const val MAX_PARAMETERS_URI_BYTES: Int = 1_048_576 - 16_384
 
 /**
  * A finite double as SQL text; the query protocol already rejects NaN and the infinities. A subnormal double, a non-zero

@@ -165,7 +165,15 @@ class FilterOperatorSpec private constructor(
     val lowering: Lowering? = null,
     private val listSize: ((FilterExpression) -> Int)? = null,
     private val nodeMatchesAll: ((FilterExpression) -> Boolean)? = null,
+    /** What the nodes the operator is lowered to ask of the field besides [baseCapability]. */
+    private val loweredCapabilities: Set<QueryCapability> = emptySet(),
 ) {
+    /**
+     * Every capability the operator asks of its field in general: [baseCapability] and what the nodes it is lowered to
+     * ask besides, so a field is offered the operator only where admission takes it (#7635).
+     */
+    val baseCapabilities: Set<QueryCapability> = setOfNotNull(baseCapability) + loweredCapabilities
+
     /** The capability the field must grant for [node]; `null` when the operator names no field capability. */
     fun requiredCapability(node: FilterExpression): QueryCapability? {
         val checked = node.requireOperator()
@@ -348,6 +356,8 @@ class FilterOperatorSpec private constructor(
                 QueryCapability.EXACT_MATCH,
                 ValueArity.NONE,
                 baseCost = OperatorCost.EXPENSIVE,
+                // Lowered to IS_NOT_NULL, which asks PRESENCE.
+                loweredCapabilities = setOf(QueryCapability.PRESENCE),
                 lowering = Lowering.Rewrite { node ->
                     val field = (node as IsNotEmptyStringFilter).field
                     AndFilter(listOf(IsNotNullFilter(field), NotEqualFilter(field, EMPTY_STRING)))
@@ -441,6 +451,7 @@ class FilterOperatorSpec private constructor(
             nodeCapability: ((FilterExpression) -> QueryCapability)? = null,
             lowering: Lowering? = null,
             listSize: ((FilterExpression) -> Int)? = null,
+            loweredCapabilities: Set<QueryCapability> = emptySet(),
         ) = FilterOperatorSpec(
             operator,
             OperatorTarget.FIELD,
@@ -452,6 +463,7 @@ class FilterOperatorSpec private constructor(
             nodeCost = nodeCost,
             lowering = lowering,
             listSize = listSize,
+            loweredCapabilities = loweredCapabilities,
         )
 
         /** `EQ` / `NE` of `null` ask whether the field is absent or present: `IS_NULL` / `IS_NOT_NULL`. */

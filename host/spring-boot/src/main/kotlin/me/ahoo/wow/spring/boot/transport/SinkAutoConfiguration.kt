@@ -19,6 +19,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.runtime.sink.PublishedSinks
+import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.sink.SinkConfig
 import me.ahoo.wow.spi.sink.SinkProvider
@@ -48,6 +49,8 @@ import org.springframework.core.env.Environment
  * store's type (Wow's Elasticsearch event search Sink) writes exactly those types' streams into it, so that store
  * serves their `events` queries ([storeSinkConfigs]).
  * Wow's ClickHouse Sink also reads each aggregate type's `wow.aggregates.[<context>.<aggregate>].clickhouse.history.*`.
+ *
+ * A Sink that fails to open fails the startup, and the Sinks opened before it are closed, as the stores are.
  */
 @AutoConfiguration(after = [TransportAutoConfiguration::class])
 @EnableConfigurationProperties(WowProperties::class)
@@ -67,20 +70,24 @@ class SinkAutoConfiguration {
             mapOf(DDL to (wow?.ddl ?: Ddl.AUTO).name.lowercase()) + aggregateOptions(type, wow?.aggregates.orEmpty())
         } + storeSinkConfigs(providers, wow, backends.ifAvailable, resources)
         val published = PublishedSinks.publishedOf(manifest)
-        return ProvidedSinks(
-            configs.map { (provider, config) ->
-                val streams = config.streams?.let(::streamsOf) ?: published
-                logger.info {
-                    "The node writes ${config.streams ?: "its published streams"} to the Sink ${provider.type} " +
-                        "(${config.key})."
-                }
-                val sinks = PortProviders.configured(config.key) { provider.open(config) }
-                // A Sink writes into a store of the owner's, which masks what a read of it returns: as committed.
-                sinks to PublishedSinks(streams, sinks.processor, masks = null) { context, stream ->
-                    sinks.sinkOf(context, stream.aggregate)
-                }
-            },
-        )
+        // Each Sink recorded as it is opened: one failing to open closes those opened before it ([Closing]).
+        val opened = ArrayList<StreamSinks>()
+        return Closing.onFailure(opened) {
+            ProvidedSinks(
+                configs.map { (provider, config) ->
+                    val streams = config.streams?.let(::streamsOf) ?: published
+                    logger.info {
+                        "The node writes ${config.streams ?: "its published streams"} to the Sink ${provider.type} " +
+                            "(${config.key})."
+                    }
+                    val sinks = PortProviders.configured(config.key) { provider.open(config) }.also(opened::add)
+                    // A Sink writes into a store of the owner's, which masks what a read of it returns: as committed.
+                    sinks to PublishedSinks(streams, sinks.processor, masks = null) { context, stream ->
+                        sinks.sinkOf(context, stream.aggregate)
+                    }
+                },
+            )
+        }
     }
 
     internal companion object {

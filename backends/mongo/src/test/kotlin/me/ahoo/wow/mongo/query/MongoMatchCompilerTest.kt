@@ -271,13 +271,23 @@ class MongoMatchCompilerTest {
         )
         compile(SearchFilter("wow"), text).toJson().assert()
             .isEqualTo("""{"${'$'}text": {"${'$'}search": "wow"}}""")
+        // #7591: a leading minus and quotes are plain terms, never $text's negation or phrase.
+        compile(SearchFilter("a -b \"c d\""), text).toJson().assert()
+            .isEqualTo("""{"${'$'}text": {"${'$'}search": "a  b  c d "}}""")
         compile(SearchFilter("wow now", mode = SearchMode.PHRASE), text).toJson().assert()
             .isEqualTo("""{"${'$'}text": {"${'$'}search": "\"wow now\""}}""")
         violation { compile(SearchFilter("say \"wow\"", mode = SearchMode.PHRASE), text) }.assert()
             .isEqualTo(QueryViolation.StorageUnsupported("double quotes in a PHRASE search query"))
-        val twice = QueryViolation.StorageUnsupported("more than one search filter, or a search filter beneath NOR")
+        val twice = QueryViolation.StorageUnsupported(
+            "more than one search filter, or a search filter beneath OR or NOR",
+        )
         violation { compile(AndFilter(listOf(SearchFilter("a"), SearchFilter("b"))), text) }.assert().isEqualTo(twice)
         violation { compile(NorFilter(listOf(SearchFilter("a"))), text) }.assert().isEqualTo(twice)
+        // An OR of a search and an equality, which the server cannot plan (#7592), even inside an AND.
+        val disjunction = OrFilter(listOf(SearchFilter("a"), EqualFilter(QueryField("state.name"), "b")))
+        violation { compile(disjunction, text) }.assert().isEqualTo(twice)
+        violation { compile(AndFilter(listOf(disjunction, EqualFilter(QueryField("state.name"), "c"))), text) }
+            .assert().isEqualTo(twice)
     }
 
     @Test

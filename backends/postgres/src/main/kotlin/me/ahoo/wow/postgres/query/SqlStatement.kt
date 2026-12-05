@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres.query
 
+import me.ahoo.wow.query.schema.QueryViolation
 import java.math.BigDecimal
 import java.sql.Connection
 import java.sql.PreparedStatement
@@ -82,5 +83,37 @@ internal class SqlParameters {
         return "?"
     }
 
-    fun statement(sql: String): SqlStatement = SqlStatement(sql, values.toList())
+    /**
+     * The statement of [sql] with the values bound so far, refused here, before any request, as the storage's limit
+     * ([QueryViolation.StorageUnsupported]) where PostgreSQL would fail it:
+     * - more than [MAX_BIND_PARAMETERS] values, the most the protocol numbers: a long `in` or `contains-all` of a
+     *   collection binds one value per operand;
+     * - a text holding a NUL, which PostgreSQL's text cannot hold (22P05). A filter's operand never reaches here with
+     *   one ([PostgresFilterCompiler] answers it without binding it, #7594); a value the store would have to answer
+     *   with one, a group's `missingKey`, or a cursor's position, which no page of this store holds, does.
+     */
+    fun statement(sql: String): SqlStatement {
+        if (values.size > MAX_BIND_PARAMETERS) {
+            throw QueryViolation.StorageUnsupported(
+                "a statement of ${values.size} values, past the $MAX_BIND_PARAMETERS PostgreSQL binds to one",
+            ).rejection()
+        }
+        if (values.any(SqlParameter::holdsNul)) {
+            throw QueryViolation.StorageUnsupported("a text holding a NUL, which PostgreSQL's text cannot hold")
+                .rejection()
+        }
+        return SqlStatement(sql, values.toList())
+    }
+
+    companion object {
+        /** The most values one statement binds: the protocol numbers them in 16 bits. */
+        const val MAX_BIND_PARAMETERS: Int = 65_535
+    }
+}
+
+/** Whether this value is a text, or an array of texts, holding a NUL. */
+private fun SqlParameter.holdsNul(): Boolean = when (this) {
+    is SqlParameter.Text -> value?.contains('\u0000') == true
+    is SqlParameter.Array -> values.any { it is String && it.contains('\u0000') }
+    else -> false
 }

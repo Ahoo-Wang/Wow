@@ -278,6 +278,24 @@ internal class InMemoryAggregationSemanticsTest : InMemoryReferenceFixtures() {
         ).assert().isEmpty()
     }
 
+    @Test
+    fun `FIRST and LAST answer the first of the elements tied on the position and on the key`() {
+        // r1's lines tie on the price and share the record's key. No store promises an order for them (the query
+        // language's FIRST and LAST); the reference answers the first stored.
+        val rows = aggregate(
+            AggregationQuery(
+                filter = EqualFilter(QueryField("id"), "r1"),
+                elements = listOf(AggregationElement(LINES)),
+                metrics = listOf(
+                    AggregationMetric.First(SKU, "first", orderBy = ELEMENT_PRICE),
+                    AggregationMetric.Last(SKU, "last", orderBy = ELEMENT_PRICE),
+                ),
+            ),
+        )
+        rows.map { it.path("first").stringValue() + "/" + it.path("last").stringValue() }.assert()
+            .containsExactly("A/A")
+    }
+
     private fun ref(metric: String): DerivedExpression = DerivedExpression.MetricRef(metric)
 
     private fun derived(

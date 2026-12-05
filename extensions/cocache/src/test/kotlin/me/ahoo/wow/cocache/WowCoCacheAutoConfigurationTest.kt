@@ -13,13 +13,17 @@
 
 package me.ahoo.wow.cocache
 
+import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import me.ahoo.cocache.core.CacheRuntime
 import me.ahoo.cocache.core.CoCacheFactory
 import me.ahoo.cocache.spring.boot.CoCacheAutoConfiguration
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.QueryApi
+import me.ahoo.wow.cocache.api.StateKey
 import me.ahoo.wow.cocache.api.StateViewCache
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.sink.PublishedSinks
@@ -27,6 +31,10 @@ import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.read.StateMasks
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import org.springframework.beans.factory.support.BeanDefinitionRegistry
+import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.LazyInitializationBeanFactoryPostProcessor
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
@@ -93,6 +101,91 @@ class WowCoCacheAutoConfigurationTest {
                 context.getBean(CacheRuntime::class.java).policy("wow.shop.order")!!.refreshWindow.assert()
                     .isEqualTo(Duration.ofMinutes(1))
             }
+    }
+
+    @ParameterizedTest
+    @EnumSource
+    fun `a miss should be read through the only or the primary query API, else the node's among several`(
+        readers: Readers,
+    ) {
+        val node = mockk<NodeQueryApi>()
+        every { node.of(any()) } throws IllegalStateException("read by the node")
+        val client = mockk<QueryApi>()
+        every { client.of(any()) } throws IllegalStateException("read by the client")
+        val contracts = ApplicationContextRunner()
+            .withClassLoader(ContractClassLoader(javaClass.classLoader, ORDER_VIEWS))
+            .withConfiguration(
+                AutoConfigurations.of(CoCacheAutoConfiguration::class.java, WowCoCacheAutoConfiguration::class.java),
+            )
+            .withPropertyValues("cocache.backend=memory")
+        // The application's client is registered first, so a pick of the first bean takes it.
+        val withClient = contracts.withBean(
+            "peerQueryApi",
+            QueryApi::class.java,
+            { client },
+            { it.isPrimary = readers.primary },
+        )
+        val runner = when (readers) {
+            Readers.ONE_CLIENT -> withClient
+            Readers.PRIMARY_CLIENT, Readers.CLIENT_AND_NODE ->
+                withClient.withBean("wowQueryApi", NodeQueryApi::class.java, { node })
+            Readers.TWO_CLIENTS -> withClient.withBean("otherQueryApi", QueryApi::class.java, { client })
+            Readers.TWO_PRIMARY ->
+                withClient.withBean("otherQueryApi", QueryApi::class.java, { client }, { it.isPrimary = true })
+                    .withBean("wowQueryApi", NodeQueryApi::class.java, { node })
+            Readers.NONE -> contracts
+        }
+        runner.run { context ->
+            context.startupFailure.assert().isNull()
+            val caches = context.getBean(StateViewCaches::class.java)
+            readerOf(caches, "o-1").assert().contains(readers.reads)
+            when (readers) {
+                // Spring keeps the bean it picked: a query API registered later reads no miss.
+                Readers.ONE_CLIENT -> {
+                    context.beanFactory.registerSingleton("wowQueryApi", node)
+                    readerOf(caches, "o-2").assert().contains(readers.reads)
+                }
+                // While Spring cannot pick, it picks again: a primary registered later reads the next miss.
+                Readers.CLIENT_AND_NODE -> {
+                    val late = mockk<QueryApi>()
+                    every { late.of(any()) } throws IllegalStateException("read by the late primary")
+                    (context.beanFactory as BeanDefinitionRegistry).registerBeanDefinition(
+                        "latePrimaryQueryApi",
+                        RootBeanDefinition(QueryApi::class.java) { late }.apply { isPrimary = true },
+                    )
+                    readerOf(caches, "o-2").assert().contains("read by the late primary")
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    /** What read the miss of [id]: the failure the reader threw, or the failure to pick one. */
+    private fun readerOf(caches: StateViewCaches, id: String): String {
+        val failure = runCatching { runBlocking { caches.of<OrderView>().get(StateKey("t", id)) } }.exceptionOrNull()
+        return generateSequence(failure) { it.cause }
+            .joinToString(" / ") { "${it.javaClass.simpleName}: ${it.message}" }
+    }
+
+    /** The query APIs of the application, and what reads a miss among them. */
+    enum class Readers(val primary: Boolean, val reads: String) {
+        /** Its own client alone: it, as on `main`. */
+        ONE_CLIENT(false, "read by the client"),
+
+        /** Its own client, primary, beside the node's: the primary, as on `main`. */
+        PRIMARY_CLIENT(true, "read by the client"),
+
+        /** Its own client beside the node's, neither primary: the node's; on `main`, no unique bean. */
+        CLIENT_AND_NODE(false, "read by the node"),
+
+        /** Two clients of its own, neither primary, no node's: no unique bean, as on `main`. */
+        TWO_CLIENTS(false, "NoUniqueBeanDefinitionException"),
+
+        /** Its own client and another, both primary, beside the node's: the node's; on `main`, no unique bean. */
+        TWO_PRIMARY(true, "read by the node"),
+
+        /** None: no bean, as on `main`. */
+        NONE(false, "NoSuchBeanDefinitionException"),
     }
 
     @Test

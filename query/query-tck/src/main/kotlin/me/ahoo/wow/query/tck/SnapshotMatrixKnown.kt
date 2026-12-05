@@ -60,14 +60,26 @@ internal object SnapshotMatrixKnown {
      */
     val HAVING_DECIMAL_OPERAND = QueryMatrixRow("having-decimal-operand")
 
-    /** T-F7 (#7591, decided plain terms): `-word` and quoted text in a TERMS search. */
+    /**
+     * T-F7 (#7591, decided plain terms): `-word`, quoted text, a hyphenated word, an escaped quote and a backslash in a
+     * TERMS search, and one of only operators, which has no term.
+     */
     val SEARCH_TERMS = QueryMatrixRow("search-terms-operators")
 
-    /** T-F8 (#7592, decided: rows, or a refusal at admission where the store cannot plan it). */
+    /** T-F8 (#7592, decided: rows, or refused before any request where the store cannot plan it). */
     val SEARCH_UNDER_OR = QueryMatrixRow("search-under-or")
 
     /** T-F11 (#7594): a NUL and an unpaired surrogate in `contains`, `starts-with` and `ends-with`. */
     val LITERAL_CONTROLS = QueryMatrixRow("literal-nul-surrogate")
+
+    /** #7915 and #7934: an `in`, an `ids` and a `contains-all` of more values than a store's request holds. */
+    val LONG_LISTS = QueryMatrixRow("long-lists")
+
+    /** A NUL in a group's `missingKey`, a key the store answers with. */
+    val NUL_MISSING_KEY = QueryMatrixRow("nul-missing-key")
+
+    /** #7594: a NUL in the operand of an equality, a membership and a range of a text field. */
+    val NUL_OPERANDS = QueryMatrixRow("nul-operands")
 
     /** T-F5 (#7589): a keyset walk by a nullable key descending, every record once, nulls last. */
     val KEYSET_NULLS = QueryMatrixRow("keyset-nullable-desc")
@@ -94,6 +106,9 @@ internal object SnapshotMatrixKnown {
         SEARCH_TERMS,
         SEARCH_UNDER_OR,
         LITERAL_CONTROLS,
+        NUL_OPERANDS,
+        LONG_LISTS,
+        NUL_MISSING_KEY,
         KEYSET_NULLS,
         UNINDEXED_SORT,
         EQ_NULL,
@@ -105,6 +120,9 @@ internal object SnapshotMatrixKnown {
 
     /** A sort or a filter refused as an expensive operator the entry does not allow. */
     val EXPENSIVE = QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.EXPENSIVE_OPERATOR_DISABLED)
+
+    /** A query the store cannot run, refused before any request. */
+    val STORAGE_REFUSED = QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.STORAGE_UNSUPPORTED)
 
     /** The literal operands of [LITERAL_CONTROLS], each with its label. */
     val LITERALS: List<Pair<String, String>> = listOf("nul" to "a\u0000b", "surrogate" to "a\uD800b")
@@ -183,12 +201,35 @@ internal object SnapshotMatrixKnown {
         ),
         // A sum of 0.1 equals the operand 0.1, exact or in doubles, and a sum of 0.2 is past it.
         HAVING_DECIMAL_OPERAND.key to rows("eq 0.1 TENTH", "gt 0.1 FIFTH"),
-        SEARCH_TERMS.key to rows("beta -delta [beta, delta]", "\"delta\" beta [beta, delta]"),
-        // Rows on every column: no fact of a store says it cannot plan a search under OR yet. #7592 gives MongoDB one
-        // to be refused by at admission (its decision); the row then reads that fact, and MongoDB's entry goes.
+        SEARCH_TERMS.key to rows(
+            "beta -delta [beta, delta]",
+            "\"delta\" beta [beta, delta]",
+            "beta-delta [beta, delta]",
+            "-\"delta\" [delta]",
+            "\\\"delta\\\" \\beta [beta, delta]",
+            "- \"\" []",
+        ),
+        // Rows where the store plans a search under OR; refused before any request where it cannot
+        // (`SnapshotMatrixCases.SEARCH_UNDER_OR_REFUSED`, MongoDB's, #7592).
         SEARCH_UNDER_OR.key to rows("beta", "delta"),
         // The reference's: a NUL matches nothing; an unpaired surrogate, which is no text, is refused at admission.
         LITERAL_CONTROLS.key to literals("[]"),
+        // Rows where the store takes the lists; refused before any request where it cannot: [longLists].
+        LONG_LISTS.key to longLists(emptySet()),
+        // The reference keys the record without a status by the missing key, NUL and all.
+        NUL_MISSING_KEY.key to rows("""{n:1,status:"a\u0000b"}""", """{n:2,status:"NEW"}"""),
+        // Text compares by code point, a NUL the least: "a" < "a\u0000b" < "ab". No stored name holds a NUL.
+        NUL_OPERANDS.key to rows(
+            "eq []",
+            "ne [a, ab, b]",
+            "in [b]",
+            "not-in [a, ab]",
+            "lt [a]",
+            "lte [a]",
+            "gt [ab, b]",
+            "gte [ab, b]",
+            "between [ab, b]",
+        ),
         // Nulls last, their ties by id in the sort's direction.
         KEYSET_NULLS.key to rows("k1", "k3", "k5", "k4", "k2"),
         // The rows where the store says nothing of an index or says one leads the sort; refused where it says none
@@ -198,6 +239,20 @@ internal object SnapshotMatrixKnown {
         EQ_NULL.key to EXPENSIVE,
         OFFSET_PAST_CLOCK.key to QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.VALUE_MISMATCH),
     )
+
+    /**
+     * [LONG_LISTS] with the lists labelled in [refused] refused before any request (`SnapshotMatrixCases`'s
+     * `LONG_LIST_REFUSED`: Elasticsearch's terms query, its snapshot id a keyword; `MANY_LONG_LIST_REFUSED`:
+     * PostgreSQL's bound values).
+     */
+    fun longLists(refused: Set<String>): QueryAnswer {
+        val answers = listOf("in" to "[beta]", "ids" to "[beta]", "tags-in" to "[tagged]", "contains-all" to "[]")
+        return QueryAnswer.Rows(
+            answers.map { (label, answer) ->
+                if (label in refused) "$label refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}" else "$label $answer"
+            },
+        )
+    }
 
     /** The answers of [LITERAL_CONTROLS]: [nul] for each NUL operand, a refusal at admission for each surrogate. */
     private fun literals(nul: String) = QueryAnswer.Rows(
@@ -216,12 +271,17 @@ internal object SnapshotMatrixKnown {
         // Elasticsearch's ANY inside elements is the value most elements hold, the same on every run: a nested document
         // holds only its element's fields, so no sort reaches the record's key.
         KnownDifference(ANY_IN_ELEMENTS.key, WowColumns.ELASTICSEARCH, 8007, rows("{any:\"P\"}")),
-        // A NUL in a literal match fails the store: a 500.
-        KnownDifference(LITERAL_CONTROLS.key, WowColumns.POSTGRES, 7594, literals("failed wow.query.failed")),
-        KnownDifference(LITERAL_CONTROLS.key, WowColumns.MONGO, 7594, literals("failed wow.query.failed")),
-        // MongoDB's $text reads a leading minus as a negation and quoted text as a phrase.
-        KnownDifference(SEARCH_TERMS.key, WowColumns.MONGO, 7591, rows("beta -delta [beta]", "\"delta\" beta [delta]")),
-        // MongoDB admits a search under OR, which its server cannot plan: a 500.
-        KnownDifference(SEARCH_UNDER_OR.key, WowColumns.MONGO, 7592, QueryAnswer.Failed("wow.query.failed")),
+        // Elasticsearch's node fails a contains-all past its maxClauseCount, which no bound before the request knows.
+        KnownDifference(
+            LONG_LISTS.key,
+            WowColumns.ELASTICSEARCH,
+            8042,
+            rows(
+                "in refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}",
+                "ids refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}",
+                "tags-in refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}",
+                "contains-all failed ${QueryErrors.FAILED}",
+            ),
+        ),
     )
 }

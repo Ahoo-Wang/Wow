@@ -43,7 +43,7 @@ export const chartIssuesZhCN = {
   'chart.fit.needs-map': '这里没有可用的地图',
   'chart.as-table': '选定的图型画不了这个结果，先以表格显示。',
   'chart.cartesian.percent-not-additive':
-    '百分比堆叠要可累加的指标（记录数或总和），「{metric}」不是。',
+    '这个堆叠要把各段加起来，「{metric}」和与它堆在一起的数都得是能相加的数（记录数，或同一币种的总和），这里不是。',
   'chart.combo.series-type-missing': '组合图的每个系列都要有自己的类型。',
   'chart.colors.invalid': '这不是图表画得出的颜色。',
   'chart.colors.malformed': '钉住的图表颜色要按系列或类别逐个列出。',
@@ -59,7 +59,7 @@ export const chartIssuesZhCN = {
   'chart.group.unknown': '图表用到了一个这个分析没有的维度。',
   'chart.heatmap.same-axes': '热力图需要两个不同的轴。',
   'chart.treemap.not-additive':
-    '矩形树图的每一块是整体的一部分，要一个可累加的指标（记录数或总和），「{metric}」不是。',
+    '矩形树图的每一块是整体的一部分，要能相加的数（记录数，或同一币种的总和），这里的「{metric}」不是。',
   'chart.treemap.same-levels': '矩形树图的两层要是两个不同的维度。',
   'chart.boxplot.not-five-numbers':
     '箱线图要同一字段、同一条件下的最小值、从低到高三个百分位与最大值。',
@@ -75,28 +75,28 @@ export const chartIssuesZhCN = {
   'chart.sunburst.too-many-levels': '旭日图最多画四个维度。',
   'chart.sunburst.same-levels': '旭日图把同一个维度列了两次。',
   'chart.sunburst.not-additive':
-    '旭日图的各部分加起来是上一层，所以要可加的指标（记录数或总和），不能是 {metric}。',
+    '旭日图的各部分加起来是上一层，所以要能相加的数（记录数，或同一币种的总和），这里的 {metric} 不是。',
   'chart.tree.too-few-levels': '树图要至少两个维度。',
   'chart.tree.too-many-levels': '树图最多画四个维度。',
   'chart.tree.same-levels': '树图把同一个维度列了两次。',
   'chart.tree.not-additive':
-    '树图的各部分加起来是上一层，所以要可加的指标（记录数或总和），不能是 {metric}。',
+    '树图的各部分加起来是上一层，所以要能相加的数（记录数，或同一币种的总和），这里的 {metric} 不是。',
   'chart.sankey.too-few-levels': '桑基图要至少两个维度。',
   'chart.sankey.too-many-levels': '桑基图最多画四个维度。',
   'chart.sankey.same-levels': '桑基图把同一个维度列了两次。',
   'chart.sankey.not-additive':
-    '桑基图的流向加起来是流过的总量，所以要可加的指标（记录数或总和），不能是 {metric}。',
+    '桑基图的流向加起来是流过的总量，所以要能相加的数（记录数，或同一币种的总和），这里的 {metric} 不是。',
   'chart.map.needs-region': '地图的地区要是一个维度的取值，不能是区间或日期。',
   'chart.map.name-invalid': '地图要有名字。',
   'chart.calendar.needs-day': '日历热力图按天排：维度要是按日的日期。',
   'chart.themeRiver.needs-date': '河流图沿日期维度流。',
   'chart.themeRiver.same-axes': '河流图要两个不同的维度。',
   'chart.themeRiver.not-additive':
-    '河流图把各条河流叠起来，所以要可加的指标（记录数或总和），不能是 {metric}。',
+    '河流图把各条河流叠起来，所以要能相加的数（记录数，或同一币种的总和），这里的 {metric} 不是。',
   'chart.parallel.too-few-metrics': '平行坐标图要至少三个指标。',
   'chart.parallel.duplicate-metric': '平行坐标图把同一个指标列了两次。',
   'chart.waterfall.not-additive':
-    '瀑布图把每一步加起来，要一个可累加的指标（记录数或总和），「{metric}」不是。',
+    '瀑布图把每一步加起来，要能相加的数（记录数，或同一币种的总和），这里的「{metric}」不是。',
   'chart.metric.needs-no-group': '指标卡不能有维度。',
   'chart.metric.trend-alias-mismatch': '趋势必须用维度「{alias}」。',
   'chart.metric.trend-needs-one-date-group': '趋势正好需要一个时间维度。',
@@ -105,7 +105,7 @@ export const chartIssuesZhCN = {
   'chart.metric.unknown': '图表用到了一个这个分析没有的指标。',
   'chart.metric.moment': '「{alias}」是时间点，图表不画它，也不拿它作比较。',
   'chart.pie.not-additive':
-    '饼图的扇区是整体的占比，要一个可累加的指标（记录数或总和），「{metric}」不是。',
+    '饼图的扇区是整体的占比，要能相加的数（记录数，或同一币种的总和），这里的「{metric}」不是。',
   'chart.axis.scale-unknown': '没有这种坐标轴刻度。',
   'chart.pie.maxSlices-too-small': '至少留两个扇区。',
   'chart.referenceLine.empty-axis': '参考线所在的轴上要有系列。',

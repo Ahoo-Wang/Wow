@@ -18,6 +18,7 @@ import com.clickhouse.client.api.ServerException
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.FilterOperator
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
@@ -261,6 +262,32 @@ class ClickHouseDatasetStorageParsingTest {
         capabilities("created_at").assert().contains(me.ahoo.wow.query.schema.QueryCapability.AGGREGATE_TEMPORAL)
         capabilities("epoch_ms").assert().contains(me.ahoo.wow.query.schema.QueryCapability.AGGREGATE_TEMPORAL)
         schema.field(QueryField("attrs")).assert().isNull()
+        // A column that is not Nullable stores a default for a missing value, so it offers no presence check (#7635).
+        fun operators(name: String) = checkNotNull(schema.field(QueryField(name))).effective.operators
+        operators("city").assert().contains(FilterOperator.NE, FilterOperator.IS_EMPTY_STRING)
+            .doesNotContain(FilterOperator.IS_NOT_EMPTY_STRING, FilterOperator.IS_NOT_NULL)
+        operators("note").assert().contains(FilterOperator.IS_NOT_EMPTY_STRING, FilterOperator.IS_NOT_NULL)
+    }
+
+    @Test
+    fun `a statement should be refused past the text, a parameter or the parameters ClickHouse reads (#7934)`() {
+        fun refusal(block: SqlParameters.() -> Unit): String {
+            val refused = assertThrows<QuerySchemaValidationException> { SqlParameters().apply(block).statement("") }
+            refused.violation.assert().isInstanceOf(QueryViolation.StorageUnsupported::class.java)
+            return refused.violation!!.message
+        }
+        assertThrows<QuerySchemaValidationException> { SqlParameters().statement("x".repeat(MAX_QUERY_BYTES + 1)) }
+        SqlParameters().statement("x".repeat(MAX_QUERY_BYTES)).sql.length.assert().isEqualTo(MAX_QUERY_BYTES)
+        // A value bound by any caller, a group's missing key too: a space is percent-encoded, three bytes.
+        refusal { bind(" ".repeat(ClickHouseFilterCompiler.MAX_PARAMETER_BYTES / 3 + 1), "String") }
+            .assert().contains("a ClickHouse query parameter holds")
+        // Nine values each within a parameter's bound, past 1 MiB in all.
+        refusal { repeat(9) { bind("w".repeat(120_000), "String") } }.assert().contains("in the request's URI")
+        val within = SqlParameters().apply { repeat(7) { bind("w".repeat(120_000), "String") } }.statement("")
+        within.parameters.size.assert().isEqualTo(7)
+        // The client escapes a backslash, a tab and a newline before it percent-encodes them.
+        ClickHouseFilterCompiler.encodedLength("\\\t\na").assert().isEqualTo(6 + 4 + 4 + 1)
+        refusal { bind("\\".repeat(40_000), "String") }.assert().contains("a ClickHouse query parameter holds")
     }
 
     @Test

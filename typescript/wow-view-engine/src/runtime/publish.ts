@@ -28,8 +28,8 @@ import {
   type ViewScope,
 } from '../model/index.js';
 import { isViewPanel } from '../dashboard/index.js';
-import { issue } from '../filter/index.js';
-import { requireStorable } from './commandChecks.js';
+import { isPlainObject, issue } from '../filter/index.js';
+import { requireReadable, requireStorable } from './commandChecks.js';
 import type { ViewStore } from '../store/ViewStore.js';
 import type { PermissionGuard } from './permissions.js';
 import type { SummaryCache } from './summaries.js';
@@ -73,7 +73,7 @@ export async function publishCopy(
         definitionId,
         title,
         scope: 'system',
-        config: requireStorable(config),
+        config: requireStorable(requireReadable(config)),
       },
       intent: 'save-as',
     },
@@ -97,14 +97,15 @@ export async function requireSystemPanels(
 ): Promise<void> {
   if (!isSystemScope(scope) || config.kind !== 'dashboard') return;
   const named: string[] = [];
+  // A board published as it was stored reaches here past `requireReadable`
+  // alone (#7897), so a click that is no object names no saved view.
   for (const panel of config.panels) {
     if (!isViewPanel(panel)) continue;
+    const click: unknown = panel.click;
     const ids = [
       panel.owned === undefined ? panel.instanceId : undefined,
       panel.opens,
-      panel.click && 'instanceId' in panel.click
-        ? panel.click.instanceId
-        : undefined,
+      isPlainObject(click) ? click.instanceId : undefined,
     ].filter((id): id is string => typeof id === 'string' && id !== '');
     const read = await Promise.all(
       ids.map(async id =>
