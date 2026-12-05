@@ -34,6 +34,12 @@ interface BulkStatusProps {
   command: Pick<ActionRunner, 'running' | 'outcome' | 'stop' | 'dismiss'>;
   /** The line, for the surface to land the keyboard on its button. */
   ref?: React.Ref<HTMLDivElement>;
+  /**
+   * Drawn without a live region: the line again, in a record's detail,
+   * where the surface's voice has said the command's start and outcome
+   * once already, and a step back to the record draws it anew.
+   */
+  quiet?: boolean;
 }
 
 /** How many of the reasons a line has room for; the rest are counted. */
@@ -65,10 +71,11 @@ const REASONS = 2;
  * Stop starts nothing more and stays a button: pressed again it stops
  * waiting, so a command that never answers cannot hold the line.
  */
-export function BulkStatus({ command, ref }: BulkStatusProps) {
+export function BulkStatus({ command, ref, quiet = false }: BulkStatusProps) {
   const messages = useViewMessages();
   const sayWith = useSayWith();
   const { running, outcome } = command;
+  const live = quiet ? { role: undefined } : {};
   if (running) {
     return (
       <LineAlert
@@ -76,6 +83,7 @@ export function BulkStatus({ command, ref }: BulkStatusProps) {
         tone="info"
         data-slot="bulk-status"
         data-state="running"
+        {...live}
       >
         <AlertTitle className="fve:tabular-nums">
           {runningSentence(running, messages, sayWith)}
@@ -98,6 +106,7 @@ export function BulkStatus({ command, ref }: BulkStatusProps) {
       tone={tone}
       data-slot="bulk-status"
       data-state="settled"
+      {...live}
     >
       <AlertTitle>{`${sayWith(outcome.title, outcome.values)} · ${sentence}`}</AlertTitle>
       <AlertAction>
@@ -105,6 +114,30 @@ export function BulkStatus({ command, ref }: BulkStatusProps) {
           {messages.label('label.bulk.dismiss')}
         </Button>
       </AlertAction>
+    </LineAlert>
+  );
+}
+
+/**
+ * The line under a record's detail while a command runs on others
+ * (`ActionSurface.detailStatus`): drawn as the running line is, said by
+ * nobody — the command's start was said once on the surface's voice. No
+ * Stop: that is the command's own line's, above the rows and under the
+ * records it runs on.
+ */
+export function ElsewhereStatus() {
+  const messages = useViewMessages();
+  return (
+    <LineAlert
+      tone="info"
+      data-slot="bulk-status"
+      data-state="elsewhere"
+      // Said by nobody: no live region of its own.
+      role={undefined}
+    >
+      <AlertTitle>
+        {messages.label('label.record.detail.other-running')}
+      </AlertTitle>
     </LineAlert>
   );
 }

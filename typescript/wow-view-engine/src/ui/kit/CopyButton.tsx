@@ -93,7 +93,15 @@ interface CopyButtonProps {
  */
 export function CopyButton({ value, className }: CopyButtonProps) {
   const messages = useViewMessages();
-  const [outcome, setOutcome] = useState<Outcome>(null);
+  // The answer is the value's it copied: a button handed another value —
+  // the record's detail stepped to the next record, its field the same
+  // button (#8002) — offers again rather than saying that value was copied.
+  const [settled, setSettled] = useState<{
+    value: string;
+    outcome: Exclude<Outcome, null>;
+  } | null>(null);
+  const outcome: Outcome =
+    settled && settled.value === value ? settled.outcome : null;
   // One timer, and it is cleared when the row unmounts under it — a page
   // turn while the tick is up would otherwise set state on a gone button.
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -104,16 +112,18 @@ export function CopyButton({ value, className }: CopyButtonProps) {
     [],
   );
 
-  const settle = (next: Exclude<Outcome, null>) => {
-    setOutcome(next);
+  const settle = (copied: string, next: Exclude<Outcome, null>) => {
+    setSettled({ value: copied, outcome: next });
     if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setOutcome(null), SETTLE_MS);
+    timer.current = setTimeout(() => setSettled(null), SETTLE_MS);
   };
 
   // The Clipboard API, or the `copy` command where there is none (plain
   // HTTP) or it was refused; failed only when both are.
-  const copy = async () =>
-    settle((await copyText(value)) ? 'copied' : 'failed');
+  const copy = async () => {
+    const copied = value;
+    settle(copied, (await copyText(copied)) ? 'copied' : 'failed');
+  };
 
   const label =
     outcome === 'copied'
