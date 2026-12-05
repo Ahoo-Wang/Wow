@@ -29,6 +29,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** A request the fake peer took: its method, path with query, headers and body. */
 data class Taken(val method: String, val path: String, val headers: Map<String, String>, val body: String)
@@ -51,6 +52,8 @@ class Reply @JvmOverloads constructor(
     val hold: Boolean = false,
     /** Whether the connection is held open after the chunks, the response not ended: a node gone mid-answer. */
     val holdAfterChunks: Boolean = false,
+    /** How long the peer takes before it answers, in milliseconds: a command slower than that. */
+    val afterMillis: Long = 0,
 ) {
     companion object {
         /** A request taken and never answered ([hold]). */
@@ -108,6 +111,9 @@ class FakePeer : AutoCloseable {
                 val reply = replies.poll()?.also { last = it } ?: last
                 if (reply.hold) {
                     released.await()
+                    return@use
+                }
+                if (reply.afterMillis > 0 && released.await(reply.afterMillis, TimeUnit.MILLISECONDS)) {
                     return@use
                 }
                 reply.headers.forEach { (name, value) -> exchange.responseHeaders.add(name, value) }

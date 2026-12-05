@@ -60,9 +60,11 @@ import kotlin.time.toJavaDuration
  * - the calling service's name as `Wow-Service`, which makes the target take `Wow-Call`;
  * - the trace the call runs in.
  *
- * The call waits as long as the wait it goes on with has left, or the calling node's default wait for one that
- * goes on with none (`wow.wait.default-timeout`, which the host gives it; [WaitPlan.DEFAULT_TIMEOUT] for a caller of no
- * node), at most the context's timeout: it states that as `Wow-Wait-Timeout`, and waits for the answer
+ * The call waits the calling node's default wait (`wow.wait.default-timeout`, which the host gives it;
+ * [WaitPlan.DEFAULT_TIMEOUT] for a caller of no node), or as long as the wait it goes on with has left when that is
+ * longer, at most the context's timeout: a saga's call is the saga's own work, so its bound is the caller's own policy,
+ * which a waiter upstream may lengthen and never shorten (#7787); the waiter still times out at its own node. It
+ * states that as `Wow-Wait-Timeout`, which the target's wait keeps, and waits for the answer
  * that long and [ANSWER_GRACE] more, never the transport's whole timeout (`wow.peer.timeout`, which bounds what has no
  * wait). The target answers 504 at the wait's end, so a target that has not answered by then never will: a call sent
  * on a connection to a node that is gone without closing it (a pod deleted by force) ends then (#6517).
@@ -85,7 +87,7 @@ class HttpCommandCaller internal constructor(
     private val commands: CommandIndex,
     /** The time a wait's deadline is read against, in epoch milliseconds. */
     private val clock: () -> Long = System::currentTimeMillis,
-    /** The wait of a call that goes on with none: the calling node's default. */
+    /** The calling node's default wait: what a call waits, unless the wait it goes on with has longer left. */
     private val defaultWait: Duration = WaitPlan.DEFAULT_TIMEOUT,
 ) : CommandCaller {
     /**
@@ -104,8 +106,9 @@ class HttpCommandCaller internal constructor(
     /**
      * The caller of the contexts' internal ports [endpoints] finds, as the service named [service], each call answered
      * within its context's timeout of [timeouts], else [timeout], and routed as [contracts] list its command. A call
-     * that goes on with no wait waits [defaultWait], the calling node's `wow.wait.default-timeout`. It builds what the
-     * internal constructor takes: the transport from the endpoints, and the command index from the contracts.
+     * waits [defaultWait], the calling node's `wow.wait.default-timeout`, unless the wait it goes on with has longer
+     * left, at most its context's timeout. It builds what the internal constructor takes: the transport from the
+     * endpoints, and the command index from the contracts.
      */
     constructor(
         endpoints: EndpointResolver,
@@ -183,12 +186,14 @@ class HttpCommandCaller internal constructor(
     }
 
     /**
-     * How long [call] waits for its command: what the wait it goes on with has left (a millisecond at least), else
-     * [defaultWait]; at most its context's timeout.
+     * How long [call] waits for its command: [defaultWait], or what the wait it goes on with has left when that is
+     * longer; at most its context's timeout. A call whose waiter has little time left, or none, waits as one that goes
+     * on with no wait does (#7787).
      */
     private fun boundOf(call: OutgoingCall): Duration {
-        val wait = call.wait?.let { (it.deadline - clock()).milliseconds.coerceAtLeast(1.milliseconds) }
-        return minOf(wait ?: defaultWait, transport.timeoutOf(call.command.ref.type.context))
+        val left = call.wait?.let { (it.deadline - clock()).milliseconds }
+        val wait = if (left != null && left > defaultWait) left else defaultWait
+        return minOf(wait, transport.timeoutOf(call.command.ref.type.context))
     }
 
     /** A call that reached no result it could read: [FrameworkCodes.COMMAND_FAILED], a bad gateway. */

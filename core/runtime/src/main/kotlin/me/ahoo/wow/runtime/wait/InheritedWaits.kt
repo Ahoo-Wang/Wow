@@ -108,10 +108,10 @@ internal class InheritedWaits(
      *   waited command's does ([WaitCoordinator.stream]): an HTTP request that is cancelled (its client gave up, its
      *   connection closed) does not cancel the command half-way through its commit, and a stopping node joins it
      *   ([WaitCoordinator.join]). It runs in the caller's trace.
-     * - Its plan's timeout bounds it: the admission's default wait timeout, at most the maximum
-     *   ([WaitOptions.defaultTimeout], [WaitOptions.maxTimeout]). A command whose outcome is not known by then is
-     *   answered FAILED with [ResultCodes.WAIT_TIMEOUT] at ACCEPTED and goes on executing, its outcome logged: the
-     *   calling saga retries with the same request id, which the kernel deduplicates.
+     * - Its plan's timeout bounds it: the timeout the call states, else the admission's default wait timeout, at most
+     *   the maximum ([WaitOptions.defaultTimeout], [WaitOptions.maxTimeout]). A command whose outcome is not known by
+     *   then is answered FAILED with [ResultCodes.WAIT_TIMEOUT] at ACCEPTED and goes on executing, its outcome logged:
+     *   the calling saga retries with the same request id, which the kernel deduplicates.
      */
     suspend fun call(model: AggregateModel<*>, command: Command<*>, wait: WaitContext?): CommandResult {
         val timeout = minOf(command.wait.timeout, options.maxTimeout)
@@ -190,14 +190,23 @@ internal class InheritedWaits(
         }
         val handled = wait.remaining.getOrNull(leading.size)
         val subscription = handled?.subscription
-        if (subscription != null && handled.context == context && directory.kindOf(context, subscription) == null) {
+        if (subscription != null && handled.context == context && neverHandles(context, subscription)) {
             logger.warn {
                 "Wait ${wait.waitId} of ${wait.origin.node} names hop $handled, a subscription context $context does " +
-                    "not have: it is never reached, and the wait times out at the hop it reached last."
+                    "not have, or has only as a reader of another context's published streams: it is never reached, " +
+                    "and the wait times out at the hop it reached last."
             }
         }
         return true
     }
+
+    /**
+     * Whether [subscription] of [context] never handles a command of [context]: the node does not know it, or knows
+     * it only as a sourced subscription ([SourcedHops]), which reads another context's published streams.
+     */
+    private fun neverHandles(context: String, subscription: String): Boolean =
+        directory.kindOf(context, subscription) == null ||
+            (directory as? SourcedHops)?.isSourcedOnly(context, subscription) == true
 
     /**
      * Signals [results] to the node that waits on [wait], together and in their order ([SignalSender.sendAll]), best
