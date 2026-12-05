@@ -572,6 +572,25 @@ export function valueOrderOf(
   return listedValues(config.groups, scopeFields(definition, config));
 }
 
+/**
+ * Whether `config`'s chart cannot draw its shape at all (`chartUnfit`): then
+ * it is drawn as the table and says so (`chart.as-table`), and nothing about
+ * the chart it is not drawing is said — not a share of a whole the rows'
+ * currencies refuse (`shareRefusals`) either.
+ */
+export function chartAsTable(
+  definition: DataViewDefinition,
+  config: AnalysisViewConfig,
+): boolean {
+  return (
+    config.layout === 'chart' &&
+    chartUnfit(
+      config,
+      momentMetrics(config.metrics, scopeFields(definition, config)),
+    ) !== null
+  );
+}
+
 function scopeFields(
   definition: DataViewDefinition,
   config: AnalysisViewConfig,

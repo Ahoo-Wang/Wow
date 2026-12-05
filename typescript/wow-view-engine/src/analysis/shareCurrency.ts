@@ -24,11 +24,7 @@ import type {
 import { companionReading, joinCurrencies } from '../model/currency.js';
 import { isAdditiveMetric } from './additive.js';
 import { isPercentStacked, stacks } from './chartOptions.js';
-import {
-  companionAliases,
-  currenciesAcross,
-  derivedOperands,
-} from './currency.js';
+import { companionAliases, currenciesAcross } from './currency.js';
 
 /**
  * What a chart that is a share of a whole cannot draw over these rows
@@ -73,7 +69,7 @@ export function shareRefusals(
       return across(chart.type, chart[chart.type]?.value);
     case 'themeRiver': {
       const river = chart.themeRiver;
-      return river && crossesAtAPoint(config, rows, river.x, [river.value])
+      return river && crossesAtAPoint(rows, river.x, [river.value])
         ? [
             refusal(
               'chart.themeRiver.not-additive',
@@ -133,8 +129,9 @@ function stackRefusals(
   const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
   const stacked = new Map<string, number[]>();
   spec.series.forEach((series, index) => {
-    // A stack of what does not add — an average — adds nothing true in one
-    // currency either; it keeps drawing as it always has (#8008).
+    // A stack of what does not add — an average, or any derived metric,
+    // which the engine never adds (`isAdditiveMetric`) — adds nothing true
+    // in one currency either; it keeps drawing as it always has (#8008).
     if (
       series.stack === undefined ||
       !stacks(type, series) ||
@@ -147,7 +144,6 @@ function stackRefusals(
   });
   const crossing = [...stacked.values()].find(indexes =>
     crossesAtAPoint(
-      config,
       rows,
       spec.x,
       indexes.map(index => spec.series[index].metric),
@@ -170,33 +166,31 @@ function stackRefusals(
 /**
  * Whether the amounts of `metrics` stacked at one value of `x` are in
  * different currencies at some point: every row at that point, every
- * metric's companions (its operands' for a derived one). A row whose own
- * records mix currencies has no amount (`settleRow`) and a currency nobody
- * could read says nothing, as in `currenciesAcross`.
+ * metric's companions. Only metrics that add come here — a count or a sum
+ * (`isAdditiveMetric`): a stack judges those alone and a theme river's
+ * value is one at validation — so none is derived. A row whose own records
+ * mix currencies has no amount (`settleRow`) and a currency nobody could
+ * read says nothing, as in `currenciesAcross`.
  */
 function crossesAtAPoint(
-  config: Pick<AnalysisViewConfig, 'metrics'>,
   rows: readonly RecordData[],
   x: string,
   metrics: readonly string[],
 ): boolean {
-  const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
-  const companions = metrics.map(metric =>
-    config.metrics
-      .filter(entry => entry.alias === metric)
-      .flatMap(entry => derivedOperands(entry, byAlias))
-      .map(companionAliases),
-  );
+  const companions = metrics.map(companionAliases);
   const points = new Map<unknown, CurrencyReading[]>();
-  for (const row of rows)
+  for (const row of rows) {
+    // An axis the rows do not hold — a draft's dimension not yet run — has
+    // no points to judge; read as one point, it would cross where the
+    // chart drawn over these rows does not.
+    if (!(x in row)) continue;
     metrics.forEach((metric, at) => {
       if (typeof row[metric] !== 'number') return;
-      for (const companion of companions[at]) {
-        const reading = companionReading(row, companion);
-        if (reading === undefined) continue;
-        points.set(row[x], [...(points.get(row[x]) ?? []), reading]);
-      }
+      const reading = companionReading(row, companions[at]);
+      if (reading === undefined) return;
+      points.set(row[x], [...(points.get(row[x]) ?? []), reading]);
     });
+  }
   return [...points.values()].some(
     readings => joinCurrencies(readings)?.type === 'mixed',
   );

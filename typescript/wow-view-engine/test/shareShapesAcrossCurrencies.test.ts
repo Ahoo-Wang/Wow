@@ -520,7 +520,152 @@ describe('a cartesian chart not yet given its axes', () => {
   });
 });
 
+describe('what is said is about what is drawn', () => {
+  const STACK = config([DAY, SHOP], stacked());
+  const CROSSING = [
+    row({ day: D1, shop: 'A' }, 'USD', 10),
+    row({ day: D1, shop: 'B' }, 'JPY', 2000),
+  ];
+
+  it('judges no axis the rows do not hold, as a draft dimension not yet run', () => {
+    // Each day in one currency, the draft's axis a week the rows lack: the
+    // chart drawn over these rows is the days', and it draws.
+    const rows = [
+      row({ day: D1, shop: 'A' }, 'USD', 10),
+      row({ day: D2, shop: 'B' }, 'JPY', 2000),
+    ];
+    const weekly = config([DAY, SHOP], stacked({ x: 'week' }));
+    expect(said(STACK, STACK, rows)).toEqual([]);
+    expect(said(STACK, weekly, rows)).toEqual([]);
+  });
+
+  it('says a refusal the draft raises about another metric', () => {
+    // The draft's error is about the average a 100% box cannot share; the
+    // rows' warning is about the total stacked across currencies: two
+    // sentences, each true.
+    const state = {
+      draft: STACK,
+      result: {
+        config: STACK,
+        data: {
+          kind: 'analysis' as const,
+          view: projected(STACK, CROSSING),
+          issues: [],
+        },
+      },
+      issues: [
+        {
+          code: 'chart.cartesian.percent-not-additive',
+          path: ['chart', 'cartesian', 'percentStack'],
+          params: { metric: 'mean' },
+          severity: 'error' as const,
+        },
+      ],
+    };
+    expect(drawnResultIssues(state)).toEqual([
+      {
+        code: 'chart.cartesian.percent-not-additive',
+        path: ['chart', 'cartesian', 'series', 0, 'stack'],
+        params: { metric: 'total' },
+        severity: 'warning',
+      },
+    ]);
+  });
+
+  it('says nothing of the currencies where the shape is drawn as the table anyway', async () => {
+    // Bars over three dimensions cannot draw their shape (`chart.as-table`):
+    // the table is drawn for that, and a stack that is not drawn has no
+    // currencies to cross.
+    const unfit = config([DAY, SHOP, REGION], stacked());
+    const rows = [
+      row({ day: D1, shop: 'A', region: 'East' }, 'USD', 10),
+      row({ day: D1, shop: 'B', region: 'East' }, 'JPY', 2000),
+    ];
+    const source = testSource({
+      aggregate: vi.fn(() => Promise.resolve(rows)),
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition()], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'unfit-1',
+            definitionId: definition().id,
+            title: 'Unfit',
+            scope: 'personal',
+            revision: '1',
+            config: unfit,
+          },
+        ],
+      }),
+    });
+    const runtime = await engine.open('unfit-1');
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+    const snapshot = runtime.getSnapshot();
+    expect(snapshot.issues.map(found => found.code)).toContain(
+      'chart.as-table',
+    );
+    const result = snapshot.result?.data;
+    expect(
+      result?.kind === 'analysis' && result.issues.map(found => found.code),
+    ).toEqual([]);
+    expect(drawnResultIssues(snapshot)).toEqual([]);
+  });
+
+  it('asks no rest for a split it does not draw', async () => {
+    // A split past the palette asks once more for what it folds into
+    // 「其他」; refused across currencies, it folds nothing.
+    const shops = Array.from({ length: 12 }, (_, at) =>
+      row({ day: D1, shop: `S${at}` }, at % 2 === 0 ? 'USD' : 'JPY', 10 + at),
+    );
+    const source = testSource({
+      aggregate: vi.fn(() => Promise.resolve(shops)),
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([definition()], () => source),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'split-1',
+            definitionId: definition().id,
+            title: 'Split',
+            scope: 'personal',
+            revision: '1',
+            config: STACK,
+          },
+        ],
+      }),
+    });
+    const runtime = await engine.open('split-1');
+    await waitFor(() =>
+      expect(runtime.getSnapshot().query.status).toBe('success'),
+    );
+    expect(source.aggregate).toHaveBeenCalledTimes(1);
+    const result = runtime.getSnapshot().result?.data;
+    expect(
+      result?.kind === 'analysis' && result.issues.map(found => found.code),
+    ).toEqual(['chart.cartesian.percent-not-additive']);
+  });
+});
+
 describe('a stack crossing at a point', () => {
+  it('is refused on the right axis too', () => {
+    const right = config(
+      [DAY, SHOP],
+      stacked({ series: [{ metric: 'total', stack: 'all', axis: 'right' }] }),
+    );
+    const rows = [
+      row({ day: D1, shop: 'A' }, 'USD', 10),
+      row({ day: D1, shop: 'B' }, 'JPY', 2000),
+    ];
+    expect(projected(right, rows).chart).toBeUndefined();
+    expect(said(right, right, rows).map(found => found.path)).toEqual([
+      ['chart', 'cartesian', 'series', 0, 'stack'],
+    ]);
+  });
+
   it('is refused where only some series stack, as the chart stacks those', () => {
     // The panel offers one stack for the whole chart; a host's spec may
     // stack some series and not others, and the chart stacks those.

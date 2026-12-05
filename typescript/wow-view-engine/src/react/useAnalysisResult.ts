@@ -272,10 +272,13 @@ export function useAnalysisResult(
   // currencies (`shareRefusals`), which the runtime says why of beside the
   // result (`drawnResultIssues`); the table reads each row in its own.
   const fitting = !question || fits[chart.type]?.available !== false;
-  const refused =
-    view !== null &&
-    ran !== undefined &&
-    shareRefusals({ ...ran, chart, layout: 'chart' }, view.rows).length > 0;
+  const refused = useMemo(
+    () =>
+      view !== null &&
+      ran !== undefined &&
+      shareRefusals({ ...ran, chart, layout: 'chart' }, view.rows).length > 0,
+    [view, ran, chart],
+  );
   const drawable = fitting && !refused;
   // Shaped as the runtime shaped it (`projectAnalysis`): day buckets stepped
   // in the engine's zone rather than the browser's, and a trend card's last

@@ -26,6 +26,7 @@ import {
   type SummaryRow,
 } from '../record/index.js';
 import {
+  chartAsTable,
   compileAnalysis,
   compileAnalysisTotals,
   projectAnalysis,
@@ -406,27 +407,33 @@ async function executeAnalysis(
   // every series, as over a metric that does not add up — and says so,
   // with the source's reason (D42): a chart that quietly draws another
   // chart than the one asked for is the one thing it must not do.
-  const whole = foldsSplit(config, projected.rows)
-    ? await source
-        .aggregate(
-          compileAnalysis(
-            definition,
-            splitWholeConfig(definition, config, limits),
-            { kinds, context: filterContext, limits },
-          ),
-          { signal: controller.signal },
-        )
-        .then(
-          answer => ({ rows: answer }),
-          async (error: unknown) => {
-            // The host is told what failed, as `attempt` tells it, unless
-            // the request it rode with was called off.
-            if (!isCalledOff(error, controller.signal))
-              await context.queryFailed('split', error);
-            return { reason: await sourceReason(error) };
-          },
-        )
-    : null;
+  // A chart drawn as its table — its shape unfit (`chartAsTable`) or its
+  // rows' currencies refusing it (`shareRefusals`) — folds no split.
+  const unfit = chartAsTable(definition, config);
+  const whole =
+    !unfit &&
+    shareRefusals(config, projected.rows).length === 0 &&
+    foldsSplit(config, projected.rows)
+      ? await source
+          .aggregate(
+            compileAnalysis(
+              definition,
+              splitWholeConfig(definition, config, limits),
+              { kinds, context: filterContext, limits },
+            ),
+            { signal: controller.signal },
+          )
+          .then(
+            answer => ({ rows: answer }),
+            async (error: unknown) => {
+              // The host is told what failed, as `attempt` tells it, unless
+              // the request it rode with was called off.
+              if (!isCalledOff(error, controller.signal))
+                await context.queryFailed('split', error);
+              return { reason: await sourceReason(error) };
+            },
+          )
+      : null;
   const view =
     whole && 'rows' in whole
       ? projectAnalysis(definition, config, rows, {
@@ -454,7 +461,7 @@ async function executeAnalysis(
         ...view.rows,
         ...(view.overall ? [view.overall] : []),
       ]),
-      ...howDrawn(config, view),
+      ...howDrawn(config, view, unfit),
       ...outOfReachIssues(config, filterContext),
     ],
   };
@@ -583,33 +590,43 @@ export function drawnResultIssues(
   const drawn = { ...ran, layout: draft.layout, chart: draft.chart };
   // A shape the draft's own validation refuses already says so, as an
   // error about its metric: said again as a warning about the rows, it
-  // would be the same sentence twice.
-  const refusedByDraft = (state?.issues ?? []).filter(
-    one => one.severity === 'error',
-  );
+  // would be the same sentence twice. A chart the draft says is drawn as
+  // the table (`chart.as-table`) is refused for nothing else.
+  const draftSays = state?.issues ?? [];
+  const sameError = (one: Issue) =>
+    draftSays.some(
+      error =>
+        error.severity === 'error' &&
+        error.code === one.code &&
+        error.params?.metric === one.params?.metric,
+    );
   return [
     ...found.filter(
       one =>
         !CUT_SHORT_CODES.includes(one.code) &&
         !SHARE_REFUSAL_CODES.includes(one.code),
     ),
-    ...howDrawn(drawn, data.view).filter(
-      one => !refusedByDraft.some(error => error.code === one.code),
-    ),
+    ...howDrawn(
+      drawn,
+      data.view,
+      draftSays.some(one => one.code === 'chart.as-table'),
+    ).filter(one => !sameError(one)),
   ];
 }
 
 /**
  * What the result says about how `config` draws its rows: a share of a
- * whole the rows' currencies refuse (`shareRefusals`), and the groups cut
- * short (`cutShortIssues`) — judged as the table where the chart is
- * refused, since the table is what is drawn.
+ * whole the rows' currencies refuse (`shareRefusals`), unless the chart is
+ * drawn as the table for its shape (`asTable`, `chart.as-table`), and the
+ * groups cut short (`cutShortIssues`) — judged as the table where the
+ * chart is refused, since the table is what is drawn.
  */
 function howDrawn(
   config: AnalysisViewConfig,
   view: Pick<AnalysisProjection, 'truncated' | 'atLimit' | 'rows'>,
+  asTable: boolean,
 ): Issue[] {
-  const refused = shareRefusals(config, view.rows);
+  const refused = asTable ? [] : shareRefusals(config, view.rows);
   return [
     ...cutShortIssues(
       refused.length > 0 ? { ...config, layout: 'table' } : config,
