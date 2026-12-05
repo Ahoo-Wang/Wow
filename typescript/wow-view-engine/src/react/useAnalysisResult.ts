@@ -31,6 +31,7 @@ import {
 import { drillGap, drillRecordConditions } from '../analysis/drill.js';
 import { movingWindow } from '../analysis/derived.js';
 import { valueOrderOf } from '../analysis/project.js';
+import { checkedMoney } from '../analysis/currency.js';
 import { hiddenMetrics } from '../analysis/serverLines.js';
 import { foldsSplit } from '../analysis/splitOther.js';
 import type {
@@ -331,7 +332,13 @@ export function useAnalysisResult(
     ran !== undefined &&
     analysis.layout === 'chart' &&
     drawable &&
-    asksMore(analysis.windows, ran, { ...ran, chart }, analysis.moments);
+    asksMore(
+      analysis.windows,
+      ran,
+      { ...ran, chart },
+      analysis.moments,
+      definition ? checkedMoney(definition, ran) : new Set(),
+    );
   useEffect(() => {
     if ((wantsWhole || wantsSplitWhole || wantsHidden) && !pending) submit();
   }, [wantsWhole, wantsSplitWhole, wantsHidden, pending, submit]);
@@ -478,6 +485,7 @@ function asksMore(
   ran: AnalysisViewConfig,
   next: AnalysisViewConfig,
   moments: ReadonlySet<string>,
+  money: ReadonlySet<string>,
 ): boolean {
   if (windows.length === 0) return false;
   const aliases = (config: AnalysisViewConfig) =>
@@ -486,6 +494,7 @@ function asksMore(
       config,
       line => movingWindow(config, line),
       moments,
+      money,
     ).map(metric => metric.alias);
   const asked = new Set(aliases(ran));
   return aliases(next).some(alias => !asked.has(alias));

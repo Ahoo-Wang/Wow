@@ -68,7 +68,11 @@ import {
   scopePrefix,
   type AnalysisScope,
 } from './capability.js';
-import { companionMetrics, currencyCompanions } from './currency.js';
+import {
+  checkedMoney,
+  companionMetrics,
+  currencyCompanions,
+} from './currency.js';
 import { limitBounds } from './limitBounds.js';
 import { movingWindow } from './derived.js';
 import { momentMetrics } from './metricFormat.js';
@@ -108,6 +112,7 @@ export function compileAnalysis(
     config,
     line => movingWindow(config, line),
     momentMetrics(config.metrics, scope.fields),
+    checkedMoney(definition, config),
   );
   // The per-group top N's rank (D89), kept by the having beside 「只保留」.
   const top = config.top;
