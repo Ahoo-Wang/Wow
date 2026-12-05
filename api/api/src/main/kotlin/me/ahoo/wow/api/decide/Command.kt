@@ -136,9 +136,10 @@ class Command<C : Any> @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    // The caller is left out, its claims with it: a command is logged.
+    // A command is logged, so its text leaves out what a log must not hold: the caller, its claims with it, and the
+    // body, named by its class alone, since it holds the command's write-only values and the domain's data.
     override fun toString(): String =
-        "Command(id=$id, requestId=$requestId, ref=$ref, body=$body, expectedVersion=$expectedVersion, " +
+        "Command(id=$id, requestId=$requestId, ref=$ref, body=${body.javaClass.name}, expectedVersion=$expectedVersion, " +
             "scope=$scope, headers=$headers, causation=$causation, operator=$operator, wait=$wait)"
 
     private fun valueFields(): List<Any?> = listOf(

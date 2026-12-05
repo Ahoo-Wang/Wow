@@ -452,6 +452,30 @@ class KernelBatchSettlementTest {
         }
 
     @Test
+    fun `a command behind an unknown stream, committed itself, is answered committed and not compensated`() =
+        runTest {
+            // #8038: a write carried both; the first's read failed (unknown), the second's found it (committed).
+            create()
+            val cause = IOException("connection reset")
+            log.script = { streams -> listOf(AppendOutcome.Unknown(cause)) + log.commit(streams).drop(1) }
+            log.readFailure = IOException("still unreachable")
+            val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+            outcomes[0].outcome().assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+            (outcomes[1].outcome() as CommandOutcome.Committed).stream.version.assert().isEqualTo(3)
+            undone.assert().describedAs("an undo for a stream the log holds").isEmpty()
+        }
+
+    @Test
+    fun `a command behind a stream that surely did not commit, committed itself, is answered committed`() = runTest {
+        // A log that holds the second stream though it refused the first: what it holds is never compensated.
+        create()
+        log.script = { streams -> listOf(AppendOutcome.Conflict(1)) + log.commit(streams).drop(1) }
+        val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b")))
+        outcomes[1].outcome().assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        undone.assert().describedAs("an undo for a stream the log holds").doesNotContain("b")
+    }
+
+    @Test
     fun `behind a committed stream, an unknown one stops the batch and the unknown after it is answered unknown`() =
         runTest {
             create()

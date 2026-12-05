@@ -325,6 +325,104 @@ class SourcedNodeTest {
         }
 
     @Test
+    fun `checkpoints a pre-release kept for a topic's readers refuse the start before any handler runs (#8064)`(): Unit =
+        runBlocking {
+            val told = object : PartitionedSource by topics {
+                override suspend fun incarnation(topic: String): String = INCARNATION
+            }
+            val backends = InMemoryBackends()
+            val node = node(topics = SourceTopics(told, PREFIX), backends = backends)
+            val subscriptions = node.topicSubscriptions.getValue(TOPIC)
+            // As the pre-release kept them, under the topic's lease group with no topic id.
+            backends.backends(BANK).checkpoints.save(subscriptions.group.name, "Payout.onOrder", 0, 1)
+            backends.backends(BANK).checkpoints.save(subscriptions.group.name, "Payout.onOrder", 1, 0)
+            topics.publish(orderRecord("o-1", 1), topic = TOPIC)
+
+            val refusal = assertThrows<UnadoptedCheckpointsException> { node.start() }
+
+            refusal.topic.assert().isEqualTo(TOPIC)
+            refusal.incarnation.assert().isEqualTo(INCARNATION)
+            refusal.checkpoints.size.assert().isEqualTo(2)
+            subscriptions.joinState.assert().isEqualTo(TopicSubscriptions.JoinState.STOPPED)
+            seen.assert().isEmpty()
+            decided.assert().isEmpty()
+            // The check wrote nothing: no marker of the incarnation, no checkpoint under it.
+            backends.backends(BANK).checkpoints.list(subscriptions.group.name).map { it.subscription }.distinct()
+                .assert().containsExactly("Payout.onOrder")
+            backends.backends(BANK).checkpoints.list("${subscriptions.group.name}#$INCARNATION").assert().isEmpty()
+        }
+
+    @Test
+    fun `a peer topic's and an intake's checkpoints of no incarnation refuse the start in one exception naming both (#8064)`(): Unit =
+        runBlocking {
+            val told = object : PartitionedSource by topics {
+                override suspend fun incarnation(topic: String): String = INCARNATION
+            }
+            val backends = InMemoryBackends()
+            // The bank context takes its commands from its own topic, with as many partitions as its log.
+            topics.create(COMMANDS, backends.backends(BANK).log.partitions)
+            val node = node(topics = SourceTopics(told, PREFIX, topics, intake = true), backends = backends)
+            val topicGroup = node.topicSubscriptions.getValue(TOPIC).group.name
+            val intakeGroup = node.context(BANK).ownership.group.name
+            val store = backends.backends(BANK).checkpoints
+            // As the pre-release kept them: the peer saga's under the topic's group, the intake's under the log's.
+            store.save(topicGroup, "Payout.onOrder", 0, 1)
+            store.save(intakeGroup, "wow.commands", 0, 0)
+            topics.publish(orderRecord("o-1", 1), topic = TOPIC)
+
+            val refusal = assertThrows<UnadoptedCheckpointsException> { node.start() }
+
+            // The intake first, then the topic, each with its statements' inputs verbatim.
+            refusal.refused.map { it.topic }.assert().containsExactly(COMMANDS, TOPIC)
+            refusal.refused.map { it.group }.assert().containsExactly(intakeGroup, topicGroup)
+            refusal.message.assert()
+                .contains("for an intake take group '$intakeGroup', and the stamp's group '$intakeGroup#$INCARNATION'")
+                .contains("for a topic take group '$topicGroup', and the stamp's group '$topicGroup#$INCARNATION'")
+            seen.assert().isEmpty()
+            decided.assert().isEmpty()
+            // The checks wrote nothing: no marker, no checkpoint under either incarnation.
+            store.list(topicGroup).map { it.subscription }.distinct().assert().containsExactly("Payout.onOrder")
+            store.list(intakeGroup).map { it.subscription }.distinct().assert().containsExactly("wow.commands")
+            store.list("$topicGroup#$INCARNATION").assert().isEmpty()
+            store.list("$intakeGroup#$INCARNATION").assert().isEmpty()
+        }
+
+    @Test
+    fun `a topic whose incarnation cannot be read at the start is judged as it joins, its handlers held back (#8064)`(): Unit =
+        runBlocking {
+            val told = object : PartitionedSource by topics {
+                @Volatile
+                var away = true
+
+                override suspend fun incarnation(topic: String): String {
+                    check(!away) { "The broker does not answer." }
+                    return INCARNATION
+                }
+            }
+            val backends = InMemoryBackends()
+            val node = node(topics = SourceTopics(told, PREFIX), backends = backends)
+            val subscriptions = node.topicSubscriptions.getValue(TOPIC)
+            backends.backends(BANK).checkpoints.save(subscriptions.group.name, "Payout.onOrder", 0, 1)
+            topics.publish(orderRecord("o-1", 1), topic = TOPIC)
+
+            // The node starts, as it does on main with its broker away.
+            node.start()
+            told.away = false
+            eventually { subscriptions.lastJoinFailure is UnadoptedCheckpointsException }
+            subscriptions.joinState.assert().isEqualTo(TopicSubscriptions.JoinState.JOINING)
+            val health = NodeHealth(node, NodeSampler(node), HealthOptions(storeDownAfter = Duration.ZERO))
+            health.readiness().status.assert().isEqualTo(HealthStatus.DOWN)
+            val topic = health.readiness().component(NodeHealth.TOPICS)!!.components.single()
+            topic.details["lastJoinFailure"].assert().isEqualTo("UnadoptedCheckpointsException")
+            // The same text a start refused over them tells: the topic, the checkpoints and the ways out.
+            topic.details["refusal"].assert().isEqualTo((subscriptions.lastJoinFailure as Exception).message)
+            (topic.details["refusal"] as String).assert()
+                .contains("1. adopt them").contains("2. read from").contains("3. start at the end")
+            seen.assert().isEmpty()
+            decided.assert().isEmpty()
+        }
+
+    @Test
     fun `a topic still joining should make the node not ready until it reads it (R3-H)`(): Unit = runBlocking {
         val gated = object : PartitionedSource by topics {
             @Volatile
@@ -524,6 +622,7 @@ class SourcedNodeTest {
         const val BANK = "bank"
         const val PREFIX = "test."
         const val TOPIC = PREFIX + ORDER_TOPIC
+        const val COMMANDS = PREFIX + "wow." + BANK + ".commands"
         const val INCARNATION = "1f0c6a2e-0000-4000-8000-000000000001"
         const val OTHER_INCARNATION = "1f0c6a2e-0000-4000-8000-000000000002"
         val ACCOUNT = AggregateType(BANK, "account")

@@ -131,6 +131,48 @@ class DecidingCommandTest {
             .contains("the two differ in a write-only value, which is not shown")
     }
 
+    /** A body Wow's JSON cannot write: its getter throws. */
+    class Unwritable {
+        @Suppress("unused")
+        val broken: String get() = error("not readable")
+    }
+
+    @Test
+    fun `a call decided again as a body Wow's JSON cannot write fails, naming its class`() {
+        listOf(
+            reserve() to CommandRequest.of(Unwritable(), "i-1", stock),
+            CommandRequest.of(Unwritable(), "i-1", stock) to CommandRequest.of(Unwritable(), "i-2", stock),
+        ).forEach { (first, changed) ->
+            val deciding = deciding()
+            deciding.nextRequestId(first)
+            deciding.nextAttempt()
+            val failure = runCatching { deciding.nextRequestId(changed) }.exceptionOrNull()
+            failure.assert().describedAs("$changed").isInstanceOf(Misuse.State::class.java)
+            failure!!.message.assert().contains("sent ${Unwritable::class.java.name} to stock.item/i-")
+        }
+    }
+
+    /** A body its target reads (a computed value is left out of that) and Wow's JSON cannot write. */
+    class Priced(val sku: String, val quantity: Int) {
+        @Suppress("unused")
+        val total: Int get() = error("no price")
+    }
+
+    @Test
+    fun `two calls named by their class alone, differing in a plain value, are said to differ in what is not shown`() {
+        val deciding = deciding()
+        deciding.nextRequestId(CommandRequest.of(Priced("sku-1", 1), "i-1", stock))
+        deciding.nextAttempt()
+
+        val failure = runCatching { deciding.nextRequestId(CommandRequest.of(Priced("sku-1", 2), "i-1", stock)) }
+            .exceptionOrNull()
+
+        failure.assert().isInstanceOf(Misuse.State::class.java)
+        failure!!.message.assert().contains("sent ${Priced::class.java.name} to stock.item/i-1 as its call #1")
+            .contains("the two differ in a body Wow's JSON cannot write, which is not shown")
+            .doesNotContain("write-only")
+    }
+
     /** Another class of [Note]'s simple name, written as the same JSON. */
     object Other {
         class Note(val text: String)

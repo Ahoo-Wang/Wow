@@ -23,19 +23,26 @@ import {
   type RecordAction,
   type RecordActions,
 } from '../../runtime/actions.js';
-import {
-  useRecordActions,
-  type RecordActionSlots,
-  type RecordActionTable,
-  type RecordActionsController,
+import type {
+  RecordActionSlots,
+  RecordActionTable,
 } from '../../react/index.js';
+import {
+  useKeyedRecordActions,
+  type KeyedRecordActions,
+} from '../../react/useRecordActions.js';
 import type { SelectionContext } from '../record/SelectionBar.js';
 import { useSayWith, useViewMessages } from '../kit/MessagesProvider.js';
 import type { ViewMessages } from '../kit/messages.js';
 import { focusIn, focusableIn, keyboardFell } from '../kit/focus.js';
 import { ActionDialog } from './ActionDialog.js';
 import { BulkActionButtons, RowActionButtons } from './ActionButtons.js';
-import { BulkStatus, outcomeSentence, runningSentence } from './BulkStatus.js';
+import {
+  BulkStatus,
+  ElsewhereStatus,
+  outcomeSentence,
+  runningSentence,
+} from './BulkStatus.js';
 
 interface ActionSurfaceOptions {
   /** The host's declared actions on this surface's records. */
@@ -70,7 +77,7 @@ interface ActionSurfaceOptions {
 
 /** What a record surface draws of its actions, each where it goes. */
 interface ActionSurface {
-  controller: RecordActionsController;
+  controller: KeyedRecordActions;
   /** A record's actions, in its row or card; `undefined` when it has none. */
   row?(row: RecordRow): ReactNode;
   /** A record's actions in its detail; `undefined` when it has none. */
@@ -80,11 +87,18 @@ interface ActionSurface {
   /** The command's line: how far it has come, what it came to. */
   status: ReactNode;
   /**
-   * The same line again, for the record's detail: a command pressed there
-   * says how it went where the reader is looking, not under rows the sheet
-   * covers. The keyboard lands on the line under the rows alone.
+   * The same line again, for the detail of the record `key`: a command
+   * pressed there says how it went where the reader is looking, not under
+   * rows the sheet covers. The keyboard lands on the line under the rows
+   * alone.
+   *
+   * It is the record's own (#8002): drawn only under a record the command
+   * was handed, so stepping to another record does not put one record's
+   * outcome under the next. Under any other record, while a command runs,
+   * one line says another is running — the record's own actions wait for
+   * it, and without it they would be disabled with nothing said why.
    */
-  detailStatus: ReactNode;
+  detailStatus(key: RecordKey): ReactNode;
   /** The question and the form, while one is waiting. */
   dialog: ReactNode;
 }
@@ -135,7 +149,7 @@ export function useActionSurface({
     () => watchedActions(actions, runtime, table.rows),
     [actions, runtime, table.rows],
   );
-  const controller = useRecordActions({
+  const controller = useKeyedRecordActions({
     actions: rules,
     table,
     onError,
@@ -274,7 +288,12 @@ export function useActionSurface({
     ...optional('detail', drawRow('detail')),
     ...optional('bulk', drawBulk),
     status: <BulkStatus ref={line} command={controller} />,
-    detailStatus: <BulkStatus command={controller} />,
+    detailStatus: key =>
+      controller.isFor(key) ? (
+        <BulkStatus command={controller} quiet />
+      ) : (
+        controller.running && <ElsewhereStatus />
+      ),
     dialog: (
       <ActionDialog
         pending={controller.pending}

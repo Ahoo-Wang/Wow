@@ -432,7 +432,7 @@ src/
     index.ts                  — Entry — `useReactRouter`, React Router's location and `navigate` as a `ViewRouter`
   react/                      — Headless hooks and controllers; never imports ui
     actions.ts                — The three slots a host fills beside its declared actions — global, bulk, row — the escape hatch; a row's and a selection's context carry the surface's `run` and `busy`
-    actionRunner.ts           — `useActionRunner`: a record surface's one runner — a command over some records a few at a time, progress, stop, each refusal's reason (an action's own kept as written), the unfinished left selected, a refresh after
+    actionRunner.ts           — `useActionRunner`: a record surface's one runner — a command over some records a few at a time, progress, stop, each refusal's reason (an action's own kept as written), the unfinished left selected, a refresh after; and, for the engine alone (`KeyedActionRunner.isFor`), whether its command is for a record
     engineContext.ts          — `EngineContext`, the engine the `ViewHost` above holds, and `useEngine`, which reads it (a surface's own engine first)
     environment.ts            — `documentVisibility` / `browserRuntimeEnvironment`: page visibility, so a hidden tab stops polling
     issues.ts                 — Turns a thrown command into one Issue
@@ -448,7 +448,7 @@ src/
     analysisEditing.ts        — The edits to the question as plain functions over the draft (`questionEditing`): dimensions, metrics and their order (`moveMetric`), conditions, copies, formulas, derived metrics, durations and their bands (`addDuration`, `groupByDuration`, `durationEnds`), having
     openConditions.ts         — The condition blocks open over a runtime's draft that name nothing yet (#7918): a block registers `openCondition` while open; every press that runs or stores the draft calls `settleOpenConditions` first, and an open, empty block writes the empty group then
     useAutoRefresh.ts         — `RefreshController`: refresh now, the cadence ladder cut to the limits, the countdown
-    useRecordActions.ts       — `useRecordActions`: the declared actions of one record surface — what a record and the selection are offered, the press that asks first or runs, the question or form pending (able, refused by reason, what is missing), only-the-able, and the runner
+    useRecordActions.ts       — `useRecordActions`: the declared actions of one record surface — what a record and the selection are offered, the press that asks first or runs, the question or form pending (able, refused by reason, what is missing), only-the-able, and the runner; `useKeyedRecordActions`, the engine's, asks which records its command is for
     rulesClock.ts             — The clock the record actions' rules are asked at (`useAskedAt`), and the timer that moves it to the next moment a record on screen changes on its own (`useRulesClock`, `changesAt`)
     useSearchBox.ts           — The view's search kept on hand: the definition's search field, the draft's and the applied text, set / submit / clear; whether the source searches it by words (`byWords`)
     useReferenceLabels.ts     — `useReferenceLabels`: the version of what reference ids read as (`ViewRuntime.labels`, D354), followed so a reader draws again as names arrive
@@ -507,7 +507,7 @@ src/
       ActionButtons.tsx       — A record's buttons and 「⋯」 menu (primary inline, reasons on the button and atop the menu, a choice's options), and the selection bar's buttons
       ActionDialog.tsx        — The question and the form in one `AlertDialog`: the host's words or the engine's, the fields as the condition editor's controls, the refused by reason with 「只选能做的」
       kanbanMove.ts           — `kanbanMove`: a kanban's drag bound to the host's declared move (`RecordAction.moves`, D83) — its rule asked for a lane with the lane's value, its run through the surface's controller
-      BulkStatus.tsx          — The runner's line above the rows — how far it has come with a Stop, then what it came to and why — and its sentences, said aloud
+      BulkStatus.tsx          — The runner's line above the rows — how far it has come with a Stop, then what it came to and why — and its sentences, said aloud; in a record's detail the same line quiet, and `ElsewhereStatus` under a record another command does not run on
     analysis/                 — What the analysis view is made of
       AnalysisToolbar.tsx     — The result's first row: the reading (dimensions · metrics) and how the result is looked at — table or chart as two icon segments, the chart one drawing the chart type in force, the visualization panel, and 「导出」 over the groups on screen (D25 Q28)
       chartIcons.ts           — `CHART_ICON`, one glyph per chart type and the table, shared by the picker's tiles and the toolbar's chart segment; `glyphType` falls back to the generic chart (the bar) for a type this package does not draw
@@ -735,7 +735,7 @@ src/
       FilterValueEditor.tsx   — The switch over `EditorDescriptor.input`; the only place that knows the union
     kit/                      — Shared building blocks every feature folder takes — the buttons, popups, toolbar and focus, the drag vocabulary, the words and the surface; imports only `components`, `lib`, `theme` and `messages`
       Announcer.tsx           — `useAnnouncer`: one live region per surface, handed back rather than rendered by the caller, the same words twice said twice; `SurfaceAnnouncer`／`useSurfaceAnnouncer`: a surface's one voice handed to the parts drawn inside it (a board's grid, tabs, filters, building)
-      CopyButton.tsx          — A value's own copy button: the clipboard, the tick, and the two words a press comes back with
+      CopyButton.tsx          — A value's own copy button: the clipboard, the tick, and the two words a press comes back with, held with the value copied
       characterKeys.ts        — `useCharacterKeys`: whether the surface's three single-character keys act (「/」, J and K), as `ViewHost`'s `characterKeys` says through `ViewEngineProvider`; on where no host says otherwise
       composing.ts            — `isComposingKey`: whether a key belongs to an input method's composition (`isComposing`, or Safari's `keyCode` 229 after `compositionend`); every key handler that commits, cancels or moves the focus in a text field asks it first (#7922)
       copyText.ts             — `copyText`: the Clipboard API, or the document's `copy` command where there is none (plain HTTP) or it was refused

@@ -56,12 +56,16 @@ class AppendAllTest {
         runBlocking {
             val lost = IOException("lost")
             val log = Scripted(mapOf("b" to lost))
-            val outcomes = log.appendAll(listOf(stream("a"), stream("b"), stream("c"), stream("b", 2)))
+            val outcomes = log.appendAll(
+                listOf(stream("a"), stream("b"), stream("c"), stream("b", 2), stream("c", 2)),
+            )
             outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
             (outcomes[1] as AppendOutcome.Unknown).cause.assert().isSameAs(lost)
             (outcomes[2] as AppendOutcome.Unknown).cause.assert().isSameAs(lost)
             // The aggregate whose stream is unknown does not go on: its next stream is not appended.
             outcomes[3].assert().isEqualTo(notAppendedAfter(stream("b").stream, outcomes[1]))
+            // Nor one whose stream was not tried: no write carried either, a conflict behind it.
+            outcomes[4].assert().isEqualTo(AppendOutcome.Conflict.of(0))
             log.appended.assert().containsExactly("a", "b")
         }
 

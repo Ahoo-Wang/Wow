@@ -14,6 +14,7 @@
 package me.ahoo.wow.test
 
 import me.ahoo.wow.spi.json.CommandBodyJson
+import me.ahoo.wow.spi.json.CommandTexts
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.JsonNode
 
@@ -118,11 +119,12 @@ internal object StructuralDiff {
         expected is Map<*, *> && actual is Map<*, *> || expected is Collection<*> && actual is Collection<*>
 
     /**
-     * [value] as a failing check names a command, an event or a schedule it lists: its class's simple name and its
-     * [json], so a write-only value, which a client sends and no read answers, is left out (never its `toString`,
-     * which a data class writes whole).
+     * [value] as a failing check names a command, an event or a schedule it lists, as every text of Wow shows a body
+     * ([CommandTexts.describe]): its class's simple name and its JSON as Wow writes it, so a write-only value, which a
+     * client sends and no read answers, is left out (never its `toString`, which a data class writes whole). A value
+     * Wow's JSON cannot write is named by its class's full name.
      */
-    fun text(value: Any?): String = value?.let { "${it.javaClass.simpleName} ${json(it)}" } ?: "null"
+    fun text(value: Any?): String = value?.let { CommandTexts.describe(it) } ?: "null"
 
     /**
      * [value] as Wow's JSON writes it, as a failing check names a value that is not a message (a decision's result).

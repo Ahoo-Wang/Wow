@@ -85,8 +85,9 @@ class CommandInput @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // Its command's type alone, not its body, which holds the command's write-only values.
     override fun toString(): String = "CommandInput(" +
-        "type=$type, body=$body, aggregateId=$aggregateId, headers=$headers, requestId=$requestId, caller=$caller, tenantId=$tenantId)"
+        "type=$type, aggregateId=$aggregateId, headers=$headers, requestId=$requestId, caller=$caller, tenantId=$tenantId)"
 
     private fun valueFields(): List<Any?> = listOf(type, body, aggregateId, headers, requestId, caller, tenantId)
 
@@ -143,8 +144,9 @@ class CommandTarget @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // Its command's type alone, not its body, which holds the command's write-only values.
     override fun toString(): String = "CommandTarget(" +
-        "type=$type, body=$body, aggregateId=$aggregateId, headers=$headers)"
+        "type=$type, aggregateId=$aggregateId, headers=$headers)"
 
     private fun valueFields(): List<Any?> = listOf(type, body, aggregateId, headers)
 

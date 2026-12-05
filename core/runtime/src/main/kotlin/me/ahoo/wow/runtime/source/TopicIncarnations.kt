@@ -13,9 +13,12 @@
 
 package me.ahoo.wow.runtime.source
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.transport.PartitionOffsets
@@ -74,6 +77,61 @@ internal class TopicIncarnations(
                     put(incarnation, it)
                 }
             }
+        }
+    }
+
+    /**
+     * The checkpoints of [readers] (the topic's [readers] by default) kept under no incarnation, while the topic names
+     * [current] and they keep none under it nor under any incarnation recorded ([record]): a pre-release's, or those of
+     * a source that told no incarnation then. Nothing tells whether the topic was created again since they were saved,
+     * so they are neither read nor passed over ([requireAdopted]). Empty otherwise, and for a source that tells no
+     * incarnation. A checkpoint of a subscription that no longer reads the topic counts on neither side.
+     */
+    suspend fun unadopted(current: String?, readers: Set<String>? = this.readers): List<Checkpoint> {
+        current ?: return emptyList()
+        val of = { checkpoint: Checkpoint -> readers?.contains(checkpoint.subscription) ?: true }
+        val (markers, rows) = checkpoints.list(base).partition { it.subscription.startsWith(MARKER) }
+        val unnamed = rows.filter(of)
+        if (unnamed.isEmpty()) {
+            return emptyList()
+        }
+        val named = (markers.map { it.subscription.removePrefix(MARKER) } + current).distinct()
+        return unnamed.takeIf { named.none { checkpoints.list(groupOf(it)).any(of) } }.orEmpty()
+    }
+
+    /**
+     * Refuses [readers] in [current] while they have [unadopted] checkpoints, before any of them reads: an
+     * [UnadoptedCheckpointsException] that names them and the ways out.
+     */
+    suspend fun requireAdopted(current: String?, readers: Set<String>? = this.readers) {
+        refusalOf(current, readers)?.let { throw it }
+    }
+
+    /**
+     * The refusal [requireAdopted] throws, at a node's start, the incarnation as [incarnation] reads it, for the node
+     * to refuse every such group at once: null when there is none, and when the incarnation or the checkpoints cannot
+     * be read now, the broker or the store away, for the check before the readers first read to judge (the topic's
+     * join, the intake's first read): the node starts then, as it does without the check.
+     */
+    suspend fun unadoptedAtStart(
+        readers: Set<String>? = this.readers,
+        incarnation: suspend () -> String?,
+    ): UnadoptedCheckpointsException? = try {
+        refusalOf(incarnation(), readers)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (@Suppress("TooGenericExceptionCaught") unreadable: Exception) {
+        logger.info(unreadable) {
+            "The incarnation of $topic or its checkpoints cannot be read as the node starts; they are judged " +
+                "before its subscriptions first read it."
+        }
+        null
+    }
+
+    private suspend fun refusalOf(current: String?, readers: Set<String>?): UnadoptedCheckpointsException? {
+        current ?: return null
+        return unadopted(current, readers).takeIf { it.isNotEmpty() }?.let {
+            UnadoptedCheckpointsException(topic, base, current, it)
         }
     }
 
@@ -167,6 +225,8 @@ internal class TopicIncarnations(
     }
 
     companion object {
+        private val logger = KotlinLogging.logger {}
+
         /** Between the lease group's name and the incarnation in a checkpoint group's. */
         const val SEPARATOR = "#"
 
@@ -196,3 +256,61 @@ internal class TopicIncarnationException(
             "$joined. No read is placed until they join $current, $joins."
     },
 )
+
+/**
+ * The checkpoints a topic's subscriptions keep in their lease [group] under no incarnation ([checkpoints]), while the
+ * [topic] is its incarnation [incarnation] now and they keep none under any of its incarnations: saved by a pre-release
+ * of Wow, which kept no incarnation, or while the broker told none. Nothing tells whether the topic was created again
+ * since, so they are neither read, which would apply another topic's offsets, nor passed over, which would read the
+ * topic again from where each subscription starts (its whole history for a saga of another service's stream). None of
+ * the topic's subscriptions starts until an operator decides, every node of the service stopped. A node's start
+ * refuses every such group at once: this one, then [others] ([refused]).
+ */
+@InternalWowApi
+class UnadoptedCheckpointsException(
+    val topic: String,
+    val group: String,
+    val incarnation: String,
+    val checkpoints: List<Checkpoint>,
+    val others: List<UnadoptedCheckpointsException> = emptyList(),
+) : IllegalStateException() {
+    /** Every group refused, each decided on its own: this one first. */
+    val refused: List<UnadoptedCheckpointsException> get() = listOf(this) + others
+
+    /** The group the guide's stamp moves [checkpoints] to: the one this version reads in [incarnation]. */
+    val adopted: String = "$group#$incarnation"
+
+    private val kept: String = "Topic $topic is its incarnation $incarnation, and ${checkpoints.size} checkpoints of " +
+        "its subscriptions (${checkpoints.map { it.subscription }.distinct().sorted().joinToString()}) are kept in " +
+        "group $group under no incarnation, none under any incarnation of the topic: the guide's statements for " +
+        "${if ("/topic:" in group) "a topic" else "an intake"} take group '$group', and the stamp's group '$adopted'."
+
+    /** What is kept, group by group, and why the node does not start on it. */
+    val reason: String = (listOf(kept) + others.map { it.kept }).joinToString(" ") + " A pre-release of Wow saved " +
+        "them, or a broker that told no topic id then. Nothing tells whether a topic was created again since, so none " +
+        "of its subscriptions starts on them."
+
+    /** The ways out, each an operator's for each group, in the order the upgrade guide gives them. */
+    val fix: String = "With every node of the service stopped, one of three ways for each group (the upgrade guide, " +
+        "Stores and formats, $GUIDE): 1. adopt them, only if the topic was never created again since and every node " +
+        "of the service and of the topic's publishers stopped cleanly after the subscriptions caught up (backlog 0, " +
+        "parked 0): the guide's stamp moves them to the stamp's group named, and each subscription goes on from its " +
+        "own; else each record of the pre-release past one parks its aggregate, skip-only, and an entry " +
+        "parked before the upgrade is skip-only too; 2. read from each subscription's start: delete the group's with " +
+        "the guide's statement, and each subscription reads the topic from where it starts, its beginning for a saga " +
+        "of another service's stream, the commands the topic retains for an intake (wow.commands); 3. start at the " +
+        "end: delete them, and wow.subscriptions.[<context>.<name>].start set to end starts that subscription at the " +
+        "topic's end."
+
+    override val message: String = "$reason $fix"
+
+    @InternalWowApi
+    companion object {
+        private const val GUIDE = "operate/upgrades#stores-and-formats"
+
+        /** One refusal of every group in [refused], in their order. */
+        fun of(refused: List<UnadoptedCheckpointsException>): UnadoptedCheckpointsException = refused.first().let {
+            UnadoptedCheckpointsException(it.topic, it.group, it.incarnation, it.checkpoints, refused.drop(1))
+        }
+    }
+}

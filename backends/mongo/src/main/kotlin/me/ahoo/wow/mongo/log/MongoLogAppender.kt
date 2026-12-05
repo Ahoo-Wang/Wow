@@ -46,6 +46,7 @@ import me.ahoo.wow.spi.log.notAppendedAfter
 import me.ahoo.wow.spi.store.StoreCallMarks
 import org.bson.BsonMaximumSizeExceededException
 import org.bson.Document
+import org.bson.RawBsonDocument
 
 /**
  * The appends of a context's log on MongoDB: a stream alone, at the sequence its
@@ -142,7 +143,8 @@ internal class MongoLogAppender(
         return outcomes.mapIndexed { index, outcome ->
             val stream = streams[index].stream
             val transport = streams[index].transport
-            failed[stream.ref]?.let { return@mapIndexed it }
+            // Behind a stream that did not commit, one the same write may have carried keeps its own outcome (#8038).
+            failed[stream.ref]?.let { if (!outcome.mayHaveCommitted()) return@mapIndexed it }
             val settled = outcome ?: stopped?.let { AppendOutcome.Unknown(it) } ?: try {
                 appendNow(stream, transport, exact, deadline)
             } catch (
@@ -154,7 +156,12 @@ internal class MongoLogAppender(
                 AppendOutcome.Unknown(failure)
             }
             written = written || settled.mayHaveCommitted()
-            if (settled !is AppendOutcome.Committed) failed[stream.ref] = notAppendedAfter(stream, settled)
+            if (settled is AppendOutcome.Committed) {
+                // Committed behind one of its aggregate left unknown: the next follows it, not the one before.
+                failed.remove(stream.ref)
+            } else {
+                failed[stream.ref] = notAppendedAfter(stream, settled)
+            }
             settled
         }
     }
@@ -239,11 +246,17 @@ internal class MongoLogAppender(
             @Suppress("TooGenericExceptionCaught")
             failure: RuntimeException,
         ) {
-            // The insert that failed wrote nothing: no member without an outcome lands now.
-            members.filter { outcomes[it.index] == null && it !in gaps }.forEach { gaps.add(it, GAP_FAILED) }
+            // The insert that failed wrote nothing: no member without an outcome lands now. Those already in [gaps]
+            // (held behind one of their aggregate that did not commit, or read as not landed) no write carried: they
+            // keep no outcome, answered as such ([appendGroup]). Of the others, not tried or their position taken,
+            // one is unknown only when no member of its aggregate before it lacks an outcome: the later ones keep
+            // none, answered behind the first.
+            val firsts = members.filter { outcomes[it.index] == null }.distinctBy { it.stream.ref }.toSet()
+            val untried = members.filter { outcomes[it.index] == null && it !in gaps }
+            untried.forEach { gaps.add(it, GAP_FAILED) }
             gaps.write()
             if (outcomes.none { it.mayHaveCommitted() }) throw failure
-            members.filter { outcomes[it.index] == null }.forEach { outcomes[it.index] = AppendOutcome.Unknown(failure) }
+            untried.filter { it in firsts }.forEach { outcomes[it.index] = AppendOutcome.Unknown(failure) }
             return
         }
         gaps.write()
@@ -308,30 +321,87 @@ internal class MongoLogAppender(
         } catch (tooLarge: BsonMaximumSizeExceededException) {
             // A document beyond the size limit, which the driver refuses as it reaches it, after the batches before it
             // went: a member that landed is committed, the others are appended alone, so it fails alone.
-            return members.map { member ->
-                val landed = try {
-                    landed(collection, member, deadline)
-                } catch (
-                    @Suppress("TooGenericExceptionCaught") // A member before it may have committed: never thrown.
-                    failure: RuntimeException,
-                ) {
-                    return@map member to unknown(member, failure, gaps)
-                }
-                if (landed) {
-                    member to outcomeOf(collection, member, null, gaps, deadline)
-                } else {
-                    gaps.add(member, GAP_FAILED)
-                    member to null
-                }
-            }
+            return landedOf(collection, members, gaps, deadline, thrown = null)
         } catch (failure: MongoException) {
-            if (!MongoFailures.isWriteUnknown(failure)) throw failure
-            return members.map { it to unknown(it, failure, gaps) }
+            if (MongoFailures.isWriteUnknown(failure)) return members.map { it to unknown(it, failure, gaps) }
+            // A later batch's failure, thrown alone, leaves the batches before it written (#8068).
+            if (!maySplit(collection, members)) throw failure
+            return landedOf(collection, members, gaps, deadline, thrown = failure)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // A later batch's step may fail outside the driver's own errors.
+            failure: RuntimeException,
+        ) {
+            if (!maySplit(collection, members)) throw failure
+            return landedOf(collection, members, gaps, deadline, thrown = failure)
         }
         // Ordered, the insert stopped at its first failure: the members after it were not tried.
         val reached = if (ordered) (failures.keys.minOrNull()?.plus(1) ?: members.size) else members.size
         return members.take(reached).mapIndexed { at, member ->
             member to outcomeOf(collection, member, failures[at], gaps, deadline)
+        }
+    }
+
+    /**
+     * The outcomes of [members] after an `insertMany` the driver may have sent in several batches failed part way, the
+     * batches before the failure written: a member that landed is committed, the others are appended again alone, and
+     * one whose read fails is unknown. Their positions are read with one `find`, and only when it fails one a member,
+     * so that a read that fails leaves unknown only its own member. [thrown], when a batch failed rather than a
+     * document the driver refused before sending it, is thrown again when no member landed: no batch wrote one.
+     */
+    private fun landedOf(
+        collection: AggregateCollection,
+        members: List<Member>,
+        gaps: Gaps,
+        deadline: AppendDeadline,
+        thrown: RuntimeException?,
+    ): List<Pair<Member, AppendOutcome?>> {
+        val read = try {
+            landed(collection, members, deadline)
+        } catch (
+            @Suppress("TooGenericExceptionCaught", "SwallowedException") // Read again, a member at a time.
+            failure: RuntimeException,
+        ) {
+            null
+        }
+        var written = false
+        val outcomes = members.map { member ->
+            val landed = try {
+                read?.contains(member.index) ?: landed(collection, member, deadline)
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // A member before it may have committed: never thrown.
+                failure: RuntimeException,
+            ) {
+                written = true
+                return@map member to unknown(member, failure, gaps)
+            }
+            if (landed) {
+                written = true
+                member to outcomeOf(collection, member, null, gaps, deadline)
+            } else {
+                gaps.add(member, GAP_FAILED)
+                member to null
+            }
+        }
+        if (thrown != null && !written) throw thrown
+        return outcomes
+    }
+
+    /**
+     * Whether the driver may have sent [members]' `insertMany` in more than one batch, so that a later batch's failure,
+     * which it throws alone, leaves the batches before it written: more than one member, and more of them than
+     * [SPLIT_MEMBERS] or more encoded bytes than [SPLIT_BYTES]. Both are below every limit at which the driver cuts a
+     * batch, whatever the server answers: the batch count a connection falls back to (512), and the message size past
+     * which it cuts an insert's documents, the server's largest document (16 MiB), or 2 MiB on a client that encrypts.
+     * The documents are encoded only here, once the insert failed.
+     */
+    private fun maySplit(collection: AggregateCollection, members: List<Member>): Boolean {
+        if (members.size <= 1) return false
+        if (members.size > SPLIT_MEMBERS) return true
+        val codec = collection.log.codecRegistry.get(Document::class.java)
+        var bytes = 0L
+        return members.any { member ->
+            bytes += RawBsonDocument(member.document, codec).byteBuffer.remaining()
+            bytes > SPLIT_BYTES
         }
     }
 
@@ -399,6 +469,18 @@ internal class MongoLogAppender(
                 deadline,
             )
         }
+
+    /** The indexes of [members] whose streams are at their positions, read with one `find`. */
+    private fun landed(collection: AggregateCollection, members: List<Member>, deadline: AppendDeadline): Set<Int> {
+        val positions = members.associateBy { positionId(lookups.partitionOf(it.stream.ref), it.sequence) }
+        val partitions = members.map { lookups.partitionOf(it.stream.ref) }.distinct()
+        val found = deadline.of(collection.committed)
+            .find(Filters.and(Filters.`in`(PARTITION, partitions), Filters.`in`(ID, positions.keys)))
+            .projection(Projections.include(REQUEST_ID))
+            .associate { it.getLong(ID) to it.getString(REQUEST_ID) }
+        return positions.filter { (id, member) -> found[id] == member.stream.requestId }.values
+            .mapTo(HashSet()) { it.index }
+    }
 
     /** Whether [member]'s stream is at its position: the document there has its request. */
     private fun landed(collection: AggregateCollection, member: Member, deadline: AppendDeadline): Boolean {
@@ -581,3 +663,16 @@ internal class MongoLogAppender(
         lookups.requestIn(collection, stream.ref, stream.requestId, deadline)?.let { AppendOutcome.AlreadyCommitted(it) }
             ?: conflict
 }
+
+/**
+ * The members of an `insertMany` past which the driver may cut it in batches: the batch count a connection falls back
+ * to when a server does not give `maxWriteBatchSize` (`ConnectionDescription`, 512); MongoDB servers give 100,000.
+ */
+private const val SPLIT_MEMBERS = 512
+
+/**
+ * The encoded bytes of an `insertMany`'s documents past which the driver may cut it in batches, half the least size
+ * at which it cuts one: 2 MiB on a client that encrypts (`CryptConnection`), the server's largest document (16 MiB)
+ * otherwise (`CommandMessage` writes an insert's documents up to it), leaving room for the command itself.
+ */
+private const val SPLIT_BYTES = 1L shl 20

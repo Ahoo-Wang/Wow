@@ -98,6 +98,8 @@ export const recordZhCN = {
   'label.record.detail.missing':
     '这条记录已不在了——可能已被删除，或已不在你能看到的范围内。',
   'label.record.detail.partial': '下面是列表里已有的字段。',
+  'label.record.detail.other-running':
+    '另一条命令正在执行，不在这条记录上。这里的操作要等它结束。',
   'label.record.detail.other': '其他',
   'label.record.detail.element': '第 {index} 项',
   'label.record.detail.retry': '重新加载',

@@ -42,6 +42,7 @@ import {
   type ActionRunner,
   type BulkRun,
   type BulkSelection,
+  type KeyedActionRunner,
 } from './actionRunner.js';
 import type { RuntimeEnvironment } from '../runtime/environment.js';
 import { SYSTEM_CLOCK, useAskedAt, useRulesClock } from './rulesClock.js';
@@ -351,7 +352,21 @@ function useActionViews(
   return { forRow, forSelection };
 }
 
-export function useRecordActions({
+/**
+ * The engine's own record actions: the public controller, and whether its
+ * command is for a record (`KeyedActionRunner.isFor`). Not in any entry.
+ */
+export interface KeyedRecordActions
+  extends RecordActionsController, Pick<KeyedActionRunner, 'isFor'> {}
+
+export function useRecordActions(
+  input: RecordActionsOptions,
+): RecordActionsController {
+  return useKeyedRecordActions(input);
+}
+
+/** `useRecordActions`, with the records its command is for. */
+export function useKeyedRecordActions({
   actions,
   table,
   refresh,
@@ -359,7 +374,7 @@ export function useRecordActions({
   concurrency,
   onError,
   environment: clock = SYSTEM_CLOCK,
-}: RecordActionsOptions): RecordActionsController {
+}: RecordActionsOptions): KeyedRecordActions {
   const runner = useActionRunner({
     ...(concurrency === undefined ? {} : { concurrency }),
     ...(onError ? { onError } : {}),
@@ -552,5 +567,6 @@ export function useRecordActions({
     outcome: runner.outcome,
     stop: runner.stop,
     dismiss: runner.dismiss,
+    isFor: runner.isFor,
   };
 }

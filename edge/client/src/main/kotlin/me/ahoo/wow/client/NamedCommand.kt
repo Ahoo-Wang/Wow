@@ -43,7 +43,8 @@ class NamedCommand(val type: String, val body: JsonNode) {
 
     override fun hashCode(): Int = 31 * type.hashCode() + body.hashCode()
 
-    override fun toString(): String = "NamedCommand(type=$type, body=$body)"
+    // Its type alone, not its body, which holds the command's write-only values as the caller gives them.
+    override fun toString(): String = "NamedCommand(type=$type)"
 
     private companion object {
         const val COMMAND_PARTS = 3

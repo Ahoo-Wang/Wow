@@ -156,8 +156,8 @@ internal class PostgresLogAppender(
      * one partition: a stream's conflict or duplicate decides its own partition's group only.
      *
      * A group of more than [MAX_GROUP] streams is committed [MAX_GROUP] at a time, keeping a statement's parameters
-     * within the protocol's limit. A chunk whose statement surely did not leave throws ([unsentOrOutcome]) only while
-     * no chunk of the call was sent: once one was, the call returns, and that chunk's streams and the streams of the
+     * within the protocol's limit. A chunk that fails, whatever it throws, throws ([unsentOrOutcome]) only while no
+     * chunk of the call was sent: once one was, the call returns, and that chunk's streams and the streams of the
      * chunks after it, which it does not try, are [AppendOutcome.Unknown] ([EventLog.appendAll]).
      *
      * **Unwritable**. A stream whose aggregate's table the store, as it now stands, cannot make sure of (the
@@ -173,13 +173,16 @@ internal class PostgresLogAppender(
     fun appendAll(parts: List<Int>, streams: List<Append>, marks: StoreCallMarks?): List<AppendOutcome> {
         val outcomes = arrayOfNulls<AppendOutcome>(streams.size)
         var sent = false
-        var stopped: SQLException? = null
+        var stopped: Exception? = null
         chunksOf(streams, MAX_GROUP).forEach { chunk ->
             val group = chunk.map { it.value }
             val chunkOutcomes = stopped?.let { failure -> group.map { AppendOutcome.Unknown(failure) } } ?: try {
                 appendChunk(chunk.map { parts[it.index] }, group, marks)
                     .also { outcomes -> sent = sent || outcomes.any { it !is AppendOutcome.Unwritable } }
-            } catch (failure: SQLException) {
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Whatever a later chunk threw, what the earlier committed stands.
+                failure: Exception,
+            ) {
                 if (!sent) throw failure
                 stopped = failure
                 group.map { AppendOutcome.Unknown(failure) }
@@ -218,6 +221,12 @@ internal class PostgresLogAppender(
         } catch (failure: SQLException) {
             val outcome = unsentOrOutcome(failure, sent)
             group.map { unwritableOf(it, refusals) ?: outcome }
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Once sent, whatever failed, the statement may have committed.
+            failure: Exception,
+        ) {
+            val outcome = unknownIfSent(failure, sent)
+            group.map { unwritableOf(it, refusals) ?: outcome }
         }
     }
 
@@ -234,9 +243,9 @@ internal class PostgresLogAppender(
 
     /**
      * The outcomes of [group]'s streams whose type is not in [refusals], in one statement ([appendGroupsIn]), [sending]
-     * told before it is sent; null for the refused streams, and no statement when every stream is.
+     * told as it is sent; null for the refused streams, and no statement when every stream is.
      */
-    private inline fun appendTaken(
+    private fun appendTaken(
         connection: Connection,
         parts: List<Int>,
         group: List<Append>,
@@ -247,8 +256,7 @@ internal class PostgresLogAppender(
         val outcomes = arrayOfNulls<AppendOutcome>(group.size)
         val taken = group.indices.filter { group[it].stream.ref.type !in refusals }
         if (taken.isNotEmpty()) {
-            sending()
-            appendGroupsIn(connection, taken.map { parts[it] }, taken.map { group[it] }, marks)
+            appendGroupsIn(connection, taken.map { parts[it] }, taken.map { group[it] }, marks, sending)
                 .forEachIndexed { at, outcome -> outcomes[taken[at]] = outcome }
         }
         return outcomes.asList()
@@ -281,6 +289,7 @@ internal class PostgresLogAppender(
         parts: List<Int>,
         group: List<Append>,
         marks: StoreCallMarks?,
+        sending: () -> Unit,
     ): List<AppendOutcome> {
         val across = parts.distinct().size > 1
         val tablesOf = group.map { catalog.tableOf(connection, it.stream.ref.type) }
@@ -290,14 +299,15 @@ internal class PostgresLogAppender(
         val arrays = across && group.size > arraysAbove
         val rows = try {
             if (arrays) {
-                runGroupArrays(connection, this.tables.appendGroupAcrossArrays(tables), branches, parts, group, marks)
+                val sql = this.tables.appendGroupAcrossArrays(tables)
+                runGroupArrays(connection, sql, branches, parts, group, marks, sending)
             } else {
                 val sql = if (across) {
                     this.tables.appendGroupAcross(tables, branches)
                 } else {
                     this.tables.appendGroup(parts[0], tables, branches)
                 }
-                runGroup(connection, sql, across, parts, group, marks)
+                runGroup(connection, sql, across, parts, group, marks, sending)
             }
         } catch (failure: PSQLException) {
             if (arrays) unbound(failure, group.size)
@@ -306,6 +316,8 @@ internal class PostgresLogAppender(
             val definite = PostgresFailures.isRefused(failure) || failure.sqlState == DEADLOCK_DETECTED ||
                 tables.any { constraint == it.versionKey || constraint == it.requestKey }
             if (!definite) throw failure
+            // Its streams are appended again by statements of their own, sent at once.
+            sending()
             return if (across) {
                 appendByPartition(connection, parts, group, marks)
             } else {
@@ -349,6 +361,7 @@ internal class PostgresLogAppender(
         parts: List<Int>,
         group: List<Append>,
         marks: StoreCallMarks?,
+        sending: () -> Unit,
     ): List<Pair<Int, Long?>> = connection.prepareStatement(sql).use { statement ->
         group.forEachIndexed { index, entry ->
             if (across) {
@@ -364,6 +377,7 @@ internal class PostgresLogAppender(
                 )
             }
         }
+        sending()
         marks?.sent()
         statement.executeQuery().use { rows ->
             rows.map { it.getInt("version") to it.getLong("sequence").takeUnless { _ -> it.wasNull() } }
@@ -390,10 +404,12 @@ internal class PostgresLogAppender(
         parts: List<Int>,
         group: List<Append>,
         marks: StoreCallMarks?,
+        sending: () -> Unit,
     ): List<Pair<Int, Long?>> = connection.prepareStatement(sql).use { statement ->
         statement.setArray(1, connection.createArrayOf("int4", branches.toTypedArray()))
         statement.setArray(2, connection.createArrayOf("int4", parts.toTypedArray()))
         logRows.bindStreamArrays(statement, connection, 3, group)
+        sending()
         marks?.sent()
         statement.executeQuery().use { rows ->
             rows.map { it.getInt("version") to it.getLong("sequence").takeUnless { _ -> it.wasNull() } }
@@ -410,7 +426,8 @@ internal class PostgresLogAppender(
         val outcomes = arrayOfNulls<AppendOutcome>(group.size)
         group.indices.groupBy { parts[it] }.values.forEach { indexes ->
             val partition = indexes.map { group[it] }
-            appendGroupsIn(connection, indexes.map { parts[it] }, partition, marks).forEachIndexed { at, outcome ->
+            // Told sent already, before the group's statements a partition at a time.
+            appendGroupsIn(connection, indexes.map { parts[it] }, partition, marks) {}.forEachIndexed { at, outcome ->
                 outcomes[indexes[at]] = outcome
             }
         }
@@ -449,6 +466,10 @@ internal class PostgresLogAppender(
      */
     private fun unsentOrOutcome(failure: SQLException, sent: Boolean): AppendOutcome =
         if (!sent) throw failure else outcomeOf(failure)
+
+    /** [failure], not PostgreSQL's, thrown while nothing was sent, else unknown: the statement may have committed. */
+    private fun unknownIfSent(failure: Exception, sent: Boolean): AppendOutcome =
+        if (!sent) throw failure else AppendOutcome.Unknown(failure)
 
     /**
      * The outcome of an append that failed with [failure]: [AppendOutcome.Rejected] when PostgreSQL refused a value of
