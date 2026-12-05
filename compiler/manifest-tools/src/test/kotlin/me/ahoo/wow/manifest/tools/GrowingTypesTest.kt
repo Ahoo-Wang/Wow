@@ -20,6 +20,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreType
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
@@ -30,6 +32,7 @@ import tools.jackson.core.JsonParser
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonPOJOBuilder
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.ser.std.ToStringSerializer
@@ -148,6 +151,42 @@ class GtMixedIn<T>(val value: T?) {
     fun hasNext(): Boolean = next != null
 }
 
+/** Its arguments grow only through its builder's property, which Jackson's reader reads; its writer writes none. */
+@JsonDeserialize(builder = GtBuilt.Builder::class)
+class GtBuilt<T>(val value: T?) {
+    @JsonPOJOBuilder
+    class Builder<T> {
+        private var value: T? = null
+
+        fun withValue(value: T?): Builder<T> = apply { this.value = value }
+
+        // Its parameter's declared type is the row: the builder reads a deeper value and keeps none of it.
+        @Suppress("UNUSED_PARAMETER")
+        fun withNext(next: GtBuilt<List<T>>?): Builder<T> = this
+
+        fun build(): GtBuilt<T> = GtBuilt(value)
+    }
+}
+
+/** Its arguments grow only through the class its property is written `as`, a subclass nothing else names. */
+class GtRefined<T>(
+    val value: T?,
+    @get:JsonSerialize(`as` = GtRefined::class)
+    val next: GtRefinedBase<List<T>>?,
+) : GtRefinedBase<T>
+
+interface GtRefinedBase<T>
+
+/** Its arguments grow only through the subtype its property lists for an interface that names none itself. */
+class GtListed<T>(
+    val value: T?,
+    @field:JsonSubTypes(JsonSubTypes.Type(GtListed::class, name = "listed"))
+    val next: GtListedBase<List<T>>?,
+) : GtListedBase<T>
+
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+interface GtListedBase<T>
+
 /** Its arguments grow only through a property written and read by serializers of its own: none deeper is built. */
 class GtWrittenWhole<T>(
     val value: T?,
@@ -254,6 +293,10 @@ class GrowingTypesTest {
             WoNestOf::class.java to true,
             WoNestImpl::class.java to true,
             GtAutoDetected::class.java to true,
+            // Through what only Jackson's reading of a member finds: a builder's, a refined type's, a listed subtype's.
+            GtBuilt::class.java to true,
+            GtRefined::class.java to true,
+            GtListed::class.java to true,
             GtSecondary::class.java to false,
             GtFieldIgnored::class.java to false,
             GtClassIgnored::class.java to false,
