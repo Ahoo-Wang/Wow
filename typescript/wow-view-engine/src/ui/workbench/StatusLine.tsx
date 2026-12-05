@@ -16,7 +16,7 @@ import { cn } from 'cn';
 import type { Issue, ViewKind } from '../../model/index.js';
 import type { WorkbenchController } from '../../react/index.js';
 import { Button } from '../components/button.js';
-import { resultIssues } from '../../runtime/source.js';
+import { drawnResultIssues } from '../../runtime/execute.js';
 import { useKindIssue } from '../kit/kinds.js';
 import { SPACE } from '../kit/layout.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
@@ -75,8 +75,10 @@ export function StatusLine({
   const ownWord = useKindIssue();
   const nameIssue = (found: Issue) => ownWord(named(found));
   const { filter, list } = workbench;
-  // What the result says about itself, less what the kind says beside it.
-  const said = resultIssues(state.result?.data).filter(
+  // What the result says about itself, judged for what the draft draws
+  // (`drawnResultIssues`: a pie the rows' currencies refuse, redrawn from
+  // bars), less what the kind says beside it.
+  const said = drawnResultIssues(state).filter(
     found => !besideResult?.includes(found.code),
   );
   // What the source no longer offers, with the press that takes it out
