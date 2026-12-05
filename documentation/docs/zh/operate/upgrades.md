@@ -285,10 +285,12 @@ db.wow_checkpoint.createIndex(
 
 ```sql
 UPDATE wow_checkpoint SET lease_group = 'shop-service/topic:wow.sales.order.state#qHN7g6eVTvKORde9xAkaOw'
-WHERE lease_group = 'shop-service/topic:wow.sales.order.state' AND strpos(lease_group, '/topic:') > 0
+WHERE lease_group = 'shop-service/topic:wow.sales.order.state'
+  AND strpos(lease_group, '/topic:') > 0 AND strpos(lease_group, '#') = 0
   AND NOT starts_with(subscription, 'wow.incarnation#');
 UPDATE wow_checkpoint SET lease_group = 'shop-service/shop#Zt3k9JvXQyWmB2c8LwA1Rg'
-WHERE lease_group = 'shop-service/shop' AND subscription IN ('wow.commands', 'wow.ledger.commands');
+WHERE lease_group = 'shop-service/shop' AND strpos(lease_group, '#') = 0
+  AND subscription IN ('wow.commands', 'wow.ledger.commands');
 ```
 
 在 MongoDB 上，于存储所在数据库的 `mongosh` 中：
@@ -301,15 +303,15 @@ WHERE lease_group = 'shop-service/shop' AND subscription IN ('wow.commands', 'wo
 const group = 'shop-service/topic:wow.sales.order.state';
 const incarnation = 'qHN7g6eVTvKORde9xAkaOw';
 db.wow_checkpoint.updateMany(
-  // A topic's group alone: given a context's log group by mistake, it moves nothing.
-  { lease_group: { $eq: group, $regex: '/topic:' }, subscription: { $not: /^wow\.incarnation#/ } },
+  // A topic's group alone, of no incarnation: given a log group or an incarnation's by mistake, it moves nothing.
+  { lease_group: { $eq: group, $regex: '^[^#]*/topic:[^#]*$' }, subscription: { $not: /^wow\.incarnation#/ } },
   { $set: { lease_group: group + '#' + incarnation } },
 );
 // A context's log group and its command topic's id: its intake's checkpoints alone; the log subscriptions' stay.
 const intake = 'shop-service/shop';
 const commands = 'Zt3k9JvXQyWmB2c8LwA1Rg';
 db.wow_checkpoint.updateMany(
-  { lease_group: intake, subscription: { $in: ['wow.commands', 'wow.ledger.commands'] } },
+  { lease_group: { $eq: intake, $regex: '^[^#]*$' }, subscription: { $in: ['wow.commands', 'wow.ledger.commands'] } },
   { $set: { lease_group: intake + '#' + commands } },
 );
 ```
@@ -320,10 +322,12 @@ db.wow_checkpoint.updateMany(
 
 ```sql
 DELETE FROM wow_checkpoint
-WHERE lease_group = 'shop-service/topic:wow.sales.order.state' AND strpos(lease_group, '/topic:') > 0
+WHERE lease_group = 'shop-service/topic:wow.sales.order.state'
+  AND strpos(lease_group, '/topic:') > 0 AND strpos(lease_group, '#') = 0
   AND NOT starts_with(subscription, 'wow.incarnation#');
 DELETE FROM wow_checkpoint
-WHERE lease_group = 'shop-service/shop' AND subscription IN ('wow.commands', 'wow.ledger.commands');
+WHERE lease_group = 'shop-service/shop' AND strpos(lease_group, '#') = 0
+  AND subscription IN ('wow.commands', 'wow.ledger.commands');
 ```
 
 在 MongoDB 上，于存储所在数据库的 `mongosh` 中：
@@ -334,14 +338,17 @@ WHERE lease_group = 'shop-service/shop' AND subscription IN ('wow.commands', 'wo
 // A topic's lease group, as the node's refusal names it: its subscriptions' checkpoints of no incarnation go, and
 // each then reads the topic from where it starts. The markers stay. Run once per group the refusal names.
 const group = 'shop-service/topic:wow.sales.order.state';
-// A topic's group alone: given a context's log group by mistake, it deletes nothing.
+// A topic's group alone, of no incarnation: given a log group or an incarnation's by mistake, it deletes nothing.
 db.wow_checkpoint.deleteMany({
-  lease_group: { $eq: group, $regex: '/topic:' },
+  lease_group: { $eq: group, $regex: '^[^#]*/topic:[^#]*$' },
   subscription: { $not: /^wow\.incarnation#/ },
 });
 // A context's log group, as the refusal names it: its intake's checkpoints alone; the log subscriptions' stay.
 const intake = 'shop-service/shop';
-db.wow_checkpoint.deleteMany({ lease_group: intake, subscription: { $in: ['wow.commands', 'wow.ledger.commands'] } });
+db.wow_checkpoint.deleteMany({
+  lease_group: { $eq: intake, $regex: '^[^#]*$' },
+  subscription: { $in: ['wow.commands', 'wow.ledger.commands'] },
+});
 ```
 
 **快照表登记以线上名称记录由谁填充。** 每个快照存储里 `fill` 都是 `subscription` 或 `backfill`，预发布版写的是 `SUBSCRIPTION`/`BACKFILL`；10.0 预发布版写的存储随升级重建，与它的其他存储一样。**10.0 预发布版创建的 Elasticsearch 索引随升级重建。** 快照表登记索引的映射改为 `dynamic: false`，与快照索引和事件索引一致，之后版本给记录新增的字段会被存下（不建索引）而不是拒绝；已存在的登记索引保持创建时的映射。节点在它读到的记录之上写入记录，所以认领、标记、续期和删除标记都保留它的版本不认识的字段，与 PostgreSQL 和 MongoDB 保留写入未提及的列或字段一致。快照文档必须带 `stateRevision`，带访问属性的事件文档必须带它们所属的 `accessVersion`：缺少这些字段的预发布版文档会被拒绝，而不是按默认值读取。

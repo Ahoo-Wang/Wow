@@ -110,7 +110,9 @@ class PostgresLeaseGroupUpgradeTest {
 
                 // The first statement of each, the topic's, with the intake's group where the topic's is.
                 listOf(ADOPT, UNNAMED).forEach { resource ->
-                    execute(dataSource, statements(resource).first().replace(TOPIC_GROUP, GROUP))
+                    val topic = statements(resource).first()
+                    check(TOPIC_GROUP in topic) { "The first statement of $resource is not the topic's." }
+                    execute(dataSource, topic.replace(TOPIC_GROUP, GROUP))
                 }
 
                 PostgresCheckpointStore(dataSource).list(GROUP).map { it.subscription }.assert()

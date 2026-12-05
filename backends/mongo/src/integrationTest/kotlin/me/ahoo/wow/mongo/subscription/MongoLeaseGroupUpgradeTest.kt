@@ -141,6 +141,7 @@ class MongoLeaseGroupUpgradeTest {
                     // or move, by the intake's statement; the log subscription's stay where they are.
                     listOf(ADOPT, UNNAMED).forEach { resource ->
                         val text = checkNotNull(javaClass.classLoader.getResource(resource)).readText()
+                        check("'$TOPIC_GROUP'" in text) { "$resource names no topic group to put the intake's in." }
                         mongosh(mongo, MISNAMED_DATABASE, resource, text.replace("'$TOPIC_GROUP'", "'$GROUP'"))
                     }
 
