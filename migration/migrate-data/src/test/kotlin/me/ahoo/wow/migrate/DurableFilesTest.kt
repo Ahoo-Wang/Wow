@@ -36,8 +36,9 @@ import kotlin.io.path.name
  * The record of the imported keys ([FileImportedKeys.retain]) moved its rewrite over the file unforced.
  *
  * #7883: each record a later run reads is durable before the run relies on it, a file's name as much as its content:
- * the record of the imported keys that [FileImportedKeys.add] creates has its name forced into its directory before
- * the keys are confirmed, and a force of a directory that fails fails the write instead of being passed over.
+ * the record of the imported keys has its name forced into its directory before a run first confirms keys, by the
+ * run's first [FileImportedKeys.add], whether it created the record or an earlier run that stopped before the force
+ * did; and a force of a directory that fails fails the write instead of being passed over.
  */
 internal class DurableFilesTest {
     @TempDir
@@ -148,7 +149,7 @@ internal class DurableFilesTest {
     @Test
     fun `a directory that does not open as a channel is passed over, as on Windows`() {
         val forced = mutableListOf<Path>()
-        DurableFiles { at, _ -> forced.add(at) }.created(directory.resolve("gone").resolve("checkpoint.json"))
+        DurableFiles { at, _ -> forced.add(at) }.named(directory.resolve("gone").resolve("checkpoint.json"))
         forced.assert().isEmpty()
     }
 
@@ -169,6 +170,13 @@ internal class DurableFilesTest {
         private suspend fun add(directory: Path, files: DurableFiles = DurableFiles()) =
             keys(directory, files).add(listOf(ImportedKey.of("order_no", "NO-1", scope, owner)))
 
+        /** Two adds through one record of the imported keys, as one run makes them. */
+        private suspend fun addTwice(directory: Path, files: DurableFiles) {
+            val keys = keys(directory, files)
+            keys.add(listOf(ImportedKey.of("order_no", "NO-1", scope, owner)))
+            keys.add(listOf(ImportedKey.of("order_no", "NO-2", scope, owner)))
+        }
+
         private suspend fun retain(files: DurableFiles, directory: Path) {
             add(directory)
             keys(directory, files).retain("order_no") { false }
@@ -187,11 +195,14 @@ internal class DurableFilesTest {
         private val ROWS: List<Pair<String, Arguments>> = listOf(
             "the imported keys: add, creating the record (#7883)" to
                 row({ files, at -> add(at, files) }, expected = "directory"),
-            "the imported keys: add, appending to the record its lines synced" to
+            "the imported keys: the first add of a run, to the record an earlier run created" to
                 row({ files, at ->
+                    // The earlier run may have stopped between creating the record and forcing its name.
                     add(at)
                     add(at, files)
-                }, expected = ""),
+                }, expected = "directory"),
+            "the imported keys: a later add of the run, the name forced by its first" to
+                row({ files, at -> addTwice(at, files) }, expected = "directory"),
             "the imported keys: retain, replacing the record" to
                 row({ files, at -> retain(files, at) }, expected = REPLACED),
             "the checkpoints: the first save, creating the file" to

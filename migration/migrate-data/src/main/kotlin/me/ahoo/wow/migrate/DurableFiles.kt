@@ -29,7 +29,7 @@ import java.nio.file.StandardOpenOption
  * - [replacing] replaces a file so that a crash leaves the old content or the new one whole, never an empty or a
  *   partial file: the new content goes to a temporary file of its own beside the file, which is forced to the disk
  *   before it is moved over the file atomically, and the directory is forced after the move;
- * - [created] forces the name of a file just created into its directory, as its synced content is on the disk.
+ * - [named] forces the name of a file into its directory, as its synced content is on the disk.
  *
  * A directory is forced where the platform opens one as a channel (not Windows); a force that fails fails the write.
  * [force] forces a channel opened on the path it is given to the disk.
@@ -69,8 +69,8 @@ internal class DurableFiles(
         }
     }
 
-    /** Forces the entry of [file], which was just created, into its directory: its name outlives a crash. */
-    fun created(file: Path) {
+    /** Forces the entry of [file] into its directory, a file created in it included: its name outlives a crash. */
+    fun named(file: Path) {
         forceDirectory(file.toAbsolutePath().parent)
     }
 

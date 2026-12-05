@@ -100,8 +100,9 @@ internal class InMemoryImportedKeys : ImportedKeys {
 /**
  * JSON lines at [path], one key a line, each ended by a line break: a line without one is the last, cut short by a run
  * that stopped while appending it, and its keys were never confirmed. [add] first cuts that line off, then appends and
- * syncs before the keys are confirmed, and forces the record's name into its directory when it creates the file
- * ([DurableFiles.created]); a read passes over it; any other line that is not a key fails the read. [retain]
+ * syncs before the keys are confirmed; the first [add] of the instance also forces the record's name into its
+ * directory ([DurableFiles.named]), whether it created the file or found it, since a run that created it may have
+ * stopped before the force. A read passes over a cut line; any other line that is not a key fails the read. [retain]
  * replaces the file with the kept keys through [files] ([DurableFiles]), forced to the disk before and after the
  * move, so a run or a machine stopped mid-write leaves the last one whole.
  */
@@ -109,6 +110,10 @@ internal class FileImportedKeys(
     private val path: Path,
     private val files: DurableFiles = DurableFiles(),
 ) : ImportedKeys {
+    /** Whether this instance has forced the record's name into its directory: once, before it first confirms keys. */
+    @Volatile
+    private var named = false
+
     override suspend fun add(keys: List<ImportedKey>) {
         if (keys.isEmpty()) {
             return
@@ -117,7 +122,6 @@ internal class FileImportedKeys(
             keys.joinToString("") { WowJson.mapper.writeValueAsString(it) + LINE_BREAK }.toByteArray(Charsets.UTF_8)
         )
         blocking {
-            val created = !Files.exists(path)
             FileChannel.open(
                 path,
                 StandardOpenOption.CREATE,
@@ -131,10 +135,12 @@ internal class FileImportedKeys(
                     at += channel.write(lines, at)
                 }
             }
-            if (created) {
+            if (!named) {
                 // Its lines are synced, and its name is durable once the directory is: a crash between the two
-                // would leave keys confirmed that no record names.
-                files.created(path)
+                // would leave keys confirmed that no record names. A run that created the file and stopped before
+                // the force left the name unforced, so the first add of a run forces it, whoever created the file.
+                files.named(path)
+                named = true
             }
         }
     }
