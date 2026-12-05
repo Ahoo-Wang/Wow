@@ -43,9 +43,11 @@ import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.EnumSet
 import java.util.Hashtable
 import java.util.ServiceLoader
 import java.util.concurrent.ConcurrentHashMap
+import javax.naming.NameNotFoundException
 import javax.naming.NamingException
 import javax.naming.directory.InitialDirContext
 import kotlin.time.Duration
@@ -177,7 +179,11 @@ class DnsPeerDiscovery(
     }
 }
 
-/** A DNS SRV lookup: the records of [name], as a resolver finds them. */
+/**
+ * A DNS SRV lookup: the records of [name], as a resolver finds them, none when it answers that there are none. A lookup
+ * that gets no such answer (a resolver that refuses or fails) throws a [NamingException], which the peer reads as a
+ * failure, not as no records.
+ */
 @InternalWowApi
 fun interface SrvLookup {
     fun srv(name: String): List<SrvRecord>
@@ -200,6 +206,11 @@ data class SrvRecord(val priority: Int, val weight: Int, val port: Int, val targ
  * lookup that fails does, until [REFRESH] is past. A lookup left running is not started again: the peer's next lookup
  * waits for it, so a peer holds one blocked thread at most, and a peer not reached while it runs is not looked up
  * again at once.
+ *
+ * A peer's warnings are logged apart from one another: a lookup that finds no record (naming the keys that place the
+ * records) and one that does not answer, each once for the peer's life; a lookup that fails (naming the failure, which
+ * says what went wrong, not keys to set), once per outage, which a lookup the resolver answers, with records or without,
+ * ends.
  */
 internal class DnsPeerTargets(
     private val template: String,
@@ -228,11 +239,18 @@ internal class DnsPeerTargets(
         @Volatile
         var forced: TimeMark? = null
 
-        @Volatile
-        var warned: Boolean = false
+        /** The warnings logged for this peer, each once; under [lock]. */
+        private val warned = EnumSet.noneOf(Warning::class.java)
 
-        @Volatile
-        var slowWarned: Boolean = false
+        /** Logs [message] unless the warning of [kind] was logged before. */
+        fun warnOnce(kind: Warning, message: () -> String) {
+            if (warned.add(kind)) logger.warn(message)
+        }
+
+        /** The resolver answered: an outage, if one was warned of, is over, and the next one is warned of again. */
+        fun answered() {
+            warned.remove(Warning.FAILED)
+        }
 
         /** The lookup under way, or the last one; under [lock]. */
         @Volatile
@@ -244,35 +262,44 @@ internal class DnsPeerTargets(
         fun fresh(): Boolean = looked?.let { it.elapsedNow() < REFRESH } == true
     }
 
+    /** A peer's warnings: no record found, a lookup that failed, one that did not answer. */
+    private enum class Warning { NO_RECORD, FAILED, SLOW }
+
     override suspend fun targetsOf(service: String, context: String): List<URI> {
         val peer = peers.computeIfAbsent(service) { Peer() }
         if (peer.fresh()) return peer.targets
         peer.lock.withLock {
             if (peer.fresh()) return peer.targets
             val name = nameOf(service, context)
-            val found = lookUp(peer, name) ?: run {
-                if (!peer.slowWarned) {
-                    peer.slowWarned = true
-                    logger.warn {
-                        "The SRV lookup of $name, the internal port of peer $service (context $context), did " +
-                            "not answer within $lookupTimeout: the peer keeps the ${peer.targets.size} targets found " +
-                            "last and is looked up again in $REFRESH."
+            val outcome = lookUp(peer, name)
+            val found = outcome?.getOrNull()
+            if (found == null) {
+                val failure = outcome?.exceptionOrNull()
+                val kept = "the peer keeps the ${peer.targets.size} targets found last and is looked up again in $REFRESH"
+                if (failure == null) {
+                    peer.warnOnce(Warning.SLOW) {
+                        "The SRV lookup of $name, the internal port of peer $service (context $context), did not " +
+                            "answer within $lookupTimeout: $kept."
+                    }
+                } else {
+                    peer.warnOnce(Warning.FAILED) {
+                        "The SRV lookup of $name, the internal port of peer $service (context $context), failed " +
+                            "(${failure.message ?: failure.javaClass.simpleName}): $kept."
                     }
                 }
-                peer.looked = clock.markNow()
-                return peer.targets
-            }
-            val targets = found.sortedWith(compareBy<SrvRecord> { it.priority }.thenByDescending { it.weight })
-                .map { URI.create("http://${NodeAddress.of(it.target.trimEnd('.'), it.port)}") }
-            if (targets.isNotEmpty()) {
-                // A new generation for every lookup that found the nodes: the client brings back a node it bypassed.
-                peer.targets = PeerList(targets, ++peer.generation)
-            } else if (!peer.warned) {
-                peer.warned = true
-                logger.warn {
-                    "No SRV record of $name, the internal port of peer $service (context $context): set " +
-                        "wow.peer.dns.namespaces.$service when it runs in another namespace, wow.peers.$context.url, " +
-                        "or wow.peer.dns.name-template to the records' name."
+            } else {
+                peer.answered()
+                val targets = found.sortedWith(compareBy<SrvRecord> { it.priority }.thenByDescending { it.weight })
+                    .map { URI.create("http://${NodeAddress.of(it.target.trimEnd('.'), it.port)}") }
+                if (targets.isNotEmpty()) {
+                    // A new generation for every lookup that found the nodes: the client brings back a node it bypassed.
+                    peer.targets = PeerList(targets, ++peer.generation)
+                } else {
+                    peer.warnOnce(Warning.NO_RECORD) {
+                        "No SRV record of $name, the internal port of peer $service (context $context): set " +
+                            "wow.peer.dns.namespaces.$service when it runs in another namespace, " +
+                            "wow.peers.$context.url, or wow.peer.dns.name-template to the records' name."
+                    }
                 }
             }
             peer.looked = clock.markNow()
@@ -281,17 +308,18 @@ internal class DnsPeerTargets(
     }
 
     /**
-     * The records of [name], as [peer]'s lookup under way finds them, else a new one's; none when it fails, null when
-     * it does not answer within [lookupTimeout], left running for the peer's next lookup.
+     * The records of [name], as [peer]'s lookup under way finds them, else a new one's: a failure when it fails
+     * ([NamingException]), apart from finding none; null when it does not answer within [lookupTimeout], left running
+     * for the peer's next lookup.
      */
-    private suspend fun lookUp(peer: Peer, name: String): List<SrvRecord>? {
+    private suspend fun lookUp(peer: Peer, name: String): Result<List<SrvRecord>>? {
         val running = peer.underWay?.takeIf { it.isActive }
             ?: lookups.async { lookup.srv(name) }.also { peer.underWay = it }
         return try {
-            withTimeoutOrNull(lookupTimeout) { running.await() }
+            withTimeoutOrNull(lookupTimeout) { running.await() }?.let { Result.success(it) }
         } catch (failure: NamingException) {
             logger.debug(failure) { "The SRV lookup of $name failed." }
-            emptyList()
+            Result.failure(failure)
         }
     }
 
@@ -354,12 +382,29 @@ class JndiSrvLookup(
     private val search: List<String> = searchDomains(resolvConf)
     private val ndots: Int = ndots(resolvConf)
 
+    /**
+     * The records of the first of [name]'s [candidates] that has some. Every candidate is asked in turn, whatever an
+     * earlier one met: a candidate whose query fails does not stop the others. When none has records and one failed,
+     * the lookup fails, since a name it could not read may hold them, even when the others answered that they have
+     * none; the failure names the first failure, with its own cause, and the candidates that failed, and its cause is
+     * that first failure. When none failed, there is no record. The candidates are tried within one lookup, which its
+     * peer awaits within the lookup's one bound however many it tries ([DnsPeerTargets]).
+     */
     override fun srv(name: String): List<SrvRecord> {
+        val failed = mutableListOf<Pair<String, NamingException>>()
         for (candidate in candidates(name)) {
-            val records = query(candidate)
+            val records = try {
+                query(candidate)
+            } catch (failure: NamingException) {
+                failed += candidate to failure
+                continue
+            }
             if (records.isNotEmpty()) return records
         }
-        return emptyList()
+        if (failed.isEmpty()) return emptyList()
+        val (_, first) = failed.first()
+        val why = listOfNotNull(first.explanation ?: first.javaClass.simpleName, first.rootCause).joinToString(": ")
+        throw NamingException("$why, asking ${failed.joinToString { it.first }}").apply { rootCause = first }
     }
 
     /** The names [name] is tried as, in order. */
@@ -380,7 +425,10 @@ class JndiSrvLookup(
 
         /**
          * The SRV records of the absolute [name], as the JDK's DNS provider finds them, from the node's DNS servers
-         * unless [settings] names others (`java.naming.provider.url`); none when it finds none.
+         * unless [settings] names others (`java.naming.provider.url`); none when the resolver answers that the name has
+         * none or does not exist. Any other answer, or none (a resolver that refuses, fails or does not answer), is a
+         * failure, thrown as the provider's [NamingException]: it is no answer about the records. An answer the provider
+         * takes as one (a truncated answer whose retry over TCP failed) is read as it came.
          */
         @JvmOverloads
         fun records(name: String, settings: Map<String, String> = emptyMap()): List<SrvRecord> = try {
@@ -391,7 +439,7 @@ class JndiSrvLookup(
             } finally {
                 context.close()
             }
-        } catch (_: NamingException) {
+        } catch (_: NameNotFoundException) {
             emptyList()
         }
 
