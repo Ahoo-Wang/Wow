@@ -41,7 +41,6 @@ export function FilterActions({
   pending = filter.pending,
   quiet = false,
   words = 'filter',
-  onApply,
 }: {
   filter: FilterEditorController;
   disabled?: boolean;
@@ -70,11 +69,6 @@ export function FilterActions({
    * 「放弃筛选修改」 under it read as undoing the whole tray.
    */
   words?: 'filter' | 'range';
-  /**
-   * What Apply does, where a caller has something to settle first; the
-   * filter's own `submit` when left out.
-   */
-  onApply?(): void;
 }) {
   const messages = useViewMessages();
   const resting = quiet && !pending;
@@ -163,7 +157,7 @@ export function FilterActions({
         data-pending={pending || undefined}
         disabled={disabled || filter.blocked > 0 || needs !== null}
         aria-describedby={needs !== null ? why : undefined}
-        onClick={onApply ?? filter.submit}
+        onClick={filter.submit}
       >
         {/* The same dot the pills wear, in the one colour that shows on a
             filled primary button — and a button with a dot is never the
