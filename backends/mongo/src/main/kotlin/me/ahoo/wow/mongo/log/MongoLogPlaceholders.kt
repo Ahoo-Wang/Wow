@@ -70,9 +70,9 @@ import kotlin.time.TimeSource
  *
  * **Under `ddl: none`** (#7545, #8067) a placeholder goes only into a collection that exists with its unique keys: an
  * insert would create a missing one with the `_id` index alone. A fill's and a group's go into their stream's
- * collection, which its append made sure of; a closing into the collection its block was reserved for, and [close]
- * checks it again; a seal's are refused before they are written ([MongoMissingSequences]); a move passes over a
- * collection that may not take one ([candidates]).
+ * collection, which its append made sure of, or one a move chose; a closing into the collection its block was
+ * reserved for, and [close] checks it again; a seal's are refused before they are written ([MongoMissingSequences]);
+ * a move passes over a collection that may not take one ([candidates]).
  */
 internal class MongoLogPlaceholders(
     private val sequencer: MongoSequencer,

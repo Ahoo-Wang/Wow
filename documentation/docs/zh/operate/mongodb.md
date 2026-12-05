@@ -102,7 +102,7 @@ MongoDB 是 Wow 服务的默认存储（[选择存储](./choosing-storage)）。
 The tail of partition 3 of shop has waited at sequence 1041, which no open block holds, for 10 graces: …
 ```
 
-修复时，先确认这个上下文的所有日志集合在这个位置上都没有流。告警写明的是一个带着唯一键存在的日志集合（一个都没有时，告警会这样说），因为在 `ddl: none` 下，往不存在的集合插入会创建它，却不带这些键。把告警里写明的占位插入那个集合，写关注取多数派：
+修复时，先确认这个上下文的所有日志集合在这个位置上都没有流。在 `ddl: none` 下，告警写明的是一个带着唯一键存在的日志集合（一个都没有时，告警会这样说），因为往不存在的集合插入会创建它，却不带这些键。把告警里写明的占位插入那个集合，写关注取多数派：
 
 ```js
 db.getCollection("wow_log__shop__order").insertOne(

@@ -134,18 +134,20 @@ class MongoNoneClosingTest : MongoLogFixtures() {
     @Test
     fun `a refusal's warning is given again once its minute has passed, not within it`() {
         val (placeholders, _) = refusing()
-        val warned = warnings {
+        val within = warnings {
             placeholders.close(closing(), AppendDeadline(APPEND_MILLIS))
-            placeholders.close(closing(), AppendDeadline(APPEND_MILLIS))
-            // The mark of that warning, as a minute and a second ago.
-            @Suppress("UNCHECKED_CAST")
-            val marks = MongoLogPlaceholders::class.java.getDeclaredField("refusedWarned")
-                .apply { isAccessible = true }.get(placeholders) as MutableMap<String, TimeMark>
-            marks.replaceAll { _, _ -> TimeSource.Monotonic.markNow() - 61.seconds }
             placeholders.close(closing(), AppendDeadline(APPEND_MILLIS))
         }
 
-        warned.size.assert().isEqualTo(2)
+        // The mark of that warning, as a minute and a second ago.
+        @Suppress("UNCHECKED_CAST")
+        val marks = MongoLogPlaceholders::class.java.getDeclaredField("refusedWarned")
+            .apply { isAccessible = true }.get(placeholders) as MutableMap<String, TimeMark>
+        marks.replaceAll { _, _ -> TimeSource.Monotonic.markNow() - 61.seconds }
+        val after = warnings { placeholders.close(closing(), AppendDeadline(APPEND_MILLIS)) }
+
+        within.size.assert().describedAs("warnings within the minute").isEqualTo(1)
+        after.size.assert().describedAs("warnings once it has passed").isEqualTo(1)
     }
 
     @Test

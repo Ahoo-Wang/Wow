@@ -102,7 +102,7 @@ A log written by an earlier pre-release may hold a sequence its node took as wri
 The tail of partition 3 of shop has waited at sequence 1041, which no open block holds, for 10 graces: …
 ```
 
-To repair it, first check that no log collection of the context holds a stream at that position. The warning names a log collection that exists with its unique keys (or, when none does, says so), since under `ddl: none` an insert into one that does not exist would create it without them. Insert the placeholder the warning names into that collection, with a majority write concern:
+To repair it, first check that no log collection of the context holds a stream at that position. Under `ddl: none` the warning names a log collection that exists with its unique keys (or, when none does, says so), since an insert into one that does not exist would create it without them. Insert the placeholder the warning names into that collection, with a majority write concern:
 
 ```js
 db.getCollection("wow_log__shop__order").insertOne(
