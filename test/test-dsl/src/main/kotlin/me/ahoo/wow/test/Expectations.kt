@@ -99,7 +99,12 @@ class Expectations<S : Any> @InternalWowApi constructor(
     fun expectResult(key: String, value: Any) {
         val results = results
         if (results[key] != value) {
-            throw AssertionError("Expected the result $key = $value but got ${results[key]} (results: $results).")
+            // Named as Wow's JSON writes them, as a node answers them: never a write-only value.
+            val got = StructuralDiff.json(results[key])
+            throw AssertionError(
+                "Expected the result $key = ${StructuralDiff.json(value)} but got $got " +
+                    "(results: ${StructuralDiff.json(results)}).",
+            )
         }
     }
 
@@ -144,7 +149,8 @@ class Expectations<S : Any> @InternalWowApi constructor(
     fun expectEventCount(count: Int) {
         val committed = decided()
         if (committed.size != count) {
-            throw AssertionError("Expected $count events but got ${committed.size}: $committed.")
+            val events = StructuralDiff.texts(committed)
+            throw AssertionError("Expected $count events but got ${committed.size}: $events.")
         }
     }
 
@@ -168,9 +174,9 @@ class Expectations<S : Any> @InternalWowApi constructor(
     fun <E : Any> expectEvent(type: KClass<E>, check: E.() -> Unit = {}): E {
         val committed = decided()
         val event = committed.singleOrNull()
-            ?: throw AssertionError("Expected one ${type.simpleName} but got $committed.")
+            ?: throw AssertionError("Expected one ${type.simpleName} but got ${StructuralDiff.texts(committed)}.")
         if (!type.isInstance(event)) {
-            throw AssertionError("Expected a ${type.simpleName} but got $event.")
+            throw AssertionError("Expected a ${type.simpleName} but got ${StructuralDiff.text(event)}.")
         }
         @Suppress("UNCHECKED_CAST")
         return (event as E).apply(check)
@@ -280,7 +286,7 @@ class Expectations<S : Any> @InternalWowApi constructor(
         val stream = committed().stream
         val schedules = scheduleEvents()
         val set = schedules.filterIsInstance<ScheduleSet>().firstOrNull { it.key == key }
-            ?: throw AssertionError("Expected a schedule $key but got $schedules.")
+            ?: throw AssertionError("Expected a schedule $key but got ${StructuralDiff.texts(schedules)}.")
         val scheduled = codec.decodeTree(set.command, command.javaClass)
         // Compared as its target reads it, and named without its write-only values ([StructuralDiff.ofCommands]).
         val differences = StructuralDiff.ofCommands(command, scheduled, "command")
@@ -300,7 +306,7 @@ class Expectations<S : Any> @InternalWowApi constructor(
     fun expectScheduleCancelled(key: String) {
         val schedules = scheduleEvents()
         if (ScheduleCancelled(key) !in schedules) {
-            throw AssertionError("Expected the schedule $key cancelled but got $schedules.")
+            throw AssertionError("Expected the schedule $key cancelled but got ${StructuralDiff.texts(schedules)}.")
         }
     }
 

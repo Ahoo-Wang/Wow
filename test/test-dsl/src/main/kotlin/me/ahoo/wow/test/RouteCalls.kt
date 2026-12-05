@@ -201,5 +201,7 @@ class CommandCall internal constructor(
         return Command(id, id, ref, request.command)
     }
 
-    override fun toString(): String = "CommandCall(caller=$caller, request=$request)"
+    /** Names the request's command as a failing check does ([StructuralDiff.text]): never a write-only value. */
+    override fun toString(): String =
+        "CommandCall(caller=$caller, ref=$ref, requestId=$requestId, command=${StructuralDiff.text(request.command)})"
 }

@@ -48,10 +48,11 @@ const KIND_TONE: Partial<Record<HistoryKind, string>> = {
   actionRefused: "bg-destructive",
 };
 
+/** What was read, and for which entry: a reading of another entry shows as none yet. */
 type Loaded =
   | { state: "loading" }
-  | { state: "failed"; message: string }
-  | { state: "loaded"; items: HistoryItem[] };
+  | { state: "failed"; for: string; message: string }
+  | { state: "loaded"; for: string; items: HistoryItem[] };
 
 function Step({ item }: { item: HistoryItem }) {
   const { locale, t } = useI18n();
@@ -123,7 +124,9 @@ function Step({ item }: { item: HistoryItem }) {
  * parked it again, each retry it recorded, each operator's request and who
  * asked, and how it was resolved. Read from the entry's event streams when
  * the detail opens, and again whenever the entry it shows changes
- * (`revision`: its snapshot's version).
+ * (`revision`: its snapshot's version). A step to another entry shows the
+ * reading hint until that entry's own history answers: never the steps of
+ * the entry it left.
  */
 export function ParkedHistory({
   id,
@@ -135,18 +138,25 @@ export function ParkedHistory({
   source: HistorySource;
 }) {
   const { t } = useI18n();
-  const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
+  const [read, setRead] = useState<Loaded>({ state: "loading" });
+  // The panel steps to another entry in place: what was read for the entry it
+  // left is not shown under this one while this one's history is read. The
+  // same entry read again (`revision`) keeps its history until it answers.
+  const loaded: Loaded =
+    read.state !== "loading" && read.for === id ? read : { state: "loading" };
 
   useEffect(() => {
     let current = true;
     source(id).then(
       (streams) => {
-        if (current) setLoaded({ state: "loaded", items: historyOf(streams) });
+        if (current)
+          setRead({ state: "loaded", for: id, items: historyOf(streams) });
       },
       (error: unknown) => {
         if (current)
-          setLoaded({
+          setRead({
             state: "failed",
+            for: id,
             message: error instanceof Error ? error.message : String(error),
           });
       },

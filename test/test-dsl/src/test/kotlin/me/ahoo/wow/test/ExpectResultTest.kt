@@ -46,7 +46,7 @@ class ExpectResultTest {
             expectResult("number", "N-mug")
             results.assert().isEqualTo(mapOf("number" to "N-mug"))
             assertThrownBy<AssertionError> { expectResult("number", "N-cap") }
-                .hasMessageContaining("Expected the result number = N-cap but got N-mug")
+                .hasMessageContaining("Expected the result number = \"N-cap\" but got \"N-mug\"")
         }
     }
 
