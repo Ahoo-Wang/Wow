@@ -3015,6 +3015,8 @@ const enCatalogue: {
     'label.analysis.auto-run': string;
     'label.analysis.auto-run-hint': string;
     'label.analysis.auto-run-held': string;
+    'label.analysis.auto-run-unsaved': string;
+    'label.analysis.auto-run-unread': string;
     'label.analysis.grouping-of': string;
     'label.analysis.card-menu': string;
     'label.analysis.condition-of': string;

@@ -483,6 +483,7 @@ src/
       useCommandRunner.ts     — The protocol every manager command runs under
       wording.ts              — The dataset's wording the manager edits, where `editDatasetWording` is granted (D91)
     workbench/                — What `useWorkbench` composes: instance sync, the leave guard, a new view, a deleted one let go
+      autoRun.ts              — 「改了就跑」 as each host of the tray's switch holds it: `useAutoRun` (the workbench), `useHeldAutoRun` (the new-analysis dialog), and `writeAutoRun`, the write and how a failed one is settled
       instanceSync.ts         — Keeping the host's `instanceId` and the workbench's open view in agreement
       leaveGuard.ts           — Headless leave protection; `/ui` draws `LeaveDialog` from it
       newView.ts              — What `create` makes: the kind's default config and the audience it goes to
@@ -881,6 +882,7 @@ src/
       pairs.ts                — `GROUNDS` and `contrastPairs`: every pair the surface paints and the line it owes (`LINES`, `PRESET_LINES`, `linesOf`) — the one list the jsdom arithmetic and Storybook's contrast matrix both expand; `PENDING` / `isPending`, a preset's known shortfalls owed by its retuning batch, excused only while still short
     workbench/                — The shell and its private parts — the view list and header, saving and its confirmations, refresh, the result toolbar, the engine's provider — and the parts each kind of view puts into it
       AnalysisParts.tsx       — What makes an analysis view an analysis view: its editor and its table or chart, handed to the shell as slots
+      autoRunSwitch.ts        — `useAutoRunSwitch`: the tray's auto-run switch over its host, and the line a failed press leaves under it
       ConditionBlock.tsx      — The view's editor on a tray of its own: the fold's band when it folds, an open block when it does not, behind one boundary
       configRemedy.ts         — Where a record config that will not run is fixed: the part of it the first error is about
       NewView.tsx             — The "new view" command drawn as a press or as a menu of the kinds, in the sidebar, the empty work area and the switcher (D20 Ⅱ)

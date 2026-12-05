@@ -19,7 +19,12 @@ import type {
 } from '../../react/index.js';
 import { cn } from 'cn';
 import { Checkbox } from '../components/checkbox.js';
-import { Field, FieldDescription, FieldLabel } from '../components/field.js';
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from '../components/field.js';
 import { crossesBoundary, leavesEditor } from '../filter/FilterPanel.js';
 import { FilterActions } from '../filter/FilterActions.js';
 import { SPACE } from '../kit/layout.js';
@@ -37,8 +42,17 @@ interface TrayProps {
   analysis: AnalysisEditorController;
   optionsFor?(remote: string): FieldOption[] | undefined;
   disabled?: boolean;
-  /** Auto-run: the preference and the way to change it (`WorkbenchController`). */
-  autoRun?: { on: boolean; set(on: boolean): void };
+  /**
+   * Auto-run: the preference, the way to change it (`WorkbenchController`),
+   * whether a press is out, and the last press's failure, said under the
+   * switch (`useAutoRunSwitch`).
+   */
+  autoRun?: {
+    on: boolean;
+    set(on: boolean): void;
+    busy?: boolean;
+    failed?: string | null;
+  };
 }
 
 /**
@@ -82,6 +96,7 @@ export function Tray({
   const autoRunId = useId();
   const autoRunHintId = useId();
   const heldId = useId();
+  const failedId = useId();
   // Which metric card has its conditions open (`MetricSlot`): one at a time.
   const [conditioning, setConditioning] = useState<string | null>(null);
   // What Apply still has to do. With auto-run on, a question that is due to
@@ -179,7 +194,16 @@ export function Tray({
               id={autoRunId}
               checked={autoRun.on}
               disabled={disabled}
-              aria-describedby={held ? heldId : autoRunHintId}
+              // Still in the tab order while a press is out, not disabled:
+              // the keyboard stays where it pressed.
+              readOnly={autoRun.busy === true}
+              aria-describedby={
+                autoRun.failed
+                  ? `${held ? heldId : autoRunHintId} ${failedId}`
+                  : held
+                    ? heldId
+                    : autoRunHintId
+              }
               onCheckedChange={checked => autoRun.set(checked === true)}
             />
             <FieldLabel htmlFor={autoRunId}>
@@ -204,6 +228,20 @@ export function Tray({
           >
             {messages.label('label.analysis.auto-run-held')}
           </FieldDescription>
+        )}
+        {/* A press whose write failed, gone at the next press. Said once
+            through the parts' voice as it comes, not as an alert: a fold
+            draws the tray again, and the line with it, and must not say it
+            again. */}
+        {autoRun?.failed && (
+          <FieldError
+            id={failedId}
+            role={undefined}
+            data-slot="auto-run-failed"
+            className="fve:order-last fve:basis-full"
+          >
+            {autoRun.failed}
+          </FieldError>
         )}
         <FilterActions
           filter={filter}

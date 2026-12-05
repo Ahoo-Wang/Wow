@@ -4525,7 +4525,6 @@ export interface WorkbenchController {
     openId: string | null;
     refresh: RefreshController;
     runtime: AnyViewRuntime | null;
-    // (undocumented)
     setAutoRun(on: boolean): Promise<void>;
     state: ViewRuntimeState<ViewConfig> | null;
     toDashboard(): void;

@@ -214,6 +214,10 @@ export const analysisZhCN = {
     '维度、指标与结果改了就跑；范围要点「应用」。',
   'label.analysis.auto-run-held':
     '范围里有未应用的条件（含未填完的），点「应用」后才会一起运行。',
+  'label.analysis.auto-run-unsaved':
+    '「自动运行」没有保存，开关显示的是已保存的设置。',
+  'label.analysis.auto-run-unread':
+    '「自动运行」没有保存，已保存的设置也没能读到，开关保持原样。',
   'label.analysis.grouping-of': '{name} 的维度设置',
   'label.analysis.card-menu': '{name} 的更多设置',
   'label.analysis.condition-of': '{name} 只算满足条件的记录',
