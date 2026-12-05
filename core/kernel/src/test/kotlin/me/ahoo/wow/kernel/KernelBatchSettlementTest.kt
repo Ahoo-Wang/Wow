@@ -167,12 +167,48 @@ class KernelBatchSettlementTest {
         }
 
     @Test
-    fun `an error deciding a command of a batch compensates it and every command decided before it`() = runTest {
+    fun `an error deciding a command of a batch is its own, answered when it runs alone`() = runTest {
         create()
         onDecide["c"] = { throw AssertionError("decide-c") }
-        assertThrows<AssertionError> { kernel.executeBatch(model, listOf(queued("a"), queued("b"), queued("c"))) }
-        undone.assert().containsExactlyInAnyOrder("a", "b", "c")
+        val c = queued("c")
+        val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b"), c))
+        outcomes.take(2).map { (it.outcome() as CommandOutcome.Committed).stream.version }
+            .assert().containsExactly(2, 3)
+        outcomes[2].assert().isEqualTo(BatchOutcome.Again)
+        undone.assert().containsExactly("c")
+        // Run again alone, it fails its own caller.
+        assertThrows<AssertionError> { kernel.executeBatch(model, listOf(c)) }
+        versions().assert().containsExactly(1, 2, 3)
+    }
+
+    @Test
+    fun `a fatal error deciding a command of a batch compensates that command and ends the batch at once`() = runTest {
+        create()
+        onDecide["c"] = { throw OutOfMemoryError("fatal") }
+        assertThrows<OutOfMemoryError> { kernel.executeBatch(model, listOf(queued("a"), queued("b"), queued("c"))) }
+        undone.assert().containsExactly("c")
         versions().assert().containsExactly(1)
+    }
+
+    @Test
+    fun `the first command cancelled while deciding joins its undo's failure to its own answer`() = runTest {
+        create()
+        undoFailures["a"] = IllegalStateException("undo-a")
+        var lane: Job? = null
+        onDecide["a"] = {
+            lane?.cancel()
+            throw CancellationException("lane stopped")
+        }
+        val outcome = CompletableDeferred<Result<List<BatchOutcome>>>()
+        val logged = kernelWarnings {
+            launch {
+                lane = coroutineContext[Job]
+                outcome.complete(runCatching { kernel.executeBatch(model, listOf(queued("a"), queued("b"))) })
+            }.join()
+        }
+        outcome.await().exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+        undone.assert().containsExactly("a")
+        logged.assert().describedAs("joined to its own answer, not logged").isEmpty()
     }
 
     @Test
@@ -235,6 +271,36 @@ class KernelBatchSettlementTest {
             val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b")))
             outcomes.forEach { it.outcome().assert().isInstanceOf(CommandOutcome.Unknown::class.java) }
             undone.assert().describedAs("an undo for a commit that may have happened").isEmpty()
+            log.reads.assert().describedAs("the first stream's slot read, the second's not").isEqualTo(1)
+        }
+
+    @Test
+    fun `behind a committed stream, an unknown one stops the batch and the unknown after it is answered unknown`() =
+        runTest {
+            create()
+            log.script = { streams ->
+                log.commit(streams.take(1)) + List(streams.size - 1) { AppendOutcome.Unknown(IOException("reset")) }
+            }
+            log.readFailure = IOException("still unreachable")
+            val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b"), queued("c")))
+            (outcomes[0].outcome() as CommandOutcome.Committed).stream.version.assert().isEqualTo(2)
+            outcomes.drop(1).forEach { it.outcome().assert().isInstanceOf(CommandOutcome.Unknown::class.java) }
+            undone.assert().isEmpty()
+        }
+
+    @Test
+    fun `a command behind a stream that surely did not commit, though unknown itself, is compensated and runs again`() =
+        runTest {
+            create()
+            val cause = IOException("connection reset")
+            log.script = {
+                listOf(AppendOutcome.Unknown(cause), AppendOutcome.Conflict(2), AppendOutcome.Unknown(cause))
+            }
+            log.readFailure = IOException("still unreachable")
+            val outcomes = kernel.executeBatch(model, listOf(queued("a"), queued("b"), queued("c")))
+            outcomes[0].outcome().assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+            outcomes.drop(1).forEach { it.assert().isEqualTo(BatchOutcome.Again) }
+            undone.assert().containsExactly("b", "c")
         }
 
     @Test
@@ -277,7 +343,7 @@ class KernelBatchSettlementTest {
         undone.assert().containsExactly("b")
     }
 
-    /** The kernel's warnings logged while [block] runs: each one's message, with the messages of its failure's suppressed. */
+    /** The kernel's warnings logged while [block] runs: each one's message, with its failure's suppressed messages. */
     private suspend fun kernelWarnings(block: suspend () -> Unit): List<Pair<String, List<String>>> {
         val logger = LoggerFactory.getLogger(Kernel::class.java) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }
@@ -300,15 +366,23 @@ class KernelBatchSettlementTest {
         var script: (suspend (List<Append>) -> List<AppendOutcome>)? = null
         var readFailure: Exception? = null
 
+        /** How many times readEntries was asked. */
+        var reads = 0
+
         override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
             failure?.let { throw it }
             script?.let { return it(streams) }
             return delegate.appendAll(streams)
         }
 
-        override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
-            readFailure?.let { failure -> flow<LogEntry> { throw failure } }
+        override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> {
+            reads++
+            return readFailure?.let { failure -> flow<LogEntry> { throw failure } }
                 ?: delegate.readEntries(ref, fromVersion, toVersion)
+        }
+
+        /** Commits [streams] in the log itself: their outcomes. */
+        suspend fun commit(streams: List<Append>): List<AppendOutcome> = delegate.appendAll(streams)
 
         /** Appends another request's stream at [version] of [ref], as another node would. */
         suspend fun takeSlot(ref: AggregateRef, version: Int) {
