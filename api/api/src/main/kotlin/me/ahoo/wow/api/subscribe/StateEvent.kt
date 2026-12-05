@@ -224,10 +224,12 @@ private class CommittedStateEvent<out S>(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // The events named by their classes, and the state left out: they hold the domain's data, and the state, folded
+    // on its first read, is not read for a text.
     override fun toString(): String =
         "StateEvent(ref=$ref, version=$version, commandId=$commandId, requestId=$requestId, " +
-            "commandType=$commandType, commitTime=$commitTime, events=$events, state=$state, scope=$scope, " +
-            "causation=$causation, headers=$headers, operator=$operator)"
+            "commandType=$commandType, commitTime=$commitTime, events=${events.map { it.javaClass.name }}, " +
+            "scope=$scope, causation=$causation, headers=$headers, operator=$operator)"
 
     private fun valueFields(): List<Any?> = listOf(
         ref, version, commandId, requestId, commandType, commitTime, events, state, scope, causation, headers,
@@ -256,5 +258,7 @@ private class TypedStateEvent<out S, out E : Any>(
 
     override fun hashCode(): Int = 31 * stream.hashCode() + eventIndex
 
-    override fun toString(): String = "StateTypedEvent(eventIndex=$eventIndex, event=$event, stream=$stream)"
+    // The event named by its class: it holds the domain's data.
+    override fun toString(): String =
+        "StateTypedEvent(eventIndex=$eventIndex, event=${event.javaClass.name}, stream=$stream)"
 }

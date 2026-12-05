@@ -54,6 +54,9 @@ class ServerSentEventsTest {
         read.map { it.data to it.id }.assert().containsExactly("" to "")
         events("id: a\u0000b", "data: x", "").single().id.assert().isNull()
         ServerSentEvent("row", "{}", "1").toString().assert().contains("row")
+        // Its data, a result's or an event's values, is left out (#7658).
+        ServerSentEvent("result", """{"results":{"pin":"1234"}}""", "1").toString().assert()
+            .isEqualTo("ServerSentEvent(event=result, id=1)")
     }
 
     @Test

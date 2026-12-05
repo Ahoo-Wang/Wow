@@ -89,7 +89,11 @@ class ScenarioDslTest {
             whenCommand(Reserve("cap", 1)) { expectRejected("out-of-stock") }
         }
         whenCommand(Reserve("mug", 1)) {
-            expectEventEnvelope(Reserved::class).body.assert().isEqualTo(Reserved("mug", 1))
+            val envelope = expectEventEnvelope(Reserved::class)
+            envelope.body.assert().isEqualTo(Reserved("mug", 1))
+            // Its body named by its class, never its values (#7658).
+            envelope.toString().assert().startsWith("EventEnvelope(body=${Reserved::class.java.name}, ")
+                .doesNotContain("mug")
         }
     }
 

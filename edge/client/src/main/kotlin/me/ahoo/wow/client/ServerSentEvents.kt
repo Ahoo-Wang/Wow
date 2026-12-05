@@ -28,7 +28,8 @@ import java.util.concurrent.Flow.Subscription
  * set, null when none did.
  */
 internal class ServerSentEvent(val event: String, val data: String, val id: String?) {
-    override fun toString(): String = "ServerSentEvent(event=$event, id=$id, data=$data)"
+    // Its type and id alone: the data holds a result's or an event's values.
+    override fun toString(): String = "ServerSentEvent(event=$event, id=$id)"
 }
 
 /**

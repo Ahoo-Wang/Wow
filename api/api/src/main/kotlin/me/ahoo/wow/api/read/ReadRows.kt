@@ -49,7 +49,7 @@ class Snapshot<out S : Any> @InternalWowApi constructor(
 
     override fun toString(): String =
         "Snapshot(ref=$ref, version=$version, scope=$scope, access=$access, deleted=$deleted, operator=$operator, " +
-            "firstEventTime=$firstEventTime, lastEventTime=$lastEventTime, state=$state, " +
+            "firstEventTime=$firstEventTime, lastEventTime=$lastEventTime, state=${state.javaClass.name}, " +
             "firstOperator=$firstOperator, schedules=$schedules)"
 
     private fun valueFields(): List<Any?> =
@@ -162,7 +162,8 @@ class CommittedEvent @InternalWowApi constructor(val name: String, val revision:
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "CommittedEvent(name=$name, revision=$revision, body=$body)"
+    // Its name and revision alone: the body holds the domain's data.
+    override fun toString(): String = "CommittedEvent(name=$name, revision=$revision)"
 
     private fun valueFields(): List<Any?> = listOf(name, revision, body)
 

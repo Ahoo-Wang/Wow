@@ -272,10 +272,11 @@ class CommandResult @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // The results by their keys alone: their values are the domain's data a decide function chose to answer.
     override fun toString(): String =
         "CommandResult(format=$format, commandId=$commandId, requestId=$requestId, " +
             "correlationId=$correlationId, ref=$ref, hop=$hop, function=$function, status=$status, " +
-            "version=$version, duplicate=$duplicate, error=$error, results=$results, derived=$derived, " +
+            "version=$version, duplicate=$duplicate, error=$error, results=${results.keys}, derived=$derived, " +
             "signalTime=$signalTime, transformedFrom=$transformedFrom, chainEnded=$chainEnded, pending=$pending)"
 
     private fun valueFields(): List<Any?> = listOf(
