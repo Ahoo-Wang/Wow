@@ -28,9 +28,8 @@ import {
   type ViewScope,
 } from '../model/index.js';
 import { isViewPanel } from '../dashboard/index.js';
-import { shape } from '../dashboard/shape.js';
 import { isPlainObject, issue } from '../filter/index.js';
-import { requireStorable } from './commandChecks.js';
+import { requireReadable, requireStorable } from './commandChecks.js';
 import type { ViewStore } from '../store/ViewStore.js';
 import type { PermissionGuard } from './permissions.js';
 import type { SummaryCache } from './summaries.js';
@@ -74,7 +73,7 @@ export async function publishCopy(
         definitionId,
         title,
         scope: 'system',
-        config: requireStorable(config),
+        config: requireStorable(requireReadable(config)),
       },
       intent: 'save-as',
     },
@@ -98,15 +97,9 @@ export async function requireSystemPanels(
 ): Promise<void> {
   if (!isSystemScope(scope) || config.kind !== 'dashboard') return;
   const named: string[] = [];
-  // A board may arrive as it was stored, with no admission run over it
-  // (`publishAsSystem` opens no runtime), so it is read as the untrusted
-  // thing a stored config is (#7897): panels that are not a list are
-  // refused as admission refuses them on `open`, and a click that is no
-  // object names no saved view.
-  const panels: unknown = config.panels;
-  if (!Array.isArray(panels))
-    throw new ViewCommandError(shape(['panels'], 'array'));
-  for (const panel of panels as unknown[]) {
+  // A board published as it was stored reaches here past `requireReadable`
+  // alone (#7897), so a click that is no object names no saved view.
+  for (const panel of config.panels) {
     if (!isViewPanel(panel)) continue;
     const click: unknown = panel.click;
     const ids = [

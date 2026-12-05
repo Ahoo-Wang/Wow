@@ -190,4 +190,92 @@ describe('publishing a stored board read as untrusted (#7897)', () => {
       issue: { code: 'dashboard.system.non-system-panels' },
     });
   });
+
+  it.each([
+    ['null', null],
+    ['missing', undefined],
+  ])(
+    'refuses a stored view whose config is %s as one it cannot read',
+    async (_name, config) => {
+      const { engine, store } = engineOver(config);
+      const create = vi.spyOn(store, 'create');
+      const found = await refusal(engine);
+      expect(found).toBeInstanceOf(ViewCommandError);
+      expect(found).toMatchObject({ issue: { code: 'config.invalid' } });
+      expect(create).not.toHaveBeenCalled();
+    },
+  );
+
+  it('still answers a board with a panel that is no object with the store’s refusal', async () => {
+    const { engine } = engineOver(
+      dashboardConfig({ panels: [null, viewPanel()] as never }),
+    );
+    expect(await refusal(engine)).toMatchObject({
+      state: { kind: 'rejected', issue: { code: 'view.write.invalid' } },
+    });
+  });
+});
+
+describe('adding a view to a stored board read as untrusted (#7897)', () => {
+  it.each([
+    [
+      'panels that are a number',
+      { ...dashboardConfig(), panels: 42 },
+      'dashboard.shape.invalid',
+    ],
+    [
+      'no panels member at all',
+      { kind: 'dashboard', columns: 24 },
+      'dashboard.shape.invalid',
+    ],
+    [
+      'no kind, its panels a number',
+      { columns: 24, panels: 42 },
+      'dashboard.shape.invalid',
+    ],
+    ['a config of null', null, 'config.invalid'],
+  ])(
+    'refuses a board with %s, naming what it found, and writes nothing',
+    async (_name, config, code) => {
+      const { engine, store } = engineOver(config);
+      const save = vi.spyOn(store, 'save');
+      const found = await engine.addToDashboard('board-1', 'sys-orders').then(
+        () => null,
+        (error: unknown) => error,
+      );
+      expect(found).toBeInstanceOf(ViewCommandError);
+      expect(found).toMatchObject({ issue: { code } });
+      expect(save).not.toHaveBeenCalled();
+    },
+  );
+
+  it('refuses a board open in a runtime whose panels are a number', async () => {
+    const { engine, store } = engineOver({ ...dashboardConfig(), panels: 42 });
+    const runtime = await engine.open('board-1');
+    const save = vi.spyOn(store, 'save');
+    await expect(
+      engine.addToDashboard('board-1', 'sys-orders'),
+    ).rejects.toMatchObject({ issue: { code: 'dashboard.shape.invalid' } });
+    expect(save).not.toHaveBeenCalled();
+    runtime.dispose();
+  });
+
+  it('still refuses saving such a board into the system views, before the system-board rule reads it', async () => {
+    const { engine, store } = engineOver({ ...dashboardConfig(), panels: 42 });
+    const runtime = await engine.open('board-1');
+    const create = vi.spyOn(store, 'create');
+    await expect(
+      engine.saveAs(runtime, { title: 'For all', scope: 'system' }),
+    ).rejects.toMatchObject({ issue: { code: 'view.config.invalid' } });
+    expect(create).not.toHaveBeenCalled();
+    runtime.dispose();
+  });
+
+  it('still adds a view to an orderly board', async () => {
+    const { engine } = engineOver(
+      dashboardConfig({ panels: [viewPanel()] as never }),
+    );
+    const saved = await engine.addToDashboard('board-1', 'sys-orders');
+    expect((saved.config as { panels: unknown[] }).panels).toHaveLength(2);
+  });
 });
