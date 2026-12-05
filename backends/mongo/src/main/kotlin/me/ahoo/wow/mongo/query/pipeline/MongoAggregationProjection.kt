@@ -183,7 +183,8 @@ internal fun derivedProject(
  * [project] or an earlier [derivedProject] stage.
  */
 private fun DerivedExpression.toDerivedDocument(windows: MongoWindows): Any = when (this) {
-    is DerivedExpression.MetricRef -> "\$$metric"
+    // In double space like the core's: an exact metric (a sum of decimals, an average) is a Decimal128 here (#7590).
+    is DerivedExpression.MetricRef -> Document("\$toDouble", "\$$metric")
 
     /**
      * A bare number is an include flag in `$project`, so constants must be pinned with `$literal`

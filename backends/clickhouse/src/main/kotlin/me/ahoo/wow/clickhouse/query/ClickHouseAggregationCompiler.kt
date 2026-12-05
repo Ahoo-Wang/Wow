@@ -20,6 +20,7 @@ import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.ComparisonOperator
 import me.ahoo.wow.api.query.DerivedExpression
 import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -29,6 +30,7 @@ import me.ahoo.wow.query.backend.GroupWindow
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.schema.QueryViolation
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.Duration
 
 /**
@@ -44,7 +46,8 @@ import java.time.Duration
  * `WHERE` or in another metric (ClickHouse resolves aliases before columns); the outer query renames, derives,
  * filters by HAVING, sorts and limits. Those own names (`__g0`, `__m0`) avoid every column of the table and every
  * alias of the query ([ClickHouseTable.ownName]): a column or an alias named like one is never replaced by it. HAVING
- * compares in IEEE double space, and a NULL metric satisfies no comparison, as the protocol says. A metric is its
+ * compares a metric as ClickHouse computed it (exactly or in doubles), and a NULL metric satisfies no comparison, as
+ * the protocol says. A metric is its
  * exact value or the query fails: an integer column's SUM and AVG never wrap, and a metric computed in floating point
  * that left the double range fails the statement instead of reaching the result as the `NULL` an empty set has.
  * Windows and dense fill are the core's (`StorageSupport` RESIDUAL): they never
@@ -337,24 +340,79 @@ internal class ClickHouseAggregationCompiler(
         is DerivedExpression.Window -> throw QueryExecutionException("Windows are computed by the core.")
     }
 
-    /** A HAVING condition over the outer query's metric aliases, in double space; NULL satisfies no comparison. */
+    /**
+     * A HAVING condition over the outer query's metric aliases; NULL satisfies no comparison. A metric is compared as
+     * ClickHouse computed it (#7590): an exact one exactly, so a sum of 2^53 + 1 is past 2^53, and a floating one in
+     * doubles.
+     */
     private fun having(expression: HavingExpression): String = when (expression) {
-        is HavingExpression.Condition -> "ifNull(${metricValue(expression.metric)} " +
-            "${ClickHouseFilterCompiler.comparison(expression.operator)} ${expression.value.sqlLiteral()}, 0)"
-        is HavingExpression.Between -> "ifNull(${metricValue(expression.metric)} BETWEEN " +
-            "${expression.lower.sqlLiteral()} AND ${expression.upper.sqlLiteral()}, 0)"
-        is HavingExpression.In -> expression.values.joinToString(
-            ", ",
-            "ifNull(${metricValue(expression.metric)} IN (",
-            "), 0)",
-        ) { it.sqlLiteral() }
+        is HavingExpression.Condition ->
+            "ifNull(${compared(expression.metric, expression.operator, expression.value)}, 0)"
+        is HavingExpression.Between -> "ifNull(${compared(expression.metric, ComparisonOperator.GTE, expression.lower)}" +
+            " AND ${compared(expression.metric, ComparisonOperator.LTE, expression.upper)}, 0)"
+        is HavingExpression.In -> expression.values.joinToString(" OR ", "ifNull(", ", 0)") {
+            compared(expression.metric, ComparisonOperator.EQ, it)
+        }
         is HavingExpression.IsNull ->
-            "${if (expression.negated) "isNotNull" else "isNull"}(${metricValue(expression.metric)})"
+            "${if (expression.negated) "isNotNull" else "isNull"}(${quoteIdentifier(expression.metric)})"
         is HavingExpression.And -> expression.operands.joinToString(" AND ", "(", ")", transform = ::having)
         is HavingExpression.Or -> expression.operands.joinToString(" OR ", "(", ")", transform = ::having)
     }
 
-    private fun metricValue(alias: String): String = "toFloat64(${quoteIdentifier(alias)})"
+    /**
+     * The metric [alias] [operator] [operand]. A floating metric meets the operand's double. An exact metric holds
+     * [exactScale] fraction digits, so the operand is first rounded to them toward the operator's side: `> 1.5` of a
+     * count is `> 1`, and `>= 1.5` is `>= 2`; an operand no value of the metric equals is equal to none. Rounded, the
+     * operand has the metric's own scale: ClickHouse never scales the metric up to compare, which past 76 digits
+     * overflows and answers wrong.
+     */
+    private fun compared(alias: String, operator: ComparisonOperator, operand: Double): String {
+        val metric = quoteIdentifier(alias)
+        val sign = ClickHouseFilterCompiler.comparison(operator)
+        val scale = exactScale(alias) ?: return "$metric $sign ${operand.sqlLiteral()}"
+        val exact = BigDecimal.valueOf(operand)
+        val floor = exact.setScale(scale, RoundingMode.FLOOR)
+        val ceiling = exact.setScale(scale, RoundingMode.CEILING)
+        val held = floor.compareTo(exact) == 0
+        return when (operator) {
+            ComparisonOperator.GT, ComparisonOperator.LTE -> "$metric $sign ${floor.exactOperand(operand)}"
+            ComparisonOperator.GTE, ComparisonOperator.LT -> "$metric $sign ${ceiling.exactOperand(operand)}"
+            ComparisonOperator.EQ -> if (held) "$metric $sign ${floor.exactOperand(operand)}" else "0"
+            ComparisonOperator.NE -> if (held) "$metric $sign ${floor.exactOperand(operand)}" else "isNotNull($metric)"
+        }
+    }
+
+    /**
+     * The fraction digits of the metric [alias] when ClickHouse computes it exactly: none for a count, a distinct count,
+     * or a SUM, MIN or MAX of an integer column, a Decimal column's own for one of it; null for a metric computed in
+     * floating point (an average, a spread, a percentile, a Float column's, an expression's, a derived metric).
+     */
+    private fun exactScale(alias: String): Int? = when (val metric = query.metrics.first { it.alias == alias }) {
+        is AggregationMetric.Count, is AggregationMetric.DistinctCount -> 0
+        is AggregationMetric.Numeric -> {
+            val column = (metric.expression as? AggregationExpression.Field)?.field?.let(filters::columnOf)
+            when {
+                column == null || metric.function !in EXACT_FUNCTIONS -> null
+                column.family == ClickHouseTypeFamily.INTEGER -> 0
+                else -> column.decimal?.second
+            }
+        }
+        else -> null
+    }
+
+    /**
+     * An operand rounded to an exact metric's scale: an `Int256` at scale 0, a `Decimal256` at that scale otherwise; past
+     * what they hold, beyond every value of the metric, the [original] double, whose order is then the same.
+     */
+    private fun BigDecimal.exactOperand(original: Double): String {
+        val integral = precision() - scale()
+        return when {
+            scale() == 0 && unscaledValue().bitLength() < MAX_BITS -> "toInt256('${toPlainString()}')"
+            scale() > 0 && maxOf(integral, 1) + scale() <= DECIMAL256_DIGITS ->
+                "toDecimal256('${toPlainString()}', ${scale()})"
+            else -> original.sqlLiteral()
+        }
+    }
 
     private companion object {
         const val PERCENT = 100.0
@@ -366,6 +424,9 @@ internal class ClickHouseAggregationCompiler(
 
         /** The digits a `Decimal256` holds. */
         const val DECIMAL256_DIGITS = 76
+
+        /** The functions ClickHouse computes in an integer or Decimal column's own type. */
+        val EXACT_FUNCTIONS = setOf(AggregationFunction.SUM, AggregationFunction.MIN, AggregationFunction.MAX)
         val DECIMAL_WIDTHS = listOf(32 to 9, 64 to 18, 128 to 38, 256 to DECIMAL256_DIGITS)
 
         /** The digits of a power of two by its bits. */

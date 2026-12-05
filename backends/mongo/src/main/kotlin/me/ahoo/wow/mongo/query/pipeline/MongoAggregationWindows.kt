@@ -44,15 +44,17 @@ internal class MongoWindows(private val query: AggregationQuery) {
     fun stages(): List<Bson> = windows.flatMap { window ->
         val field = field(window)
         val metric = "\$${window.metric}"
+        // A total or running window adds in double space like the core's; a rank orders the metric as it is (#7590).
+        val number = Document("\$toDouble", metric)
         when (window) {
-            is DerivedExpression.Total -> summed(field, metric, partition(window.within), sortBy = null, frame = null)
+            is DerivedExpression.Total -> summed(field, number, partition(window.within), sortBy = null, frame = null)
             is DerivedExpression.Running -> {
                 val sortBy = runningOrder(window)
                 val frame = listOf<Any>(window.frame?.let { -(it - 1) } ?: "unbounded", "current")
                 if (window.function == RunningFunction.AVG) {
-                    listOf(windowFields(partition(window.within), sortBy, field, average(metric, frame)))
+                    listOf(windowFields(partition(window.within), sortBy, field, average(number, frame)))
                 } else {
-                    summed(field, metric, partition(window.within), sortBy, frame)
+                    summed(field, number, partition(window.within), sortBy, frame)
                 }
             }
             is DerivedExpression.Rank -> ranked(field, window, metric)
@@ -66,7 +68,7 @@ internal class MongoWindows(private val query: AggregationQuery) {
     /** A sum, NULL when no value in the frame is one: `$sum` alone answers 0 for a frame of NULLs. */
     private fun summed(
         field: String,
-        metric: String,
+        metric: Any,
         partition: Document?,
         sortBy: Document?,
         frame: List<Any>?
@@ -82,7 +84,7 @@ internal class MongoWindows(private val query: AggregationQuery) {
         )
     }
 
-    private fun average(metric: String, frame: List<Any>): Document =
+    private fun average(metric: Any, frame: List<Any>): Document =
         Document("\$avg", metric).append("window", Document("documents", frame))
 
     /**
