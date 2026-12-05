@@ -158,8 +158,12 @@ internal class MongoSequencer(
         )
     }
 
-    /** One block of this node: its range, where it allocates next, and its sequences not settled yet. */
-    private class Block(val from: Long, val to: Long, val collections: Set<String>) {
+    /**
+     * One block of this node: its range, where it allocates next, and its sequences not settled yet. [reservedFor] is
+     * the collection whose append reserved it, which that append made sure of first ([MongoLogCollections.writable]);
+     * it is kept in memory alone, the counter's list recording [collections] only.
+     */
+    private class Block(val from: Long, val to: Long, val collections: Set<String>, val reservedFor: String) {
         var next = from
         var closed = false
         val pending = TreeSet<Long>()
@@ -195,7 +199,8 @@ internal class MongoSequencer(
                     // the current block and the list as they were.
                     // The current block among them when it is used up and settled, as it usually is by now.
                     val done = finished + retired.filter { it.done } + listOfNotNull(current?.takeIf { it.done })
-                    val fresh = reserve(registered() + collection, done, if (exact) 1L else blockSize, deadline)
+                    val size = if (exact) 1L else blockSize
+                    val fresh = reserve(registered() + collection, collection, done, size, deadline)
                     closing = current?.let(::retire)
                     // Every done block was taken out, the current one too when it was: none is left in `retired`.
                     finished.clear()
@@ -225,15 +230,21 @@ internal class MongoSequencer(
             return closingOf(block)
         }
 
-        private fun closingOf(block: Block) = Closing(partition, block.next, block.to, block.collections.first())
+        /**
+         * The closing of [block]'s remainder, into the collection its append reserved it for: one this process made
+         * sure of, so under `ddl: none` it exists with its unique keys, where the first collection the block names may
+         * be one the registry lists that does not exist, which the closing's insert would create without them (#8067).
+         */
+        private fun closingOf(block: Block) = Closing(partition, block.next, block.to, block.reservedFor)
 
         /**
-         * Reserves the next block of [size] sequences for [collections], and takes this node's [done] blocks out of the
-         * list in the same update, each by its node and first sequence: a round trip of the append, within its bound
-         * ([deadline]).
+         * Reserves the next block of [size] sequences for [collections], by an append to [reservedFor], one of them,
+         * and takes this node's [done] blocks out of the list in the same update, each by its node and first sequence:
+         * a round trip of the append, within its bound ([deadline]).
          */
         private fun reserve(
             collections: Collection<String>,
+            reservedFor: String,
             done: List<Block>,
             size: Long,
             deadline: AppendDeadline,
@@ -261,7 +272,7 @@ internal class MongoSequencer(
                 "Partition $partition has no counter, or fewer than $size sequences left below " +
                     "${MongoEventLog.MAX_SEQUENCE}, the highest a position holds."
             }.getLong(MongoEventLog.SEQUENCE)
-            return Block(to - size + 1, to, names.toSet())
+            return Block(to - size + 1, to, names.toSet(), reservedFor)
         }
 
         /** [listed] less this node's [done] blocks, each named by its node and first sequence. */
@@ -342,7 +353,11 @@ internal class MongoSequencer(
     /** A sequence for one append, and the remainder of the block it replaced, to be closed first. */
     class Allocation(val partition: Int, val sequence: Long, val closing: Closing?)
 
-    /** A block's remainder that no sequence was allocated from: written as one range placeholder, it is final. */
+    /**
+     * A block's remainder that no sequence was allocated from: written as one range placeholder, it is final. Its
+     * [collection] is the one the block was reserved for, which its append made sure of; the tails read every
+     * collection the log knows, so any of them lets them pass.
+     */
     class Closing(val partition: Int, val from: Long, val to: Long, val collection: String)
 
     /** An open block of the counter's list ([holding] finds the one that holds a sequence). */

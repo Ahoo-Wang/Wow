@@ -233,6 +233,29 @@ class MongoSequencerTest {
     }
 
     @Test
+    fun `every closing names the collection its block was reserved for, not the first one the registry lists`() {
+        // Under ddl none the registry may list item, which does not exist: a closing there would create it (#8067).
+        // The block's own collection in the middle of what it names, neither its first nor its last.
+        val listed = { listOf(ITEM, ORDER, CART) }
+        val closings = ArrayList<MongoSequencer.Closing?>()
+        fun node() = MongoSequencer(counters, NODE, BLOCK, 1).also {
+            it.allocate(0, ORDER, 0, false, AppendDeadline(APPEND_MILLIS), listed)
+        }
+        // A hand-off, and the tail's close again of a closing not written.
+        node().let { sequencer ->
+            closings += sequencer.handOff(0)
+            val block = MongoSequencer.OpenBlock(NODE, reserved - BLOCK + 1, reserved, listOf(ITEM, ORDER, CART))
+            closings += (sequencer.resolve(0, reserved - 1, listOf(block)) as MongoSequencer.Resolution.Close).closing
+        }
+        // The tail's close at once, another node's block past this one, and an append without the lease.
+        closings += node().unallocated(0, reserved)
+        closings += node().overtaken(0, reserved + 1)
+        closings += node().allocate(0, ORDER, 0, true, AppendDeadline(APPEND_MILLIS), listed).closing
+
+        closings.map { it?.collection }.assert().containsExactly(ORDER, ORDER, ORDER, ORDER, ORDER)
+    }
+
+    @Test
     fun `a block holds at least one sequence`() {
         assertThrownBy<IllegalArgumentException> { MongoSequencer(counters, NODE, 0, 1) }
     }

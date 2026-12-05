@@ -292,17 +292,29 @@ internal class MongoLogCollections(
     }
 
     /**
-     * Whether a placeholder may be inserted into the collection named [name]: under `ddl: none`, only one that exists
-     * with its unique keys ([sealRefusal]); a failure of that check answers no.
+     * Why a placeholder may not be inserted into the collection named [name]: under `ddl: none`, one that does not
+     * exist or lacks a unique key ([sealRefusal]), or whose check failed, which is then not written either; null when
+     * it may.
      */
-    fun mayInsert(name: String): Boolean = try {
-        sealRefusal(listOf(name)) == null
+    fun insertRefusal(name: String): String? = try {
+        sealRefusal(listOf(name))
     } catch (
         @Suppress("TooGenericExceptionCaught") // Whatever failed the check, the collection is not written.
         failure: RuntimeException,
     ) {
-        false
+        "The check of the unique keys of $name failed (${failure.message})."
     }
+
+    /** Whether a placeholder may be inserted into the collection named [name] ([insertRefusal]). */
+    fun mayInsert(name: String): Boolean = insertRefusal(name) == null
+
+    /**
+     * Where an operator inserts a placeholder that repairs a sequence (Operate › MongoDB): the first collection this
+     * log knows that may take one ([mayInsert]), since under `ddl: none` an insert into one that does not exist would
+     * create it without its unique keys (#8067); described when none may.
+     */
+    fun repairInto(): String = known().firstOrNull { mayInsert(it.name) }?.name
+        ?: "a log collection of $context that exists with its unique keys"
 
     /** The aggregate collections this log knows: the registry as last read, and the ones it made sure of since. */
     fun known(): List<AggregateCollection> =
