@@ -640,7 +640,7 @@ type CartesianGap = {
 } | {
     kind: 'average' | 'median';
     metric: string;
-    gap: 'split' | 'shares' | 'none-measured';
+    gap: 'split' | 'shares' | 'none-measured' | 'not-additive';
 };
 
 // @public
@@ -2507,6 +2507,7 @@ const enCatalogue: {
     'label.chart.gap.shares': string;
     'label.chart.gap.statistic-split': string;
     'label.chart.gap.none-measured': string;
+    'label.chart.gap.statistic-not-additive': string;
     'label.chart.log-refused': string;
     'label.chart.crowded': string;
     'label.chart.other': string;

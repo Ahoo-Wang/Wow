@@ -44,6 +44,8 @@ export const chartReadingMessages = {
   'label.chart.gap.statistic-split':
     'a split draws a line per value, and an average or median line is drawn on an unsplit chart only.',
   'label.chart.gap.none-measured': 'there is no measured value to take it of.',
+  'label.chart.gap.statistic-not-additive':
+    'an average adds up its points, and these are amounts in different currencies.',
   // Said over a chart whose saved log scale its values cannot take.
   'label.chart.log-refused':
     '{axis} is drawn on a linear scale: it holds 0 or a negative number, which a log scale has no place for.',

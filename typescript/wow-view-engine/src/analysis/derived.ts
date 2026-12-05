@@ -518,7 +518,8 @@ function readServerLine(
 /**
  * Something the spec asked the chart to draw that the kernel left out, and
  * why: a derived line (`DerivedGap`), or a statistic reference line over a
- * split or over no measured value.
+ * split, over a chart of shares, over no measured value, or — an average —
+ * over rows in different currencies (`not-additive`, `placeLines`).
  */
 export type CartesianGap =
   | {
@@ -531,5 +532,5 @@ export type CartesianGap =
   | {
       kind: 'average' | 'median';
       metric: string;
-      gap: 'split' | 'shares' | 'none-measured';
+      gap: 'split' | 'shares' | 'none-measured' | 'not-additive';
     };

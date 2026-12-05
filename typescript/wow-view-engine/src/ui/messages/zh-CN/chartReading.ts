@@ -39,6 +39,8 @@ export const chartReadingZhCN = {
   'label.chart.gap.statistic-split':
     '拆分后每个值一条线，平均线与中位线只画在不拆分的图上。',
   'label.chart.gap.none-measured': '没有量到的值可算。',
+  'label.chart.gap.statistic-not-additive':
+    '平均值要把各点加起来，这些却是不同币种的金额。',
   'label.chart.log-refused':
     '{axis}按线性刻度画：轴上有 0 或负数，对数刻度放不下。',
   'label.chart.crowded': '超过 {slots} 条，颜色会重复，建议改用热力图或表格。',

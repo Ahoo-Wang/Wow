@@ -706,6 +706,8 @@ wow-generator 生成的 TypeScript 客户端按 Kotlin 契约的命名给错误�
 
 **未写名字的字段以标题作表头。** 视图定义没有给字段写 `label` 时，视图引擎现在先用查询描述符里该字段的 `title`（服务在状态属性上声明的 `@Summary`，属性没有声明时取其类型上的）为它命名，再用说明，再用路径；`defineDataset` 也这样为每一列命名。原先靠说明作未命名字段表头的控制台，在服务声明了标题之后会显示标题。要保留自己的表头，请给字段写 `label`；准入仍会记下每个未命名的字段（`definition.field.unlabelled`）。
 
+**wow-view-engine：跨币种金额的平均参考线不再画出。** 金额的币种由每条记录自己持有时，若图表平均参考线所读的各行各自只有一种币种、却不是同一种（美元的一天挨着日元的一天），这条线不再画出：图表在上方说明原因，线的缺口读作 `{ kind: 'average', gap: 'not-additive' }`。中位线照旧画出。`CartesianGap` 的参考线成员（`kind: 'average' | 'median'`）的 `gap` 多了 `'not-additive'`：对这个 `gap` 做穷尽 `switch` 的宿主要为它加一个分支。原因用新的消息键 `label.chart.gap.statistic-not-additive` 说出：宿主自己的消息里没有这个键时显示内置的英文句子，因为宿主的消息合并在引擎的措辞之上；写成 `MessageOverrides` 的覆盖照旧编译，类型写成 `Record<MessageKey, string>` 的整份目录要补上这个键。存储的视图与配置不变。
+
 ### Chart {#the-chart}
 
 服务的构建现在可以渲染它的 Kubernetes 清单：`wow { kubernetes { values.from(…); namespace = … } }` 让 `generateWowKubernetes` 进入 `assemble`，它把插件自带的 `wow-service` chart 渲染成纯 YAML 的 Kustomize base，即 `build/wow/k8s/`，供 `kubectl apply -k` 使用（[配合 Kustomize](./kubernetes#with-kustomize)）。没有任何破坏：安装 chart 的部署无需改动，没有写 values 的构建什么也不渲染。写了 values 的构建第一次渲染时把 Helm v4.3.1 获取到 Gradle 用户目录；`wow.helm.mirror` 与 `wow.helm.executable` 供无法访问 `get.helm.sh` 的构建使用。原先用 `helm template` 手工渲染 chart 的部署，可以改为在构建里写明同样的 values 文件。

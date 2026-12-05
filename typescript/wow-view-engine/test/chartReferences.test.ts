@@ -199,7 +199,7 @@ describe('reference statistics', () => {
       ...shaped(config({}, { type: 'bar' })),
       chart: 'bar' as const,
     };
-    expect(placeLines(spec, bars).gaps).toEqual([
+    expect(placeLines(spec, bars, config({}), []).gaps).toEqual([
       { kind: 'average', metric: 'orders', gap: 'shares' },
     ]);
 
@@ -216,6 +216,8 @@ describe('reference statistics', () => {
           ...bars,
           points: [{ x: 1, values: { orders: 0 }, filled: ['orders'] }],
         },
+        config({}),
+        [],
       ).gaps,
     ).toEqual([{ kind: 'average', metric: 'orders', gap: 'none-measured' }]);
   });
