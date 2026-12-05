@@ -156,7 +156,12 @@ internal class MongoLogAppender(
                 AppendOutcome.Unknown(failure)
             }
             written = written || settled.mayHaveCommitted()
-            if (settled !is AppendOutcome.Committed) failed[stream.ref] = notAppendedAfter(stream, settled)
+            if (settled is AppendOutcome.Committed) {
+                // Committed behind one of its aggregate left unknown: the next follows it, not the one before.
+                failed.remove(stream.ref)
+            } else {
+                failed[stream.ref] = notAppendedAfter(stream, settled)
+            }
             settled
         }
     }
@@ -241,11 +246,14 @@ internal class MongoLogAppender(
             @Suppress("TooGenericExceptionCaught")
             failure: RuntimeException,
         ) {
-            // The insert that failed wrote nothing: no member without an outcome lands now.
-            members.filter { outcomes[it.index] == null && it !in gaps }.forEach { gaps.add(it, GAP_FAILED) }
+            // The insert that failed wrote nothing: no member without an outcome lands now. Those already in [gaps]
+            // (held behind one of their aggregate that did not commit, or read as not landed) no write carried: they
+            // keep no outcome, answered as such ([appendGroup]); the others, not tried, are unknown.
+            val untried = members.filter { outcomes[it.index] == null && it !in gaps }
+            untried.forEach { gaps.add(it, GAP_FAILED) }
             gaps.write()
             if (outcomes.none { it.mayHaveCommitted() }) throw failure
-            members.filter { outcomes[it.index] == null }.forEach { outcomes[it.index] = AppendOutcome.Unknown(failure) }
+            untried.forEach { outcomes[it.index] = AppendOutcome.Unknown(failure) }
             return
         }
         gaps.write()
@@ -364,9 +372,9 @@ internal class MongoLogAppender(
      * Whether the driver may have sent [members]' `insertMany` in more than one batch, so that a later batch's failure,
      * which it throws alone, leaves the batches before it written: more than one member, and more of them than
      * [SPLIT_MEMBERS] or more encoded bytes than [SPLIT_BYTES]. Both are below every limit at which the driver cuts a
-     * batch, whatever the server answers: the batch count it falls back to (1000), and the message size past which it
-     * cuts an insert's documents, the server's largest document (16 MiB), or 2 MiB on a client that encrypts. The
-     * documents are encoded only here, once the insert failed.
+     * batch, whatever the server answers: the batch count a connection falls back to (512), and the message size past
+     * which it cuts an insert's documents, the server's largest document (16 MiB), or 2 MiB on a client that encrypts.
+     * The documents are encoded only here, once the insert failed.
      */
     private fun maySplit(collection: AggregateCollection, members: List<Member>): Boolean {
         if (members.size <= 1) return false
@@ -627,10 +635,10 @@ internal class MongoLogAppender(
 }
 
 /**
- * The members of an `insertMany` past which the driver may cut it in batches: the batch count it falls back to when a
- * server does not give `maxWriteBatchSize` (`MessageSettings`, 1000); servers give 100,000.
+ * The members of an `insertMany` past which the driver may cut it in batches: the batch count a connection falls back
+ * to when a server does not give `maxWriteBatchSize` (`ConnectionDescription`, 512); MongoDB servers give 100,000.
  */
-private const val SPLIT_MEMBERS = 1000
+private const val SPLIT_MEMBERS = 512
 
 /**
  * The encoded bytes of an `insertMany`'s documents past which the driver may cut it in batches, half the least size

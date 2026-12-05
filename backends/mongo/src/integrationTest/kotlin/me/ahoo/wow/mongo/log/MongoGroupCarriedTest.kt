@@ -129,6 +129,77 @@ class MongoGroupCarriedTest : MongoLogFixtures() {
             reads.get().assert().isZero()
         }
 
+    @Test
+    fun `a stream held behind a refused one is a conflict, though a later round failed after a commit`(): Unit =
+        runBlocking {
+            // F commits in its collection; in the next, D v1 is refused (another node took it), D v2 held, and the
+            // round after them, E's, fails: D v2, which no write carried, is answered by D v1's refusal, E unknown.
+            val context = MongoLogFixture.newContext()
+            val first = AggregateType(context, "first")
+            val order = AggregateType(context, "order")
+            val other = MongoLogFixture.log(1, context)
+            val client = faulty(many = { documents, insert ->
+                val ids = documents.map { it.getString(MongoEventLog.AGGREGATE_ID) }
+                if (ids == listOf("e")) throw MongoException(QUOTA_EXCEEDED, "refused")
+                if ("d" in ids) {
+                    // Another node takes D v1 once this group is sequenced, before its insert.
+                    runBlocking { other.append(stream("d", 1, aggregate = order)) }
+                        .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                }
+                insert(documents)
+            })
+            val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
+            val group = listOf(
+                stream("f", 1, aggregate = first),
+                stream("d", 1, aggregate = order),
+                stream("d", 2, aggregate = order),
+                stream("e", 1, aggregate = order),
+            )
+
+            val outcomes = log.appendAll(group.map { Append.of(it) })
+
+            outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            outcomes[1].assert().isInstanceOf(AppendOutcome.Conflict::class.java)
+            outcomes[2].assert().isEqualTo(outcomes[1])
+            outcomes[3].assert().isInstanceOf(AppendOutcome.Unknown::class.java)
+        }
+
+    @Test
+    fun `a stream behind a committed one of its aggregate follows it, though one before that is unknown`(): Unit =
+        runBlocking {
+            // A cut insert landed A v1 and v2: the read of v1 fails, v2 is read as landed, v3 did not land and goes
+            // alone behind v2, never answered by v1's unknown outcome.
+            val context = MongoLogFixture.newContext()
+            val order = AggregateType(context, "order")
+            val inserted = AtomicBoolean()
+            val failed = AtomicBoolean()
+            val client = faulty(
+                many = { documents, insert ->
+                    if (documents.size > 1 && documents.none { it.containsKey(MongoEventLog.GAP) }) {
+                        inserted.set(true)
+                        insert(documents.take(2))
+                        throw MongoException(QUOTA_EXCEEDED, "refused")
+                    }
+                    insert(documents)
+                },
+                find = {
+                    if (inserted.get() && failed.compareAndSet(false, true)) {
+                        throw MongoException(QUOTA_EXCEEDED, "failed once after a write")
+                    }
+                },
+            )
+            val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
+            val group = (1..3).map { large(stream("a", it, aggregate = order)) }
+
+            val outcomes = log.appendAll(group.map { Append.of(it) })
+
+            failed.get().assert().isTrue()
+            outcomes[0].assert().isInstanceOf(AppendOutcome.Unknown::class.java)
+            outcomes[1].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            outcomes[2].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            log.read(group[0].ref).toList().map { it.version }.assert().containsExactly(1, 2, 3)
+        }
+
     /**
      * [context]'s log whose group inserts of more than one stream write their first [landed] documents and then fail
      * with a server error the driver does not take as a write of unknown outcome, as a cut insert's later batch does.

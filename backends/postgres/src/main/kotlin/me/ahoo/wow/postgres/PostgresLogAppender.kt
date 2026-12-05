@@ -221,6 +221,12 @@ internal class PostgresLogAppender(
         } catch (failure: SQLException) {
             val outcome = unsentOrOutcome(failure, sent)
             group.map { unwritableOf(it, refusals) ?: outcome }
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Once sent, whatever failed, the statement may have committed.
+            failure: Exception,
+        ) {
+            val outcome = unknownIfSent(failure, sent)
+            group.map { unwritableOf(it, refusals) ?: outcome }
         }
     }
 
@@ -452,6 +458,10 @@ internal class PostgresLogAppender(
      */
     private fun unsentOrOutcome(failure: SQLException, sent: Boolean): AppendOutcome =
         if (!sent) throw failure else outcomeOf(failure)
+
+    /** [failure], not PostgreSQL's, thrown while nothing was sent, else unknown: the statement may have committed. */
+    private fun unknownIfSent(failure: Exception, sent: Boolean): AppendOutcome =
+        if (!sent) throw failure else AppendOutcome.Unknown(failure)
 
     /**
      * The outcome of an append that failed with [failure]: [AppendOutcome.Rejected] when PostgreSQL refused a value of

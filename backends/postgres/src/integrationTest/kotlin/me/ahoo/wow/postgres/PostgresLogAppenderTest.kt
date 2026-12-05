@@ -118,6 +118,18 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
         }
 
     @Test
+    fun `a group whose statement fails once sent, whatever it throws, is unknown for every stream`(): Unit =
+        runBlocking {
+            // Not an SQLException, in the call's first chunk: once its statement was sent it may have committed.
+            val context = PostgresFixture.newContext()
+            val defect = RuntimeException("The driver's hook failed.")
+            val log = log(context) { sql -> defect.takeIf { sql.startsWith(GROUP_STATEMENT) } }
+            val order = AggregateType(context, "order")
+            val outcomes = log.appendAll((1..3).map { Append.of(stream(order.ref("tenant", "a$it"), 1)) })
+            outcomes.forEach { (it as AppendOutcome.Unknown).cause.assert().isSameAs(defect) }
+        }
+
+    @Test
     fun `a group PostgreSQL ends a deadlock with is appended one by one, and commits`(): Unit = runBlocking {
         val context = PostgresFixture.newContext()
         val log = log(context) { sql -> deadlock().takeIf { sql.startsWith(GROUP_STATEMENT) } }
@@ -484,12 +496,12 @@ class PostgresLogAppenderTest : PostgresLogFixtures() {
      * A log of [context] with one partition, its table of `order` made sure of, over connections whose statements
      * fail with what [failureOf] gives for their SQL when they run, and run when it gives null.
      */
-    private fun log(context: String, failureOf: (String) -> SQLException?): PostgresEventLog {
+    private fun log(context: String, failureOf: (String) -> Exception?): PostgresEventLog {
         PostgresFixture.log(1, context, listOf("order"))
         return PostgresEventLog(failing(PostgresFixture.dataSource, failureOf), context, 1)
     }
 
-    private fun failing(target: DataSource, failureOf: (String) -> SQLException?): DataSource =
+    private fun failing(target: DataSource, failureOf: (String) -> Exception?): DataSource =
         proxy(DataSource::class.java, target) { name, _ ->
             if (name != "getConnection") return@proxy null
             val connection = target.connection
