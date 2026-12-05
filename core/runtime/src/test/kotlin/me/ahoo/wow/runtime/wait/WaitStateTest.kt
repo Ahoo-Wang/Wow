@@ -136,9 +136,10 @@ class WaitStateTest {
     fun `a later hop carries the results its command answered at COMMITTED, even when it came first`() {
         val state = WaitState(listOf(snapshot), "root")
         val done = result("root", snapshot, snapshotFunction)
-        // The snapshot's signal ends the wait before the commit's own result is offered, as a fast subscription may.
-        state.offer(done)!!.assert().containsExactly(done)
-        state.offer(result("root", committed).copyWith(results = mapOf("price" to 5)))
+        // The snapshot's signal comes before the commit's own result, as a fast subscription's may: it waits for it
+        // (#7896), and ends the wait once the commit came.
+        state.offer(done)!!.assert().isEmpty()
+        state.offer(result("root", committed).copyWith(results = mapOf("price" to 5)))!!.assert().containsExactly(done)
         state.carry(done).results.assert().isEqualTo(mapOf("price" to 5))
         // Its own results, a result at COMMITTED, and another command's are left as they are.
         val own = done.copyWith(results = mapOf("price" to 6))
@@ -193,10 +194,13 @@ class WaitStateTest {
     @Test
     fun `each derived command's result is emitted as it settles, the hop completing with the last`() {
         val state = WaitState(listOf(saga, snapshot), "root")
+        state.offer(result("root", committed))!!.assert().isEmpty()
         state.offer(result("root", saga, sagaFunction, derived = listOf("d-1", "d-2", "d-3")))!!
             .map { it.commandId }.assert().containsExactly("root")
         state.offer(result("d-2", committed))!!.assert().isEmpty()
         state.offer(result("d-2", snapshot, snapshotFunction))!!.map { it.commandId }.assert().containsExactly("d-2")
+        state.offer(result("d-1", committed))!!.assert().isEmpty()
+        state.offer(result("d-3", committed))!!.assert().isEmpty()
         state.offer(result("d-1", snapshot, snapshotFunction))!!.map { it.commandId }.assert().containsExactly("d-1")
         state.outcome.assert().isNull()
         // A timeout now reports the saga's hop: the last hop completed.
@@ -209,6 +213,7 @@ class WaitStateTest {
     @Test
     fun `a command reaching its hop again through another function is emitted once`() {
         val state = WaitState(listOf(saga, snapshot), "root")
+        listOf("root", "d-1", "d-2").forEach { state.offer(result(it, committed)) }
         state.offer(result("root", saga, sagaFunction, derived = listOf("d-1", "d-2")))
         state.offer(result("d-1", snapshot, snapshotFunction))!!.map { it.commandId }.assert().containsExactly("d-1")
         val other = FunctionInfo(FunctionKind.SYSTEM, "shop", "snapshot", "other")
@@ -222,6 +227,7 @@ class WaitStateTest {
     fun `a saga hop of several commands emits each and derives from all of them`() {
         val second = Hop.handled("stock.saga", "shop")
         val state = WaitState(listOf(saga, second, committed), "root")
+        listOf("root", "d-1", "d-2").forEach { state.offer(result(it, committed)) }
         state.offer(result("root", saga, sagaFunction, derived = listOf("d-1", "d-2")))
         state.offer(result("d-1", second, sagaFunction, derived = listOf("e-1")))!!
             .map { it.derived }.assert().containsExactly(listOf("e-1"))
@@ -244,6 +250,7 @@ class WaitStateTest {
     @Test
     fun `a saga deriving nothing ends the chain early, at its own hop, naming the hops not reached (D212)`() {
         val state = WaitState(listOf(saga, committed, snapshot), "root")
+        state.offer(result("root", committed))
         val ended = state.offer(result("root", saga, sagaFunction))!!.single()
         ended.hop.assert().isEqualTo(saga)
         ended.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
@@ -257,6 +264,7 @@ class WaitStateTest {
     fun `a saga hop of several commands deriving nothing ends the chain with its last command's result`() {
         val second = Hop.handled("payment.saga", "shop")
         val state = WaitState(listOf(saga, committed, second, committed), "root")
+        state.offer(result("root", committed))
         state.offer(result("root", saga, sagaFunction, derived = listOf("d-1", "d-2")))
         state.offer(result("d-1", committed))
         state.offer(result("d-2", committed))
@@ -283,6 +291,7 @@ class WaitStateTest {
         val second = Hop.handled("payment.saga", "shop")
         val other = FunctionInfo(FunctionKind.SAGA, "stock", "picker", "saga")
         val state = WaitState(listOf(saga, committed, second, committed), "root")
+        state.offer(result("root", committed))
         state.offer(result("root", saga, sagaFunction, derived = listOf("d-1", "d-2")))
         state.offer(result("d-1", committed))
         state.offer(result("d-2", committed))
@@ -299,12 +308,14 @@ class WaitStateTest {
     @Test
     fun `a chain that reaches its last hop is not marked as ended early`() {
         val state = WaitState(listOf(saga, committed), "root")
+        state.offer(result("root", committed))
         state.offer(result("root", saga, sagaFunction, derived = listOf("d-1")))
         val done = state.offer(result("d-1", committed))!!.single()
         done.chainEnded.assert().isFalse()
         done.pending.assert().isEmpty()
         // A saga as the plan's last hop ends the plan, whatever it derived.
         val last = WaitState(listOf(saga), "root")
+        last.offer(result("root", committed))
         last.offer(result("root", saga, sagaFunction))!!.single().chainEnded.assert().isFalse()
     }
 
@@ -313,6 +324,7 @@ class WaitStateTest {
         val state = WaitState(listOf(saga, committed), "root")
         val failed = result("d-1", committed, error = ErrorInfo("stock.out", "none left"))
         state.offer(failed)!!.assert().isEmpty()
+        state.offer(result("root", committed))!!.assert().isEmpty()
         state.offer(
             result("root", saga, sagaFunction, derived = listOf("d-1", "d-2"))
         )!!.last().assert().isEqualTo(failed)
@@ -325,6 +337,7 @@ class WaitStateTest {
         val registry = WaitRegistry()
         val waiting = checkNotNull(registry.register("w-1", listOf(saga, committed), "root"))
         val sagaDone = result("root", saga, sagaFunction, derived = listOf("d-1", "d-2"))
+        registry.signal(WaitSignal(waitId = "w-1", result = result("root", committed))).assert().isTrue()
         registry.signal(WaitSignal(waitId = "w-1", result = sagaDone)).assert().isTrue()
         registry.signal(WaitSignal(waitId = "w-1", result = sagaDone)).assert().isFalse()
         registry.signal(WaitSignal(waitId = "w-1", result = result("d-1", committed))).assert().isTrue()
