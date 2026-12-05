@@ -55,8 +55,15 @@ const ZONES = [
 
 /** Whether the compiler, in `zone`, sends a range that ends before it starts. */
 const invertedIn = (value: DateTimeFilterValue, zone: string) => {
-  const range = resolveDateTimeRange(value, new Date(0), zone);
-  return Date.parse(range.to!) < Date.parse(range.from!);
+  try {
+    const range = resolveDateTimeRange(value, new Date(0), zone);
+    return (
+      range.to !== undefined && Date.parse(range.to) < Date.parse(range.from!)
+    );
+  } catch {
+    // A bound past what a `Date` holds: the compiler sends nothing there.
+    return false;
+  }
 };
 
 const absolute = (
@@ -109,8 +116,53 @@ const ROWS: Row[] = [
   },
 ];
 
-/** What stays refused. */
+/** What holds beside them: what stays refused, and what is a range. */
 const GUARDS: Row[] = [
+  {
+    name: 'a fixed start before a wall-clock end, a range everywhere',
+    value: absolute('2026-01-01T00:00Z', '2026-01-01T08:00'),
+    expected: [],
+  },
+  {
+    name: 'a fixed start a wall-clock end passes only far east',
+    value: absolute('2026-01-01T20:00Z', '2026-01-01T08:00'),
+    expected: [],
+  },
+  {
+    name: 'a fixed start a wall-clock end passes in every zone',
+    value: absolute('2026-01-02T09:00Z', '2026-01-01T08:00'),
+    expected: ['filter.value.inverted-range'],
+  },
+  {
+    name: 'a wall-clock start only fourteen hours east reads as a range',
+    value: absolute('2026-01-01T08:00', '2025-12-31T18:30Z'),
+    expected: [],
+  },
+  {
+    name: 'one instant, both bounds alike',
+    value: absolute('2026-01-01T08:00', '2026-01-01T08:00'),
+    expected: [],
+  },
+  {
+    name: 'an open end, after a start later than any now',
+    value: { type: 'absolute', from: '2999-01-01T08:00' },
+    expected: [],
+  },
+  {
+    name: 'an end at the last instant a Date holds, which no clock end can move',
+    value: absolute('2026-01-01', '+275760-09-12T15:00'),
+    expected: [],
+  },
+  {
+    name: 'a range a spring-forward gap inverts, in some zones only',
+    value: absolute('2026-03-08T02:30', '2026-03-08T03:15'),
+    expected: [],
+  },
+  {
+    name: 'and the same pinned to a zone whose gap inverts it',
+    value: absolute('2026-03-08T02:30', '2026-03-08T03:15', 'America/New_York'),
+    expected: ['filter.value.inverted-range'],
+  },
   {
     name: 'two days the wrong way round',
     value: absolute('2026-02-01', '2026-01-01'),
@@ -150,11 +202,12 @@ describe('an absolute range refused as inverted only where every zone inverts it
       const value = row.value;
       if (
         value.type !== 'absolute' ||
+        value.to === undefined ||
         row.expected[0] === 'filter.value.unknown-time-zone'
       )
         continue;
       const zones = value.timeZone === undefined ? ZONES : [value.timeZone];
-      const refused = row.expected.includes('filter.value.inverted-range');
+      const refused = codes(value).includes('filter.value.inverted-range');
       expect([row.name, zones.every(zone => invertedIn(value, zone))]).toEqual([
         row.name,
         refused,
