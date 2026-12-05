@@ -47,7 +47,6 @@ import tools.jackson.databind.ser.std.StdContainerSerializer
 import tools.jackson.databind.ser.std.StdConvertingSerializer
 import tools.jackson.databind.util.NameTransformer
 import java.io.StringWriter
-import java.lang.reflect.Modifier
 import java.util.IdentityHashMap
 import me.ahoo.wow.manifest.tools.WrittenNode as Node
 
@@ -63,6 +62,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     private val reading = reader._deserializationContext()
     private val config = writing.config
     private val introspector = config.annotationIntrospector
+    private val hierarchies = WrittenHierarchies(writing)
     private val objects = mutableListOf<Node.Object?>()
 
     /** Each object's index, by the serializer met (the same instance) and its type. */
@@ -93,8 +93,8 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
     ): Node {
         if (typed != null) return unionOf(type, typed, property)
         // Written as its runtime class, unless the property gave it a serializer of its own.
-        if (isOpen(type) && (serializer == null || isPlain(serializer, type))) {
-            val leaves = leavesOf(type.rawClass, property)
+        if (hierarchies.isOpen(type) && (serializer == null || isPlain(serializer, type))) {
+            val leaves = hierarchies.leavesOf(type.rawClass, property)
             if (leaves.isNotEmpty()) return Node.Union(type, null, branchesOf(type, leaves, null, property))
         }
         // Contextual, as the writer writes a value: a class's own format (an array's shape) applies.
@@ -263,7 +263,7 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             property,
             Node.TypeIdKind.valueOf(kind.name),
         )
-        return Node.Union(type, typeId, branchesOf(type, leavesOf(type.rawClass, owner), typed, owner))
+        return Node.Union(type, typeId, branchesOf(type, hierarchies.leavesOf(type.rawClass, owner), typed, owner))
     }
 
     private fun branchesOf(type: JavaType, leaves: List<Class<*>>, typed: TypeSerializer?, property: BeanProperty?) =
@@ -275,36 +275,6 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             // The runtime class's serializer, as the writer finds it for the property, its annotations applied.
             Node.Branch(name, nodeOf(specialized, null, property, found(specialized, property)))
         }
-
-    /**
-     * The classes a value of [type] is written as: [type] itself when it is concrete, and the subtypes the
-     * introspector finds (`@JsonSubTypes`, a mix-in's, a sealed type's, and those [property] lists itself), an
-     * abstract one by its own, at any depth.
-     */
-    private fun leavesOf(type: Class<*>, property: BeanProperty?): List<Class<*>> {
-        val listed = property?.member?.let { attempt { introspector.findSubtypes(config, it) } }.orEmpty()
-        return (
-            leavesOf(type, HashSet()) + listed.map { it.type }.filter { type.isAssignableFrom(it) }
-                .flatMap { leavesOf(it, HashSet()) }
-            ).distinct()
-    }
-
-    private fun leavesOf(type: Class<*>, seen: MutableSet<Class<*>>): List<Class<*>> {
-        if (!seen.add(type)) return emptyList()
-        val annotated = config.classIntrospectorInstance().introspectClassAnnotations(writing.constructType(type))
-        val subtypes = attempt { introspector.findSubtypes(config, annotated) }.orEmpty()
-            .map { it.type }.filter { type.isAssignableFrom(it) }
-        return (listOf(type).filterNot(::isAbstract) + subtypes.flatMap { leavesOf(it, seen) }).distinct()
-    }
-
-    /** Whether [type] is an application's abstract class or interface, whose values are written as their own classes. */
-    private fun isOpen(type: JavaType): Boolean {
-        val raw = type.rawClass
-        return !type.isContainerType && !type.isReferenceType && !raw.isPrimitive && !raw.isEnum && isAbstract(raw) &&
-            WrittenShapes.UNWALKED_PACKAGES.none { raw.name.startsWith(it) }
-    }
-
-    private fun isAbstract(type: Class<*>) = type.isInterface || Modifier.isAbstract(type.modifiers)
 
     private fun beanOf(type: JavaType, serializer: BeanSerializerBase): Node {
         // The object met at this position: the same class has another where a property gave it a serializer of its own.
@@ -549,19 +519,19 @@ internal class WrittenModelWalk(private val writer: JsonMapper, private val read
             type.rawClass.isAnnotationPresent(Sensitive::class.java)
     }
 
-    /** [block]'s answer, or null where Jackson refuses to build what it asks. */
-    // An exception only: an error (a stack overflow among them) is a walk gone wrong, which fails loudly.
-    @Suppress("TooGenericExceptionCaught", "SwallowedException")
-    private inline fun <T> attempt(block: () -> T): T? = try {
-        block()
-    } catch (refused: Exception) {
-        null
-    }
-
     private companion object {
         const val JACKSON = "tools.jackson."
 
         /** The name Jackson gives a creator's parameter it unwraps (`@JsonUnwrapped`), its index after it. */
         const val UNWRAPPED_CREATOR = "@JsonUnwrapped"
     }
+}
+
+/** [block]'s answer, or null where Jackson refuses to build what it asks. */
+// An exception only: an error (a stack overflow among them) is a walk gone wrong, which fails loudly.
+@Suppress("TooGenericExceptionCaught", "SwallowedException")
+internal inline fun <T> attempt(block: () -> T): T? = try {
+    block()
+} catch (refused: Exception) {
+    null
 }
