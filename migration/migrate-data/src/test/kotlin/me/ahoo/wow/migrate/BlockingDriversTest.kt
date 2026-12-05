@@ -13,13 +13,26 @@
 
 package me.ahoo.wow.migrate
 
+import io.mockk.every
+import io.mockk.mockkObject
+import io.mockk.spyk
+import io.mockk.unmockkAll
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.reservation.ReservationScope
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
+import java.io.BufferedReader
 import java.io.FileInputStream
+import java.io.FilterWriter
+import java.io.PrintStream
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -36,6 +49,11 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
 
     private fun record() {
         blockedOn += Thread.currentThread()
+    }
+
+    @AfterEach
+    fun unmock() {
+        unmockkAll()
     }
 
     @ParameterizedTest(name = "{0}")
@@ -108,9 +126,126 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
         run("import", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
     }
 
+    /** Runs [args] with the default models, their loading recorded. */
+    private fun runLoadingModels(vararg args: String): Int = MigrateData(
+        PrintStream(output, true),
+        { _, _ -> connections },
+        models = { config ->
+            record()
+            MigrationModels.load(MigrationModels.classLoaderOf(config.classpath, MigrateData::class.java.classLoader))
+        },
+        files = files,
+    ).run(args.toList())
+
+    /** Appends to V10 a stream 9.x does not hold, which an export writes back. */
+    private fun appendV10Stream() {
+        val last = StreamConverter(NineXExample.plan).convert(NineXExample.stream("order-stream-v4.json"))
+        runBlocking {
+            log.append(
+                last.copyWith(
+                    version = 5,
+                    commandId = "v10-receive",
+                    requestId = "v10-receive",
+                    events = listOf(EventRecord("example.order.OrderReceived", 1, "{}")),
+                ),
+            )
+        }
+    }
+
+    /** File checkpoint locks whose lock of a role is recorded, or, with [release], whose release is. */
+    private fun fileLocks(release: Boolean = false): FileCheckpointLocks {
+        val locks = spyk(
+            FileCheckpointLocks(directory.resolve("checkpoint.json"), CheckpointHolder("test", "host", 1, "run")),
+            recordPrivateCalls = true,
+        )
+        every { locks["lock"](any<CheckpointRole>()) } answers {
+            val held = callOriginal() as Pair<*, *>
+            val channel = held.first as FileChannel
+            val lock = held.second as FileLock
+            if (release) {
+                channel to RecordedRelease(channel, lock)
+            } else {
+                record()
+                channel to lock
+            }
+        }
+        return locks
+    }
+
+    /** [lock], its release recorded. */
+    private inner class RecordedRelease(channel: FileChannel, private val lock: FileLock) :
+        FileLock(channel, lock.position(), lock.size(), lock.isShared) {
+        override fun isValid(): Boolean = lock.isValid
+
+        override fun release() {
+            record()
+            lock.release()
+        }
+    }
+
+    /** The imported keys of [keys] keys of one name, at a file of the directory. */
+    private suspend fun importedKeys(
+        files: DurableFiles = DurableFiles(),
+        reader: (Path) -> BufferedReader = Files::newBufferedReader,
+        keys: Int = 1,
+    ): FileImportedKeys {
+        val owner = NineXExample.orderModel.type.ref("(0)", "o-1")
+        val scope = ReservationScope.of(owner.type, "(0)", "order.no")
+        val path = directory.resolve("checkpoint.json.reservations.jsonl")
+        FileImportedKeys(path).add((1..keys).map { ImportedKey.of("order_no", "NO-$it", scope, owner) })
+        return FileImportedKeys(path, files, reader)
+    }
+
+    /**
+     * Durable files whose replacement's open, writes or close ([opened], [written], [closed]) are recorded: a retain
+     * of imported keys replaces their file through it.
+     */
+    private fun replacingFiles(
+        opened: Boolean = false,
+        written: Boolean = false,
+        closed: Boolean = false,
+    ): DurableFiles {
+        val files = spyk(DurableFiles())
+        every { files.replacing(any()) } answers {
+            if (opened) record()
+            val replacement = spyk(callOriginal() as DurableFiles.Replacement)
+            if (written) {
+                val writer = replacement.writer
+                every { replacement.writer } returns object : FilterWriter(writer) {
+                    override fun write(text: String, offset: Int, length: Int) {
+                        record()
+                        super.write(text, offset, length)
+                    }
+                }
+            }
+            if (closed) {
+                every { replacement.close() } answers {
+                    record()
+                    callOriginal()
+                }
+            }
+            replacement
+        }
+        return files
+    }
+
+    /** A reader of the imported keys whose open, or with [closed] whose close, is recorded. */
+    private fun keysReader(closed: Boolean = false): (Path) -> BufferedReader = { path ->
+        if (!closed) record()
+        object : BufferedReader(Files.newBufferedReader(path)) {
+            override fun close() {
+                if (closed) record()
+                super.close()
+            }
+        }
+    }
+
     private companion object {
         const val PIPE_WAIT_MILLIS = 10_000L
         const val PIPE_POLL_MILLIS = 10L
+
+        /** Enough keys for a retain to write more than one chunk of them. */
+        const val KEPT_KEYS = 200
 
         private val ROWS: List<Pair<String, suspend BlockingDriversTest.() -> Unit>> = listOf(
             "the file checkpoints: an update, its change under the lock and its fsyncs (#7887)" to {
@@ -150,6 +285,63 @@ internal class BlockingDriversTest : MigrateDataFixtures() {
                 val config = imported()
                 exportTarget.counting = { record() }
                 run("export", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+            },
+            "export: a reverted stream's 9.x revisions, read for an event the map names none of (#7983)" to {
+                val config = imported()
+                appendV10Stream()
+                exportTarget.revising = { record() }
+                run("export", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+                printed.assert().contains("1 streams exported to 9.x")
+            },
+            "a run's holder of its file checkpoint: the host's name looked up (#7983)" to {
+                mockkObject(CheckpointHolder.Companion)
+                every { CheckpointHolder.of(any()) } answers {
+                    record()
+                    callOriginal()
+                }
+                imported()
+            },
+            "compare: the models loaded (#7983)" to {
+                val config = imported()
+                runLoadingModels("compare", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+            },
+            "check --decode: the models loaded (#7983)" to {
+                runLoadingModels("check", "--config", config().toString(), "--decode")
+                    .assert().describedAs(printed).isEqualTo(MigrateData.OK)
+            },
+            "snapshot: the models loaded (#7983)" to {
+                val config = imported()
+                runLoadingModels("snapshot", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+            },
+            "compare: its fingerprint, which reads the class path (#7983)" to {
+                val config = imported()
+                mockkObject(ComparisonFingerprint)
+                every { ComparisonFingerprint.of(any(), any(), any(), any()) } answers {
+                    record()
+                    callOriginal()
+                }
+                run("compare", "--config", config).assert().describedAs(printed).isEqualTo(MigrateData.OK)
+            },
+            "the file checkpoint locks: a role locked (#7983)" to {
+                fileLocks().holding(setOf(CheckpointRole.IMPORT)) { }
+            },
+            "the file checkpoint locks: a role released (#7983)" to {
+                fileLocks(release = true).holding(setOf(CheckpointRole.IMPORT)) { }
+            },
+            "imported keys, a retain: the record's replacement opened (#7983)" to {
+                importedKeys(files = replacingFiles(opened = true)).retain("order_no") { true }
+            },
+            "imported keys, a retain: the kept keys written, a chunk at a time (#7983)" to {
+                importedKeys(files = replacingFiles(written = true), keys = KEPT_KEYS).retain("order_no") { true }
+            },
+            "imported keys, a retain: the replacement closed (#7983)" to {
+                importedKeys(files = replacingFiles(closed = true)).retain("order_no") { true }
+            },
+            "imported keys, a read: the record opened (#7983)" to {
+                importedKeys(reader = keysReader()).forEach("order_no") { }
+            },
+            "imported keys, a read: the record closed (#7983)" to {
+                importedKeys(reader = keysReader(closed = true)).forEach("order_no") { }
             },
         )
 

@@ -252,7 +252,8 @@ internal class EventStreamExporter(
         )
     }
         .entries.sumOf { (aggregate, ofAggregate) ->
-            val streams = ofAggregate.map { reverter.revert(it.stream) }
+            // A revert reads 9.x's revisions of an event the map names none of (NineXEventTarget.revisionsOf).
+            val streams = blocking { ofAggregate.map { reverter.revert(it.stream) } }
             val held = blocking { target.insert(aggregate.source, streams) }
             if (held.isNotEmpty()) {
                 // Written by a run stopped before its checkpoint, or by 9.x since the scan: only the former is fine.

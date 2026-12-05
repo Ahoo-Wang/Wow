@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.reservation.ReservationScope
 import tools.jackson.core.JacksonException
+import java.io.BufferedReader
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -104,11 +105,14 @@ internal class InMemoryImportedKeys : ImportedKeys {
  * the record's name into its directory ([DurableFiles.named]): a run that created it may have stopped before the
  * force, and a record removed since the first is created again. A read passes over a cut line; any other line that is not a key fails the read. [retain]
  * replaces the file with the kept keys through [files] ([DurableFiles]), forced to the disk before and after the
- * move, so a run or a machine stopped mid-write leaves the last one whole.
+ * move, so a run or a machine stopped mid-write leaves the last one whole. Every file call runs off the run's own
+ * thread, and what a read or [retain] opens is closed however the run ends ([blockingUse]).
  */
 internal class FileImportedKeys(
     private val path: Path,
     private val files: DurableFiles = DurableFiles(),
+    /** Opens the record for a read. */
+    private val reader: (Path) -> BufferedReader = Files::newBufferedReader,
 ) : ImportedKeys {
     /** Whether this instance has forced the record's name into its directory: once, before it first confirms keys. */
     @Volatile
@@ -152,35 +156,44 @@ internal class FileImportedKeys(
     }
 
     override suspend fun retain(name: String, keep: suspend (ImportedKey) -> Boolean) {
-        if (!Files.exists(path)) {
-            return
-        }
-        blocking { files.replacing(path) }.use { replacement ->
+        blockingUse({ if (Files.exists(path)) files.replacing(path) else null }) { replacement ->
+            replacement ?: return@blockingUse
+            // [keep] suspends, reading V10, so the loop is not one blocking call: the kept lines go to the file a
+            // chunk at a time, each chunk written off the run's thread.
+            val kept = StringBuilder()
             read { key ->
                 if (key.name != name || keep(key)) {
-                    replacement.writer.write(WowJson.mapper.writeValueAsString(key))
-                    replacement.writer.write(LINE_BREAK)
+                    kept.append(WowJson.mapper.writeValueAsString(key)).append(LINE_BREAK)
+                    if (kept.length >= WRITE_CHUNK) {
+                        val chunk = kept.toString()
+                        kept.setLength(0)
+                        blocking { replacement.writer.write(chunk) }
+                    }
                 }
             }
-            blocking { replacement.commit() }
+            blocking {
+                replacement.writer.write(kept.toString())
+                replacement.commit()
+            }
         }
     }
 
     private suspend fun read(action: suspend (ImportedKey) -> Unit) {
-        if (!Files.exists(path)) {
-            return
-        }
         val cut = blocking {
-            FileChannel.open(path, StandardOpenOption.READ).use { wholeLength(it) < it.size() }
-        }
-        blocking { Files.newBufferedReader(path) }.use { reader ->
+            if (Files.exists(path)) {
+                FileChannel.open(path, StandardOpenOption.READ).use { wholeLength(it) < it.size() }
+            } else {
+                null
+            }
+        } ?: return
+        blockingUse({ reader(path) }) { reader ->
             var line = blocking { reader.readLine() }
             var number = 0
             while (line != null) {
                 number++
                 val next = blocking { reader.readLine() }
                 if (next == null && cut) {
-                    return
+                    return@blockingUse
                 }
                 val key = try {
                     WowJson.mapper.readValue(line, ImportedKey::class.java)
@@ -195,6 +208,9 @@ internal class FileImportedKeys(
 
     private companion object {
         const val LINE_BREAK = "\n"
+
+        /** The characters [retain] keeps before it writes them: the size of the writer's own buffer. */
+        const val WRITE_CHUNK = 8192
         const val TAIL_CHUNK = 4096
         const val LINE_BREAK_BYTE = '\n'.code.toByte()
 
