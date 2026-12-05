@@ -111,6 +111,10 @@ class MemoryQueries @InternalWowApi constructor(
      * Holds [state] as the latest snapshot of the aggregate [id] of [type] in [tenantId]: what the snapshot queries
      * and a state read by id of it return. [owner] is its scope, the owner and space the scope policies check, and
      * [access] its declared access attributes by name (a single one's value, a multiple one's values).
+     *
+     * A snapshot given again for the aggregate replaces the one held, in both reads at once, at its version or a later
+     * one, as a rebuilt snapshot replaces a stored one; one of an earlier version is refused, since the reads would
+     * otherwise answer two states of one aggregate.
      */
     fun snapshot(
         type: AggregateType,
@@ -130,9 +134,15 @@ class MemoryQueries @InternalWowApi constructor(
             api = null
         }
         val ref = type.ref(tenantId, id)
+        val held = committed[ref]?.version
+        require(held == null || version >= held) {
+            "$ref holds the snapshot of version $held: a snapshot given again replaces it at that version or a later " +
+                "one, not at $version."
+        }
         val tree: JsonNode = WowJson.mapper.valueToTree(state)
         val stored = AccessValues.of(WowJson.mapper.valueToTree(access)).orEmpty()
-        storage.save(
+        // The snapshot queries' storage and the state reads take the same snapshot, or neither does.
+        storage.rewrite(
             SnapshotRecord(
                 ref = ref,
                 version = version,
