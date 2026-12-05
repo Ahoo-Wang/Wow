@@ -33,6 +33,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.command.CommandIntake
+import me.ahoo.wow.runtime.command.IntakeIncarnation
 import me.ahoo.wow.runtime.health.NodeFatal
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
@@ -153,22 +154,8 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 NodeTopics.prepare(node, it, topicRequirements)
                 NodeTopics.checkPublished(topicRequirements, it)
             }
-            val running = intakes.keys.filter { context ->
-                val check = suspend {
-                    CommandIntake.checkPartitions(
-                        topics!!.commandsOf(context.context),
-                        topics.source,
-                        context.context,
-                        context.backends.log.partitions,
-                    )
-                }
-                if (takesCommands(context.context)) {
-                    check()
-                    true
-                } else {
-                    ledgerTopicReady(context.context, check)
-                }
-            }.toSet()
+            val running = runningIntakes()
+            requireAdopted(running)
             contexts.values.forEach { context ->
                 applicationSubscriptions.getValue(context).forEach { subscription ->
                     context.logGroups.forEach { it.subscriptions.add(subscription) }
@@ -254,6 +241,46 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                     "commands. Contexts ${contexts.keys}."
             }
         }
+    }
+
+    /**
+     * The contexts whose intake runs: each that takes commands, its command topic checked, and each whose ledger topic
+     * is ready ([ledgerTopicReady]).
+     */
+    private suspend fun runningIntakes(): Set<ContextNode> = intakes.keys.filter { context ->
+        val check = suspend {
+            CommandIntake.checkPartitions(
+                topics!!.commandsOf(context.context),
+                topics.source,
+                context.context,
+                context.backends.log.partitions,
+            )
+        }
+        if (takesCommands(context.context)) {
+            check()
+            true
+        } else {
+            ledgerTopicReady(context.context, check)
+        }
+    }.toSet()
+
+    /**
+     * Refuses the start, before any handler runs, while a topic the node reads names its incarnation and its readers
+     * keep checkpoints under no incarnation and none under any of its incarnations (#8064): the [running] intakes'
+     * command topics and every topic its subscriptions read. One whose incarnation or checkpoints cannot be read now
+     * is judged before its readers first read it instead.
+     */
+    private suspend fun requireAdopted(running: Set<ContextNode>) {
+        val sources = topics ?: return
+        running.forEach { context ->
+            IntakeIncarnation.requireAdoptedAtStart(
+                sources.source,
+                sources.commandsOf(context.context),
+                context.ownership.group.name,
+                context.backends.checkpoints,
+            )
+        }
+        topicSubscriptions.values.forEach { it.requireAdoptedAtStart() }
     }
 
     /**

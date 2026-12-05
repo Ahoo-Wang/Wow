@@ -356,13 +356,20 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
     }
 
     @Test
-    fun `a node that cannot read the earlier incarnations' checkpoints reads the topic all the same, and says so`(): Unit =
+    fun `a node that cannot read the earlier incarnations' checkpoints reads the topic once it can judge them, and says so`(): Unit =
         runBlocking {
             val warnings = warningsOf<TopicSubscriptions>()
             val base = reading().group.name
+            // The lease group's checkpoints cannot be read at first: the join waits until it can tell none of them is
+            // unadopted (#8064), then the report of the earlier incarnations fails, and the topic is read all the same.
+            val reads = AtomicInteger()
             val failing = object : CheckpointStore by checkpoints {
                 override suspend fun list(group: String): List<Checkpoint> =
-                    if (group == base) throw IllegalStateException("The store is down.") else checkpoints.list(group)
+                    if (group == base && reads.incrementAndGet() in setOf(1, 2, 4)) {
+                        throw IllegalStateException("The store is down.")
+                    } else {
+                        checkpoints.list(group)
+                    }
             }
             reading(checkpoints = failing).also {
                 it.start()

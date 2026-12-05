@@ -1,0 +1,15 @@
+// A topic's lease group and the topic id it has now, as the node's refusal names them: its subscriptions'
+// checkpoints of no incarnation become those of that id. The markers stay.
+const group = 'shop-service/topic:wow.sales.order.state';
+const incarnation = 'qHN7g6eVTvKORde9xAkaOw';
+db.wow_checkpoint.updateMany(
+  { lease_group: group, subscription: { $not: /^wow\.incarnation#/ } },
+  { $set: { lease_group: group + '#' + incarnation } },
+);
+// A context's log group and its command topic's id: its intake's checkpoints alone; the log subscriptions' stay.
+const intake = 'shop-service/shop';
+const commands = 'Zt3k9JvXQyWmB2c8LwA1Rg';
+db.wow_checkpoint.updateMany(
+  { lease_group: intake, subscription: { $in: ['wow.commands', 'wow.ledger.commands'] } },
+  { $set: { lease_group: intake + '#' + commands } },
+);

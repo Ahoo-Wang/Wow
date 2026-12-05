@@ -21,6 +21,7 @@ import com.mongodb.client.model.Indexes
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.tck.containers.WowContainers
 import org.bson.Document
@@ -77,6 +78,84 @@ class MongoLeaseGroupUpgradeTest {
             }
         }
 
+    @Test
+    fun `the published statement deletes a service's topic readers' and intakes' checkpoints of no incarnation alone`(): Unit =
+        runBlocking {
+            WowContainers.newMongo().use { mongo ->
+                mongo.start()
+                MongoClients.create(mongo.replicaSetUrl).use { client ->
+                    earlierStore(client, UNNAMED_DATABASE)
+                    client.getDatabase(UNNAMED_DATABASE).getCollection(CHECKPOINTS).insertMany(
+                        listOf(
+                            // A topic subscription's, as the pre-release kept it (#8064), and a marker of this version.
+                            checkpoint(TOPIC_GROUP, READER, 3),
+                            checkpoint(TOPIC_GROUP, "wow.incarnation#$ID", 0),
+                            checkpoint("$TOPIC_GROUP#$ID", READER, 9),
+                            // The intake's, beside the log subscriptions' own under the context's log group.
+                            checkpoint(GROUP, "wow.commands", 4),
+                            checkpoint(GROUP, "wow.ledger.commands", 5),
+                            checkpoint(OTHER_GROUP, "wow.commands", 6),
+                            // Other services', which share the database, one whose name starts with this one's.
+                            checkpoint("other-service/topic:wow.sales.order.state", READER, 1),
+                            checkpoint("shop-serviceX/topic:wow.sales.order.state", READER, 2),
+                        ),
+                    )
+                    mongosh(mongo, UNNAMED_DATABASE, STATEMENTS)
+                    open(client, UNNAMED_DATABASE, Ddl.AUTO)
+
+                    mongosh(mongo, UNNAMED_DATABASE, UNNAMED)
+
+                    val checkpoints = MongoCheckpointStore(client, UNNAMED_DATABASE)
+                    checkpoints.list(TOPIC_GROUP).map { it.subscription }.assert()
+                        .containsExactly("wow.incarnation#$ID")
+                    checkpoints.load("$TOPIC_GROUP#$ID", READER, 0).assert().isEqualTo(9L)
+                    checkpoints.list(GROUP).map { it.subscription }.assert().containsExactly(SUBSCRIPTION)
+                    checkpoints.list(OTHER_GROUP).map { it.subscription }.assert()
+                        .containsExactlyInAnyOrder(SUBSCRIPTION, "wow.commands")
+                    checkpoints.load("other-service/topic:wow.sales.order.state", READER, 0).assert().isEqualTo(1L)
+                    checkpoints.load("shop-serviceX/topic:wow.sales.order.state", READER, 0).assert().isEqualTo(2L)
+                }
+            }
+        }
+
+    @Test
+    fun `the published stamp adopts a topic's and an intake's checkpoints of no incarnation under its id, positions kept`(): Unit =
+        runBlocking {
+            WowContainers.newMongo().use { mongo ->
+                mongo.start()
+                MongoClients.create(mongo.replicaSetUrl).use { client ->
+                    earlierStore(client, ADOPT_DATABASE)
+                    client.getDatabase(ADOPT_DATABASE).getCollection(CHECKPOINTS).insertMany(
+                        listOf(
+                            // As the pre-release kept them (#8064), and the marker a refused node may leave.
+                            checkpoint(TOPIC_GROUP, READER, 3),
+                            checkpoint(TOPIC_GROUP, READER, 8).append("partition", 1),
+                            checkpoint(TOPIC_GROUP, "wow.incarnation#$ID", 0),
+                            checkpoint(GROUP, "wow.commands", 4),
+                            checkpoint(GROUP, "wow.ledger.commands", 5).append("partition", 1),
+                            checkpoint("other-service/topic:wow.sales.order.state", READER, 1),
+                        ),
+                    )
+                    mongosh(mongo, ADOPT_DATABASE, STATEMENTS)
+                    open(client, ADOPT_DATABASE, Ddl.AUTO)
+
+                    mongosh(mongo, ADOPT_DATABASE, ADOPT)
+
+                    val checkpoints = MongoCheckpointStore(client, ADOPT_DATABASE)
+                    checkpoints.list(TOPIC_GROUP).map { it.subscription }.assert()
+                        .containsExactly("wow.incarnation#$ID")
+                    checkpoints.list("$TOPIC_GROUP#$ID").assert()
+                        .containsExactlyInAnyOrder(Checkpoint.of(READER, 0, 3), Checkpoint.of(READER, 1, 8))
+                    checkpoints.list(GROUP).map { it.subscription }.assert().containsExactly(SUBSCRIPTION)
+                    checkpoints.list("$GROUP#$COMMANDS").assert().containsExactlyInAnyOrder(
+                        Checkpoint.of("wow.commands", 0, 4),
+                        Checkpoint.of("wow.ledger.commands", 1, 5),
+                    )
+                    checkpoints.load("other-service/topic:wow.sales.order.state", READER, 0).assert().isEqualTo(1L)
+                }
+            }
+        }
+
     /** Runs the statements of the resource [statements] in `mongosh` on [database] of [mongo], as an operator does. */
     private fun mongosh(mongo: MongoDBContainer, database: String, statements: String) {
         val script = "/tmp/" + statements.substringAfterLast('/')
@@ -126,12 +205,22 @@ class MongoLeaseGroupUpgradeTest {
     private fun lease(group: String) = Document(EARLIER, group).append("partition", 0).append("owner", OWNER)
         .append("epoch", EPOCH).append("expires_at", EXPIRES_AT)
 
-    private fun checkpoint(group: String, position: Long) = Document(EARLIER, group)
-        .append("subscription", SUBSCRIPTION).append("partition", 0).append("position", position)
+    private fun checkpoint(group: String, position: Long) = checkpoint(group, SUBSCRIPTION, position)
+
+    private fun checkpoint(group: String, subscription: String, position: Long) = Document(EARLIER, group)
+        .append("subscription", subscription).append("partition", 0).append("position", position)
 
     private companion object {
         const val STATEMENTS = "upgrade/lease-group.js"
         const val INDEXES = "upgrade/lease-group-indexes.js"
+        const val UNNAMED = "upgrade/unnamed-checkpoints.js"
+        const val UNNAMED_DATABASE = "wow_unnamed_checkpoints"
+        const val ADOPT = "upgrade/adopt-checkpoints.js"
+        const val ADOPT_DATABASE = "wow_adopt_checkpoints"
+        const val COMMANDS = "Zt3k9JvXQyWmB2c8LwA1Rg"
+        const val TOPIC_GROUP = "shop-service/topic:wow.sales.order.state"
+        const val READER = "Board.onOrder"
+        const val ID = "qHN7g6eVTvKORde9xAkaOw"
         const val PARTIAL = "wow_lease_group_partial"
         const val DATABASE = "wow_lease_group"
         const val VALIDATED = "wow_lease_group_validated"

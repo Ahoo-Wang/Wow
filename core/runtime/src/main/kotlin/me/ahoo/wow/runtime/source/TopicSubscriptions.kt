@@ -299,6 +299,11 @@ class TopicSubscriptions internal constructor(
      */
     private suspend fun join(partitions: Int, incarnation: String?): Running {
         state = JoinState.JOINING
+        // Before any subscription reads: checkpoints kept under no incarnation hold the join back until an operator
+        // decides (#8064), the node's start having found none, or not been able to read them.
+        retryForever(options.readRetry, { "join $topic over checkpoints of no incarnation" }, ::joinFailed) {
+            incarnations.requireAdopted(incarnation)
+        }
         val run = retryForever(options.readRetry, { "join $group over $partitions partitions" }, ::joinFailed) {
             joinOver(partitions, incarnation)
         }
@@ -432,6 +437,15 @@ class TopicSubscriptions internal constructor(
         retryForever(options.readRetry, { "save the first checkpoints of the partitions added to $topic" }) {
             checkpoints.saveAll(incarnations.groupOf(incarnation), first)
         }
+    }
+
+    /**
+     * At the node's start, before any handler of any subscription runs: refuses the topic's checkpoints kept under no
+     * incarnation while none is kept under any of its incarnations ([TopicIncarnations.requireAdoptedAtStart]); nothing
+     * when the topic's incarnation or checkpoints cannot be read now, which its join judges then ([join]).
+     */
+    internal suspend fun requireAdoptedAtStart() {
+        incarnations.requireAdoptedAtStart { source.incarnation(topic) }
     }
 
     /** Waits until the topic's partitions are known and the lease group joined. */

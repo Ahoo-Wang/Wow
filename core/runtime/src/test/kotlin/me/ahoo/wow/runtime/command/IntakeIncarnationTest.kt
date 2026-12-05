@@ -20,6 +20,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.source.TopicIncarnationException
+import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.transport.PartitionedSource
@@ -80,6 +81,44 @@ class IntakeIncarnationTest {
         store.load(GROUP, CommandIntake.NAME, 1).assert().isEqualTo(2L)
         untold.guarded.offsets(TOPIC, 0).end.assert().isEqualTo(1L)
     }
+
+    @Test
+    fun `the intake's checkpoints of no incarnation refuse it before it reads, at its node's start and at its first read`():
+        Unit = runBlocking {
+        // A pre-release's intake checkpoint, beside a log subscription's own under the context's log group (#8064).
+        store.save(GROUP, CommandIntake.LEDGER_NAME, 0, 3)
+        store.save(GROUP, "wow.snapshot", 0, 4)
+
+        assertThrownBy<UnadoptedCheckpointsException> {
+            runBlocking { IntakeIncarnation.requireAdoptedAtStart(told, TOPIC, GROUP, store) }
+        }.hasMessageContaining("1 checkpoints of its subscriptions (${CommandIntake.LEDGER_NAME})")
+            .hasMessageNotContaining("wow.snapshot")
+        // Unreadable at the start: nothing refused then, for the first read to judge.
+        val away = object : PartitionedSource by told {
+            override suspend fun incarnation(topic: String): String = error("The broker does not answer.")
+        }
+        IntakeIncarnation.requireAdoptedAtStart(away, TOPIC, GROUP, store)
+
+        val intake = IntakeIncarnation(told, TOPIC, GROUP, store)
+        assertThrownBy<UnadoptedCheckpointsException> {
+            runBlocking { intake.checkpoints.load(GROUP, CommandIntake.NAME, 0) }
+        }
+        // Nothing resolved nor recorded: each read asks again until the operator decides.
+        intake.incarnation.assert().isNull()
+        store.list(GROUP).map { it.subscription }.assert()
+            .containsExactlyInAnyOrder(CommandIntake.LEDGER_NAME, "wow.snapshot")
+        assertThrownBy<UnadoptedCheckpointsException> { runBlocking { intake.resolve() } }
+        told.asked.get().assert().isEqualTo(3)
+    }
+
+    @Test
+    fun `the log subscriptions' own checkpoints under the context's log group do not refuse the intake`(): Unit =
+        runBlocking {
+            store.save(GROUP, "wow.snapshot", 0, 4)
+            store.save(GROUP, "Board.onOrder", 1, 5)
+            IntakeIncarnation.requireAdoptedAtStart(told, TOPIC, GROUP, store)
+            IntakeIncarnation(told, TOPIC, GROUP, store).resolve().assert().isEqualTo(A)
+        }
 
     private companion object {
         const val TOPIC = "test.wow.stock.commands"
