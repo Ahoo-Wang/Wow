@@ -67,25 +67,25 @@ internal abstract class MigrateDataFixtures {
 
         override val snapshots: NineXSnapshotSource get() = nineXSnapshots
 
-        override fun logOf(context: String): EventLog = target ?: log
+        override suspend fun logOf(context: String): EventLog = target ?: log
 
-        override fun snapshotStoreOf(context: String): SnapshotStore = snapshotStore
+        override suspend fun snapshotStoreOf(context: String): SnapshotStore = snapshotStore
 
         override val reservations: NineXReservationSource get() = prepared
 
-        override fun reservationStore(): ReservationStore = reservationStore
+        override suspend fun reservationStore(): ReservationStore = reservationStore
 
-        override fun checkpointStore(): CheckpointStore = checkpointStore
+        override suspend fun checkpointStore(): CheckpointStore = checkpointStore
 
         override val compensation: NineXCompensationSource? get() = nineXCompensation
 
-        override fun failureLedger(): FailureLedger = ledger
+        override suspend fun failureLedger(): FailureLedger = ledger
 
         override val nineXTarget: NineXEventTarget get() = exportTarget
 
-        override fun checkpointTable(): CheckpointTable = checkpointTable
+        override suspend fun checkpointTable(): CheckpointTable = checkpointTable
 
-        override fun leaseStore(): LeaseStore = leaseStore
+        override suspend fun leaseStore(): LeaseStore = leaseStore
 
         override fun close() {
             closed = true

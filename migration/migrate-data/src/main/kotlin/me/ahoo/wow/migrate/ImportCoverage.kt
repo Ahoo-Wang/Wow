@@ -89,7 +89,7 @@ internal data class CoverageReport(
 internal class ImportCoverage(
     private val source: NineXEventSource,
     private val plan: MigrationPlan,
-    private val logOf: (String) -> EventLog,
+    private val logOf: suspend (String) -> EventLog,
     private val checkpoints: CheckpointRepository,
     private val options: CoverageOptions = CoverageOptions(),
     private val report: (String) -> Unit = {},

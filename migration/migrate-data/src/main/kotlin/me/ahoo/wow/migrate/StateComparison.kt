@@ -150,7 +150,7 @@ internal class StateComparison(
     private val events: NineXEventSource,
     private val plan: MigrationPlan,
     private val models: MigrationModels,
-    private val logOf: (String) -> EventLog,
+    private val logOf: suspend (String) -> EventLog,
     private val checkpoints: CheckpointRepository,
     private val options: CompareOptions = CompareOptions(),
     private val report: (String) -> Unit = {},
@@ -265,7 +265,7 @@ internal class StateComparison(
      * Where the completed comparison [saved] of [aggregate] compares again from, with the instances it found differing;
      * or null when it compares in full, which is reported with the reason.
      */
-    private fun againFrom(aggregate: NineXAggregate, saved: CompareCheckpoint): AgainFrom? {
+    private suspend fun againFrom(aggregate: NineXAggregate, saved: CompareCheckpoint): AgainFrom? {
         val since = saved.since
         val recorded = saved.differs
         val failed = saved.failedInstances
@@ -305,8 +305,9 @@ internal class StateComparison(
     }
 
     /** Whether the 9.x store lacks the commit-time index [aggregate]'s comparison again reads what 9.x committed by. */
-    private fun unindexed(aggregate: NineXAggregate): Boolean =
+    private suspend fun unindexed(aggregate: NineXAggregate): Boolean = blocking {
         (events as? CommitTimeIndexed)?.missingCommitTimeIndexes(listOf(aggregate)).orEmpty().isNotEmpty()
+    }
 
     /** Where a comparison on [log] starts: its heads, then the tool's clock, and the options' fingerprint. */
     private suspend fun started(log: EventLog): ComparisonStart =

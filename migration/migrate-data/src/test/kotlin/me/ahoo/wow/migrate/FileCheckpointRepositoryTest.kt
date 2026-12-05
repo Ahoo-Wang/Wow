@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -30,7 +31,7 @@ class FileCheckpointRepositoryTest {
     lateinit var directory: Path
 
     @Test
-    fun `threads updating the same checkpoints file through their own repositories should lose nothing`() {
+    fun `threads updating the same checkpoints file through their own repositories should lose nothing`(): Unit = runBlocking {
         val path = directory.resolve("checkpoint.json")
         val start = CountDownLatch(1)
         val writers = (0 until THREADS).map { writer ->
@@ -48,7 +49,7 @@ class FileCheckpointRepositoryTest {
     }
 
     @Test
-    fun `two processes updating the same checkpoints file should lose nothing`() {
+    fun `two processes updating the same checkpoints file should lose nothing`(): Unit = runBlocking {
         val path = directory.resolve("checkpoint.json")
         val java = Path.of(System.getProperty("java.home"), "bin", "java").toString()
         val other = ProcessBuilder(
@@ -70,7 +71,7 @@ class FileCheckpointRepositoryTest {
     }
 
     @Test
-    fun `an update should return the checkpoints kept, in memory too`() {
+    fun `an update should return the checkpoints kept, in memory too`(): Unit = runBlocking {
         val aggregate = NineXAggregate("example-service", "order")
         val checkpoint = AggregateCheckpoint(startedAt = 1)
         val memory = InMemoryCheckpointRepository()
@@ -83,9 +84,9 @@ class FileCheckpointRepositoryTest {
         val plain = object : CheckpointRepository {
             var kept = ImportCheckpoints()
 
-            override fun load(): ImportCheckpoints = kept
+            override suspend fun load(): ImportCheckpoints = kept
 
-            override fun save(checkpoints: ImportCheckpoints) {
+            override suspend fun save(checkpoints: ImportCheckpoints) {
                 kept = checkpoints
             }
         }
@@ -104,7 +105,7 @@ class FileCheckpointRepositoryTest {
 }
 
 /** Updates [repository] [count] times, each adding the aggregate `<prefix>.a<n>`. */
-internal fun writeAll(repository: CheckpointRepository, prefix: String, count: Int) {
+internal fun writeAll(repository: CheckpointRepository, prefix: String, count: Int) = runBlocking {
     repeat(count) { n ->
         repository.update { it.with(NineXAggregate(prefix, "a$n"), AggregateCheckpoint(startedAt = n.toLong())) }
     }

@@ -249,7 +249,7 @@ class CheckpointLocksTest {
     }
 
     @Test
-    fun `a run that paused past its lease should fail at its first write once another run wrote at a later epoch`() {
+    fun `a run that paused past its lease should fail at its first write once another run wrote at a later epoch`(): Unit = runBlocking {
         val table = InMemoryCheckpointTable()
         val paused = TargetCheckpointRepository(table, "order-service", held(CheckpointRole.IMPORT to 1))
         val compare = TargetCheckpointRepository(table, "order-service", held(CheckpointRole.COMPARE to 1))
@@ -302,7 +302,7 @@ class CheckpointLocksTest {
     }
 
     @Test
-    fun `an update should be retried over a write that came between, losing neither`() {
+    fun `an update should be retried over a write that came between, losing neither`(): Unit = runBlocking {
         val table = InMemoryCheckpointTable()
         val tailing = TargetCheckpointRepository(table, "order-service", held(CheckpointRole.IMPORT to 1))
         val comparing = TargetCheckpointRepository(table, "order-service", held(CheckpointRole.COMPARE to 1))
@@ -310,7 +310,8 @@ class CheckpointLocksTest {
         table.beforeLoad = {
             if (between) {
                 between = false
-                comparing.update { it.with(CART, CompareCheckpoint(compared = 7)) }
+                // The table calls back on the thread the update blocks on.
+                runBlocking { comparing.update { it.with(CART, CompareCheckpoint(compared = 7)) } }
             }
         }
         tailing.update { it.with(CART, AggregateCheckpoint(startedAt = 1, tailedTo = 9)) }

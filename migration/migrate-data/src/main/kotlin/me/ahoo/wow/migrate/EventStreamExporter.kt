@@ -144,7 +144,7 @@ internal data class ExportCount(
  */
 internal class EventStreamExporter(
     private val plan: MigrationPlan,
-    private val logOf: (String) -> EventLog,
+    private val logOf: suspend (String) -> EventLog,
     private val target: NineXEventTarget,
     private val checkpoints: CheckpointRepository,
     private val options: ExportOptions = ExportOptions(),
@@ -233,10 +233,10 @@ internal class EventStreamExporter(
      * ([MigrationPlan.excludes]) left out, and V10's at the scan. V10 holds none of those: the import passed over them,
      * and a stream V10 wrote at one of their ids is a conflict with the 9.x stream at that id and version.
      */
-    fun verify(scan: ExportScan): List<ExportCount> = plan.aggregates.values
+    suspend fun verify(scan: ExportScan): List<ExportCount> = plan.aggregates.values
         .filter { it.target.context == scan.context }
         .map { aggregate ->
-            val nineX = target.count(aggregate.source, plan.excludedIds(aggregate.source))
+            val nineX = blocking { target.count(aggregate.source, plan.excludedIds(aggregate.source)) }
             ExportCount(aggregate.source, aggregate.target, scan.streams[aggregate.target] ?: 0, nineX)
         }
 
@@ -325,7 +325,7 @@ internal class EventStreamExporter(
         }
     }
 
-    private fun save(context: String, change: (ExportCheckpoint) -> ExportCheckpoint) {
+    private suspend fun save(context: String, change: (ExportCheckpoint) -> ExportCheckpoint) {
         if (!options.dryRun) {
             checkpoints.update { it.withExport(context, change(it.exportOf(context) ?: ExportCheckpoint())) }
         }

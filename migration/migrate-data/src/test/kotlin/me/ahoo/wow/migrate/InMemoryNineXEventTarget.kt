@@ -18,6 +18,9 @@ internal class InMemoryNineXEventTarget(private val source: InMemoryNineXEventSo
     /** The streams written, in order. */
     val written = mutableListOf<NineXStream>()
 
+    /** Runs at each [count], as a test watches the thread it runs on. */
+    var counting: () -> Unit = {}
+
     private fun held(aggregate: NineXAggregate): List<NineXStream> =
         source.inventory().firstOrNull { it.aggregate == aggregate }?.let { _ ->
             source.aggregateIds(
@@ -48,6 +51,8 @@ internal class InMemoryNineXEventTarget(private val source: InMemoryNineXEventSo
     override fun revisionsOf(aggregate: NineXAggregate, name: String): List<String> =
         held(aggregate).flatMap { it.events }.filter { it.name == name }.map { it.revision }.distinct()
 
-    override fun count(aggregate: NineXAggregate, excluded: Set<String>): Long =
-        held(aggregate).count { it.aggregateId.id !in excluded }.toLong()
+    override fun count(aggregate: NineXAggregate, excluded: Set<String>): Long {
+        counting()
+        return held(aggregate).count { it.aggregateId.id !in excluded }.toLong()
+    }
 }

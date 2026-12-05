@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.migrate
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.migrate.example.NineXExample
 import org.junit.jupiter.api.BeforeEach
@@ -98,7 +99,7 @@ internal class CompareFailuresTest : MigrateDataFixtures() {
     }
 
     private fun checkpoint(): CompareCheckpoint = checkNotNull(
-        FileCheckpointRepository(directory.resolve("migrate-data.checkpoint.json")).load()
+        runBlocking { FileCheckpointRepository(directory.resolve("migrate-data.checkpoint.json")).load() }
             .comparisonOf(NineXAggregate("example-service", "cart")),
     )
 

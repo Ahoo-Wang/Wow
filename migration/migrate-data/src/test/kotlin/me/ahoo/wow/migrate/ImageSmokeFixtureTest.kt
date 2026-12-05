@@ -53,13 +53,13 @@ class ImageSmokeFixtureTest {
             override val snapshots: NineXSnapshotSource = InMemoryNineXSnapshotSource(events = source)
             override val reservations: NineXReservationSource = InMemoryNineXReservationSource()
 
-            override fun logOf(context: String): EventLog = InMemoryEventLog(4)
+            override suspend fun logOf(context: String): EventLog = InMemoryEventLog(4)
 
-            override fun snapshotStoreOf(context: String): SnapshotStore = InMemorySnapshotStore()
+            override suspend fun snapshotStoreOf(context: String): SnapshotStore = InMemorySnapshotStore()
 
-            override fun reservationStore(): ReservationStore = InMemoryReservationStore()
+            override suspend fun reservationStore(): ReservationStore = InMemoryReservationStore()
 
-            override fun checkpointStore(): CheckpointStore = InMemoryCheckpointStore()
+            override suspend fun checkpointStore(): CheckpointStore = InMemoryCheckpointStore()
 
             override fun close() = Unit
         }

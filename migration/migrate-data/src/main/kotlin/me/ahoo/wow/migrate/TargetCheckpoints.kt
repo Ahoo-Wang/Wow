@@ -81,7 +81,7 @@ internal class CheckpointFence(private val name: String, private val epochs: Map
 /**
  * The checkpoints of [name] kept in [table]. Each [update] is a compare-and-set on the stored version, retried on a
  * conflict, so runs of different roles, the tail beside a comparison, never lose each other's entries; each write is
- * fenced by [lock]'s epochs ([CheckpointFence]).
+ * fenced by [lock]'s epochs ([CheckpointFence]). The table's reads and writes run inside [blocking].
  */
 internal class TargetCheckpointRepository(
     private val table: CheckpointTable,
@@ -90,13 +90,16 @@ internal class TargetCheckpointRepository(
 ) : CheckpointRepository {
     private val fence = CheckpointFence(name, lock.epochs)
 
-    override fun load(): ImportCheckpoints = table.load(name)?.checkpoints ?: ImportCheckpoints()
+    override suspend fun load(): ImportCheckpoints = blocking { table.load(name) }?.checkpoints ?: ImportCheckpoints()
 
-    override fun save(checkpoints: ImportCheckpoints) {
+    override suspend fun save(checkpoints: ImportCheckpoints) {
         update { checkpoints }
     }
 
-    override fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints {
+    override suspend fun update(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints =
+        blocking { compareAndSet(change) }
+
+    private fun compareAndSet(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints {
         while (true) {
             lock.ensureHeld()
             val stored = table.load(name)

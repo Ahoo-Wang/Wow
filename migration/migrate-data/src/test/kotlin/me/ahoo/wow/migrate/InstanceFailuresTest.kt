@@ -283,7 +283,7 @@ internal class InstanceFailuresTest : MigrateDataFixtures() {
     }
 
     private fun checkpoints(): ImportCheckpoints =
-        FileCheckpointRepository(directory.resolve("migrate-data.checkpoint.json")).load()
+        runBlocking { FileCheckpointRepository(directory.resolve("migrate-data.checkpoint.json")).load() }
 
     /** A snapshot source whose snapshot of [id] does not read, as a document without its version. */
     private class UnreadableSnapshot(private val snapshots: NineXSnapshotSource, private val id: String) :
