@@ -218,17 +218,12 @@ class MongoEventLog(
     /** Other nodes' blocks the counters list, against those the last probe saw, and this node's they overtake. */
     private val foreignBlocks = MongoForeignBlocks(committedCounters, sequencer, placeholders, context, partitions)
 
-    /** The appends, alone or in groups. */
-    private val appender = MongoLogAppender(
-        context,
-        partitions,
-        sequencer,
-        collections,
-        documents,
-        lookups,
-        lastSequences,
-        placeholders,
-    )
+    /** The appends of a stream alone. */
+    private val appender =
+        MongoLogAppender(context, partitions, sequencer, collections, documents, lookups, lastSequences, placeholders)
+
+    /** The group appends, each stream appended again alone through [appender]. */
+    private val groups = MongoLogGroupAppender(appender, sequencer, collections, lookups, lastSequences, placeholders)
 
     /**
      * Creates the partition counters when missing; refuses another partition count, a log of another format
@@ -351,8 +346,8 @@ class MongoEventLog(
      * the placeholders then take one write more.
      *
      * A group the append queue clocks ([StoreCallMarks] in its context) is marked from its entry to its work done
-     * ([MongoLogAppender.appendGroup]); the store's connection is the driver's, checked out within each command, so
-     * the call has none of its own: it is marked acquired once on its thread. A call of one stream is not marked.
+     * ([MongoLogGroupAppender.appendGroup]); the store's connection is the driver's, checked out within each command,
+     * so the call has none of its own: it is marked acquired once on its thread. A call of one stream is not marked.
      */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         if (streams.size <= 1) {
@@ -371,7 +366,7 @@ class MongoEventLog(
             try {
                 val refusals = refusalsOf(streams.mapTo(LinkedHashSet()) { it.stream.ref.type })
                 val deadline = AppendDeadline(appendMillis)
-                unwritableOr(streams, refusals) { taken -> appender.appendGroup(taken, marks, exact, deadline) }
+                unwritableOr(streams, refusals) { taken -> groups.appendGroup(taken, marks, exact, deadline) }
                     .also { marks?.released() }
             } finally {
                 HeldStoreCallMarks.release(marks)
