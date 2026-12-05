@@ -178,14 +178,32 @@ class MongoLogInsertGrantTest {
         withAccount(handOff = true) { granted ->
             val log = granted.log()
             runBlocking { log.append(stream(ORDER, "o-2")) }.assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            // The closing of the account's block goes into its first collection, order's.
+            // The closing of the account's block goes into the collection it was reserved for, order's.
             granted.revokeInsert(ORDER)
+            val before = granted.closings(REFUND)
             warnings { logged ->
                 log.handedOff(0)
                 logged().any { "may not insert into the log collection ${collectionOf(ORDER)}" in it }.assert().isTrue()
             }
-            granted.documents(REFUND).count { it.getString(MongoEventLog.GAP) == MongoEventLog.GAP_CLOSED }
-                .assert().isEqualTo(1)
+            granted.closings(REFUND).assert().isEqualTo(before + 1)
+        }
+
+    @Test
+    fun `a closing whose own collection refuses it moves, though the first listed one would take it`(): Unit =
+        withAccount(handOff = true) { granted ->
+            // Worse than writing it into the first collection the registry lists, which takes it: one refused insert
+            // more and a warning, and within an append the closing is left to the tail (#8067).
+            val log = granted.log()
+            runBlocking { log.append(stream(REFUND, "r-2")) }.assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            granted.revokeInsert(REFUND)
+            val before = granted.closings(ORDER) to granted.closings(REFUND)
+            warnings { logged ->
+                log.handedOff(0)
+                logged().any { "may not insert into the log collection ${collectionOf(REFUND)}" in it }
+                    .assert().isTrue()
+                logged().any { "is sent to ${collectionOf(ORDER)} instead" in it }.assert().isTrue()
+            }
+            (granted.closings(ORDER) to granted.closings(REFUND)).assert().isEqualTo(before.first + 1 to before.second)
         }
 
     /** Runs [block] with what the log's category warns of meanwhile, read through the function it is given. */
@@ -251,6 +269,10 @@ class MongoLogInsertGrantTest {
         /** The documents of [aggregate]'s log collection, as root reads them. */
         fun documents(aggregate: String): List<Document> =
             admin.getDatabase(database).getCollection(collectionOf(aggregate)).find().toList()
+
+        /** How many closings [aggregate]'s log collection holds. */
+        fun closings(aggregate: String): Int =
+            documents(aggregate).count { it.getString(MongoEventLog.GAP) == MongoEventLog.GAP_CLOSED }
 
         /** Gives `insert` on [aggregate]'s log collection back to the account. */
         fun grantInsert(aggregate: String) {
