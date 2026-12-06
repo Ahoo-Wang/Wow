@@ -2,6 +2,7 @@ public final class me/ahoo/wow/clickhouse/ClickHouseClients {
 	public static final field DATABASE Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field ENDPOINT Lme/ahoo/wow/spi/config/ProviderOption;
 	public static final field INSTANCE Lme/ahoo/wow/clickhouse/ClickHouseClients;
+	public static final field OPERATION_TIMEOUT Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field PASSWORD Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;
 	public static final field PREFIX Ljava/lang/String;
 	public static final field USERNAME Lme/ahoo/wow/spi/config/ProviderOption$Defaulted;

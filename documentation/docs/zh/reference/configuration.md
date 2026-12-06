@@ -7,7 +7,7 @@ description: "宿主 wow.* 配置的每个键：类型、默认值与含义。"
 
 # 配置项
 
-Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 288 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
+Spring Boot 宿主读取的 `wow.*` 配置的全部键，共 289 个，由宿主的配置元数据（[`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)）生成；说明取自源码，为英文。Spring Boot 按宽松规则绑定：`max-concurrent`、`maxConcurrent` 与 `MAX_CONCURRENT` 是同一个键。没有任何属性（宿主的或类路径上某个模块的）对应的 `wow.*` 键会使节点拒绝启动，并指向迁移指南中旧版本键的页面。Wow 分组下的环境变量（`WOW_KAFKA_…`：键的第一个词）按 Spring 的映射读取，同样如此；你自己的变量请起在这些分组之外的名字。映射之下的键，若映射的键含点，要放进方括号：`wow.aggregates.[shop.cart].tenant`；每个映射自己的键列在它下面，条目写作 `<name>` 或 `[<context>.<aggregate>]`。[模块配置项](./module-configuration)列出平台服务、wow-cosid 与 wow-cocache 的键。契约是这些键，而不是宿主的属性类，后者属于 Wow 内部：应用通过 Spring 的 `Environment`、`@Value` 或 `Binder` 读取键。
 
 ## `wow`
 
@@ -75,6 +75,7 @@ The settings of ClickHouse: the connection the Sink and the dataset backend shar
 | `wow.clickhouse.database` | `String` | `default` | The database of the Sink's tables and of a dataset whose table names none. |
 | `wow.clickhouse.ddl` | `Ddl` |  | How the Sink manages its tables: auto creates what is missing, _state's computed columns included, then validates; validate creates nothing and refuses a table that is missing, is not of the Sink's format (its comment's wow-sink-format:1), has other columns or lacks a computed column; none creates and checks nothing. wow.ddl when not set. |
 | `wow.clickhouse.endpoint` | `String` |  | The ClickHouse server's HTTP endpoint, such as http://localhost:8123: the Sink and the datasets open a client of it and its credentials, unless the application has a ClickHouse Client bean, which they use. |
+| `wow.clickhouse.operation-timeout` | `Duration` | `PT30S` | How long each call of a ClickHouse client Wow builds may wait to connect, borrow a connection or read a reply (socket_timeout, connection_timeout and connection_request_timeout): a server that stops answering fails its callers instead of blocking them forever. |
 | `wow.clickhouse.password` | `String` | `""` | The password to sign in with. |
 | `wow.clickhouse.query.enabled` | `Boolean` | `true` | Whether the datasets are served over ClickHouse when the endpoint is set or the application has a ClickHouse client. |
 | `wow.clickhouse.query.metadata-ttl` | `Duration` | `PT1M` | How long a dataset table's columns and engine are reused before system.columns is read again. |

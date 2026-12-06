@@ -46,13 +46,16 @@ class ClickHouseLateResponseTest {
     private val query = CompletableFuture<QueryResponse>()
     private val command = CompletableFuture<CommandResponse>()
     private val client = mockk<Client>(relaxed = true) {
-        every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+        every {
+            query(match<String> { !it.startsWith("KILL QUERY") }, any<Map<String, Any>>(), any<QuerySettings>())
+        } answers {
             asked.complete(Unit)
             query
         }
         // The KILL QUERY of a cancelled statement.
-        every { query(any<String>(), any<Map<String, Any>>()) } returns
-            CompletableFuture.completedFuture(mockk(relaxed = true))
+        every {
+            query(match<String> { it.startsWith("KILL QUERY") }, any<Map<String, Any>>(), any<QuerySettings>())
+        } returns CompletableFuture.completedFuture(mockk(relaxed = true))
         every { execute(any<String>()) } answers {
             asked.complete(Unit)
             command

@@ -20,7 +20,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
@@ -34,9 +33,11 @@ import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
 import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.spi.StorageTimeoutException
+import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -49,15 +50,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  * server, since an abandoned HTTP read does not always reach it. The kill is sent from threads of its own, never
  * [dispatcher]'s: while every one of those blocks in a statement's call or read, the kill that ends them still runs.
  *
- * A statement with a [timeout] runs under `max_execution_time`, in whole seconds rounded up;
- * ClickHouse failing it for that (`TIMEOUT_EXCEEDED`) is a [StorageTimeoutException], the query's timeout to the core.
+ * A statement with a [timeout] runs under `max_execution_time`, in whole seconds rounded up, and a client-side network
+ * timeout one second past it so a server that stops answering fails near the budget while a live server hits
+ * `max_execution_time` (`TIMEOUT_EXCEEDED` -> [StorageTimeoutException]) first.
  */
 internal class ClickHouseExecutor(
     private val client: Client,
     private val settings: Map<String, String> = emptyMap(),
-    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
     /** Where a cancelled statement's watcher sends its kill: never [dispatcher], whose threads the reads may hold. */
     private val kills: CoroutineDispatcher = KILLS,
+    /** Client-side network timeout for `KILL QUERY` so a silent server does not pin [kills]. */
+    private val killTimeoutMillis: Long = KILL_TIMEOUT_MILLIS,
 ) {
     @Suppress("TooGenericExceptionCaught") // Any failure of the statement is translated, then rethrown.
     fun rows(statement: ClickHouseStatement, timeout: Duration? = null): Flow<ObjectNode> = flow {
@@ -133,7 +137,8 @@ internal class ClickHouseExecutor(
     }
 
     private fun kill(queryId: String) {
-        client.query("KILL QUERY WHERE query_id = {id:String} ASYNC", mapOf<String, Any>("id" to queryId))
+        val killSettings = QuerySettings().apply { setNetworkTimeout(killTimeoutMillis, ChronoUnit.MILLIS) }
+        client.query("KILL QUERY WHERE query_id = {id:String} ASYNC", mapOf<String, Any>("id" to queryId), killSettings)
             .whenComplete { response, error ->
                 response?.close()
                 error?.let { log.debug(it) { "Unable to kill ClickHouse query [$queryId]." } }
@@ -146,6 +151,7 @@ internal class ClickHouseExecutor(
         .apply {
             val all = OUTPUT_SETTINGS + settings + DATE_SETTINGS + timeoutSettings(timeout)
             all.forEach { (name, value) -> serverSetting(name, value) }
+            networkTimeoutMillis(timeout)?.let { setNetworkTimeout(it, ChronoUnit.MILLIS) }
         }
 
     companion object {
@@ -154,12 +160,18 @@ internal class ClickHouseExecutor(
         /** At most this many kills are sent at once; each is one short call, `ASYNC` on the server. */
         private const val KILL_PARALLELISM = 4
 
+        /** Default client-side network timeout for `KILL QUERY` (5 seconds). */
+        const val KILL_TIMEOUT_MILLIS: Long = 5_000L
+
+        /** Extra margin above `max_execution_time` so a live server answers `TIMEOUT_EXCEEDED` before the socket times out. */
+        private const val NETWORK_TIMEOUT_MARGIN_SECONDS: Long = 1L
+
         /**
-         * Where a cancelled statement's watcher runs and sends its `KILL QUERY`: a view of [Dispatchers.IO], which
-         * IO's own parallelism does not bound, so neither the watcher's start nor its kill waits for a slot that a
-         * blocked read holds.
+         * Where a cancelled statement's watcher runs and sends its `KILL QUERY`: a bounded view of
+         * [VirtualThreads.dispatcher], isolated from [dispatcher], so neither the watcher's start nor its kill waits
+         * for a slot that a blocked read holds.
          */
-        private val KILLS: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(KILL_PARALLELISM)
+        private val KILLS: CoroutineDispatcher = VirtualThreads.dispatcher.limitedParallelism(KILL_PARALLELISM)
 
         /** ClickHouse's error code of a query that ran past `max_execution_time`. */
         const val TIMEOUT_EXCEEDED: Int = 159
@@ -189,12 +201,31 @@ internal class ClickHouseExecutor(
 
         /** `max_execution_time` of [timeout] in whole seconds, rounded up and at least 1, since `0` means unlimited. */
         fun timeoutSettings(timeout: Duration?): Map<String, String> {
-            if (timeout == null) return emptyMap()
-            val seconds = timeout.toSeconds() + if (timeout.toNanosPart() > 0) 1 else 0
+            val seconds = timeoutSeconds(timeout) ?: return emptyMap()
             return mapOf(
-                "max_execution_time" to seconds.coerceAtLeast(1).toString(),
+                "max_execution_time" to seconds.toString(),
                 "timeout_overflow_mode" to "throw",
             )
+        }
+
+        /** Whole seconds that fit inside `client-v2`'s `Int` millisecond `socket_timeout`. */
+        private const val MAX_NETWORK_SECONDS: Long = Int.MAX_VALUE.toLong() / 1_000L
+
+        /**
+         * Per-query client network timeout in milliseconds for [timeout]: one second past `max_execution_time` (capped
+         * at [Int.MAX_VALUE] ms), so a live server returns `TIMEOUT_EXCEEDED` first while a silent server fails near
+         * the query's budget instead of waiting for the client's default operation timeout.
+         */
+        fun networkTimeoutMillis(timeout: Duration?): Long? {
+            val seconds = timeoutSeconds(timeout) ?: return null
+            val bounded = seconds.coerceAtMost(MAX_NETWORK_SECONDS - NETWORK_TIMEOUT_MARGIN_SECONDS)
+            return (bounded + NETWORK_TIMEOUT_MARGIN_SECONDS) * 1_000L
+        }
+
+        private fun timeoutSeconds(timeout: Duration?): Long? {
+            if (timeout == null) return null
+            val seconds = timeout.toSeconds() + if (timeout.toNanosPart() > 0) 1 else 0
+            return seconds.coerceAtLeast(1)
         }
 
         /**

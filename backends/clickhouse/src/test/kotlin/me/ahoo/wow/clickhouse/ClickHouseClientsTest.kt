@@ -13,17 +13,23 @@
 
 package me.ahoo.wow.clickhouse
 
+import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.ClientConfigProperties
+import io.mockk.every
+import io.mockk.mockk
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.spi.config.ProviderOption
+import me.ahoo.wow.clickhouse.query.ClickHouseDatasetProvider
+import me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider
+import me.ahoo.wow.spi.config.ProviderSettings
+import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.store.StoreResources
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 /** The one rule the Sink and the datasets find their ClickHouse client by. */
 class ClickHouseClientsTest {
-    private fun settings(vararg values: Pair<String, String>): (ProviderOption<String>) -> String? = { option ->
-        mapOf(*values)[option.key]?.takeIf { it.isNotBlank() } ?: option.default
-    }
+    private fun settings(vararg values: Pair<String, String>, key: String = "wow.clickhouse"): ProviderSettings =
+        ProviderSettings(key, mapOf(*values))
 
     @Test
     fun `the application's client should be used and never closed by Wow`() {
@@ -31,9 +37,8 @@ class ClickHouseClientsTest {
         application.use {
             val found = ClickHouseClients.clientOf(
                 StoreResources.of(mapOf("clickhouse" to it)),
-                "wow.clickhouse",
-                "The ClickHouse Sink",
                 settings("endpoint" to "http://other:8123"),
+                "The ClickHouse Sink",
             )
             found.client.assert().isSameAs(it)
             found.owned.assert().isFalse()
@@ -47,11 +52,61 @@ class ClickHouseClientsTest {
             settings("endpoint" to "http://127.0.0.1:1"),
             settings("endpoint" to "http://127.0.0.1:1", "username" to "wow", "password" to "secret"),
         ).forEach { setting ->
-            val own = ClickHouseClients.clientOf(StoreResources.NONE, "wow.clickhouse", "The ClickHouse Sink", setting)
+            val own = ClickHouseClients.clientOf(StoreResources.NONE, setting, "The ClickHouse Sink")
             own.owned.assert().isTrue()
             own.client.assert().isNotNull()
+            own.client.configuration[ClientConfigProperties.SOCKET_OPERATION_TIMEOUT.key].assert().isEqualTo("30000")
+            own.client.configuration[ClientConfigProperties.CONNECTION_TIMEOUT.key].assert().isEqualTo("30000")
+            own.client.configuration[ClientConfigProperties.CONNECTION_REQUEST_TIMEOUT.key].assert().isEqualTo("30000")
+            ClickHouseClients.socketTimeoutMillis(own.client).assert().isEqualTo(30_000L)
             own.close()
         }
+    }
+
+    @Test
+    fun `operation-timeout should configure socket, connect and pool request timeouts on the client`() {
+        ClickHouseClients.of(mapOf("endpoint" to "http://127.0.0.1:1", "operation-timeout" to "5s")).use { client ->
+            client.configuration[ClientConfigProperties.SOCKET_OPERATION_TIMEOUT.key].assert().isEqualTo("5000")
+            client.configuration[ClientConfigProperties.CONNECTION_TIMEOUT.key].assert().isEqualTo("5000")
+            client.configuration[ClientConfigProperties.CONNECTION_REQUEST_TIMEOUT.key].assert().isEqualTo("5000")
+            ClickHouseClients.socketTimeoutMillis(client).assert().isEqualTo(5_000L)
+        }
+        ClickHouseClients.of(mapOf("endpoint" to "http://127.0.0.1:1", "operation-timeout" to "   ")).use { client ->
+            client.configuration[ClientConfigProperties.SOCKET_OPERATION_TIMEOUT.key].assert().isEqualTo("30000")
+        }
+        val emptyConfig = mockk<Client> { every { configuration } returns emptyMap() }
+        val nonNumeric = mockk<Client> {
+            every { configuration } returns mapOf(ClientConfigProperties.SOCKET_OPERATION_TIMEOUT.key to "bad")
+        }
+        ClickHouseClients.socketTimeoutMillis(emptyConfig).assert().isNull()
+        ClickHouseClients.socketTimeoutMillis(nonNumeric).assert().isNull()
+        val own = ClickHouseClients.clientOf(
+            StoreResources.NONE,
+            settings("endpoint" to "http://127.0.0.1:1", "operation-timeout" to "2500ms"),
+            "The ClickHouse datasets",
+        )
+        own.use {
+            it.client.configuration[ClientConfigProperties.SOCKET_OPERATION_TIMEOUT.key].assert().isEqualTo("2500")
+            it.client.configuration[ClientConfigProperties.CONNECTION_TIMEOUT.key].assert().isEqualTo("2500")
+            it.client.configuration[ClientConfigProperties.CONNECTION_REQUEST_TIMEOUT.key].assert().isEqualTo("2500")
+        }
+    }
+
+    @Test
+    fun `a zero, negative or overflowing operation-timeout should fail naming its key`() {
+        listOf("0s", "-1s", "25d").forEach { invalid ->
+            val failure = assertThrows<WowConfigurationException> {
+                ClickHouseClients.of(mapOf("endpoint" to "http://127.0.0.1:1", "operation-timeout" to invalid))
+            }
+            failure.key.assert().isEqualTo("wow.clickhouse.operation-timeout")
+            failure.fix.assert().contains("at least a millisecond")
+        }
+    }
+
+    @Test
+    fun `both ClickHouse providers should declare operation-timeout`() {
+        ClickHouseSinkProvider().options.assert().contains(ClickHouseClients.OPERATION_TIMEOUT)
+        ClickHouseDatasetProvider().options.assert().contains(ClickHouseClients.OPERATION_TIMEOUT)
     }
 
     /** An endpoint may hold a credential: the refusal names its key, never it, in its message or a cause (#7640). */
@@ -60,7 +115,11 @@ class ClickHouseClientsTest {
         val endpoint = "http://admin:s3cret@[bad/"
         listOf(
             {
-                ClickHouseClients.clientOf(StoreResources.NONE, "wow.sink", "Sink", settings("endpoint" to endpoint))
+                ClickHouseClients.clientOf(
+                    StoreResources.NONE,
+                    settings("endpoint" to endpoint, key = "wow.sink"),
+                    "Sink",
+                )
             },
             { ClickHouseClients.of(mapOf("endpoint" to endpoint), "wow.sink") },
         ).forEach { open ->
@@ -75,7 +134,7 @@ class ClickHouseClientsTest {
     @Test
     fun `neither the application's client nor an endpoint should fail, naming both ways`() {
         assertThrows<IllegalArgumentException> {
-            ClickHouseClients.clientOf(StoreResources.NONE, "wow.clickhouse", "The ClickHouse datasets", settings())
+            ClickHouseClients.clientOf(StoreResources.NONE, settings(), "The ClickHouse datasets")
         }.message.assert().contains(
             "The ClickHouse datasets needs a ClickHouse client",
             "a ClickHouse Client bean",
