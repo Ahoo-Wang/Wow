@@ -146,32 +146,51 @@ describe('the manager’s outcomes across definitions (#8104)', () => {
     expect(result.current.manager.outcomes.size).toBe(0);
   });
 
-  it('drops a kept outcome whose state the ledger replaced meanwhile, once back there', async () => {
-    const { store, engine, result, visit } = await managerAcross();
-    const rename = vi
-      .spyOn(store, 'rename')
-      .mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'answer lost'));
-    await act(async () => {
-      await result.current.manager.rename('orders-1', 'Renamed');
-    });
-    await visit('overview');
-    await act(async () => {
-      await result.current.manager.rename('board-1', 'Weekly');
-    });
-    // Retried through another entrance while orders was away: the same
-    // request, now refused by the store.
-    const [id] = [...engine.pendingWrites().keys()];
-    rename.mockRejectedValueOnce(new ViewStoreError('FORBIDDEN', 'not yours'));
-    await act(async () => {
-      await engine.retryWrite({ id: id! }).catch(() => null);
-    });
-    expect(engine.pendingWrites().get(id!)?.kind).toBe('rejected');
+  it.each([
+    ['unknown', new ViewStoreError('UNAVAILABLE', 'answer lost again')],
+    ['rejected', new ViewStoreError('FORBIDDEN', 'not yours')],
+  ] as const)(
+    'shows a kept outcome as the ledger holds it now once another entrance retried it into %s, once back there',
+    async (kind, answer) => {
+      const { store, engine, result, visit } = await managerAcross();
+      const rename = vi
+        .spyOn(store, 'rename')
+        .mockRejectedValueOnce(
+          new ViewStoreError('UNAVAILABLE', 'answer lost'),
+        );
+      await act(async () => {
+        await result.current.manager.rename('orders-1', 'Renamed');
+      });
+      await visit('overview');
+      await act(async () => {
+        await result.current.manager.rename('board-1', 'Weekly');
+      });
+      // Retried through another entrance while orders was away: the same
+      // request, answered anew.
+      const [id] = [...engine.pendingWrites().keys()];
+      rename.mockRejectedValueOnce(answer);
+      await act(async () => {
+        await engine.retryWrite({ id: id! }).catch(() => null);
+      });
+      const now = engine.pendingWrites().get(id!);
+      expect(now?.kind).toBe(kind);
 
-    await visit('orders');
+      await visit('orders');
 
-    // Main kept offering 重试 on a write the store has refused.
-    expect(result.current.manager.outcomes.size).toBe(0);
-  });
+      // The manager's own write, still reachable from its row, as it is now.
+      expect(result.current.manager.outcomes.get('orders-1')).toBe(now);
+      if (kind === 'unknown') {
+        await act(async () => {
+          expect(await result.current.manager.retry('orders-1')).toBe(true);
+        });
+        expect((await store.get('orders-1')).title).toBe('Renamed');
+      } else {
+        act(() => result.current.manager.abandon('orders-1'));
+      }
+      expect(result.current.manager.outcomes.size).toBe(0);
+      expect(engine.pendingWrites().size).toBe(0);
+    },
+  );
 
   it('brings back no kept outcome settled elsewhere when a command runs back there', async () => {
     const { store, engine, result, visit } = await managerAcross();

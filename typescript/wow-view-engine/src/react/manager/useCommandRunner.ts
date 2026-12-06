@@ -72,24 +72,29 @@ const NOTHING_RUN: RunnerState = {
 };
 
 /**
- * Kept outcomes without those whose state the engine no longer holds: it was
- * settled through another entrance while their definition was away, or
- * replaced there under the same request id — a retry the store refused. The
- * very state, as `letGo` asks: a replaced one offered back would replay a
- * write the store has already answered.
+ * Kept outcomes as the ledger holds them now: one whose write the engine no
+ * longer holds was settled through another entrance while its definition was
+ * away, and goes; one whose request another entrance retried meanwhile takes
+ * the state the ledger holds for it — a fresh `unknown` keeps its 重试 and
+ * 放弃 on the row that sent it, a refusal is said as one rather than offered
+ * again.
  */
-function stillHeld(
+function asHeldNow(
   engine: ViewEngine | null,
   outcomes: ReadonlyMap<string, Outcome>,
 ): ReadonlyMap<string, Outcome> {
   if (!engine || outcomes.size === 0) return outcomes;
   const pending = engine.pendingWrites();
-  const gone = [...outcomes].filter(
+  const moved = [...outcomes].filter(
     ([, { handle, state }]) => handle && pending.get(state.requestId) !== state,
   );
-  if (gone.length === 0) return outcomes;
+  if (moved.length === 0) return outcomes;
   const held = new Map(outcomes);
-  for (const [key] of gone) held.delete(key);
+  for (const [key, outcome] of moved) {
+    const now = pending.get(outcome.state.requestId);
+    if (now) held.set(key, { ...outcome, state: now });
+    else held.delete(key);
+  }
   return held;
 }
 
@@ -104,14 +109,14 @@ function recordedFor(
     : NO_OUTCOMES;
 }
 
-/** {@link recordedFor} as it is read: kept ones only while still held. */
+/** {@link recordedFor} as it is read: kept ones as the ledger holds them now. */
 function outcomesFor(
   state: RunnerState,
   tag: ManagerTag,
 ): ReadonlyMap<string, Outcome> {
   return sameTag(state, tag)
     ? state.outcomes
-    : stillHeld(tag.engine, recordedFor(state, tag));
+    : asHeldNow(tag.engine, recordedFor(state, tag));
 }
 
 /**
@@ -142,7 +147,7 @@ function retagged(state: RunnerState, tag: ManagerTag): RunnerState {
   const kept = new Map(state.kept);
   if (state.outcomes.size > 0) kept.set(state.definitionId, state.outcomes);
   else kept.delete(state.definitionId);
-  const outcomes = stillHeld(
+  const outcomes = asHeldNow(
     tag.engine,
     kept.get(tag.definitionId) ?? NO_OUTCOMES,
   );
