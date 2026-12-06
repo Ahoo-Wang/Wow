@@ -21,9 +21,13 @@ import me.ahoo.wow.spi.RepeatedWarnings
  * Consults an application's or a module's extension about a failure (a classifier, a describer: their [kind]), whose
  * own failure is its "no opinion" (#7537): whatever it throws but a fatal error ([Fatals.isFatal]), an [Error] such as
  * a [NotImplementedError] included, is answered as null, and the flow goes on as if it had none. It never fails the
- * entry, the lane or the node it was consulted for. A cancellation is no exception: an extension is consulted outside
- * any suspension, so a cancellation it throws is its own (a `withTimeout` inside it), never its caller's. An interrupt
- * is answered as null too, and its thread keeps its interrupt flag.
+ * entry, the lane or the node it was consulted for.
+ *
+ * Only the caller's own cancellation passes a guard, and a guard here never meets it: an extension is consulted outside
+ * any suspension, so a cancellation it throws is its own (a `withTimeout` inside it), never its caller's, and is no
+ * opinion like any other failure. Swallowing it loses nothing: a caller that is cancelled learns so at its next
+ * suspension. An [InterruptedException] is its own too, and its interrupt flag is not put back: the thread is a shared
+ * dispatcher's, and a flag left on it would fail the next unrelated task there.
  *
  * Its warning names the extension's class, the failure's class and the frame that threw, never a message or a value:
  * the first at once, then at most once a minute for each extension's class ([RepeatedWarnings]), with how many were
@@ -37,11 +41,6 @@ internal class ExtensionFailures(
     @Suppress("TooGenericExceptionCaught") // An extension's failure is its no opinion, an Error's too.
     fun <E : Any, T> consulted(extension: E, consult: (E) -> T?): T? = try {
         consult(extension)
-    } catch (interrupted: InterruptedException) {
-        // Its thread keeps the interrupt it was asked for.
-        Thread.currentThread().interrupt()
-        warn(extension, interrupted)
-        null
     } catch (failure: Throwable) {
         if (Fatals.isFatal(failure)) {
             throw failure

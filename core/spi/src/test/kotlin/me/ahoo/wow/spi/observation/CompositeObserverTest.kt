@@ -267,12 +267,22 @@ class CompositeObserverTest {
                 override val context: CoroutineContext get() = throw NotImplementedError("context")
             }
         }
-        listOf(listOf(cancelling, Recording("a")), listOf(contextless), listOf(contextless, Recording("a"))).forEach {
+        val interrupting = object : Observer {
+            override fun executing(command: Command<*>, commandType: String): Observation =
+                throw InterruptedException("join")
+        }
+        listOf(
+            listOf(cancelling, Recording("a")),
+            listOf(interrupting, Recording("a")),
+            listOf(contextless),
+            listOf(contextless, Recording("a"))
+        ).forEach {
             val observer = Observer.of(it)
             runCatching {
                 observer.executing(command, "shop.cart.Open").end()
                 observer.deciding(command).context
             }.exceptionOrNull().assert().isNull()
+            Thread.interrupted().assert().isFalse()
         }
     }
 }

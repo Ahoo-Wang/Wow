@@ -26,8 +26,9 @@ import kotlin.coroutines.EmptyCoroutineContext
  * of a stage is each observer's; its [Observation.context] is the first one's that has a context (a tracer's), so
  * one trace goes with the work. An observer only watches, so one that fails never fails the work nor keeps the
  * others from being told: whatever it throws but a fatal error ([Fatals.isFatal]), an [Error] included (#7537), and a
- * cancellation too, since an observer is told outside any suspension, so a cancellation it throws is its own; an
- * interrupt keeps its thread's flag. Its observation's [Observation.context] is read under the same guard. Its failure is logged at WARNING, naming the observer's class, the failure's class and the frame
+ * cancellation or an interrupt too: an observer is told outside any suspension, so a cancellation it throws is its own,
+ * never its caller's, and an interrupt's flag is not put back on what is a shared dispatcher's thread. Its
+ * observation's [Observation.context] is read under the same guard. Its failure is logged at WARNING, naming the observer's class, the failure's class and the frame
  * that threw, never a message or a value: the first at once, then at most once a minute for each observer's class
  * ([RepeatedWarnings]), with how many were held back since.
  */
@@ -87,10 +88,6 @@ internal class CompositeObserver(
 
     private inline fun <T> guarded(observer: Observer, otherwise: T, block: () -> T): T = try {
         block()
-    } catch (interrupted: InterruptedException) {
-        Thread.currentThread().interrupt() // Its thread keeps the interrupt it was asked for.
-        warn(observer, interrupted)
-        otherwise
     } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // An observer never fails the work.
         if (Fatals.isFatal(failure)) {
             throw failure

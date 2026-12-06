@@ -157,15 +157,14 @@ class FailureClassificationTest {
     }
 
     @Test
-    fun `a classifier's own cancellation or interrupt should be no opinion, the interrupt flag kept`() {
+    fun `a classifier's own cancellation or interrupt should be no opinion, no interrupt flag left on the thread`() {
         val unrecoverable = FailureClassifier { FailureClass.UNRECOVERABLE }
         listOf(CancellationException("its own withTimeout"), InterruptedException("join")).forEach { failure ->
             val throwing = FailureClassifier { throw failure }
             FailureClassification.of(listOf(throwing, unrecoverable), modules = emptyList())
                 .classify(ArithmeticException("x"), null).assert().describedAs(failure.javaClass.name)
                 .isEqualTo(FailureClass.UNRECOVERABLE)
-            Thread.interrupted().assert().describedAs(failure.javaClass.name)
-                .isEqualTo(failure is InterruptedException)
+            Thread.interrupted().assert().describedAs(failure.javaClass.name).isFalse()
         }
     }
 

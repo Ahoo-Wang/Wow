@@ -24,7 +24,8 @@ object Fatals {
     /**
      * Whether [failure] is fatal: a [VirtualMachineError] but a [StackOverflowError], which unwinds its own thread
      * alone and fails the work that met it like any other error. Any other throwable, an [Error] such as a
-     * [LinkageError] or a [NotImplementedError] included, is not.
+     * [LinkageError] or a [NotImplementedError] included, is not. A cancellation is not fatal either: whether it passes
+     * is the guard's to decide, and only the caller's own cancellation does.
      */
     @JvmStatic
     fun isFatal(failure: Throwable): Boolean = failure is VirtualMachineError && failure !is StackOverflowError

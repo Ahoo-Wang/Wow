@@ -13,10 +13,13 @@
 
 package me.ahoo.wow.runtime.subscription
 
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
-import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -72,9 +75,30 @@ class ParkedNotifierTest {
     }
 
     @Test
-    fun `a cancellation is not swallowed`() {
-        val cancelled = ParkedNotifier { throw CancellationException("stopped") }
-        assertThrownBy<CancellationException> { runBlocking { cancelled.notifyQuietly(notice) } }
+    fun `a notifier whose own timeout expires while its caller is active gives no opinion, the others still told`():
+        Unit = runBlocking {
+        val heard = CopyOnWriteArrayList<String>()
+        val timingOut = ParkedNotifier { withTimeout(1) { awaitCancellation() } }
+        val notifier = ParkedNotifier.of(listOf(timingOut, ParkedNotifier { heard += "second" }))
+        runCatching { notifier.notifyQuietly(notice) }.exceptionOrNull().assert().isNull()
+        heard.assert().containsExactly("second")
+    }
+
+    @Test
+    fun `the caller cancelled during the notification is rethrown`(): Unit = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        var after = false
+        val job = launch {
+            ParkedNotifier {
+                started.complete(Unit)
+                awaitCancellation()
+            }.notifyQuietly(notice)
+            after = true
+        }
+        started.await()
+        job.cancelAndJoin()
+        job.isCancelled.assert().isTrue()
+        after.assert().isFalse()
     }
 
     @Test
