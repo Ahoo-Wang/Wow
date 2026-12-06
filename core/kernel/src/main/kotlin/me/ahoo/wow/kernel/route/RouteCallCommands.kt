@@ -61,7 +61,10 @@ class RouteCallCommands private constructor(
 
     private fun inTarget(request: CommandRequest<*>): CommandRequest<*> {
         val own = request.targetScope
-        val tenantId = own?.tenantId ?: target.tenantId
+        // A request naming its caller's own tenant alone names no target (#7564): it acts in the call's scope, and its
+        // tenant, the caller's own, is not written beside a scope the request did not name.
+        val ownTenantAlone = own != null && own.scope == null && own.tenantId == caller.tenantId
+        val tenantId = if (ownTenantAlone) null else own?.tenantId ?: target.tenantId
         val scope = own?.scope ?: target.scope
         return request.toBuilder().targetScope(TargetScope.of(tenantId, scope)).build()
     }
