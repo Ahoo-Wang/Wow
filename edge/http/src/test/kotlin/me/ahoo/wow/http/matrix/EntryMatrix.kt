@@ -130,6 +130,13 @@ object MatrixCallers {
      */
     val viewer: Caller = Caller.of(tenantId = TENANT, scope = Scope("(shared)"), subject = "viewer")
 
+    /**
+     * A caller of [TENANT] whose own owner is the reserved `(team)` of [TENANT], a reserved target that names its tenant
+     * (the view store's resolver gives a caller of `(platform)` the reserved `(system)` so), who may not act across
+     * scopes.
+     */
+    val teamer: Caller = Caller.of(tenantId = TENANT, scope = Scope("(team)"), subject = "teamer")
+
     val all: Map<String, Caller> = mapOf(
         "alice" to alice,
         "admin" to admin,
@@ -139,6 +146,7 @@ object MatrixCallers {
         "impostor" to impostor,
         "billing" to billing,
         "viewer" to viewer,
+        "teamer" to teamer,
         "chief" to chief,
     )
 

@@ -128,6 +128,18 @@ object ReadRows {
         // The caller's own place written in full names no target (#7564), as on `main`.
         ReadCase(ReservedRows.OWN_PLACE_TENANT_WRITTEN, Allowed("acme", "(shared)", null)),
         ReadCase(ReservedRows.OWN_PLACE_TENANT_WRITTEN_FIXED, Allowed("warehouse", "(shared)", null)),
+        // A reserved target that names its tenant, written exactly by the caller whose own place it is: a target, so a
+        // type fixed to another tenant refuses it; its owner alone is the caller's own place, no target (#7564).
+        ReadCase(ReservedRows.OWN_TEAM_EXACT, Allowed("acme", "(team)", null)),
+        ReadCase(
+            ReservedRows.OWN_TEAM_EXACT_FIXED,
+            Refused(
+                FrameworkCodes.QUERY_MALFORMED,
+                "The tenant of shop.cart is fixed to warehouse; the request names acme.",
+            ),
+        ),
+        ReadCase(ReservedRows.OWN_TEAM_ALONE, Allowed("acme", "(team)", null)),
+        ReadCase(ReservedRows.OWN_TEAM_ALONE_FIXED, Allowed("warehouse", "(team)", null)),
     )
 
     /**

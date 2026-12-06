@@ -13,7 +13,9 @@
 
 package me.ahoo.wow.http.matrix
 
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.matrix.EntryAnswer.Admitted
+import me.ahoo.wow.http.matrix.EntryAnswer.Refused
 
 /**
  * The rows of a target the service reserves ([RESERVED]), with the answer the rule gives each, by hand
@@ -120,6 +122,51 @@ object ReservedRows {
         outside = mapOf(EntryColumn.TEST_DSL_AGGREGATE_SPEC to FIXED_SPEC_CANNOT_SEND),
     )
 
+    /**
+     * `teamer`, whose own owner is the reserved `(team)` of acme, naming it exactly as reserved, its tenant written: a
+     * reserved target stays a target though it is the caller's own tenant and scope, recorded acting elsewhere, on every
+     * path (#7564). On `main` the Kotlin clients dropped acme and sent [OWN_TEAM_ALONE]'s form, the caller's own place.
+     */
+    val OWN_TEAM_EXACT = EntryCase(
+        "reserved-own-team-exact",
+        caller = "teamer",
+        scope = "tenant=\"acme\", owner=\"(team)\"",
+        expected = Admitted("acme", owner = "(team)", space = null, "teamer", "acme", actedElsewhere = true),
+    )
+
+    /** The same, for a type fixed to warehouse: the target names acme, which the fixed type refuses. */
+    val OWN_TEAM_EXACT_FIXED = EntryCase(
+        "reserved-own-team-exact-fixed",
+        caller = "teamer",
+        scope = "tenant=\"acme\", owner=\"(team)\"",
+        fixedTenant = "warehouse",
+        expected = Refused(
+            FrameworkCodes.COMMAND_MALFORMED,
+            "The tenant of shop.cart is fixed to warehouse; the request names acme.",
+        ),
+        outside = mapOf(EntryColumn.TEST_DSL_AGGREGATE_SPEC to FIXED_SPEC_CANNOT_SEND),
+    )
+
+    /**
+     * `teamer` naming its own owner `(team)` alone: the caller's own place, written otherwise than as reserved, names
+     * no target, as on `main`. The way back to `main`'s answer for [OWN_TEAM_EXACT]'s form from a Kotlin client.
+     */
+    val OWN_TEAM_ALONE = EntryCase(
+        "reserved-own-team-alone",
+        caller = "teamer",
+        scope = "owner=\"(team)\"",
+        expected = Admitted("acme", owner = "(team)", space = null, "teamer", "acme", actedElsewhere = false),
+    )
+
+    /** The same, for a type fixed to warehouse: no target, so the cart is in warehouse, as on `main`. */
+    val OWN_TEAM_ALONE_FIXED = EntryCase(
+        "reserved-own-team-alone-fixed",
+        caller = "teamer",
+        scope = "owner=\"(team)\"",
+        fixedTenant = "warehouse",
+        expected = Admitted("warehouse", owner = "(team)", space = null, "teamer", "acme", actedElsewhere = false),
+    )
+
     val ALL: List<EntryCase> = listOf(
         NO_TENANT_WITHOUT_REACH,
         NO_TENANT_WITH_REACH,
@@ -131,5 +178,9 @@ object ReservedRows {
         OWN_SCOPE_FIXED,
         OWN_PLACE_TENANT_WRITTEN,
         OWN_PLACE_TENANT_WRITTEN_FIXED,
+        OWN_TEAM_EXACT,
+        OWN_TEAM_EXACT_FIXED,
+        OWN_TEAM_ALONE,
+        OWN_TEAM_ALONE_FIXED,
     )
 }

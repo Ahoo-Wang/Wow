@@ -32,6 +32,14 @@ object KnownDifferences {
     private val OWN_SHARED_IN_WAREHOUSE =
         Admitted("warehouse", owner = "(shared)", space = null, operator = "viewer", TENANT, actedElsewhere = false)
 
+    /** `teamer`'s own scope, the reserved `(team)` of acme, as the caller's own request. */
+    private val OWN_TEAM =
+        Admitted(TENANT, owner = "(team)", space = null, operator = "teamer", TENANT, actedElsewhere = false)
+
+    /** The same in a type fixed to warehouse. */
+    private val OWN_TEAM_IN_WAREHOUSE =
+        Admitted("warehouse", owner = "(team)", space = null, operator = "teamer", TENANT, actedElsewhere = false)
+
     /** The refusal of a type fixed to warehouse to a target naming acme. */
     private val FIXED_NAMES_ACME = Refused(
         FrameworkCodes.COMMAND_MALFORMED,
@@ -79,6 +87,13 @@ object KnownDifferences {
         // #7632 too: for a type fixed to warehouse the aggregate specification takes `(shared)` as a scope of its own
         // tenant, acme, which a caller without reach may not name, as for FIXED_SHARED.
         listed(ReservedRows.OWN_SCOPE_FIXED, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, ACT_REFUSAL),
+        // #7632 too, for `teamer`'s own `(team)` of acme, a reserved target that names its tenant: neither records the
+        // exact form as a target, so the routeCall acts in warehouse where the fixed type refuses it, and the aggregate
+        // specification takes `(team)` alone as a scope of acme, which a caller without reach may not name.
+        listed(ReservedRows.OWN_TEAM_EXACT, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, OWN_TEAM),
+        listed(ReservedRows.OWN_TEAM_EXACT, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, OWN_TEAM),
+        listed(ReservedRows.OWN_TEAM_EXACT_FIXED, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, OWN_TEAM_IN_WAREHOUSE),
+        listed(ReservedRows.OWN_TEAM_ALONE_FIXED, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, ACT_REFUSAL),
         // #7740: both ends decide a relayed caller's request (#7676), and the relaying service, which does not reserve
         // the cart's targets, refuses one to a caller without reach before the cart's service is asked.
         listed(ReservedRows.NO_TENANT_WITHOUT_REACH, EntryColumn.COMMAND_TOPIC_RELAY, 7740, ACT_REFUSAL),
