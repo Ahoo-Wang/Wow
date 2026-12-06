@@ -19,12 +19,14 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.sql.SQLException
 
 /**
  * #8088 on PostgreSQL across partitions, for a store's account that lacks a grant: a group across partitions, bound
@@ -196,6 +198,48 @@ class PostgresCrossPartitionGrantRefusalTest : PostgresGrantRefusalFixture() {
             }
         }
 
+    @Test
+    fun `a grant the re-check lacks once a definite abort's partition committed leaves the chunk unknown`() =
+        withAccount(mapOf(ORDER to ALL, REFUND to ALL), TWO_PARTITIONS) { account ->
+            runBlocking {
+                // As the drop above under ddl auto: order's table is dropped as the second partition's statement is
+                // prepared, which fails with 42P01 after refund's r committed, and SELECT on the format table is
+                // revoked with it. Making refund's table sure of again reads its format record, which PostgreSQL
+                // refuses for a privilege: thrown, not read as a refusal of refund, whose r committed.
+                val kinds = mutableListOf<String>()
+                var groups = 0
+                val dropping = recording(account.dataSource, kinds) { kind ->
+                    if (kind == GROUP && ++groups == 2) {
+                        account.admin("DROP TABLE ${account.schema}.${logOf(ORDER)}")
+                        val format = "${account.schema}.${PostgresFormat.TABLE}"
+                        account.admin("REVOKE SELECT ON TABLE $format FROM ${account.role}")
+                    }
+                }
+                val log = account.open(Ddl.AUTO, dropping)
+                val group = listOf(
+                    stream(refIn(refund, 0, "r"), 1),
+                    withNul(stream(refIn(order, 0, "n"), 1)),
+                    stream(refIn(refund, 1, "s"), 1),
+                    stream(refIn(order, 1, "b"), 1),
+                )
+
+                val outcomes = log.appendAll(group.map { Append.of(it) })
+
+                val sent = kinds.toList()
+                outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $sent")
+                    .isEqualTo(List(group.size) { "Unknown" })
+                outcomes.forEach { outcome ->
+                    val denied = causesOf((outcome as AppendOutcome.Unknown).cause).filterIsInstance<SQLException>()
+                        .first()
+                    denied.sqlState.assert().isEqualTo(INSUFFICIENT_PRIVILEGE)
+                    denied.message.assert().contains(PostgresFormat.TABLE)
+                }
+                sent.assert().isEqualTo(listOf(ACROSS, GROUP, ALONE, ALONE, GROUP))
+                account.rows(REFUND).assert().isEqualTo(1)
+                account.exists(ORDER).assert().isFalse()
+            }
+        }
+
     /**
      * Appends a group of order's streams, one in each of two partitions, and refund's, whose table [account] may not
      * insert into, through [log], whose statements [kinds] records: the group is sent as [statement], refused for a
@@ -241,6 +285,7 @@ class PostgresCrossPartitionGrantRefusalTest : PostgresGrantRefusalFixture() {
 
     private companion object {
         const val UNDEFINED_TABLE = "42P01"
+        const val INSUFFICIENT_PRIVILEGE = "42501"
         const val TWO_PARTITIONS = 2
     }
 }

@@ -154,9 +154,9 @@ internal class MongoLogCollections(
             if (denied.code != MongoFailures.UNAUTHORIZED) throw denied
             throw IllegalStateException(
                 "The store's account may not make sure of the log collection $name of the aggregate ${type.name} in " +
-                    "$context (MongoDB answered ${refusedCommandOf(denied)} with ${denied.code}, Unauthorized): under " +
-                    "ddl ${ddl.name.lowercase()} the store makes sure of a collection before its first append. Grant " +
-                    "the store's account that action, or make the collection with an account that has it.",
+                    "$context (MongoDB answered ${refusedCommandOf(denied)} with ${denied.code}, Unauthorized): " +
+                    "under ddl ${ddl.name.lowercase()} the store makes sure of a collection before its first append. " +
+                    "Grant the store's account that action, or make the collection with an account that has it.",
                 denied,
             )
         }

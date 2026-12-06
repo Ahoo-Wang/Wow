@@ -235,8 +235,8 @@ internal class PostgresLogAppender(
      * types appended again without it; so is a table the store's account may not insert into or read, read after
      * PostgreSQL refused the statement for a privilege (`42501`), which ran nothing ([appendRefusing]); not for a grant
      * or a missing table once a statement of the chunk may have committed ([appendByPartition]), though the re-check
-     * after a `42P01` ([PostgresTypeRefusals.refuseIn]) runs as before. A statement that fails keeps each refused
-     * stream's answer.
+     * after a `42P01` ([PostgresTypeRefusals.refuseIn]) runs as before, a privilege it lacks thrown as before. A
+     * statement that fails keeps each refused stream's answer.
      *
      * [marks], when the call is clocked: its first connection acquired, its first statement sent and its last
      * statement's result read, a definite abort's appends again among them.
@@ -306,7 +306,7 @@ internal class PostgresLogAppender(
      * partition's statement ran after a definite abort ([AfterCommits]), it may have committed streams of any type:
      * no type is refused by [PostgresTypeRefusals.missingRefusal] or [PostgresTypeRefusals.ungrantedRefusal] after it,
      * and a `42P01` makes the tables sure of again, once, with the re-check ([PostgresTypeRefusals.refuseIn]), as
-     * before.
+     * before: a privilege the re-check lacks is thrown, not read as a refusal.
      */
     private fun appendRefusing(
         connection: Connection,

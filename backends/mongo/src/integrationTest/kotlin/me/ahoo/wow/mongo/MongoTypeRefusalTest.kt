@@ -35,8 +35,8 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 
 /**
- * #8088: a refusal of one aggregate type that is definite, found while the store makes sure of the type, is thrown by an
- * append alone and answered [AppendOutcome.Unwritable] for that type's streams in a group, which commits the other
+ * #8088: a refusal of one aggregate type that is definite, found while the store makes sure of the type, is thrown by
+ * an append alone and answered [AppendOutcome.Unwritable] for that type's streams in a group, which commits the other
  * types' streams.
  */
 class MongoTypeRefusalTest {

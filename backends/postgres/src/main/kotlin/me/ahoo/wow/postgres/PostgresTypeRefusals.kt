@@ -35,9 +35,9 @@ internal class PostgresTypeRefusals(
      * name alone, else [PostgresLogCatalog.tableOf]'s [IllegalStateException], or a privilege the store's account lacks
      * to make sure of the table (`42501`: its schema's CREATE, the format table's, the catalogs' reads), naming the
      * table and what PostgreSQL refused. It runs before any statement of the type's streams, so nothing of them was
-     * sent.
+     * sent. Without [grants], such a `42501` is thrown as it was before it was read as a refusal.
      */
-    fun refusalOf(connection: Connection, type: AggregateType): IllegalStateException? {
+    fun refusalOf(connection: Connection, type: AggregateType, grants: Boolean = true): IllegalStateException? {
         tables.countersRefusal(type)?.let { return it }
         return try {
             catalog.tableOf(connection, type)
@@ -45,7 +45,7 @@ internal class PostgresTypeRefusals(
         } catch (refused: IllegalStateException) {
             refused
         } catch (denied: SQLException) {
-            if (denied.sqlState != INSUFFICIENT_PRIVILEGE) throw denied
+            if (denied.sqlState != INSUFFICIENT_PRIVILEGE || !grants) throw denied
             IllegalStateException(
                 "The store's account may not make sure of the log table ${tables.aggregate(type.name).base} of the " +
                     "aggregate ${type.name} in ${type.context} (${denied.message}): the store makes sure of a table " +
@@ -56,14 +56,18 @@ internal class PostgresTypeRefusals(
         }
     }
 
-    /** Adds to [refusals] each type of [group] whose table the store, as it now stands, cannot make sure of. */
+    /**
+     * Adds to [refusals] each type of [group] whose table the store, as it now stands, cannot make sure of; a missing
+     * privilege only with [grants] ([refusalOf]).
+     */
     fun refuseIn(
         connection: Connection,
         group: List<Append>,
         refusals: MutableMap<AggregateType, IllegalStateException>,
+        grants: Boolean = true,
     ) {
         group.map { it.stream.ref.type }.distinct().filter { it !in refusals }.forEach { type ->
-            refusalOf(connection, type)?.let { refusals[type] = it }
+            refusalOf(connection, type, grants)?.let { refusals[type] = it }
         }
     }
 
@@ -94,7 +98,8 @@ internal class PostgresTypeRefusals(
                 if (first) {
                     rounds.remade = true
                     pending.forEach { catalog.forget(it.name, catalog.tableOf(connection, it)) }
-                    refuseIn(connection, group, refusals)
+                    // Once a partition ran, a privilege the re-check lacks is thrown, as before: no new refusal.
+                    refuseIn(connection, group, refusals, grants = !rounds.ran)
                 }
                 val missing = if (rounds.ran) {
                     0
