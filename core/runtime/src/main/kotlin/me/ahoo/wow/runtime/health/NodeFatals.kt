@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.health
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineExceptionHandler
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import java.time.Clock
@@ -202,11 +203,11 @@ class NodeFatals(
         val NONE: NodeFatals = NodeFatals("")
 
         /**
-         * Whether [error] is fatal to a node: a [VirtualMachineError] but a [StackOverflowError], which fails the work
-         * that met it like any other error (see the class description).
+         * Whether [error] is fatal to a node ([Fatals.isFatal]): a [VirtualMachineError] but a [StackOverflowError],
+         * which fails the work that met it like any other error (see the class description).
          */
         @JvmStatic
-        fun isFatal(error: Throwable): Boolean = error is VirtualMachineError && error !is StackOverflowError
+        fun isFatal(error: Throwable): Boolean = Fatals.isFatal(error)
 
         /**
          * Records that [loop], run in a coroutine of [context], ended with [error], which escaped its round while its

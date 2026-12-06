@@ -52,7 +52,8 @@ import java.util.ServiceLoader
  *   rejection, a decide function's [RejectedException], a [HandlingRejectedException]), which the caller already reads,
  *   and so nothing it should not see;
  * - else the description the first of [describers] gives ([FailureDescriber], built from the failure's structured
- *   fields);
+ *   fields); a describer that throws anything but a fatal error, an [Error] or its own cancellation included,
+ *   describes nothing and is logged ([ExtensionFailures]);
  * - else nothing: the class name alone.
  *
  * The class name comes first, so the type an operator groups the entries by is the text before the first `: `, as the
@@ -60,6 +61,8 @@ import java.util.ServiceLoader
  */
 @InternalWowApi
 class FailureReasons(private val describers: List<FailureDescriber>) {
+    private val extensions = ExtensionFailures("failure describer")
+
     /** The reason [failure] parks an aggregate with. */
     fun reasonOf(failure: Throwable): String {
         val links = generateSequence(failure) { it.cause }.take(1 + MAX_CAUSES).distinct().toList()
@@ -79,13 +82,9 @@ class FailureReasons(private val describers: List<FailureDescriber>) {
     private fun known(failure: Throwable): String? =
         if (isForCallers(failure)) failure.message?.takeIf { it.isNotBlank() } else descriptionOf(failure)?.text
 
-    @Suppress("TooGenericExceptionCaught") // A describer that fails describes nothing: the class name is the reason.
+    /** The first description of [failure] a describer gives; one that throws describes nothing (#7537). */
     private fun descriptionOf(failure: Throwable): FailureDescription? = describers.firstNotNullOfOrNull { describer ->
-        try {
-            describer.describe(failure)
-        } catch (_: RuntimeException) {
-            null
-        }
+        extensions.consulted(describer) { it.describe(failure) }
     }
 
     @InternalWowApi

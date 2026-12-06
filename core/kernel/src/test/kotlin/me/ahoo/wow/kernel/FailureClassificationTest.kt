@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.kernel
 
+import kotlinx.coroutines.CancellationException
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.client.CommandRejectedException
@@ -118,6 +119,53 @@ class FailureClassificationTest {
             FailureClassifier { FailureClass.UNRECOVERABLE.takeIf { _ -> it is IllegalArgumentException } }
         FailureClassification.of(listOf(application), listOf(own), listOf(module))
             .classify(IllegalArgumentException("bad"), null).assert().isEqualTo(FailureClass.UNRECOVERABLE)
+    }
+
+    @Test
+    fun `a classifier that throws an exception should be no opinion, the next one asked`() {
+        val throwing = FailureClassifier { throw UnsupportedOperationException("the classifier is broken") }
+        val next = FailureClassifier { FailureClass.UNRECOVERABLE.takeIf { _ -> it is ArithmeticException } }
+        FailureClassification.of(listOf(throwing, next), modules = emptyList())
+            .classify(ArithmeticException("failed"), null).assert().isEqualTo(FailureClass.UNRECOVERABLE)
+        // With none left, the default.
+        FailureClassification.of(listOf(throwing), modules = emptyList())
+            .classify(ArithmeticException("failed"), null).assert().isEqualTo(FailureClass.RECOVERABLE)
+    }
+
+    @Test
+    fun `a classifier that throws an error should be no opinion, a stack overflow too`() {
+        listOf(NotImplementedError("TODO"), StackOverflowError("deep")).forEach { error ->
+            val throwing = FailureClassifier { throw error }
+            val next = FailureClassifier { FailureClass.SYSTEMIC.takeIf { _ -> it is ArithmeticException } }
+            FailureClassification.of(listOf(throwing, next), modules = emptyList())
+                .classify(ArithmeticException("failed"), null).assert().describedAs(error.javaClass.name)
+                .isEqualTo(FailureClass.SYSTEMIC)
+            FailureClassification.of(listOf(throwing), modules = emptyList())
+                .classify(ArithmeticException("failed"), null).assert().describedAs(error.javaClass.name)
+                .isEqualTo(FailureClass.RECOVERABLE)
+        }
+    }
+
+    @Test
+    fun `a classifier's fatal error should escape, as the node's to handle`() {
+        val fatal = OutOfMemoryError("heap")
+        val throwing = FailureClassifier { throw fatal }
+        val thrown = runCatching {
+            FailureClassification.of(listOf(throwing), modules = emptyList()).classify(ArithmeticException("x"), null)
+        }.exceptionOrNull()
+        thrown.assert().isSameAs(fatal)
+    }
+
+    @Test
+    fun `a classifier's own cancellation or interrupt should be no opinion, no interrupt flag left on the thread`() {
+        val unrecoverable = FailureClassifier { FailureClass.UNRECOVERABLE }
+        listOf(CancellationException("its own withTimeout"), InterruptedException("join")).forEach { failure ->
+            val throwing = FailureClassifier { throw failure }
+            FailureClassification.of(listOf(throwing, unrecoverable), modules = emptyList())
+                .classify(ArithmeticException("x"), null).assert().describedAs(failure.javaClass.name)
+                .isEqualTo(FailureClass.UNRECOVERABLE)
+            Thread.interrupted().assert().describedAs(failure.javaClass.name).isFalse()
+        }
     }
 
     @Test
