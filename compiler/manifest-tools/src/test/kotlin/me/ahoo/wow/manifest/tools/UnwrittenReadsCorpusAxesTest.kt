@@ -32,7 +32,8 @@ import tools.jackson.databind.DatabindException
  * [UnwrittenReadsModelTest]'s terms: a class-level ignoral on a built class against on its builder, a rename of a
  * builder's property, a builder's property the built class does not declare; the walk below a value read `as` another
  * class, by how that class holds the declared type's getter; what that class writes, and whether it is read whole,
- * against the declared type; the declared type's own object found by its type's arguments.
+ * against the declared type; a built class's `@JsonAnySetter` against its builder's, and the class one is named by; the
+ * declared type's own object found by its type's arguments.
  */
 class UnwrittenReadsCorpusAxesTest {
     companion object {
@@ -56,6 +57,8 @@ class UnwrittenReadsCorpusAxesTest {
             UcHoldsConvertedOpen::class.java,
             // The class read as narrows the declared type's getter to a `Knock`: the type writes an `Any` (`STEP_4`).
             UcHoldsKnockNarrow::class.java,
+            // An abstract declared type with no `@JsonAnySetter`, whose class read as has one (`STEP_4`).
+            UcHoldsBagPlain::class.java,
         )
 
         private val SAME: List<Row> = Writer.entries.flatMap {
@@ -85,6 +88,12 @@ class UnwrittenReadsCorpusAxesTest {
                 Row(UcHoldsKnockUnwrapped::class.java, it, listOf("held.knock.pin, $KNOCK")),
                 // A generic interface written as its own class, read as its class over the same argument.
                 Row(UcHoldsBox::class.java, it, listOf("held.value.pin, $KNOCK")),
+                // A `@JsonAnySetter` named by the declared type, whose own it is: not by the builder's beside it, nor by
+                // the class read as, which inherits it.
+                Row(UcBuiltBothBags::class.java, it, listOf("the entries the @JsonAnySetter of UcBuiltBothBags reads")),
+                Row(UcHoldsBagOpen::class.java, it, listOf("held, the entries the @JsonAnySetter of UcBagOpen reads")),
+                Row(UcHoldsBagHeld::class.java, it, listOf("held, the entries the @JsonAnySetter of UcBagHeld reads")),
+                Row(UcBagHeld::class.java, it, listOf("the entries the @JsonAnySetter of UcBagHeld reads")),
                 // The class read as has an `@JsonAnyGetter`, the declared type none: held to what the type writes.
                 Row(UcHoldsGetterAny::class.java, it, listOf("held.pin, a setter of UcGetterAnyHeld")),
                 Row(UcGetterAnyHeld::class.java, it, listOf("pin, a setter of UcGetterAnyHeld")),
@@ -99,16 +108,35 @@ class UnwrittenReadsCorpusAxesTest {
             )
         }
 
-        private val CHANGED: List<Row> = Writer.entries.map {
-            // The builder's own ignoral, which Jackson's builder deserializer reads: `main` refused a value Jackson
-            // never reads (a false refusal removed).
-            Row(
-                UcIgnoredOnBuilder::class.java,
-                it,
-                listOf("code, a property of its builder UcIgnoredOnBuilder\$Builder"),
-                emptyList(),
+        private val CHANGED: List<Row> = Writer.entries.flatMap {
+            listOf(
+                // The builder's own ignoral, which Jackson's builder deserializer reads: `main` refused a value Jackson
+                // never reads (a false refusal removed).
+                Row(
+                    UcIgnoredOnBuilder::class.java,
+                    it,
+                    listOf("code, a property of its builder UcIgnoredOnBuilder\$Builder"),
+                    emptyList(),
+                ),
+                // A built class's own `@JsonAnySetter`, which Jackson's builder deserializer never hands an entry: the
+                // same.
+                Row(
+                    UcBuiltOwnBag::class.java,
+                    it,
+                    listOf("the entries the @JsonAnySetter of UcBuiltOwnBag reads"),
+                    emptyList(),
+                ),
             )
-        }
+        } + listOf(
+            // The declared type's write-only property, overridden by the class read as: named by the member that reads.
+            Row(
+                UcHoldsPinHeld::class.java,
+                Writer.WOW_JSON,
+                listOf("held.pin, a setter of UcPinHeld"),
+                listOf("held.pin, a setter of UcPinHeldImpl"),
+            ),
+            Row(UcPinHeld::class.java, Writer.WOW_JSON, listOf("pin, a setter of UcPinHeld"), listOf("pin, a setter of UcPinHeldImpl")),
+        )
 
         /** Step 4's rows of [KeptAtMain.OWN_DECLARATIONS]: where it keeps `main`'s answer, the model's answer there. */
         private val OWN_DECLARATIONS: List<Row> =
@@ -147,6 +175,32 @@ class UnwrittenReadsCorpusAxesTest {
                     Row(UcHoldsPartsHeld::class.java, it, emptyList(), emptyList()),
                     Row(UcPartsHeld::class.java, it, emptyList(), emptyList()),
                     Row(UcHoldsPartsOpen::class.java, it, emptyList(), emptyList()),
+                    // The `@JsonAnySetter` named by the class whose reader holds it: the builder, the class read as.
+                    Row(
+                        UcBuiltBothBags::class.java,
+                        it,
+                        emptyList(),
+                        listOf("the entries the @JsonAnySetter of UcBuiltBothBags\$Builder reads")
+                    ),
+                    Row(
+                        UcHoldsBagOpen::class.java,
+                        it,
+                        emptyList(),
+                        listOf("held, the entries the @JsonAnySetter of UcBagOpenSub reads")
+                    ),
+                    Row(
+                        UcHoldsBagHeld::class.java,
+                        it,
+                        emptyList(),
+                        listOf("held, the entries the @JsonAnySetter of UcBagHeldImpl reads")
+                    ),
+                    Row(UcBagHeld::class.java, it, emptyList(), listOf("the entries the @JsonAnySetter of UcBagHeldImpl reads")),
+                    Row(
+                        UcHoldsBagPlain::class.java,
+                        it,
+                        emptyList(),
+                        listOf("held, the entries the @JsonAnySetter of UcBagPlainImpl reads")
+                    ),
                 )
             } + listOf(
                 // The class read as writes no `password`, its override write-only.
@@ -238,6 +292,8 @@ class UnwrittenReadsCorpusAxesTest {
         // The builder's own ignoral: `code` never reaches it, and the note it builds counts none of it.
         StateJson.mapper.readValue("""{"note":"n","code":"abc"}""", UcIgnoredOnBuilder::class.java).note
             .assert().isEqualTo("n0")
+        // The built class's own any-setter: the builder reads `note` and drops `x`, which the class never sees.
+        StateJson.mapper.readValue("""{"note":"n","x":1}""", UcBuiltOwnBag::class.java).restSize().assert().isEqualTo(0)
     }
 
     @Test

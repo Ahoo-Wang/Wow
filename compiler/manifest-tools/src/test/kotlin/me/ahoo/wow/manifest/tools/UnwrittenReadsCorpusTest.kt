@@ -71,7 +71,15 @@ class UnwrittenReadsCorpusTest {
                     listOf("held<UcUntypedLeaf>.pin, a constructor parameter of UcUntypedLeaf")
                 ),
             )
-        }
+        } + listOf(
+            // A creator property no member holds (the class's own value instantiator): named by the class read.
+            Row(UcJavaInstantiated::class.java, COMMAND_BODY, listOf("extra, a constructor parameter of UcJavaInstantiated")),
+            Row(
+                UcJavaInstantiated::class.java,
+                WOW_JSON,
+                listOf("extra, a constructor parameter of UcJavaInstantiated", "secret, a constructor parameter of UcJavaInstantiated"),
+            ),
+        )
 
         private val CHANGED: List<Row> = listOf(
             // The declared type's own write-only setter, which the override inherits: named at the subtypes only.
@@ -138,20 +146,6 @@ class UnwrittenReadsCorpusTest {
                 WOW_JSON,
                 listOf("held.pin, a setter of UcFieldMarkedAs"),
                 listOf("held.pin, a setter of UcFieldMarkedAsSub"),
-            ),
-            // A creator property no member holds (the class's own value instantiator): named by the class of the member
-            // that reads it, which there is none of, where `main` named the class read.
-            Row(
-                UcJavaInstantiated::class.java,
-                COMMAND_BODY,
-                listOf("extra, a constructor parameter of UcJavaInstantiated"),
-                listOf("extra, a constructor parameter of null"),
-            ),
-            Row(
-                UcJavaInstantiated::class.java,
-                WOW_JSON,
-                listOf("extra, a constructor parameter of UcJavaInstantiated", "secret, a constructor parameter of UcJavaInstantiated"),
-                listOf("extra, a constructor parameter of null", "secret, a constructor parameter of null"),
             ),
         ) + Writer.entries.map {
             // A subtype listed on the property that lists its own: the model flattens the middle into the leaves.

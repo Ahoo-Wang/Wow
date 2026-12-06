@@ -410,18 +410,19 @@ internal object UnwrittenReads {
             // What Wow's JSON writes there: the model holds no names in place for a write-only value the body writes.
             val written = inner.properties.filter { it.written }.map { it.name }.toSet()
             return inner.properties.filter { it.read != null && it.name !in written && it.unwrapped == null }
-                .map { "${at(path, it.name)}, ${siteOf(it)}" }
+                .map { "${at(path, it.name)}, ${siteOf(inner, it)}" }
         }
 
         /**
          * What [owner], at [path], reads and the writer leaves out of [judged] (its class's object, or itself): each
          * property, and its any-setter's entries. Where [KeptAtMain.OWN_DECLARATIONS] keeps to its declared type (the
          * abstract type it is read as the class of, [declared], else its own), of what the type's own declaration holds,
-         * and, where the class read as is another, as the type itself is read, and below the class an abstract type is
-         * read as, with what the type's writer writes.
+         * its any-setter's named by the type, and, where the class read as is another, as the type itself is read, and
+         * below the class an abstract type is read as, with what the type's writer writes.
          */
         private fun unwritten(owner: Node.Object, judged: Node.Object, path: String, declared: Class<*>?): List<String> {
-            val own = if (KeptAtMain.OWN_DECLARATIONS in kept) ownReadOf(declared ?: owner.type.rawClass) else null
+            val type = declared ?: owner.type.rawClass
+            val own = if (KeptAtMain.OWN_DECLARATIONS in kept) ownReadOf(type) else null
             // A writer that cannot say the object's properties writes it as it says, and one read whole is read so.
             val written = if (own != null && declared != null) {
                 own.written?.let { it + writer.written(judged).orEmpty() }
@@ -438,10 +439,12 @@ internal object UnwrittenReads {
             val properties = owner.properties
                 .filter { it.read != null && it.name !in written && it.unwrapped == null }
                 .filter { own == null || readsOwn(own, it) }
-                .map { "${at(path, it.name)}, ${siteOf(it)}" }
+                .map { "${at(path, it.name)}, ${siteOf(owner, it)}" }
             val anySetter = owner.anySetter
             val entries = if (anySetter != null && own?.anySetter != false) {
-                val reads = "the entries the @JsonAnySetter of ${anySetter.name} reads"
+                // Named by the declared type where it keeps to it, as before: not the class read as, nor a builder.
+                val named = if (own != null) type else anySetter
+                val reads = "the entries the @JsonAnySetter of ${named.name} reads"
                 if (path.isEmpty()) reads else "$path, $reads"
             } else {
                 null
@@ -460,11 +463,12 @@ internal object UnwrittenReads {
         }
 
         /**
-         * Where [property] is read: a constructor's parameter, a setter, a field, or a builder's property, of the class
-         * that declares the member reading it.
+         * Where [owner]'s [property] is read: a constructor's parameter, a setter, a field, or a builder's property, of
+         * the class that declares the member reading it, or of [owner]'s class, whose reader reads it, where no member
+         * does (a creator property of the class's own value instantiator).
          */
-        private fun siteOf(property: Node.Property): String {
-            val reading = (property.reading ?: property.declaring)?.name
+        private fun siteOf(owner: Node.Object, property: Node.Property): String {
+            val reading = (property.reading ?: property.declaring ?: owner.type.rawClass).name
             return when (property.read) {
                 Node.Read.BUILDER -> "a property of its builder $reading"
                 Node.Read.CREATOR -> "a constructor parameter of $reading"

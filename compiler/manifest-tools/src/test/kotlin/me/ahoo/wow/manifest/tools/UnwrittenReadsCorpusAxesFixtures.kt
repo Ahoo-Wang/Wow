@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
@@ -402,6 +403,98 @@ open class UcPartsOpen {
 class UcPartsOpenImpl @JsonCreator(mode = JsonCreator.Mode.DELEGATING) constructor(val note: String) : UcPartsOpen()
 
 class UcHoldsPartsOpen(val sku: String, val held: UcPartsOpen)
+
+// A builder-built class's `@JsonAnySetter`: on the class only, which Jackson's builder deserializer never hands an
+// entry, on both. On the builder only: `UrBag`.
+
+@JsonDeserialize(builder = UcBuiltOwnBag.Builder::class)
+class UcBuiltOwnBag(val note: String) {
+    private val rest = HashMap<String, Any?>()
+
+    @JsonAnySetter
+    fun put(key: String, value: Any?) {
+        rest[key] = value
+    }
+
+    fun restSize(): Int = rest.size
+
+    @JsonPOJOBuilder
+    class Builder {
+        private var note: String = ""
+
+        fun withNote(value: String): Builder = apply { note = value }
+
+        fun build(): UcBuiltOwnBag = UcBuiltOwnBag(note)
+    }
+}
+
+@JsonDeserialize(builder = UcBuiltBothBags.Builder::class)
+class UcBuiltBothBags(val note: String) {
+    @JsonAnySetter
+    fun put(@Suppress("UNUSED_PARAMETER") key: String, @Suppress("UNUSED_PARAMETER") value: Any?) = Unit
+
+    @JsonPOJOBuilder
+    class Builder {
+        private var note: String = ""
+        private val rest = HashMap<String, Any?>()
+
+        fun withNote(value: String): Builder = apply { note = value }
+
+        @JsonAnySetter
+        fun put(key: String, value: Any?) {
+            rest[key] = value
+        }
+
+        fun build(): UcBuiltBothBags = UcBuiltBothBags(note + rest.size)
+    }
+}
+
+// The class an any-setter is named by, where the class read as inherits the declared type's: a concrete declared type, an
+// abstract one. The class read as's own: `UrHoldsBagAs` (concrete), `UcHoldsBagPlain` (abstract). And a write-only
+// property the abstract declared type declares, which the class read as overrides (`UrHoldsPinAs`, concrete).
+
+@JsonDeserialize(`as` = UcBagOpenSub::class)
+open class UcBagOpen(val note: String) {
+    @JsonAnySetter
+    fun put(@Suppress("UNUSED_PARAMETER") key: String, @Suppress("UNUSED_PARAMETER") value: Any?) = Unit
+}
+
+class UcBagOpenSub(note: String) : UcBagOpen(note)
+
+class UcHoldsBagOpen(val sku: String, val held: UcBagOpen)
+
+@JsonDeserialize(`as` = UcBagHeldImpl::class)
+abstract class UcBagHeld(val note: String) {
+    @JsonAnySetter
+    fun put(@Suppress("UNUSED_PARAMETER") key: String, @Suppress("UNUSED_PARAMETER") value: Any?) = Unit
+}
+
+class UcBagHeldImpl(note: String) : UcBagHeld(note)
+
+class UcHoldsBagHeld(val sku: String, val held: UcBagHeld)
+
+@JsonDeserialize(`as` = UcBagPlainImpl::class)
+abstract class UcBagPlain(val note: String)
+
+class UcBagPlainImpl(note: String) : UcBagPlain(note) {
+    @JsonAnySetter
+    fun put(@Suppress("UNUSED_PARAMETER") key: String, @Suppress("UNUSED_PARAMETER") value: Any?) = Unit
+}
+
+class UcHoldsBagPlain(val sku: String, val held: UcBagPlain)
+
+@JsonDeserialize(`as` = UcPinHeldImpl::class)
+abstract class UcPinHeld {
+    @get:JsonProperty(access = WRITE_ONLY)
+    @set:JsonProperty(access = WRITE_ONLY)
+    open var pin: String = ""
+}
+
+class UcPinHeldImpl : UcPinHeld() {
+    override var pin: String = ""
+}
+
+class UcHoldsPinHeld(val sku: String, val held: UcPinHeld)
 
 // The class's own object in its own model, found by its type: a generic interface written as itself, whose class read as
 // writes the interface over another argument as itself too, an object of the same raw class.
