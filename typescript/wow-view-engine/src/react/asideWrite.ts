@@ -81,7 +81,9 @@ export interface AsideWrites {
   /**
    * The refusal for a new command whose outcome would need the slot while
    * it holds an `unknown`: it would push that one off the screen. `null`
-   * when the command may go.
+   * when the command may go, and when the engine no longer holds that
+   * `unknown` (settled through it by the host), whose entry is then taken
+   * down.
    */
   waits(needsSlot: boolean): Issue | null;
 }
@@ -146,13 +148,20 @@ export function useAsideWrite(
   const waits = useCallback(
     (needsSlot: boolean): Issue | null => {
       const slot = instanceId ? get(instanceId)?.state : undefined;
-      return needsSlot && slot && blocksNewIntent(slot)
-        ? issue('view.write.unknown-pending', [], {
-            action: slot.payload.action,
-          })
-        : null;
+      if (!instanceId || !needsSlot || !slot || !blocksNewIntent(slot))
+        return null;
+      // A host may settle it through the engine (`pendingWrites()` and
+      // `abandonWrite`) without ever reading `aside`: there is nothing left
+      // to wait for then, and the entry would refuse every later command.
+      if (!blocksNewIntent(engine.pendingWrites().get(slot.requestId))) {
+        takeDown(instanceId, write => write.state.requestId === slot.requestId);
+        return null;
+      }
+      return issue('view.write.unknown-pending', [], {
+        action: slot.payload.action,
+      });
     },
-    [get, instanceId],
+    [engine, get, instanceId, takeDown],
   );
 
   const retry = useCallback((): Promise<RecoveredWrite> => {

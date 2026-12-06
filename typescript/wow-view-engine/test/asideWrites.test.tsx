@@ -464,6 +464,30 @@ describe('a command queued behind one that fills the aside slot (#8104)', () => 
   });
 });
 
+describe('an aside unknown the host settles through the engine (#8104)', () => {
+  it('sends the next add rather than waiting for an unknown the engine no longer holds', async () => {
+    const { store, engine, commands } = await openHeader();
+    vi.spyOn(store, 'save').mockRejectedValueOnce(lost());
+    await act(async () => {
+      await commands().addToDashboard!('board-1');
+    });
+    const [held] = [...engine.pendingWrites().values()];
+    expect(held).toMatchObject({ kind: 'unknown' });
+
+    // A host with buttons of its own, which never reads `aside`.
+    act(() => engine.abandonWrite({ id: held!.requestId }));
+    await act(async () => {
+      await commands().addToDashboard!('board-2');
+    });
+
+    expect(commands().state.error).toBeNull();
+    expect(await lastPanel(store, 'board-2')).toMatchObject({
+      instanceId: 'orders-1',
+    });
+    expect(engine.pendingWrites().size).toBe(0);
+  });
+});
+
 describe('a failure beside an aside outcome that is not its own (#8104)', () => {
   /** An add ending unknown in the slot, then a rename refused before it went. */
   async function refusedBesideAnAdd() {
