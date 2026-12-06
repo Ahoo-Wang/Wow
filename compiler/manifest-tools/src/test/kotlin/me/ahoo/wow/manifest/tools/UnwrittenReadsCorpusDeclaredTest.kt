@@ -28,9 +28,10 @@ import org.junit.jupiter.params.provider.MethodSource
  * [UnwrittenReads] on the comparison corpus's axes below a value read `as` another class that
  * [UnwrittenReadsCorpusAxesTest] does not hold (`UnwrittenReadsCorpusDeclaredFixtures.kt`) answers as `main` did, or as
  * listed where it changed, in [UnwrittenReadsModelTest]'s terms: the order the declared type's listing is walked in
- * against the listed property's type, of the value and of a list's elements, and a listing of the property's own type;
- * the declared type written as another object, by its `@JsonValue` and by its class's converter; a property no member
- * of the class read as reads, which the declared type itself reads by its builder.
+ * against the listed property's type, of the value, of a list's elements and of a map's values, of a polymorphic type,
+ * and a listing of the property's own type; the declared type written as another object, by its `@JsonValue` and by
+ * its class's converter; a property no member of the class read as reads, which the declared type itself reads by its
+ * builder.
  */
 class UnwrittenReadsCorpusDeclaredTest {
     companion object {
@@ -45,7 +46,17 @@ class UnwrittenReadsCorpusDeclaredTest {
                 // elements. And a listing of the getter's own type: its object at the getter's own path.
                 Row(UcHoldsBaseListed::class.java, it, listOf("held.base.pin, $BASE", "held.base<UcSub>.pin, $SUB")),
                 Row(UcHoldsBasesListed::class.java, it, listOf("held.bases[].pin, $BASE", "held.bases[]<UcSub>.pin, $SUB")),
+                Row(UcHoldsBaseMapListed::class.java, it, listOf("held.bases{}.pin, $BASE", "held.bases{}<UcSub>.pin, $SUB")),
                 Row(UcHoldsSelfListed::class.java, it, listOf("held.knock.pin, $KNOCK")),
+                // The same of a polymorphic class, whose own object is a branch of its union.
+                Row(
+                    UcHoldsTaggedListed::class.java,
+                    it,
+                    listOf(
+                        "held.tagged.pin, a constructor parameter of UcTagged",
+                        "held.tagged<UcTaggedSub>.pin, a constructor parameter of UcTaggedSub",
+                    )
+                ),
                 // The declared type written as a bean by its `@JsonValue` or its class's converter, which the class read
                 // as turns off: the bean's values walked at the held value's path, as `main`'s visit of what the type
                 // writes was handed on to the bean's.
@@ -67,6 +78,7 @@ class UnwrittenReadsCorpusDeclaredTest {
                 // The class read as's own getter, which lists no subclass.
                 Row(UcHoldsBaseListed::class.java, it, emptyList(), listOf("held.base.pin, $BASE")),
                 Row(UcHoldsBasesListed::class.java, it, emptyList(), listOf("held.bases[].pin, $BASE")),
+                Row(UcHoldsBaseMapListed::class.java, it, emptyList(), listOf("held.bases{}.pin, $BASE")),
                 // The class read as writes and reads its own `note`.
                 Row(UcHoldsValuedBox::class.java, it, emptyList(), emptyList()),
                 Row(UcHoldsConvertedBox::class.java, it, emptyList(), emptyList()),

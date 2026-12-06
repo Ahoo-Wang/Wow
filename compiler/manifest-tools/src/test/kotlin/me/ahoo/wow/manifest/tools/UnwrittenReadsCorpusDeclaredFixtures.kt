@@ -235,7 +235,8 @@ class UcFlatConflictImpl(override val inner: UcOpenConflicting) : UcFlatConflict
 class UcHoldsFlatConflict(val sku: String, val held: UcFlatConflict)
 
 // The order the declared type's listing is walked in, against its type's own object: a concrete type and the subclass
-// its getter lists, of the value and of a list's elements; a listing of the getter's own type.
+// its getter lists, of the value, of a list's elements and of a map's values; a concrete polymorphic type and its
+// subclass; a listing of the getter's own type.
 
 /** A concrete class that reads a value no getter writes, and its subclass, which reads one of its own. */
 open class UcBase(val note: String, pin: String?) {
@@ -265,6 +266,36 @@ abstract class UcBasesListed {
 class UcBasesListedImpl(override val bases: List<UcBase>) : UcBasesListed()
 
 class UcHoldsBasesListed(val sku: String, val held: UcBasesListed)
+
+/** The same listing of a map's values. */
+@JsonDeserialize(`as` = UcBaseMapListedImpl::class)
+abstract class UcBaseMapListed {
+    @get:JsonSubTypes(JsonSubTypes.Type(UcSub::class))
+    abstract val bases: Map<String, UcBase>
+}
+
+class UcBaseMapListedImpl(override val bases: Map<String, UcBase>) : UcBaseMapListed()
+
+class UcHoldsBaseMapListed(val sku: String, val held: UcBaseMapListed)
+
+/** A concrete polymorphic class that reads a value no getter writes, and its subclass, which reads one of its own. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+open class UcTagged(val note: String, pin: String?) {
+    val hasPin: Boolean = pin != null
+}
+
+class UcTaggedSub(note: String, pin: String?) : UcTagged(note, pin)
+
+/** The same listing of the polymorphic class's subclass, which the class names nowhere itself. */
+@JsonDeserialize(`as` = UcTaggedListedImpl::class)
+abstract class UcTaggedListed {
+    @get:JsonSubTypes(JsonSubTypes.Type(UcTaggedSub::class))
+    abstract val tagged: UcTagged
+}
+
+class UcTaggedListedImpl(override val tagged: UcTagged) : UcTaggedListed()
+
+class UcHoldsTaggedListed(val sku: String, val held: UcTaggedListed)
 
 /** The declared type's getter lists its own type. */
 @JsonDeserialize(`as` = UcSelfListedImpl::class)
