@@ -354,7 +354,15 @@ class MongoLogInsertGrantTest {
         const val REFUND = "refund"
         const val ITEM = "item"
         const val PARTITIONS = 1
-        const val WAIT = 15_000L
+
+        /**
+         * Tail wait bound for the 5-refused-sequence test under default options (`appendTimeout = 5 s`,
+         * `pollInterval = 50 ms`, `maxPollInterval = 1 s`, `STALL_GRACE = 1 s`): 1.55 s backoff
+         * (50+100+200+400+800 ms) + 4 × 1 s polls to pass `appendTimeout` + 1 s post-resolve poll +
+         * 4 × (1 s `STALL_GRACE` + 1 s `maxPollInterval`) = 14.55 s deterministic sleep floor before the 19th poll
+         * emits `o-2`, plus headroom for MongoDB round trips and CI/JaCoCo load (#8166).
+         */
+        const val WAIT = 30_000L
         const val POLL = 50L
         val WRITES = listOf("find", "insert", "update", "remove")
     }
