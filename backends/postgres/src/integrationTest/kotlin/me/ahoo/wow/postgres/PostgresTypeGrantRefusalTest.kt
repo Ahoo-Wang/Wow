@@ -399,6 +399,137 @@ class PostgresTypeGrantRefusalTest : PostgresLogFixtures() {
             }
         }
 
+    @Test
+    fun `a type without INSERT in the first partition after a definite abort is refused, the others commit`() =
+        withAccount(mapOf(ORDER to ALL, REFUND to "SELECT, UPDATE"), TWO_PARTITIONS) { account ->
+            runBlocking {
+                // A NUL in the second partition fails the statement across partitions at bind, a definite abort. The
+                // first partition's statement, holding refund, is then refused for a privilege before any partition's
+                // ran: nothing of the chunk committed, so refund is refused and the others are sent again, where
+                // each commits afresh (none AlreadyCommitted), the NUL's stream appended alone and rejected.
+                val kinds = mutableListOf<String>()
+                val log = account.open(Ddl.VALIDATE, recording(account.dataSource, kinds))
+                val group = listOf(
+                    stream(refIn(refund, 0, "x"), 1),
+                    stream(refIn(order, 0, "a"), 1),
+                    withNul(stream(refIn(order, 1, "n"), 1)),
+                    stream(refIn(order, 1, "b"), 1),
+                )
+
+                val outcomes = log.appendAll(group.map { Append.of(it) })
+
+                val sent = kinds.toList()
+                outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $sent")
+                    .isEqualTo(listOf("Unwritable", "Committed", "Rejected", "Committed"))
+                sent.assert().isEqualTo(
+                    listOf(ACROSS, GROUP, GRANTS, GRANTS, ACROSS, GROUP, GROUP, ALONE, ALONE)
+                )
+                listOf(1 to 0, 3 to 1).forEach { (at, partition) ->
+                    (outcomes[at] as AppendOutcome.Committed).position.partition.assert().isEqualTo(partition)
+                    log.read(group[at].ref).toList().single().version.assert().isEqualTo(1)
+                }
+                val alone = assertThrows<IllegalStateException> {
+                    runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
+                }
+                alone.message.assert().isEqualTo(lacking(REFUND))
+                outcomes[0].assertRefusedAs(alone)
+                account.rows(REFUND).assert().isEqualTo(0)
+                account.rows(ORDER).assert().isEqualTo(2)
+            }
+        }
+
+    @Test
+    fun `a type granted INSERT and SELECT on its columns alone is not refused for another type's 42501`() =
+        withAccount(mapOf(ORDER to ALL, REFUND to "UPDATE")) { account ->
+            runBlocking {
+                // Refund holds INSERT and SELECT on each of its columns and not on its table, so its appends succeed;
+                // order's row-level security, with no policy for the role, refuses the group's insert (42501).
+                val refundTable = "${account.schema}.${logOf(REFUND)}"
+                val columns = account.columns(REFUND)
+                account.admin("GRANT INSERT ($columns), SELECT ($columns) ON TABLE $refundTable TO ${account.role}")
+                val orderTable = "${account.schema}.${logOf(ORDER)}"
+                account.admin("ALTER TABLE $orderTable ENABLE ROW LEVEL SECURITY")
+                account.admin("ALTER TABLE $orderTable FORCE ROW LEVEL SECURITY")
+                val kinds = mutableListOf<String>()
+                val log = account.open(Ddl.VALIDATE, recording(account.dataSource, kinds))
+                val group = listOf(stream(order.ref("t", "a"), 1), stream(refund.ref("t", "x"), 1))
+
+                val outcomes = log.appendAll(group.map { Append.of(it) })
+
+                val sent = kinds.toList()
+                outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $sent")
+                    .isEqualTo(listOf("Unknown", "Unknown"))
+                outcomes.forEach { it.deniedState().assert().isEqualTo(INSUFFICIENT_PRIVILEGE) }
+                sent.assert().isEqualTo(listOf(GROUP, GRANTS, GRANTS))
+                log.append(stream(refund.ref("t", "z"), 1)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                account.rows(REFUND).assert().isEqualTo(1)
+                account.rows(ORDER).assert().isEqualTo(0)
+            }
+        }
+
+    @Test
+    fun `a lookup refused for a privilege after the statement wrote nothing leaves the append unknown, not thrown`() =
+        withAccount(mapOf(ORDER to ALL)) { account ->
+            runBlocking {
+                // The second append of version 1, with another request, writes nothing (its version check takes no
+                // sequence); SELECT is revoked as its request's lookup is prepared, which PostgreSQL then refuses.
+                val kinds = mutableListOf<String>()
+                var armed = false
+                val revoking = recording(account.dataSource, kinds) { kind ->
+                    if (armed && kind == LOOKUP) {
+                        armed = false
+                        account.admin("REVOKE SELECT ON TABLE ${account.schema}.${logOf(ORDER)} FROM ${account.role}")
+                    }
+                }
+                val log = account.open(Ddl.VALIDATE, revoking)
+                val first = stream(order.ref("t", "a"), 1)
+                log.append(first).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                kinds.clear()
+                armed = true
+
+                val outcome = log.append(first.copyWith(commandId = "c-again", requestId = "r-again"))
+
+                outcome.assert().describedAs("statements $kinds").isInstanceOf(AppendOutcome.Unknown::class.java)
+                outcome.deniedState().assert().isEqualTo(INSUFFICIENT_PRIVILEGE)
+                kinds.assert().isEqualTo(listOf(ALONE, LOOKUP))
+                account.rows(ORDER).assert().isEqualTo(1)
+            }
+        }
+
+    @Test
+    fun `a table dropped once a definite abort's partition committed leaves the chunk unknown under ddl none`() =
+        withAccount(mapOf(ORDER to ALL, REFUND to ALL), TWO_PARTITIONS) { account ->
+            runBlocking {
+                // As the revoke above, with refund's table dropped as the second partition's statement is prepared:
+                // it fails with 42P01 after refund's r committed. The tables are made sure of again once, refusing
+                // none, and the chunk sent again meets no table too.
+                val kinds = mutableListOf<String>()
+                var groups = 0
+                val dropping = recording(account.dataSource, kinds) { kind ->
+                    if (kind == GROUP && ++groups == 2) {
+                        account.admin("DROP TABLE ${account.schema}.${logOf(REFUND)}")
+                    }
+                }
+                val log = account.open(Ddl.NONE, dropping)
+                val group = listOf(
+                    stream(refIn(refund, 0, "r"), 1),
+                    withNul(stream(refIn(order, 0, "n"), 1)),
+                    stream(refIn(refund, 1, "s"), 1),
+                    stream(refIn(order, 1, "b"), 1),
+                )
+
+                val outcomes = log.appendAll(group.map { Append.of(it) })
+
+                val sent = kinds.toList()
+                outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $sent")
+                    .isEqualTo(List(group.size) { "Unknown" })
+                outcomes.forEach { it.deniedState().assert().isEqualTo(UNDEFINED_TABLE) }
+                sent.assert().isEqualTo(listOf(ACROSS, GROUP, ALONE, ALONE, GROUP, ACROSS))
+                account.exists(REFUND).assert().isFalse()
+                account.rows(ORDER).assert().isEqualTo(0)
+            }
+        }
+
     /**
      * Appends a group of order's streams, one in each of two partitions, and refund's, whose table [account] may not
      * insert into, through [log], whose statements [kinds] records: the group is sent as [statement], refused for a
@@ -454,13 +585,14 @@ class PostgresTypeGrantRefusalTest : PostgresLogFixtures() {
         }
     }
 
-    /** Which append statement [sql] is, or a read of the table grants; null for any other. */
+    /** Which append statement [sql] is, a read of the table grants, or a lookup of a request; null for any other. */
     private fun kindOf(sql: String): String? = when {
         "unnest(?::integer[]" in sql -> ARRAYS
         "WITH input (ord, branch, part," in sql -> ACROSS
         "WITH input (ord, branch," in sql -> GROUP
         "WITH current AS" in sql -> ALONE
         "_privilege(r, " in sql -> GRANTS
+        "AND request_id = ?" in sql -> LOOKUP
         else -> null
     }
 
@@ -523,6 +655,13 @@ class PostgresTypeGrantRefusalTest : PostgresLogFixtures() {
         /** Whether [aggregate]'s log table exists. */
         fun exists(aggregate: String): Boolean =
             query("SELECT to_regclass('$schema.${logOf(aggregate)}') IS NOT NULL") { it.getBoolean(1) }
+
+        /** The columns of [aggregate]'s log table, quoted and separated by commas, as the admin reads them. */
+        fun columns(aggregate: String): String = query(
+            "SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) " +
+                "FROM information_schema.columns WHERE (quote_ident(table_schema) || '.' || " +
+                "quote_ident(table_name))::regclass = '$schema.${logOf(aggregate)}'::regclass"
+        ) { it.getString(1) }
 
         /** The rows of [aggregate]'s log table, as the admin reads them. */
         fun rows(aggregate: String): Int = query("SELECT count(*) FROM $schema.${logOf(aggregate)}") { it.getInt(1) }
@@ -615,6 +754,7 @@ class PostgresTypeGrantRefusalTest : PostgresLogFixtures() {
         const val CART = "cart"
         const val ALL = "SELECT, INSERT, UPDATE"
         const val INSUFFICIENT_PRIVILEGE = "42501"
+        const val UNDEFINED_TABLE = "42P01"
         const val SUFFIX_LENGTH = 10
         const val TWO_PARTITIONS = 2
 
@@ -624,6 +764,7 @@ class PostgresTypeGrantRefusalTest : PostgresLogFixtures() {
         const val GROUP = "group"
         const val ALONE = "alone"
         const val GRANTS = "grants"
+        const val LOOKUP = "lookup"
 
         /** The streams of one statement, as the log cuts a group ([PostgresLogAppender.appendAll]). */
         const val STATEMENT_STREAMS = 1000

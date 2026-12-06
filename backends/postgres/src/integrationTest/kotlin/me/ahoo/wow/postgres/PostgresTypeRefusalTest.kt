@@ -114,7 +114,8 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
 
     @Test
     fun `a clean group and a clean append alone send their statement and nothing else`(): Unit = runBlocking {
-        // What the refusals cost a success: nothing, no read of grants (has_any_column_privilege) or tables (to_regclass).
+        // What the refusals cost a success: nothing, no read of grants (has_any_column_privilege) or of tables
+        // (to_regclass).
         val context = PostgresFixture.newContext("counted")
         PostgresFixture.log(PARTITIONS, context, listOf(ORDER, REFUND))
         val counted = Statements(PostgresFixture.dataSource)

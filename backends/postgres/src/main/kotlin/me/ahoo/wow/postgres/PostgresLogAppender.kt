@@ -57,9 +57,8 @@ internal class PostgresLogAppender(
      * it now stands, cannot make sure of ([PostgresLogCatalog.tableOf]'s [IllegalStateException]) is thrown, or, when
      * [grouped] (a group of this one stream, [appendAll]), answered [AppendOutcome.Unwritable] with it; so is a table
      * gone under the statement (`42P01`) that the store then cannot make sure of again or that still does not exist
-     * ([missingRefusal]), and a table the store's account
-     * may not insert into or read, once PostgreSQL refused the statement for a privilege (`42501`) and ran nothing
-     * ([ungrantedRefusal]).
+     * ([missingRefusal]), and a table the store's account may not insert into or read, once PostgreSQL refused the
+     * statement for a privilege (`42501`) and ran nothing ([ungrantedRefusal]).
      */
     fun append(
         partition: Int,
@@ -145,8 +144,8 @@ internal class PostgresLogAppender(
         transport: ByteArray?,
         marks: StoreCallMarks?,
     ): AppendOutcome {
-        try {
-            val sequence = connection.prepareStatement(table.append).use { append ->
+        val sequence = try {
+            connection.prepareStatement(table.append).use { append ->
                 append.setString(1, stream.ref.id)
                 append.setString(2, stream.ref.tenantId)
                 append.setInt(3, partition)
@@ -157,23 +156,36 @@ internal class PostgresLogAppender(
                 append.executeQuery().use { rows -> if (rows.next()) rows.getLong(1) else null }
                     .also { marks?.read() }
             }
-            return if (sequence == null) {
-                conflictOf(connection, table, stream)
-            } else {
-                AppendOutcome.Committed(LogPosition(partition, sequence))
-            }
         } catch (failure: PSQLException) {
             // The table is gone, or a privilege is missing: the statement ran nothing, and the caller tells which.
             if (failure.sqlState == UNDEFINED_TABLE || failure.sqlState == INSUFFICIENT_PRIVILEGE) throw failure
-            return when (failure.serverErrorMessage?.constraint) {
-                table.versionKey -> conflictOf(connection, table, stream)
-                table.requestKey -> lookups.findByRequestIdIn(connection, table, stream.ref.tenantId, stream.requestId)
-                    ?.let { AppendOutcome.AlreadyCommitted(it) }
-                    ?: AppendOutcome.Unknown(failure)
+            return lookedUp {
+                when (failure.serverErrorMessage?.constraint) {
+                    table.versionKey -> conflictOf(connection, table, stream)
+                    table.requestKey ->
+                        lookups.findByRequestIdIn(connection, table, stream.ref.tenantId, stream.requestId)
+                            ?.let { AppendOutcome.AlreadyCommitted(it) }
+                            ?: AppendOutcome.Unknown(failure)
 
-                else -> outcomeOf(failure)
+                    else -> outcomeOf(failure)
+                }
             }
         }
+        return if (sequence == null) {
+            lookedUp { conflictOf(connection, table, stream) }
+        } else {
+            AppendOutcome.Committed(LogPosition(partition, sequence))
+        }
+    }
+
+    /**
+     * [lookup]'s outcome, a read after the statement (its conflict's version, its request's commit), or the outcome of
+     * the read's failure: never thrown for a caller to take as the statement's own (a `42501` read as a refused type).
+     */
+    private inline fun lookedUp(lookup: () -> AppendOutcome): AppendOutcome = try {
+        lookup()
+    } catch (failure: SQLException) {
+        outcomeOf(failure)
     }
 
     /**
@@ -293,7 +305,9 @@ internal class PostgresLogAppender(
      *   ([ungrantedRefusal]), and the others are sent again.
      *
      * Every round after the first `42P01`'s sends again only when it refused one more type, so the call ends within
-     * the chunk's types. A round that refuses none throws the failure, which the chunk answers as before.
+     * the chunk's types. A round that refuses none throws the failure, which the chunk answers as before. Once a
+     * partition's statement ran after a definite abort ([AfterCommits]), it may have committed streams of any type:
+     * no type is refused after it, and a `42P01` only makes the tables sure of again, once, as before.
      */
     private fun appendRefusing(
         connection: Connection,
@@ -303,34 +317,60 @@ internal class PostgresLogAppender(
         marks: StoreCallMarks?,
         sending: () -> Unit,
     ): List<AppendOutcome?> {
-        var remade = false
+        val rounds = Rounds()
         while (true) {
             try {
                 return appendTaken(connection, parts, group, refusals, marks, sending)
+            } catch (failure: AfterCommits) {
+                rounds.ran = true
+                if (!refusedAgain(connection, group, refusals, failure.refused, rounds)) throw failure
             } catch (failure: PSQLException) {
-                val pending = group.map { it.stream.ref.type }.distinct().filter { it !in refusals }
-                val again = when (failure.sqlState) {
-                    UNDEFINED_TABLE -> {
-                        val first = !remade
-                        if (first) {
-                            remade = true
-                            pending.forEach { catalog.forget(it.name, catalog.tableOf(connection, it)) }
-                            refuseIn(connection, group, refusals)
-                        }
-                        val missing = pending.filter { it !in refusals }.count { type ->
-                            missingRefusal(connection, type)?.also { refusals[type] = it } != null
-                        }
-                        first || missing > 0
-                    }
-
-                    INSUFFICIENT_PRIVILEGE -> pending.count { type ->
-                        ungrantedRefusal(connection, type)?.also { refusals[type] = it } != null
-                    } > 0
-
-                    else -> false
-                }
-                if (!again) throw failure
+                if (!refusedAgain(connection, group, refusals, failure, rounds)) throw failure
             }
+        }
+    }
+
+    /** What [appendRefusing]'s rounds so far did: made the tables sure of again, ran a partition's statement. */
+    private class Rounds {
+        var remade = false
+        var ran = false
+    }
+
+    /**
+     * Whether [appendRefusing] sends [group] again after [refused], having added to [refusals] each type it names that
+     * the store cannot take (see there).
+     */
+    private fun refusedAgain(
+        connection: Connection,
+        group: List<Append>,
+        refusals: MutableMap<AggregateType, IllegalStateException>,
+        refused: PSQLException,
+        rounds: Rounds,
+    ): Boolean {
+        val pending = group.map { it.stream.ref.type }.distinct().filter { it !in refusals }
+        return when (refused.sqlState) {
+            UNDEFINED_TABLE -> {
+                val first = !rounds.remade
+                if (first) {
+                    rounds.remade = true
+                    pending.forEach { catalog.forget(it.name, catalog.tableOf(connection, it)) }
+                    refuseIn(connection, group, refusals)
+                }
+                val missing = if (rounds.ran) {
+                    0
+                } else {
+                    pending.filter { it !in refusals }.count { type ->
+                        missingRefusal(connection, type)?.also { refusals[type] = it } != null
+                    }
+                }
+                first || missing > 0
+            }
+
+            INSUFFICIENT_PRIVILEGE -> !rounds.ran && pending.count { type ->
+                ungrantedRefusal(connection, type)?.also { refusals[type] = it } != null
+            } > 0
+
+            else -> false
         }
     }
 
@@ -578,9 +618,9 @@ internal class PostgresLogAppender(
 
     /**
      * [group] a partition at a time, each its own group, whose conflicts and duplicates are its own. A partition's
-     * statement refused for a privilege (`42501`) after an earlier partition's ran is thrown as [AfterCommits]: the
-     * earlier one may have committed streams of the type the refusal names, which [appendRefusing] would answer
-     * [AppendOutcome.Unwritable], so the chunk's outcome stays unknown, as it was before such a refusal was read.
+     * statement refused for a privilege (`42501`) or for a table gone (`42P01`) after an earlier partition's ran is
+     * thrown as [AfterCommits]: the earlier one may have committed streams of the type the refusal names, which
+     * [appendRefusing] would otherwise answer [AppendOutcome.Unwritable].
      */
     private fun appendByPartition(
         connection: Connection,
@@ -596,7 +636,8 @@ internal class PostgresLogAppender(
             val appended = try {
                 appendGroupsIn(connection, indexes.map { parts[it] }, partition, marks) {}
             } catch (failure: PSQLException) {
-                if (ran && failure.sqlState == INSUFFICIENT_PRIVILEGE) throw AfterCommits(failure)
+                val refusal = failure.sqlState == INSUFFICIENT_PRIVILEGE || failure.sqlState == UNDEFINED_TABLE
+                if (ran && refusal) throw AfterCommits(failure)
                 throw failure
             }
             ran = true
@@ -606,10 +647,11 @@ internal class PostgresLogAppender(
     }
 
     /**
-     * A partition's statement refused for a privilege after an earlier partition's statement of its chunk ran
-     * ([appendByPartition]): not a [PSQLException], so no type is refused for it, and the chunk answers it unknown.
+     * [refused], a partition's statement refused for a privilege or a table gone after an earlier partition's statement
+     * of its chunk ran ([appendByPartition]). It carries no SQLSTATE of its own, so that only [appendRefusing], which
+     * knows it, reads [refused]'s; anything else answers it unknown.
      */
-    private class AfterCommits(cause: PSQLException) : SQLException(cause.message, cause.sqlState, cause)
+    private class AfterCommits(val refused: PSQLException) : SQLException(refused.message, null, refused)
 
     /**
      * [group] appended one by one, after its statement aborted for one of them: an aggregate's later streams are not
