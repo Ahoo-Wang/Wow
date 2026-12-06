@@ -62,12 +62,6 @@ export interface LeaveGuardOptions {
    * at a runtime nobody can reach, and `engine.pendingWrites()` would hold it
    * for the rest of the session with nothing on screen able to retry,
    * overwrite or abandon it. `useWorkbench` passes `commands.abandon` here.
-   *
-   * It is also called, without asking, as the view is left holding a
-   * `conflict` or a `rejected` and nothing else that would ask: leaving is
-   * the answer to those, and they would be held for nothing (#8104). An
-   * `unknown` is never let go of that way: it asks, and is let go of only on
-   * confirm.
    */
   onLeave?(): void;
   /**
@@ -97,12 +91,6 @@ export interface LeaveGuardOptions {
  * exactly what leaving gives up on deliberately, and a `rejected` never left
  * at all.
  */
-/** An outcome leaving answers: a choice given up, a refusal read. */
-function answeredByLeaving(state: LeaveGuardState | null): boolean {
-  const kind = state?.write?.kind;
-  return kind === 'conflict' || kind === 'rejected';
-}
-
 function costly(state: LeaveGuardState | null): boolean {
   return state !== null && (state.dirty || blocksNewIntent(state.write));
 }
@@ -171,12 +159,10 @@ export function useLeaveGuard(
 
   const request = useCallback(
     (next: () => void) => {
-      if (blocking) return setHeld({ next });
-      // Decided by leaving: settled before the switch releases the view.
-      if (answeredByLeaving(state)) onLeave?.();
-      next();
+      if (blocking) setHeld({ next });
+      else next();
     },
-    [blocking, onLeave, state],
+    [blocking],
   );
 
   const cancel = useCallback(() => setHeld(null), []);

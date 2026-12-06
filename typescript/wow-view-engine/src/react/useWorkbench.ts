@@ -480,7 +480,30 @@ export function useWorkbench(
 
   // Read off the guard rather than the guard itself: `request` and `cancel`
   // are its stable parts, and the object is new on every render.
-  const { request, cancel: withdraw } = leave;
+  const { request: requestOff, cancel: withdraw } = leave;
+  // A `conflict` or a `rejected` the view holds is let go of in the engine,
+  // without asking, as the workbench itself switches away and nothing else
+  // asks: leaving is the answer to those, and they would be held for
+  // nothing (#8104). An `unknown` is never let go of that way: the guard
+  // asks, and settles it only on confirm. Not on the way to a board either:
+  // the host's route may decline it, and the view stays open with its
+  // outcome (`requestOff`).
+  const answered =
+    state?.write?.kind === 'conflict' || state?.write?.kind === 'rejected'
+      ? state.write.requestId
+      : null;
+  const { abandon } = commands;
+  const request = useCallback(
+    (next: () => void) =>
+      requestOff(() => {
+        const write =
+          answered === null ? undefined : engine.pendingWrites().get(answered);
+        if (write?.kind === 'conflict' || write?.kind === 'rejected')
+          abandon(write);
+        next();
+      }),
+    [requestOff, answered, engine, abandon],
+  );
   const { choose, openHanded } = useSwitching({
     chosen,
     setChosen,
@@ -527,6 +550,7 @@ export function useWorkbench(
     heldRef,
     hold,
     request,
+    requestOff,
     handedHere,
   });
 

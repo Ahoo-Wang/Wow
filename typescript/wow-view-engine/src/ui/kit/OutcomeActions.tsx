@@ -303,6 +303,11 @@ export function RefusalLine({
   );
 }
 
+/** A save that puts one more panel on a board: 放进仪表盘. */
+function isAdd(payload: WritePayload): boolean {
+  return payload.action === 'save' && payload.addedPanel !== undefined;
+}
+
 /**
  * The one line every outcome is drawn as, in the tone its kind calls for.
  *
@@ -312,11 +317,6 @@ export function RefusalLine({
  * wears no frame at all. The tone decides the rest — a conflict and a
  * refusal interrupt a reader, a write that may yet have landed does not.
  */
-/** A save that puts one more panel on a board: 放进仪表盘. */
-function isAdd(payload: WritePayload): boolean {
-  return payload.action === 'save' && payload.addedPanel !== undefined;
-}
-
 function OutcomeLine({
   surface,
   tone,
