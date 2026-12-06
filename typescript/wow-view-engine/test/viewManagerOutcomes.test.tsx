@@ -150,6 +150,71 @@ describe('ViewManager outcomes', () => {
     );
   });
 
+  it('says a Reload list that fails after the engine settled the conflict (#8104)', async () => {
+    const { engine, store } = setup();
+    await manage(engine);
+    await store.setPreferences(
+      'orders',
+      { order: ['orders-2'], defaultInstanceId: null, revision: '0' },
+      { requestId: 'other' },
+    );
+    fireEvent.keyDown(handle('Mine'), { key: 'ArrowDown' });
+    await screen.findByText('Someone else saved this view first');
+    // The conflict is settled before the preferences are read again, and
+    // the read fails.
+    vi.spyOn(engine, 'preferences').mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'timeout'),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reload list' }));
+
+    expect(
+      await screen.findByText('That conflict could not be resolved.'),
+    ).toBeTruthy();
+    expect(engine.pendingWrites().size).toBe(0);
+  });
+
+  it('says a Keep mine refused after the engine settled the conflict (#8104)', async () => {
+    const { engine, store } = setup();
+    const runtime = await engine.open('orders-1');
+    await manage(engine);
+    await store.rename('orders-1', 'Theirs', '1', { requestId: 'other' });
+    fireEvent.click(
+      within(row('Mine')).getByRole('button', { name: 'Rename' }),
+    );
+    renameTo('Renamed');
+    const conflicted = await screen.findByText(
+      'Someone else saved this view first',
+    );
+    const line = conflicted.closest<HTMLElement>(
+      '[data-slot="view-manager-row"]',
+    )!;
+    // The open view's own save of the instance is out, so the overwrite
+    // the conflict was settled for is refused before it leaves.
+    const held = deferred<void>();
+    const save = store.save.bind(store);
+    const saved = vi
+      .spyOn(store, 'save')
+      .mockImplementationOnce(async (...args) => {
+        await held.promise;
+        return save(...args);
+      });
+    const saving = engine.save(runtime).catch(() => null);
+    await waitFor(() => expect(saved).toHaveBeenCalled());
+
+    fireEvent.click(within(line).getByRole('button', { name: 'Keep mine' }));
+
+    expect(
+      await within(line).findByText(
+        'This view is already being saved; wait for that to finish.',
+      ),
+    ).toBeTruthy();
+    held.resolve();
+    await act(async () => {
+      await saving;
+    });
+  });
+
   it('reloads the list rather than replaying a preference conflict', async () => {
     const { engine, store } = setup();
     await manage(engine);

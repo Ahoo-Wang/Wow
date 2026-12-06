@@ -143,16 +143,18 @@ function recordedFor(
  * ones alike. Only read: what the runner commits stays what its own commands
  * recorded, so nothing of the ledger is copied into its state.
  *
- * Bar the key whose command is out: its row says what it said when pressed
- * until the answer is recorded. A conflict choice is settled in the engine
- * before the overwrite or the reload is sent, and the row would otherwise
- * lose its line, and the pressed button its focus, while the store answers.
+ * `inFlight` is only ever the key a render draws while its command is out:
+ * that row says what it said when pressed until the answer is recorded. A
+ * conflict choice is settled in the engine before the overwrite or the
+ * reload is sent, and the row would otherwise lose its line, and the pressed
+ * button its focus, while the store answers. What a command decides is
+ * asked with none, against the ledger as it is.
  */
 function outcomesFor(
   state: RunnerState,
   tag: ManagerTag,
+  inFlight: string | null = null,
 ): ReadonlyMap<string, Outcome> {
-  const inFlight = sameTag(state, tag) ? state.pending : null;
   return asHeldNow(tag.engine, recordedFor(state, tag), inFlight);
 }
 
@@ -275,9 +277,10 @@ export function useCommandRunner(
   // State raised under other inputs is about rows this render does not
   // list; what it kept for these inputs is shown, with nothing in flight.
   // Either way the outcomes are drawn as the ledger holds them now.
+  const pending = owns(state) ? state.pending : null;
   const own = {
-    outcomes: outcomesFor(state, { engine, definitionId }),
-    pending: owns(state) ? state.pending : null,
+    outcomes: outcomesFor(state, { engine, definitionId }, pending),
+    pending,
   };
 
   const commit = useCallback((next: RunnerState): void => {
