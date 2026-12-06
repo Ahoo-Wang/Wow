@@ -23,8 +23,8 @@ import me.ahoo.wow.api.wire.ScopeHeader
  * the target's own, else this caller's, each member the caller has, beside the tenant the target names. A target of
  * this caller's own tenant alone names nothing: the request carries no header, as it does for no target. Beside a scope
  * the tenant stays named, as admission reads a target (a whole equal target is none), so a reserved target of this
- * caller's own tenant stays the one reserved. The command client drops its caller's own tenant even beside a scope
- * ([me.ahoo.wow.api.client.targetTenantOf], #7564) before it asks here.
+ * caller's own tenant stays the one reserved. The command client keeps its caller's own tenant beside a scope too
+ * ([me.ahoo.wow.api.client.targetTenantOf], #7564).
  *
  * The caller is the one the client was given. In user mode it only chooses the credential to forward: the node resolves
  * its own caller from that credential, whose scope may not be this caller's, so a target of this caller's own tenant

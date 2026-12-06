@@ -113,9 +113,12 @@ fun sendable(request: CommandRequest<*>): CommandRequest<*> = request.also {
 }
 
 /**
- * The tenant [request] targets, as [callerTenant] sends it: its target tenant, unless it is the caller's own, which
- * changes nothing. Wow's clients' rule.
+ * The tenant [request] targets, as [callerTenant] sends it: its target tenant, unless it is the caller's own and the
+ * target names no scope, which changes nothing. Beside a scope the caller's own tenant stays named, as admission reads a
+ * target (`TenantPolicy.tenantOf`) and as the HTTP clients write `Wow-Scope` (#7564). Wow's clients' rule.
  */
 @InternalWowApi
-fun targetTenantOf(request: CommandRequest<*>, callerTenant: String): String? =
-    request.targetScope?.tenantId?.takeUnless { it == callerTenant }
+fun targetTenantOf(request: CommandRequest<*>, callerTenant: String): String? {
+    val target = request.targetScope ?: return null
+    return target.tenantId?.takeUnless { it == callerTenant && target.scope == null }
+}

@@ -29,4 +29,35 @@ class ReservedTargetsTest {
         reserved.hashCode().assert().isEqualTo(ReservedTargets.of(listOf(shared, system)).hashCode())
         reserved.toString().assert().startsWith("ReservedTargets(targets=")
     }
+
+    /** The rule's clauses in order, each with its negative (#7564). */
+    @Test
+    fun `reserves should match a target exactly, else by the caller's own tenant, else only as named`() {
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val team = TargetScope.of("acme", Scope("(team)"))
+        val system = TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)"))
+        val reserved = ReservedTargets.of(shared, team, system)
+        val alice = Caller.of(tenantId = "acme", scope = Scope("alice"), subject = "alice")
+        val viewer = Caller.of(tenantId = "acme", scope = Scope("(shared)"), subject = "viewer")
+        val bob = Caller.of(tenantId = "other", scope = Scope("bob"), subject = "bob")
+        // Named exactly: reserved, whoever names it, its own place included; another target is not.
+        reserved.reserves(alice, shared).assert().isTrue()
+        reserved.reserves(viewer, shared).assert().isTrue()
+        reserved.reserves(bob, system).assert().isTrue()
+        reserved.reserves(alice, TargetScope.of(scope = Scope("(other)"))).assert().isFalse()
+        // Without a tenant, read with the caller's: acme's (team) for a caller of acme, not for one of another.
+        reserved.reserves(alice, TargetScope.of(scope = Scope("(team)"))).assert().isTrue()
+        reserved.reserves(bob, TargetScope.of(scope = Scope("(team)"))).assert().isFalse()
+        // With the caller's own tenant, read without it, whoever's own place it is; another tenant only as named.
+        reserved.reserves(alice, TargetScope.of("acme", Scope("(shared)"))).assert().isTrue()
+        reserved.reserves(viewer, TargetScope.of("acme", Scope("(shared)"))).assert().isTrue()
+        reserved.reserves(bob, TargetScope.of("other", Scope("(shared)"))).assert().isTrue()
+        reserved.reserves(alice, TargetScope.of("other", Scope("(shared)"))).assert().isFalse()
+        reserved.reserves(bob, TargetScope.of("acme", Scope("(team)"))).assert().isTrue()
+        reserved.reserves(bob, TargetScope.of("acme", Scope("(shared)"))).assert().isFalse()
+        // A target without a scope is reserved only as named.
+        reserved.reserves(bob, TargetScope.of("acme")).assert().isFalse()
+        ReservedTargets.of(TargetScope.of("acme")).reserves(bob, TargetScope.of("acme")).assert().isTrue()
+        ReservedTargets.of(shared).reserves(alice, TargetScope.of("acme")).assert().isFalse()
+    }
 }
