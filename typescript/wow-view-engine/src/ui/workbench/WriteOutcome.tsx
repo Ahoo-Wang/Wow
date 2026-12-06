@@ -165,6 +165,9 @@ export function WriteOutcome({
       if (!copyingOut.current || !mounted.current) return;
       if (shown.current === drawn?.requestId) return;
       copyingOut.current = false;
+      // The dialog goes with the conflict it was opened on: the next
+      // conflict is a new question, and opens no dialog by itself.
+      setCopying(false);
       if (drawn?.kind === 'conflict') abandon(drawn);
     };
   }, [abandon, write]);

@@ -435,6 +435,26 @@ describe('a copy out of the band’s conflict (#8104)', () => {
     // left stranded in the ledger.
     expect(held(engine)).toEqual(['create:rejected']);
   });
+
+  it('does not open the copy dialog by itself on the next conflict once a copy was refused', async () => {
+    const { engine, user, runtime, refuseCopy } = await copyingOut();
+    await refuseCopy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+
+    // Saved again against the same baseline: another conflict.
+    act(() => runtime.edit({ pageSize: 45 }));
+    await act(async () => {
+      await engine.save(runtime).catch(() => null);
+    });
+    expect(held(engine)).toEqual(['save:conflict']);
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(
+      await screen.findByRole('button', { name: 'Save my copy' }),
+    ).toBeTruthy();
+  });
 });
 
 describe('letting go of a state the caller drew (#8104)', () => {
