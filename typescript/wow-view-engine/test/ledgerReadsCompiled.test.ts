@@ -426,12 +426,14 @@ function allSources(dir: string): string[] {
 }
 
 /**
- * The only places outside the runtime that reach the ledger (#8104). Each is
- * an event handler, an effect's or a command's — run after the render it was
- * drawn in, so it asks the ledger as it is then — bar `usePendingWrites`,
- * the one way a render reads it. A read anywhere else, a `useCallback` or a
- * `useMemo` a render calls included, is a render the compiler may draw from
- * a ledger long moved: it goes through the hook instead.
+ * The places outside the runtime that reach the ledger in a shape this guard
+ * knows (#8104). Each is an event handler, an effect's or a command's — run
+ * after the render it was drawn in, so it asks the ledger as it is then —
+ * bar `usePendingWrites` and its `unreached` (with the import of `ledgerOf`
+ * they share), the one way a render reads it. A read anywhere else, a
+ * `useCallback` or a `useMemo` a render calls included, is a render the
+ * compiler may draw from a ledger long moved: it goes through the hook
+ * instead.
  */
 /**
  * The checks a hook hands out that answer from the ledger as it is now, for
@@ -535,7 +537,7 @@ describe('the ledger as the published bundle draws it (#8104)', () => {
     );
   });
 
-  it('is reached outside the runtime only by the named handlers and the hook', () => {
+  it('is reached outside the runtime, in the shapes the guard knows, only by the named handlers and the hook', () => {
     const sites = allSources(SRC)
       .filter(path => !path.startsWith(join(SRC, 'runtime')))
       .flatMap(path => ledgerSites(parse(readFileSync(path, 'utf8'), path)));
