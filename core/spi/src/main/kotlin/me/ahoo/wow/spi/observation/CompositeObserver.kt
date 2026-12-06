@@ -14,20 +14,27 @@
 package me.ahoo.wow.spi.observation
 
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.RepeatedWarnings
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.timer.Timer
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * One or several observers as one ([Observer.of]): each is told of every stage and event, in their order. An observation
  * of a stage is each observer's; its [Observation.context] is the first one's that has a context (a tracer's), so
  * one trace goes with the work. An observer only watches, so one that fails never fails the work nor keeps the
- * others from being told: its failure is logged, at WARNING the first time for that observer and at DEBUG after.
+ * others from being told: whatever it throws but a fatal error ([Fatals.isFatal]) or a cancellation, an [Error]
+ * included (#7537). Its failure is logged at WARNING, naming the observer's class, the failure's class and the frame
+ * that threw, never a message or a value: the first at once, then at most once a minute for each observer's class
+ * ([RepeatedWarnings]), with how many were held back since.
  */
-internal class CompositeObserver(private val observers: List<Observer>) : Observer {
-    private val warned: MutableSet<Observer> = ConcurrentHashMap.newKeySet()
+internal class CompositeObserver(
+    private val observers: List<Observer>,
+    private val warnings: RepeatedWarnings = RepeatedWarnings(),
+) : Observer {
 
     override fun admitting(context: String, aggregate: String, command: String, trace: Map<String, String>) =
         each { it.admitting(context, aggregate, command, trace) }
@@ -80,10 +87,25 @@ internal class CompositeObserver(private val observers: List<Observer>) : Observ
 
     private inline fun <T> guarded(observer: Observer, otherwise: T, block: () -> T): T = try {
         block()
-    } catch (@Suppress("TooGenericExceptionCaught") failure: Exception) { // An observer never fails the work.
-        val level = if (warned.add(observer)) System.Logger.Level.WARNING else System.Logger.Level.DEBUG
-        logger.log(level, "The observer $observer failed; the work goes on without it.", failure)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // An observer never fails the work.
+        if (Fatals.isFatal(failure)) {
+            throw failure
+        }
+        warn(observer, failure)
         otherwise
+    }
+
+    private fun warn(observer: Observer, failure: Throwable) {
+        val type = observer.javaClass
+        val held = warnings.due(type) ?: return
+        val frame = failure.stackTrace.firstOrNull()?.let { " at $it" }.orEmpty()
+        val since = if (held > 0) " ($held more since the last warning)" else ""
+        logger.log(
+            System.Logger.Level.WARNING,
+            "The observer ${type.name} failed with ${failure.javaClass.name}$frame; the work goes on without it$since."
+        )
     }
 
     /** One stage's observation of one [observer], guarded as the observer is. */

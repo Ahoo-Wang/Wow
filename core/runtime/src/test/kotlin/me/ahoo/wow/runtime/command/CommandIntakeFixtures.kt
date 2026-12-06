@@ -37,6 +37,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.TopicAdmin
 import me.ahoo.wow.spi.transport.TopicProducer
@@ -71,6 +72,7 @@ abstract class CommandIntakeFixtures {
         models: List<AggregateModel<*>> = listOf(stock.model),
         admin: TopicAdmin? = null,
         intake: Boolean = true,
+        failureClassifiers: List<FailureClassifier> = emptyList(),
     ): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         name,
@@ -83,6 +85,7 @@ abstract class CommandIntakeFixtures {
         observer = observer,
         contracts = ContractDirectory(stockManifest()),
         topics = SourceTopics(topics, PREFIX, producer, intake = intake, admin = admin),
+        failureClassifiers = failureClassifiers,
     ).also {
         nodes += it
         channel.bind(it.address, it.forwardHandler)

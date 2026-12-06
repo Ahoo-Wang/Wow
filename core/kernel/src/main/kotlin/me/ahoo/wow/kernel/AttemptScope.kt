@@ -29,6 +29,7 @@ import me.ahoo.wow.api.schedule.ScheduleCancelled
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
@@ -255,11 +256,8 @@ internal class AttemptScope(
     }
 }
 
-/**
- * Whether [failure] is a fatal error of the JVM, the node's to handle rather than the attempt's: a [VirtualMachineError]
- * but a [StackOverflowError], which unwinds its own thread alone (the runtime's `NodeFatals.isFatal`).
- */
-internal fun isFatal(failure: Throwable): Boolean = failure is VirtualMachineError && failure !is StackOverflowError
+/** Whether [failure] is a fatal error of the JVM, the node's to handle rather than the attempt's ([Fatals.isFatal]). */
+internal fun isFatal(failure: Throwable): Boolean = Fatals.isFatal(failure)
 
 /** The kernel's logger: an attempt's warnings are the kernel's. */
 private val logger = KotlinLogging.logger(Kernel::class.java.name)

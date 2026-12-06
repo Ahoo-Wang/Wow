@@ -76,4 +76,24 @@ class ParkedNotifierTest {
         val cancelled = ParkedNotifier { throw CancellationException("stopped") }
         assertThrownBy<CancellationException> { runBlocking { cancelled.notifyQuietly(notice) } }
     }
+
+    @Test
+    fun `a notifier that throws an error should be swallowed, the others still told`(): Unit = runBlocking {
+        listOf(NotImplementedError("TODO"), StackOverflowError("deep")).forEach { error ->
+            val heard = CopyOnWriteArrayList<String>()
+            val erring = ParkedNotifier { throw error }
+            runCatching { erring.notifyQuietly(notice) }.exceptionOrNull().assert()
+                .describedAs(error.javaClass.name).isNull()
+            val notifier = ParkedNotifier.of(listOf(erring, ParkedNotifier { heard += "second" }))
+            runCatching { notifier.notifyQuietly(notice) }.exceptionOrNull().assert()
+                .describedAs(error.javaClass.name).isNull()
+            heard.assert().describedAs(error.javaClass.name).containsExactly("second")
+        }
+    }
+
+    @Test
+    fun `a notifier's fatal error is thrown as it is`(): Unit = runBlocking {
+        val fatal = OutOfMemoryError("heap")
+        runCatching { ParkedNotifier { throw fatal }.notifyQuietly(notice) }.exceptionOrNull().assert().isSameAs(fatal)
+    }
 }

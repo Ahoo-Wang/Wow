@@ -156,6 +156,18 @@ class FailureReasonsTest {
     }
 
     @Test
+    fun `a describer that throws an error should describe nothing, as one that throws an exception`() {
+        val first = FailureDescriber { FailureDescription.of(FailureDescription.code(1)) }
+        listOf(NotImplementedError("TODO"), StackOverflowError("deep")).forEach { error ->
+            val failing = FailureDescriber { throw error }
+            FailureReasons.of(listOf(failing)).reasonOf(IllegalStateException("x")).assert()
+                .describedAs(error.javaClass.name).isEqualTo("java.lang.IllegalStateException")
+            FailureReasons.of(listOf(failing, first)).reasonOf(IllegalStateException("x")).assert()
+                .describedAs(error.javaClass.name).isEqualTo("java.lang.IllegalStateException: 1")
+        }
+    }
+
+    @Test
     fun `a reason should be at most a thousand characters`() {
         val long = WowProblemException("wow.command.failed", 500, RetryAdvice.NONE, null, "x".repeat(2_000))
         reasons.reasonOf(long).length.assert().isEqualTo(FailureReasons.MAX_LENGTH)

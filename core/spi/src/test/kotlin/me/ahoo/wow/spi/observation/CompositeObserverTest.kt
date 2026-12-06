@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.spi.RepeatedWarnings
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.timer.Timer
@@ -24,6 +25,9 @@ import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TestTimeSource
 
 /** Several observers as one: each told of everything in order, one that fails isolated from the work and the others. */
 class CompositeObserverTest {
@@ -164,5 +168,91 @@ class CompositeObserverTest {
         // So is the stage of one observer alone, or of the only one of several that observes it.
         Observer.of(listOf(failingEnd)).deciding(command).end()
         Observer.of(listOf(failingEnd, Observer.NONE)).deciding(command).end()
+    }
+
+    @Test
+    fun `an observer that throws an error should be left out of that call, the others still told`() {
+        listOf(NotImplementedError("TODO"), StackOverflowError("deep")).forEach { error ->
+            told.clear()
+            val erring = object : Observer {
+                override fun executing(command: Command<*>, commandType: String): Observation = throw error
+
+                override fun deciding(command: Command<*>): Observation = object : Observation {
+                    override fun end() = throw error
+                }
+
+                override fun observed(event: ObservedEvent) = throw error
+
+                override fun resuming(trace: Map<String, String>): CoroutineContext = throw error
+            }
+            val observer = Observer.of(listOf(erring, Recording("a")))
+            val thrown = runCatching {
+                observer.executing(command, "shop.cart.Open").end()
+                observer.deciding(command).end()
+                observer.observed(ObservedEvent.ReservationLost("shop"))
+                observer.resuming(emptyMap())
+            }.exceptionOrNull()
+            thrown.assert().describedAs(error.javaClass.name).isNull()
+            told.assert().describedAs(error.javaClass.name)
+                .containsExactly("a execute end", "a decide end", "a ReservationLost")
+        }
+    }
+
+    @Test
+    fun `an observer's fatal error or cancellation is thrown as it is`() {
+        listOf(OutOfMemoryError("heap"), CancellationException("stop")).forEach { failure ->
+            val erring = object : Observer {
+                override fun executing(command: Command<*>, commandType: String): Observation = throw failure
+            }
+            val observer = Observer.of(listOf(erring, Recording("a")))
+            runCatching { observer.executing(command, "shop.cart.Open") }.exceptionOrNull().assert()
+                .describedAs(failure.javaClass.name).isSameAs(failure)
+        }
+    }
+
+    @Test
+    fun `an observer's failure is warned by classes alone, then at most once a minute with the count held back`() {
+        val time = TestTimeSource()
+        val erring = object : Observer {
+            override fun executing(command: Command<*>, commandType: String): Observation =
+                throw NotImplementedError("secret-value")
+        }
+        val bare = NotImplementedError().apply { stackTrace = emptyArray() }
+        val silent = object : Observer {
+            override fun executing(command: Command<*>, commandType: String): Observation = throw bare
+        }
+        val observer = CompositeObserver(listOf(erring, silent), RepeatedWarnings(1.minutes, time))
+        val lines = warnings {
+            repeat(3) { observer.executing(command, "shop.cart.Open") }
+            time += 1.minutes
+            observer.executing(command, "shop.cart.Open")
+        }
+        val ofErring = lines.filter { it.contains(erring.javaClass.name) }
+        ofErring.assert().hasSize(2)
+        ofErring[0].assert().contains("failed with kotlin.NotImplementedError at ").doesNotContain("secret-value")
+        ofErring[1].assert().contains("(2 more since the last warning)")
+        lines.first { it.contains(silent.javaClass.name) }.assert()
+            .contains("failed with kotlin.NotImplementedError; the work goes on without it.")
+    }
+
+    private fun warnings(block: () -> Unit): List<String> {
+        val logger = java.util.logging.Logger.getLogger(CompositeObserver::class.java.name)
+        val lines = CopyOnWriteArrayList<String>()
+        val handler = object : java.util.logging.Handler() {
+            override fun publish(record: java.util.logging.LogRecord) {
+                lines += record.message
+            }
+
+            override fun flush() = Unit
+
+            override fun close() = Unit
+        }
+        logger.addHandler(handler)
+        try {
+            block()
+            return lines.toList()
+        } finally {
+            logger.removeHandler(handler)
+        }
     }
 }

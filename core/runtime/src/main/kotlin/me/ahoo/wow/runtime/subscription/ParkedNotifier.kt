@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 
@@ -147,7 +148,10 @@ class ParkedNotice @InternalWowApi constructor(
     }
 }
 
-/** Tells [notice] to this notifier, logging a failure instead of throwing it. */
+/**
+ * Tells [notice] to this notifier, logging a failure instead of throwing it: whatever it throws but a fatal error
+ * ([NodeFatals.isFatal]) or a cancellation, an [Error] included (#7537).
+ */
 @Suppress("TooGenericExceptionCaught") // A notification is best effort: whatever fails, the subscription goes on.
 internal suspend fun ParkedNotifier.notifyQuietly(notice: ParkedNotice) {
     if (this === ParkedNotifier.NONE) {
@@ -157,7 +161,10 @@ internal suspend fun ParkedNotifier.notifyQuietly(notice: ParkedNotice) {
         notify(notice)
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (failure: Exception) {
+    } catch (failure: Throwable) {
+        if (NodeFatals.isFatal(failure)) {
+            throw failure
+        }
         logger.warn(failure) {
             "Failed to notify that ${notice.ref} is ${notice.kind} by ${notice.context}.${notice.subscription}."
         }

@@ -18,8 +18,10 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
+import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
@@ -112,6 +114,23 @@ class TimerRunnerFailuresTest : TimerRunnerFixtures() {
             runner(loop = loop()).startPartition(0)
             eventually { status("pay").status == TimerStatus.FIRED }
             fired.size.assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `a describer that throws an error should describe nothing, the failed send retried, never left firing`(): Unit =
+        runBlocking {
+            val fatals = NodeFatals("node-1")
+            answers["pay"] = ArithmeticException("the send failed")
+            store.put(timer("pay"))
+            val describer = FailureDescriber { throw NotImplementedError("TODO") }
+            val describing = RuntimeFailures.of(describers = listOf(describer))
+            runner(loop = loop(fatals = fatals), classification = describing).startPartition(0)
+            eventually { fired.size == 1 }
+            rounds(3)
+            status("pay").status.assert().isEqualTo(TimerStatus.PENDING)
+            status("pay").attempts.assert().isEqualTo(1)
+            status("pay").outcome.assert().isEqualTo("java.lang.ArithmeticException")
+            fatals.isFatal.assert().isFalse()
         }
 
     @Test
