@@ -16,6 +16,7 @@ import {
   render,
   renderHook,
   screen,
+  waitFor,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -27,7 +28,7 @@ import {
   type ViewInstance,
   type WriteState,
 } from '../src/index.js';
-import { useLeaveGuard } from '../src/react/index.js';
+import { useLeaveGuard, useWorkbench } from '../src/react/index.js';
 import { DataWorkbench } from '../src/ui/index.js';
 import { issue } from '../src/filter/index.js';
 import {
@@ -213,5 +214,39 @@ describe('leaving a view that holds a refusal, at the workbench (#8104)', () => 
     expect(
       screen.getByText(/The server refused this write: too big/),
     ).toBeTruthy();
+  });
+});
+
+describe('an aside outcome across a switch (#8104)', () => {
+  it('is found again when the workbench moves to another view and back', async () => {
+    const { store, engine } = engineOf();
+    const { result } = renderHook(
+      ({ instanceId }: { instanceId: string }) =>
+        useWorkbench(engine, 'orders', {
+          viewKinds: ['record'],
+          instanceId,
+        }),
+      { initialProps: { instanceId: 'orders-1' } },
+    );
+    await waitFor(() => expect(result.current.state?.title).toBe('Mine'));
+    vi.spyOn(store, 'save').mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'answer lost'),
+    );
+    await act(async () => {
+      await result.current.commands.addToDashboard?.('board-1');
+    });
+    const requestId = result.current.commands.aside?.state.requestId;
+    expect(result.current.commands.aside?.state.kind).toBe('unknown');
+
+    act(() => result.current.choose('pending'));
+    await waitFor(() =>
+      expect(result.current.state?.title).toBe('Pending orders'),
+    );
+    expect(result.current.commands.aside).toBeNull();
+    act(() => result.current.choose('orders-1'));
+    await waitFor(() => expect(result.current.state?.title).toBe('Mine'));
+
+    expect(result.current.commands.aside?.state.requestId).toBe(requestId);
+    expect(requestId).toBeDefined();
   });
 });
