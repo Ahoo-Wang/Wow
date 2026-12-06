@@ -65,9 +65,8 @@ import kotlin.time.TimeSource
  * also takes the position, so a stream that lands late meets a duplicate key. So a placeholder that does not move is
  * left to the tail, which waits at it, as is any placeholder no other collection takes. An append moves none, its
  * round trips staying as they are: it leaves them to the tail, which moves them once its append's timeout has passed
- * since the refusal. A seal, which must reach every
- * collection its block names, keeps the block listed. Each refusal warns, naming the collection and the grant, and
- * none ends a tail.
+ * since the refusal. A seal, which must reach every collection its block names, keeps the block listed. Each refusal
+ * warns, naming the collection and the grant, and none ends a tail.
  *
  * **Under `ddl: none`** (#7545, #8067) a placeholder goes only into a collection that exists with its unique keys: an
  * insert would create a missing one with the `_id` index alone. A fill's and a group's go into their stream's
