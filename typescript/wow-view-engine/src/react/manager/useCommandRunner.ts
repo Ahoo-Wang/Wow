@@ -71,8 +71,27 @@ const NOTHING_RUN: RunnerState = {
   kept: new Map(),
 };
 
-/** The outcomes `state` holds for the inputs `tag`, wherever it keeps them. */
-function outcomesFor(
+/**
+ * Kept outcomes without those whose write the engine no longer holds: it was
+ * settled through another entrance while their definition was away.
+ */
+function stillHeld(
+  engine: ViewEngine | null,
+  outcomes: ReadonlyMap<string, Outcome>,
+): ReadonlyMap<string, Outcome> {
+  if (!engine || outcomes.size === 0) return outcomes;
+  const pending = engine.pendingWrites();
+  const gone = [...outcomes].filter(
+    ([, { handle, state }]) => handle && !pending.has(state.requestId),
+  );
+  if (gone.length === 0) return outcomes;
+  const held = new Map(outcomes);
+  for (const [key] of gone) held.delete(key);
+  return held;
+}
+
+/** The outcomes `state` recorded for the inputs `tag`, wherever it keeps them. */
+function recordedFor(
   state: RunnerState,
   tag: ManagerTag,
 ): ReadonlyMap<string, Outcome> {
@@ -80,6 +99,16 @@ function outcomesFor(
   return state.engine === tag.engine
     ? (state.kept.get(tag.definitionId) ?? NO_OUTCOMES)
     : NO_OUTCOMES;
+}
+
+/** {@link recordedFor} as it is read: kept ones only while still held. */
+function outcomesFor(
+  state: RunnerState,
+  tag: ManagerTag,
+): ReadonlyMap<string, Outcome> {
+  return sameTag(state, tag)
+    ? state.outcomes
+    : stillHeld(tag.engine, recordedFor(state, tag));
 }
 
 /**
@@ -110,7 +139,10 @@ function retagged(state: RunnerState, tag: ManagerTag): RunnerState {
   const kept = new Map(state.kept);
   if (state.outcomes.size > 0) kept.set(state.definitionId, state.outcomes);
   else kept.delete(state.definitionId);
-  const outcomes = kept.get(tag.definitionId) ?? NO_OUTCOMES;
+  const outcomes = stillHeld(
+    tag.engine,
+    kept.get(tag.definitionId) ?? NO_OUTCOMES,
+  );
   kept.delete(tag.definitionId);
   return { ...tag, outcomes, pending: null, kept };
 }
@@ -218,7 +250,7 @@ export function useCommandRunner(
       // row the list no longer holds: it lands with those inputs' outcomes,
       // never on the new rows.
       const tag = { engine, definitionId };
-      const next = withOutcome(outcomesFor(current, tag), key, outcome);
+      const next = withOutcome(recordedFor(current, tag), key, outcome);
       if (next === null) return;
       const updated = withOutcomesFor(current, tag, next);
       if (updated) commit(updated);

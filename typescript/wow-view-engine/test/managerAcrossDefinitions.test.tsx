@@ -24,6 +24,7 @@ import {
   mine,
   ordersDefinition,
   overviewDefinition,
+  deferred,
   resourcesOf,
   testSource,
 } from './fixtures.js';
@@ -122,5 +123,131 @@ describe('the manager’s outcomes across definitions (#8104)', () => {
         true,
       );
     });
+  });
+
+  it('drops a kept outcome the ledger settled elsewhere meanwhile, once back there', async () => {
+    const { store, engine, result, visit } = await managerAcross();
+    vi.spyOn(store, 'rename').mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'answer lost'),
+    );
+    await act(async () => {
+      await result.current.manager.rename('orders-1', 'Renamed');
+    });
+    await visit('overview');
+    await act(async () => {
+      await result.current.manager.rename('board-1', 'Weekly');
+    });
+    // Settled through another entrance while orders was away.
+    const [id] = [...engine.pendingWrites().keys()];
+    act(() => engine.abandonWrite({ id: id! }));
+
+    await visit('orders');
+
+    expect(result.current.manager.outcomes.size).toBe(0);
+  });
+
+  it('keeps a failure that comes back after the manager moved on, for when it returns', async () => {
+    const { store, result, visit } = await managerAcross();
+    const held = deferred<void>();
+    vi.spyOn(store, 'rename').mockImplementationOnce(async () => {
+      await held.promise;
+      throw new ViewStoreError('UNAVAILABLE', 'answer lost');
+    });
+    let renaming!: Promise<boolean>;
+    act(() => {
+      renaming = result.current.manager.rename('orders-1', 'Renamed');
+    });
+    await visit('overview');
+    await act(async () => {
+      await result.current.manager.rename('board-1', 'Weekly');
+    });
+
+    held.resolve();
+    await act(async () => {
+      expect(await renaming).toBe(false);
+    });
+    expect(result.current.manager.outcomes.size).toBe(0);
+    await visit('orders');
+
+    expect(result.current.manager.outcomes.get('orders-1')?.kind).toBe(
+      'unknown',
+    );
+  });
+
+  it('clears a row back there when its command lands after the manager moved on', async () => {
+    const { store, result, visit } = await managerAcross();
+    // Refused before it left: an outcome with no handle.
+    await act(async () => {
+      await result.current.manager.rename('orders-1', '   ');
+    });
+    expect(result.current.manager.outcomes.get('orders-1')?.kind).toBe(
+      'rejected',
+    );
+    const held = deferred<void>();
+    const rename = store.rename.bind(store);
+    vi.spyOn(store, 'rename').mockImplementationOnce(async (...args) => {
+      await held.promise;
+      return rename(...args);
+    });
+    let renaming!: Promise<boolean>;
+    act(() => {
+      renaming = result.current.manager.rename('orders-1', 'Renamed');
+    });
+    await visit('overview');
+    await act(async () => {
+      await result.current.manager.rename('board-1', 'Weekly');
+    });
+
+    held.resolve();
+    await act(async () => {
+      expect(await renaming).toBe(true);
+    });
+    await visit('orders');
+
+    expect(result.current.manager.outcomes.size).toBe(0);
+    expect((await store.get('orders-1')).title).toBe('Renamed');
+  });
+});
+
+describe('the manager moved to another engine (#8104)', () => {
+  it('lands a command still out under the engine it left nowhere on the new one', async () => {
+    const engineOver = (store: MemoryViewStore) =>
+      new ViewEngine({
+        resources: resourcesOf([ordersDefinition()], () => testSource()),
+        store,
+      });
+    const left = new MemoryViewStore({ instances: [mine] });
+    const first = engineOver(left);
+    const next = engineOver(new MemoryViewStore({ instances: [mine] }));
+    const { result, rerender } = renderHook(
+      ({ engine }: { engine: ViewEngine }) => {
+        const list = useViewList(engine, 'orders');
+        return { list, manager: useViewManager(engine, 'orders', { list }) };
+      },
+      { initialProps: { engine: first } },
+    );
+    await waitFor(() => expect(result.current.list.status).toBe('success'));
+    const held = deferred<void>();
+    vi.spyOn(left, 'rename').mockImplementationOnce(async () => {
+      await held.promise;
+      throw new ViewStoreError('UNAVAILABLE', 'answer lost');
+    });
+    let renaming!: Promise<boolean>;
+    act(() => {
+      renaming = result.current.manager.rename('orders-1', 'Renamed');
+    });
+    rerender({ engine: next });
+    await waitFor(() => expect(result.current.list.status).toBe('success'));
+    await act(async () => {
+      await result.current.manager.rename('orders-1', 'Other');
+    });
+
+    held.resolve();
+    await act(async () => {
+      expect(await renaming).toBe(false);
+    });
+
+    expect(result.current.manager.outcomes.size).toBe(0);
+    expect(first.pendingWrites().size).toBe(1);
   });
 });
