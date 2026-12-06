@@ -375,6 +375,31 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
     expect(within(dialog).queryByRole('alert')).toBeNull();
   });
 
+  it('says nothing of an unknown add settled elsewhere while no press is made here', async () => {
+    const { engine, answers } = engineWith();
+    const { user, dialog } = await openDialog(engine);
+    answers.push('lost');
+    await user.click(button(dialog, 'Daily'));
+    await within(row(dialog, 'board-1')).findByRole('button', {
+      name: 'Try again',
+    });
+    const [id] = [...engine.pendingWrites().keys()];
+
+    // Reader 9's probe (R9-2): no press here clears the command's failure,
+    // so only the ledger, which holds no add of the view, ends its sentence.
+    act(() => engine.abandonWrite({ id: id! }));
+
+    await waitFor(() =>
+      expect(
+        within(row(dialog, 'board-1')).queryByRole('button', {
+          name: 'Try again',
+        }),
+      ).toBeNull(),
+    );
+    expect(button(dialog, 'Daily').disabled).toBe(false);
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+
   it.each([
     ['a retry lands', 'Try again'],
     ['it is abandoned', 'Abandon'],
