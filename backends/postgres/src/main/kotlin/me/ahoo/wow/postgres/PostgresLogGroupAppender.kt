@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.PostgresLogAccess.Companion.INSUFFICIENT_PRIVILEGE
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
+import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNIQUE_VIOLATION
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -252,10 +253,9 @@ internal class PostgresLogGroupAppender(
             }
         } catch (failure: PSQLException) {
             if (arrays) unbound(failure, group.size)
-            val constraint = failure.serverErrorMessage?.constraint
             // PostgreSQL rolls back the statement it picks to end a deadlock: that is a definite abort too.
             val definite = PostgresFailures.isRefused(failure) || failure.sqlState == DEADLOCK_DETECTED ||
-                tables.any { constraint == it.versionKey || constraint == it.requestKey }
+                isLogUniqueKeyViolation(connection, tables, failure)
             if (!definite) throw failure
             // Its streams are appended again by statements of their own, sent at once.
             sending()
@@ -275,6 +275,23 @@ internal class PostgresLogGroupAppender(
             } else {
                 AppendOutcome.Committed(LogPosition(parts[index], sequence))
             }
+        }
+    }
+
+    private fun isLogUniqueKeyViolation(
+        connection: Connection,
+        tables: List<AggregateLogTable>,
+        failure: PSQLException,
+    ): Boolean {
+        if (failure.sqlState != UNIQUE_VIOLATION) return false
+        val error = failure.serverErrorMessage ?: return false
+        val constraint = error.constraint ?: return false
+        val violatedTable: String? = error.table
+        val candidates = if (violatedTable != null) tables.filter { it.base == violatedTable } else tables
+        return try {
+            candidates.any { catalog.uniqueKeyOf(connection, it, constraint) != LogUniqueKey.OTHER }
+        } catch (_: SQLException) {
+            false
         }
     }
 

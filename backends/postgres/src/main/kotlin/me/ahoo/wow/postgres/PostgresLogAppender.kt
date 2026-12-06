@@ -16,6 +16,7 @@ package me.ahoo.wow.postgres
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.PostgresLogAccess.Companion.INSUFFICIENT_PRIVILEGE
 import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNDEFINED_TABLE
+import me.ahoo.wow.postgres.PostgresLogCatalog.Companion.UNIQUE_VIOLATION
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
@@ -148,14 +149,14 @@ internal class PostgresLogAppender(
             // The table is gone, or a privilege is missing: the statement ran nothing, and the caller tells which.
             if (failure.sqlState == UNDEFINED_TABLE || failure.sqlState == INSUFFICIENT_PRIVILEGE) throw failure
             return lookedUp {
-                when (failure.serverErrorMessage?.constraint) {
-                    table.versionKey -> conflictOf(connection, table, stream)
-                    table.requestKey ->
+                when (uniqueKeyOf(connection, table, failure)) {
+                    LogUniqueKey.VERSION -> conflictOf(connection, table, stream)
+                    LogUniqueKey.REQUEST ->
                         lookups.findByRequestIdIn(connection, table, stream.ref.tenantId, stream.requestId)
                             ?.let { AppendOutcome.AlreadyCommitted(it) }
                             ?: AppendOutcome.Unknown(failure)
 
-                    else -> outcomeOf(failure)
+                    LogUniqueKey.OTHER -> outcomeOf(failure)
                 }
             }
         }
@@ -164,6 +165,15 @@ internal class PostgresLogAppender(
         } else {
             AppendOutcome.Committed(LogPosition(partition, sequence))
         }
+    }
+
+    private fun uniqueKeyOf(connection: Connection, table: AggregateLogTable, failure: PSQLException): LogUniqueKey {
+        if (failure.sqlState != UNIQUE_VIOLATION) return LogUniqueKey.OTHER
+        val error = failure.serverErrorMessage ?: return LogUniqueKey.OTHER
+        val constraint = error.constraint ?: return LogUniqueKey.OTHER
+        val violatedTable: String? = error.table
+        if (violatedTable != null && violatedTable != table.base) return LogUniqueKey.OTHER
+        return catalog.uniqueKeyOf(connection, table, constraint)
     }
 
     /**

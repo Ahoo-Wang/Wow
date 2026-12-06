@@ -20,6 +20,7 @@ import me.ahoo.wow.spi.schema.EnsuredOnce
 import org.postgresql.util.PSQLException
 import java.sql.Connection
 import java.sql.SQLException
+import java.util.concurrent.ConcurrentHashMap
 import javax.sql.DataSource
 
 /**
@@ -38,6 +39,9 @@ internal class PostgresLogCatalog(
 ) {
     /** The aggregate tables whose creation and registration this log has made sure of. */
     private val ensured = EnsuredOnce<String, AggregateLogTable>()
+
+    /** Resolved non-default unique constraint names of this log's tables: `(table.base, constraint) -> key kind`. */
+    private val uniqueKeys = ConcurrentHashMap<Pair<String, String>, LogUniqueKey>()
 
     /** The access schema the node serves for each aggregate, recorded as its walk when its table is created. */
     @Volatile
@@ -236,13 +240,43 @@ internal class PostgresLogCatalog(
         return names.map { tables.aggregate(it) }.also { registered = it }
     }
 
+    /**
+     * Classifies [constraint] reported by PostgreSQL on a `23505` violation of [table] into its version key, its
+     * request key, or another key. Wow's default names are recognized without touching PostgreSQL; any other name is
+     * resolved once from `pg_index` on [connection] (which must be healthy and autocommit) and cached until [forget].
+     */
+    fun uniqueKeyOf(connection: Connection, table: AggregateLogTable, constraint: String): LogUniqueKey {
+        if (constraint == table.versionKey) return LogUniqueKey.VERSION
+        if (constraint == table.requestKey) return LogUniqueKey.REQUEST
+        val cacheKey = table.base to constraint
+        uniqueKeys[cacheKey]?.let { return it }
+        val columns = PostgresKeys.uniqueKeyColumns(connection, table.log, constraint) ?: return LogUniqueKey.OTHER
+        val kind = when (columns) {
+            VERSION_KEY_COLUMNS -> LogUniqueKey.VERSION
+            REQUEST_KEY_COLUMNS -> LogUniqueKey.REQUEST
+            else -> LogUniqueKey.OTHER
+        }
+        uniqueKeys[cacheKey] = kind
+        return kind
+    }
+
     /** Forgets that [aggregate]'s [table] was made sure of: it is made sure of again on its next use. */
     fun forget(aggregate: String, table: AggregateLogTable) {
         ensured.forget(aggregate, table)
+        uniqueKeys.keys.removeIf { it.first == table.base }
     }
 
     internal companion object {
         /** SQLSTATE `42P01`: a table the statement names does not exist; the statement ran nothing. */
         const val UNDEFINED_TABLE = "42P01"
+
+        /** SQLSTATE `23505`: a unique constraint or unique index refused a duplicate key. */
+        const val UNIQUE_VIOLATION = "23505"
+
+        private val VERSION_KEY_COLUMNS = AggregateLogTable.VERSION_KEY.toSet()
+        private val REQUEST_KEY_COLUMNS = AggregateLogTable.REQUEST_KEY.toSet()
     }
 }
+
+/** Which unique key of an [AggregateLogTable] PostgreSQL reported on a `23505` violation. */
+internal enum class LogUniqueKey { VERSION, REQUEST, OTHER }

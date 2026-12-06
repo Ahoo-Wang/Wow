@@ -119,6 +119,37 @@ internal object PostgresKeys {
             }
         }
 
+    /**
+     * The key columns of [table]'s valid unique index named [constraint] (either its index name or its constraint name),
+     * without a predicate or an expression; null when no such unique index matches [constraint].
+     */
+    fun uniqueKeyColumns(connection: Connection, table: String, constraint: String): Set<String>? =
+        connection.prepareStatement(
+            """
+            SELECT array(
+                SELECT a.attname
+                FROM pg_attribute a
+                WHERE a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey[0:i.indnkeyatts - 1])
+            )
+            FROM pg_index i
+            JOIN pg_class c ON c.oid = i.indexrelid
+            LEFT JOIN pg_constraint con ON con.conindid = i.indexrelid AND con.conrelid = i.indrelid
+            WHERE i.indrelid = to_regclass(?) AND i.indisunique AND i.indisvalid
+                AND i.indpred IS NULL AND i.indexprs IS NULL
+                AND (c.relname = ? OR con.conname = ?)
+            LIMIT 1
+            """.trimIndent(),
+        ).use { query ->
+            query.setString(1, table)
+            query.setString(2, constraint)
+            query.setString(3, constraint)
+            query.executeQuery().use { rows ->
+                if (!rows.next()) return null
+                @Suppress("UNCHECKED_CAST")
+                (rows.getArray(1).array as Array<String>).toSet()
+            }
+        }
+
     /** The unique key [element] of a `CREATE TABLE`'s body declares, a table constraint or a column's; null for none. */
     private fun keyOf(table: String, element: String): Key? {
         TABLE_KEY.find(element)?.let { key ->
