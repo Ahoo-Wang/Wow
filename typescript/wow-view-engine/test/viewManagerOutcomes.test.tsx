@@ -504,3 +504,40 @@ describe('ViewManager outcomes', () => {
     ).toBe(null);
   });
 });
+
+describe('a manager row drawn a render ago (#8104)', () => {
+  it('lets go of nothing its row did not draw: an unknown retried elsewhere into a refusal', async () => {
+    const { engine, store } = setup();
+    let manager: ViewManagerController | undefined;
+    render(
+      <Standalone engine={engine} hold={parts => (manager = parts.manager)} />,
+    );
+    await waitFor(() => expect(rows()).toHaveLength(4));
+    vi.spyOn(store, 'rename').mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'no answer'),
+    );
+    await act(async () => {
+      await manager!.rename('orders-1', 'Renamed');
+    });
+    const drawn = manager!;
+    const unknown = drawn.outcomes.get('orders-1')!;
+    expect(unknown.kind).toBe('unknown');
+
+    // Another entrance retries it, and the store refuses it this time; the
+    // row has not drawn again since.
+    vi.spyOn(store, 'rename').mockRejectedValueOnce(
+      new ViewStoreError('FORBIDDEN', 'not yours'),
+    );
+    await engine.retryWrite({ id: unknown.requestId }).catch(() => null);
+    const refused = engine.pendingWrites().get(unknown.requestId)!;
+    expect(refused.kind).toBe('rejected');
+
+    act(() => drawn.abandon('orders-1'));
+
+    expect([...engine.pendingWrites().values()]).toEqual([refused]);
+    // Drawn again, the row says the refusal the ledger holds.
+    await waitFor(() =>
+      expect(manager!.outcomes.get('orders-1')).toBe(refused),
+    );
+  });
+});

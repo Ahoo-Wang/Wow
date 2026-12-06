@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo, useReducer, useRef } from 'react';
 import {
   audienceOf,
   type ViewAudience,
@@ -395,6 +395,20 @@ function useRecovery(
     'run' | 'outcomes' | 'held' | 'record'
   >,
 ) {
+  // Nothing subscribes to the ledger, so what a row draws may be a render
+  // old: another entrance may have settled its write, or retried it into
+  // another answer, since (#8104). A recovery acts only on the very state
+  // the ledger holds for the key now; on any other it draws the row again.
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const drawnIsHeld = useCallback(
+    (key: string, state: WriteState): boolean => {
+      if (held(key)?.state === state) return true;
+      redraw();
+      return false;
+    },
+    [held],
+  );
+
   const retry = useCallback(
     (key: string) => {
       const outcome = outcomes.get(key);
@@ -402,6 +416,7 @@ function useRecovery(
       // longer the engine's to answer for.
       if (!outcome?.handle) return Promise.resolve(false);
       const { handle, state } = outcome;
+      if (!drawnIsHeld(key, state)) return Promise.resolve(false);
       return run(
         key,
         state.payload,
@@ -411,16 +426,16 @@ function useRecovery(
         // settled this very outcome, and replaying a handle the engine no
         // longer holds would answer the click with an error about a write
         // that is already over.
-        { recovery: true, guard: () => held(key)?.handle === handle },
+        { recovery: true, guard: () => held(key)?.state === state },
       );
     },
-    [engine, held, outcomes, run],
+    [drawnIsHeld, engine, held, outcomes, run],
   );
 
   const abandon = useCallback(
     (key: string): void => {
       const outcome = outcomes.get(key);
-      if (!outcome) return;
+      if (!outcome || !drawnIsHeld(key, outcome.state)) return;
       if (outcome.handle) {
         try {
           engine.abandonWrite(outcome.handle);
@@ -431,7 +446,7 @@ function useRecovery(
       }
       record(key, null);
     },
-    [engine, outcomes, record],
+    [drawnIsHeld, engine, outcomes, record],
   );
 
   const resolveConflict = useCallback(
@@ -439,6 +454,7 @@ function useRecovery(
       const outcome = outcomes.get(key);
       if (!outcome?.handle || outcome.state.kind !== 'conflict') return false;
       const { handle, state } = outcome;
+      if (!drawnIsHeld(key, state)) return false;
       const landed = await run(
         key,
         state.payload,
@@ -446,7 +462,7 @@ function useRecovery(
         () => engine.resolveConflict(handle, choice),
         // As in `retry`: the conflict may have been settled by the command
         // ahead of this one in the queue.
-        { recovery: true, guard: () => held(key)?.handle === handle },
+        { recovery: true, guard: () => held(key)?.state === state },
       );
       // Reloading a preference conflict is not the end of it (design/management.md):
       // the stored order and default are read again, and the user's own
@@ -458,7 +474,7 @@ function useRecovery(
         record(key, { state, handle: null, again: outcome.again });
       return landed;
     },
-    [engine, held, outcomes, record, run],
+    [drawnIsHeld, engine, held, outcomes, record, run],
   );
 
   const resubmit = useCallback(
