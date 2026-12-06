@@ -420,7 +420,10 @@ function useRecovery(
   const abandon = useCallback(
     (key: string): void => {
       const outcome = outcomes.get(key);
-      if (!outcome) return;
+      // Settled elsewhere and no longer drawn: what the runner recorded for
+      // it is dropped all the same, so a later command on the row, drawn as
+      // recorded while it is out, does not bring it back.
+      if (!outcome) return record(key, null);
       if (outcome.handle) {
         try {
           engine.abandonWrite(outcome.handle);

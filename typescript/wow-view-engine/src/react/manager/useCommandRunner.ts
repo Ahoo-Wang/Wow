@@ -71,6 +71,21 @@ const NOTHING_RUN: RunnerState = {
   kept: new Map(),
 };
 
+/** What {@link asHeldNow} last drew from a recorded map, and with which key out. */
+interface Drawing {
+  inFlight: string | null;
+  drawn: ReadonlyMap<string, Outcome>;
+}
+
+/**
+ * The last drawing of each recorded map. Recorded maps are never changed in
+ * place — a record makes a new one — and each belongs to one engine (another
+ * engine starts the runner from nothing), so a map drawn again while the
+ * ledger answers the same gives back the same drawing, and the outcomes keep
+ * their identity from one render to the next.
+ */
+const DRAWINGS = new WeakMap<ReadonlyMap<string, Outcome>, Drawing>();
+
 /**
  * Outcomes with a handle as the ledger holds them now: one whose write the
  * engine no longer holds was settled through another entrance, and goes; one
@@ -92,12 +107,22 @@ function asHeldNow(
       key !== inFlight && handle && pending.get(state.requestId) !== state,
   );
   if (moved.length === 0) return outcomes;
+  const last = DRAWINGS.get(outcomes);
+  if (
+    last?.inFlight === inFlight &&
+    moved.every(
+      ([key, { state }]) =>
+        last.drawn.get(key)?.state === pending.get(state.requestId),
+    )
+  )
+    return last.drawn;
   const held = new Map(outcomes);
   for (const [key, outcome] of moved) {
     const now = pending.get(outcome.state.requestId);
     if (now) held.set(key, { ...outcome, state: now });
     else held.delete(key);
   }
+  DRAWINGS.set(outcomes, { inFlight, drawn: held });
   return held;
 }
 

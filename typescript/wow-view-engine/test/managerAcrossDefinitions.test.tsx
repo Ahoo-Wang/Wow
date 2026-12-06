@@ -316,6 +316,68 @@ describe('the manager’s outcomes across definitions (#8104)', () => {
   });
 });
 
+describe('the manager’s outcomes as the ledger holds them, across renders (#8104)', () => {
+  it('keeps the outcomes’ identity across a render that changed nothing', async () => {
+    const { store, engine, result, rerender } = await managerAcross();
+    const rename = vi
+      .spyOn(store, 'rename')
+      .mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'answer lost'));
+    await act(async () => {
+      await result.current.manager.rename('orders-1', 'Renamed');
+    });
+    // Retried through another entrance: the row is drawn from the ledger.
+    const [id] = [...engine.pendingWrites().keys()];
+    rename.mockRejectedValueOnce(new ViewStoreError('FORBIDDEN', 'not yours'));
+    await act(async () => {
+      await engine.retryWrite({ id: id! }).catch(() => null);
+    });
+    rerender({ definitionId: 'orders' });
+    const drawn = result.current.manager.outcomes;
+    expect(drawn.get('orders-1')?.kind).toBe('rejected');
+
+    rerender({ definitionId: 'orders' });
+
+    expect(result.current.manager.outcomes).toBe(drawn);
+  });
+
+  it('clears what an abandon finds settled elsewhere, so a later command on the row draws none of it', async () => {
+    const { store, engine, result, rerender } = await managerAcross();
+    const rename = vi
+      .spyOn(store, 'rename')
+      .mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'answer lost'));
+    await act(async () => {
+      await result.current.manager.rename('orders-1', 'Renamed');
+    });
+    const [id] = [...engine.pendingWrites().keys()];
+    act(() => engine.abandonWrite({ id: id! }));
+    rerender({ definitionId: 'orders' });
+    expect(result.current.manager.outcomes.size).toBe(0);
+
+    act(() => result.current.manager.abandon('orders-1'));
+    // The next rename of the row is slow to answer.
+    const held = deferred<void>();
+    const write = store.rename.bind(store);
+    rename.mockImplementationOnce(async (...args) => {
+      await held.promise;
+      return write(...args);
+    });
+    let renaming!: Promise<boolean>;
+    act(() => {
+      renaming = result.current.manager.rename('orders-1', 'Again');
+    });
+    await waitFor(() =>
+      expect(result.current.manager.pending).toBe('orders-1'),
+    );
+
+    // While it is out, nothing of the write settled elsewhere is drawn.
+    expect(result.current.manager.outcomes.get('orders-1')).toBeUndefined();
+    held.resolve();
+    await act(async () => {
+      expect(await renaming).toBe(true);
+    });
+  });
+});
+
 describe('the manager moved to another engine (#8104)', () => {
   it('lands a command still out under the engine it left nowhere on the new one', async () => {
     const engineOver = (store: MemoryViewStore) =>
