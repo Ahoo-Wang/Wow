@@ -25,6 +25,7 @@ import {
   MemoryViewStore,
   ViewEngine,
   ViewStoreError,
+  type AnyViewRuntime,
   type DashboardViewConfig,
   type ViewInstance,
 } from '../src/index.js';
@@ -54,7 +55,14 @@ const board = (id: string, title: string): ViewInstance => ({
 
 const lost = () => new ViewStoreError('UNAVAILABLE', 'answer lost');
 
-async function openWorkbench({ strict = false } = {}) {
+async function openWorkbench({
+  strict = false,
+  before,
+}: {
+  strict?: boolean;
+  /** Done to the engine before the workbench opens its view. */
+  before?: (engine: ViewEngine) => Promise<unknown>;
+} = {}) {
   const store = new MemoryViewStore({
     instances: [
       mine,
@@ -69,6 +77,7 @@ async function openWorkbench({ strict = false } = {}) {
     ),
     store,
   });
+  await before?.(engine);
   const user = userEvent.setup();
   const workbench = (
     <DataWorkbench
@@ -269,5 +278,73 @@ describe('a write sent through the view while it shows an outcome of its own (#8
     expect(
       [...engine.pendingWrites().values()].map(write => write.kind),
     ).toEqual(['rejected']);
+  });
+});
+
+describe('an aside outcome a retry turns into the view’s own (#8104)', () => {
+  it('takes the aside down when the retried 设为共享 is answered on the band, and the next add goes', async () => {
+    const { store, engine, user } = await openWorkbench();
+    const [runtime] = engine.openRuntimes();
+    vi.spyOn(store, 'save').mockRejectedValueOnce(
+      new ViewStoreError('INVALID', 'too big'),
+    );
+    await act(async () => {
+      await engine.save(runtime!).catch(() => undefined);
+    });
+    await screen.findByText(/The server refused this write: too big/);
+    vi.spyOn(store, 'changeAudience')
+      .mockRejectedValueOnce(lost())
+      .mockRejectedValueOnce(new ViewStoreError('FORBIDDEN', 'no'));
+    await user.click(more());
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Make shared' }),
+    );
+    await screen.findByText(/Changing who can see it got no answer/);
+
+    // The band's refusal settled: the view holds nothing of its own now.
+    await user.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    // The replay's refusal is the band's, and the aside's unknown is gone.
+    expect(
+      await screen.findByText(/You may not write to this view/),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(/Changing who can see it got no answer/),
+    ).toBeNull();
+    expect(
+      [...engine.pendingWrites().values()].map(write => write.kind),
+    ).toEqual(['rejected']);
+
+    const dialog = await pickBoards(user);
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Daily' }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await lastPanel(store, 'board-1')).toMatchObject({
+      instanceId: 'orders-1',
+    });
+  });
+
+  it('keeps no aside for a 设为共享 whose unknown the view open in another runtime shows', async () => {
+    let elsewhere: AnyViewRuntime | undefined;
+    const { store, engine, user } = await openWorkbench({
+      before: async engine => {
+        elsewhere = await engine.open('orders-1');
+      },
+    });
+    expect(engine.openRuntimes()).toHaveLength(2);
+    vi.spyOn(store, 'changeAudience').mockRejectedValueOnce(lost());
+    await user.click(more());
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Make shared' }),
+    );
+
+    // The engine shows it on the runtime it went out through, the first that
+    // holds the view; that band answers for it.
+    await waitFor(() =>
+      expect(elsewhere!.getSnapshot().write?.kind).toBe('unknown'),
+    );
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 });

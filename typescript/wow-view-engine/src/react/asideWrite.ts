@@ -114,17 +114,19 @@ export function useAsideWrite(
             takeDown(from, write => write.state.requestId === retrying);
           return result;
         } catch (caught) {
-          // Shown on the view: the band answers for it.
-          if (
-            from &&
-            isViewWriteError(caught) &&
-            runtime?.getSnapshot().write?.requestId !== caught.state.requestId
-          )
-            put(from, { state: caught.state });
+          if (from && isViewWriteError(caught)) {
+            const id = caught.state.requestId;
+            // Shown on an open view — this one, or a board open elsewhere —
+            // its band answers for it, and an entry this slot still holds
+            // under the same request id is the outcome it has replaced.
+            if (shownOnAView(engine, runtime, id))
+              takeDown(from, write => write.state.requestId === id);
+            else put(from, { state: caught.state });
+          }
           throw caught;
         }
       },
-    [instanceId, put, runtime, takeDown],
+    [engine, instanceId, put, runtime, takeDown],
   );
 
   const waits = useCallback(
@@ -163,4 +165,15 @@ export function useAsideWrite(
     keepAside,
     waits,
   };
+}
+
+/** Whether the outcome of write `id` is on the band of an open view. */
+function shownOnAView(
+  engine: ViewEngine,
+  runtime: ViewRuntime | null,
+  id: string,
+): boolean {
+  return [runtime, ...engine.openRuntimes()].some(
+    open => open?.getSnapshot().write?.requestId === id,
+  );
 }
