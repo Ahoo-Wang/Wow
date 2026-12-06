@@ -123,8 +123,6 @@ class UnwrittenReadsModelTest {
          *   (`ExcludedRegion`, `ExcludedHiddenRegion`): `main` applied the class's ignorals, not its inclusions;
          * - a filter, whose walk the format visitor refused (`CsFilter`): in a build the walk of [NestedUnwrapping]
          *   runs first and refuses it the same way;
-         * - a bean as a map's key (`UrKeyed`), whose class `main` walked: a key is written as text by its key
-         *   serializer and read by a key deserializer, never by its properties;
          * - a walk `main` ended in a stack overflow (`WmDeep` and [GROWING], a type whose arguments grow at each level;
          *   `WmChain`, a value that unwraps its own class; `UrAbstractDeep`, an abstract type whose getter returns a
          *   growing type, and `UrHoldsSerializedDeep`, which writes one with a serializer of its own), which the model
@@ -164,18 +162,6 @@ class UnwrittenReadsModelTest {
          *   builder that declares its method (`UrInheritedBuilt`).
          */
         private val CHANGED: List<Row> = listOf(
-            Row(
-                UrKeyed::class.java,
-                COMMAND_BODY,
-                listOf("byKnock{key}.pin, $KNOCK"),
-                now = emptyList()
-            ),
-            Row(
-                UrKeyed::class.java,
-                WOW_JSON,
-                listOf("byKnock{key}.pin, $KNOCK"),
-                now = emptyList()
-            ),
             Row(WmDeep::class.java, COMMAND_BODY, listOf("THROWS StackOverflowError"), now = emptyList()),
             Row(WmDeep::class.java, WOW_JSON, listOf("THROWS StackOverflowError"), now = emptyList()),
             Row(WmChain::class.java, COMMAND_BODY, listOf("THROWS StackOverflowError"), now = emptyList()),
@@ -426,13 +412,14 @@ class UnwrittenReadsModelTest {
             KeptAtMain.OWN_SUBTYPES to listOf(
                 Row(UrPaid::class.java, WOW_JSON, emptyList(), listOf("card<UrVisa>.cvv, a constructor parameter of UrVisa")),
             ),
-            // A `@JsonValue` returning a bean, and a getter's converter writing a `Knock` as a map, whose `Knock` reads a
-            // parameter no getter writes: nothing below either.
+            // A `@JsonValue` returning a bean, a getter's converter writing a `Knock` as a map, and a bean as a map's
+            // key, whose `Knock` reads a parameter no getter writes: nothing below any of them.
             KeptAtMain.DECLARED_VALUES to Writer.entries.flatMap {
                 listOf(
                     Row(UrValued::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
                     Row(UrHoldsValued::class.java, it, listOf("valued.knock.pin, $KNOCK"), emptyList()),
                     Row(UrHoldsConverted::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
+                    Row(UrKeyed::class.java, it, listOf("byKnock{key}.pin, $KNOCK"), emptyList()),
                 )
             },
         )

@@ -168,8 +168,8 @@ internal object UnwrittenReads {
          * ([WrittenNode.Declared], or a scalar of a class that is none), which the model describes nothing below, the
          * walk goes as it went before: where its class writes it so (its `@JsonValue`, its class's converter), below
          * what that object writes, as its serializer hands the visit on, each value as a declared type's; where its
-         * position does (a getter's converter or serializer of its own, a getter's content converter), below its class
-         * where nothing holds it, as a property's declared type.
+         * position does (a getter's converter or serializer of its own, a getter's content converter, a map's key),
+         * below its class where nothing holds it, as a property's declared type.
          */
         DECLARED_VALUES,
     }
@@ -259,25 +259,31 @@ internal object UnwrittenReads {
                 }
                 is Node.Object -> objectAt(model, node, path, declared)
                 is Node.Array -> walk(model, node.element, "$path[]")
-                is Node.Map -> walk(model, node.value, "$path{}")
+                is Node.Map -> {
+                    walk(model, node.key, "$path{key}")
+                    walk(model, node.value, "$path{}")
+                }
                 is Node.Reference -> walk(model, node.content, path)
                 is Node.Union -> unionAt(model, node, path)
-                is Node.Unknown -> if (KeptAtMain.UNKNOWN_ARGUMENTS in kept && isPlatform(node.type.rawClass)) {
-                    node.type.bindings.typeParameters.forEach { argument ->
-                        walk(models.of(argument, StateJson.mapper, writer.reader), path)
-                    }
-                }
+                is Node.Unknown -> if (KeptAtMain.UNKNOWN_ARGUMENTS in kept) unknownAt(node, path)
                 is Node.Declared, is Node.Scalar -> if (KeptAtMain.DECLARED_VALUES in kept) declaredValueAt(node, path)
                 is Node.Enum, is Node.Tree -> Unit
             }
         }
 
+        private fun unknownAt(node: Node.Unknown, path: String) {
+            if (!isPlatform(node.type.rawClass)) return
+            node.type.bindings.typeParameters.forEach { argument ->
+                walk(models.of(argument, StateJson.mapper, writer.reader), path)
+            }
+        }
+
         /**
          * A value [node] at [path], written otherwise than its class is where nothing holds it, or as another object:
-         * where its position writes it so (a getter's converter or serializer of its own, a content converter), its
-         * class where nothing holds it ([modelAt]); where its class does (its `@JsonValue`, its class's converter),
-         * below what that object writes, as its serializer hands the visit on ([declaredWritesOf]), each value as a
-         * declared type's, the type held from here ([declaredTypes]).
+         * where its position writes it so (a getter's converter or serializer of its own, a content converter, a map's
+         * key), its class where nothing holds it ([modelAt]); where its class does (its `@JsonValue`, its class's
+         * converter), below what that object writes, as its serializer hands the visit on ([declaredWritesOf]), each
+         * value as a declared type's, the type held from here ([declaredTypes]).
          */
         private fun declaredValueAt(node: Node, path: String) {
             val own = models.of(node.type, StateJson.mapper, writer.reader).root

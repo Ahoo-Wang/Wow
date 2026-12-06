@@ -330,11 +330,12 @@ internal object UnwrittenReadsModelMainRows {
             // A subtype only the property lists, on the value and on a list's elements.
             Row(UrHoldsListedNote::class.java, it, listOf("purse<UrNote>.knock.pin, $KNOCK")),
             Row(UrHoldsListedNotes::class.java, it, listOf("purses[]<UrNote>.knock.pin, $KNOCK")),
-            // Below a `@JsonValue` returning a bean, walked as the bean writes it, and a getter's converter, walked as the
-            // declared type (`DECLARED_VALUES`, `STEP_4`).
+            // Below a `@JsonValue` returning a bean, walked as the bean writes it, and a getter's converter or a map's
+            // key, walked as the declared type (`DECLARED_VALUES`, `STEP_4`).
             Row(UrValued::class.java, it, listOf("knock.pin, $KNOCK")),
             Row(UrHoldsValued::class.java, it, listOf("valued.knock.pin, $KNOCK")),
             Row(UrHoldsConverted::class.java, it, listOf("knock.pin, $KNOCK")),
+            Row(UrKeyed::class.java, it, listOf("byKnock{key}.pin, $KNOCK")),
         )
     }
 
