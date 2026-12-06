@@ -50,6 +50,7 @@ import {
   useViewManager,
   type ViewManagerController,
 } from './useViewManager.js';
+import { blocksNewIntent } from './writes.js';
 import { useInstanceSync } from './workbench/instanceSync.js';
 import { useSwitching } from './workbench/switching.js';
 import { useLeaveGuard, type LeaveGuard } from './workbench/leaveGuard.js';
@@ -489,7 +490,7 @@ export function useWorkbench(
   // the host's route may decline it, and the view stays open with its
   // outcome (`requestOff`).
   const answered =
-    state?.write?.kind === 'conflict' || state?.write?.kind === 'rejected'
+    state?.write && !blocksNewIntent(state.write)
       ? state.write.requestId
       : null;
   const { abandon } = commands;
@@ -498,8 +499,7 @@ export function useWorkbench(
       requestOff(() => {
         const write =
           answered === null ? undefined : engine.pendingWrites().get(answered);
-        if (write?.kind === 'conflict' || write?.kind === 'rejected')
-          abandon(write);
+        if (write && !blocksNewIntent(write)) abandon(write);
         next();
       }),
     [requestOff, answered, engine, abandon],

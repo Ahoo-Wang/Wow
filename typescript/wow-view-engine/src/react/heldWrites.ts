@@ -27,6 +27,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ViewEngine, WriteState } from '../runtime/index.js';
+import { blocksNewIntent } from './writes.js';
 
 /** What an entrance holds before its first outcome. */
 const NONE: ReadonlyMap<string, never> = new Map<string, never>();
@@ -73,7 +74,7 @@ export function useHeldWrites<E extends Held>(
   // it once, and the sentence stays with the entrance either way.
   useEffect(() => {
     for (const { state } of held.values()) {
-      if (state.kind === 'unknown') continue;
+      if (blocksNewIntent(state)) continue;
       if (engine.pendingWrites().get(state.requestId) === state)
         engine.abandonWrite({ id: state.requestId });
     }
@@ -112,7 +113,7 @@ export function useHeldWrites<E extends Held>(
   const abandon = useCallback(
     (key: string) => {
       const entry = live.current.get(key);
-      if (entry?.state.kind === 'unknown')
+      if (entry && blocksNewIntent(entry.state))
         try {
           engine.abandonWrite({ id: entry.state.requestId });
         } catch {

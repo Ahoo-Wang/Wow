@@ -36,7 +36,12 @@ import {
   type WriteState,
 } from '../runtime/index.js';
 import { useHeldWrites, type Held } from './heldWrites.js';
-import { recovered, UNRECOVERED, type RecoveredWrite } from './writes.js';
+import {
+  blocksNewIntent,
+  recovered,
+  UNRECOVERED,
+  type RecoveredWrite,
+} from './writes.js';
 
 /**
  * A write of this entrance whose outcome the view's own band does not show.
@@ -111,7 +116,7 @@ export function useAsideWrite(
     <T>(command: () => Promise<T>, retrying?: string) =>
       async (): Promise<T> => {
         const from = instanceId;
-        if (from) takeDown(from, write => write.state.kind !== 'unknown');
+        if (from) takeDown(from, write => !blocksNewIntent(write.state));
         try {
           const result = await command();
           if (from && retrying)
@@ -141,7 +146,7 @@ export function useAsideWrite(
   const waits = useCallback(
     (needsSlot: boolean): Issue | null => {
       const slot = instanceId ? get(instanceId)?.state : undefined;
-      return needsSlot && slot?.kind === 'unknown'
+      return needsSlot && slot && blocksNewIntent(slot)
         ? issue('view.write.unknown-pending', [], {
             action: slot.payload.action,
           })
@@ -151,7 +156,7 @@ export function useAsideWrite(
   );
 
   const retry = useCallback((): Promise<RecoveredWrite> => {
-    if (!instanceId || state?.kind !== 'unknown')
+    if (!instanceId || !state || !blocksNewIntent(state))
       return Promise.resolve(UNRECOVERED);
     return run(
       'view.retry.failed',

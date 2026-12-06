@@ -21,6 +21,7 @@ import { isViewPanel } from '../../dashboard/index.js';
 import type { Issue, ViewInstance } from '../../model/index.js';
 import { toIssue } from '../../runtime/failure/issues.js';
 import { useHeldWrites, type Held } from '../../react/heldWrites.js';
+import { blocksNewIntent } from '../../react/writes.js';
 import {
   isViewWriteError,
   type DashboardRuntime,
@@ -189,7 +190,7 @@ export function usePanelSaves(
   const heldLine = (panelId: string | null, close: () => void): ReactNode => {
     const key = board && panelId !== null ? keyOf(board, panelId) : null;
     const entry = key === null ? undefined : held.get(key);
-    if (key === null || entry?.state.kind !== 'unknown') return null;
+    if (key === null || !entry || !blocksNewIntent(entry.state)) return null;
     const { state } = entry;
     return (
       <OutcomeActions
