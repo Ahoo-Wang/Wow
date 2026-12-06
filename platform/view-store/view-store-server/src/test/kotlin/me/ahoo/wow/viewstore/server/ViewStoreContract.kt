@@ -21,6 +21,7 @@ import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
+import me.ahoo.wow.api.wire.DevelopmentHeaders.OWNER
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.viewstore.api.ViewStoreContext
 import me.ahoo.wow.viewstore.api.view.CreateView
@@ -210,6 +211,29 @@ abstract class ViewStoreContract {
         }
         refused.code.assert().isEqualTo("wow.auth.forbidden")
         refused.error.message.assert().doesNotContain("may not act in another scope")
+    }
+
+    /**
+     * The shared preferences named with the caller's own tenant written, as a Kotlin client's header now writes it
+     * (#7564): the view store's resolver and admission ask one rule (`ReservedTargets.reserves`), so a shared writer
+     * acts as `(shared)` in either form and writes the same shared preferences. The matrix's `viewer`, whose own owner is
+     * `(shared)`, writing its own place in full, is its own request: the resolver leaves it, admission takes no target.
+     */
+    @Test
+    fun `shared preferences named with the caller's own tenant written should be the same shared preferences (#7564)`() {
+        val definition = definition()
+        val written = """tenant="${Caller.DEFAULT_TENANT}", owner="${ViewStoreContext.SHARED_OWNER_ID}""""
+        val body = """{"definitionId":"$definition","order":["v1"]}"""
+        val omitted = store.post(PREFERENCES, body, CAROL.shared).assertOk().id
+        store.post(PREFERENCES, body, CAROL.with(WowHeaders.SCOPE, written)).assertOk().id.assert().isEqualTo(omitted)
+        val viewer = Who.user("viewer", null, ViewStoreRoles.SHARED_WRITER).with(OWNER, ViewStoreContext.SHARED_OWNER_ID)
+        store.post(PREFERENCES, body, viewer.shared).assertOk().id.assert().isEqualTo(omitted)
+        store.post(PREFERENCES, body, viewer.with(WowHeaders.SCOPE, written)).assertOk().id.assert().isEqualTo(omitted)
+        // Without the shared writer's role the authorizer refuses it in either form, never admission.
+        for (who in listOf(ALICE.shared, ALICE.with(WowHeaders.SCOPE, written))) {
+            store.post(PREFERENCES, body, who).assertProblem(FORBIDDEN, "wow.auth.forbidden").json["detail"].asString()
+                .assert().doesNotContain("may not act in another scope")
+        }
     }
 
     /** The system target, which any caller names, reads the system views by id, never the platform's shared views. */

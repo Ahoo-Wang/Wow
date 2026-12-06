@@ -22,7 +22,9 @@ import org.springframework.web.reactive.function.server.ServerRequest
 /**
  * The view store's reserved owners behind another resolver, CoSec's or the host's development callers' (roadmap
  * P.15): a caller whose `Wow-Scope` names the owner `(shared)`, or the tenant `(platform)` with the owner `(system)`,
- * acts as that owner ([ViewStoreRoles.reservedTarget]), as 9.x had it from the path `…/owner/(shared)/…`.
+ * acts as that owner ([ViewStoreRoles.reservedTarget]), as 9.x had it from the path `…/owner/(shared)/…`. It asks the
+ * one rule admission decides with ([me.ahoo.wow.api.caller.ReservedTargets.reserves], #7564), so a target it does not
+ * make the caller's own is one admission takes as it is.
  *
  * Naming the target is the service's reserved targets' to grant ([ViewStoreRoles.RESERVED], declared in
  * [ViewStoreConfiguration]): admission and the reads take it from any caller [decorated] gives, which then reaches
@@ -38,7 +40,7 @@ class ReservedScopeCallers(override val decorated: CallerResolver) : DecoratingC
         val caller = decorated.resolve(request) ?: return null
         // Its lines are one dictionary, as the routes read them.
         val scope = request.headers().header(WowHeaders.SCOPE).takeIf { it.isNotEmpty() }?.joinToString(", ")
-        val reserved = ViewStoreRoles.reservedTarget(scope) ?: return caller
+        val reserved = ViewStoreRoles.reservedTarget(scope, caller) ?: return caller
         return Caller.of(
             tenantId = caller.tenantId,
             scope = reserved.scopeFor(caller.scope),

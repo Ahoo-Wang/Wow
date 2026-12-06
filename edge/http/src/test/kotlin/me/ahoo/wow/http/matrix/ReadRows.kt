@@ -124,6 +124,10 @@ object ReadRows {
         ReadCase(ReservedRows.OWN_TENANT_WITHOUT_REACH, Allowed("acme", "(team)", null)),
         ReadCase(ReservedRows.OWN_TENANT_WITH_REACH, Allowed("acme", "(team)", null)),
         ReadCase(ReservedRows.OWN_SCOPE, Allowed("acme", "(shared)", null)),
+        ReadCase(ReservedRows.OWN_SCOPE_FIXED, Allowed("warehouse", "(shared)", null)),
+        // The caller's own place written in full names no target (#7564), as on `main`.
+        ReadCase(ReservedRows.OWN_PLACE_TENANT_WRITTEN, Allowed("acme", "(shared)", null)),
+        ReadCase(ReservedRows.OWN_PLACE_TENANT_WRITTEN_FIXED, Allowed("warehouse", "(shared)", null)),
     )
 
     /**

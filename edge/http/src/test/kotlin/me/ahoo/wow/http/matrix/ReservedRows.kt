@@ -88,6 +88,38 @@ object ReservedRows {
         expected = Admitted("acme", owner = "(shared)", space = null, "viewer", "acme", actedElsewhere = true),
     )
 
+    /** The same, for a type fixed to warehouse: the reserved target names no tenant, so the cart is in warehouse. */
+    val OWN_SCOPE_FIXED = EntryCase(
+        "reserved-own-scope-fixed",
+        caller = "viewer",
+        scope = "owner=\"(shared)\"",
+        fixedTenant = "warehouse",
+        expected = Admitted("warehouse", owner = "(shared)", space = null, "viewer", "acme", actedElsewhere = true),
+    )
+
+    /**
+     * `viewer` writing its own place in full, its own tenant beside its own owner `(shared)`: the caller's own place,
+     * which names no target, as on `main` (#7564). Only the form named exactly as reserved ([OWN_SCOPE]) is kept. On
+     * `main` the Kotlin clients dropped acme and sent [OWN_SCOPE]'s form, recorded acting elsewhere; they now send this
+     * one, so every path records it as the caller's own request, in the same tenant and scope.
+     */
+    val OWN_PLACE_TENANT_WRITTEN = EntryCase(
+        "reserved-own-place-tenant-written",
+        caller = "viewer",
+        scope = "tenant=\"acme\", owner=\"(shared)\"",
+        expected = Admitted("acme", owner = "(shared)", space = null, "viewer", "acme", actedElsewhere = false),
+    )
+
+    /** The same, for a type fixed to warehouse: no target, so the cart is in warehouse, as on `main`. */
+    val OWN_PLACE_TENANT_WRITTEN_FIXED = EntryCase(
+        "reserved-own-place-tenant-written-fixed",
+        caller = "viewer",
+        scope = "tenant=\"acme\", owner=\"(shared)\"",
+        fixedTenant = "warehouse",
+        expected = Admitted("warehouse", owner = "(shared)", space = null, "viewer", "acme", actedElsewhere = false),
+        outside = mapOf(EntryColumn.TEST_DSL_AGGREGATE_SPEC to FIXED_SPEC_CANNOT_SEND),
+    )
+
     val ALL: List<EntryCase> = listOf(
         NO_TENANT_WITHOUT_REACH,
         NO_TENANT_WITH_REACH,
@@ -96,5 +128,8 @@ object ReservedRows {
         OWN_TENANT_OMITTED_WITHOUT_REACH,
         NO_TENANT_OWN_TENANT_NAMED_WITHOUT_REACH,
         OWN_SCOPE,
+        OWN_SCOPE_FIXED,
+        OWN_PLACE_TENANT_WRITTEN,
+        OWN_PLACE_TENANT_WRITTEN_FIXED,
     )
 }

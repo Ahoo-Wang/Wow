@@ -28,6 +28,10 @@ object KnownDifferences {
     private val OWN_SHARED =
         Admitted(TENANT, owner = "(shared)", space = null, operator = "viewer", TENANT, actedElsewhere = false)
 
+    /** The same in a type fixed to warehouse. */
+    private val OWN_SHARED_IN_WAREHOUSE =
+        Admitted("warehouse", owner = "(shared)", space = null, operator = "viewer", TENANT, actedElsewhere = false)
+
     /** The refusal of a type fixed to warehouse to a target naming acme. */
     private val FIXED_NAMES_ACME = Refused(
         FrameworkCodes.COMMAND_MALFORMED,
@@ -71,6 +75,10 @@ object KnownDifferences {
         // tenant and scope, so neither records it.
         listed(ReservedRows.OWN_SCOPE, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, OWN_SHARED),
         listed(ReservedRows.OWN_SCOPE, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, OWN_SHARED),
+        listed(ReservedRows.OWN_SCOPE_FIXED, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, OWN_SHARED_IN_WAREHOUSE),
+        // #7632 too: for a type fixed to warehouse the aggregate specification takes `(shared)` as a scope of its own
+        // tenant, acme, which a caller without reach may not name, as for FIXED_SHARED.
+        listed(ReservedRows.OWN_SCOPE_FIXED, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, ACT_REFUSAL),
         // #7740: both ends decide a relayed caller's request (#7676), and the relaying service, which does not reserve
         // the cart's targets, refuses one to a caller without reach before the cart's service is asked.
         listed(ReservedRows.NO_TENANT_WITHOUT_REACH, EntryColumn.COMMAND_TOPIC_RELAY, 7740, ACT_REFUSAL),

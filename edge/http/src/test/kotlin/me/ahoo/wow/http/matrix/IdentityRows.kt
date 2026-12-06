@@ -234,7 +234,7 @@ object IdentityRows {
 }
 
 /** The aggregate specification of a type fixed to a tenant, which refuses another as it starts. */
-private val FIXED_SPEC_CANNOT_SEND = Outside(
+internal val FIXED_SPEC_CANNOT_SEND = Outside(
     "an aggregate specification of a type fixed to a tenant is in that tenant, and refuses another as it starts: it " +
         "cannot send this case",
 ) { case, _ ->
