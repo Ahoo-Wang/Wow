@@ -23,14 +23,14 @@ export class LedgerFeed {
   /**
    * Who is told that `writes` changed; see `subscribe`. A listener that
    * throws is contained (`listenerSet`): it is told inside a write, and its
-   * throw let out there would answer for the write — the caller of a write
-   * that landed would get it instead of the result, and the caller of one
-   * held would get it instead of the `ViewWriteError`, with the open view
-   * never told of either. The throw is the listener's, and is raised again
-   * on its own, outside the write. Raised, not reported as `ViewChanges`
-   * reports its own: the ledger has no report channel, and its one
-   * subscriber is React's (`usePendingWrites`), which throws only on a fault
-   * of React's own that should stay loud.
+   * throw let out there would answer for the write — one the store confirmed
+   * would be held as one to retry, since a write is settled inside its own
+   * `try`, and the caller of one held would get it instead of the
+   * `ViewWriteError`, with the open view never told. The throw is the
+   * listener's, and is raised again on its own, outside the write. Raised,
+   * not reported as `ViewChanges` reports its own: the ledger has no report
+   * channel, and its one subscriber is React's (`usePendingWrites`), which
+   * throws only on a fault of React's own that should stay loud.
    */
   private readonly listeners = listenerSet(error =>
     queueMicrotask(() => {
