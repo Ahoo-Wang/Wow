@@ -28,13 +28,15 @@ import tools.jackson.databind.DatabindException
 
 /**
  * [UnwrittenReads] on the comparison corpus's axes that [UnwrittenReadsCorpusTest]'s do not cross
- * (`UnwrittenReadsCorpusAxesFixtures.kt`, `UnwrittenReadsCorpusReadAsFixtures.kt`) answers as `main` did, or as listed
- * where it changed, in [UnwrittenReadsModelTest]'s terms: a class-level ignoral or inclusion on a built class against
- * on its builder, for reading and for writing only; a rename on each way a value is read, and below a value read `as`
- * another class, with a creator property no member reads there; a builder's property the built class does not
- * declare; a built class's `@JsonAnySetter` against its builder's; the walk below a value read `as` another class, by
- * how that class holds the declared type's getter; what that class writes, and whether it is read whole, against the
- * declared type; the class an any-setter is named by; the declared type's own object, found by its type's arguments.
+ * (`UnwrittenReadsCorpusAxesFixtures.kt`, `UnwrittenReadsCorpusReadAsFixtures.kt`,
+ * `UnwrittenReadsCorpusDeclaredFixtures.kt`) answers as `main` did, or as listed where it changed, in
+ * [UnwrittenReadsModelTest]'s terms: a class-level ignoral or inclusion on a built class against on its builder, for
+ * reading and for writing only; a rename on each way a value is read, and below a value read `as` another class, with a
+ * creator property no member reads there; a builder's property the built class does not declare; a built class's
+ * `@JsonAnySetter` against its builder's; the walk below a value read `as` another class, by how that class holds the
+ * declared type's getter, and by where an unwrapped value there is declared; what that class writes, and whether it is
+ * read whole, against the declared type; the class an any-setter is named by; the declared type's own object, found by
+ * its type's arguments.
  */
 class UnwrittenReadsCorpusAxesTest {
     companion object {
@@ -77,6 +79,8 @@ class UnwrittenReadsCorpusAxesTest {
             UcHoldsValued::class.java,
             // An abstract declared type with no `@JsonAnySetter`, whose class read as has one (`STEP_4`).
             UcHoldsBagPlain::class.java,
+            // The class read as unwraps a value of its own, which the declared type does not write (`STEP_4`).
+            UcHoldsExtraFace::class.java,
         )
 
         private val SAME: List<Row> = Writer.entries.flatMap {
@@ -121,8 +125,15 @@ class UnwrittenReadsCorpusAxesTest {
                 // The class read as overrides the getter write-only, or ignores it: the type's value walked as before.
                 Row(UcHoldsKnockHidden::class.java, it, listOf("held.knock.pin, $KNOCK")),
                 Row(UcHoldsKnockIgnored::class.java, it, listOf("held.knock.pin, $KNOCK")),
-                // The class read as unwraps the getter's value, which the type writes as an object: walked as an object.
+                // The class read as unwraps the getter's value, which the type writes as an object: walked as an object,
+                // a bean below it too.
                 Row(UcHoldsKnockUnwrapped::class.java, it, listOf("held.knock.pin, $KNOCK")),
+                Row(UcHoldsWrapUnwrapped::class.java, it, listOf("held.wrap.knock.pin, $KNOCK")),
+                // The declared type unwraps the getter's value: its properties walked in place, however the class read
+                // as writes it (as an object, not at all, unwrapped too).
+                Row(UcHoldsWrapOff::class.java, it, listOf("held.knock.pin, $KNOCK")),
+                Row(UcHoldsWrapIgnored::class.java, it, listOf("held.knock.pin, $KNOCK")),
+                Row(UcHoldsWrapFlat::class.java, it, listOf("held.knock.pin, $KNOCK")),
                 // A generic interface written as its own class, read as its class over the same argument.
                 Row(UcHoldsBox::class.java, it, listOf("held.value.pin, $KNOCK")),
                 // The class read as ignores two getters of one class over two arguments: each walked in its own type's
@@ -258,6 +269,12 @@ class UnwrittenReadsCorpusAxesTest {
                     // The class read as unwraps `knock`: its `Knock` is held in its place only where
                     // `UNWRAPPED_OBJECTS` is deleted.
                     Row(UcHoldsKnockUnwrapped::class.java, it, emptyList(), emptyList()),
+                    // What the class read as writes in its place: a value only it unwraps, or one it unwraps where the
+                    // declared type writes an object; an object where the type unwraps it; nothing where it ignores it.
+                    Row(UcHoldsExtraFace::class.java, it, emptyList(), listOf("held.knock.pin, $KNOCK")),
+                    Row(UcHoldsWrapUnwrapped::class.java, it, emptyList(), listOf("held.knock.pin, $KNOCK")),
+                    Row(UcHoldsWrapOff::class.java, it, emptyList(), listOf("held.wrap.knock.pin, $KNOCK")),
+                    Row(UcHoldsWrapIgnored::class.java, it, emptyList(), emptyList()),
                     // The class read as narrows the getter, or its type argument: the `Knock` it writes and reads.
                     Row(UcHoldsKnockNarrow::class.java, it, emptyList(), listOf("held.knock.pin, $KNOCK")),
                     Row(UcHoldsBoxNarrow::class.java, it, emptyList(), listOf("held.box.value.pin, $KNOCK")),

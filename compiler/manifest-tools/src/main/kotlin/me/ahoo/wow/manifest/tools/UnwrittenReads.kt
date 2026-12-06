@@ -18,10 +18,11 @@ import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.BeanDescription
+import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.json.JsonMapper
-import tools.jackson.databind.ser.AnyGetterWriter
-import tools.jackson.databind.ser.BeanPropertyWriter
+import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
+import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
 import tools.jackson.databind.ser.bean.BeanSerializerBase
 import me.ahoo.wow.manifest.tools.WrittenNode as Node
 
@@ -149,8 +150,8 @@ internal object UnwrittenReads {
          * concrete class's own `as`, an abstract type written as itself and read `as` another class), by its own
          * members, its builder or its any-setter. Below the class an abstract type is read as, what the writer writes is
          * what it writes of the abstract type as well, and the walk goes below what Wow's JSON writes of the abstract
-         * type, each value of its type. The model's object holds the reader of the class read as; the declared type's
-         * own reading and writing are asked of Jackson.
+         * type, each value of its type, an unwrapped value's properties in its place. The model's object holds the
+         * reader of the class read as; the declared type's own reading and writing are asked of Jackson.
          */
         OWN_DECLARATIONS,
 
@@ -228,10 +229,11 @@ internal object UnwrittenReads {
         // The classes of the declared types' values whose models the walk is in ([declaredAt]): a type whose arguments
         // grow at each level ([GrowingTypes]) writes a deeper one of its own class, which the walk goes into no further.
         private val declaredModels = HashSet<Class<*>>()
+        private val writing = StateJson.mapper._serializationContext()
         private val lookups = WrittenLookups(
             StateJson.mapper,
             writer.reader,
-            StateJson.mapper._serializationContext(),
+            writing,
             writer.reader._deserializationContext(),
         )
         private val unwrapped = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Node.Object, Boolean>())
@@ -304,8 +306,9 @@ internal object UnwrittenReads {
 
         /**
          * The values of the properties [below] writes of [written], at [path] (in its place where it is a [platform]
-         * class's), each unwrapped value's object judged in its place: [written]'s own ones only where [ownValues]
-         * (not below the class an abstract type is read as, where what the type writes is walked instead).
+         * class's), each unwrapped value's object judged in its place; the values only where [ownValues] (not below the
+         * class an abstract type is read as, where what the type writes is walked instead, an unwrapped value's
+         * properties in their place included).
          */
         private fun placedAt(
             below: WrittenModel,
@@ -320,9 +323,7 @@ internal object UnwrittenReads {
                 if (KeptAtMain.UNWRAPPED_OBJECTS !in kept && inner !== written && unwrapped.add(inner)) {
                     found += unwrittenInPlace(inner, path)
                 }
-                if (inner !== written || ownValues) {
-                    walk(below, property.node, if (platform) path else at(path, placed.name))
-                }
+                if (ownValues) walk(below, property.node, if (platform) path else at(path, placed.name))
             }
         }
 
@@ -344,14 +345,27 @@ internal object UnwrittenReads {
         }
 
         /**
-         * What Wow's JSON writes of [type] by its own serializer, each name's type: what this check walked below a value
-         * read as another class before. Not an unwrapped value, whose properties the class read as places as its own,
-         * nor an any-getter's entries. None where it writes no properties, or Jackson refuses to build its serializer.
+         * What Wow's JSON writes of [type] by its own serializer, each name's type, as its writers told this check before,
+         * which walked it below a value read as another class: an unwrapped value's properties in its place, under the
+         * names written there, and no any-getter's entries. None where it writes no properties, or Jackson refuses to
+         * build its serializer or what it unwraps.
          */
         private fun declaredWritesOf(type: JavaType): Map<String, JavaType> = declaredWrites.getOrPut(type) {
-            val serializer = lookups.plainOf(type) as? BeanSerializerBase
-            serializer?.properties()?.asSequence()?.filterIsInstance<BeanPropertyWriter>()
-                ?.filter { it !is AnyGetterWriter && !it.isUnwrapping }?.associate { it.name to it.type }.orEmpty()
+            val serializer = lookups.plainOf(type) as? BeanSerializerBase ?: return@getOrPut emptyMap()
+            val written = LinkedHashMap<String, JavaType>()
+            val properties = object : JsonObjectFormatVisitor.Base(writing) {
+                override fun property(prop: BeanProperty) {
+                    written[prop.name] = prop.type
+                }
+
+                override fun optionalProperty(prop: BeanProperty) {
+                    written[prop.name] = prop.type
+                }
+            }
+            val visitor = object : JsonFormatVisitorWrapper.Base(writing) {
+                override fun expectObjectFormat(type: JavaType): JsonObjectFormatVisitor = properties
+            }
+            lookups.built { serializer.acceptJsonFormatVisitor(visitor, type) }?.let { written }.orEmpty()
         }
 
         /**
