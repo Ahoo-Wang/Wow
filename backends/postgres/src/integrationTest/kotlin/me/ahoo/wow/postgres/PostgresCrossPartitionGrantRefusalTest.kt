@@ -34,7 +34,8 @@ import java.sql.SQLException
  * in each partition. After a definite abort, appended a partition at a time, a type is refused for a lacking grant
  * or a table that still does not exist only while no partition's statement of the chunk ran. Once one ran, it may
  * have committed streams of any type: a `42501` leaves the chunk unknown, and a `42P01` makes the tables sure of
- * again and sends again, with the re-check of each type as before.
+ * again and sends again, with the re-check of each type as before, a stream sent again then refused for a privilege
+ * left unknown.
  *
  * The groups of one partition are [PostgresTypeGrantRefusalTest]'s; the account each test acts as is
  * [PostgresGrantRefusalFixture]'s.
@@ -235,6 +236,47 @@ class PostgresCrossPartitionGrantRefusalTest : PostgresGrantRefusalFixture() {
                     denied.message.assert().contains(PostgresFormat.TABLE)
                 }
                 sent.assert().isEqualTo(listOf(ACROSS, GROUP, ALONE, ALONE, GROUP))
+                account.rows(REFUND).assert().isEqualTo(1)
+                account.exists(ORDER).assert().isFalse()
+            }
+        }
+
+    @Test
+    fun `INSERT revoked from a stream sent again alone after a table dropped once a partition ran leaves it unknown`() =
+        withAccount(mapOf(ORDER to ALL, REFUND to ALL), TWO_PARTITIONS) { account ->
+            runBlocking {
+                // Refund's m holds a NUL, so each statement holding it aborts at bind, a definite abort. The first
+                // round's statement across partitions aborts, then the first partition's, whose streams appended one
+                // by one commit refund's r; order's table is dropped as the second partition's statement is prepared,
+                // which fails with 42P01 after r committed. Under ddl validate the re-check refuses order, and refund's
+                // streams are sent again: the first partition's statement aborts on m again, and INSERT on refund is
+                // revoked as r's statement alone is prepared, which PostgreSQL refuses for a privilege. r may be the
+                // stream the first round committed: it is unknown, not refused (refund's table holds it).
+                val kinds = mutableListOf<String>()
+                var alone = 0
+                var groups = 0
+                val racing = recording(account.dataSource, kinds) { kind ->
+                    if (kind == GROUP && ++groups == 2) account.admin("DROP TABLE ${account.schema}.${logOf(ORDER)}")
+                    if (kind == ALONE && ++alone == 3) {
+                        account.admin("REVOKE INSERT ON TABLE ${account.schema}.${logOf(REFUND)} FROM ${account.role}")
+                    }
+                }
+                val log = account.open(Ddl.VALIDATE, racing)
+                val group = listOf(
+                    stream(refIn(refund, 0, "r"), 1),
+                    withNul(stream(refIn(refund, 0, "m"), 1)),
+                    stream(refIn(order, 1, "b"), 1),
+                )
+
+                val outcomes = log.appendAll(group.map { Append.of(it) })
+
+                val sent = kinds.toList()
+                outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $sent")
+                    .isEqualTo(listOf("Unknown", "Rejected", "Unwritable"))
+                outcomes[0].deniedState().assert().isEqualTo(INSUFFICIENT_PRIVILEGE)
+                (outcomes[2] as AppendOutcome.Unwritable).cause.assert().isInstanceOf(IllegalStateException::class.java)
+                sent.assert().isEqualTo(listOf(ACROSS, GROUP, ALONE, ALONE, GROUP, GROUP, ALONE, ALONE))
+                log.read(group[0].ref).toList().single().version.assert().isEqualTo(1)
                 account.rows(REFUND).assert().isEqualTo(1)
                 account.exists(ORDER).assert().isFalse()
             }

@@ -319,7 +319,8 @@ internal class PostgresLogAppender(
         val rounds = PostgresTypeRefusals.Rounds()
         while (true) {
             try {
-                return appendTaken(connection, parts, group, refusals, marks, sending)
+                // Once a partition ran, a stream sent again may be one it committed: no privilege is read as refused.
+                return appendTaken(connection, parts, group, refusals, marks, grants = !rounds.ran, sending)
             } catch (failure: AfterCommits) {
                 rounds.ran = true
                 if (!typeRefusals.refusedAgain(connection, group, refusals, failure.refused, rounds)) throw failure
@@ -331,7 +332,8 @@ internal class PostgresLogAppender(
 
     /**
      * The outcomes of [group]'s streams whose type is not in [refusals], in one statement ([appendGroupsIn]), [sending]
-     * told as it is sent; null for the refused streams, and no statement when every stream is.
+     * told as it is sent; null for the refused streams, and no statement when every stream is. [grants]: whether a
+     * stream appended alone may be refused for a privilege ([appendAlone]).
      */
     private fun appendTaken(
         connection: Connection,
@@ -339,12 +341,13 @@ internal class PostgresLogAppender(
         group: List<Append>,
         refusals: Map<AggregateType, IllegalStateException>,
         marks: StoreCallMarks?,
+        grants: Boolean,
         sending: () -> Unit,
     ): List<AppendOutcome?> {
         val outcomes = arrayOfNulls<AppendOutcome>(group.size)
         val taken = group.indices.filter { group[it].stream.ref.type !in refusals }
         if (taken.isNotEmpty()) {
-            appendGroupsIn(connection, taken.map { parts[it] }, taken.map { group[it] }, marks, sending)
+            appendGroupsIn(connection, taken.map { parts[it] }, taken.map { group[it] }, marks, grants, sending)
                 .forEachIndexed { at, outcome -> outcomes[taken[at]] = outcome }
         }
         return outcomes.asList()
@@ -361,13 +364,14 @@ internal class PostgresLogAppender(
      * [group] in one statement, each stream of the partition in [parts] beside it: the single-partition statement
      * ([PostgresEventLogTables.appendGroup]) when they are of one, the cross-partition one
      * ([PostgresEventLogTables.appendGroupAcross]) otherwise. A definite abort appends them again: one
-     * by one in one partition, a partition at a time across several.
+     * by one in one partition, a partition at a time across several; [grants] as [appendAlone] takes it.
      */
     private fun appendGroupsIn(
         connection: Connection,
         parts: List<Int>,
         group: List<Append>,
         marks: StoreCallMarks?,
+        grants: Boolean,
         sending: () -> Unit,
     ): List<AppendOutcome> {
         val across = parts.distinct().size > 1
@@ -398,9 +402,9 @@ internal class PostgresLogAppender(
             // Its streams are appended again by statements of their own, sent at once.
             sending()
             return if (across) {
-                appendByPartition(connection, parts, group, marks)
+                appendByPartition(connection, parts, group, marks, grants)
             } else {
-                appendAlone(connection, parts[0], group, tablesOf, marks)
+                appendAlone(connection, parts[0], group, tablesOf, marks, grants)
             }
         }
         val failed = HashMap<AggregateRef, AppendOutcome>()
@@ -506,6 +510,7 @@ internal class PostgresLogAppender(
         parts: List<Int>,
         group: List<Append>,
         marks: StoreCallMarks?,
+        grants: Boolean,
     ): List<AppendOutcome> {
         val outcomes = arrayOfNulls<AppendOutcome>(group.size)
         var ran = false
@@ -513,7 +518,7 @@ internal class PostgresLogAppender(
             val partition = indexes.map { group[it] }
             // Told sent already, before the group's statements a partition at a time.
             val appended = try {
-                appendGroupsIn(connection, indexes.map { parts[it] }, partition, marks) {}
+                appendGroupsIn(connection, indexes.map { parts[it] }, partition, marks, grants) {}
             } catch (failure: PSQLException) {
                 val refusal = failure.sqlState == INSUFFICIENT_PRIVILEGE || failure.sqlState == UNDEFINED_TABLE
                 if (ran && refusal) throw AfterCommits(failure)
@@ -534,7 +539,9 @@ internal class PostgresLogAppender(
 
     /**
      * [group] appended one by one, after its statement aborted for one of them: an aggregate's later streams are not
-     * appended once one did not commit ([EventLog.appendAll]).
+     * appended once one did not commit ([EventLog.appendAll]). With [grants], a stream refused for a privilege refuses
+     * its type ([PostgresTypeRefusals.ungrantedRefusal]); without, when a statement of the chunk may have committed it
+     * already ([appendRefusing]), it is unknown, as before.
      */
     private fun appendAlone(
         connection: Connection,
@@ -542,6 +549,7 @@ internal class PostgresLogAppender(
         group: List<Append>,
         tablesOf: List<AggregateLogTable>,
         marks: StoreCallMarks?,
+        grants: Boolean,
     ): List<AppendOutcome> {
         val failed = HashMap<AggregateRef, AppendOutcome>()
         // A type refused for a privilege: each of its streams answered by it, as the group's check answers one.
@@ -552,7 +560,7 @@ internal class PostgresLogAppender(
             refused[stream.ref.type] ?: failed[stream.ref] ?: try {
                 appendIn(connection, tablesOf[index], partition, stream, transport, marks)
             } catch (alone: SQLException) {
-                val refusal = if (alone.sqlState == INSUFFICIENT_PRIVILEGE) {
+                val refusal = if (grants && alone.sqlState == INSUFFICIENT_PRIVILEGE) {
                     typeRefusals.ungrantedRefusal(connection, stream.ref.type)
                 } else {
                     null

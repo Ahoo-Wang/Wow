@@ -34,8 +34,9 @@ internal class PostgresTypeRefusals(
      * [type]'s refusal, when the store cannot take it: a table that would take the counter table's name, found by the
      * name alone, else [PostgresLogCatalog.tableOf]'s [IllegalStateException], or a privilege the store's account lacks
      * to make sure of the table (`42501`: its schema's CREATE, the format table's, the catalogs' reads), naming the
-     * table and what PostgreSQL refused. It runs before any statement of the type's streams, so nothing of them was
-     * sent. Without [grants], such a `42501` is thrown as it was before it was read as a refusal.
+     * table and what PostgreSQL refused. Before a statement of the chunk, nothing of the type's streams was sent.
+     * Without [grants] (the re-check after a `42P01` once a statement of the chunk may have committed some), such a
+     * `42501` is thrown, never a refusal.
      */
     fun refusalOf(connection: Connection, type: AggregateType, grants: Boolean = true): IllegalStateException? {
         tables.countersRefusal(type)?.let { return it }
