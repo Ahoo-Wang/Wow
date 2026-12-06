@@ -25,7 +25,6 @@ import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
-import me.ahoo.wow.client.HttpTransport.Companion.discard
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -190,7 +189,68 @@ class HttpQueryStreamContentTypeTest {
         val ctrlHeaders = HttpHeaders.of(
             mapOf("Content-Type" to listOf("text/plain\u0007\u001b\u007f\u0085[31m")),
         ) { _, _ -> true }
-        HttpTransport.reportedMediaTypeOf(ctrlHeaders).assert().isEqualTo("text/plain????[31m")
+        reportedMediaTypeOf(ctrlHeaders).assert().isEqualTo("text/plain????[31m")
+        // C0 controls around text/event-stream (before `;`, surviving HttpHeaders.of's outer trim) are not OWS.
+        val c0Wrapped = HttpHeaders.of(
+            mapOf("Content-Type" to listOf("text/event-stream\u0007; charset=utf-8")),
+        ) { _, _ -> true }
+        isEventStream(c0Wrapped).assert().isFalse()
+        // Multiple or comma-folded Content-Type headers are ambiguous and must not match.
+        val dupMismatch = HttpHeaders.of(
+            mapOf("Content-Type" to listOf("text/event-stream", "application/json")),
+        ) { _, _ -> true }
+        isEventStream(dupMismatch).assert().isFalse()
+        reportedMediaTypeOf(dupMismatch).assert().isEqualTo("text/event-stream, application/json")
+        val dupWithParam = HttpHeaders.of(
+            mapOf("Content-Type" to listOf("text/event-stream; charset=utf-8", "application/json")),
+        ) { _, _ -> true }
+        isEventStream(dupWithParam).assert().isFalse()
+        val dupSame = HttpHeaders.of(
+            mapOf("Content-Type" to listOf("text/event-stream", "text/event-stream")),
+        ) { _, _ -> true }
+        isEventStream(dupSame).assert().isFalse()
+        val folded = HttpHeaders.of(
+            mapOf("Content-Type" to listOf("text/event-stream; charset=utf-8, application/json")),
+        ) { _, _ -> true }
+        isEventStream(folded).assert().isFalse()
+        reportedMediaTypeOf(folded).assert().isEqualTo("text/event-stream; charset=utf-8, application/json")
+        // A comma inside a quoted parameter value is part of one Content-Type header, not multiple headers.
+        val quotedComma = HttpHeaders.of(
+            mapOf("Content-Type" to listOf("""text/event-stream; note="a\",b"""")),
+        ) { _, _ -> true }
+        isEventStream(quotedComma).assert().isTrue()
+    }
+
+    @Test
+    fun `a 2xx non-event-stream answer should not fail over to another peer target`() {
+        FakePeer().use { second ->
+            peer.reply(Reply(200, mapOf("Content-Type" to "application/json"), "[${record("b-1")}]".toByteArray()))
+            second.reply(Reply.events(row("b-1"), complete))
+            val multi = WowClient.builder()
+                .endpoints(
+                    object : EndpointResolver {
+                        override suspend fun resolve(context: String, port: Port) = peer.base
+                        override suspend fun resolveAll(context: String, port: Port) = listOf(peer.base, second.base)
+                    },
+                )
+                .user(UserCredential.NONE)
+                .contracts(contractOf(BOX, DeliverItems::class.java))
+                .retry(RetryPolicy.of(maxAttempts = 3, backoff = 10.milliseconds))
+                .build()
+            multi.use {
+                val failure = caught<WowProblemException> {
+                    runBlocking {
+                        it.queries.of(Caller.of(tenantId = "t1")).snapshots(BOX)
+                            .stream(ListQuery(MatchAllFilter)).toList()
+                    }
+                }
+                failure.code.assert().isEqualTo(FrameworkCodes.QUERY_FAILED)
+                failure.status.assert().isEqualTo(502)
+                failure.retry.assert().isEqualTo(RetryAdvice.NONE)
+                peer.taken.assert().hasSize(1)
+                second.taken.assert().isEmpty()
+            }
+        }
     }
 
     @Test
@@ -228,6 +288,7 @@ class HttpQueryStreamContentTypeTest {
                 "Text/Event-Stream; charset=utf-8",
                 "text/event-stream;charset=utf-8",
                 "  text/event-stream ; charset=UTF-8",
+                """text/event-stream; note="a,b"""",
             )
             validTypes.forEach { contentType ->
                 peer.taken.clear()

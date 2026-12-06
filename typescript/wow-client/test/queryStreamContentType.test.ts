@@ -149,6 +149,38 @@ describe('streamed list query answered 2xx with non-event-stream (#8146)', () =>
       'no content type',
     ],
     [
+      '200 comma-folded Content-Type with parameter',
+      () =>
+        new Response(realSse, {
+          status: 200,
+          headers: {
+            'Content-Type':
+              'text/event-stream; charset=utf-8, application/json',
+          },
+        }),
+      'text/event-stream; charset=utf-8, application/json',
+    ],
+    [
+      '200 duplicate Content-Type headers (SSE + JSON)',
+      () => {
+        const headers = new Headers();
+        headers.append('Content-Type', 'text/event-stream; charset=utf-8');
+        headers.append('Content-Type', 'application/json');
+        return new Response(realSse, { status: 200, headers });
+      },
+      'text/event-stream; charset=utf-8, application/json',
+    ],
+    [
+      '200 duplicate identical Content-Type headers',
+      () => {
+        const headers = new Headers();
+        headers.append('Content-Type', 'text/event-stream');
+        headers.append('Content-Type', 'text/event-stream');
+        return new Response(realSse, { status: 200, headers });
+      },
+      'text/event-stream, text/event-stream',
+    ],
+    [
       '204 No Content',
       () => new Response(null, { status: 204 }),
       'no content type',
@@ -169,6 +201,7 @@ describe('streamed list query answered 2xx with non-event-stream (#8146)', () =>
           status: 502,
           retry: 'none',
         });
+        expect((failure as WowProblemError).retryAfterMs).toBeUndefined();
         expect((failure as Error).message).toContain(expectedType);
         expect((failure as Error).message).toContain('text/event-stream');
         expect((failure as Error).message).not.toContain(secret);
@@ -210,6 +243,7 @@ describe('streamed list query answered 2xx with non-event-stream (#8146)', () =>
           status: 502,
           retry: 'none',
         });
+        expect((failure as WowProblemError).retryAfterMs).toBeUndefined();
         expect((failure as Error).message).toContain(expectedType);
         expect(requests).toHaveLength(1);
       },
@@ -299,7 +333,7 @@ describe('streamed list query answered 2xx with non-event-stream (#8146)', () =>
     const fakeResponse = new Response('{}', { status: 200 });
     vi.spyOn(fakeResponse.headers, 'get').mockImplementation(name =>
       name.toLowerCase() === 'content-type'
-        ? 'text/plain\u0007\u001b\u007f[31m'
+        ? 'text/plain\u0007\u001b\u007f\u0085[31m'
         : null,
     );
     stubFetch(() => fakeResponse);
@@ -315,7 +349,8 @@ describe('streamed list query answered 2xx with non-event-stream (#8146)', () =>
       status: 502,
       retry: 'none',
     });
-    expect((ctrlFailure as Error).message).toContain('text/plain???[31m');
+    expect((ctrlFailure as WowProblemError).retryAfterMs).toBeUndefined();
+    expect((ctrlFailure as Error).message).toContain('text/plain????[31m');
     // eslint-disable-next-line no-control-regex -- verifying control chars are sanitized
     const controlChars = /[\u0000-\u001f\u007f-\u009f]/;
     expect((ctrlFailure as Error).message).not.toMatch(controlChars);
@@ -327,6 +362,8 @@ describe('streamed list query answered 2xx with non-event-stream (#8146)', () =>
     'Text/Event-Stream; charset=utf-8',
     'text/event-stream;charset=utf-8',
     '  text/event-stream ; charset=UTF-8',
+    'text/event-stream; note="a,b"',
+    'text/event-stream; note="a\\",b"',
   ])('streams rows normally for valid Content-Type %s', async contentType => {
     const { requests } = stubFetch(
       () =>

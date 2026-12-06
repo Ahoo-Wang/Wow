@@ -192,22 +192,42 @@ export function commandResults<R>(
   });
 }
 
+/** Trims RFC 9110 optional whitespace (SP and HTAB) alone, leaving controls intact. */
+function trimOws(value: string): string {
+  return value.replace(/^[ \t]+|[ \t]+$/g, '');
+}
+
+/** Whether `value` contains `,` outside a quoted-string parameter (multiple or folded headers). */
+export function hasUnquotedComma(value: string): boolean {
+  let quoted = false;
+  let escaped = false;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    if (escaped) escaped = false;
+    else if (quoted && ch === '\\') escaped = true;
+    else if (ch === '"') quoted = !quoted;
+    else if (!quoted && ch === ',') return true;
+  }
+  return false;
+}
+
 /**
- * The `Content-Type` media type of `response`, before any `;` parameter and
- * trimmed; `undefined` when absent or blank (internal).
+ * The `Content-Type` media type of `response`, before any `;` parameter with
+ * RFC 9110 OWS (`' '`, `'\t'`) trimmed; `undefined` when absent, blank, or
+ * carrying multiple/comma-folded values (internal).
  */
 export function mediaTypeOf(response: Response): string | undefined {
   const raw = response.headers.get('Content-Type');
-  if (raw === null) return undefined;
-  const type = raw.split(';', 1)[0].trim();
+  if (raw === null || hasUnquotedComma(raw)) return undefined;
+  const type = trimOws(raw.split(';', 1)[0]);
   return type.length === 0 ? undefined : type;
 }
 
 /**
- * Whether `response` is a server-sent event stream: its `Content-Type` media
- * type (before any `;` parameter, trimmed) is `text/event-stream`, case
- * ignored (RFC 9110 §8.3.1; internal, the one test of every reader that is
- * given a 2xx answer it asked to be a stream).
+ * Whether `response` is a server-sent event stream: a single `Content-Type`
+ * header whose media type (before any `;` parameter, RFC 9110 OWS trimmed) is
+ * `text/event-stream`, case ignored (RFC 9110 §8.3.1; internal, the one test
+ * of every reader that is given a 2xx answer it asked to be a stream).
  *
  * @param response - A 2xx answer to a request that accepts an event stream
  */

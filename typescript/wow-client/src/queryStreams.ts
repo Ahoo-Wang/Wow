@@ -23,7 +23,13 @@ import {
   PROBLEM_TYPE_PREFIX,
   WowProblemError,
 } from './problem.js';
-import { END_EVENT, eventsOf, isEventStream, mediaTypeOf } from './streams.js';
+import {
+  END_EVENT,
+  eventsOf,
+  hasUnquotedComma,
+  isEventStream,
+  mediaTypeOf,
+} from './streams.js';
 
 /** The event of each record of a streamed query list. */
 const ROW_EVENT = 'row';
@@ -99,18 +105,22 @@ const BAD_GATEWAY = 502;
 const MAX_MEDIA_TYPE = 64;
 
 /**
- * The media type of `response` safe for a problem detail: control characters
- * replaced and length capped at `MAX_MEDIA_TYPE`; `undefined` when absent or
- * blank.
+ * The media type of `response` safe for a problem detail: capped at
+ * `MAX_MEDIA_TYPE` first, then control characters replaced; `undefined` when
+ * absent or blank.
  */
 function reportedMediaTypeOf(response: Response): string | undefined {
-  const type = mediaTypeOf(response);
-  if (type === undefined) return undefined;
+  const raw = response.headers.get('Content-Type');
+  if (raw === null) return undefined;
+  const shown = hasUnquotedComma(raw)
+    ? raw.replace(/^[ \t]+|[ \t]+$/g, '')
+    : mediaTypeOf(response);
+  if (shown === undefined || shown.length === 0) return undefined;
   return (
-    type
+    shown
+      .slice(0, MAX_MEDIA_TYPE)
       // eslint-disable-next-line no-control-regex -- sanitize control characters from header
       .replace(/[\u0000-\u001f\u007f-\u009f]/g, '?')
-      .slice(0, MAX_MEDIA_TYPE)
   );
 }
 

@@ -45,8 +45,6 @@ import java.nio.ByteBuffer
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Flow.Publisher
-import java.util.concurrent.Flow.Subscriber
-import java.util.concurrent.Flow.Subscription
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -491,31 +489,6 @@ internal class HttpTransport(
         const val CONTENT_TYPE: String = "Content-Type"
         const val ACCEPT: String = "Accept"
         private val SUCCESS = 200..299
-        private const val MAX_MEDIA_TYPE = 64
-        private const val ASCII_SPACE = 0x20
-        private const val DEL = 0x7F
-        private const val C1_END = 0x9F
-
-        /**
-         * Whether [headers] say the response is a server-sent event stream: its `Content-Type` media type (before any
-         * `;` parameter, trimmed) is `text/event-stream`, case ignored (RFC 9110 §8.3.1).
-         */
-        internal fun isEventStream(headers: HttpHeaders): Boolean =
-            mediaTypeOf(headers).equals(EVENT_STREAM, ignoreCase = true)
-
-        /** The `Content-Type` media type of [headers], before any `;` parameter and trimmed; null when absent/blank. */
-        private fun mediaTypeOf(headers: HttpHeaders): String? =
-            headers.firstValue(CONTENT_TYPE).orElse(null)
-                ?.substringBefore(';')
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-
-        /** The media type of [headers] safe for a problem detail: control chars replaced and length capped. */
-        internal fun reportedMediaTypeOf(headers: HttpHeaders): String? =
-            mediaTypeOf(headers)
-                ?.map { if (it.code < ASCII_SPACE || it.code in DEL..C1_END) '?' else it }
-                ?.joinToString("")
-                ?.take(MAX_MEDIA_TYPE)
 
         /** The non-retryable `wow.query.failed` (502) problem for a 2xx stream answer whose content type is not SSE. */
         private fun notEventStream(status: Int, headers: HttpHeaders): PeerProblem {
@@ -527,18 +500,6 @@ internal class HttpTransport(
                 result = null,
                 retry = RetryAdvice.NONE,
                 retryAfter = null,
-            )
-        }
-
-        /** Cancels the body publisher immediately without buffering bytes, releasing the HTTP connection. */
-        internal fun Publisher<List<ByteBuffer>>.discard() {
-            subscribe(
-                object : Subscriber<List<ByteBuffer>> {
-                    override fun onSubscribe(subscription: Subscription) = subscription.cancel()
-                    override fun onNext(item: List<ByteBuffer>) = Unit
-                    override fun onError(throwable: Throwable) = Unit
-                    override fun onComplete() = Unit
-                },
             )
         }
 
