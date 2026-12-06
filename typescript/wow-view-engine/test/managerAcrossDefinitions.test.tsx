@@ -146,6 +146,57 @@ describe('the manager’s outcomes across definitions (#8104)', () => {
     expect(result.current.manager.outcomes.size).toBe(0);
   });
 
+  it('drops a kept outcome whose state the ledger replaced meanwhile, once back there', async () => {
+    const { store, engine, result, visit } = await managerAcross();
+    const rename = vi
+      .spyOn(store, 'rename')
+      .mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'answer lost'));
+    await act(async () => {
+      await result.current.manager.rename('orders-1', 'Renamed');
+    });
+    await visit('overview');
+    await act(async () => {
+      await result.current.manager.rename('board-1', 'Weekly');
+    });
+    // Retried through another entrance while orders was away: the same
+    // request, now refused by the store.
+    const [id] = [...engine.pendingWrites().keys()];
+    rename.mockRejectedValueOnce(new ViewStoreError('FORBIDDEN', 'not yours'));
+    await act(async () => {
+      await engine.retryWrite({ id: id! }).catch(() => null);
+    });
+    expect(engine.pendingWrites().get(id!)?.kind).toBe('rejected');
+
+    await visit('orders');
+
+    // Main kept offering 重试 on a write the store has refused.
+    expect(result.current.manager.outcomes.size).toBe(0);
+  });
+
+  it('brings back no kept outcome settled elsewhere when a command runs back there', async () => {
+    const { store, engine, result, visit } = await managerAcross();
+    vi.spyOn(store, 'rename').mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'answer lost'),
+    );
+    await act(async () => {
+      await result.current.manager.rename('orders-1', 'Renamed');
+    });
+    await visit('overview');
+    await act(async () => {
+      await result.current.manager.rename('board-1', 'Weekly');
+    });
+    const [id] = [...engine.pendingWrites().keys()];
+    act(() => engine.abandonWrite({ id: id! }));
+    await visit('orders');
+
+    // A command under orders takes its kept outcomes back up.
+    await act(async () => {
+      expect(await result.current.manager.setDefault('orders-1')).toBe(true);
+    });
+
+    expect(result.current.manager.outcomes.size).toBe(0);
+  });
+
   it('keeps a failure that comes back after the manager moved on, for when it returns', async () => {
     const { store, result, visit } = await managerAcross();
     const held = deferred<void>();

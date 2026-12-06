@@ -72,8 +72,11 @@ const NOTHING_RUN: RunnerState = {
 };
 
 /**
- * Kept outcomes without those whose write the engine no longer holds: it was
- * settled through another entrance while their definition was away.
+ * Kept outcomes without those whose state the engine no longer holds: it was
+ * settled through another entrance while their definition was away, or
+ * replaced there under the same request id — a retry the store refused. The
+ * very state, as `letGo` asks: a replaced one offered back would replay a
+ * write the store has already answered.
  */
 function stillHeld(
   engine: ViewEngine | null,
@@ -82,7 +85,7 @@ function stillHeld(
   if (!engine || outcomes.size === 0) return outcomes;
   const pending = engine.pendingWrites();
   const gone = [...outcomes].filter(
-    ([, { handle, state }]) => handle && !pending.has(state.requestId),
+    ([, { handle, state }]) => handle && pending.get(state.requestId) !== state,
   );
   if (gone.length === 0) return outcomes;
   const held = new Map(outcomes);
