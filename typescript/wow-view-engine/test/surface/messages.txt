@@ -1,4 +1,4 @@
-# Message keys — 2237.
+# Message keys — 2245.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -595,8 +595,10 @@ label.applied.implied
 label.applied.scoped
 label.applied.title
 label.applied.title-of
+label.board-pick.abandon
 label.board-pick.added
 label.board-pick.cancel
+label.board-pick.conflict
 label.board-pick.description
 label.board-pick.heading
 label.board-pick.loading
@@ -1228,6 +1230,7 @@ label.dashboard.width
 label.dashboard.width-fixed
 label.dashboard.width-full
 label.dashboard.write-conflict
+label.dashboard.write-conflict-pending
 label.dashboard.write-forbidden
 label.dashboard.write-in-flight
 label.dashboard.write-unsupported
@@ -1516,6 +1519,9 @@ label.header.more
 label.header.new-view
 label.header.unsaved
 label.header.unsaved-look
+label.held.create.abandon
+label.held.create.wait
+label.held.keep
 label.history.add-filter
 label.history.add-panel
 label.history.add-tab
@@ -2226,6 +2232,7 @@ view.system.read-only
 view.title.empty
 view.title.too-long
 view.write.conflict
+view.write.conflict-pending
 view.write.conflict-unreadable
 view.write.forbidden
 view.write.in-flight
@@ -2233,6 +2240,7 @@ view.write.invalid
 view.write.not-a-conflict
 view.write.not-found
 view.write.not-pending
+view.write.rejected-pending
 view.write.storage
 view.write.unavailable
 view.write.unavailable.server

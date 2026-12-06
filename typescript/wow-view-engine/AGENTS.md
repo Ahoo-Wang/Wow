@@ -653,6 +653,7 @@ src/
       gridBlocks.ts           — `gridBlocks`: the board's cells while it is built, soft blocks as near a square as the 80px row allows (`blockHeight`, D34), one row of them as rectangles — the library's own sums (`calcGridItemPosition`) at the width the grid is drawn at
       GridBlocksLayer.tsx     — `GridBlocksLayer`: that row drawn in the page as an inline SVG `<pattern>` filling the `dashboard-grid-blocks` layer (D74: no `data:` image, which a strict CSP refuses), coloured by `styles.css`
       building.tsx            — `useDashboardExtensions`: the default workbench's `DashboardEditExtensions` — a new owned analysis, a panel's own look and its reset, 另存为视图, 复制为共享视图并替换, the tab bar — and the four dialogs they open
+      heldCreate.tsx          — `useHeldCreate`: the one outcome a panel's 另存为视图 or 复制…并替换 dialog sent, its request id read from the ledger; an `unknown` holds the dialog open with 重试 and 放弃 in place (#8104)
       commands.ts             — `panelCommands`: what one panel's menu offers — 「数据」 always (`ViewingCommands`) (导出数据… on a record panel with rows or an analysis panel with groups), 「编辑面板」 while the board is built (`EditingCommands`; 「恢复为视图的样子」 only over a look of its own, 「复制为共享视图并替换」 only over a personal view on a shared board), renaming and removing alone in the one-column reading, where the panel's 上移／下移 reorder it; `readerCommands`, a read-only board's export alone — and the builder the grid reaches through context
       ContentEditor.tsx       — The small form a note, a picture or a list of links is written in, what the kernel would refuse said at the field
       DashboardTabs.tsx       — The tab bar over the grid, two tabs or more: switch; while building, the edits — add, rename in place, move, delete (asked first when it holds panels) — and where the keyboard lands after each, drawn by `EditableTabs`; `tabTitle`
@@ -910,7 +911,9 @@ src/
       ResultToolbar.tsx       — Selection, bulk slot, layout, columns, refresh
       SaveActions.tsx         — The split save button group: save in place, and the menu of the other ways to save
       MoreViewActions.tsx     — 「更多视图操作」 beside the save button (R2-98): 另存为, 设为共享／设为个人 for the open view, 放进仪表盘… (`AddToDashboardDialog`), and 复制链接 where a router puts the view in the address
-      AddToDashboardDialog.tsx — 「放进仪表盘…」's dialog: the boards this reader may change, read as it opens; a press puts the open view on one, and a refusal is said in place
+      AddToDashboardDialog.tsx — 「放进仪表盘…」's dialog: the boards this reader may change, read as it opens; a press puts the open view on one, and a refusal is said in place; each board's unsettled add is read from the write ledger onto its row (#8104)
+      HeldWrite.tsx           — An `unknown` a dialog sent, read from the ledger, with 重试 and 放弃 (confirmed) in place (#8104)
+      engineInReach.ts        — The `/ui`-private contexts the workbenches (engine) and `ViewHeader` (the saved view) provide to the dialogs that read their outcomes from the ledger (#8104); `useEngine()` is unchanged
       SaveAsDialog.tsx        — What the create is: a copy of a saved view, the first save of one made from nothing, a board's own analysis promoted, or a personal view on a shared board copied for its readers (`share`, no audience asked); the system audience offered only where `createSystem` is granted (D81)
       ViewHeader.tsx          — Title bar: kind, audience, title, unsaved mark, save commands
       ViewList.tsx            — What this list is a list of — the definition's own title
