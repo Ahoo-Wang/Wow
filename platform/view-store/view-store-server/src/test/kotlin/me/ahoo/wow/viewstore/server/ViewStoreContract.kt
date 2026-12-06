@@ -187,8 +187,8 @@ abstract class ViewStoreContract {
         val explicit = create(ADMIN.system, definition)
         list(ALICE.system, definition).assert().containsExactlyInAnyOrder(written, explicit)
         // A caller of the platform without the system writer's role is refused by the authorizer, in either form, with
-        // the status and code `main` gave it in both (there admission refused the omitted form), before anything is
-        // read or written: the system writer then creates that view and writes those preferences as never written.
+        // the status and code `main` gave it in both (there admission refused the omitted form), and nothing is written:
+        // the system writer then creates that view and writes those preferences as never written.
         val reader = Who.user("reader", ViewStoreContext.SYSTEM_TENANT_ID)
         val refusedView = "/view-store/view/refused-${UUID.randomUUID()}/create-view"
         val preferences = """{"definitionId":"$definition","order":["v1"]}"""
@@ -204,6 +204,7 @@ abstract class ViewStoreContract {
                 .containsExactlyInAnyOrder(written, explicit)
         }
         val created = store.post(refusedView, body, ADMIN.system).assertOk().id
+        created.assert().isEqualTo(refusedView.removePrefix("/view-store/view/").removeSuffix("/create-view"))
         store.post(VIEW_EVENTS, """{"kind":"list","filter":{"op":"id","value":"$created"}}""", ADMIN.system)
             .assertOk().json.values().map { it["version"].asInt() }.assert().containsExactly(1)
         store.post(PREFERENCES, preferences, ADMIN.system, ifMatch(0)).assertOk().json["version"].asInt().assert()
@@ -245,8 +246,8 @@ abstract class ViewStoreContract {
         val written = """tenant="${Caller.DEFAULT_TENANT}", owner="${ViewStoreContext.SHARED_OWNER_ID}""""
         val body = """{"definitionId":"$definition","order":["v1"]}"""
         // Without the shared writer's role the authorizer refuses it in either form, never admission, with the status
-        // and code `main` gave it in both, before anything is read or written: the shared writer then writes the shared
-        // preferences as never written.
+        // and code `main` gave it in both, and nothing is written: the shared writer then writes the shared preferences
+        // as never written.
         for (who in listOf(ALICE.shared, ALICE.with(WowHeaders.SCOPE, written))) {
             store.post(PREFERENCES, body, who).assertProblem(FORBIDDEN, "wow.auth.forbidden").json["detail"].asString()
                 .assert().doesNotContain("may not act in another scope")

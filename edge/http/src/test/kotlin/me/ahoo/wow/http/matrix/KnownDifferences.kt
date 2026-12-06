@@ -84,12 +84,14 @@ object KnownDifferences {
         listed(ReservedRows.OWN_SCOPE, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, OWN_SHARED),
         listed(ReservedRows.OWN_SCOPE, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, OWN_SHARED),
         listed(ReservedRows.OWN_SCOPE_FIXED, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, OWN_SHARED_IN_WAREHOUSE),
-        // #7632 too: for a type fixed to warehouse the aggregate specification takes `(shared)` as a scope of its own
-        // tenant, acme, which a caller without reach may not name, as for FIXED_SHARED.
+        // #7632 too: for a type fixed to warehouse the aggregate specification writes the fixed tenant beside `(shared)`,
+        // a scope of warehouse, not the caller's own place, which a caller without reach may not name, as for
+        // FIXED_SHARED.
         listed(ReservedRows.OWN_SCOPE_FIXED, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, ACT_REFUSAL),
         // #7632 too, for `teamer`'s own `(team)` of acme, a reserved target that names its tenant: neither records the
-        // exact form as a target, so the routeCall acts in warehouse where the fixed type refuses it, and the aggregate
-        // specification takes `(team)` alone as a scope of acme, which a caller without reach may not name.
+        // exact form as a target, so the routeCall acts in warehouse where the fixed type refuses it; and for the owner
+        // alone in a type fixed to warehouse the aggregate specification writes the fixed tenant beside `(team)`, a
+        // scope of warehouse, not the caller's own place, which a caller without reach may not name.
         listed(ReservedRows.OWN_TEAM_EXACT, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, OWN_TEAM),
         listed(ReservedRows.OWN_TEAM_EXACT, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, OWN_TEAM),
         listed(ReservedRows.OWN_TEAM_EXACT_FIXED, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, OWN_TEAM_IN_WAREHOUSE),
