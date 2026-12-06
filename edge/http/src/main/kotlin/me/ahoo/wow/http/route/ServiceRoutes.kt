@@ -100,6 +100,59 @@ class ServiceRoutes(
     companion object {
         @JvmField
         val NONE: ServiceRoutes = ServiceRoutes()
+
+        private const val LITERAL = 0
+        private const val PARTIAL = 1
+        private const val VARIABLE_RANK = 2
+        private const val WILDCARD = 3
+        private const val END = 4
+        private const val CATCH_ALL = 5
+
+        /** A path segment that is a plain template variable alone: `{id}` (matches `ManifestMerger.VARIABLE`). */
+        private val VARIABLE = Regex("\\{[A-Za-z_][A-Za-z0-9_]*}")
+
+        /** A multi-segment catch-all segment: `**` or `{*rest}`. */
+        private val CATCH_ALL_SEGMENT = Regex("\\*\\*|\\{\\*[^}]+}")
+
+        /** Characters the edge reads as a pattern in a path segment. */
+        private val PATTERN = setOf('{', '*', '?')
+
+        private val SPECIFICITY: Comparator<ServiceRouteManifest> = Comparator { first, second ->
+            comparePaths(first.route.path, second.route.path)
+        }
+
+        /**
+         * [routes] in the order the edge mounts them: more specific templates first, segment by segment from left to
+         * right, so of two overlapping routes of one context and method the more specific one answers whatever the
+         * routes are named or which fragment declared them (#7627). Each segment ranks: literal < partial or regex
+         * pattern < plain `{variable}` < single-segment `*` < path end < multi-segment catch-all (`**`, `{*rest}`).
+         * Ties keep the input's order.
+         */
+        internal fun order(routes: List<ServiceRouteManifest>): List<ServiceRouteManifest> =
+            routes.sortedWith(SPECIFICITY)
+
+        internal fun comparePaths(first: String, second: String): Int {
+            val left = segments(first)
+            val right = segments(second)
+            val length = maxOf(left.size, right.size)
+            for (index in 0 until length) {
+                val diff = rank(left.getOrNull(index)) - rank(right.getOrNull(index))
+                if (diff != 0) return diff
+            }
+            return 0
+        }
+
+        private fun segments(path: String): List<String> =
+            path.trim('/').let { if (it.isEmpty()) emptyList() else it.split('/') }
+
+        private fun rank(segment: String?): Int = when {
+            segment == null -> END
+            CATCH_ALL_SEGMENT.matches(segment) -> CATCH_ALL
+            segment == "*" -> WILDCARD
+            VARIABLE.matches(segment) -> VARIABLE_RANK
+            segment.any { it in PATTERN } -> PARTIAL
+            else -> LITERAL
+        }
     }
 }
 

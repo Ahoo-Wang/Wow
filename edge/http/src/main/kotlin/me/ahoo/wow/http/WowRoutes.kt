@@ -112,7 +112,8 @@ import reactor.core.publisher.Mono
  * RFC 9457 problems whose statuses come from the Manifest's error tables ([ErrorStatuses]); a failure the framework
  * does not know is answered by the first of the application's [mappers] that knows it ([FailureProblems]), else as a
  * 500 that says nothing of its cause. A context's service
- * routes ([ServiceRoutes]) are mounted from the Manifest too, each with the handler its module binds:
+ * routes ([ServiceRoutes]) are mounted from the Manifest too, more specific templates first segment by segment
+ * ([ServiceRoutes.order]), each with the handler its module binds:
  * a route without one, or a handler of no route, fails here, so the node does not start. The host serves other
  * routes under a context's path only by composing them before these.
  *
@@ -181,7 +182,8 @@ fun wowRoutes(
         }
         manifest.contexts.forEach { context -> contextRoutes(context, commands, problems, parameters) }
         manifest.contexts.forEach { context ->
-            context.routes.forEach { route ->
+            // More specific templates mount first, segment by segment, whatever the routes are named (#7627).
+            ServiceRoutes.order(context.routes).forEach { route ->
                 val handler = boundRoutes.getValue(context.name to route.name)
                 // A service route checks the query parameters it declares (#7053).
                 parameters.own(route.route.path)
