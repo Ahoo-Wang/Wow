@@ -152,6 +152,12 @@ class UrValuedInner(val knock: UnwrittenReadsTest.Knock)
 
 class UrHoldsValued(val valued: UrValued)
 
+/** A value written as another object by its getter's converter (`UcKnockNote`: a `Knock` as a map of its note). */
+class UrHoldsConverted(
+    val sku: String,
+    @get:JsonSerialize(converter = UcKnockNote::class) val knock: UnwrittenReadsTest.Knock,
+)
+
 /** A write-only value of a growing type, whose reader Jackson cannot build. */
 class UrHoldsDeepWriteOnly(val sku: String, @param:JsonProperty(access = WRITE_ONLY) val deep: WmDeep<String>?)
 

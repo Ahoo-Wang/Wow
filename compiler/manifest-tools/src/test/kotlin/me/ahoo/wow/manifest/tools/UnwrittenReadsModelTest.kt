@@ -145,8 +145,9 @@ class UnwrittenReadsModelTest {
          *   declaration (`UrReadable`, `UrHoldsReadable`, `UrHoldsPlainAs`, and `UrContentAs` and `UrOptionalContentAs`,
          *   read so by the list's or the reference's `contentAs`): `main` judged a declaration Jackson neither reads nor
          *   writes;
-         * - a value written as another object (`UrHoldsValued`, a `@JsonValue` returning a bean), whose delegate `main`
-         *   walked: the model describes nothing below such a value (a declared one), and step 4 decides it;
+         * - a value written as another object (`UrHoldsValued`, a `@JsonValue` returning a bean, whose delegate `main`
+         *   walked; `UrHoldsConverted`, a getter's converter writing a bean as a map, whose declared type `main` walked):
+         *   the model describes nothing below such a value (a declared one), and step 4 decides it;
          * - a class literal (`UrClassOf`), written and read as the class's name, whose argument `main` walked;
          * - a concrete class listing a subtype with no type id (`UrHoldsListedParent`), which Jackson writes as the
          *   value's own class and reads as the declared class only, and an abstract class whose named subtype reads its
@@ -296,6 +297,8 @@ class UnwrittenReadsModelTest {
             ),
             Row(UrHoldsValued::class.java, COMMAND_BODY, listOf("valued.knock.pin, $KNOCK"), emptyList()),
             Row(UrHoldsValued::class.java, WOW_JSON, listOf("valued.knock.pin, $KNOCK"), emptyList()),
+            Row(UrHoldsConverted::class.java, COMMAND_BODY, listOf("knock.pin, $KNOCK"), emptyList()),
+            Row(UrHoldsConverted::class.java, WOW_JSON, listOf("knock.pin, $KNOCK"), emptyList()),
             Row(UrClassOf::class.java, COMMAND_BODY, listOf("type.pin, $KNOCK"), emptyList()),
             Row(UrClassOf::class.java, WOW_JSON, listOf("type.pin, $KNOCK"), emptyList()),
             Row(UrHoldsListedParent::class.java, COMMAND_BODY, listOf("held<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
