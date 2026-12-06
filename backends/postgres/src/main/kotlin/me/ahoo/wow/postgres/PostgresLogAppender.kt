@@ -79,26 +79,63 @@ internal class PostgresLogAppender(
                 try {
                     appendIn(connection, table, partition, stream, transport, marks)
                 } catch (failure: PSQLException) {
-                    when (failure.sqlState) {
-                        // The table is gone: the statement ran nothing; make sure of it again, once ([withTable]).
-                        UNDEFINED_TABLE -> {
-                            catalog.forget(type.name, table)
-                            refusalOf(connection, type)?.let { return@autoCommitted refused(it, grouped) }
-                            missingRefusal(connection, type)?.let { return@autoCommitted refused(it, grouped) }
-                            appendIn(connection, catalog.tableOf(connection, type), partition, stream, transport, marks)
-                        }
-                        // Refused for a privilege, the statement ran nothing: refused when the type's table lacks it.
-                        INSUFFICIENT_PRIVILEGE ->
-                            ungrantedRefusal(connection, type)?.let { refused(it, grouped) } ?: outcomeOf(failure)
-
-                        else -> throw failure
-                    }
+                    appendAgain(connection, table, AppendOne(partition, stream, transport, marks, grouped), failure)
                 }
             }
         } catch (failure: SQLException) {
             unsentOrOutcome(failure, sent)
         }
     }
+
+    /** One stream's [append]: its partition, transport and clock, and whether a group of one carries it. */
+    private class AppendOne(
+        val partition: Int,
+        val stream: EventStreamRecord,
+        val transport: ByteArray?,
+        val marks: StoreCallMarks?,
+        val grouped: Boolean,
+    )
+
+    /**
+     * [one]'s outcome once its statement on [table] failed with [failure], which ran nothing for the two it reads:
+     * - the table gone (`42P01`, [withTable]): made sure of again, once, refused when the store cannot make sure of it
+     *   or it still does not exist ([missingRefusal]), else appended again;
+     * - a privilege refused (`42501`): refused when the type's table lacks it ([ungrantedRefusal]), else unknown.
+     *
+     * Any other failure is thrown, for [append] to answer.
+     */
+    private fun appendAgain(
+        connection: Connection,
+        table: AggregateLogTable,
+        one: AppendOne,
+        failure: PSQLException,
+    ): AppendOutcome {
+        val type = one.stream.ref.type
+        return when (failure.sqlState) {
+            UNDEFINED_TABLE -> {
+                catalog.forget(type.name, table)
+                (refusalOf(connection, type) ?: missingRefusal(connection, type))?.let { refused(it, one.grouped) }
+                    ?: try {
+                        val again = catalog.tableOf(connection, type)
+                        appendIn(connection, again, one.partition, one.stream, one.transport, one.marks)
+                    } catch (denied: PSQLException) {
+                        if (denied.sqlState != INSUFFICIENT_PRIVILEGE) throw denied
+                        ungrantedOrUnknown(connection, type, denied, one.grouped)
+                    }
+            }
+
+            INSUFFICIENT_PRIVILEGE -> ungrantedOrUnknown(connection, type, failure, one.grouped)
+            else -> throw failure
+        }
+    }
+
+    /** [type] refused for the privilege its table lacks, after [denied] (`42501`); else [denied]'s outcome. */
+    private fun ungrantedOrUnknown(
+        connection: Connection,
+        type: AggregateType,
+        denied: PSQLException,
+        grouped: Boolean,
+    ): AppendOutcome = ungrantedRefusal(connection, type)?.let { refused(it, grouped) } ?: outcomeOf(denied)
 
     private fun appendIn(
         connection: Connection,
@@ -178,9 +215,10 @@ internal class PostgresLogAppender(
      * registry record it cannot take) is [AppendOutcome.Unwritable] with it, and its chunk goes on with the other
      * types; a chunk of such streams alone sends nothing. A table gone under the statement (`42P01`) that the store
      * then cannot make sure of again, or that still does not exist (`ddl: none`), is answered so too, the chunk's other
-     * types appended again without it; so is a table the store's account may not insert into or read, read after PostgreSQL refused the statement for a
-     * privilege (`42501`), which ran nothing ([appendRefusing]). A statement that fails keeps each refused stream's
-     * answer.
+     * types appended again without it; so is a table the store's account may not insert into or read, read after
+     * PostgreSQL refused the statement for a privilege (`42501`), which ran nothing ([appendRefusing]); not once a
+     * statement of the chunk may have committed ([appendByPartition]). A statement that fails keeps each refused
+     * stream's answer.
      *
      * [marks], when the call is clocked: its first connection acquired, its first statement sent and its last
      * statement's result read, a definite abort's appends again among them.
@@ -311,8 +349,8 @@ internal class PostgresLogAppender(
         if (exists) return null
         return IllegalStateException(
             "The log table ${table.base} of the aggregate ${type.name} in ${type.context} does not exist, and the " +
-                "store did not create it (ddl none creates nothing): PostgreSQL refused the append, which wrote " +
-                "nothing. Create the table first."
+                "store did not create it: PostgreSQL refused the append, which wrote nothing. Create the table first, " +
+                "or open the log under ddl auto."
         )
     }
 
@@ -538,7 +576,12 @@ internal class PostgresLogAppender(
         }.also { marks?.read() }
     }
 
-    /** [group] a partition at a time, each its own group, whose conflicts and duplicates are its own. */
+    /**
+     * [group] a partition at a time, each its own group, whose conflicts and duplicates are its own. A partition's
+     * statement refused for a privilege (`42501`) after an earlier partition's ran is thrown as [AfterCommits]: the
+     * earlier one may have committed streams of the type the refusal names, which [appendRefusing] would answer
+     * [AppendOutcome.Unwritable], so the chunk's outcome stays unknown, as it was before such a refusal was read.
+     */
     private fun appendByPartition(
         connection: Connection,
         parts: List<Int>,
@@ -546,15 +589,27 @@ internal class PostgresLogAppender(
         marks: StoreCallMarks?,
     ): List<AppendOutcome> {
         val outcomes = arrayOfNulls<AppendOutcome>(group.size)
+        var ran = false
         group.indices.groupBy { parts[it] }.values.forEach { indexes ->
             val partition = indexes.map { group[it] }
             // Told sent already, before the group's statements a partition at a time.
-            appendGroupsIn(connection, indexes.map { parts[it] }, partition, marks) {}.forEachIndexed { at, outcome ->
-                outcomes[indexes[at]] = outcome
+            val appended = try {
+                appendGroupsIn(connection, indexes.map { parts[it] }, partition, marks) {}
+            } catch (failure: PSQLException) {
+                if (ran && failure.sqlState == INSUFFICIENT_PRIVILEGE) throw AfterCommits(failure)
+                throw failure
             }
+            ran = true
+            appended.forEachIndexed { at, outcome -> outcomes[indexes[at]] = outcome }
         }
         return outcomes.map { checkNotNull(it) }
     }
+
+    /**
+     * A partition's statement refused for a privilege after an earlier partition's statement of its chunk ran
+     * ([appendByPartition]): not a [PSQLException], so no type is refused for it, and the chunk answers it unknown.
+     */
+    private class AfterCommits(cause: PSQLException) : SQLException(cause.message, cause.sqlState, cause)
 
     /**
      * [group] appended one by one, after its statement aborted for one of them: an aggregate's later streams are not
@@ -640,9 +695,12 @@ internal class PostgresLogAppender(
         /** SQLSTATE `40P01`: the statement was rolled back to end a deadlock. */
         const val DEADLOCK_DETECTED = "40P01"
 
-        /** Whether the current account may insert into and read a table, by its quoted name; no row when none is. */
+        /**
+         * Whether the current account may insert into and read a table, by its quoted name, at the table's level or a
+         * column's (a type is refused only when it surely lacks one); no row when no table is.
+         */
         const val TABLE_PRIVILEGES =
-            "SELECT has_table_privilege(r, 'INSERT'), has_table_privilege(r, 'SELECT') " +
+            "SELECT has_any_column_privilege(r, 'INSERT'), has_any_column_privilege(r, 'SELECT') " +
                 "FROM (SELECT to_regclass(?) AS r) t WHERE r IS NOT NULL"
     }
 }

@@ -114,7 +114,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
 
     @Test
     fun `a clean group and a clean append alone send their statement and nothing else`(): Unit = runBlocking {
-        // What the refusals cost a success: nothing, no read of grants (has_table_privilege) or tables (to_regclass).
+        // What the refusals cost a success: nothing, no read of grants (has_any_column_privilege) or tables (to_regclass).
         val context = PostgresFixture.newContext("counted")
         PostgresFixture.log(PARTITIONS, context, listOf(ORDER, REFUND))
         val counted = Statements(PostgresFixture.dataSource)
@@ -135,7 +135,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
 
         group.size.assert().describedAs(group.toString()).isEqualTo(1)
         alone.size.assert().describedAs(alone.toString()).isEqualTo(1)
-        (group + alone).filter { "has_table_privilege" in it || "to_regclass" in it }.assert().isEmpty()
+        (group + alone).filter { "has_any_column_privilege" in it || "to_regclass" in it }.assert().isEmpty()
     }
 
     @Test
@@ -165,8 +165,8 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
             val table = PostgresIdentifiers.of("wow_log", context, REFUND)
             alone.message.assert().isEqualTo(
                 "The log table $table of the aggregate $REFUND in $context does not exist, and the store did not " +
-                    "create it (ddl none creates nothing): PostgreSQL refused the append, which wrote nothing. " +
-                    "Create the table first."
+                    "create it: PostgreSQL refused the append, which wrote nothing. Create the table first, or open " +
+                    "the log under ddl auto."
             )
             listOf(1, 2).forEach { outcomes[it].assertRefusedAs(alone) }
         }
