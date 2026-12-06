@@ -39,9 +39,9 @@ import me.ahoo.wow.spi.json.query.SnapshotFields
  * command's too, is [QueryKeywords]'s check as it writes the alias, and the walk repeats it for an alias a schema
  * override or a hand-written definition carries.
  *
- * An alias of a state path is checked in the aggregate's `events` model too wherever an event holds its class, as
- * the reader reads it there: a class one event holds at two properties, or two events under two names, names two
- * fields of that model whatever its alias's root.
+ * An alias belongs to the model its path's root names: a `state` alias is the snapshot model's (ignored by the
+ * `events` model), an `events` alias is the `events` model's (ignored by the snapshot model), and every other root is
+ * checked by whichever model holds its class. Syntax is checked first, so a malformed alias fails in either model.
  *
  * The walk reads what the reader reads: properties whose names are one query path segment (the reader leaves any other
  * out), array items and tuple positions at their array's path, a map's values below a key, and `allOf`, `anyOf` and
@@ -103,7 +103,7 @@ internal object QueryAliasPlaces {
     /** Where the query models of [contexts] would refuse an alias, each by its payload and places. */
     fun problems(contexts: List<ContextManifest>, defs: Map<String, Any?>): List<String> =
         models(contexts).flatMap { model ->
-            val aliases = Aliases(model.system)
+            val aliases = Aliases(model.system, model.ignoredRoot)
             model.roots.forEach { root ->
                 Walk(defs, aliases, root.where).walk(mapOf(REF to root.ref), root.path)
             }
@@ -120,8 +120,13 @@ internal object QueryAliasPlaces {
             "field's) names that field too; below a map's values no path names it; and one that is no query path names " +
             "nothing. Put the alias on a property held at one place, under a path no field has, or drop it."
 
-    /** A query model the reader builds of a Manifest: its [label], the schemas held in it, and its [system] fields. */
-    private class Model(val label: String, val roots: List<Root>, val system: Set<String>)
+    /** A query model the reader builds of a Manifest: its [label], schemas, [system] fields and [ignoredRoot]. */
+    private class Model(
+        val label: String,
+        val roots: List<Root>,
+        val system: Set<String>,
+        val ignoredRoot: String,
+    )
 
     /** A schema [ref] the model reads at [path]; [where] names it beside the path when the model holds several. */
     private class Root(val ref: String, val path: String, val where: String? = null)
@@ -135,20 +140,25 @@ internal object QueryAliasPlaces {
         val payloads = ManifestPayload.of(contexts)
         val states = payloads.filter { it.kind == ManifestPayload.Kind.STATE }.map { state ->
             val access = attributes[state.owner].orEmpty()
-            Model(state.label, listOf(Root(state.ref, SnapshotFields.STATE)), SNAPSHOT_SYSTEM + access)
+            Model(
+                label = state.label,
+                roots = listOf(Root(state.ref, SnapshotFields.STATE)),
+                system = SNAPSHOT_SYSTEM + access,
+                ignoredRoot = EventStreamFields.EVENTS,
+            )
         }
         val events = payloads.filter { it.kind == ManifestPayload.Kind.EVENT }.groupBy { it.owner }.map { (owner, held) ->
             val roots = held.map { Root(it.ref, EVENT_BODIES, "event ${it.name}") }
-            Model("$owner events", roots, EVENTS_SYSTEM + attributes[owner].orEmpty())
+            Model("$owner events", roots, EVENTS_SYSTEM + attributes[owner].orEmpty(), SnapshotFields.STATE)
         }
         return states + events
     }
 
     /**
      * The aliases and the fields one model's walks met: each alias with the paths it names, the fields by their paths,
-     * and the aliases met below a map's values; the model's [system] fields beside them.
+     * and the aliases met below a map's values; the model's [system] fields beside them, skipping [ignoredRoot].
      */
-    private class Aliases(private val system: Set<String>) {
+    private class Aliases(private val system: Set<String>, private val ignoredRoot: String) {
         private val named = LinkedHashMap<String, LinkedHashMap<String, String>>()
         private val fields = HashSet<String>()
         private val others = LinkedHashSet<String>()
@@ -162,6 +172,7 @@ internal object QueryAliasPlaces {
             val place = where?.let { "$path ($it)" } ?: path
             when {
                 !QueryField.isPath(alias) -> others += "the alias [$alias] of $place is no query path"
+                alias.substringBefore('.') == ignoredRoot -> Unit
                 KEY in path -> others += "the alias [$alias] of $place is under a map's values"
                 else -> named.getOrPut(alias, ::LinkedHashMap).putIfAbsent(path, place)
             }

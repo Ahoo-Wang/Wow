@@ -16,6 +16,7 @@ package me.ahoo.wow.query.mask
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.KeepMaskStrategy
+import me.ahoo.wow.query.schema.ManifestQueryFacts
 import me.ahoo.wow.query.schema.ManifestSchemaReader
 import me.ahoo.wow.query.schema.MaskStrategyResolver
 import me.ahoo.wow.query.schema.QueryModel
@@ -83,7 +84,7 @@ class PayloadSchemaCompiler : PayloadSchemaReader {
             ref: String,
             strategies: MaskStrategyResolver,
         ): QueryModelSchema {
-            val declaration = ManifestSchemaReader(defs, context, strategies, queryFacts = false)
+            val declaration = ManifestSchemaReader(defs, context, strategies, ManifestQueryFacts.NONE)
                 .declaration(mapOf(REF to ref), PAYLOAD)
             val logical = QuerySchemaMerger().merge(
                 QuerySchemaDeclaration(mapOf(PAYLOAD to declaration)),

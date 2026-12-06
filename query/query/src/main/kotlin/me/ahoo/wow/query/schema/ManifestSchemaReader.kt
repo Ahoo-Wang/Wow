@@ -51,16 +51,14 @@ private const val PREFIX_ITEMS = "prefixItems"
  * @param defs the Manifest's `$defs`, which `$ref`s point into.
  * @param contextName the bounded context of the model, the one an `x-wow-reference` without `context` names.
  * @param strategies resolves the custom mask strategies `x-wow-mask` names.
- * @param queryFacts whether the query model's own facts are read: an alias (`x-wow-alias`) and a deprecation, which
- * decide what a query may name. A payload's mask (`PayloadMasks`) names nothing, so it reads neither, and is built
- * whatever they are. A state read through the query engine is masked by its snapshot model, which reads them and
- * still refuses an alias it cannot hold; the build refuses that alias first.
+ * @param queryFacts which model's query facts (`x-wow-alias`, `deprecated`) are read ([ManifestQueryFacts]): masks read
+ * none ([ManifestQueryFacts.NONE]); snapshot and events models each ignore the other model's payload-root aliases.
  */
 internal class ManifestSchemaReader(
     private val defs: Map<String, Any?>,
     private val contextName: String,
     private val strategies: MaskStrategyResolver,
-    private val queryFacts: Boolean = true,
+    private val queryFacts: ManifestQueryFacts = ManifestQueryFacts.ALL,
 ) {
     fun declaration(schema: Map<*, *>, field: QueryField<*>): QueryFieldDeclaration {
         unfollowed(schema, field.path)
@@ -363,7 +361,7 @@ internal class ManifestSchemaReader(
         (schema["title"] as? String)?.let { result = result.copy(title = DeclarationValue.Set(it)) }
         (schema["description"] as? String)?.let { result = result.copy(description = DeclarationValue.Set(it)) }
         schema.listedValues()?.let { result = result.copy(enumValues = DeclarationValue.Set(it)) }
-        if (queryFacts && schema["deprecated"] == true) {
+        if (queryFacts != ManifestQueryFacts.NONE && schema["deprecated"] == true) {
             result = result.copy(deprecated = DeclarationValue.Set(QueryDeprecation()))
         }
         return result
@@ -387,7 +385,7 @@ internal class ManifestSchemaReader(
             is Temporal -> withTemporal(semantic, field)
             else -> withScalarSemantic(semantic, field)
         }
-        if (queryFacts) keywords.aliases()?.let { result = result.copy(aliases = DeclarationValue.Set(it)) }
+        keywords.aliases(queryFacts)?.let { result = result.copy(aliases = DeclarationValue.Set(it)) }
         keywords.maskRule(strategies)?.let { rule ->
             // The build refuses a sensitive value no read masks by the same rule (SensitiveSchemas).
             SensitiveSchemas.unmaskable(schema, defs)?.let { reason ->

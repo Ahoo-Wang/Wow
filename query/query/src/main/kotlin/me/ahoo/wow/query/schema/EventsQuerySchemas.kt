@@ -88,7 +88,7 @@ class EventsQuerySchemas(
      */
     fun declare(type: AggregateType): List<QuerySchemaDeclaration> {
         val aggregate = manifest.aggregate(type)
-        val reader = ManifestSchemaReader(manifest.defs, type.context, strategies)
+        val reader = ManifestSchemaReader(manifest.defs, type.context, strategies, ManifestQueryFacts.EVENTS)
         val variants = aggregate?.events.orEmpty().map { event ->
             val schema = event.schema.takeIf { Manifest.schemaKey(it) in manifest.defs }?.let { mapOf(REF to it) }
             type.eventName(event.name) to variant(type.eventName(event.name), schema ?: UNDESCRIBED)
