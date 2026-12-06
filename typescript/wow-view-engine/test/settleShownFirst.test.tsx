@@ -370,9 +370,7 @@ describe('letting go of a state the caller drew (#8104)', () => {
     // Retried through another entrance, and refused this time.
     spy.mockRejectedValueOnce(ANSWER.rejected);
     await act(async () => {
-      await engine
-        .retryWrite({ id: drawn.requestId })
-        .catch(() => null);
+      await engine.retryWrite({ id: drawn.requestId }).catch(() => null);
     });
     const refused = engine.pendingWrites().get(drawn.requestId)!;
     expect(refused.kind).toBe('rejected');

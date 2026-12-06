@@ -339,7 +339,9 @@ describe('a panel’s save dialog whose unknown is settled elsewhere (#8104)', (
     );
 
     expect(engine.pendingWrites().size).toBe(0);
-    expect(within(dialog).queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(
+      within(dialog).queryByRole('button', { name: 'Try again' }),
+    ).toBeNull();
     expect(within(dialog).queryByRole('alert')).toBeNull();
   });
 });

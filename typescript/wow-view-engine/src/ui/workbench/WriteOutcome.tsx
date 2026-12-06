@@ -163,9 +163,7 @@ export function WriteOutcome({
     const copied = original.current;
     if (copied === null || write?.requestId === copied.id) return;
     original.current = null;
-    const held = engine
-      ? engine.pendingWrites().get(copied.id)
-      : copied.unread;
+    const held = engine ? engine.pendingWrites().get(copied.id) : copied.unread;
     if (held?.kind === 'conflict') commands.abandon(held);
   }, [commands, engine, write]);
 

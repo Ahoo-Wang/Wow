@@ -256,11 +256,20 @@ function failureOf(caught: unknown, code: string, sent?: Set<string>): Issue {
   return toIssue(caught, code);
 }
 
-/** The request id of a definite answer a command's failure left, if any. */
-function definiteLeft(caught: unknown): Pick<CommandProgress, 'left'> {
-  return isViewWriteError(caught) && !blocksNewIntent(caught.state)
-    ? { left: caught.state.requestId }
-    : {};
+/**
+ * The progress a command's failure leaves on the runtime it ran on, with the
+ * request id of a conflict or a refusal it left in the ledger; a slot another
+ * view's command has taken since is left alone.
+ */
+function failedOn(runtime: ViewRuntime | null, caught: unknown, error: Issue) {
+  const left =
+    isViewWriteError(caught) && !blocksNewIntent(caught.state)
+      ? { left: caught.state.requestId }
+      : {};
+  return (current: CommandProgress): CommandProgress =>
+    current.runtime === runtime
+      ? { runtime, pending: false, error, savedAt: null, ...left }
+      : current;
 }
 
 /**
@@ -332,20 +341,9 @@ export function useOwnSaveCommands(
           }
           return outcome;
         } catch (caught) {
-          const failure = failureOf(caught, code, sent);
           // A workbench reuses this hook across views; another view's command
           // may have taken the slot while this one was in flight.
-          setProgress(current =>
-            current.runtime === runtime
-              ? {
-                  runtime,
-                  pending: false,
-                  error: failure,
-                  savedAt: null,
-                  ...definiteLeft(caught),
-                }
-              : current,
-          );
+          setProgress(failedOn(runtime, caught, failureOf(caught, code, sent)));
           return fallback;
         } finally {
           // A command that outlived its view leaves the next view's state
