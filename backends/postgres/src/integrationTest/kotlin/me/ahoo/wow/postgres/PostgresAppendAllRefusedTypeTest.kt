@@ -196,7 +196,7 @@ class PostgresAppendAllRefusedTypeTest : PostgresLogFixtures() {
     private companion object {
         const val REFUND = "refund"
 
-        /** The streams of one statement, as the log cuts a group ([PostgresLogAppender.appendAll]). */
+        /** The streams of one statement, as the log cuts a group ([PostgresLogGroupAppender.appendAll]). */
         const val STATEMENT_STREAMS = 1000
     }
 }

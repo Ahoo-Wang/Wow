@@ -310,7 +310,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
         /** The aggregate whose table would take the counter table's name. */
         const val COUNTERS = "partition"
 
-        /** The streams of one statement, as the log cuts a group ([PostgresLogAppender.appendAll]). */
+        /** The streams of one statement, as the log cuts a group ([PostgresLogGroupAppender.appendAll]). */
         const val STATEMENT_STREAMS = 1000
     }
 }

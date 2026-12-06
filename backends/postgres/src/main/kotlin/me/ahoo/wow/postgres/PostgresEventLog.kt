@@ -115,11 +115,18 @@ class PostgresEventLog(
     /** The aggregate tables of the context: created, registered and found. */
     private val catalog = PostgresLogCatalog(dataSource, context, partitions, ddl, tables)
 
-    /** The appends: one stream, and a group commit. */
-    private val appender = PostgresLogAppender(dataSource, tables, logRows, lookups, catalog, options.arraysAbove)
+    /** The reads about a type the store cannot take as it stands. */
+    private val typeRefusals = PostgresTypeRefusals(tables, catalog)
+
+    /** The appends of a stream alone. */
+    private val appender = PostgresLogAppender(dataSource, logRows, lookups, catalog, typeRefusals)
+
+    /** The group appends, each stream appended again alone through [appender]. */
+    private val groups =
+        PostgresLogGroupAppender(appender, dataSource, tables, logRows, catalog, typeRefusals, options.arraysAbove)
 
     /** The array appends whose parameters did not bind: a defect, each logged and its group failed. */
-    internal val bindFailures: Long get() = appender.bindFailures
+    internal val bindFailures: Long get() = groups.bindFailures
 
     /** The reads of one aggregate's streams. */
     private val aggregateReads = PostgresAggregateReads(dataSource, dispatcher, context, catalog, logRows, lookups)
@@ -168,7 +175,7 @@ class PostgresEventLog(
     }
 
     /**
-     * Group commit: [PostgresLogAppender.appendAll]. Each stream of an aggregate type whose table the store cannot make
+     * Group commit: [PostgresLogGroupAppender.appendAll]. Each stream of an aggregate type whose table the store cannot make
      * sure of is [AppendOutcome.Unwritable], carrying what [append] throws for it ([EventLog.appendAll]). A call clocked by the append queue ([StoreCallMarks] in its
      * context) is marked from its entry to its connection given back.
      */
@@ -184,7 +191,7 @@ class PostgresEventLog(
         val parts = streams.map { Partitioner.partitionOf(it.stream.ref, partitions) }
         return dispatcher.jdbc {
             marks?.onThread()
-            appender.appendAll(parts, streams, marks).also { marks?.released() }
+            groups.appendAll(parts, streams, marks).also { marks?.released() }
         }.also { outcomes ->
             parts.withIndex().filter { outcomes[it.index] is AppendOutcome.Committed }.map { it.value }.distinct()
                 .forEach(pacer::committed)

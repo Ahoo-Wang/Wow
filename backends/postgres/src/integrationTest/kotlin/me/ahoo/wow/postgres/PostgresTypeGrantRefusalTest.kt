@@ -452,7 +452,7 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
         const val CART = "cart"
         const val INSUFFICIENT_PRIVILEGE = "42501"
 
-        /** The streams of one statement, as the log cuts a group ([PostgresLogAppender.appendAll]). */
+        /** The streams of one statement, as the log cuts a group ([PostgresLogGroupAppender.appendAll]). */
         const val STATEMENT_STREAMS = 1000
     }
 }
