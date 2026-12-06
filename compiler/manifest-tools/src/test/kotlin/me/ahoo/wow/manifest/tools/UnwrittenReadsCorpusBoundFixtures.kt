@@ -15,12 +15,16 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import tools.jackson.databind.annotation.JsonDeserialize
+import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.ser.std.ToStringSerializer
 
 // The comparison corpus's axes of UnwrittenReadsCorpusBoundTest: where the walk below a value read `as` another class
 // stops, the declared type writing a type of its own class again. A generic type whose arguments grow through what its
 // reader reads only, which `main`'s walk of what is written finished, against one whose arguments grow through what its
 // writer writes (`UcGrowFace`), which `main`'s did not: each held directly, in a list, and below another declared type
-// (`UcHoldsGrowPair`).
+// (`UcHoldsGrowPair`). One whose arguments grow through a getter written by a serializer of its own and ignored for
+// reading, which the model's analysis of growing types does not see. A generic type written over a fixed argument that
+// holds its own argument and another class, which grows no further.
 // `Knock` reads a constructor parameter (`pin`) no getter writes, `Plain` one too.
 
 /**
@@ -59,3 +63,38 @@ class UcHoldsReadGrowOuter(val sku: String, val held: UcReadGrowOuter)
 class UcHoldsGrowFace(val sku: String, val held: UcGrowFace<UnwrittenReadsTest.Knock>)
 
 class UcHoldsGrowFaces(val sku: String, val held: List<UcGrowFace<UnwrittenReadsTest.Knock>>)
+
+/**
+ * An abstract class whose arguments grow through a getter written by a serializer of its own and ignored for reading:
+ * the model's analysis of growing types follows neither, the walk of what the class writes follows the getter's type.
+ */
+@JsonDeserialize(`as` = UcSpinCard::class)
+@JsonIgnoreProperties(value = ["deeper"], allowGetters = true)
+abstract class UcSpinFace<T> {
+    abstract val value: T
+
+    @get:JsonSerialize(using = ToStringSerializer::class)
+    open val deeper: UcSpinFace<List<T>>?
+        get() = null
+}
+
+class UcSpinCard<T>(override val value: T) : UcSpinFace<T>()
+
+class UcHoldsSpin(val sku: String, val held: UcSpinFace<UnwrittenReadsTest.Knock>)
+
+/** Two values of two classes. */
+class UcDuo<A, B>(val first: A, val second: B)
+
+/** A generic interface whose getter writes it over a fixed argument that holds its holder's argument and `Plain`. */
+@JsonDeserialize(`as` = UcDuoLinkCard::class)
+interface UcDuoLinkFace<T> {
+    val value: T
+    val next: UcDuoLinkFace<UcDuo<UnwrittenReadsTest.Knock, UnwrittenReadsTest.Plain>>?
+}
+
+class UcDuoLinkCard<T>(
+    override val value: T,
+    override val next: UcDuoLinkFace<UcDuo<UnwrittenReadsTest.Knock, UnwrittenReadsTest.Plain>>?,
+) : UcDuoLinkFace<T>
+
+class UcHoldsDuoLink(val sku: String, val held: UcDuoLinkFace<UnwrittenReadsTest.Knock>)

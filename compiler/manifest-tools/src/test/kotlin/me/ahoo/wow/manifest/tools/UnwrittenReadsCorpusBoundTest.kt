@@ -27,7 +27,8 @@ import org.junit.jupiter.params.provider.MethodSource
  * [UnwrittenReads] on the comparison corpus's axes of where the walk below a value read `as` another class stops
  * (`UnwrittenReadsCorpusBoundFixtures.kt`) answers as `main` did, or as listed where it changed, in
  * [UnwrittenReadsModelTest]'s terms: a type whose arguments grow through what its reader reads against through what its
- * writer writes, each held directly, in a list and below another declared type.
+ * writer writes, each held directly, in a list and below another declared type; through a getter written whole and
+ * ignored for reading; a type written over a fixed argument that holds its holder's argument beside another class.
  */
 class UnwrittenReadsCorpusBoundTest {
     companion object {
@@ -53,6 +54,13 @@ class UnwrittenReadsCorpusBoundTest {
                     it,
                     listOf("held.link.next.value.pin, $PLAIN", "held.link.value.pin, $KNOCK")
                 ),
+                // A type written over a fixed argument that holds its holder's argument and another class: walked, as on
+                // `main`, no deeper than its holder for the class it names beside.
+                Row(
+                    UcHoldsDuoLink::class.java,
+                    it,
+                    listOf("held.next.value.first.pin, $KNOCK", "held.next.value.second.pin, $PLAIN")
+                ),
             )
         }
 
@@ -72,6 +80,14 @@ class UnwrittenReadsCorpusBoundTest {
                     it,
                     listOf("THROWS StackOverflowError"),
                     listOf("held[].next.value[].pin, $KNOCK"),
+                ),
+                // The same through a getter written by a serializer of its own and ignored for reading, which the model's
+                // analysis of growing types does not see: `main`'s walk overflowed its stack; the walk stops the same way.
+                Row(
+                    UcHoldsSpin::class.java,
+                    it,
+                    listOf("THROWS StackOverflowError"),
+                    listOf("held.deeper.value[].pin, $KNOCK"),
                 ),
             )
         }
@@ -101,6 +117,15 @@ class UnwrittenReadsCorpusBoundTest {
                 // The class read as writes no `next`, which only the declared type writes.
                 Row(UcHoldsGrowFace::class.java, it, emptyList(), listOf("held.value.pin, $KNOCK")),
                 Row(UcHoldsGrowFaces::class.java, it, emptyList(), listOf("held[].value.pin, $KNOCK")),
+                // Nor `deeper`, which the declared type writes as a text.
+                Row(UcHoldsSpin::class.java, it, emptyList(), listOf("held.value.pin, $KNOCK")),
+                // The class read as's own `value` first, in the model's order.
+                Row(
+                    UcHoldsDuoLink::class.java,
+                    it,
+                    emptyList(),
+                    listOf("held.value.pin, $KNOCK", "held.next.value.second.pin, $PLAIN")
+                ),
             )
         }
 
