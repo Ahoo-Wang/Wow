@@ -121,6 +121,7 @@ export class WriteLedger {
   constructor(host: WriteLedgerHost) {
     this.host = host;
     this.nextRequestId = host.newRequestId ?? newRequestId;
+    LEDGERS.set(this.writes, this);
   }
 
   /** Writes still waiting for a decision, by handle id. */
@@ -606,18 +607,23 @@ function withRevision(
   }
 }
 
-/** Each engine's ledger, kept off the engine's own surface; see `ledgerOf`. */
-const LEDGERS = new WeakMap<object, WriteLedger>();
-
-/** Called once by the engine that built `ledger`. */
-export function keepLedger(engine: object, ledger: WriteLedger): void {
-  LEDGERS.set(engine, ledger);
-}
+/**
+ * Each ledger, by the map of writes it holds (`pendingWrites()`, one map for
+ * the ledger's life); see `ledgerOf`.
+ */
+const LEDGERS = new WeakMap<ReadonlyMap<string, WriteState>, WriteLedger>();
 
 /**
  * The ledger an engine keeps, for the UI to subscribe to what it holds
- * (`usePendingWrites`) without a member on the engine's public face.
+ * (`usePendingWrites`) without a member on the engine's public face. Found
+ * by the map the engine answers `pendingWrites()` with, which is the
+ * ledger's own: so an engine a host wraps — a `Proxy`, an object that hands
+ * each call on — leads to its ledger as the engine itself does. `undefined`
+ * for an engine whose map no ledger here holds, one of another copy of the
+ * package.
  */
-export function ledgerOf(engine: object): WriteLedger | undefined {
-  return LEDGERS.get(engine);
+export function ledgerOf(engine: {
+  pendingWrites(): ReadonlyMap<string, WriteState>;
+}): WriteLedger | undefined {
+  return LEDGERS.get(engine.pendingWrites());
 }

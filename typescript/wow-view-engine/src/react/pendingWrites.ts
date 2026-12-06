@@ -35,10 +35,34 @@ export function usePendingWrites(
     (listener: () => void) => ledger?.subscribe(listener) ?? NO_OP,
     [ledger],
   );
-  const snapshot = useCallback(
-    () => ledger?.snapshot() ?? NOTHING_HELD,
-    [ledger],
-  );
+  const snapshot = useCallback(() => {
+    if (ledger) return ledger.snapshot();
+    return engine ? unreached(engine) : NOTHING_HELD;
+  }, [ledger, engine]);
   // The server reads the same: a ledger is plain data wherever it is read.
   return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+/** What the last render drew of each engine whose ledger is out of reach. */
+const UNREACHED = new WeakMap<object, ReadonlyMap<string, WriteState>>();
+
+/**
+ * The writes of an engine whose ledger `ledgerOf` cannot find (one of
+ * another copy of the package): read from the engine as each render asks,
+ * as its handlers read them, so a render never draws less than they act on —
+ * and the same map while it holds the same states, which is what a memo
+ * compares. Nothing tells such a render that the ledger moved: it draws the
+ * move at its next render, as `main` did.
+ */
+function unreached(engine: ViewEngine): ReadonlyMap<string, WriteState> {
+  const writes = engine.pendingWrites();
+  const last = UNREACHED.get(engine);
+  if (
+    last?.size === writes.size &&
+    [...writes].every(([id, state]) => last.get(id) === state)
+  )
+    return last;
+  const drawn = new Map(writes);
+  UNREACHED.set(engine, drawn);
+  return drawn;
 }

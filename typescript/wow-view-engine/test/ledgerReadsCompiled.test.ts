@@ -44,6 +44,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(ROOT, 'src');
+/** `usePendingWrites`, the one way a render reads the ledger. */
+const THE_HOOK = join(SRC, 'react/pendingWrites.ts');
 
 /** The two hooks of the build's babel plugin a compile needs, outside a build. */
 interface CompilerPlugin {
@@ -395,6 +397,7 @@ function allSources(dir: string): string[] {
 const LEDGER_SITES = [
   'react/manager/useCommandRunner.ts: useCommandRunner > execute',
   'react/manager/useCommandRunner.ts: useCommandRunner > held',
+  'react/pendingWrites.ts: unreached',
   'react/pendingWrites.ts: usePendingWrites',
   'react/useSaveCommands.ts: shownFirst',
   'react/useSaveCommands.ts: useOwnSaveCommands > abandon',
@@ -461,6 +464,9 @@ describe('the ledger as the published bundle draws it (#8104)', () => {
     for (const { path, code } of ui) {
       const found = renderReads(await compile(code, path), path, readers);
       compiled.push(...found.compiled);
+      // The hook is the one render that reaches the ledger: to subscribe,
+      // and to read the snapshot the compiler compares.
+      if (path === THE_HOOK) continue;
       reads.push(...found.reads, ...sourceRenderReads(code, path, readers));
     }
 
