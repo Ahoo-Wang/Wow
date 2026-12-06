@@ -344,6 +344,34 @@ describe('a panel’s save dialog whose unknown is settled elsewhere (#8104)', (
     ).toBeNull();
     expect(within(dialog).queryByRole('alert')).toBeNull();
   });
+
+  it('says a refusal another entrance’s retry left under its create, then lets it go, and abandons nothing', async () => {
+    const { user, dialog, engine, answers } = await opened(['lost']);
+    await submit(user, dialog);
+    await within(dialog).findByRole('button', { name: 'Try again' });
+    const [unknown] = unknowns(engine);
+
+    // The host retries it by id, and the store refuses it this time; the
+    // dialog has not drawn again since.
+    answers.push('forbidden');
+    await act(async () => {
+      await engine.retryWrite({ id: unknown!.requestId }).catch(() => null);
+    });
+    expect(engine.pendingWrites().get(unknown!.requestId)?.kind).toBe(
+      'rejected',
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Abandon' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Abandon' }));
+
+    // Drawn again from the ledger: the refusal is said, then let go.
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'You may not write to this view.',
+    );
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+    expect(within(dialog).getByRole('alert').textContent).toBe(
+      'You may not write to this view.',
+    );
+  });
 });
 
 describe('what a dialog it cannot refuse leaves in the ledger (#8104 left-over)', () => {

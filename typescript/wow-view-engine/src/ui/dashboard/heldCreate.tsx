@@ -12,13 +12,10 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { issue } from '../../filter/index.js';
+import type { Issue } from '../../model/index.js';
 import { blocksNewIntent, letGo } from '../../react/writes.js';
-import {
-  isViewWriteError,
-  type ViewEngine,
-  type WriteState,
-} from '../../runtime/index.js';
-import { toIssue } from '../../runtime/failure/issues.js';
+import type { ViewEngine, WriteState } from '../../runtime/index.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import type { Saving } from './building.js';
 import { HeldWrite } from '../workbench/HeldWrite.js';
@@ -27,14 +24,25 @@ import { HeldWrite } from '../workbench/HeldWrite.js';
 export const SAVE_FAILED = 'view.save.failed';
 
 /**
+ * A definite answer's sentence, as `toIssue` says the `ViewWriteError` it was
+ * thrown as: a refusal in its own words, anything else by its kind.
+ */
+function sentenceOf(state: WriteState): Issue {
+  return state.kind === 'rejected'
+    ? state.issue
+    : issue(`${SAVE_FAILED}.${state.kind}`, []);
+}
+
+/**
  * The one outcome a panel's 另存为视图 or 复制…并替换 dialog sent, which it
  * settles before it closes (#8104).
  *
- * Only request ids are kept; the state is read from the ledger at each
- * render, and in the effect that lets a definite answer go. An `unknown` holds the dialog open (`holding`) with 重试 and 放弃 in
- * place (`heldLine`); a definite answer — the first save's, or a retry's —
- * is let go in the effect after the commit that drew the dialog's refusal
- * line.
+ * Only the create's request id is kept; what the ledger holds under it is
+ * read at each render, whichever entrance answered it last. An `unknown`
+ * holds the dialog open (`holding`) with 重试 and 放弃 in place (`heldLine`);
+ * a definite answer — the first save's, a retry's, or one another entrance's
+ * retry left — is said, and let go in the effect after the commit that drew
+ * it, keeping only its sentence for this opening.
  */
 export function useHeldCreate(
   engine: ViewEngine,
@@ -55,28 +63,24 @@ export function useHeldCreate(
     setAsked(open);
     if (open !== null) setHeldId(null);
   }
-  // The request id of a definite answer the dialog is about to draw: its
-  // state is read from the ledger in the effect after that commit (#8104).
-  const answered = useRef<string | null>(null);
   const saidSaved = useRef<() => void>(() => {});
   const held = heldId === null ? undefined : engine.pendingWrites().get(heldId);
   const holding = held?.kind === 'unknown';
+  const answer = held && !holding ? held : undefined;
   useEffect(() => {
-    const id = answered.current;
-    if (id === null) return;
-    answered.current = null;
-    const state = engine.pendingWrites().get(id);
-    if (state) letGo(engine, state);
-  });
+    if (!answer) return;
+    // The ledger is the system this follows: what it no longer holds, the
+    // dialog keeps the sentence of, for the rest of this opening.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- see above
+    setSaving({ pending: false, error: sentenceOf(answer) });
+    setHeldId(null);
+    letGo(engine, answer);
+  }, [answer, engine]);
 
   /** What the dialog's create came to in the engine, with its saved line. */
   const sent = useCallback(
     (saved: () => void) => (state: WriteState) => {
-      if (!blocksNewIntent(state)) {
-        answered.current = state.requestId;
-        return;
-      }
-      saidSaved.current = saved;
+      if (blocksNewIntent(state)) saidSaved.current = saved;
       setHeldId(state.requestId);
     },
     [],
@@ -88,17 +92,13 @@ export function useHeldCreate(
           engine={engine}
           state={held}
           confirm={messages.label('label.held.create.abandon')}
-          onAnswered={(answer, failure) => {
-            // Answered either way: the dialog's own refusal line is over,
-            // unless a retry the store refused says its own, as a save does.
-            const refused =
-              isViewWriteError(failure) && !blocksNewIntent(failure.state);
-            if (refused) sent(saidSaved.current)(failure.state);
-            setSaving({
-              pending: false,
-              error: refused ? toIssue(failure, SAVE_FAILED) : null,
-            });
-            if (answer !== 'landed') return;
+          onAnswered={answered => {
+            // Answered either way: the dialog's own refusal line is over. A
+            // retry the store refused, or an answer another entrance left
+            // under the create's id, is drawn from the ledger at the render
+            // this causes, said as a save's refusal is.
+            setSaving({ pending: false, error: null });
+            if (answered !== 'landed') return;
             setHeldId(null);
             onLanded();
             saidSaved.current();
@@ -110,9 +110,11 @@ export function useHeldCreate(
       </div>
     ) : undefined;
   // The sentence of an `unknown` is said only while the ledger holds that
-  // create: settled through another entrance, it is over (#8104).
-  const said =
-    !holding && saving.error?.code === `${SAVE_FAILED}.unknown`
+  // create: settled through another entrance, it is over (#8104). A definite
+  // answer the ledger holds is said as it is now.
+  const said = answer
+    ? { ...saving, error: sentenceOf(answer) }
+    : !holding && saving.error?.code === `${SAVE_FAILED}.unknown`
       ? { ...saving, error: null }
       : saving;
   return { saving: said, setSaving, holding, sent, heldLine };
