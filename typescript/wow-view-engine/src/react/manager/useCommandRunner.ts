@@ -325,10 +325,11 @@ export function useCommandRunner(
     [definitionId, engine],
   );
 
-  // Nothing subscribes to the ledger, so what a row draws may be a render
-  // old: another entrance may have settled its write, or retried it into
-  // another answer, since (#8104). A recovery acts only on the very state
-  // the ledger holds for the key now; on any other it draws the row again.
+  // A row is drawn from the ledger's snapshot (`usePendingWrites`), but a
+  // press may come between a move and its redraw: another entrance may have
+  // settled its write, or retried it into another answer, since (#8104). A
+  // recovery acts only on the very state the ledger holds for the key now;
+  // on any other it draws the row again.
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const drawnIsHeld = useCallback(
     (key: string, state: WriteState): boolean => {
