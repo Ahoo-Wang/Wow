@@ -358,6 +358,100 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
             }
         }
 
+    @Test
+    fun `a table dropped before its grants are read refuses no type and leaves the chunk unknown, not thrown`() =
+        withAccount(mapOf(ORDER to ALL, REFUND to "SELECT, UPDATE")) { account ->
+            runBlocking {
+                // Refund lacks INSERT, so PostgreSQL refuses the group's statement for a privilege (42501); refund's
+                // table is dropped as its grants' read, the first, is prepared, which then finds no table.
+                val kinds = mutableListOf<String>()
+                val dropping = recording(account.dataSource, kinds) { kind ->
+                    if (kind == GRANTS && kinds.count { it == GRANTS } == 1) {
+                        account.admin("DROP TABLE ${account.schema}.${logOf(REFUND)}")
+                    }
+                }
+                val log = account.open(Ddl.VALIDATE, dropping)
+                val group = listOf(stream(refund.ref("t", "x"), 1), stream(order.ref("t", "a"), 1))
+
+                val outcomes = log.appendAll(group.map { Append.of(it) })
+
+                val sent = kinds.toList()
+                outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $sent")
+                    .isEqualTo(listOf("Unknown", "Unknown"))
+                outcomes.forEach { it.deniedState().assert().isEqualTo(INSUFFICIENT_PRIVILEGE) }
+                sent.assert().isEqualTo(listOf(GROUP, GRANTS, GRANTS))
+                account.exists(REFUND).assert().isFalse()
+                account.rows(ORDER).assert().isEqualTo(0)
+            }
+        }
+
+    @Test
+    fun `INSERT revoked on a table made again after a 42P01 refuses an append alone, naming INSERT`() =
+        withAccount(mapOf(REFUND to ALL)) { account ->
+            runBlocking {
+                val kinds = mutableListOf<String>()
+                val log = account.open(Ddl.AUTO, remadeRevoked(account, kinds))
+
+                val alone = assertThrows<IllegalStateException> {
+                    runBlocking { log.append(stream(refund.ref("t", "x"), 1)) }
+                }
+
+                alone.message.assert().describedAs("statements $kinds").isEqualTo(lacking(REFUND))
+                kinds.assert().isEqualTo(listOf(ALONE, ALONE, GRANTS))
+                account.rows(REFUND).assert().isEqualTo(0)
+            }
+        }
+
+    @Test
+    fun `INSERT revoked on a table made again after a 42P01 refuses a group of one stream, naming INSERT`() =
+        withAccount(mapOf(REFUND to ALL)) { account ->
+            runBlocking {
+                val kinds = mutableListOf<String>()
+                val log = account.open(Ddl.AUTO, remadeRevoked(account, kinds))
+
+                val outcomes = log.appendAll(listOf(Append.of(stream(refund.ref("t", "x"), 1))))
+
+                outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $kinds")
+                    .isEqualTo(listOf("Unwritable"))
+                (outcomes.single() as AppendOutcome.Unwritable).cause.message.assert().isEqualTo(lacking(REFUND))
+                kinds.assert().isEqualTo(listOf(ALONE, ALONE, GRANTS))
+                account.rows(REFUND).assert().isEqualTo(0)
+            }
+        }
+
+    /**
+     * [account]'s connections, which add to [kinds] the statements [recording] tells apart: refund's table is dropped
+     * as the first append statement is prepared (42P01), the store makes it again under `ddl: auto` (the role, given
+     * CREATE on the schema, then owns it), and INSERT on it is revoked from the role as the statement sent again is.
+     */
+    private fun remadeRevoked(account: Account, kinds: MutableList<String>): DataSource {
+        account.admin("GRANT CREATE ON SCHEMA ${account.schema} TO ${account.role}")
+        val table = "${account.schema}.${logOf(REFUND)}"
+        return recording(account.dataSource, kinds) { kind ->
+            if (kind == ALONE) {
+                when (kinds.count { it == ALONE }) {
+                    1 -> account.admin("DROP TABLE $table")
+                    2 -> account.admin("REVOKE INSERT ON TABLE $table FROM ${account.role}")
+                }
+            }
+        }
+    }
+
+    /** The columns of [aggregate]'s log table, quoted and separated by commas, as the admin reads them. */
+    private fun Account.columns(aggregate: String): String =
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery(
+                    "SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) " +
+                        "FROM information_schema.columns WHERE (quote_ident(table_schema) || '.' || " +
+                        "quote_ident(table_name))::regclass = '$schema.${logOf(aggregate)}'::regclass"
+                ).use { rows ->
+                    rows.next()
+                    rows.getString(1)
+                }
+            }
+        }
+
     /** [target], whose connections run [before] when a statement reading the table grants is prepared. */
     private fun onGrantRead(target: DataSource, before: () -> Unit): DataSource =
         onPrepare(target) { sql -> if ("has_any_column_privilege" in sql) before() }

@@ -124,13 +124,6 @@ abstract class PostgresGrantRefusalFixture : PostgresLogFixtures() {
         fun exists(aggregate: String): Boolean =
             query("SELECT to_regclass('$schema.${logOf(aggregate)}') IS NOT NULL") { it.getBoolean(1) }
 
-        /** The columns of [aggregate]'s log table, quoted and separated by commas, as the admin reads them. */
-        fun columns(aggregate: String): String = query(
-            "SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) " +
-                "FROM information_schema.columns WHERE (quote_ident(table_schema) || '.' || " +
-                "quote_ident(table_name))::regclass = '$schema.${logOf(aggregate)}'::regclass"
-        ) { it.getString(1) }
-
         /** The rows of [aggregate]'s log table, as the admin reads them. */
         fun rows(aggregate: String): Int = query("SELECT count(*) FROM $schema.${logOf(aggregate)}") { it.getInt(1) }
 

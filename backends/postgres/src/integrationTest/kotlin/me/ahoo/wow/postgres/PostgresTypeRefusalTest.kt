@@ -172,10 +172,103 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
             listOf(1, 2).forEach { outcomes[it].assertRefusedAs(alone) }
         }
 
-    /** [target] recording each statement its connections prepare, and each plain statement they create. */
-    private class Statements(target: DataSource) {
+    @Test
+    fun `under ddl none tables dropped before two group statements refuse both types and the third commits`(): Unit =
+        runBlocking {
+            // Order's table is dropped as the group's statement is prepared (42P01), which refuses order; refund's as
+            // the statement sent again without order is: the second 42P01 refuses refund, and the third commits cart.
+            val context = PostgresFixture.newContext("refused")
+            PostgresFixture.log(PARTITIONS, context, listOf(ORDER, REFUND, CART))
+            val tables = PostgresEventLogTables(context)
+            val dropping = listOf(ORDER, REFUND).iterator()
+            val counted = Statements(PostgresFixture.dataSource) { sql ->
+                if (GROUP_STATEMENT in sql && dropping.hasNext()) {
+                    admin("DROP TABLE ${tables.aggregate(dropping.next()).log}")
+                }
+            }
+            val options = PostgresEventLogOptions(ddl = Ddl.NONE)
+            val log = PostgresEventLog(counted.dataSource, context, PARTITIONS, options = options)
+                .also { it.createSchema() }
+            val types = listOf(ORDER, REFUND, CART).map { AggregateType(context, it) }
+            val group = types.map { stream(it.ref("t", "a"), 1) }
+
+            val outcomes = log.appendAll(group.map { Append.of(it) })
+
+            val sent = counted.appends()
+            outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $sent")
+                .isEqualTo(listOf("Unwritable", "Unwritable", "Committed"))
+            sent.assert().isEqualTo(listOf(GROUP, GROUP, GROUP))
+            log.read(group[2].ref).toList().single().version.assert().isEqualTo(1)
+            listOf(0, 1).forEach { at ->
+                val alone = assertThrows<IllegalStateException> {
+                    runBlocking { log.append(stream(types[at].ref("t", "z"), 1), null) }
+                }
+                alone.message.assert().contains("does not exist, and the store did not create it")
+                outcomes[at].assertRefusedAs(alone)
+            }
+        }
+
+    @Test
+    fun `a table dropped under a group with a type refused by its name is made again, the refusal kept`(): Unit =
+        runBlocking {
+            // Refund's table is dropped as the group's statement is prepared (42P01): the store makes the tables sure of
+            // again and checks the types again, partition already refused by its name, and the statement sent again
+            // without partition commits the others.
+            val context = PostgresFixture.newContext("refused")
+            PostgresFixture.log(PARTITIONS, context, listOf(ORDER, REFUND))
+            val refundTable = PostgresEventLogTables(context).aggregate(REFUND).log
+            var dropped = false
+            val counted = Statements(PostgresFixture.dataSource) { sql ->
+                if (GROUP_STATEMENT in sql && !dropped) {
+                    dropped = true
+                    admin("DROP TABLE $refundTable")
+                }
+            }
+            val log = PostgresEventLog(counted.dataSource, context, PARTITIONS).also { it.createSchema() }
+            val clashing = AggregateType(context, COUNTERS)
+            val group = listOf(
+                stream(clashing.ref("t", "x"), 1),
+                stream(AggregateType(context, ORDER).ref("t", "a"), 1),
+                stream(AggregateType(context, REFUND).ref("t", "b"), 1),
+            )
+
+            val outcomes = log.appendAll(group.map { Append.of(it) })
+
+            val sent = counted.appends()
+            outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $sent")
+                .isEqualTo(listOf("Unwritable", "Committed", "Committed"))
+            sent.assert().isEqualTo(listOf(GROUP, GROUP))
+            listOf(1, 2).forEach { at -> log.read(group[at].ref).toList().single().version.assert().isEqualTo(1) }
+            val alone = assertThrows<IllegalStateException> {
+                runBlocking { log.append(stream(clashing.ref("t", "z"), 1), null) }
+            }
+            alone.message.assert().contains("would be the log's partition counters table")
+            outcomes[0].assertRefusedAs(alone)
+        }
+
+    /** Runs [sql] as the admin, on a connection of its own. */
+    private fun admin(sql: String) {
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.createStatement().use { it.execute(sql) }
+        }
+    }
+
+    /**
+     * [target] recording each statement its connections prepare, and each plain statement they create; [before] runs
+     * with each prepared statement's text, once recorded, before it is prepared.
+     */
+    private class Statements(target: DataSource, private val before: (String) -> Unit = {}) {
         val sent = ConcurrentLinkedQueue<String>()
         val dataSource: DataSource = proxy(DataSource::class.java, target)
+
+        /** The append statements sent, in order: [GROUP] for a group's of one partition, [ALONE] for a stream's. */
+        fun appends(): List<String> = sent.mapNotNull { sql ->
+            when {
+                GROUP_STATEMENT in sql -> GROUP
+                "WITH current AS" in sql -> ALONE
+                else -> null
+            }
+        }
 
         private fun <T : Any> proxy(type: Class<T>, delegate: T): T = type.cast(
             Proxy.newProxyInstance(
@@ -183,7 +276,10 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
                 arrayOf(type),
                 InvocationHandler { _, method, args ->
                     when (method.name) {
-                        "prepareStatement", "prepareCall" -> sent += args?.firstOrNull() as? String ?: ""
+                        "prepareStatement", "prepareCall" -> (args?.firstOrNull() as? String ?: "").let { sql ->
+                            sent += sql
+                            before(sql)
+                        }
                         "createStatement" -> sent += "createStatement"
                     }
                     val result = try {
@@ -206,6 +302,14 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
     private companion object {
         const val ORDER = "order"
         const val REFUND = "refund"
+        const val CART = "cart"
+
+        /** The kinds of append statement [Statements.appends] tells apart. */
+        const val GROUP = "group"
+        const val ALONE = "alone"
+
+        /** What the statement of a group of one partition starts with ([PostgresEventLogTables.appendGroup]). */
+        const val GROUP_STATEMENT = "WITH input (ord, branch,"
 
         /** The aggregate whose table would take the counter table's name. */
         const val COUNTERS = "partition"
