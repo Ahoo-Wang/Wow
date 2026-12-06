@@ -77,7 +77,10 @@ class UnreadableScheduleRuleExceptionTest {
             .contains("Mars/Olympus")
     }
 
-    /** A region whose rules run out of memory as they are read: a fatal error. */
+    /**
+     * A region whose rules run out of memory as they are read: a fatal error. Registered for the test JVM's life (a
+     * provider cannot be unregistered): a test that reads the rules of every available zone would meet it.
+     */
     private object FatalZone : ZoneRulesProvider() {
         @Suppress("MayBeConst") // Not inlined: reading it initializes the object, which registers the provider.
         val ID = "Wow/Fatal-7537"

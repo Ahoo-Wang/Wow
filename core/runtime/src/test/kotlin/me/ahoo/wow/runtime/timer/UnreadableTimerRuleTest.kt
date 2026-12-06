@@ -312,6 +312,34 @@ class UnreadableTimerRuleTest {
         }
 
     @Test
+    fun `an operator's retry after later times of a coalescing rule came coalesces the parked slot`(): Unit =
+        runBlocking {
+            // d873f3a621's guides: "that slot is sent once". The retried slot is the slot as loaded, caught up as its
+            // misfire says: here the parked slot and the next are counted in skipped, and the latest due is sent.
+            TogglingZone.known = false
+            try {
+                store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID), due = at(FEB)))
+                clock.advance((at(FEB) - clock.millis()).milliseconds + 1.hours)
+                val loaded = held()
+                val runner = runner()
+                runner.startPartition(0)
+                parkedOnceSpent("time zone", loaded)
+                // Retried after 1 March and 1 April came.
+                clock.advance((at("2026-04-02T00:00:00Z") - clock.millis()).milliseconds)
+                TogglingZone.known = true
+                runner.retry(order("o-1")).assert().isEqualTo(1)
+                eventually { held().slot == 4L && held().status == TimerStatus.PENDING }
+                clock.advance(CLAIM * 3)
+                delay()
+                sent.assert().containsExactly(ScheduleContext(held().id, KEY, 3, at("2026-04-01T00:00:00Z"), 2))
+                held().slotDueAt.assert().isEqualTo(at("2026-05-01T00:00:00Z"))
+                entry().assert().isNull()
+            } finally {
+                TogglingZone.known = false
+            }
+        }
+
+    @Test
     fun `a timer cancelled after it was loaded is neither retried, parked nor entered in the ledger`(): Unit =
         runBlocking {
             // main: the rule fails before the claim; nothing is written either. Head: the claim from the row as loaded
@@ -503,7 +531,11 @@ class UnreadableTimerRuleTest {
         eventually { loops.first().rounds >= from + 5 }
     }
 
-    /** A region whose rules this JVM knows only while [known]: a node's time-zone data, before and after an update. */
+    /**
+     * A region whose rules this JVM knows only while [known]: a node's time-zone data, before and after an update.
+     * Registered for the test JVM's life (a provider cannot be unregistered): a test that reads the rules of every
+     * available zone would meet it, failing or running out of memory as [known] and [fatal] say.
+     */
     private object TogglingZone : ZoneRulesProvider() {
         @Suppress("MayBeConst") // Not inlined: reading it initializes the object, which registers the provider.
         val ID = "Wow/Test-7537"

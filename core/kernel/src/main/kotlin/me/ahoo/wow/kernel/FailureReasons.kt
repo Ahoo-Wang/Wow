@@ -145,8 +145,8 @@ internal enum class KernelPhrase {
  * The kernel's own failures, described from their fields: an event the kernel cannot read ([UnreadableEventException],
  * by its name and revision; what it could not read is its cause's), an attempt past its timeout
  * ([HandlerTimeoutException]), and a stored schedule's rule this node cannot step through
- * ([UnreadableScheduleRuleException], by its key and the part that fails, never the rule's text). A name a description does not take (too long, or holding a character a name does not)
- * is left out, the rest kept.
+ * ([UnreadableScheduleRuleException], by its key and the part that fails, never the rule's text). A name a
+ * description does not take (too long, or holding a character a name does not) is left out, the rest kept.
  */
 internal object KernelDescriptions : FailureDescriber {
     override fun describe(failure: Throwable): FailureDescription? = when (failure) {

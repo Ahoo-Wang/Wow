@@ -24,8 +24,10 @@ import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.timer.Timer
+import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
+import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Instant
@@ -62,6 +64,8 @@ class RecurringTimerRunnerTest {
         expiresAfter: Duration? = null,
         pollInterval: Duration = 5.milliseconds,
         lookahead: Duration = 1.seconds,
+        timers: TimerStore = store,
+        firer: TimerFirer = this.firer,
     ): TimerRunner {
         val loop = TimerLoop(
             TimerOptions(
@@ -73,7 +77,7 @@ class RecurringTimerRunnerTest {
             ),
             clock,
         ).also { loops += it }
-        return TimerRunner(SHOP, store, InMemoryFailureLedger(), firer, loop).also { runners += it }
+        return TimerRunner(SHOP, timers, InMemoryFailureLedger(), firer, loop).also { runners += it }
     }
 
     private fun at(text: String): Long = Instant.parse(text).toEpochMilli()
@@ -129,6 +133,46 @@ class RecurringTimerRunnerTest {
         held().slotDueAt.assert().isEqualTo(at("2026-06-01T00:00:00Z"))
         held().skipped.assert().isEqualTo(0L)
     }
+
+    @Test
+    fun `a coalescing timer whose send outlasts its next time moves on from the time after the send`(): Unit =
+        runBlocking {
+            // Its next slot is stepped to again once the slot was sent, from the later now (#7537): not the slot read
+            // before the claim (1 March), which came during the send.
+            val settled = CopyOnWriteArrayList<Timer>()
+            val timers = object : TimerStore by store {
+                override suspend fun settle(changes: List<TimerChange>): List<Boolean> =
+                    store.settle(changes).also { won ->
+                        changes.zip(won).forEach { (change, took) ->
+                            if (took && change.next.status == TimerStatus.PENDING && change.next.outcome != null) {
+                                settled += change.next
+                            }
+                        }
+                    }
+            }
+            val slow = TimerFirer { timer ->
+                sent += timer.context
+                if (timer.slot == 1L) {
+                    // The send of 1 February returns on 2 April: 1 March and 1 April came meanwhile.
+                    moveTo("2026-04-02T00:00:00Z")
+                }
+                TimerOutcomes.COMMITTED
+            }
+            store.put(timer(MONTHLY))
+            moveTo("2026-02-01T01:00:00Z")
+            runner(timers = timers, firer = slow).startPartition(0)
+            eventually { held().slot == 4L && held().status == TimerStatus.PENDING }
+            settled.first().let {
+                it.slot.assert().isEqualTo(3L)
+                it.slotDueAt.assert().isEqualTo(at("2026-04-01T00:00:00Z"))
+                it.skipped.assert().isEqualTo(1L)
+            }
+            sent.map { it.slot to it.due }.assert().containsExactly(
+                1L to at("2026-02-01T00:00:00Z"),
+                3L to at("2026-04-01T00:00:00Z"),
+            )
+            held().slotDueAt.assert().isEqualTo(at("2026-05-01T00:00:00Z"))
+        }
 
     @Test
     fun `a catching-up timer sends each slot it missed in turn`(): Unit = runBlocking {

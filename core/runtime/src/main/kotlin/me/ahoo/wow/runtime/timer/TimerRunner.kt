@@ -94,9 +94,10 @@ import kotlin.time.TimeSource
  * [UnreadableScheduleRuleException]) is a failed attempt like any technical failure: the timer, claimed first, stays
  * PENDING at its slot as loaded, due again after [TimerOptions.retry]'s backoff, and is parked only once its attempts
  * are spent, with a reason naming its schedule's key and the part that fails. A node that reads the rule, owning the
- * partition by then (a rolling upgrade), sends the slot within those attempts with no operator; after the park an
- * operator's [retry] runs them again. A timer cancelled or rescheduled since it was loaded fails the claim and is
- * neither retried, parked nor entered in the ledger.
+ * partition by then (a rolling upgrade), fires it within those attempts with no operator; after the park an
+ * operator's [retry] runs them again. Either way the slot as loaded is then sent, or coalesced or expired as its
+ * rule's misfire and [TimerOptions.expiresAfter] say. A timer cancelled or rescheduled since it was loaded fails the
+ * claim and is neither retried, parked nor entered in the ledger.
  *
  * At least once, applied once: a crash after sending and before writing sends the timer again, and its target finds
  * the request id committed already.
@@ -118,12 +119,14 @@ class TimerRunner(
      * When a retry on a rule this node cannot step through is logged at WARN again, by the part of the rule that
      * fails; a test's seam, to run its interval on a clock of its own.
      */
+    @Volatile
     internal var unreadableWarnings: RepeatedWarnings = RepeatedWarnings()
 
     /**
      * How a recurring timer's next slot is stepped to once its slot was sent ([ScheduleSlots.afterFired]); a test's
      * seam, to make the step after a send fail where no rule does.
      */
+    @Volatile
     internal var stepAfterSend: (Timer, Long) -> Timer? = ScheduleSlots::afterFired
 
     /** What the ledger parks this context's targets under: its [TimerOptions.PARKED_SUBSCRIPTION]. */
@@ -428,7 +431,7 @@ class TimerRunner(
      * [timer]'s next slot once its slot was sent at [now]: [probe], the slot after it as read before the claim
      * ([slotsOf]), unless its rule coalesces, which steps again from [now] to the latest time due
      * ([ScheduleSlots.afterFired]). Should that step fail, which no rule the probe read reaches, the probe's slot it is:
-     * a timer whose slot was sent is never parked, nor its slot sent again.
+     * a slot this node's attempt sent is never parked by it, nor sent again.
      */
     @Suppress("TooGenericExceptionCaught") // Any failure but a fatal one falls back on the probe's slot.
     private fun nextOf(timer: Timer, now: Long, probe: Timer?): Timer? {
