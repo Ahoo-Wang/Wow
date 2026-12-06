@@ -43,7 +43,8 @@ import me.ahoo.wow.manifest.tools.WrittenNode as Node
  * place, a container's elements and values, a reference's content, a polymorphic value's branches.
  *
  * What neither can say passes, named here: a class a writer cannot say the properties of (a serializer of its own,
- * `@JsonValue`, a value class, an `@JsonAnyGetter`'s entries beside its properties), nor anything below it; one read
+ * `@JsonValue`, a value class, an `@JsonAnyGetter`'s entries beside its properties), nor, but where the earlier answer
+ * is kept ([KeptAtMain.DECLARED_VALUES]), anything below it; one read
  * otherwise than property by property (a deserializer or a converter of its own, a delegating creator), which the
  * writer writes whole and cannot see into. One whose reader Jackson refuses to build reads nothing in the model either,
  * and passes until the schema check tells it apart from one read whole and refuses it: Jackson fails every read of it.
@@ -161,6 +162,13 @@ internal object UnwrittenReads {
          * `@JsonSubTypes` lists ([PolymorphicTypes.subtypesOf]); not those a type inherits from a supertype's listing.
          */
         OWN_SUBTYPES,
+
+        /**
+         * Below a value its class writes as another object ([WrittenNode.Declared]: its `@JsonValue`, its class's
+         * converter), which the model describes nothing below, the walk goes as it went before: below what that
+         * object writes, as its serializer hands the visit on, each value as a declared type's.
+         */
+        DECLARED_VALUES,
     }
 
     /** A value [writer] leaves out, at its payload's [label]: the path to it and what reads it. */
@@ -256,7 +264,20 @@ internal object UnwrittenReads {
                         walk(models.of(argument, StateJson.mapper, writer.reader), path)
                     }
                 }
-                is Node.Scalar, is Node.Enum, is Node.Tree, is Node.Declared -> Unit
+                is Node.Declared -> if (KeptAtMain.DECLARED_VALUES in kept) declaredValueAt(node, path)
+                is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+            }
+        }
+
+        /**
+         * A value of [node]'s type, which its class writes as another object (its `@JsonValue`, its class's converter),
+         * at [path]: below what that object writes, as its serializer hands the visit on ([declaredWritesOf]), each
+         * value as a declared type's, the type held from here ([declaredTypes]).
+         */
+        private fun declaredValueAt(node: Node.Declared, path: String) {
+            if (models.of(node.type, StateJson.mapper, writer.reader).root != node) return
+            holding(node.type) {
+                declaredWritesOf(node.type).forEach { (name, value) -> declaredAt(value, at(path, name)) }
             }
         }
 

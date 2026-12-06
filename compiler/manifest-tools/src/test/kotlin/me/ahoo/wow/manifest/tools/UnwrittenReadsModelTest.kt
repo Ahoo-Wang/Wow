@@ -145,9 +145,9 @@ class UnwrittenReadsModelTest {
          *   declaration (`UrReadable`, `UrHoldsReadable`, `UrHoldsPlainAs`, and `UrContentAs` and `UrOptionalContentAs`,
          *   read so by the list's or the reference's `contentAs`): `main` judged a declaration Jackson neither reads nor
          *   writes;
-         * - a value written as another object (`UrHoldsValued`, a `@JsonValue` returning a bean, whose delegate `main`
-         *   walked; `UrHoldsConverted`, a getter's converter writing a bean as a map, whose declared type `main` walked):
-         *   the model describes nothing below such a value (a declared one), and step 4 decides it;
+         * - a value written as another object by its getter's converter (`UrHoldsConverted`, writing a bean as a map,
+         *   whose declared type `main` walked): the model describes nothing below such a value (a declared one), and
+         *   step 4 decides it;
          * - a class literal (`UrClassOf`), written and read as the class's name, whose argument `main` walked;
          * - a concrete class listing a subtype with no type id (`UrHoldsListedParent`), which Jackson writes as the
          *   value's own class and reads as the declared class only, and an abstract class whose named subtype reads its
@@ -295,8 +295,6 @@ class UnwrittenReadsModelTest {
                 listOf("plain.pin, a constructor parameter of UrPlain"),
                 now = emptyList()
             ),
-            Row(UrHoldsValued::class.java, COMMAND_BODY, listOf("valued.knock.pin, $KNOCK"), emptyList()),
-            Row(UrHoldsValued::class.java, WOW_JSON, listOf("valued.knock.pin, $KNOCK"), emptyList()),
             Row(UrHoldsConverted::class.java, COMMAND_BODY, listOf("knock.pin, $KNOCK"), emptyList()),
             Row(UrHoldsConverted::class.java, WOW_JSON, listOf("knock.pin, $KNOCK"), emptyList()),
             Row(UrClassOf::class.java, COMMAND_BODY, listOf("type.pin, $KNOCK"), emptyList()),
@@ -432,6 +430,13 @@ class UnwrittenReadsModelTest {
             KeptAtMain.OWN_SUBTYPES to listOf(
                 Row(UrPaid::class.java, WOW_JSON, emptyList(), listOf("card<UrVisa>.cvv, a constructor parameter of UrVisa")),
             ),
+            // A `@JsonValue` returning a bean, whose `Knock` reads a parameter no getter writes: nothing below it.
+            KeptAtMain.DECLARED_VALUES to Writer.entries.flatMap {
+                listOf(
+                    Row(UrValued::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
+                    Row(UrHoldsValued::class.java, it, listOf("valued.knock.pin, $KNOCK"), emptyList()),
+                )
+            },
         )
 
         /**

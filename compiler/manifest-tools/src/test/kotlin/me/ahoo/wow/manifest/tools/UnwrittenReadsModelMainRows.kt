@@ -330,14 +330,17 @@ internal object UnwrittenReadsModelMainRows {
             // A subtype only the property lists, on the value and on a list's elements.
             Row(UrHoldsListedNote::class.java, it, listOf("purse<UrNote>.knock.pin, $KNOCK")),
             Row(UrHoldsListedNotes::class.java, it, listOf("purses[]<UrNote>.knock.pin, $KNOCK")),
+            // Below a `@JsonValue` returning a bean (`DECLARED_VALUES`, `STEP_4`): walked as the bean writes it.
+            Row(UrValued::class.java, it, listOf("knock.pin, $KNOCK")),
+            Row(UrHoldsValued::class.java, it, listOf("valued.knock.pin, $KNOCK")),
         )
     }
 
     /**
      * The changed rows' fixtures as payloads themselves, where `main` answered differently at the root as well: a
      * concrete class listing a subtype with no type id, an abstract class whose named subtype reads its write-only
-     * value, a sealed type between a union and its leaf, a concrete union with a named subtype, a `@JsonValue` bean, a
-     * listing that names its own supertype back, a class read as that overrides the declared type's write-only setter.
+     * value, a sealed type between a union and its leaf, a concrete union with a named subtype, a listing that names
+     * its own supertype back, a class read as that overrides the declared type's write-only setter.
      */
     val ROOTS: List<Row> = listOf(
         Row(UrNamedParent::class.java, WOW_JSON, listOf("pin, a constructor parameter of UrNamedParent"), emptyList()),
@@ -347,7 +350,6 @@ internal object UnwrittenReadsModelMainRows {
             Row(UrListedParent::class.java, it, listOf("<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
             Row(UrOuter::class.java, it, listOf("<Mid><Leaf>.knock.pin, $KNOCK"), listOf("<Leaf>.knock.pin, $KNOCK")),
             Row(UrFirstBase::class.java, it, listOf("<UrFirstSub>.knock.pin, $KNOCK"), listOf("knock.pin, $KNOCK")),
-            Row(UrValued::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
             Row(UrLoopBase::class.java, it, listOf("THROWS IllegalArgumentException"), listOf("<UrLoopLeaf>.knock.pin, $KNOCK")),
             Row(UrLoopLeaf::class.java, it, listOf("THROWS IllegalArgumentException"), listOf("knock.pin, $KNOCK")),
         )
