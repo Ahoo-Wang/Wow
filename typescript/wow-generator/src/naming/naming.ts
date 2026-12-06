@@ -74,6 +74,32 @@ const RESERVED_WORDS = new Set([
 ]);
 
 /**
+ * The members the language calls on an object without its caller naming
+ * them: a member of a generated client by one of these names would be called
+ * by a conversion or an `await` that never mentions it.
+ *
+ * - `then`: `await client`, or returning the client from an `async`
+ *   function, calls it, and the client is read as a promise that never
+ *   settles;
+ * - `toString`, `valueOf`: converting the client to a primitive calls them
+ *   (`String(client)`, `` `${client}` ``, `client + ''`);
+ * - `toJSON`: `JSON.stringify` calls it on the client and on every object
+ *   that holds it, passing the key as its argument;
+ * - `toLocaleString`: `[client].toLocaleString()` calls it.
+ *
+ * Every generated client's list of names its members never take holds these
+ * (`API_CLIENT_MEMBERS` refuses them, the Manifest clients suffix them), so
+ * the lists cannot drift apart.
+ */
+export const LANGUAGE_CALLED_MEMBERS: readonly string[] = [
+  'then',
+  'toString',
+  'valueOf',
+  'toJSON',
+  'toLocaleString',
+];
+
+/**
  * Tells whether a name is a valid identifier as written.
  *
  * @param name - The candidate
