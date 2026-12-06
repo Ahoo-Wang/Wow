@@ -28,7 +28,10 @@
  *
  * CI runs the suite without the compiler (`--mode compiled` is a local
  * check), so this suite compiles the sources itself, with the plugin and the
- * preset the build uses, and reads what came out.
+ * preset the build uses, and reads what came out. A read the compiler or the
+ * source check cannot see as a render's — one in a `useCallback` the render
+ * calls, under a name nothing follows — is held by a list: outside the
+ * runtime only the named handlers and the hook reach the ledger at all.
  */
 
 import babel from '@rolldown/plugin-babel';
@@ -108,11 +111,28 @@ type FunctionNode = ts.FunctionLikeDeclaration;
 /** The names React renders by: a component's, or a hook's. */
 const RENDERS = /^(?:use[A-Z0-9]|[A-Z])/;
 
-/** Each call made in `body` itself — not in a function nested inside it. */
+/** Hooks that call a function handed to them as the render runs. */
+const RUN_AS_RENDERED = new Set(['useMemo', 'useState', 'useReducer']);
+
+/** Whether `node` is a function a hook calls as the render runs. */
+function runsAsRendered(node: ts.Node): boolean {
+  const call = node.parent;
+  return (
+    ts.isCallExpression(call) &&
+    call.arguments.some(argument => argument === node) &&
+    RUN_AS_RENDERED.has(calleeName(call)?.replace(/^\./, '') ?? '')
+  );
+}
+
+/**
+ * Each call made in `body` itself — not in a function nested inside it,
+ * bar one a hook calls as the render runs (`useMemo`'s), which is the
+ * render's own.
+ */
 function ownCalls(body: ts.Node): ts.CallExpression[] {
   const calls: ts.CallExpression[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isFunctionLike(node)) return;
+    if (ts.isFunctionLike(node) && !runsAsRendered(node)) return;
     if (ts.isCallExpression(node)) calls.push(node);
     ts.forEachChild(node, visit);
   };
@@ -128,25 +148,36 @@ function calleeName(call: ts.CallExpression): string | null {
   return null;
 }
 
+/**
+ * The name a function is called by: its declaration's, its method's or
+ * property's, the `const` it initializes, or the `const` a `useCallback`
+ * hands it to — which is the function itself, called by that name.
+ */
+function boundName(fn: ts.Node): string | null {
+  if (ts.isFunctionDeclaration(fn)) return fn.name?.text ?? null;
+  if (ts.isMethodDeclaration(fn) && ts.isIdentifier(fn.name))
+    return fn.name.text;
+  let at = fn.parent;
+  if (
+    ts.isCallExpression(at) &&
+    at.arguments[0] === fn &&
+    calleeName(at)?.replace(/^\./, '') === 'useCallback'
+  )
+    at = at.parent;
+  if (
+    (ts.isVariableDeclaration(at) || ts.isPropertyAssignment(at)) &&
+    ts.isIdentifier(at.name)
+  )
+    return at.name.text;
+  return null;
+}
+
 /** Every function in `file`, with the name it is bound to where it has one. */
 function functionsOf(file: ts.SourceFile): [string, FunctionNode][] {
   const found: [string, FunctionNode][] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isFunctionDeclaration(node) && node.name)
-      found.push([node.name.text, node]);
-    else if (
-      ts.isVariableDeclaration(node) &&
-      ts.isIdentifier(node.name) &&
-      node.initializer &&
-      (ts.isArrowFunction(node.initializer) ||
-        ts.isFunctionExpression(node.initializer))
-    )
-      found.push([node.name.text, node.initializer]);
-    else if (ts.isFunctionLike(node) && !ts.isFunctionDeclaration(node)) {
-      const parent = node.parent;
-      if (!ts.isVariableDeclaration(parent))
-        found.push(['(anonymous)', node as FunctionNode]);
-    }
+    if (ts.isFunctionLike(node))
+      found.push([boundName(node) ?? '(anonymous)', node as FunctionNode]);
     ts.forEachChild(node, visit);
   };
   visit(file);
@@ -195,8 +226,12 @@ function ledgerReaders(
 
 /** Whether `fn` is a module's own: a declaration or a `const` at its top. */
 function declaredAtTop(fn: FunctionNode): boolean {
-  const statement = ts.isFunctionDeclaration(fn) ? fn : fn.parent.parent.parent; // initializer → declaration → list → statement
-  return ts.isSourceFile(statement.parent);
+  if (ts.isFunctionDeclaration(fn)) return ts.isSourceFile(fn.parent);
+  const declaration = fn.parent; // initializer → declaration → list → statement
+  return (
+    ts.isVariableDeclaration(declaration) &&
+    ts.isSourceFile(declaration.parent.parent.parent)
+  );
 }
 
 /** The local name `react/compiler-runtime`'s cache is imported as, if any. */
@@ -302,6 +337,73 @@ function renderReads(
   return { compiled, reads };
 }
 
+/**
+ * Where `node` sits, by the functions around it that have a name, outermost
+ * first: `useCommandRunner > held` for a read in the runner's `held`.
+ */
+function siteOf(node: ts.Node): string {
+  const names: string[] = [];
+  for (let at = node.parent; at; at = at.parent) {
+    const name = ts.isFunctionLike(at) ? boundName(at) : null;
+    if (name) names.unshift(name);
+  }
+  return names.join(' > ') || '(module)';
+}
+
+/**
+ * Every place in `file` that reaches the ledger: a `pendingWrites` read off
+ * anything, however it is spelt, or `ledgerOf` named.
+ */
+function ledgerSites(file: ts.SourceFile): string[] {
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    const reaches =
+      (ts.isPropertyAccessExpression(node) &&
+        node.name.text === 'pendingWrites') ||
+      (ts.isElementAccessExpression(node) &&
+        ts.isStringLiteralLike(node.argumentExpression) &&
+        node.argumentExpression.text === 'pendingWrites') ||
+      (ts.isBindingElement(node) &&
+        (node.propertyName ?? node.name).getText() === 'pendingWrites') ||
+      (ts.isIdentifier(node) &&
+        node.text === 'ledgerOf' &&
+        !ts.isImportSpecifier(node.parent));
+    if (reaches) found.push(`${relative(SRC, file.fileName)}: ${siteOf(node)}`);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
+/** Every source file under `dir`, the vendored ones included. */
+function allSources(dir: string): string[] {
+  return readdirSync(dir).flatMap(entry => {
+    const path = join(dir, entry);
+    if (statSync(path).isDirectory()) return allSources(path);
+    return /\.tsx?$/.test(entry) ? [path] : [];
+  });
+}
+
+/**
+ * The only places outside the runtime that reach the ledger (#8104). Each is
+ * an event handler, an effect's or a command's — run after the render it was
+ * drawn in, so it asks the ledger as it is then — bar `usePendingWrites`,
+ * the one way a render reads it. A read anywhere else, a `useCallback` or a
+ * `useMemo` a render calls included, is a render the compiler may draw from
+ * a ledger long moved: it goes through the hook instead.
+ */
+const LEDGER_SITES = [
+  'react/manager/useCommandRunner.ts: useCommandRunner > execute',
+  'react/manager/useCommandRunner.ts: useCommandRunner > held',
+  'react/pendingWrites.ts: usePendingWrites',
+  'react/useSaveCommands.ts: shownFirst',
+  'react/useSaveCommands.ts: useOwnSaveCommands > abandon',
+  'react/useWorkbench.ts: useWorkbench > request',
+  'react/writes.ts: letGo',
+  'ui/workbench/HeldWrite.tsx: HeldWrite > drawn',
+  'ui/workbench/HeldWrite.tsx: HeldWrite > retry',
+];
+
 describe('the ledger as the published bundle draws it (#8104)', () => {
   it('is cached by the compiler when a render reads it directly or through a helper', async () => {
     // The shapes reader 8 found in the bundle (R8-1): `useHeldCreate`'s
@@ -376,5 +478,40 @@ describe('the ledger as the published bundle draws it (#8104)', () => {
         'usePendingWrites',
       ]),
     );
+  });
+
+  it('is reached outside the runtime only by the named handlers and the hook', () => {
+    const sites = allSources(SRC)
+      .filter(path => !path.startsWith(join(SRC, 'runtime')))
+      .flatMap(path => ledgerSites(parse(readFileSync(path, 'utf8'), path)));
+
+    expect([...new Set(sites)].sort()).toEqual(LEDGER_SITES);
+  });
+
+  it('names a read a render makes through a useCallback or a useMemo by where it is', () => {
+    // Reader 9's shapes (R9-1): neither is a handler of the list above, and
+    // both run as the hook renders.
+    const id = join(SRC, 'ui/fixture-hook-read.tsx');
+    const code = `
+      import { useCallback, useMemo } from 'react';
+      export function useHeld(engine, id) {
+        const read = useCallback(at => engine.pendingWrites().get(at), [engine]);
+        const all = useMemo(() => new Map(engine.pendingWrites()), [engine]);
+        const onPress = () => engine['pendingWrites']().get(id);
+        return [read(id), all.get(id), onPress];
+      }
+    `;
+
+    expect(ledgerSites(parse(code, id))).toEqual([
+      'ui/fixture-hook-read.tsx: useHeld > read',
+      'ui/fixture-hook-read.tsx: useHeld',
+      'ui/fixture-hook-read.tsx: useHeld > onPress',
+    ]);
+    expect(
+      sourceRenderReads(code, id, new Set()).map(({ fn, call }) => [fn, call]),
+    ).toEqual([
+      ['useHeld', 'engine.pendingWrites()'],
+      ['useHeld', 'read(id)'],
+    ]);
   });
 });
