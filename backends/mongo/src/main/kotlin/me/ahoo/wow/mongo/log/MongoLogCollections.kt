@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo.log
 
+import com.mongodb.MongoCommandException
 import com.mongodb.MongoException
 import com.mongodb.ReadConcern
 import com.mongodb.WriteConcern
@@ -137,13 +138,43 @@ internal class MongoLogCollections(
     /**
      * The collection of [type] for an append: [of], after its unique keys are made sure of under `ddl: none`
      * ([MongoUniqueKeys]), within the store's operation timeout. The keys come first, so a collection refused for
-     * them is not recorded in the registry.
+     * them is not recorded in the registry. A type whose collection would take the partition counters' name is refused
+     * before either, by its name alone. An action the store's account may not take while making sure of the
+     * collection (`13`, `Unauthorized`: a format claimed or read, an index created or listed, a collection sharded) is
+     * refused, naming the collection and what MongoDB refused: nothing of an append has been sent yet.
      */
     fun writable(type: AggregateType): AggregateCollection {
         require(type.context == context) { "$type is not in context $context." }
+        val name = logNameOf(type.name)
+        check(name != countersName) { countersClash(type.name, name) }
         keys.beforeWrite(unensuredLogOf(type.name))
-        return of(type.name)
+        return try {
+            of(type.name)
+        } catch (denied: MongoException) {
+            if (denied.code != MongoFailures.UNAUTHORIZED) throw denied
+            throw IllegalStateException(
+                "The store's account may not make sure of the log collection $name of the aggregate ${type.name} in " +
+                    "$context (MongoDB answered ${refusedCommandOf(denied)} with ${denied.code}, Unauthorized): " +
+                    "under ddl ${ddl.name.lowercase()} the store makes sure of a collection before its first append. " +
+                    "Grant the store's account that action, or make the collection with an account that has it.",
+                denied,
+            )
+        }
     }
+
+    /**
+     * The command MongoDB refused in [denied], as its error message names it (`... to execute command { createIndexes:
+     * ...`), else "a command": the message itself also holds the session and the time left, which differ from call to
+     * call, so a refusal does not quote it.
+     */
+    private fun refusedCommandOf(denied: MongoException): String =
+        (denied as? MongoCommandException)?.errorMessage?.let { REFUSED_COMMAND.find(it)?.groupValues?.get(1) }
+            ?: "a command"
+
+    /** Why [aggregate], whose log collection would be [name], has none: [name] is the partition counters'. */
+    private fun countersClash(aggregate: String, name: String): String =
+        "The log collection $name of the aggregate $aggregate in $context would be the log's partition counters " +
+            "collection, so the aggregate cannot have one. Rename the aggregate."
 
     /**
      * Why a seal may not write into the collections [names] under `ddl: none`: the refusal of the first that does not
@@ -194,9 +225,7 @@ internal class MongoLogCollections(
     private fun ensure(aggregate: String): AggregateCollection {
         val collection =
             AggregateCollection(aggregate, MongoNames.of(PREFIX, context, aggregate), database, appendMillis, context)
-        require(collection.name != countersName) {
-            "The aggregate $aggregate of $context would take the name of the log's partition counters."
-        }
+        require(collection.name != countersName) { countersClash(aggregate, collection.name) }
         MongoFormat.claim(database, collection.name, FORMAT, ddl)
         val log = collection.log
         INDEXES.forEach { MongoFormat.index(log, it, ddl) }
@@ -349,6 +378,9 @@ internal class MongoLogCollections(
             .also { registered = it }
 
     private companion object {
+        /** The name of the command an `Unauthorized` error message says the account may not execute. */
+        val REFUSED_COMMAND = Regex("""execute command \{ *"?(\w+)"?""")
+
         /**
          * A log collection's indexes, its two unique keys: the version key (one entry an aggregate and version) and
          * the request key (one request a tenant). Placeholders have no version and no request: the keys cover the
