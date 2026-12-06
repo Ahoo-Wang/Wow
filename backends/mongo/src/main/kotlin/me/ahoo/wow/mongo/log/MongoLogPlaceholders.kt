@@ -17,6 +17,7 @@ import com.mongodb.ErrorCategory
 import com.mongodb.MongoBulkWriteException
 import com.mongodb.MongoException
 import com.mongodb.ReadConcern
+import com.mongodb.ReadPreference
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.InsertManyOptions
 import com.mongodb.client.model.Projections
@@ -62,8 +63,9 @@ import kotlin.time.TimeSource
  * insert's attempts, past which none can still apply, and a read that finds nothing at the position; the stream's
  * outcome, refused or unknown, is no ground. There the placeholder only lets the tails pass; in its own collection it
  * also takes the position, so a stream that lands late meets a duplicate key. So a placeholder that does not move is
- * left to the tail, which waits at it, as is any placeholder no other collection takes. An append moves none, its round trips staying as they are: it leaves them
- * to the tail, which moves them once its append's timeout has passed since the refusal. A seal, which must reach every
+ * left to the tail, which waits at it, as is any placeholder no other collection takes. An append moves none, its
+ * round trips staying as they are: it leaves them to the tail, which moves them once its append's timeout has passed
+ * since the refusal. A seal, which must reach every
  * collection its block names, keeps the block listed. Each refusal warns, naming the collection and the grant, and
  * none ends a tail.
  *
@@ -429,7 +431,7 @@ internal class MongoLogPlaceholders(
         }
         val id = positionId(partition, sequence)
         val found = try {
-            collection.log.withReadConcern(ReadConcern.LOCAL)
+            collection.log.withReadConcern(ReadConcern.LOCAL).withReadPreference(ReadPreference.primary())
                 .find(Filters.and(Filters.eq(PARTITION, partition), Filters.eq(ID, id)))
                 .projection(Projections.include(ID))
                 .first()

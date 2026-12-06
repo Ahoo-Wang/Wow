@@ -229,8 +229,9 @@ internal class MongoLogAppender(
             if (warned == null || warned.elapsedNow() >= UNGRANTED_REPEAT) {
                 ungrantedWarned[collection.name] = TimeSource.Monotonic.markNow()
                 logger.warn {
+                    // The code alone: the server's message may quote the command, the stream's events with it.
                     "The store's account may not insert into the log collection ${collection.name} (code " +
-                        "${failure.code}: ${failure.message}): each append into it is answered unknown, since the " +
+                        "${failure.code}): each append into it is answered unknown, since the " +
                         "refusal may hide an earlier attempt that was applied, and its command by whether its stream " +
                         "is in the log. Grant the store's account insert on ${collection.name}."
                 }

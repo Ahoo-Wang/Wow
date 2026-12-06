@@ -116,7 +116,7 @@ class MongoLogInsertGrantTest {
                 // which settled it, so the partition's lane holds no entry for it, however many appends were refused.
                 granted.documents(ORDER).count { it.getString(MongoEventLog.GAP) == MongoEventLog.GAP_UNKNOWN }
                     .assert().isEqualTo(5)
-                logged().count { "(code 13:" in it && collectionOf(REFUND) in it }.assert().isEqualTo(1)
+                logged().count { "(code 13)" in it && collectionOf(REFUND) in it }.assert().isEqualTo(1)
             }
             granted.grantInsert(REFUND)
             runBlocking { log.append(stream(REFUND, "r-2")) }.assert().isInstanceOf(AppendOutcome.Committed::class.java)

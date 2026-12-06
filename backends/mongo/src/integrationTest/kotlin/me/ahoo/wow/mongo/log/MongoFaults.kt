@@ -98,6 +98,9 @@ private class Faulty(
 
     override fun withReadConcern(readConcern: ReadConcern) = Faulty(real.withReadConcern(readConcern), faults)
 
+    override fun withReadPreference(readPreference: ReadPreference) =
+        Faulty(real.withReadPreference(readPreference), faults)
+
     override fun withTimeout(timeout: Long, timeUnit: TimeUnit) = Faulty(real.withTimeout(timeout, timeUnit), faults)
 
     override fun insertMany(documents: List<Document>, options: InsertManyOptions): InsertManyResult {

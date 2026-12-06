@@ -338,7 +338,8 @@ internal class MongoLogGroupAppender(
             null
         }
         var written = false
-        val missing = ArrayList<Member>()
+        var landedAny = false
+        val missing = LinkedHashSet<Member>()
         val outcomes = members.map { member ->
             val landed = try {
                 read?.contains(member.index) ?: landed(collection, member, deadline)
@@ -351,14 +352,18 @@ internal class MongoLogGroupAppender(
             }
             if (landed) {
                 written = true
+                landedAny = true
                 member to outcomeOf(collection, member, null, gaps, deadline)
             } else {
                 missing += member
                 member to null
             }
         }
-        if (thrown != null && !written && !MongoFailures.wroteNothing(thrown)) {
-            return members.map { it to unknown(it, thrown, gaps) }
+        // A failed read leaves its own member unknown and shows nothing landed: the others are unknown too.
+        if (thrown != null && !landedAny && !MongoFailures.wroteNothing(thrown)) {
+            return outcomes.map { (member, outcome) ->
+                if (member in missing) member to unknown(member, thrown, gaps) else member to outcome
+            }
         }
         missing.forEach { gaps.add(it, GAP_FAILED) }
         if (thrown != null && !written) throw thrown

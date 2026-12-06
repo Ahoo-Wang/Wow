@@ -38,6 +38,7 @@ import org.bson.BsonString
 import org.bson.Document
 import org.bson.codecs.configuration.CodecConfigurationException
 import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -78,8 +79,8 @@ class MongoAppendAppliedTest : MongoLogFixtures() {
     private fun streams(documents: List<Document>) = documents.none { it.containsKey(MongoEventLog.GAP) }
 
     /**
-     * [context]'s log of one partition whose next insert of streams, once [Armed.on], runs as [applied] says, then fails
-     * with [failure]: the retry's refusal after a first attempt that was applied, or an attempt that wrote nothing.
+     * [context]'s log of one partition whose next insert of streams, once [Armed.on], runs as [applied] says, then
+     * fails with [failure]: the retry's refusal after a first attempt that was applied, or an attempt that wrote nothing.
      */
     private fun logOf(context: String, armed: Armed, applied: Boolean, failure: () -> RuntimeException): MongoEventLog {
         val client: MongoClient = faulty(
@@ -241,30 +242,43 @@ class MongoAppendAppliedTest : MongoLogFixtures() {
     fun `a cut group refused unproven, nothing landed, answers each stream unknown, none tried again`(): Unit =
         runBlocking {
             // Main threw it, and the kernel compensated each command; none is appended again alone behind an attempt
-            // the read may have missed, and none is thrown.
-            val context = MongoLogFixture.newContext()
-            val order = AggregateType(context, "order")
-            val armed = Armed()
-            val inserts = AtomicInteger()
-            val client = faulty(
-                many = { documents, insert ->
-                    if (streams(documents) && armed.on) inserts.incrementAndGet()
-                    if (streams(documents) && armed.fire()) throw unauthorized()
-                    insert(documents)
-                },
-            ) { document, insert ->
-                if (streams(listOf(document)) && inserts.get() > 0) inserts.incrementAndGet()
-                insert()
+            // the read may have missed, and none is thrown. A member whose read fails shows nothing landed either.
+            val rows = mapOf("every read answers" to 0, "the group's read and its first member's fail" to 2)
+            rows.forEach { (row, fails) ->
+                val context = MongoLogFixture.newContext()
+                val order = AggregateType(context, "order")
+                val armed = Armed()
+                val cut = AtomicBoolean()
+                val inserts = AtomicInteger()
+                val reads = AtomicInteger()
+                val client = faulty(
+                    many = { documents, insert ->
+                        if (streams(documents)) inserts.incrementAndGet()
+                        if (streams(documents) && armed.fire()) {
+                            cut.set(true)
+                            throw unauthorized()
+                        }
+                        insert(documents)
+                    },
+                    find = {
+                        if (cut.get() && reads.incrementAndGet() <= fails) throw MongoException("read failed")
+                    },
+                ) { document, insert ->
+                    if (streams(listOf(document))) inserts.incrementAndGet()
+                    insert()
+                }
+                val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
+                val group = listOf("a", "b", "c").map { large(stream(it, 1, aggregate = order)) }
+                armed.on = true
+
+                log.appendAll(group.map { Append.of(it) })
+                    .forEach { it.assert().describedAs(row).isInstanceOf(AppendOutcome.Unknown::class.java) }
+
+                inserts.get().assert().describedAs("$row: inserts of streams").isEqualTo(1)
+                group.forEach { stream ->
+                    log.readEntries(stream.ref, 1, 1).toList().assert().describedAs(row).isEmpty()
+                }
             }
-            val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
-            val group = listOf("a", "b", "c").map { large(stream(it, 1, aggregate = order)) }
-            armed.on = true
-
-            log.appendAll(group.map { Append.of(it) })
-                .forEach { it.assert().isInstanceOf(AppendOutcome.Unknown::class.java) }
-
-            inserts.get().assert().describedAs("inserts of streams").isEqualTo(1)
-            group.forEach { stream -> log.readEntries(stream.ref, 1, 1).toList().assert().isEmpty() }
         }
 
     @Test
