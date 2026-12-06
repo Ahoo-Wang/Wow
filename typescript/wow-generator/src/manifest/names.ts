@@ -12,7 +12,11 @@
  */
 
 import { GeneratorError } from '../api/errors';
-import { toTypeIdentifier, uniqueParameterName } from '../naming/naming';
+import {
+  LANGUAGE_CALLED_MEMBERS,
+  toTypeIdentifier,
+  uniqueParameterName,
+} from '../naming/naming';
 import {
   type ManifestAggregate,
   type ManifestContext,
@@ -390,16 +394,23 @@ export function classMembers(
 }
 
 /**
- * The members of a generated `<Context>Client` besides its aggregates'. A
- * member `then` would make the client a thenable, which `await` would read
- * as a promise: every generated class reserves it.
+ * The members of a generated `<Context>Client` besides its aggregates'. Every
+ * generated class reserves the members the language calls on it without its
+ * caller naming them (`LANGUAGE_CALLED_MEMBERS`): a member `then` would make
+ * the client a thenable, which `await` would read as a promise, and one named
+ * `toString`, `valueOf`, `toJSON` or `toLocaleString` would be called by a
+ * conversion of the client to a string or to JSON.
  */
 export const CONTEXT_CLIENT_MEMBERS = [
   'commands',
   'routes',
   'constructor',
-  'then',
+  ...LANGUAGE_CALLED_MEMBERS,
 ];
 
 /** The members of a generated `<Context>Routes` besides its routes' methods. */
-export const ROUTES_CLIENT_MEMBERS = ['routes', 'constructor', 'then'];
+export const ROUTES_CLIENT_MEMBERS = [
+  'routes',
+  'constructor',
+  ...LANGUAGE_CALLED_MEMBERS,
+];

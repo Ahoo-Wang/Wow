@@ -12,7 +12,11 @@
  */
 
 import { GeneratorError } from '../api/errors';
-import { camelCase, isIdentifier } from '../naming/naming';
+import {
+  camelCase,
+  isIdentifier,
+  LANGUAGE_CALLED_MEMBERS,
+} from '../naming/naming';
 import type { Operation } from '@ahoo-wang/fetcher-openapi';
 
 /** Operation extension naming the method an operation generates. */
@@ -34,10 +38,9 @@ export const OPERATION_METHOD_NAME_KEY = 'x-fetcher-method';
  *   of the peer range, keeps each method's executor: every call reads it on
  *   the client and caches a `Map` there, so a method of that name would make
  *   every other one throw. 6.x and 8.x read it nowhere;
- * - `then`: `await client` would call the API, and never settle;
- * - `toString`, `valueOf`, `toJSON`, `toLocaleString`: converting the client
- *   to a string or to JSON would call the API (`String(client)`,
- *   `JSON.stringify(client)`).
+ * - {@link LANGUAGE_CALLED_MEMBERS} (`then`, `toString`, `valueOf`, `toJSON`,
+ *   `toLocaleString`): `await client` or converting the client to a string or
+ *   to JSON would call the API.
  *
  * A name is the user's to choose (`apiClients[tag].methodNames`), so one of
  * these is refused rather than suffixed: the API client's counterpart of the
@@ -49,11 +52,7 @@ export const API_CLIENT_MEMBERS: readonly string[] = [
   'beforeExecute',
   'afterExecute',
   'requestExecutors',
-  'then',
-  'toString',
-  'valueOf',
-  'toJSON',
-  'toLocaleString',
+  ...LANGUAGE_CALLED_MEMBERS,
 ];
 
 /**
