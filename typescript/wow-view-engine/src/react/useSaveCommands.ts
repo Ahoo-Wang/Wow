@@ -28,6 +28,7 @@ import type { SaveAsInput } from '../runtime/viewRuntimeTypes.js';
 import { stopsSave } from '../runtime/dashboard/panels.js';
 import { instanceAbilities, mayCreate } from '../runtime/permissions.js';
 import { useViewRuntime } from './useViewRuntime.js';
+import { usePendingWrites } from './pendingWrites.js';
 import { toIssue } from '../runtime/failure/issues.js';
 import { comparePending } from '../runtime/pending.js';
 import {
@@ -43,6 +44,13 @@ import {
   type RecoveredWrite,
 } from './writes.js';
 import { settleOpenConditions } from './openConditions.js';
+import {
+  errorOf,
+  failedOn,
+  failureOf,
+  shownFirst,
+  type CommandProgress,
+} from './commandProgress.js';
 
 export type { RecoveredWrite } from './writes.js';
 
@@ -192,20 +200,15 @@ export interface SaveCommands {
    * open view is reporting; a caller that has a `WriteState` in hand passes
    * it, because a write can outlive the runtime's report of it — the engine
    * clears a runtime's outcome as it settles whichever write landed last,
-   * and a copy made out of a conflict is a write of its own.
+   * and a copy made out of a conflict is a write of its own. A state the
+   * engine no longer holds as it is — settled, or answered again, through
+   * another entrance — is left alone.
    */
   abandon(write?: WriteState): void;
   /** Resolves a conflict and reports what the choice answered. */
   resolveConflict(choice: ConflictChoice): Promise<RecoveredWrite>;
   can: SaveAbilities;
   state: SaveCommandState;
-}
-
-interface CommandProgress {
-  runtime: ViewRuntime | null;
-  pending: boolean;
-  error: Issue | null;
-  savedAt: number | null;
 }
 
 const IDLE: CommandProgress = {
@@ -227,7 +230,22 @@ export function useSaveCommands(
   engine: ViewEngine,
   runtime: ViewRuntime | null,
 ): SaveCommands {
+  return useOwnSaveCommands(engine, runtime);
+}
+
+/**
+ * {@link useSaveCommands}, keeping in `sent` the request id of every write
+ * its commands left in the ledger. Not exported from the package: the
+ * workbench's switch lets go only of those, and leaves a write the manager
+ * sent through the view to the manager's row (#8104).
+ */
+export function useOwnSaveCommands(
+  engine: ViewEngine,
+  runtime: ViewRuntime | null,
+  sent?: Set<string>,
+): SaveCommands {
   const state = useViewRuntime(runtime);
+  const writes = usePendingWrites(engine);
   // Command state belongs to one view. A workbench reuses this hook across
   // views, so progress and the last failure are tagged with the runtime they
   // came from and read as empty for any other.
@@ -253,6 +271,9 @@ export function useSaveCommands(
       // A replay or a conflict choice: it addresses the outcome that is in
       // the way rather than being stopped by it. See {@link guarded}.
       recovery = false,
+      // A rename, audience change or delete: refused, with a sentence, while
+      // the band shows an outcome the engine holds. See {@link shownFirst}.
+      settleFirst = false,
     ): Promise<T> => {
       const commands = (queue.current ??=
         createCommandQueue<ViewRuntime | null>());
@@ -263,6 +284,11 @@ export function useSaveCommands(
         // earns a `view.write.unknown-pending` refusal, and the header would
         // show it as the failure of a click that was only second — over an
         // outcome the user still has to retry or abandon.
+        const shown = settleFirst ? shownFirst(engine, runtime) : null;
+        if (shown) {
+          setProgress({ ...IDLE, runtime, waits: shown.requestId });
+          return fallback;
+        }
         if (!guarded(runtime, recovery)) return fallback;
         setProgress({ runtime, pending: true, error: null, savedAt: null });
         try {
@@ -277,14 +303,9 @@ export function useSaveCommands(
           }
           return outcome;
         } catch (caught) {
-          const failure = toIssue(caught, code);
           // A workbench reuses this hook across views; another view's command
           // may have taken the slot while this one was in flight.
-          setProgress(current =>
-            current.runtime === runtime
-              ? { runtime, pending: false, error: failure, savedAt: null }
-              : current,
-          );
+          setProgress(failedOn(runtime, caught, failureOf(caught, code, sent)));
           return fallback;
         } finally {
           // A command that outlived its view leaves the next view's state
@@ -297,7 +318,7 @@ export function useSaveCommands(
         }
       });
     },
-    [engine, runtime],
+    [engine, runtime, sent],
   );
 
   const own = progress.runtime === runtime ? progress : IDLE;
@@ -376,6 +397,12 @@ export function useSaveCommands(
   const abandon = useCallback(
     (write?: WriteState) => {
       if (!runtime) return;
+      // Only the very state the caller drew: one that took its request id
+      // since, or was settled through another entrance, is not the caller's
+      // to let go (#8104). The band is drawn from the runtime's report, which
+      // has moved with the ledger already.
+      if (write && engine.pendingWrites().get(write.requestId) !== write)
+        return;
       // Abandoning is the user acting now, not an old callback arriving late,
       // so its outcome takes the slot however it is held.
       try {
@@ -393,10 +420,9 @@ export function useSaveCommands(
         }));
       } catch (caught) {
         setProgress({
+          ...IDLE,
           runtime,
-          pending: false,
           error: toIssue(caught, 'view.abandon.failed'),
-          savedAt: null,
         });
       }
     },
@@ -475,7 +501,7 @@ export function useSaveCommands(
     },
     state: {
       pending: own.pending,
-      error: own.error,
+      error: errorOf(writes, runtime, state?.write ?? null, own),
       write: state?.write ?? null,
       dirty: state?.dirty ?? false,
       blocked: own.pending || blocksNewIntent(state?.write) || hasErrors,
@@ -527,6 +553,9 @@ type Run = <T>(
   code: string,
   command: () => Promise<T>,
   fallback: T,
+  landed?: (outcome: T) => boolean,
+  recovery?: boolean,
+  settleFirst?: boolean,
 ) => Promise<T>;
 
 /**
@@ -545,6 +574,9 @@ function useInstanceWrites(
             'view.rename.failed',
             () => engine.rename(instanceId, title),
             null,
+            undefined,
+            false,
+            true,
           )
         : Promise.resolve(null),
     [engine, instanceId, run],
@@ -556,6 +588,9 @@ function useInstanceWrites(
             'view.changeAudience.failed',
             () => engine.changeAudience(instanceId, audience),
             null,
+            undefined,
+            false,
+            true,
           )
         : Promise.resolve(null),
     [engine, instanceId, run],
@@ -567,6 +602,9 @@ function useInstanceWrites(
             'view.delete.failed',
             () => engine.delete(instanceId).then(() => true),
             false,
+            undefined,
+            false,
+            true,
           )
         : Promise.resolve(false),
     [engine, instanceId, run],

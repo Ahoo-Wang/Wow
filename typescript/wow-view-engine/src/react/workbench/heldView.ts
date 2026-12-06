@@ -162,8 +162,16 @@ export interface HeldCommandsInput extends Pick<
   held: HeldView | null;
   heldRef: { readonly current: HeldView | null };
   hold(next: HeldView | null): void;
-  /** The leave guard's: runs `action` once whatever would be lost is settled. */
+  /**
+   * The leave guard's, for a switch the workbench makes itself: runs
+   * `action` once whatever would be lost is settled.
+   */
   request(action: () => void): void;
+  /**
+   * The leave guard's alone, for a way off through the host's route, which
+   * may decline it: settles only what the reader confirms giving up.
+   */
+  requestOff(action: () => void): void;
   /** A saved view a board handed over, while it is the one opened by id. */
   handedHere: SavedViewTarget | null;
 }
@@ -186,6 +194,7 @@ export function useHeldCommands({
   heldRef,
   hold,
   request,
+  requestOff,
   handedHere,
 }: HeldCommandsInput) {
   // Decided once per render from what is true now, so the controls that
@@ -328,8 +337,8 @@ export function useHeldCommands({
         : (held.dashboardOrigin ?? null)
       : (handedHere?.from ?? null);
   const toDashboard = useCallback(() => {
-    if (board) request(() => onNavigate?.(board.back));
-  }, [board, request, onNavigate]);
+    if (board) requestOff(() => onNavigate?.(board.back));
+  }, [board, requestOff, onNavigate]);
 
   return {
     creatable,

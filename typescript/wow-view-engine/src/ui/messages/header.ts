@@ -37,5 +37,10 @@ export const headerMessages = {
   'label.board-pick.of': '{board} · {definition}',
   'label.board-pick.cancel': 'Cancel',
   'label.board-pick.added': 'Added to “{board}”',
+  'label.board-pick.conflict':
+    'Someone else saved this dashboard first, so the view was not added. Try again.',
+  'label.board-pick.abandon':
+    'This add may already have landed on “{board}”. Abandon it anyway?',
+  'label.board-pick.unlisted': 'A dashboard not in the list',
   'label.editor.pending': '{count} not applied',
 } satisfies Record<string, string>;

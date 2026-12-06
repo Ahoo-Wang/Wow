@@ -44,6 +44,8 @@ export const dashboardMessages = {
   'label.dashboard.choose': 'Choose a dashboard',
   'label.dashboard.opening': 'Opening the dashboard',
   'label.dashboard.write-conflict': 'Someone else saved this dashboard first',
+  'label.dashboard.write-conflict-pending':
+    'Someone else saved this dashboard after your last {action}. Answer that first, then try again.',
   'label.dashboard.scope-refused': 'This page could not narrow this dashboard',
   'label.dashboard.render-hint':
     'The rest of the dashboard still works. Try again to draw this part.',

@@ -63,6 +63,9 @@ export const buildingZhCN = {
   'label.panel.save-owned.description':
     '它会成为「{definition}」的一个视图，可以在工作台里打开；这块面板从此显示那个视图。',
   'label.panel.save-owned.submit': '保存视图',
+  'label.held.create.wait':
+    '它可能已经建好了，所以在重试或放弃它之前，不会以别的标题再保存。',
+  'label.held.create.abandon': '视图可能已经建好了。仍要放弃吗？',
   'label.panel.save-owned.saved': '已另存为视图「{title}」，这块面板改为显示它',
   'label.panel.copy-shared.heading': '复制为共享视图并替换',
   'label.panel.copy-shared.description':

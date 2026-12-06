@@ -627,6 +627,7 @@ export type IssuePath = (string | number)[];
 | `view.title.empty` | 视图需要一个标题。 |
 | `view.title.too-long` | 视图标题最多 {max} 个字。 |
 | `view.write.conflict` | 别人先保存了这个视图。 |
+| `view.write.conflict-pending` | 你上一次 {action} 之后，别人保存了这个视图。先处理它，再试一次。 |
 | `view.write.conflict-unreadable` | 别人先保存了，且最新版本无法读取。 |
 | `view.write.forbidden` | 你不能写这个视图。 |
 | `view.write.in-flight` | 这个视图正在保存，等它结束。 |
@@ -634,6 +635,7 @@ export type IssuePath = (string | number)[];
 | `view.write.not-a-conflict` | 那次写入是 {kind}，不是冲突。 |
 | `view.write.not-found` | 这个视图已不存在。 |
 | `view.write.not-pending` | 那次写入已经结清了。 |
+| `view.write.rejected-pending` | 你上一次 {action} 被拒绝了。先点「知道了」，再试一次。 |
 | `view.write.storage` | 这个浏览器没能把这次修改存下来（存储已满或被禁用）。 |
 | `view.write.unavailable` | 无法连接服务端。 |
 | `view.write.unavailable.server` | 服务端暂时无法处理这次写入：{reason} |

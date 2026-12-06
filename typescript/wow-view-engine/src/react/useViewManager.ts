@@ -157,11 +157,8 @@ export function useViewManager(
 ): ViewManagerController {
   const { all, items, permissions, refresh } = list;
   const preferences = list.preferences.value;
-  const { run, outcomes, pending, held, record, owns } = useCommandRunner(
-    engine,
-    definitionId,
-    refresh,
-  );
+  const { run, outcomes, pending, drawnIsHeld, record, owns } =
+    useCommandRunner(engine, definitionId, refresh);
   // What the moves already queued have submitted; see `move`.
   const optimistic = useRef<PendingOrder | null>(null);
 
@@ -340,7 +337,7 @@ export function useViewManager(
   );
 
   const { retry, abandon, resolveConflict, resubmit, canResubmit } =
-    useRecovery(engine, { run, outcomes, held, record });
+    useRecovery(engine, { run, outcomes, drawnIsHeld, record });
 
   const wording = useDatasetWording(engine, definitionId, permissions);
   const abilities = useMemo<ViewManagerAbilities>(
@@ -388,11 +385,11 @@ function useRecovery(
   {
     run,
     outcomes,
-    held,
+    drawnIsHeld,
     record,
   }: Pick<
     ReturnType<typeof useCommandRunner>,
-    'run' | 'outcomes' | 'held' | 'record'
+    'run' | 'outcomes' | 'drawnIsHeld' | 'record'
   >,
 ) {
   const retry = useCallback(
@@ -402,6 +399,7 @@ function useRecovery(
       // longer the engine's to answer for.
       if (!outcome?.handle) return Promise.resolve(false);
       const { handle, state } = outcome;
+      if (!drawnIsHeld(key, state)) return Promise.resolve(false);
       return run(
         key,
         state.payload,
@@ -411,27 +409,22 @@ function useRecovery(
         // settled this very outcome, and replaying a handle the engine no
         // longer holds would answer the click with an error about a write
         // that is already over.
-        { recovery: true, guard: () => held(key)?.handle === handle },
+        { recovery: true, guard: () => drawnIsHeld(key, state) },
       );
     },
-    [engine, held, outcomes, run],
+    [drawnIsHeld, engine, outcomes, run],
   );
 
   const abandon = useCallback(
     (key: string): void => {
       const outcome = outcomes.get(key);
-      if (!outcome) return;
-      if (outcome.handle) {
-        try {
-          engine.abandonWrite(outcome.handle);
-        } catch {
-          // Already settled. Dropping it is the whole intent, and a row left
-          // showing a message nothing can clear is the only wrong answer.
-        }
-      }
+      if (!outcome || !drawnIsHeld(key, outcome.state)) return;
+      // The ledger holds this very state (`drawnIsHeld`), so the engine has
+      // it to settle.
+      if (outcome.handle) engine.abandonWrite(outcome.handle);
       record(key, null);
     },
-    [engine, outcomes, record],
+    [drawnIsHeld, engine, outcomes, record],
   );
 
   const resolveConflict = useCallback(
@@ -439,6 +432,7 @@ function useRecovery(
       const outcome = outcomes.get(key);
       if (!outcome?.handle || outcome.state.kind !== 'conflict') return false;
       const { handle, state } = outcome;
+      if (!drawnIsHeld(key, state)) return false;
       const landed = await run(
         key,
         state.payload,
@@ -446,7 +440,7 @@ function useRecovery(
         () => engine.resolveConflict(handle, choice),
         // As in `retry`: the conflict may have been settled by the command
         // ahead of this one in the queue.
-        { recovery: true, guard: () => held(key)?.handle === handle },
+        { recovery: true, guard: () => drawnIsHeld(key, state) },
       );
       // Reloading a preference conflict is not the end of it (design/management.md):
       // the stored order and default are read again, and the user's own
@@ -458,7 +452,7 @@ function useRecovery(
         record(key, { state, handle: null, again: outcome.again });
       return landed;
     },
-    [engine, held, outcomes, record, run],
+    [drawnIsHeld, engine, outcomes, record, run],
   );
 
   const resubmit = useCallback(

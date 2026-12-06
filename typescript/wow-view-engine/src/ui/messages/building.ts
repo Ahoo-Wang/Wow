@@ -74,6 +74,10 @@ export const buildingMessages = {
   'label.panel.save-owned.description':
     'It becomes a view of {definition} that can be opened in the workbench, and this panel shows that view from now on.',
   'label.panel.save-owned.submit': 'Save view',
+  'label.held.create.wait':
+    'It may already have been created, so nothing is saved under another title until you try it again or abandon it.',
+  'label.held.create.abandon':
+    'The view may already have been created. Abandon it anyway?',
   'label.panel.save-owned.saved':
     '“{title}” was saved as a view; this panel shows it now',
 

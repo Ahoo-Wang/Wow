@@ -38,7 +38,7 @@ import {
   useFilterEditor,
   type FilterEditorController,
 } from './useFilterEditor.js';
-import { useSaveCommands, type SaveCommands } from './useSaveCommands.js';
+import { useOwnSaveCommands, type SaveCommands } from './useSaveCommands.js';
 import {
   useOpenView,
   type DashboardOpening,
@@ -55,6 +55,7 @@ import { useSwitching } from './workbench/switching.js';
 import { useLeaveGuard, type LeaveGuard } from './workbench/leaveGuard.js';
 import type { NewViewOptions } from './workbench/newView.js';
 import { useReleaseDeleted } from './workbench/releaseDeleted.js';
+import { abandonOwn, useLettingGo } from './workbench/ownOutcomes.js';
 import { useAutoRun } from './workbench/autoRun.js';
 import {
   namedState,
@@ -437,7 +438,10 @@ export function useWorkbench(
     runtime,
   });
   const refresh = useAutoRefresh(runtime);
-  const commands = useSaveCommands(engine, runtime);
+  // The request ids of the writes the workbench's own commands left: the
+  // switch lets go of those only (`request`). A holder, never rendered from.
+  const [sent] = useState(() => new Set<string>());
+  const commands = useOwnSaveCommands(engine, runtime, sent);
   const manager = useViewManager(engine, definitionId, { list });
   const leave = useLeaveGuard(
     state
@@ -460,9 +464,11 @@ export function useWorkbench(
         }
       : null,
     // Leaving settles the outcome first, because the runtime it belongs to
-    // is about to go.
+    // is about to go — one the view's own commands left (`sent`), as the
+    // switch does: one the manager sent through the view stays the manager
+    // row's to answer (#8104).
     {
-      onLeave: () => commands.abandon(),
+      onLeave: () => abandonOwn(runtime, sent, commands),
       guardUnload,
       // Saved in place, then left (R2-100): a personal view saved before,
       // that may be saved in place and has nothing in the way of a new
@@ -480,7 +486,8 @@ export function useWorkbench(
 
   // Read off the guard rather than the guard itself: `request` and `cancel`
   // are its stable parts, and the object is new on every render.
-  const { request, cancel: withdraw } = leave;
+  const { request: requestOff, cancel: withdraw } = leave;
+  const request = useLettingGo({ requestOff, engine, state, commands, sent });
   const { choose, openHanded } = useSwitching({
     chosen,
     setChosen,
@@ -527,6 +534,7 @@ export function useWorkbench(
     heldRef,
     hold,
     request,
+    requestOff,
     handedHere,
   });
 

@@ -89,6 +89,7 @@ export const saveMessages = {
   // it is given up and nobody can retry or overwrite it afterwards. The
   // engine calls that `abandonWrite`, and so should the word on the button.
   'label.unknown.leave': 'Abandon',
+  'label.held.keep': 'Keep it',
   'label.unknown.retry': 'Try again',
   // What each way out does, under the line: a retry is the same request,
   // which the store applies once; and where the write carried edits, giving

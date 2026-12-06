@@ -19,7 +19,7 @@
  * runtime, one per row for the manager — they are asked side by side.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ViewStoreError,
   type Issue,
@@ -36,6 +36,7 @@ import {
 import {
   blocksNewIntent,
   holdsHandle,
+  letGo,
   mayRefuse,
   mayReplace,
   recovered,
@@ -48,6 +49,7 @@ import {
   UNSENT,
   type SettledWrite,
 } from '../src/react/writes.js';
+import { engineWith } from './fixtures/hooks.js';
 
 const RENAME: WritePayload = {
   action: 'rename',
@@ -285,5 +287,50 @@ describe('mayReplace', () => {
     const refusal = outcomeOf('rejected', null);
     expect(mayReplace(existing, refusal)).toBe(true);
     expect(mayRefuse(existing)).toBe(true);
+  });
+});
+
+describe('letGo', () => {
+  /** An engine holding one rename the store answered as `failure`. */
+  async function holding(failure: ViewStoreError) {
+    const { engine, store } = engineWith();
+    const rename = vi.spyOn(store, 'rename').mockRejectedValueOnce(failure);
+    await engine.rename('orders-1', 'Renamed').catch(() => null);
+    const [state] = [...engine.pendingWrites().values()];
+    return { engine, rename, state: state! };
+  }
+
+  it('settles the very definite answer that was drawn, once', async () => {
+    const { engine, state } = await holding(
+      new ViewStoreError('FORBIDDEN', 'not yours'),
+    );
+    letGo(engine, state);
+    expect(engine.pendingWrites().size).toBe(0);
+    // A second call, Strict Mode's or a remount's, finds nothing to settle.
+    expect(() => letGo(engine, state)).not.toThrow();
+  });
+
+  it('never lets an unknown go: that is the user’s to retry or abandon', async () => {
+    const { engine, state } = await holding(
+      new ViewStoreError('UNAVAILABLE', 'no answer'),
+    );
+    letGo(engine, state);
+    expect(engine.pendingWrites().get(state.requestId)).toBe(state);
+  });
+
+  it('leaves a state that took the request id since alone', async () => {
+    const { engine, rename, state } = await holding(
+      new ViewStoreError('FORBIDDEN', 'not yours'),
+    );
+    rename.mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'no answer'),
+    );
+    await engine.retryWrite({ id: state.requestId }).catch(() => null);
+    const now = engine.pendingWrites().get(state.requestId);
+    expect(now?.kind).toBe('unknown');
+
+    letGo(engine, state);
+
+    expect(engine.pendingWrites().get(state.requestId)).toBe(now);
   });
 });

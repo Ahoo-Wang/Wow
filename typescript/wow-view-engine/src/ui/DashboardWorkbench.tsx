@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   audienceOf,
   type DashboardFilters,
@@ -25,6 +25,7 @@ import { DashboardBoard } from './dashboard/Board.js';
 import { RefreshControl } from './workbench/RefreshControl.js';
 import { StartingWords, useViewMessages } from './kit/MessagesProvider.js';
 import { useEngine } from '../react/engineContext.js';
+import { InReachContext, workbenchReach } from './workbench/engineInReach.js';
 import { useRoutedNavigate } from './workbench/ViewEngineProvider.js';
 import {
   boardKey,
@@ -190,10 +191,16 @@ const DASHBOARD = ['dashboard'] as const;
  * engine names them (`useSay`).
  */
 export function DashboardWorkbench(props: DashboardWorkbenchProps) {
+  const engine = useEngine(props.engine);
+  // The dialogs under it read their own outcomes from this engine's ledger
+  // (#8104); `useEngine()` answers a host's components as it did.
+  const inReach = useMemo(() => workbenchReach(engine), [engine]);
   return (
-    <StartingWords engine={useEngine(props.engine)}>
-      <DashboardWorkbenchSurface {...props} />
-    </StartingWords>
+    <InReachContext.Provider value={inReach}>
+      <StartingWords engine={engine}>
+        <DashboardWorkbenchSurface {...props} />
+      </StartingWords>
+    </InReachContext.Provider>
   );
 }
 

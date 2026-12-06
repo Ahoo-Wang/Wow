@@ -44,6 +44,8 @@ export const dashboardZhCN = {
   'label.dashboard.choose': '选择仪表盘',
   'label.dashboard.opening': '正在打开仪表盘',
   'label.dashboard.write-conflict': '别人先保存了这个仪表盘',
+  'label.dashboard.write-conflict-pending':
+    '你上一次 {action} 之后，别人保存了这个仪表盘。先处理它，再试一次。',
   'label.dashboard.scope-refused': '页面的作用域条件对这个仪表盘不适用',
   'label.dashboard.render-hint':
     '仪表盘的其余部分照常可用；重新加载会重新绘制这一块。',

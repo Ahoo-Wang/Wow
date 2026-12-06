@@ -22,6 +22,7 @@ import {
 import { issue } from '../filter/index.js';
 import { listParam } from '../model/issue.js';
 import { storeCodeWord } from './failure/issues.js';
+import { LedgerFeed } from './ledgerFeed.js';
 import { newRequestId } from './requestId.js';
 import type { ViewStore, WriteOptions } from '../store/ViewStore.js';
 import type { ManagedViewRuntime, ViewRuntime } from './viewRuntimeTypes.js';
@@ -112,6 +113,8 @@ export class WriteLedger {
    */
   private readonly scopes = new Map<string, ViewScope>();
   private readonly nextRequestId: () => string;
+  /** What the UI follows of `writes`; see `ledgerFeed.ts`. */
+  private readonly feed = new LedgerFeed(this.writes);
 
   constructor(host: WriteLedgerHost) {
     this.host = host;
@@ -257,6 +260,7 @@ export class WriteLedger {
     } catch (error) {
       const state = await this.toWriteState(error, requestId, payload);
       this.writes.set(requestId, state);
+      this.feed.changed();
       if (runtime && this.mayShow(runtime, payload, requestId))
         runtime.setWrite(state);
       throw new ViewWriteError(state);
@@ -475,7 +479,7 @@ export class WriteLedger {
 
   /** Closes the account for one write: nothing left to retry or abandon. */
   private settle(requestId: string): void {
-    this.writes.delete(requestId);
+    if (this.writes.delete(requestId)) this.feed.changed();
     const owner = this.owners.get(requestId);
     // Only if the runtime is still reporting *this* write. It may have moved
     // on to a later one — a copy made out of a conflict is a write of its own,

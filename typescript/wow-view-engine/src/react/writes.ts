@@ -179,6 +179,22 @@ export function blocksNewIntent(state: WriteState | null | undefined): boolean {
 }
 
 /**
+ * Settles a definite answer once the entrance that sent it has drawn it.
+ *
+ * A `conflict` or a `rejected` that the entrance offers no way out of would
+ * otherwise stay in `engine.pendingWrites()` for the session, owned by nothing
+ * that can reach it. Called from an effect after the commit that drew the
+ * sentence. Only the very state that was drawn is let go — not one that took
+ * its request id since, and never an `unknown`, which is the user's to retry
+ * or abandon — so a second call, Strict Mode's or a remount's, is a no-op.
+ */
+export function letGo(engine: ViewEngine, state: WriteState): void {
+  if (blocksNewIntent(state)) return;
+  if (engine.pendingWrites().get(state.requestId) !== state) return;
+  engine.abandonWrite({ id: state.requestId });
+}
+
+/**
  * Whether the outcome a key holds still addresses a write the engine will
  * answer for, and so refuses a new intent altogether.
  *
