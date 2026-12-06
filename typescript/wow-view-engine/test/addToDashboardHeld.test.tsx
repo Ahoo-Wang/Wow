@@ -41,7 +41,7 @@ import {
   AddToDashboardDialog,
   addAnswered,
 } from '../src/ui/workbench/AddToDashboardDialog.js';
-import { ledgerOf } from '../src/runtime/writeLedger.js';
+import { ledgerOf } from '../src/runtime/ledgerFeed.js';
 import { InReachContext } from '../src/ui/workbench/engineInReach.js';
 import {
   dashboardConfig,

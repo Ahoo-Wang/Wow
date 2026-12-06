@@ -18,7 +18,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { ViewStoreError } from '../src/model/index.js';
-import { ledgerOf } from '../src/runtime/writeLedger.js';
+import { ledgerOf } from '../src/runtime/ledgerFeed.js';
 import { engineWith } from './fixtures/hooks.js';
 
 describe('the write ledger’s listeners (#8104)', () => {

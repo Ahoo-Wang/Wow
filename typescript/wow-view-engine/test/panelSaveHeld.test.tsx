@@ -30,7 +30,7 @@ import {
   type ViewInstance,
 } from '../src/index.js';
 import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
-import { ledgerOf } from '../src/runtime/writeLedger.js';
+import { ledgerOf } from '../src/runtime/ledgerFeed.js';
 import { DashboardWorkbench } from '../src/ui/index.js';
 import {
   analysisConfig,

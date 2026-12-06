@@ -13,7 +13,7 @@
 
 import { useCallback, useSyncExternalStore } from 'react';
 import type { ViewEngine, WriteState } from '../runtime/index.js';
-import { ledgerOf } from '../runtime/writeLedger.js';
+import { ledgerOf } from '../runtime/ledgerFeed.js';
 
 const NOTHING_HELD: ReadonlyMap<string, WriteState> = new Map();
 const NO_OP = () => {};

@@ -22,7 +22,7 @@ import {
 import { issue } from '../filter/index.js';
 import { listParam } from '../model/issue.js';
 import { storeCodeWord } from './failure/issues.js';
-import { listenerSet } from './listeners.js';
+import { LedgerFeed } from './ledgerFeed.js';
 import { newRequestId } from './requestId.js';
 import type { ViewStore, WriteOptions } from '../store/ViewStore.js';
 import type { ManagedViewRuntime, ViewRuntime } from './viewRuntimeTypes.js';
@@ -113,56 +113,17 @@ export class WriteLedger {
    */
   private readonly scopes = new Map<string, ViewScope>();
   private readonly nextRequestId: () => string;
-  /**
-   * Who is told that `writes` changed; see `subscribe`. A listener that
-   * throws is contained (`listenerSet`): a write is settled inside its own
-   * `try`, once the store confirmed it, and letting the throw out there would
-   * hold a write that landed as one to retry. The throw is the listener's,
-   * and is raised again on its own, outside the write.
-   */
-  private readonly listeners = listenerSet(error =>
-    queueMicrotask(() => {
-      throw error;
-    }),
-  );
-  /** `writes` as of its last change, copied once; see `snapshot`. */
-  private copy: ReadonlyMap<string, WriteState> | null = null;
+  /** What the UI follows of `writes`; see `ledgerFeed.ts`. */
+  private readonly feed = new LedgerFeed(this.writes);
 
   constructor(host: WriteLedgerHost) {
     this.host = host;
     this.nextRequestId = host.newRequestId ?? newRequestId;
-    LEDGERS.set(this.writes, this);
   }
 
   /** Writes still waiting for a decision, by handle id. */
   pendingWrites(): ReadonlyMap<string, WriteState> {
     return this.writes;
-  }
-
-  /**
-   * Told whenever a write is held or settled, so what draws a held outcome
-   * draws it again (#8104). Returns the way to stop listening. Internal:
-   * reached by the UI through {@link ledgerOf}, never through the engine.
-   */
-  subscribe(listener: () => void): () => void {
-    return this.listeners.subscribe(listener);
-  }
-
-  /**
-   * The writes held now, as a map nothing changes: the same map until the
-   * ledger next holds or settles a write, and each write the same state
-   * from one map to the next until that write itself is answered again —
-   * what `useSyncExternalStore` and a memoizing compiler both compare.
-   */
-  snapshot(): ReadonlyMap<string, WriteState> {
-    this.copy ??= new Map(this.writes);
-    return this.copy;
-  }
-
-  /** `writes` changed: a new snapshot, and everyone listening told. */
-  private changed(): void {
-    this.copy = null;
-    this.listeners.emit();
   }
 
   /**
@@ -299,7 +260,7 @@ export class WriteLedger {
     } catch (error) {
       const state = await this.toWriteState(error, requestId, payload);
       this.writes.set(requestId, state);
-      this.changed();
+      this.feed.changed();
       if (runtime && this.mayShow(runtime, payload, requestId))
         runtime.setWrite(state);
       throw new ViewWriteError(state);
@@ -518,7 +479,7 @@ export class WriteLedger {
 
   /** Closes the account for one write: nothing left to retry or abandon. */
   private settle(requestId: string): void {
-    if (this.writes.delete(requestId)) this.changed();
+    if (this.writes.delete(requestId)) this.feed.changed();
     const owner = this.owners.get(requestId);
     // Only if the runtime is still reporting *this* write. It may have moved
     // on to a later one — a copy made out of a conflict is a write of its own,
@@ -615,25 +576,4 @@ function withRevision(
     default:
       return { ...payload, revision: remote.revision };
   }
-}
-
-/**
- * Each ledger, by the map of writes it holds (`pendingWrites()`, one map for
- * the ledger's life); see `ledgerOf`.
- */
-const LEDGERS = new WeakMap<ReadonlyMap<string, WriteState>, WriteLedger>();
-
-/**
- * The ledger an engine keeps, for the UI to subscribe to what it holds
- * (`usePendingWrites`) without a member on the engine's public face. Found
- * by the map the engine answers `pendingWrites()` with, which is the
- * ledger's own: so an engine a host wraps — a `Proxy`, an object that hands
- * each call on — leads to its ledger as the engine itself does. `undefined`
- * for an engine whose map no ledger here holds, one of another copy of the
- * package.
- */
-export function ledgerOf(engine: {
-  pendingWrites(): ReadonlyMap<string, WriteState>;
-}): WriteLedger | undefined {
-  return LEDGERS.get(engine.pendingWrites());
 }
