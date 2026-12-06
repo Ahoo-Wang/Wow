@@ -22,6 +22,7 @@ import org.gradle.api.provider.Provider
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -104,14 +105,17 @@ internal abstract class HelmService : BuildService<HelmService.Params> {
         val command = listOf(file.path, "version", "--template", "{{.Version}}")
         val process = ProcessBuilder(command).redirectErrorStream(true).start()
         val captured = ByteArrayOutputStream()
-        val reader = Thread.ofVirtual().start { drain(process.inputStream, captured) }
+        val reader = Thread.ofPlatform().daemon(true).name("wow-helm-version").start {
+            drain(process.inputStream, captured)
+        }
         val deadline = System.nanoTime() + timeout.toNanos()
         try {
             val exited = process.waitFor(timeout.toNanos(), TimeUnit.NANOSECONDS)
-            val drained = exited && reader.join(Duration.ofNanos(deadline - System.nanoTime()))
+            val remaining = Duration.ofNanos(Math.max(0L, deadline - System.nanoTime()))
+            val drained = exited && reader.join(remaining)
             if (!drained) {
                 destroyTree(process)
-                process.inputStream.close()
+                closeQuietly(process.inputStream)
                 reader.join(Duration.ofSeconds(DRAIN_GRACE_SECONDS))
             }
             val output = captured.toString(Charsets.UTF_8).trim()
@@ -124,9 +128,9 @@ internal abstract class HelmService : BuildService<HelmService.Params> {
             Thread.currentThread().interrupt()
             throw interrupted
         } finally {
-            process.inputStream.close()
-            process.outputStream.close()
-            process.errorStream.close()
+            closeQuietly(process.inputStream)
+            closeQuietly(process.outputStream)
+            closeQuietly(process.errorStream)
         }
     }
 
@@ -145,10 +149,19 @@ internal abstract class HelmService : BuildService<HelmService.Params> {
         }
     }
 
-    /** Forcibly terminates [process] and any surviving descendants it spawned. */
+    /** Forcibly terminates [process] and any surviving descendants snapshotted before parent termination. */
     private fun destroyTree(process: Process) {
-        process.descendants().forEach { it.destroyForcibly() }
+        val descendants = process.descendants().toList()
         process.destroyForcibly()
+        descendants.forEach { it.destroyForcibly() }
+    }
+
+    private fun closeQuietly(closeable: Closeable) {
+        try {
+            closeable.close()
+        } catch (_: IOException) {
+            // Stream already closed or broken pipe during process teardown.
+        }
     }
 
     private fun cached(): File {
