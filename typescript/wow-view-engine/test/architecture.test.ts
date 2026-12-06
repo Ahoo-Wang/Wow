@@ -1100,4 +1100,90 @@ describe('architecture', () => {
       expect(violations).toEqual([]);
     });
   });
+
+  describe('React Compiler hygiene', () => {
+    it('never relies on a dead void dependency inside useMemo or useCallback', () => {
+      // The React Compiler infers memo dependencies from values genuinely read
+      // in the body and drops dead `void x;` statements (#8207). A version or
+      // generation counter that must invalidate a memo belongs in the returned
+      // value or a helper called with it.
+      const violations: string[] = [];
+      const unwrap = (expr: ts.Expression): ts.Expression => {
+        if (
+          ts.isParenthesizedExpression(expr) ||
+          ts.isAsExpression(expr) ||
+          ts.isNonNullExpression(expr) ||
+          ts.isSatisfiesExpression(expr)
+        )
+          return unwrap(expr.expression);
+        return expr;
+      };
+      const rootIdentifier = (expr: ts.Expression): string | null => {
+        const inner = unwrap(expr);
+        if (ts.isIdentifier(inner)) return inner.text;
+        if (
+          ts.isPropertyAccessExpression(inner) ||
+          ts.isElementAccessExpression(inner)
+        )
+          return rootIdentifier(inner.expression);
+        return null;
+      };
+      const hookName = (expr: ts.Expression): string => {
+        if (ts.isIdentifier(expr)) return expr.text;
+        if (ts.isPropertyAccessExpression(expr)) return expr.name.text;
+        return '';
+      };
+      const isMemoHook = (node: ts.Node): node is ts.CallExpression => {
+        if (!ts.isCallExpression(node) || node.arguments.length < 2)
+          return false;
+        const name = hookName(node.expression);
+        return name === 'useMemo' || name === 'useCallback';
+      };
+
+      for (const file of files) {
+        const source = parse(file.path);
+        const scanMemoBody = (
+          node: ts.Node,
+          depRoots: ReadonlySet<string>,
+        ): void => {
+          if (isMemoHook(node)) return;
+          if (ts.isVoidExpression(node)) {
+            const operand = unwrap(node.expression);
+            const root = rootIdentifier(operand);
+            if (
+              root !== null &&
+              depRoots.has(root) &&
+              (ts.isIdentifier(operand) ||
+                ts.isPropertyAccessExpression(operand) ||
+                ts.isElementAccessExpression(operand))
+            ) {
+              const { line } = source.getLineAndCharacterOfPosition(
+                node.getStart(source),
+              );
+              violations.push(
+                `${describePath(file)}:${line + 1} (${node.getText(source)})`,
+              );
+            }
+          }
+          ts.forEachChild(node, child => scanMemoBody(child, depRoots));
+        };
+        const visit = (node: ts.Node): void => {
+          if (
+            isMemoHook(node) &&
+            ts.isArrayLiteralExpression(node.arguments[1])
+          ) {
+            const depRoots = new Set<string>();
+            for (const element of node.arguments[1].elements) {
+              const root = rootIdentifier(element);
+              if (root !== null) depRoots.add(root);
+            }
+            if (depRoots.size > 0) scanMemoBody(node.arguments[0]!, depRoots);
+          }
+          ts.forEachChild(node, visit);
+        };
+        visit(source);
+      }
+      expect(violations).toEqual([]);
+    });
+  });
 });

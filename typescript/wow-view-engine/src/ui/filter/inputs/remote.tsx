@@ -33,6 +33,7 @@ import {
   useComboboxAnchor,
 } from '../../components/combobox.js';
 import { useViewMessages } from '../../kit/MessagesProvider.js';
+import type { DisplayContext } from '../../kit/display.js';
 import { useSurfaceDisplay } from '../../kit/ViewSurface.js';
 import { ComboboxContent } from '../../kit/popups.js';
 import { PillChips } from '../../kit/pills.js';
@@ -111,6 +112,21 @@ function idsOf(value: unknown): (string | number)[] {
   );
 }
 
+/**
+ * The surface's name for a reference id, read through the whole `display`
+ * context so the React Compiler invalidates callers whenever `ViewSurface`
+ * issues a new context for a label-cache version bump (#8207).
+ */
+function displayLabel(
+  display: DisplayContext,
+  remote: string | undefined,
+  id: string | number,
+): string {
+  return remote !== undefined && display.labels
+    ? display.labels.text(remote, id)
+    : String(id);
+}
+
 function CandidateValue({
   value,
   onChange,
@@ -128,7 +144,7 @@ function CandidateValue({
   remote?: string;
 }) {
   const messages = useViewMessages();
-  const { labels } = useSurfaceDisplay();
+  const display = useSurfaceDisplay();
   const anchor = useComboboxAnchor();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -146,7 +162,7 @@ function CandidateValue({
   // its id until that is known.
   const labelOf = (id: string | number): string =>
     listed.find(item => item.id === id)?.label ??
-    (remote !== undefined && labels ? labels.text(remote, id) : String(id));
+    displayLabel(display, remote, id);
   // A stored label that is only its id is no name: it is looked up too.
   const selected: ReferenceItem[] = reference
     ? value.items.map(item =>

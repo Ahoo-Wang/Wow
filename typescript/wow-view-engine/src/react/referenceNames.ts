@@ -60,6 +60,24 @@ export type ReferenceNamer = <T extends FilterNode>(
 ) => T;
 
 /**
+ * Module-private tag carrying the cache version on each returned namer so a
+ * new version always allocates a fresh function and the React Compiler tracks
+ * `version` through `namerAt` instead of dropping a dead read (#8207).
+ */
+const LABELS_VERSION = Symbol('labelsVersion');
+
+function namerAt(
+  reader: ReferenceLabelReader | null | undefined,
+  version: number,
+): ReferenceNamer {
+  const namer: ReferenceNamer = <T extends FilterNode>(
+    node: T,
+    fields: readonly FieldDefinition[],
+  ): T => (reader ? namedReferences(node, fields, reader) : node);
+  return Object.assign(namer, { [LABELS_VERSION]: version });
+}
+
+/**
  * `namedReferences` bound to `reader` and followed: the function changes
  * whenever a name arrives, so a list described through it is described
  * again. Without a reader a tree is returned as it is.
@@ -68,12 +86,5 @@ export function useReferenceNamer(
   reader: ReferenceLabelReader | null | undefined,
 ): ReferenceNamer {
   const version = useReferenceLabels(reader);
-  return useMemo(() => {
-    // Read only to make each version a new function.
-    void version;
-    return <T extends FilterNode>(
-      node: T,
-      fields: readonly FieldDefinition[],
-    ): T => (reader ? namedReferences(node, fields, reader) : node);
-  }, [reader, version]);
+  return useMemo(() => namerAt(reader, version), [reader, version]);
 }
