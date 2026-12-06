@@ -228,9 +228,11 @@ internal object UnwrittenReads {
         private val declaredWrites = HashMap<JavaType, Map<String, BeanProperty>>()
 
         // The declared types whose values the walk is in ([objectAt], [modelAt]), outermost first: it goes into none of
-        // them again, nor a deeper one of its class ([DeeperTypes]), which a class whose arguments grow at each level
-        // writes.
+        // them again, nor, but where its member declares it over no type variable, a deeper one of its class
+        // ([DeeperTypes]), which a class whose arguments grow at each level writes, since the last such fixed type
+        // ([sinceFixed], its index).
         private val declaredTypes = ArrayList<JavaType>()
+        private var sinceFixed = 0
         private val writing = StateJson.mapper._serializationContext()
         private val reading = writer.reader._deserializationContext()
         private val lookups = WrittenLookups(StateJson.mapper, writer.reader, writing, reading)
@@ -355,8 +357,9 @@ internal object UnwrittenReads {
                 val model = models.of(property.type, StateJson.mapper, writer.reader)
                 ownAt(model, model.root, path)
             }
-            listed.forEach { listedAt(property.type, it.value.java, path) }
-            modelAt(property.type, path)
+            val fixed = DeeperTypes.isFixed(property.member)
+            listed.forEach { listedAt(property.type, it.value.java, path, fixed) }
+            modelAt(property.type, path, fixed)
         }
 
         /**
@@ -377,20 +380,36 @@ internal object UnwrittenReads {
             }
         }
 
-        /** [listed], a subtype a declared type's property lists itself, at [path]: of its value, elements or values. */
-        private fun listedAt(type: JavaType, listed: Class<*>, path: String) {
+        /**
+         * [listed], a subtype a declared type's property lists itself, at [path]: of its value, elements or values, of
+         * a type [fixed] as the property's ([modelAt]).
+         */
+        private fun listedAt(type: JavaType, listed: Class<*>, path: String, fixed: Boolean) {
             when {
-                type.isArrayType || type.isCollectionLikeType -> listedAt(type.contentType, listed, "$path[]")
-                type.isMapLikeType -> listedAt(type.contentType, listed, "$path{}")
+                type.isArrayType || type.isCollectionLikeType -> listedAt(type.contentType, listed, "$path[]", fixed)
+                type.isMapLikeType -> listedAt(type.contentType, listed, "$path{}", fixed)
                 else -> attempt { writing.typeFactory.constructSpecializedType(type, listed) }
-                    ?.let { modelAt(it, "$path<${listed.simpleName}>") }
+                    ?.let { modelAt(it, "$path<${listed.simpleName}>", fixed) }
             }
         }
 
-        /** [type]'s own model, walked at [path] once on the way down ([declaredTypes]). */
-        private fun modelAt(type: JavaType, path: String) {
-            if (declaredTypes.none { DeeperTypes.isAtLeast(type, it) }) {
+        /**
+         * [type]'s own model, walked at [path] once on the way down ([declaredTypes]): where it is not in it already,
+         * and, but where its member declares it over no type variable ([fixed]), as `main` went into each type once,
+         * not in a deeper one of its class ([DeeperTypes]) the walk went into since the last such fixed type, which
+         * holds no argument of a type above it.
+         */
+        private fun modelAt(type: JavaType, path: String, fixed: Boolean) {
+            val held = if (fixed) {
+                declaredTypes.any { it == type }
+            } else {
+                declaredTypes.subList(sinceFixed, declaredTypes.size).any { DeeperTypes.isAtLeast(type, it) }
+            }
+            if (!held) {
+                val outer = sinceFixed
+                if (fixed) sinceFixed = declaredTypes.size
                 holding(type) { walk(models.of(type, StateJson.mapper, writer.reader), path) }
+                sinceFixed = outer
             }
         }
 

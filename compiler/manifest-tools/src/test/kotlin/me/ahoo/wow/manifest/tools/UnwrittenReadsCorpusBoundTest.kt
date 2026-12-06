@@ -29,7 +29,7 @@ import org.junit.jupiter.params.provider.MethodSource
  * [UnwrittenReadsModelTest]'s terms: a recursive type held directly or in a list; a type whose arguments grow through
  * what its reader reads against through what its writer writes, each held directly, in a list and below another
  * declared type; through a getter written whole and ignored for reading; a type written over a fixed argument that
- * holds its holder's argument beside another class.
+ * holds its holder's argument beside another class, or beside none it does not, directly or through a wrap of it.
  */
 class UnwrittenReadsCorpusBoundTest {
     companion object {
@@ -67,6 +67,25 @@ class UnwrittenReadsCorpusBoundTest {
                     UcHoldsDuoLink::class.java,
                     it,
                     listOf("held.next.value.first.pin, $KNOCK", "held.next.value.second.pin, $PLAIN")
+                ),
+                // A type its getter declares over no type variable, which holds its holder's argument and no class it
+                // does not: walked, as `main` went into each type once, so its classes are named at its own path first,
+                // and `Knock`, which the holder names only as the argument of a class that writes none of it, is named,
+                // directly or through a wrap the getter writes over the fixed argument that writes the type over it.
+                Row(
+                    UcHoldsDuoDeep::class.java,
+                    it,
+                    listOf("held.next.value.first.first.pin, $KNOCK", "held.next.value.first.second.pin, $PLAIN")
+                ),
+                Row(
+                    UcHoldsGhost::class.java,
+                    it,
+                    listOf("held.next.value.first.second.pin, $PLAIN", "held.next.value.second.pin, $KNOCK")
+                ),
+                Row(
+                    UcHoldsWrapFace::class.java,
+                    it,
+                    listOf("held.link.face.value.first.second.pin, $PLAIN", "held.link.face.value.second.pin, $KNOCK")
                 ),
             )
         }
@@ -136,6 +155,19 @@ class UnwrittenReadsCorpusBoundTest {
                     it,
                     emptyList(),
                     listOf("held.value.pin, $KNOCK", "held.next.value.second.pin, $PLAIN")
+                ),
+                // The class read as's own `next`, of the fixed type, walked once below its first.
+                Row(
+                    UcHoldsDuoDeep::class.java,
+                    it,
+                    emptyList(),
+                    listOf("held.next.next.value.first.first.pin, $KNOCK", "held.next.next.value.first.second.pin, $PLAIN")
+                ),
+                Row(
+                    UcHoldsGhost::class.java,
+                    it,
+                    emptyList(),
+                    listOf("held.next.next.value.first.second.pin, $PLAIN", "held.next.next.value.second.pin, $KNOCK")
                 ),
             )
         }

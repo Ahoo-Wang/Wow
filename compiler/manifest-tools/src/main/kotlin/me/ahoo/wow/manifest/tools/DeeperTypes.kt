@@ -14,7 +14,15 @@
 package me.ahoo.wow.manifest.tools
 
 import tools.jackson.databind.JavaType
+import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.type.ResolvedRecursiveType
+import java.lang.reflect.Field
+import java.lang.reflect.GenericArrayType
+import java.lang.reflect.Method
+import java.lang.reflect.ParameterizedType
+import java.lang.reflect.Type
+import java.lang.reflect.TypeVariable
+import java.lang.reflect.WildcardType
 
 /**
  * Whether a type is another of its class or a deeper one, where a walk that goes from type to type stops so that it
@@ -29,11 +37,37 @@ import tools.jackson.databind.type.ResolvedRecursiveType
  * Every walk that stops at such a type ends: among the finitely many classes and sets of classes its types name, an
  * endless walk would meet two types of one class naming one set, the later holding the earlier (Kruskal's tree
  * theorem, Higman's lemma for the arguments), and stop there.
+ *
+ * A type its member declares over no type variable ([isFixed]) is the same whatever its owner's arguments, one of the
+ * finitely many the program names so, and holds no argument of the types above it: a walk that goes into each such
+ * type where it is not in it already, deeper or not (`Face<Duo<Duo<Knock, Plain>, Plain>>` below
+ * `Face<Duo<Knock, Plain>>`), as it went into each type once, and holds the others to the types it went into since the
+ * last such type, meets finitely many of them on its way down, and still ends: below the last, it stops so.
  */
 internal object DeeperTypes {
     /** Whether [type] is [than] or a deeper type of its class. */
     fun isAtLeast(type: JavaType, than: JavaType): Boolean =
         type.rawClass == than.rawClass && classesOf(than).containsAll(classesOf(type)) && couples(than, type)
+
+    /** Whether [member] declares its type over no type variable: a getter's or a field's, none of another member. */
+    fun isFixed(member: AnnotatedMember?): Boolean {
+        val declared = when (val annotated = member?.annotated) {
+            is Method -> annotated.genericReturnType
+            is Field -> annotated.genericType
+            else -> return false
+        }
+        return !namesVariable(declared)
+    }
+
+    /** Whether [type] names a type variable: itself, or as an argument, an owner, an element or a bound. */
+    private fun namesVariable(type: Type): Boolean = when (type) {
+        is TypeVariable<*> -> true
+        is ParameterizedType ->
+            type.actualTypeArguments.any { namesVariable(it) } || type.ownerType?.let { namesVariable(it) } == true
+        is GenericArrayType -> namesVariable(type.genericComponentType)
+        is WildcardType -> (type.upperBounds + type.lowerBounds).any { namesVariable(it) }
+        else -> false
+    }
 
     /** Whether [small] is embedded in [big]: at its root, with each argument embedded in [big]'s, or in an argument. */
     private fun embeds(small: JavaType, big: JavaType): Boolean =

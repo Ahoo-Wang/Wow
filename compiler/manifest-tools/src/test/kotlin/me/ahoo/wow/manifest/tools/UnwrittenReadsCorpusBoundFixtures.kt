@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonPropertyOrder
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.ser.std.ToStringSerializer
@@ -25,7 +26,9 @@ import tools.jackson.databind.ser.std.ToStringSerializer
 // through what its writer writes (`UcGrowFace`), which `main`'s did not: each held directly, in a list, and below another
 // declared type (`UcHoldsGrowPair`). One whose arguments grow through a getter written by a serializer of its own and
 // ignored for reading, which the model's analysis of growing types does not see. A generic type written over a fixed
-// argument that holds its own argument and another class, which grows no further.
+// argument that holds its own argument and another class, which grows no further; over a fixed argument that holds
+// its holder's argument and no class it does not (`UcDuoDeepFace`), one of them only as the argument of a class that
+// writes none of it (`UcGhostFace`), directly or through a wrap that writes it over that argument again.
 // `Knock` reads a constructor parameter (`pin`) no getter writes, `Plain` one too.
 
 /** A recursive abstract type read as one class. */
@@ -115,3 +118,68 @@ class UcDuoLinkCard<T>(
 ) : UcDuoLinkFace<T>
 
 class UcHoldsDuoLink(val sku: String, val held: UcDuoLinkFace<UnwrittenReadsTest.Knock>)
+
+/**
+ * A generic interface whose getter, written first, writes it over a fixed argument that holds its holder's argument
+ * (`UcDuo<Knock, Plain>`) beside `Plain`, a class its holder's argument holds already.
+ */
+@JsonDeserialize(`as` = UcDuoDeepCard::class)
+@JsonPropertyOrder("next", "value")
+interface UcDuoDeepFace<T> {
+    val next: UcDuoDeepFace<UcDuo<UcDuo<UnwrittenReadsTest.Knock, UnwrittenReadsTest.Plain>, UnwrittenReadsTest.Plain>>?
+    val value: T
+}
+
+class UcDuoDeepCard<T>(
+    override val next: UcDuoDeepFace<UcDuo<UcDuo<UnwrittenReadsTest.Knock, UnwrittenReadsTest.Plain>, UnwrittenReadsTest.Plain>>?,
+    override val value: T,
+) : UcDuoDeepFace<T>
+
+class UcHoldsDuoDeep(val sku: String, val held: UcDuoDeepFace<UcDuo<UnwrittenReadsTest.Knock, UnwrittenReadsTest.Plain>>)
+
+/** Writes its note and nothing of its argument. */
+class UcPhantom<X>(val note: String)
+
+/**
+ * A generic interface whose getter, written first, writes it over a fixed argument that holds its holder's argument
+ * beside `Knock`, which its holder's argument names only as the argument of a class that writes none of it.
+ */
+@JsonDeserialize(`as` = UcGhostCard::class)
+@JsonPropertyOrder("next", "value")
+interface UcGhostFace<T> {
+    val next: UcGhostFace<UcDuo<UcDuo<UcPhantom<UnwrittenReadsTest.Knock>, UnwrittenReadsTest.Plain>, UnwrittenReadsTest.Knock>>?
+    val value: T
+}
+
+class UcGhostCard<T>(
+    override val next: UcGhostFace<UcDuo<UcDuo<UcPhantom<UnwrittenReadsTest.Knock>, UnwrittenReadsTest.Plain>, UnwrittenReadsTest.Knock>>?,
+    override val value: T,
+) : UcGhostFace<T>
+
+class UcHoldsGhost(val sku: String, val held: UcGhostFace<UcDuo<UcPhantom<UnwrittenReadsTest.Knock>, UnwrittenReadsTest.Plain>>)
+
+/** An abstract wrap of a `UcWrapFace` over its own argument. */
+@JsonDeserialize(`as` = UcWrapImpl::class)
+interface UcWrap<U> {
+    val face: UcWrapFace<U>?
+}
+
+class UcWrapImpl<U>(override val face: UcWrapFace<U>?) : UcWrap<U>
+
+/**
+ * The same as `UcGhostFace` through a wrap its getter writes over the fixed argument, which writes it over that
+ * argument again: its getter's type over its own argument, below the fixed one.
+ */
+@JsonDeserialize(`as` = UcWrapCard::class)
+@JsonPropertyOrder("link", "value")
+interface UcWrapFace<T> {
+    val link: UcWrap<UcDuo<UcDuo<UcPhantom<UnwrittenReadsTest.Knock>, UnwrittenReadsTest.Plain>, UnwrittenReadsTest.Knock>>?
+    val value: T
+}
+
+class UcWrapCard<T>(
+    override val link: UcWrap<UcDuo<UcDuo<UcPhantom<UnwrittenReadsTest.Knock>, UnwrittenReadsTest.Plain>, UnwrittenReadsTest.Knock>>?,
+    override val value: T,
+) : UcWrapFace<T>
+
+class UcHoldsWrapFace(val sku: String, val held: UcWrapFace<UcDuo<UcPhantom<UnwrittenReadsTest.Knock>, UnwrittenReadsTest.Plain>>)
