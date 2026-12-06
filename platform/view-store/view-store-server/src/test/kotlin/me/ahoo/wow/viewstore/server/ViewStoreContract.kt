@@ -225,10 +225,17 @@ abstract class ViewStoreContract {
         val written = """tenant="${Caller.DEFAULT_TENANT}", owner="${ViewStoreContext.SHARED_OWNER_ID}""""
         val body = """{"definitionId":"$definition","order":["v1"]}"""
         val omitted = store.post(PREFERENCES, body, CAROL.shared).assertOk().id
-        store.post(PREFERENCES, body, CAROL.with(WowHeaders.SCOPE, written)).assertOk().id.assert().isEqualTo(omitted)
-        val viewer = Who.user("viewer", null, ViewStoreRoles.SHARED_WRITER).with(OWNER, ViewStoreContext.SHARED_OWNER_ID)
-        store.post(PREFERENCES, body, viewer.shared).assertOk().id.assert().isEqualTo(omitted)
-        store.post(PREFERENCES, body, viewer.with(WowHeaders.SCOPE, written)).assertOk().id.assert().isEqualTo(omitted)
+        // The matrix's viewer, whose own owner is (shared), with the shared writer's role.
+        val viewer = Who.user("viewer", null, ViewStoreRoles.SHARED_WRITER)
+            .with(OWNER, ViewStoreContext.SHARED_OWNER_ID)
+        val writers = listOf(
+            CAROL.with(WowHeaders.SCOPE, written),
+            viewer.shared,
+            viewer.with(WowHeaders.SCOPE, written),
+        )
+        for (who in writers) {
+            store.post(PREFERENCES, body, who).assertOk().id.assert().isEqualTo(omitted)
+        }
         // Without the shared writer's role the authorizer refuses it in either form, never admission.
         for (who in listOf(ALICE.shared, ALICE.with(WowHeaders.SCOPE, written))) {
             store.post(PREFERENCES, body, who).assertProblem(FORBIDDEN, "wow.auth.forbidden").json["detail"].asString()
