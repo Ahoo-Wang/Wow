@@ -362,3 +362,24 @@ describe('a copy out of the band’s conflict (#8104)', () => {
     expect(screen.queryByText('That write is already settled.')).toBeNull();
   });
 });
+
+describe('letting go of a state the caller drew (#8104)', () => {
+  it('leaves an answer that took the drawn state’s request id since', async () => {
+    const { engine, result, spy } = await withBand('unknown');
+    const drawn = result.current.commands.state.write!;
+    // Retried through another entrance, and refused this time.
+    spy.mockRejectedValueOnce(ANSWER.rejected);
+    await act(async () => {
+      await engine
+        .retryWrite({ id: drawn.requestId })
+        .catch(() => null);
+    });
+    const refused = engine.pendingWrites().get(drawn.requestId)!;
+    expect(refused.kind).toBe('rejected');
+
+    act(() => result.current.commands.abandon(drawn));
+
+    expect([...engine.pendingWrites().values()]).toEqual([refused]);
+    expect(result.current.commands.state.write).toBe(refused);
+  });
+});

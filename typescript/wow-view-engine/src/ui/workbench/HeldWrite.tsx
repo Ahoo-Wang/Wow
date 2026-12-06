@@ -63,6 +63,9 @@ export function HeldWrite({
   };
   const abandon = () => {
     setConfirming(false);
+    // Only the very state drawn: one retried into another answer through
+    // another entrance since is drawn again from the ledger instead.
+    if (engine.pendingWrites().get(id) !== state) return onAnswered('again');
     try {
       engine.abandonWrite({ id });
       onAnswered('abandoned');

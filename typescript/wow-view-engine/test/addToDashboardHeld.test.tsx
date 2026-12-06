@@ -380,6 +380,32 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
     },
   );
 
+  it('lets go of nothing it did not draw: an unknown add retried elsewhere into a refusal is drawn again, not abandoned', async () => {
+    const { engine, answers } = engineWith();
+    const { user, dialog } = await openDialog(engine);
+    answers.push('lost');
+    await user.click(button(dialog, 'Daily'));
+    const daily = row(dialog, 'board-1');
+    await within(daily).findByRole('button', { name: 'Abandon' });
+    const [unknown] = engine.pendingWrites().values();
+
+    // Another entrance retries it, and the store refuses it this time; the
+    // dialog has not drawn again since.
+    answers.push('forbidden');
+    await engine.retryWrite({ id: unknown!.requestId }).catch(() => null);
+    expect(engine.pendingWrites().get(unknown!.requestId)?.kind).toBe(
+      'rejected',
+    );
+    await user.click(within(daily).getByRole('button', { name: 'Abandon' }));
+    await user.click(within(daily).getByRole('button', { name: 'Abandon' }));
+
+    // Drawn again from the ledger: the refusal is said, then let go.
+    expect(
+      await within(daily).findByText('You may not write to this view.'),
+    ).toBeTruthy();
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+  });
+
   it('keeps saying in the header that an add failed while another add of the view is still unknown', async () => {
     const { engine, answers } = engineWith();
     const { user, dialog } = await openDialog(engine);

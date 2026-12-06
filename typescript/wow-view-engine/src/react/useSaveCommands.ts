@@ -194,7 +194,9 @@ export interface SaveCommands {
    * open view is reporting; a caller that has a `WriteState` in hand passes
    * it, because a write can outlive the runtime's report of it — the engine
    * clears a runtime's outcome as it settles whichever write landed last,
-   * and a copy made out of a conflict is a write of its own.
+   * and a copy made out of a conflict is a write of its own. A state the
+   * engine no longer holds as it is — settled, or answered again, through
+   * another entrance — is left alone.
    */
   abandon(write?: WriteState): void;
   /** Resolves a conflict and reports what the choice answered. */
@@ -435,6 +437,13 @@ export function useOwnSaveCommands(
   const abandon = useCallback(
     (write?: WriteState) => {
       if (!runtime) return;
+      // Only the very state the caller drew: one that took its request id
+      // since, or was settled through another entrance, is not the caller's
+      // to let go — the view draws again from the ledger instead (#8104).
+      if (write && engine.pendingWrites().get(write.requestId) !== write) {
+        setProgress(current => ({ ...current }));
+        return;
+      }
       // Abandoning is the user acting now, not an old callback arriving late,
       // so its outcome takes the slot however it is held.
       try {
