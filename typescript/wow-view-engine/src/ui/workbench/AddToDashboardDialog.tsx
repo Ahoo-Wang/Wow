@@ -11,17 +11,11 @@
  * limitations under the License.
  */
 
-import {
-  useCallback,
-  useContext,
-  useEffect,
-  useReducer,
-  useRef,
-  useState,
-} from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { isViewPanel } from '../../dashboard/panels.js';
 import type { DashboardViewConfig, Issue } from '../../model/index.js';
 import type { DashboardChoice, SaveCommands } from '../../react/index.js';
+import { usePendingWrites } from '../../react/pendingWrites.js';
 import { blocksNewIntent, letGo } from '../../react/writes.js';
 import type { ViewEngine, WriteState } from '../../runtime/index.js';
 import { Button } from '../components/button.js';
@@ -48,17 +42,18 @@ interface Drawn {
 const NO_DRAWN: ReadonlyMap<string, readonly Drawn[]> = new Map();
 
 /**
- * Every unsettled add of `viewId`, board by board, as the ledger holds it now.
- * Only `addToDashboard` names an added panel, and the panel it names points at
- * the view it put there — so a board's own save, and another view's add to the
- * same board, are never taken for this one's.
+ * Every unsettled add of `viewId`, board by board, among the writes the
+ * ledger holds (`usePendingWrites`). Only `addToDashboard` names an added
+ * panel, and the panel it names points at the view it put there — so a
+ * board's own save, and another view's add to the same board, are never
+ * taken for this one's.
  */
 function heldAdds(
-  engine: ViewEngine,
+  writes: ReadonlyMap<string, WriteState>,
   viewId: string,
 ): ReadonlyMap<string, readonly WriteState[]> {
   const found = new Map<string, WriteState[]>();
-  for (const state of engine.pendingWrites().values()) {
+  for (const state of writes.values()) {
     const payload = state.payload;
     if (payload.action !== 'save' || payload.addedPanel === undefined) continue;
     const { panels } = payload.config as DashboardViewConfig;
@@ -73,17 +68,19 @@ function heldAdds(
  * Whether the header's add failure is answered: it says an add was left
  * `unknown` (`toIssue`), and the ledger holds no `unknown` add of `viewId`
  * any more — retried to its landing or abandoned, in this header's dialog or
- * through any other entrance. Read from the ledger, so a second add still out
- * keeps the line, and a header mounted afresh does not say it again.
+ * through any other entrance. Read from the ledger's writes as the header
+ * renders (`usePendingWrites`; `null` with no engine in reach), so a second
+ * add still out keeps the line, and a header mounted afresh does not say it
+ * again.
  */
 export function addAnswered(
   error: Issue | null,
-  engine: ViewEngine | undefined,
+  writes: ReadonlyMap<string, WriteState> | null,
   viewId: string | null,
 ): boolean {
   if (error?.code !== 'view.addToDashboard.failed.unknown') return false;
-  if (!engine || viewId === null) return false;
-  for (const states of heldAdds(engine, viewId).values())
+  if (!writes || viewId === null) return false;
+  for (const states of heldAdds(writes, viewId).values())
     if (states.some(blocksNewIntent)) return false;
   return true;
 }
@@ -98,9 +95,9 @@ interface HeldRow {
 
 /**
  * The view's adds the ledger holds, board by board, for an opening of the
- * dialog (#8104). The ledger is read at each render and nothing subscribes to
- * it: a render follows the opening and each of the dialog's own actions. A
- * definite answer drawn — on a listed board or on one the list no longer
+ * dialog (#8104). The ledger is read at each render, subscribed
+ * (`usePendingWrites`): a write held or settled through any entrance draws
+ * the dialog again. A definite answer drawn — on a listed board or on one the list no longer
  * offers — is let go in the effect after the commit that drew it, and only
  * its sentence is kept, for this opening. An `unknown` is never copied.
  */
@@ -108,7 +105,7 @@ function useHeldAdds(open: boolean, boards: readonly DashboardChoice[] | null) {
   const messages = useViewMessages();
   const { engine, viewId } = useContext(InReachContext);
   const [drawn, setDrawn] = useState(NO_DRAWN);
-  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const writes = usePendingWrites(engine);
   const [shown, setShown] = useState(open);
   if (shown !== open) {
     setShown(open);
@@ -117,9 +114,7 @@ function useHeldAdds(open: boolean, boards: readonly DashboardChoice[] | null) {
   const reach = engine && viewId !== null ? { engine, viewId } : null;
   const ledger = reach?.engine ?? null;
   const held =
-    reach && open && boards !== null
-      ? heldAdds(reach.engine, reach.viewId)
-      : null;
+    reach && open && boards !== null ? heldAdds(writes, reach.viewId) : null;
   // Asked only of a definite answer: an `unknown` is drawn by `HeldWrite`.
   const sentenceOf = useCallback(
     (state: WriteState): string =>
@@ -188,7 +183,10 @@ function useHeldAdds(open: boolean, boards: readonly DashboardChoice[] | null) {
   const unlisted = [...new Set([...(held?.keys() ?? []), ...drawn.keys()])]
     .filter(id => !listed.has(id))
     .map(id => ({ id, title, definitionId: '', definitionTitle: '' }));
-  return { ledger, rowOf, forget, redraw, unlisted };
+  // The header's rule, for the dialog's own failure line (`addAnswered`).
+  const answered = (error: Issue | null) =>
+    addAnswered(error, engine ? writes : null, viewId);
+  return { ledger, rowOf, forget, unlisted, answered };
 }
 
 /** One board: its button, and what the ledger holds for it. */
@@ -314,8 +312,10 @@ export function AddToDashboardDialog({
       live = false;
     };
   }, [open, read]);
-  const { ledger, rowOf, forget, redraw, unlisted } = useHeldAdds(open, boards);
-  const { reread } = useContext(InReachContext);
+  const { ledger, rowOf, forget, unlisted, answered } = useHeldAdds(
+    open,
+    boards,
+  );
 
   // A direct add is answered in the dialog open now, as on `main`: the header
   // stops its menu while the add is out.
@@ -332,22 +332,22 @@ export function AddToDashboardDialog({
   };
   // A held add retried or abandoned: the failure line below is over — the
   // row says the rest — and a landing is said and closes the dialog. Only in
-  // the opening it was pressed in: one closed since only redraws the dialog
-  // now open from the ledger. The header reads its own line from the ledger.
+  // the opening it was pressed in. The rows, and the header's own line, are
+  // drawn from the ledger, which redraws them as it moves.
   const held = (board: DashboardChoice) => (answer: HeldAnswer) => {
-    reread();
     const here = live.current === opening;
     if (answer === 'landed') {
       if (here) onOpenChange(false);
       onAdded(board);
     } else if (here) setFailed(null);
-    redraw();
   };
   // A board is named with its definition where there is more than one.
   const several = new Set(boards?.map(board => board.definitionId)).size > 1;
   // The failure line is the command's own refusal: one that left nothing in
   // the ledger (another view's `unknown` on the same board, an unsaved board,
-  // a full one). What the ledger holds is said on the row instead.
+  // a full one). What the ledger holds is said on the row instead, and an
+  // add's `unknown` is said no more once the ledger holds no add of the view
+  // `unknown`, settled through whichever entrance (`addAnswered`).
   const rowSays = (boardId: string) => {
     const row = rowOf(boardId);
     return row.unknown !== undefined || row.said.length > 0;
@@ -355,7 +355,8 @@ export function AddToDashboardDialog({
   const refusal =
     failed !== null &&
     commands.state.error !== null &&
-    !(ledger && rowSays(failed))
+    !(ledger && rowSays(failed)) &&
+    !answered(commands.state.error)
       ? commands.state.error
       : null;
 

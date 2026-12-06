@@ -16,7 +16,6 @@ import {
   useId,
   useMemo,
   useRef,
-  useReducer,
   useState,
   type ReactNode,
   type RefObject,
@@ -31,6 +30,7 @@ import { cn } from 'cn';
 import type { ViewRuntimeState } from '../../runtime/index.js';
 import { presentationOnlyEdits } from '../../runtime/pending.js';
 import type { SaveCommands } from '../../react/index.js';
+import { usePendingWrites } from '../../react/pendingWrites.js';
 import { Badge } from '../components/badge.js';
 import {
   AlertDialog,
@@ -188,13 +188,13 @@ export function ViewHeader({
   );
   // The dialogs under the commands read their own outcomes from the engine's
   // ledger, for the saved view this bar stands for (#8104). An add the ledger
-  // no longer holds `unknown` is no longer this bar's to say: read again
-  // when a dialog under it answers a held write, and at every render.
+  // no longer holds `unknown` is no longer this bar's to say: drawn from the
+  // ledger at every render, which it redraws as it moves.
   const engine = useEngineInReach();
+  const writes = usePendingWrites(engine);
   const viewId = state?.saved?.id ?? null;
-  const [, reread] = useReducer((n: number) => n + 1, 0);
-  const inReach = useMemo(() => ({ engine, viewId, reread }), [engine, viewId]);
-  const said = addAnswered(commands.state.error, engine, viewId)
+  const inReach = useMemo(() => ({ engine, viewId }), [engine, viewId]);
+  const said = addAnswered(commands.state.error, engine ? writes : null, viewId)
     ? { ...commands, state: { ...commands.state, error: null } }
     : commands;
   if (!state) return null;

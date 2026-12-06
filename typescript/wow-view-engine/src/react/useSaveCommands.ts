@@ -30,6 +30,7 @@ import type { SaveAsInput } from '../runtime/viewRuntimeTypes.js';
 import { stopsSave } from '../runtime/dashboard/panels.js';
 import { instanceAbilities, mayCreate } from '../runtime/permissions.js';
 import { useViewRuntime } from './useViewRuntime.js';
+import { usePendingWrites } from './pendingWrites.js';
 import { toIssue } from '../runtime/failure/issues.js';
 import { comparePending } from '../runtime/pending.js';
 import {
@@ -292,6 +293,7 @@ export function useOwnSaveCommands(
   sent?: Set<string>,
 ): SaveCommands {
   const state = useViewRuntime(runtime);
+  const writes = usePendingWrites(engine);
   // Command state belongs to one view. A workbench reuses this hook across
   // views, so progress and the last failure are tagged with the runtime they
   // came from and read as empty for any other.
@@ -547,7 +549,7 @@ export function useOwnSaveCommands(
     },
     state: {
       pending: own.pending,
-      error: errorOf(engine, runtime, own),
+      error: errorOf(writes, runtime, state?.write ?? null, own),
       write: state?.write ?? null,
       dirty: state?.dirty ?? false,
       blocked: own.pending || blocksNewIntent(state?.write) || hasErrors,
@@ -595,10 +597,19 @@ function shownFirst(
   runtime: ViewRuntime | null,
 ): WriteState | null {
   if (runtime === null || runtime.disposed) return null;
-  const write = runtime.getSnapshot().write;
-  return write && engine.pendingWrites().get(write.requestId) === write
-    ? write
-    : null;
+  return shownIn(engine.pendingWrites(), runtime.getSnapshot().write);
+}
+
+/**
+ * {@link shownFirst} over `writes`, the ledger's, and `write`, the band's:
+ * read as a command runs, or as a render draws them (`usePendingWrites`,
+ * `useViewRuntime`), so a memoizing compiler sees both as what it depends on.
+ */
+function shownIn(
+  writes: ReadonlyMap<string, WriteState>,
+  write: WriteState | null,
+): WriteState | null {
+  return write && writes.get(write.requestId) === write ? write : null;
 }
 
 /** The refusal that names the band's outcome, as it is now. */
@@ -625,16 +636,18 @@ function refusalOver(write: WriteState): Issue {
  * only while the ledger still holds it `unknown`.
  */
 function errorOf(
-  engine: ViewEngine,
+  writes: ReadonlyMap<string, WriteState>,
   runtime: ViewRuntime | null,
+  write: WriteState | null,
   own: CommandProgress,
 ): Issue | null {
   if (own.left !== undefined) {
-    const now = engine.pendingWrites().get(own.left);
+    const now = writes.get(own.left);
     return now && blocksNewIntent(now) === own.unanswered ? own.error : null;
   }
   if (own.waits === undefined) return own.error;
-  const shown = shownFirst(engine, runtime);
+  const shown =
+    runtime === null || runtime.disposed ? null : shownIn(writes, write);
   return shown?.requestId === own.waits ? refusalOver(shown) : null;
 }
 

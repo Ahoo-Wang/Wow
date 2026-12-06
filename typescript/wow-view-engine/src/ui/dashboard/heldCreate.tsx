@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { issue } from '../../filter/index.js';
 import type { Issue } from '../../model/index.js';
+import { usePendingWrites } from '../../react/pendingWrites.js';
 import { blocksNewIntent, letGo } from '../../react/writes.js';
 import type { ViewEngine, WriteState } from '../../runtime/index.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
@@ -38,7 +39,8 @@ function sentenceOf(state: WriteState): Issue {
  * settles before it closes (#8104).
  *
  * Only the create's request id is kept; what the ledger holds under it is
- * read at each render, whichever entrance answered it last. An `unknown`
+ * read at each render (`usePendingWrites`, which redraws as the ledger
+ * moves), whichever entrance answered it last. An `unknown`
  * holds the dialog open (`holding`) with 重试 and 放弃 in place (`heldLine`);
  * a definite answer — the first save's, a retry's, or one another entrance's
  * retry left — is said, and let go in the effect after the commit that drew
@@ -64,7 +66,8 @@ export function useHeldCreate(
     if (open !== null) setHeldId(null);
   }
   const saidSaved = useRef<() => void>(() => {});
-  const held = heldId === null ? undefined : engine.pendingWrites().get(heldId);
+  const writes = usePendingWrites(engine);
+  const held = heldId === null ? undefined : writes.get(heldId);
   const holding = held?.kind === 'unknown';
   const answer = held && !holding ? held : undefined;
   useEffect(() => {
@@ -93,12 +96,12 @@ export function useHeldCreate(
           state={held}
           confirm={messages.label('label.held.create.abandon')}
           onAnswered={answered => {
-            // Answered either way: the dialog's own refusal line is over. A
-            // retry the store refused, or an answer another entrance left
-            // under the create's id, is drawn from the ledger at the render
-            // this causes, said as a save's refusal is.
-            setSaving({ pending: false, error: null });
+            // Only a landing is the dialog's to act on. A retry the store
+            // refused, or an answer another entrance left under the create's
+            // id, is drawn from the ledger as it moves, said as a save's
+            // refusal is; the `unknown`'s own sentence goes with it (`said`).
             if (answered !== 'landed') return;
+            setSaving({ pending: false, error: null });
             setHeldId(null);
             onLanded();
             saidSaved.current();

@@ -26,26 +26,16 @@ import type { ViewEngine } from '../../runtime/index.js';
 export interface InReach {
   engine: ViewEngine | undefined;
   viewId: string | null;
-  /**
-   * Called by a dialog once it retried or abandoned a held write, so the
-   * header reads the ledger again: nothing subscribes to it, and what the
-   * header says of an add is read from it. It carries nothing.
-   */
-  reread(): void;
 }
-
-/** No header to read the ledger again: a workbench's own, and outside every header. */
-const NO_HEADER = () => {};
 
 /** What a workbench provides: its engine, with no view. */
 export function workbenchReach(engine: ViewEngine): InReach {
-  return { engine, viewId: null, reread: NO_HEADER };
+  return { engine, viewId: null };
 }
 
 export const InReachContext = createContext<InReach>({
   engine: undefined,
   viewId: null,
-  reread: NO_HEADER,
 });
 
 /**

@@ -14,6 +14,7 @@
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -29,6 +30,7 @@ import {
   type ViewInstance,
 } from '../src/index.js';
 import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
+import { ledgerOf } from '../src/runtime/writeLedger.js';
 import { DashboardWorkbench } from '../src/ui/index.js';
 import {
   analysisConfig,
@@ -136,10 +138,29 @@ async function promote(user: User) {
   return screen.findByRole('dialog', { name: 'Save as a view' });
 }
 
+/**
+ * A press that lands in the turn after the ledger next moves: once the write
+ * that moved it is done, and before React draws what it moved to — this
+ * listener is subscribed before anything is rendered, so its turn is queued
+ * ahead of React's. What it presses is found then, as drawn before the move.
+ */
+function pressAsTheLedgerMoves(engine: ViewEngine) {
+  let armed: (() => HTMLElement) | null = null;
+  ledgerOf(engine)!.subscribe(() => {
+    const target = armed;
+    armed = null;
+    if (target) queueMicrotask(() => fireEvent.click(target()));
+  });
+  return (target: () => HTMLElement) => {
+    armed = target;
+  };
+}
+
 async function opened(answers: Answer[] = []) {
   const user = userEvent.setup({ pointerEventsCheck: 0 });
   const context = setup();
   context.answers.push(...answers);
+  const press = pressAsTheLedgerMoves(context.engine);
   const view = render(
     <DashboardWorkbench
       engine={context.engine}
@@ -148,7 +169,7 @@ async function opened(answers: Answer[] = []) {
     />,
   );
   const dialog = await promote(user);
-  return { ...context, user, view, dialog };
+  return { ...context, user, view, dialog, press };
 }
 
 const submit = (user: User, dialog: HTMLElement) =>
@@ -346,22 +367,24 @@ describe('a panel’s save dialog whose unknown is settled elsewhere (#8104)', (
   });
 
   it('says a refusal another entrance’s retry left under its create, then lets it go, and abandons nothing', async () => {
-    const { user, dialog, engine, answers } = await opened(['lost']);
+    const { user, dialog, engine, answers, press } = await opened(['lost']);
     await submit(user, dialog);
     await within(dialog).findByRole('button', { name: 'Try again' });
     const [unknown] = unknowns(engine);
 
     // The host retries it by id, and the store refuses it this time; the
-    // dialog has not drawn again since.
+    // confirm lands before the dialog draws again.
+    await user.click(within(dialog).getByRole('button', { name: 'Abandon' }));
     answers.push('forbidden');
+    press(() => {
+      expect(engine.pendingWrites().get(unknown!.requestId)?.kind).toBe(
+        'rejected',
+      );
+      return within(dialog).getByRole('button', { name: 'Abandon' });
+    });
     await act(async () => {
       await engine.retryWrite({ id: unknown!.requestId }).catch(() => null);
     });
-    expect(engine.pendingWrites().get(unknown!.requestId)?.kind).toBe(
-      'rejected',
-    );
-    await user.click(within(dialog).getByRole('button', { name: 'Abandon' }));
-    await user.click(within(dialog).getByRole('button', { name: 'Abandon' }));
 
     // Drawn again from the ledger: the refusal is said, then let go.
     expect((await within(dialog).findByRole('alert')).textContent).toBe(

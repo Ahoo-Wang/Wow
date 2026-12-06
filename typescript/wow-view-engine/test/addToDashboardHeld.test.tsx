@@ -14,6 +14,7 @@
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -40,6 +41,7 @@ import {
   AddToDashboardDialog,
   addAnswered,
 } from '../src/ui/workbench/AddToDashboardDialog.js';
+import { ledgerOf } from '../src/runtime/writeLedger.js';
 import { InReachContext } from '../src/ui/workbench/engineInReach.js';
 import {
   dashboardConfig,
@@ -133,6 +135,24 @@ async function openDialog(engine: ViewEngine) {
     return dialog;
   };
   return { user, dialog: await reopen(), reopen };
+}
+
+/**
+ * A press that lands in the turn after the ledger next moves: once the write
+ * that moved it is done, and before React draws what it moved to — this
+ * listener is subscribed before anything is rendered, so its turn is queued
+ * ahead of React's. What it presses is found then, as drawn before the move.
+ */
+function pressAsTheLedgerMoves(engine: ViewEngine) {
+  let armed: (() => HTMLElement) | null = null;
+  ledgerOf(engine)!.subscribe(() => {
+    const target = armed;
+    armed = null;
+    if (target) queueMicrotask(() => fireEvent.click(target()));
+  });
+  return (target: () => HTMLElement) => {
+    armed = target;
+  };
 }
 
 const row = (dialog: HTMLElement, id: string) =>
@@ -310,9 +330,13 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
       name: 'Try again',
     });
     const [id] = [...engine.pendingWrites().keys()];
-    engine.abandonWrite({ id: id! });
 
-    await user.click(retry);
+    // Settled through another entrance in the turn of the press: the press
+    // lands on the row as it was drawn, before the ledger draws it again.
+    act(() => {
+      engine.abandonWrite({ id: id! });
+      fireEvent.click(retry);
+    });
 
     await waitFor(() =>
       expect(
@@ -336,9 +360,12 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
       await within(daily).findByRole('button', { name: 'Abandon' }),
     );
     const [id] = [...engine.pendingWrites().keys()];
-    engine.abandonWrite({ id: id! });
 
-    await user.click(within(daily).getByRole('button', { name: 'Abandon' }));
+    // As above: the confirm lands on the row as it was drawn.
+    act(() => {
+      engine.abandonWrite({ id: id! });
+      fireEvent.click(within(daily).getByRole('button', { name: 'Abandon' }));
+    });
 
     expect(
       within(daily).queryByRole('button', { name: 'Try again' }),
@@ -382,22 +409,28 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
 
   it('lets go of nothing it did not draw: an unknown add retried elsewhere into a refusal is drawn again, not abandoned', async () => {
     const { engine, answers } = engineWith();
+    const press = pressAsTheLedgerMoves(engine);
     const { user, dialog } = await openDialog(engine);
     answers.push('lost');
     await user.click(button(dialog, 'Daily'));
     const daily = row(dialog, 'board-1');
-    await within(daily).findByRole('button', { name: 'Abandon' });
+    await user.click(
+      await within(daily).findByRole('button', { name: 'Abandon' }),
+    );
     const [unknown] = engine.pendingWrites().values();
 
     // Another entrance retries it, and the store refuses it this time; the
-    // dialog has not drawn again since.
+    // confirm lands in the same turn, before the dialog draws again.
     answers.push('forbidden');
-    await engine.retryWrite({ id: unknown!.requestId }).catch(() => null);
-    expect(engine.pendingWrites().get(unknown!.requestId)?.kind).toBe(
-      'rejected',
-    );
-    await user.click(within(daily).getByRole('button', { name: 'Abandon' }));
-    await user.click(within(daily).getByRole('button', { name: 'Abandon' }));
+    press(() => {
+      expect(engine.pendingWrites().get(unknown!.requestId)?.kind).toBe(
+        'rejected',
+      );
+      return within(daily).getByRole('button', { name: 'Abandon' });
+    });
+    await act(async () => {
+      await engine.retryWrite({ id: unknown!.requestId }).catch(() => null);
+    });
 
     // Drawn again from the ledger: the refusal is said, then let go.
     expect(
@@ -408,6 +441,7 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
 
   it('replays nothing it did not draw: an unknown add retried elsewhere into a refusal is drawn again, not sent', async () => {
     const { engine, store, answers } = engineWith();
+    const press = pressAsTheLedgerMoves(engine);
     const { user, dialog } = await openDialog(engine);
     answers.push('lost');
     await user.click(button(dialog, 'Daily'));
@@ -416,14 +450,18 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
     const [unknown] = engine.pendingWrites().values();
 
     // Another entrance retries it, and the store refuses it this time; the
-    // dialog has not drawn again since.
+    // press lands in the same turn, before the dialog draws again.
     answers.push('forbidden');
-    await engine.retryWrite({ id: unknown!.requestId }).catch(() => null);
-    expect(engine.pendingWrites().get(unknown!.requestId)?.kind).toBe(
-      'rejected',
-    );
-    const sends = vi.mocked(store.save).mock.calls.length;
-    await user.click(within(daily).getByRole('button', { name: 'Try again' }));
+    const sends = vi.mocked(store.save).mock.calls.length + 1;
+    press(() => {
+      expect(engine.pendingWrites().get(unknown!.requestId)?.kind).toBe(
+        'rejected',
+      );
+      return within(daily).getByRole('button', { name: 'Try again' });
+    });
+    await act(async () => {
+      await engine.retryWrite({ id: unknown!.requestId }).catch(() => null);
+    });
 
     // Drawn again from the ledger: the refusal is said, then let go, and
     // the refused add is not sent again.
@@ -437,6 +475,7 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
 
   it('replays on the first press an unknown add retried elsewhere into another unknown', async () => {
     const { engine, store, answers } = engineWith();
+    const press = pressAsTheLedgerMoves(engine);
     const { user, dialog } = await openDialog(engine);
     answers.push('lost');
     await user.click(button(dialog, 'Daily'));
@@ -444,15 +483,20 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
     await within(daily).findByRole('button', { name: 'Try again' });
     const [unknown] = engine.pendingWrites().values();
 
-    // Another entrance retries it, and it gets no answer again; the dialog
-    // has not drawn again since, and what it shows reads the same.
+    // Another entrance retries it, and it gets no answer again; the press
+    // lands in the same turn, on what reads the same before it is drawn
+    // again.
     answers.push('lost');
-    await engine.retryWrite({ id: unknown!.requestId }).catch(() => null);
-    const again = engine.pendingWrites().get(unknown!.requestId);
-    expect(again?.kind).toBe('unknown');
-    expect(again).not.toBe(unknown);
-    const sends = vi.mocked(store.save).mock.calls.length;
-    await user.click(within(daily).getByRole('button', { name: 'Try again' }));
+    const sends = vi.mocked(store.save).mock.calls.length + 1;
+    press(() => {
+      const again = engine.pendingWrites().get(unknown!.requestId);
+      expect(again?.kind).toBe('unknown');
+      expect(again).not.toBe(unknown);
+      return within(daily).getByRole('button', { name: 'Try again' });
+    });
+    await act(async () => {
+      await engine.retryWrite({ id: unknown!.requestId }).catch(() => null);
+    });
 
     // The one press replays the request the ledger still holds unanswered.
     expect(await screen.findByText('Added to “Daily”')).toBeTruthy();
@@ -566,9 +610,7 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
       state: { error: issue } as never,
     };
     const dialog = (open: boolean) => (
-      <InReachContext.Provider
-        value={{ engine, viewId: 'orders-1', reread: () => {} }}
-      >
+      <InReachContext.Provider value={{ engine, viewId: 'orders-1' }}>
         <AddToDashboardDialog
           open={open}
           onOpenChange={() => {}}
@@ -844,7 +886,9 @@ describe('what the header still says of an add (#8104)', () => {
     answers.push('forbidden', 'lost');
     await engine.addToDashboard('board-1', 'orders-1').catch(() => null);
     await engine.addToDashboard('board-1', 'orders-1').catch(() => null);
-    expect(addAnswered(unknownAdd, engine, 'orders-1')).toBe(false);
+    expect(addAnswered(unknownAdd, engine.pendingWrites(), 'orders-1')).toBe(
+      false,
+    );
 
     const unknown = [...engine.pendingWrites().values()].find(
       state => state.kind === 'unknown',
@@ -852,16 +896,18 @@ describe('what the header still says of an add (#8104)', () => {
     engine.abandonWrite({ id: unknown.requestId });
 
     expect(engine.pendingWrites().size).toBe(1);
-    expect(addAnswered(unknownAdd, engine, 'orders-1')).toBe(true);
+    expect(addAnswered(unknownAdd, engine.pendingWrites(), 'orders-1')).toBe(
+      true,
+    );
   });
 
   it('keeps every other failure, and an add’s with no ledger or view in reach', () => {
     const { engine } = engineWith();
     const rename = failure('view.rename.failed.rejected');
-    expect(addAnswered(rename, engine, 'orders-1')).toBe(false);
-    expect(addAnswered(null, engine, 'orders-1')).toBe(false);
-    expect(addAnswered(unknownAdd, undefined, 'orders-1')).toBe(false);
-    expect(addAnswered(unknownAdd, engine, null)).toBe(false);
+    expect(addAnswered(rename, engine.pendingWrites(), 'orders-1')).toBe(false);
+    expect(addAnswered(null, engine.pendingWrites(), 'orders-1')).toBe(false);
+    expect(addAnswered(unknownAdd, null, 'orders-1')).toBe(false);
+    expect(addAnswered(unknownAdd, engine.pendingWrites(), null)).toBe(false);
   });
 });
 

@@ -62,6 +62,7 @@ import { InstanceWrites } from './instanceWrites.js';
 import { PanelViews } from './panelViews.js';
 import type { WritePayload, WriteState } from './write.js';
 import {
+  keepLedger,
   WriteLedger,
   type ConflictChoice,
   type WriteLedgerHost,
@@ -188,6 +189,7 @@ export class ViewEngine {
     this.guard = new PermissionGuard(this.store);
     this.preferenceCache = new PreferenceCache(this.store);
     this.ledger = new WriteLedger(this.ledgerHost());
+    keepLedger(this, this.ledger);
     this.preferenceCommands = new PreferenceCommands({
       cache: this.preferenceCache,
       guard: this.guard,
