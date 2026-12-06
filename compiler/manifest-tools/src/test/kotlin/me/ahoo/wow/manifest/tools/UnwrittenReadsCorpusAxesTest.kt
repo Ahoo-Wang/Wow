@@ -163,6 +163,13 @@ class UnwrittenReadsCorpusAxesTest {
                 listOf("held.pin, a setter of UcPinHeldImpl"),
             ),
             Row(UcPinHeld::class.java, Writer.WOW_JSON, listOf("pin, a setter of UcPinHeld"), listOf("pin, a setter of UcPinHeldImpl")),
+            // The same, at the root: the class an unwrapped value is read as (its holder passes, a NOTHING row).
+            Row(
+                UcUnwrappedMarked::class.java,
+                Writer.WOW_JSON,
+                listOf("pin, a setter of UcUnwrappedMarked"),
+                listOf("pin, a setter of UcUnwrappedMarkedSub"),
+            ),
         )
 
         /** Step 4's rows of [KeptAtMain.OWN_DECLARATIONS]: where it keeps `main`'s answer, the model's answer there. */
