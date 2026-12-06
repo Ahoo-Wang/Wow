@@ -27,8 +27,8 @@ import { HeldWrite } from '../workbench/HeldWrite.js';
  * The one outcome a panel's 另存为视图 or 复制…并替换 dialog sent, which it
  * settles before it closes (#8104).
  *
- * Only its request id is kept; the state is read from the ledger at each
- * render. An `unknown` holds the dialog open (`holding`) with 重试 and 放弃 in
+ * Only request ids are kept; the state is read from the ledger at each
+ * render, and in the effect that lets a definite answer go. An `unknown` holds the dialog open (`holding`) with 重试 and 放弃 in
  * place (`heldLine`); a definite answer — the first save's, or a retry's —
  * is let go in the effect after the commit that drew the dialog's refusal
  * line.
@@ -52,22 +52,25 @@ export function useHeldCreate(
     setAsked(open);
     if (open !== null) setHeldId(null);
   }
-  const answered = useRef<WriteState | null>(null);
+  // The request id of a definite answer the dialog is about to draw: its
+  // state is read from the ledger in the effect after that commit (#8104).
+  const answered = useRef<string | null>(null);
   const saidSaved = useRef<() => void>(() => {});
   const held = heldId === null ? undefined : engine.pendingWrites().get(heldId);
   const holding = held?.kind === 'unknown';
   useEffect(() => {
-    const state = answered.current;
-    if (state === null) return;
+    const id = answered.current;
+    if (id === null) return;
     answered.current = null;
-    letGo(engine, state);
+    const state = engine.pendingWrites().get(id);
+    if (state) letGo(engine, state);
   });
 
   /** What the dialog's create came to in the engine, with its saved line. */
   const sent = useCallback(
     (saved: () => void) => (state: WriteState) => {
       if (!blocksNewIntent(state)) {
-        answered.current = state;
+        answered.current = state.requestId;
         return;
       }
       saidSaved.current = saved;
