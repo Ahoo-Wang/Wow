@@ -20,6 +20,7 @@ import org.bson.types.Decimal128
 import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
+import java.math.BigDecimal
 import java.util.Date
 
 /**
@@ -29,7 +30,10 @@ import java.util.Date
 internal object NineXBson {
     private val NODES: JsonNodeFactory = WowJson.mapper.nodeFactory
 
-    /** [value], a BSON value the driver read, as JSON; a `Decimal128` stays an exact decimal. */
+    /**
+     * [value], a BSON value the driver read, as JSON; a `Decimal128` stays an exact decimal, its NaN and infinities
+     * the doubles they are, as a BSON double's read.
+     */
     fun toNode(value: Any?): JsonNode = when (value) {
         null, is BsonUndefined -> NODES.nullNode()
         is Map<*, *> -> NODES.objectNode().also { node ->
@@ -46,13 +50,30 @@ internal object NineXBson {
     }
 
     private fun numberNode(value: Number): JsonNode = when (value) {
-        is Decimal128 -> NODES.numberNode(value.bigDecimalValue())
+        is Decimal128 -> decimalNode(value)
         is Int -> NODES.numberNode(value)
         is Long -> NODES.numberNode(value)
         else -> NODES.numberNode(value.toDouble())
     }
 
-    /** [node] as the BSON value 9.x writes for it: a decimal as an exact `Decimal128`, the inverse of [toNode]. */
+    /**
+     * [value] as a number: NaN and the infinities as the doubles they are, a negative zero (which the driver refuses)
+     * as zero at its scale, and any other as the exact decimal the driver reads, its scale kept, as 9.x read it
+     * through the same driver.
+     */
+    private fun decimalNode(value: Decimal128): JsonNode {
+        if (value.isNaN || value.isInfinite) {
+            return NODES.numberNode(value.toDouble())
+        }
+        // `BigDecimal` has no negative zero, which `bigDecimalValue` refuses: `-0.00` reads as its text, `0.00`.
+        val decimal = if (value.isNegative) BigDecimal(value.toString()) else value.bigDecimalValue()
+        return NODES.numberNode(decimal)
+    }
+
+    /**
+     * [node] as the BSON value 9.x writes for it: a decimal as an exact `Decimal128`. A number `Decimal128` holds reads
+     * back through [toNode] as the same number; V10's JSON holds a NaN or an infinity as a string.
+     */
     fun bsonOf(node: JsonNode): Any? = when {
         node.isObject -> Document().also { document ->
             node.properties().forEach { (name, value) -> document.append(name, bsonOf(value)) }
