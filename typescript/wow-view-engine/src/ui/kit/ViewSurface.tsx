@@ -303,6 +303,14 @@ function usePinnedMode(
 
 const SurfaceDisplayContext = React.createContext<DisplayContext>({});
 
+/**
+ * Module-private tag on the surface's `display` object carrying the
+ * reference-label cache version: read by nothing outside, and kept on the
+ * returned object so the React Compiler tracks `version` as a real dependency
+ * and hands consumers a new context whenever a name arrives (#8207).
+ */
+const LABELS_VERSION = Symbol('labelsVersion');
+
 /** The language and zone the nearest surface shows values in. */
 export function useSurfaceDisplay(): DisplayContext {
   return React.useContext(SurfaceDisplayContext);
@@ -356,17 +364,17 @@ function Surface({
   const outer = React.useContext(SurfaceDisplayContext).labels;
   const labels = own ?? outer;
   const version = useReferenceLabels(labels);
-  const display = React.useMemo(() => {
-    // Read only to make each version a new context.
-    void version;
-    return {
+  const display = React.useMemo<DisplayContext>(
+    () => ({
       locale: language,
       timeZone,
       say,
       clock,
       ...(labels ? { labels } : {}),
-    };
-  }, [language, timeZone, say, clock, labels, version]);
+      [LABELS_VERSION]: version,
+    }),
+    [language, timeZone, say, clock, labels, version],
+  );
   // The surface keeps its own handle on the root — the resolved theme is read
   // off it — and hands the caller the same element. A caller's ref cannot
   // simply arrive in `...props` and win: it would replace this one, and the
