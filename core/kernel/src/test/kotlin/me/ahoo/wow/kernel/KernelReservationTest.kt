@@ -513,18 +513,18 @@ class KernelReservationTest {
                 override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
                     if (hidden) null else log.findByRequestId(ref, requestId)
             }
-            val user = model.type.ref("t", "u-1")
-            val command = Command("c-1", "r-1", user, Register("ahoo"))
+            val command = Command("c-1", "r-1", model.type.ref("t", "u-1"), Register("ahoo"))
             val onPrimary = Kernel(primaryOnly, reservations = reservations)
             // Unknown, nothing compensated (the key still refuses others), and so again for a retry while hidden.
-            repeat(2) {
+            repeat(2) { n ->
                 onPrimary.execute(model, command).assert().isInstanceOf(CommandOutcome.Unknown::class.java)
-                (register("v$it", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
+                find("ahoo")!!.holds.assert().hasSize(n + 1)
+                (register("v$n", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
             }
             hidden = false // The majority has it: the same request answers its committed stream, the key its owner's.
             val retried = kernel.execute(model, command) as CommandOutcome.AlreadyCommitted
             retried.stream.requestId.assert().isEqualTo("r-1")
-            find("ahoo")!!.owner.assert().isEqualTo(user)
+            find("ahoo")!!.owner.assert().isEqualTo(command.ref)
             (register("u-4", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
         }
 
