@@ -154,6 +154,54 @@ describe('a header write while the band shows an outcome (#8104)', () => {
     },
   );
 
+  it('says the band’s outcome as it is now, while the band still shows the write it was refused over', async () => {
+    const { engine, store, result, spy } = await withBand('unknown');
+    await act(async () => {
+      await result.current.commands.rename('Renamed');
+    });
+    expect(result.current.commands.state.error?.code).toBe(CODE.unknown);
+    const { requestId } = result.current.commands.state.write!;
+
+    // Retried from the manager's row: the same request, answered `conflict`.
+    const save = store.save.bind(store);
+    spy.mockImplementationOnce(async (...args) => {
+      await save(...args);
+      throw ANSWER.conflict;
+    });
+    await act(async () => {
+      await engine.retryWrite({ id: requestId }).catch(() => null);
+    });
+
+    expect(result.current.commands.state.write).toMatchObject({
+      requestId,
+      kind: 'conflict',
+    });
+    expect(result.current.commands.state.error?.code).toBe(CODE.conflict);
+  });
+
+  it('does not come back for a later outcome on the band that it was not refused over', async () => {
+    const { engine, store, result } = await withBand('rejected');
+    await act(async () => {
+      await result.current.commands.rename('Renamed');
+    });
+    expect(result.current.commands.state.error?.code).toBe(CODE.rejected);
+    const first = result.current.commands.state.write!;
+    act(() => engine.abandonWrite({ id: first.requestId }));
+    expect(result.current.commands.state.error).toBeNull();
+
+    // The manager's rename of the open view fails and lands on the band.
+    vi.spyOn(store, 'rename').mockRejectedValueOnce(ANSWER.rejected);
+    await act(async () => {
+      await engine.rename('orders-1', 'Other').catch(() => null);
+    });
+
+    expect(result.current.commands.state.write?.kind).toBe('rejected');
+    expect(result.current.commands.state.write?.requestId).not.toBe(
+      first.requestId,
+    );
+    expect(result.current.commands.state.error).toBeNull();
+  });
+
   it('sends nothing for a command whose view was released while it waited', async () => {
     const { engine, store } = engineWith();
     const { result, rerender } = renderHook(

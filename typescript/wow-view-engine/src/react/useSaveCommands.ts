@@ -207,8 +207,12 @@ interface CommandProgress {
   pending: boolean;
   error: Issue | null;
   savedAt: number | null;
-  /** `error` waits for the band's outcome ({@link shownFirst}). */
-  waits?: boolean;
+  /**
+   * The request id of the band's outcome a command was refused over
+   * ({@link shownFirst}): an id, never the state, which the ledger holds.
+   * The refusal itself is read from the band ({@link errorOf}).
+   */
+  waits?: string;
 }
 
 const IDLE: CommandProgress = {
@@ -271,7 +275,7 @@ export function useSaveCommands(
         // outcome the user still has to retry or abandon.
         const shown = settleFirst ? shownFirst(engine, runtime) : null;
         if (shown) {
-          setProgress({ ...IDLE, runtime, error: shown, waits: true });
+          setProgress({ ...IDLE, runtime, waits: shown.requestId });
           return fallback;
         }
         if (!guarded(runtime, recovery)) return fallback;
@@ -520,23 +524,28 @@ function guarded(runtime: ViewRuntime | null, recovery: boolean): boolean {
 }
 
 /**
- * Why a rename, an audience change or a delete sent through the open view
- * waits, while the band shows an outcome the engine still holds (#8104).
+ * The outcome a rename, an audience change or a delete sent through the open
+ * view waits for, while the band shows one the engine still holds (#8104).
  *
  * The ledger shows one outcome per view: a write sent over one already shown
  * would be recorded on nothing (`mayShow`), and an `unknown` there refuses the
  * band's own overwrite, retry and save under the view's key. So the one on
- * screen is settled first, and the sentence names it. An `unknown` was
+ * screen is settled first, and the refusal names it. An `unknown` was
  * stopped already ({@link guarded}), with nothing said.
  */
 function shownFirst(
   engine: ViewEngine,
   runtime: ViewRuntime | null,
-): Issue | null {
+): WriteState | null {
   if (runtime === null || runtime.disposed) return null;
   const write = runtime.getSnapshot().write;
-  if (!write || engine.pendingWrites().get(write.requestId) !== write)
-    return null;
+  return write && engine.pendingWrites().get(write.requestId) === write
+    ? write
+    : null;
+}
+
+/** The refusal that names the band's outcome, as it is now. */
+function refusalOver(write: WriteState): Issue {
   const params = { action: write.payload.action };
   switch (write.kind) {
     case 'unknown':
@@ -550,15 +559,20 @@ function shownFirst(
 
 /**
  * The command error as it is read: a refusal that waited for the band's
- * outcome goes with it, whichever entrance settled it — the view manager
- * settles through the engine, not these commands (#8104).
+ * outcome is said only while the band still shows the write it was refused
+ * over, in the words of what the band shows now — a retry from the manager's
+ * row may have turned that `unknown` into a conflict — and goes once any
+ * entrance settles it: the view manager settles through the engine, not
+ * these commands (#8104).
  */
 function errorOf(
   engine: ViewEngine,
   runtime: ViewRuntime | null,
   own: CommandProgress,
 ): Issue | null {
-  return own.waits && !shownFirst(engine, runtime) ? null : own.error;
+  if (own.waits === undefined) return own.error;
+  const shown = shownFirst(engine, runtime);
+  return shown?.requestId === own.waits ? refusalOver(shown) : null;
 }
 
 /** A save or a copy that produced an instance is one the store took. */
