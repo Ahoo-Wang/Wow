@@ -207,6 +207,8 @@ interface CommandProgress {
   pending: boolean;
   error: Issue | null;
   savedAt: number | null;
+  /** `error` waits for the band's outcome ({@link shownFirst}). */
+  waits?: boolean;
 }
 
 const IDLE: CommandProgress = {
@@ -269,7 +271,7 @@ export function useSaveCommands(
         // outcome the user still has to retry or abandon.
         const shown = settleFirst ? shownFirst(engine, runtime) : null;
         if (shown) {
-          setProgress({ runtime, pending: false, error: shown, savedAt: null });
+          setProgress({ ...IDLE, runtime, error: shown, waits: true });
           return fallback;
         }
         if (!guarded(runtime, recovery)) return fallback;
@@ -484,7 +486,7 @@ export function useSaveCommands(
     },
     state: {
       pending: own.pending,
-      error: own.error,
+      error: errorOf(engine, runtime, own),
       write: state?.write ?? null,
       dirty: state?.dirty ?? false,
       blocked: own.pending || blocksNewIntent(state?.write) || hasErrors,
@@ -544,6 +546,19 @@ function shownFirst(
     case 'rejected':
       return issue('view.write.rejected-pending', [], params);
   }
+}
+
+/**
+ * The command error as it is read: a refusal that waited for the band's
+ * outcome goes with it, whichever entrance settled it — the view manager
+ * settles through the engine, not these commands (#8104).
+ */
+function errorOf(
+  engine: ViewEngine,
+  runtime: ViewRuntime | null,
+  own: CommandProgress,
+): Issue | null {
+  return own.waits && !shownFirst(engine, runtime) ? null : own.error;
 }
 
 /** A save or a copy that produced an instance is one the store took. */

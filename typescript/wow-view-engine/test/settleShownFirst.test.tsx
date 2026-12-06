@@ -24,6 +24,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ViewStoreError } from '../src/index.js';
 import { useOpenView, useSaveCommands } from '../src/react/index.js';
 import { DataWorkbench } from '../src/ui/index.js';
+import { WriteOutcome } from '../src/ui/workbench/WriteOutcome.js';
+import { deferred } from './fixtures.js';
 import { engineWith } from './fixtures/hooks.js';
 
 afterEach(cleanup);
@@ -134,6 +136,63 @@ describe('a header write while the band shows an outcome (#8104)', () => {
     },
   );
 
+  it.each(['conflict', 'rejected', 'unknown'] as const)(
+    'band %s: the refusal goes when another entrance settles the band',
+    async band => {
+      const { engine, result } = await withBand(band);
+      await act(async () => {
+        await result.current.commands.rename('Renamed');
+      });
+      expect(result.current.commands.state.error?.code).toBe(CODE[band]);
+
+      // The manager's row settles through the engine, not these commands.
+      const { requestId } = result.current.commands.state.write!;
+      act(() => engine.abandonWrite({ id: requestId }));
+
+      expect(result.current.commands.state.write).toBeNull();
+      expect(result.current.commands.state.error).toBeNull();
+    },
+  );
+
+  it('sends nothing for a command whose view was released while it waited', async () => {
+    const { engine, store } = engineWith();
+    const { result, rerender } = renderHook(
+      ({ id }: { id: string | null }) => {
+        const opened = useOpenView(engine, id);
+        return { opened, commands: useSaveCommands(engine, opened.runtime) };
+      },
+      { initialProps: { id: 'orders-1' as string | null } },
+    );
+    await waitFor(() => expect(result.current.opened.runtime).not.toBeNull());
+    const runtime = result.current.opened.runtime!;
+    const held = deferred<void>();
+    const save = store.save.bind(store);
+    vi.spyOn(store, 'save').mockImplementationOnce(async (...args) => {
+      await held.promise;
+      return save(...args);
+    });
+    const rename = vi.spyOn(store, 'rename');
+    act(() => runtime.edit({ pageSize: 44 }));
+    const commands = result.current.commands;
+    let saved!: Promise<unknown>;
+    let renamed!: Promise<unknown>;
+    act(() => {
+      saved = commands.save();
+      renamed = commands.rename('Renamed');
+    });
+
+    rerender({ id: null });
+    await waitFor(() => expect(runtime.disposed).toBe(true));
+    held.resolve();
+    await act(async () => {
+      await saved;
+    });
+
+    expect(await renamed).toBeNull();
+    expect(rename).not.toHaveBeenCalled();
+    expect(result.current.commands.state.error).toBeNull();
+  });
+
   it('sends a header write as before when the band shows nothing', async () => {
     const { engine, store } = engineWith();
     const { result } = renderHook(() => {
@@ -148,7 +207,37 @@ describe('a header write while the band shows an outcome (#8104)', () => {
   });
 });
 
+const SENTENCE: Record<Band, string> = {
+  conflict:
+    'Someone else saved this view after your last save. Answer that first, then try again.',
+  rejected: 'Your last save was refused. Dismiss it first, then try again.',
+  unknown:
+    'The last save has not been confirmed yet. Retry it or abandon it before writing again.',
+};
+
 describe('the refusal on screen (#8104)', () => {
+  it.each(['conflict', 'rejected', 'unknown'] as const)(
+    'band %s: is said under the band, and goes when the manager settles the band',
+    async band => {
+      const { engine, result } = await withBand(band);
+      const outcome = () => (
+        <WriteOutcome commands={result.current.commands} title="Mine" />
+      );
+      const view = render(outcome());
+      await act(async () => {
+        await result.current.commands.changeAudience!('shared');
+      });
+      view.rerender(outcome());
+      expect(screen.getByText(SENTENCE[band])).toBeTruthy();
+
+      const { requestId } = result.current.commands.state.write!;
+      act(() => engine.abandonWrite({ id: requestId }));
+      view.rerender(outcome());
+
+      expect(screen.queryByText(SENTENCE[band])).toBeNull();
+    },
+  );
+
   it('is said under the band in the workbench, and goes with the band', async () => {
     const { engine, store } = engineWith();
     const user = userEvent.setup();

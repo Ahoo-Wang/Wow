@@ -91,13 +91,6 @@ function remoteConfig(
   return 'config' in remote ? remote.config : null;
 }
 
-/**
- * What became of the last write of the open view, and the way out of it.
- *
- * The line itself is `OutcomeActions`, which the manager's rows draw too;
- * what lives here is the part only an open view has — a conflict it can make
- * a copy out of, and the landing a recovered write has to be reported as.
- */
 /** The refusals of a header write that wait for the band's outcome (#8104). */
 const SETTLE_FIRST: ReadonlySet<string> = new Set([
   'view.write.unknown-pending',
@@ -105,6 +98,13 @@ const SETTLE_FIRST: ReadonlySet<string> = new Set([
   'view.write.rejected-pending',
 ]);
 
+/**
+ * What became of the last write of the open view, and the way out of it.
+ *
+ * The line itself is `OutcomeActions`, which the manager's rows draw too;
+ * what lives here is the part only an open view has — a conflict it can make
+ * a copy out of, and the landing a recovered write has to be reported as.
+ */
 export function WriteOutcome({
   commands,
   title,
@@ -125,7 +125,7 @@ export function WriteOutcome({
   const original = useRef<WriteState | null>(null);
   const { write, error, pending } = commands.state;
   // A header write refused because of the outcome on the band (#8104): said
-  // under it, and gone with it, since settling the band clears the error.
+  // under it, and gone with it — the commands drop it once the band settles.
   const first =
     write && error && SETTLE_FIRST.has(error.code) ? (
       <RefusalLine issue={error} />
