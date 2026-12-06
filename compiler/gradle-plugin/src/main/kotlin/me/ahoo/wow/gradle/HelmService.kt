@@ -21,6 +21,7 @@ import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -71,6 +72,9 @@ internal abstract class HelmService : BuildService<HelmService.Params> {
 
         /** The archives' digests by platform: [HelmRelease.DIGESTS]. */
         val digests: MapProperty<String, String>
+
+        /** How long the local version probe waits for the binary to exit and close its output; absent, 60 seconds. */
+        val versionTimeout: Property<Duration>
     }
 
     private var found: File? = null
@@ -96,14 +100,55 @@ internal abstract class HelmService : BuildService<HelmService.Params> {
     }
 
     private fun versionOf(file: File): String {
+        val timeout = parameters.versionTimeout.getOrElse(Duration.ofSeconds(VERSION_TIMEOUT_SECONDS))
         val command = listOf(file.path, "version", "--template", "{{.Version}}")
         val process = ProcessBuilder(command).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-        if (!process.waitFor(VERSION_TIMEOUT_SECONDS, TimeUnit.SECONDS) || process.exitValue() != 0) {
-            process.destroyForcibly()
-            throw GradleException("$EXECUTABLE_PROPERTY is ${file.path}, which did not answer \"version\": $output")
+        val captured = ByteArrayOutputStream()
+        val reader = Thread.ofVirtual().start { drain(process.inputStream, captured) }
+        val deadline = System.nanoTime() + timeout.toNanos()
+        try {
+            val exited = process.waitFor(timeout.toNanos(), TimeUnit.NANOSECONDS)
+            val drained = exited && reader.join(Duration.ofNanos(deadline - System.nanoTime()))
+            if (!drained) {
+                destroyTree(process)
+                process.inputStream.close()
+                reader.join(Duration.ofSeconds(DRAIN_GRACE_SECONDS))
+            }
+            val output = captured.toString(Charsets.UTF_8).trim()
+            if (!drained || process.exitValue() != 0) {
+                throw GradleException("$EXECUTABLE_PROPERTY is ${file.path}, which did not answer \"version\": $output")
+            }
+            return output
+        } catch (interrupted: InterruptedException) {
+            destroyTree(process)
+            Thread.currentThread().interrupt()
+            throw interrupted
+        } finally {
+            process.inputStream.close()
+            process.outputStream.close()
+            process.errorStream.close()
         }
-        return output
+    }
+
+    /** Drains [input] to EOF, keeping at most [BUFFER] bytes in [captured] so large output neither blocks nor OOMs. */
+    private fun drain(input: InputStream, captured: ByteArrayOutputStream) {
+        val chunk = ByteArray(BUFFER)
+        try {
+            while (true) {
+                val read = input.read(chunk)
+                if (read < 0) break
+                val room = BUFFER - captured.size()
+                if (room > 0) captured.write(chunk, 0, minOf(read, room))
+            }
+        } catch (_: IOException) {
+            // Stream closed while tearing down a timed-out or interrupted probe.
+        }
+    }
+
+    /** Forcibly terminates [process] and any surviving descendants it spawned. */
+    private fun destroyTree(process: Process) {
+        process.descendants().forEach { it.destroyForcibly() }
+        process.destroyForcibly()
     }
 
     private fun cached(): File {
@@ -261,6 +306,7 @@ internal abstract class HelmService : BuildService<HelmService.Params> {
         private const val CONNECT_TIMEOUT_SECONDS = 30L
         private const val DOWNLOAD_TIMEOUT_SECONDS = 600L
         private const val VERSION_TIMEOUT_SECONDS = 60L
+        private const val DRAIN_GRACE_SECONDS = 1L
         private const val BLOCK = 512
         private const val BUFFER = 64 * 1024
         private const val NAME_LENGTH = 100

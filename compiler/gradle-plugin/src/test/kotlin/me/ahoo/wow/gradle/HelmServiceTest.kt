@@ -19,6 +19,7 @@ import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.testfixtures.ProjectBuilder
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -26,7 +27,11 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetSocketAddress
 import java.security.MessageDigest
+import java.time.Duration
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -72,6 +77,7 @@ class HelmServiceTest {
         executable: String? = null,
         cache: File = File(directory, "cache"),
         mirror: String? = this.mirror,
+        versionTimeout: Duration? = null,
     ): HelmService = project.gradle.sharedServices.registerIfAbsent("helm${services++}", HelmService::class.java) {
         it.parameters.cache.set(cache)
         it.parameters.offline.set(offline)
@@ -79,6 +85,7 @@ class HelmServiceTest {
         it.parameters.executable.set(executable)
         it.parameters.platform.set(platform)
         it.parameters.digests.set(digests)
+        it.parameters.versionTimeout.set(versionTimeout)
     }.get()
 
     @Test
@@ -240,6 +247,117 @@ class HelmServiceTest {
         assertThrows<GradleException> { service(executable = broken.path).executable() }
             .message.assert().contains("did not answer")
         requests.get().assert().isEqualTo(0)
+    }
+
+    @Test
+    fun `a local binary that hangs on stdin or sleeps should be refused within the bound and destroyed`() {
+        val catPid = File(directory, "cat.pid")
+        val catScript = executableScript(
+            "hanging-cat",
+            "#!/bin/sh\necho \$\$ > '${catPid.path}'\nexec cat\n",
+        )
+        assertTimeoutPreemptively(Duration.ofSeconds(10)) {
+            assertThrows<GradleException> {
+                service(executable = catScript.path, versionTimeout = Duration.ofSeconds(1)).executable()
+            }.message.assert().contains("did not answer \"version\"", HelmService.EXECUTABLE_PROPERTY)
+        }
+        awaitTerminated(catPid)
+
+        val childPid = File(directory, "child.pid")
+        val partialScript = executableScript(
+            "hanging-partial",
+            "#!/bin/sh\necho 'starting probe'\nsleep 60 &\necho \$! > '${childPid.path}'\nwait\n",
+        )
+        assertTimeoutPreemptively(Duration.ofSeconds(10)) {
+            assertThrows<GradleException> {
+                service(executable = partialScript.path, versionTimeout = Duration.ofSeconds(1)).executable()
+            }.message.assert().contains("did not answer \"version\"", HelmService.EXECUTABLE_PROPERTY, "starting probe")
+        }
+        awaitTerminated(childPid)
+    }
+
+    @Test
+    fun `a local binary whose child keeps stdout open after exit should be refused within the bound`() {
+        val grandchildPid = File(directory, "grandchild.pid")
+        val leakingScript = executableScript(
+            "leaking-stdout",
+            "#!/bin/sh\necho v4.3.1\nsleep 60 &\necho \$! > '${grandchildPid.path}'\nexit 0\n",
+        )
+        try {
+            assertTimeoutPreemptively(Duration.ofSeconds(10)) {
+                assertThrows<GradleException> {
+                    service(executable = leakingScript.path, versionTimeout = Duration.ofSeconds(1)).executable()
+                }.message.assert().contains("did not answer \"version\"", HelmService.EXECUTABLE_PROPERTY)
+            }
+        } finally {
+            if (grandchildPid.isFile) {
+                val pid = grandchildPid.readText().trim().toLongOrNull()
+                if (pid != null) ProcessHandle.of(pid).ifPresent { it.destroyForcibly() }
+            }
+        }
+    }
+
+    @Test
+    fun `a local binary that writes more than 64 KiB before failing should drain without deadlocking and cap output`() {
+        val noisyScript = executableScript(
+            "noisy-fail",
+            "#!/bin/sh\nawk 'BEGIN { s = sprintf(\"%1024s\", \"\"); gsub(/ /, \"x\", s); for (i = 0; i < 128; i++) print s }'\nexit 1\n",
+        )
+        assertTimeoutPreemptively(Duration.ofSeconds(15)) {
+            val message = assertThrows<GradleException> {
+                service(executable = noisyScript.path, versionTimeout = Duration.ofSeconds(10)).executable()
+            }.message!!
+            message.assert().contains("did not answer \"version\"", HelmService.EXECUTABLE_PROPERTY)
+            (message.length <= 65 * 1024).assert().isTrue()
+        }
+    }
+
+    @Test
+    fun `interrupting a hanging local binary probe should destroy its process tree and preserve the interrupt flag`() {
+        val readyPid = File(directory, "interrupt.pid")
+        val tmpPid = File(directory, "interrupt.pid.tmp")
+        val hanging = executableScript(
+            "interrupt-hanging",
+            "#!/bin/sh\necho \$\$ > '${tmpPid.path}'\nmv '${tmpPid.path}' '${readyPid.path}'\nexec sleep 60\n",
+        )
+        val service = service(executable = hanging.path, versionTimeout = Duration.ofSeconds(60))
+        val failure = AtomicReference<Throwable?>()
+        val interruptedAfter = AtomicBoolean(false)
+        val worker = Thread {
+            try {
+                service.executable()
+            } catch (thrown: Throwable) {
+                failure.set(thrown)
+                interruptedAfter.set(Thread.currentThread().isInterrupted)
+            }
+        }
+        worker.start()
+        val waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (!readyPid.isFile && System.nanoTime() < waitDeadline) {
+            Thread.onSpinWait()
+        }
+        readyPid.isFile.assert().isTrue()
+        worker.interrupt()
+        worker.join(TimeUnit.SECONDS.toMillis(5))
+        worker.isAlive.assert().isFalse()
+        (failure.get() is InterruptedException).assert().isTrue()
+        interruptedAfter.get().assert().isTrue()
+        awaitTerminated(readyPid)
+    }
+
+    private fun executableScript(name: String, content: String): File =
+        File(directory, name).apply {
+            writeText(content)
+            setExecutable(true)
+        }
+
+    private fun awaitTerminated(pidFile: File) {
+        pidFile.isFile.assert().isTrue()
+        val pid = checkNotNull(pidFile.readText().trim().toLongOrNull())
+        ProcessHandle.of(pid).ifPresent { handle ->
+            handle.onExit().get(5, TimeUnit.SECONDS)
+            handle.isAlive.assert().isFalse()
+        }
     }
 
     private fun script(name: String, version: String): File =
