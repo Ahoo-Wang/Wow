@@ -89,11 +89,14 @@ import kotlin.time.TimeSource
  * moves on to its next slot instead of cancelling the timer.
  *
  * **A rule this node cannot step through**: everything the runner computes from a timer's rule for a send (the slot
- * caught up, whether it expired, the slot after it) is computed before the claim. A stored rule that fails there (an
- * expression or a time zone this node does not read, [UnreadableScheduleRuleException]) parks the timer at once, its
- * slot as loaded and unsent, with no attempt retried: this node would read it the same way again. It is claimed first,
- * so a timer cancelled or rescheduled since it was loaded is neither parked nor entered in the ledger. Nothing retries
- * it automatically: an operator's [retry], once a node that reads the rule owns the partition, sends that slot.
+ * caught up, whether it expired, the slot after it) is computed before the claim, so nothing is sent while the rule
+ * cannot be read. A stored rule that fails there (an expression or a time zone this node does not read,
+ * [UnreadableScheduleRuleException]) is a failed attempt like any technical failure: the timer, claimed first, stays
+ * PENDING at its slot as loaded, due again after [TimerOptions.retry]'s backoff, and is parked only once its attempts
+ * are spent, with a reason naming its schedule's key and the part that fails. A node that reads the rule, owning the
+ * partition by then (a rolling upgrade), sends the slot within those attempts with no operator; after the park an
+ * operator's [retry] runs them again. A timer cancelled or rescheduled since it was loaded fails the claim and is
+ * neither retried, parked nor entered in the ledger.
  *
  * At least once, applied once: a crash after sending and before writing sends the timer again, and its target finds
  * the request id committed already.
@@ -112,7 +115,7 @@ class TimerRunner(
     private val parts = ConcurrentHashMap<Int, Part>()
 
     /**
-     * When a park on a rule this node cannot step through is logged at ERROR again, by the part of the rule that
+     * When a retry on a rule this node cannot step through is logged at WARN again, by the part of the rule that
      * fails; a test's seam, to run its interval on a clock of its own.
      */
     internal var unreadableWarnings: RepeatedWarnings = RepeatedWarnings()
@@ -319,15 +322,15 @@ class TimerRunner(
     @Suppress("TooGenericExceptionCaught") // Whatever fails is a technical failure of this attempt.
     private suspend fun attempt(part: Part, timer: Timer) {
         val now = loop.clock.millis()
-        // Everything the rule says of this send, read before the claim: a rule this node cannot step through parks the
-        // timer before anything is sent. No suspension in it, so no cancellation of this runner's to tell apart.
+        // Everything the rule says of this send, read before the claim: a rule this node cannot step through fails the
+        // attempt before anything is sent. No suspension in it, so no cancellation of this runner's to tell apart.
         val slots = try {
             slotsOf(timer, now)
         } catch (failure: Throwable) {
             if (Fatals.isFatal(failure)) {
                 throw failure
             }
-            parkUnreadable(part, timer, UnreadableScheduleRuleException.of(timer.key, timer.rule, failure), now)
+            failedUnreadable(part, timer, UnreadableScheduleRuleException.of(timer.key, timer.rule, failure), now)
             return
         }
         val current = slots.current
@@ -391,23 +394,21 @@ class TimerRunner(
     }
 
     /**
-     * Parks [timer], loaded, whose rule this node cannot step through ([failure]): claimed first, so one cancelled or
-     * rescheduled since it was loaded is neither parked nor entered in the ledger, then parked as a timer whose attempts
-     * are spent is ([park]), at its slot as loaded, which nothing sent. Logged at DEBUG with the failure each time, and
-     * at ERROR, as a spent timer's parking is, at most once a minute for each part of a rule that fails, with how many
-     * were parked so since the last line.
+     * One failed attempt of [timer], loaded, whose rule this node cannot step through ([failure]): claimed first, so one
+     * cancelled or rescheduled since it was loaded gets nothing, then counted as any failed attempt is ([failed]), at
+     * its slot as loaded, which nothing sent: PENDING again after the backoff, or parked once its attempts are spent.
+     * Logged at DEBUG with the failure each time; [failed]'s lines name the part of the rule and never the failure's
+     * message, which quotes the rule.
      */
-    private suspend fun parkUnreadable(part: Part, timer: Timer, failure: UnreadableScheduleRuleException, now: Long) {
+    private suspend fun failedUnreadable(
+        part: Part,
+        timer: Timer,
+        failure: UnreadableScheduleRuleException,
+        now: Long,
+    ) {
         val claimed = claim(part, timer, timer, now) ?: return
         logger.debug(failure) { "The rule of the timer ${timer.id} cannot be stepped through on this node." }
-        unreadableWarnings.due(failure.part)?.let { held ->
-            val since = if (held > 0) " ($held more parked so since the last line)" else ""
-            logger.error {
-                "The ${failure.part} of the rule of the timer ${timer.id} cannot be read on this node; parking it " +
-                    "under ${TimerOptions.PARKED_SUBSCRIPTION}$since."
-            }
-        }
-        park(part, claimed, claimed.attempts + 1, classification.reasonOf(failure), now)
+        failed(part, claimed, failure, now, unreadable = failure)
     }
 
     /**
@@ -455,9 +456,18 @@ class TimerRunner(
 
     /**
      * One more failed attempt of [timer], as claimed, failed at [now]: PENDING again, due the backoff after [now], or
-     * parked once its attempts are spent.
+     * parked once its attempts are spent. A failure that is [unreadable], the timer's own rule which this node cannot
+     * step through, logs no throwable here ([failedUnreadable] logs it at DEBUG): its retry at WARN at most once a
+     * minute for each part of a rule that fails, with how many were retried so since the last line, and its parking at
+     * ERROR, naming the part.
      */
-    private suspend fun failed(part: Part, timer: Timer, failure: Throwable, now: Long) {
+    private suspend fun failed(
+        part: Part,
+        timer: Timer,
+        failure: Throwable,
+        now: Long,
+        unreadable: UnreadableScheduleRuleException? = null,
+    ) {
         val reason = classification.reasonOf(failure)
         val busy = failure is CommandBusyException
         if (busy && (part.busy.merge(timer.id, 1, Int::plus) ?: 1) <= options.maxBusyRetries) {
@@ -480,7 +490,19 @@ class TimerRunner(
         val attempts = timer.attempts + 1
         if (attempts < options.retry.maxAttempts) {
             val backoff = options.retry.backoff(attempts)
-            logger.warn(failure) { "Sending the timer ${timer.id} failed (attempt $attempts); retrying in $backoff." }
+            if (unreadable == null) {
+                logger.warn(failure) {
+                    "Sending the timer ${timer.id} failed (attempt $attempts); retrying in $backoff."
+                }
+            } else {
+                unreadableWarnings.due(unreadable.part)?.let { held ->
+                    val since = if (held > 0) " ($held more retried so since the last line)" else ""
+                    logger.warn {
+                        "The ${unreadable.part} of the rule of the timer ${timer.id} cannot be read on this node " +
+                            "(attempt $attempts); retrying in $backoff$since."
+                    }
+                }
+            }
             settle(
                 part,
                 timer,
@@ -493,8 +515,15 @@ class TimerRunner(
             )
             return
         }
-        logger.error(failure) {
-            "Sending the timer ${timer.id} failed $attempts times; parking it under ${TimerOptions.PARKED_SUBSCRIPTION}."
+        if (unreadable == null) {
+            logger.error(failure) {
+                "Sending the timer ${timer.id} failed $attempts times; parking it under ${TimerOptions.PARKED_SUBSCRIPTION}."
+            }
+        } else {
+            logger.error {
+                "The ${unreadable.part} of the rule of the timer ${timer.id} could not be read on this node in $attempts " +
+                    "attempts; parking it under ${TimerOptions.PARKED_SUBSCRIPTION}."
+            }
         }
         park(part, timer, attempts, reason, now)
     }

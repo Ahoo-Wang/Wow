@@ -28,6 +28,7 @@ import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.RepeatedWarnings
 import me.ahoo.wow.spi.timer.Timer
+import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerOutcomes
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.TimerStore
@@ -41,6 +42,8 @@ import java.time.zone.ZoneRulesProvider
 import java.util.NavigableMap
 import java.util.TreeMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
@@ -50,9 +53,11 @@ import kotlin.time.TestTimeSource
 
 /**
  * A stored timer whose rule the firing node cannot step through (#7537 C): everything the runner computes from the
- * rule for a send is computed before the claim, so such a timer parks once, at its slot as loaded and unsent, with a
- * reason naming its schedule's key and the part that fails, never the rule's text; a readable rule fires and settles
- * as before.
+ * rule for a send is computed before the claim, so nothing is sent while the rule cannot be read. Such a timer takes
+ * the timer's bounded retries and back-off, at its slot as loaded: a node that reads the rule, owning the partition by
+ * then, sends the slot with no operator, and one that never does parks it once the attempts are spent, with a reason
+ * naming its schedule's key and the part that fails, never the rule's text. A readable rule fires and settles as
+ * before.
  */
 class UnreadableTimerRuleTest {
     private val clock = TestClock(at("2026-01-15T00:00:00Z"))
@@ -65,6 +70,7 @@ class UnreadableTimerRuleTest {
     }
     private val loops = CopyOnWriteArrayList<TimerLoop>()
     private val runners = CopyOnWriteArrayList<TimerRunner>()
+    private val retry = RetryPolicy(maxAttempts = 3, initialBackoff = 1.seconds, maxBackoff = 1.minutes)
 
     @AfterEach
     fun stop(): Unit = runBlocking {
@@ -81,7 +87,7 @@ class UnreadableTimerRuleTest {
             TimerOptions(
                 pollInterval = 5.milliseconds,
                 lookahead = 1.seconds,
-                retry = RetryPolicy(maxAttempts = 3, initialBackoff = 1.seconds, maxBackoff = 1.minutes),
+                retry = retry,
                 expiresAfter = expiresAfter,
                 claimTtl = CLAIM,
             ),
@@ -110,45 +116,144 @@ class UnreadableTimerRuleTest {
     private suspend fun entry(target: AggregateRef = order("o-1")) =
         ledger.parked(runners.first().parkedSubscription, target)
 
-    /** Waits for [key]'s timer to be PARKED, then holds that it parked once, at [slot] as loaded, and nothing sent. */
-    private suspend fun parkedUnsent(part: String, slot: Long = 1, key: String = KEY): Timer {
-        eventually { held(key).status == TimerStatus.PARKED }
-        val parked = held(key)
-        parked.slot.assert().isEqualTo(slot)
-        parked.attempts.assert().isEqualTo(1)
+    /** The stored reason of a rule whose [part] this node cannot read, of the schedule [key]. */
+    private fun reasonOf(part: String, key: String = KEY) =
+        "me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException: schedule '$key' $part not readable"
+
+    /** [key]'s timer once its [n]th attempt is written: no longer claimed. */
+    private suspend fun afterAttempt(n: Int, key: String = KEY): Timer {
+        eventually { held(key).let { it.attempts >= n && it.status != TimerStatus.FIRING } }
+        return held(key)
+    }
+
+    /**
+     * Holds that [key]'s timer, [loaded], failed its [n]th attempt at the clock's now on its rule's [part]: PENDING
+     * at its slot as loaded, due the back-off after, the reason its outcome, no ledger entry, nothing sent.
+     */
+    private suspend fun retried(n: Int, part: String, loaded: Timer, key: String = KEY): Timer {
+        val held = afterAttempt(n, key)
+        held.status.assert().isEqualTo(TimerStatus.PENDING)
+        held.attempts.assert().isEqualTo(n)
+        held.dueAt.assert().isEqualTo(clock.millis() + retry.backoff(n).inWholeMilliseconds)
+        held.outcome.assert().startsWith(reasonOf(part, key))
+        held.slot.assert().isEqualTo(loaded.slot)
+        held.slotDueAt.assert().isEqualTo(loaded.slotDueAt)
+        held.skipped.assert().isEqualTo(loaded.skipped)
+        entry().assert().isNull()
         sent.assert().isEmpty()
-        val reason = "me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException: schedule '$key' $part not readable"
-        parked.outcome.assert().startsWith(reason)
+        return held
+    }
+
+    /**
+     * Runs [key]'s timer, [loaded], through its attempts on a node that cannot read its rule's [part], each retried
+     * after its back-off, and holds that the last one parks it: at its slot as loaded, its attempts spent, its ledger
+     * entry naming the reason, nothing sent.
+     */
+    private suspend fun parkedOnceSpent(part: String, loaded: Timer, key: String = KEY): Timer {
+        for (n in 1 until retry.maxAttempts) {
+            retried(n, part, loaded, key)
+            clock.advance(retry.backoff(n))
+        }
+        val parked = afterAttempt(retry.maxAttempts, key)
+        parked.status.assert().isEqualTo(TimerStatus.PARKED)
+        parked.attempts.assert().isEqualTo(retry.maxAttempts)
+        parked.slot.assert().isEqualTo(loaded.slot)
+        parked.slotDueAt.assert().isEqualTo(loaded.slotDueAt)
+        parked.outcome.assert().startsWith(reasonOf(part, key))
         checkNotNull(entry()).reason.assert().isEqualTo("${parked.id}: ${parked.outcome}")
+        sent.assert().isEmpty()
         return parked
     }
 
     @Test
-    fun `a coalescing timer whose time zone this node does not know parks once, unsent`(): Unit = runBlocking {
-        // main: the slot caught up before the claim fails every poll, escaping the attempt; never parked.
+    fun `an unreadable rule is retried after the timer's back-off and nothing is sent`(): Unit = runBlocking {
+        // d873f3a621: parked at the first attempt.
         store.put(timer(ScheduleRule.Cron(MONTHLY, UNKNOWN_ZONE)))
+        val loaded = held()
         runner().startPartition(0)
-        parkedUnsent("time zone")
+        retried(1, "time zone", loaded)
+        clock.advance(retry.backoff(1))
+        retried(2, "time zone", loaded)
+        delay()
+        held().attempts.assert().isEqualTo(2)
+        sent.assert().isEmpty()
     }
 
     @Test
-    fun `a coalescing timer whose expression this node does not parse parks once, unsent`(): Unit = runBlocking {
-        // main: as for the time zone, the expression fails before the claim every poll; never parked.
-        store.put(timer(ScheduleRule.Cron(UNPARSED)))
-        runner().startPartition(0)
-        parkedUnsent("expression")
+    fun `a node that reads the rule, taking the timer within its attempts, sends it with no operator`(): Unit =
+        runBlocking {
+            // d873f3a621: parked at the first attempt on the node that cannot read the zone; the next owner never
+            // sees it PENDING, and only an operator's retry sends it.
+            TogglingZone.known = false
+            try {
+                store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID), due = at(FEB)))
+                clock.advance((at(FEB) - clock.millis()).milliseconds + 1.hours)
+                val loaded = held()
+                val old = runner()
+                old.startPartition(0)
+                retried(1, "time zone", loaded)
+                // A rolling upgrade: the partition moves to a node whose time-zone data has the region.
+                old.stopPartition(0)
+                TogglingZone.known = true
+                runner().startPartition(0)
+                clock.advance(retry.backoff(1))
+                eventually { held().slot == 2L }
+                sent.assert().containsExactly(ScheduleContext(held().id, KEY, 1, at(FEB), 0))
+                held().status.assert().isEqualTo(TimerStatus.PENDING)
+                held().attempts.assert().isEqualTo(0)
+                held().outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
+                held().slotDueAt.assert().isEqualTo(at("2026-03-01T00:00:00Z"))
+                entry().assert().isNull()
+            } finally {
+                TogglingZone.known = false
+            }
+        }
+
+    @Test
+    fun `an unreadable rule parks the timer once its attempts are spent, and only once`(): Unit = runBlocking {
+        // d873f3a621: parked at the first attempt, its attempts 1.
+        val parkings = AtomicInteger()
+        val counted = object : TimerStore by store {
+            override suspend fun settle(changes: List<TimerChange>): List<Boolean> = store.settle(changes).also { won ->
+                val parked = changes.zip(won).count { (change, took) ->
+                    took && change.next.status == TimerStatus.PARKED
+                }
+                parkings.addAndGet(parked)
+            }
+        }
+        store.put(timer(ScheduleRule.Cron(MONTHLY, UNKNOWN_ZONE)))
+        val loaded = held()
+        val runner = runner(counted)
+        runner.startPartition(0)
+        parkedOnceSpent("time zone", loaded)
+        clock.advance(CLAIM * 3 + retry.maxBackoff)
+        delay()
+        held().status.assert().isEqualTo(TimerStatus.PARKED)
+        held().attempts.assert().isEqualTo(retry.maxAttempts)
+        parkings.get().assert().isEqualTo(1)
+        ledger.count(runner.parkedSubscription, 10).assert().isEqualTo(1)
+        sent.assert().isEmpty()
     }
 
     @Test
-    fun `a catching-up timer whose time zone this node does not know parks before its slot is sent`(): Unit =
+    fun `a coalescing timer whose expression this node does not parse is retried, then parked, unsent`(): Unit =
+        runBlocking {
+            // main: the expression fails before the claim every poll, escaping the attempt; never parked.
+            store.put(timer(ScheduleRule.Cron(UNPARSED)))
+            val loaded = held()
+            runner().startPartition(0)
+            parkedOnceSpent("expression", loaded)
+        }
+
+    @Test
+    fun `a catching-up timer whose time zone this node does not know is never sent before it parks`(): Unit =
         runBlocking {
             // main: the slot is claimed and sent, then stepping to the next fails after the send, the claim lapses,
             // and the slot is sent again every claim, never moving on.
             store.put(timer(ScheduleRule.Cron(MONTHLY, UNKNOWN_ZONE, Misfire.CATCH_UP)))
+            val loaded = held()
             runner().startPartition(0)
-            eventually { sent.isNotEmpty() || held().status == TimerStatus.PARKED }
-            sent.assert().isEmpty()
-            parkedUnsent("time zone")
+            parkedOnceSpent("time zone", loaded)
             clock.advance(CLAIM * 3)
             delay()
             sent.assert().isEmpty()
@@ -156,20 +261,23 @@ class UnreadableTimerRuleTest {
         }
 
     @Test
-    fun `an expired slot whose rule this node cannot step through parks instead of moving on`(): Unit = runBlocking {
-        // main: the expired slot's step to the next fails before anything is written; the timer stays PENDING and
-        // fails again every poll.
-        store.put(timer(ScheduleRule.Cron(MONTHLY, UNKNOWN_ZONE, Misfire.CATCH_UP), due = clock.millis()))
-        clock.advance(3.hours)
-        runner(expiresAfter = 1.hours).startPartition(0)
-        parkedUnsent("time zone")
-    }
+    fun `an expired slot whose rule this node cannot step through is retried, then parked, instead of moving on`(): Unit =
+        runBlocking {
+            // main: the expired slot's step to the next fails before anything is written; the timer stays PENDING and
+            // fails again every poll.
+            store.put(timer(ScheduleRule.Cron(MONTHLY, UNKNOWN_ZONE, Misfire.CATCH_UP), due = clock.millis()))
+            val loaded = held()
+            clock.advance(3.hours)
+            runner(expiresAfter = 1.hours).startPartition(0)
+            parkedOnceSpent("time zone", loaded)
+        }
 
     @Test
     fun `the stored reason names the schedule and the part, never the expression or the zone`(): Unit = runBlocking {
         store.put(timer(ScheduleRule.Cron(UNPARSED, UNKNOWN_ZONE), key = "remind"))
+        val loaded = held("remind")
         runner().startPartition(0)
-        val parked = parkedUnsent("expression", key = "remind")
+        val parked = parkedOnceSpent("expression", loaded, key = "remind")
         val reason = checkNotNull(entry()).reason
         listOf(UNPARSED, "32", UNKNOWN_ZONE, "Mars").forEach { text ->
             reason.contains(text).assert().isFalse()
@@ -185,9 +293,10 @@ class UnreadableTimerRuleTest {
             try {
                 store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID, Misfire.CATCH_UP), due = at(FEB)))
                 clock.advance((at(FEB) - clock.millis()).milliseconds + 1.hours)
+                val loaded = held()
                 val runner = runner()
                 runner.startPartition(0)
-                parkedUnsent("time zone")
+                parkedOnceSpent("time zone", loaded)
                 // The zone's data reaches this node, as an upgraded node's would.
                 TogglingZone.known = true
                 runner.retry(order("o-1")).assert().isEqualTo(1)
@@ -203,23 +312,49 @@ class UnreadableTimerRuleTest {
         }
 
     @Test
-    fun `a timer cancelled after it was loaded is neither parked nor entered in the ledger`(): Unit = runBlocking {
-        // main: the rule fails before the claim; nothing is parked either. Head: the claim from the row as loaded
-        // fails, so neither the park nor the ledger entry is written.
-        val loaded = timer(ScheduleRule.Cron(MONTHLY, UNKNOWN_ZONE))
-        store.put(loaded)
-        store.cancel(loaded.owner, loaded.key, loaded.version)
-        val stale = object : TimerStore by store {
-            override suspend fun due(partitions: Set<Int>, until: Long, perPartition: Int): List<Timer> =
-                listOf(loaded)
+    fun `a timer cancelled after it was loaded is neither retried, parked nor entered in the ledger`(): Unit =
+        runBlocking {
+            // main: the rule fails before the claim; nothing is written either. Head: the claim from the row as loaded
+            // fails, so nothing is written.
+            val loaded = timer(ScheduleRule.Cron(MONTHLY, UNKNOWN_ZONE))
+            store.put(loaded)
+            store.cancel(loaded.owner, loaded.key, loaded.version)
+            val stale = object : TimerStore by store {
+                override suspend fun due(partitions: Set<Int>, until: Long, perPartition: Int): List<Timer> =
+                    listOf(loaded)
+            }
+            val loop = runner(stale)
+            loop.startPartition(0)
+            eventually { loops.single().rounds >= 5 }
+            held().status.assert().isEqualTo(TimerStatus.CANCELLED)
+            held().attempts.assert().isEqualTo(0)
+            entry().assert().isNull()
+            sent.assert().isEmpty()
         }
-        val loop = runner(stale)
-        loop.startPartition(0)
-        eventually { loops.single().rounds >= 5 }
-        held().status.assert().isEqualTo(TimerStatus.CANCELLED)
-        entry().assert().isNull()
-        sent.assert().isEmpty()
-    }
+
+    @Test
+    fun `a timer cancelled after its last retry was loaded is not parked, nor entered in the ledger`(): Unit =
+        runBlocking {
+            // The attempt that would spend the budget: without the claim, its ledger entry would be written first.
+            val stale = AtomicReference<Timer?>()
+            val timers = object : TimerStore by store {
+                override suspend fun due(partitions: Set<Int>, until: Long, perPartition: Int): List<Timer> =
+                    stale.get()?.let { listOf(it) } ?: store.due(partitions, until, perPartition)
+            }
+            store.put(timer(ScheduleRule.Cron(MONTHLY, UNKNOWN_ZONE)))
+            val loaded = held()
+            runner(timers).startPartition(0)
+            retried(1, "time zone", loaded)
+            clock.advance(retry.backoff(1))
+            val last = retried(retry.maxAttempts - 1, "time zone", loaded)
+            stale.set(last)
+            store.cancel(last.owner, last.key, last.version)
+            clock.advance(retry.backoff(retry.maxAttempts - 1))
+            delay()
+            held().status.assert().isEqualTo(TimerStatus.CANCELLED)
+            entry().assert().isNull()
+            sent.assert().isEmpty()
+        }
 
     @Test
     fun `when the step after a coalescing send fails, the timer moves on to the slot read before it`(): Unit =
@@ -241,21 +376,23 @@ class UnreadableTimerRuleTest {
         }
 
     @Test
-    fun `a fatal error while the rule is read is the node's, and the timer is not parked`(): Unit = runBlocking {
-        TogglingZone.fatal = true
-        try {
-            store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID)))
-            val fatals = NodeFatals("node-1")
-            runner(fatals = fatals).startPartition(0)
-            eventually { fatals.isFatal }
-            fatals.first!!.error.assert().contains("OutOfMemoryError")
-            held().status.assert().isEqualTo(TimerStatus.PENDING)
-            entry().assert().isNull()
-            sent.assert().isEmpty()
-        } finally {
-            TogglingZone.fatal = false
+    fun `a fatal error while the rule is read is the node's, and the timer is neither retried nor parked`(): Unit =
+        runBlocking {
+            TogglingZone.fatal = true
+            try {
+                store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID)))
+                val fatals = NodeFatals("node-1")
+                runner(fatals = fatals).startPartition(0)
+                eventually { fatals.isFatal }
+                fatals.first!!.error.assert().contains("OutOfMemoryError")
+                held().status.assert().isEqualTo(TimerStatus.PENDING)
+                held().attempts.assert().isEqualTo(0)
+                entry().assert().isNull()
+                sent.assert().isEmpty()
+            } finally {
+                TogglingZone.fatal = false
+            }
         }
-    }
 
     @Test
     fun `a fatal error in the step after a send is the node's, not a fallback`(): Unit = runBlocking {
@@ -273,8 +410,9 @@ class UnreadableTimerRuleTest {
     }
 
     @Test
-    fun `parks on one part of a rule log an ERROR at most once a minute, with the count, and a DEBUG each`(): Unit =
+    fun `retries on one part of a rule log a WARN at most once a minute, a DEBUG each, and an ERROR at each park`(): Unit =
         runBlocking {
+            // d873f3a621: parked at the first attempt, logged at ERROR at most once a minute.
             LoggedEvents.of<TimerRunner>().use { logged ->
                 val time = TestTimeSource()
                 val runner = runner()
@@ -282,19 +420,32 @@ class UnreadableTimerRuleTest {
                 runner.startPartition(0)
                 listOf("first", "second").forEach { key ->
                     store.put(timer(ScheduleRule.Cron(MONTHLY, UNKNOWN_ZONE), key = key))
-                    eventually { held(key).status == TimerStatus.PARKED }
+                    afterAttempt(1, key).status.assert().isEqualTo(TimerStatus.PENDING)
                 }
                 time += 1.minutes
-                store.put(timer(ScheduleRule.Cron(MONTHLY, UNKNOWN_ZONE), key = "third"))
-                eventually { held("third").status == TimerStatus.PARKED }
+                clock.advance(retry.backoff(1))
+                listOf("first", "second").forEach { afterAttempt(2, it).status.assert().isEqualTo(TimerStatus.PENDING) }
+                clock.advance(retry.backoff(2))
+                listOf("first", "second").forEach { afterAttempt(3, it).status.assert().isEqualTo(TimerStatus.PARKED) }
+                val warnings = logged.events.filter { it.level == Level.WARN }.map { it.formattedMessage }
+                warnings.size.assert().isEqualTo(2)
+                warnings[0].assert().contains("The time zone of the rule of the timer").contains("#first@1")
+                    .contains("(attempt 1); retrying in ${retry.backoff(1)}").doesNotContain("more retried")
+                warnings[1].assert().contains("(attempt 2); retrying in ${retry.backoff(2)}")
+                    .contains("(1 more retried so since the last line)")
                 val errors = logged.events.filter { it.level == Level.ERROR }.map { it.formattedMessage }
                 errors.size.assert().isEqualTo(2)
-                errors[0].assert().contains("The time zone of the rule of the timer").contains("#first@1")
-                    .doesNotContain("more parked")
-                errors[1].assert().contains("#third@1").contains("(1 more parked so since the last line)")
+                listOf("#first@1", "#second@1").forEach { id ->
+                    val parks = errors.count { id in it && "could not be read on this node in 3 attempts" in it }
+                    parks.assert().isEqualTo(1)
+                }
                 logged.events.filter { it.level == Level.DEBUG && it.throwableProxy != null }
-                    .map { it.formattedMessage }.filter { "cannot be stepped through" in it }.size.assert().isEqualTo(3)
-                errors.forEach { it.assert().doesNotContain(UNKNOWN_ZONE) }
+                    .map { it.formattedMessage }.filter { "cannot be stepped through" in it }.size
+                    .assert().isEqualTo(2 * retry.maxAttempts)
+                logged.events.filter { it.level.isGreaterOrEqual(Level.WARN) }.forEach { event ->
+                    event.throwableProxy.assert().isNull()
+                    event.formattedMessage.assert().doesNotContain(UNKNOWN_ZONE).doesNotContain("Mars")
+                }
             }
         }
 

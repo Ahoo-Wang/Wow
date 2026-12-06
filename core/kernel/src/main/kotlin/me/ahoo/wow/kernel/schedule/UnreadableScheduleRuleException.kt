@@ -21,7 +21,8 @@ import me.ahoo.wow.spi.Fatals
  * The rule of the schedule [key], stored, that this node cannot step through: its [part] fails to read here, as
  * [cause] says (#7537). A rule is checked where it is set ([ScheduleSlots.problemOf]), so one stored can still fail on
  * a node that reads less than the node that set it: an older version of a rolling upgrade that does not know a cron
- * syntax, or a JDK whose time-zone data lacks a region. The runtime parks the timer once on it.
+ * syntax, or a JDK whose time-zone data lacks a region. The runtime counts it as a failed attempt of the timer, retried
+ * after the timer's backoff and parked once its attempts are spent.
  *
  * Its reason (`FailureReasons`) names the key and the part, never the expression's or the zone's text, which may come
  * from a command's input (#6588); the message, which the node's log alone shows, quotes the cause's.
