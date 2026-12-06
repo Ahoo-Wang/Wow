@@ -28,12 +28,12 @@ import tools.jackson.databind.DatabindException
 
 /**
  * [UnwrittenReads] on the comparison corpus's axes that [UnwrittenReadsCorpusTest]'s do not cross
- * (`UnwrittenReadsCorpusAxesFixtures.kt`) answers as `main` did, or as listed where it changed, in
- * [UnwrittenReadsModelTest]'s terms: a class-level ignoral on a built class against on its builder, a rename of a
- * builder's property, a builder's property the built class does not declare; the walk below a value read `as` another
- * class, by how that class holds the declared type's getter; what that class writes, and whether it is read whole,
- * against the declared type; a built class's `@JsonAnySetter` against its builder's, and the class one is named by; the
- * declared type's own object found by its type's arguments.
+ * (`UnwrittenReadsCorpusAxesFixtures.kt`, `UnwrittenReadsCorpusReadAsFixtures.kt`) answers as `main` did, or as listed
+ * where it changed, in [UnwrittenReadsModelTest]'s terms: a class-level ignoral or inclusion on a built class against
+ * on its builder; a rename on each way a value is read; a builder's property the built class does not declare; a built
+ * class's `@JsonAnySetter` against its builder's; the walk below a value read `as` another class, by how that class
+ * holds the declared type's getter; what that class writes, and whether it is read whole, against the declared type;
+ * the class an any-setter is named by; the declared type's own object, found by its type's arguments.
  */
 class UnwrittenReadsCorpusAxesTest {
     companion object {
@@ -63,8 +63,21 @@ class UnwrittenReadsCorpusAxesTest {
 
         private val SAME: List<Row> = Writer.entries.flatMap {
             listOf(
-                // A builder's property renamed, by `@JsonProperty` and by the builder's `@JsonNaming`.
+                // The built class's own inclusion, which Jackson's builder deserializer does not read either.
+                Row(
+                    UcIncludedOnBuilt::class.java,
+                    it,
+                    listOf("code, a property of its builder UcIncludedOnBuilt\$Builder")
+                ),
+                // A value no getter writes, renamed by `@JsonProperty` and by the class's `@JsonNaming`, on each way it
+                // is read.
+                Row(UcRenamedParam::class.java, it, listOf("code, a constructor parameter of UcRenamedParam")),
+                Row(UcRenamedSetter::class.java, it, listOf("code, a setter of UcRenamedSetter")),
+                Row(UcRenamedField::class.java, it, listOf("code, a field of UcRenamedField")),
                 Row(UcRenamedBuilt::class.java, it, listOf("code, a property of its builder UcRenamedBuilt\$Builder")),
+                Row(UcSnakeParam::class.java, it, listOf("secret_code, a constructor parameter of UcSnakeParam")),
+                Row(UcSnakeSetter::class.java, it, listOf("secret_code, a setter of UcSnakeSetter")),
+                Row(UcSnakeField::class.java, it, listOf("secret_code, a field of UcSnakeField")),
                 Row(
                     UcSnakeBuilt::class.java,
                     it,
@@ -106,7 +119,14 @@ class UnwrittenReadsCorpusAxesTest {
                 // own object, found by its type and its arguments.
                 Row(UcHoldsStaticBox::class.java, it, listOf("held.value.pin, $KNOCK")),
             )
-        }
+        } + listOf(
+            // The built class's write-only getter of the name its builder reads: the body writes it, Wow's JSON does not.
+            Row(
+                UcRenamedOnBuilt::class.java,
+                Writer.WOW_JSON,
+                listOf("code, a property of its builder UcRenamedOnBuilt\$Builder")
+            ),
+        )
 
         private val CHANGED: List<Row> = Writer.entries.flatMap {
             listOf(
@@ -116,6 +136,13 @@ class UnwrittenReadsCorpusAxesTest {
                     UcIgnoredOnBuilder::class.java,
                     it,
                     listOf("code, a property of its builder UcIgnoredOnBuilder\$Builder"),
+                    emptyList(),
+                ),
+                // The builder's own inclusion: the same.
+                Row(
+                    UcIncludedOnBuilder::class.java,
+                    it,
+                    listOf("code, a property of its builder UcIncludedOnBuilder\$Builder"),
                     emptyList(),
                 ),
                 // A built class's own `@JsonAnySetter`, which Jackson's builder deserializer never hands an entry: the
@@ -291,6 +318,9 @@ class UnwrittenReadsCorpusAxesTest {
     fun `each refusal main gave and the model removes is of a value Jackson never reads`() {
         // The builder's own ignoral: `code` never reaches it, and the note it builds counts none of it.
         StateJson.mapper.readValue("""{"note":"n","code":"abc"}""", UcIgnoredOnBuilder::class.java).note
+            .assert().isEqualTo("n0")
+        // The builder's own inclusion: the same.
+        StateJson.mapper.readValue("""{"note":"n","code":"abc"}""", UcIncludedOnBuilder::class.java).note
             .assert().isEqualTo("n0")
         // The built class's own any-setter: the builder reads `note` and drops `x`, which the class never sees.
         StateJson.mapper.readValue("""{"note":"n","x":1}""", UcBuiltOwnBag::class.java).restSize().assert().isEqualTo(0)
