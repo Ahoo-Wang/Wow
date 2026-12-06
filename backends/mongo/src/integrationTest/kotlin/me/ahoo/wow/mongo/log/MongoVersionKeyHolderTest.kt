@@ -132,7 +132,8 @@ class MongoVersionKeyHolderTest : MongoLogFixtures() {
                 runBlocking { hidden.append(stream("a", 2, aggregate = order)) }
             }
             outcome.assert().isEqualTo(AppendOutcome.Conflict(1))
-            // The current version, the primary's slot, the request: one read more than main, in this window only.
+            // The current version, the primary's slot, the request: one read more than main. On a replica set of
+            // several members a loser of a race usually meets the winner before a majority has it: this window.
             sent.findsAfterInsert().assert().isEqualTo(3)
             val group = hidden.appendAll(
                 listOf(Append.of(stream("c", 1, aggregate = order)), Append.of(stream("a", 2, aggregate = order))),

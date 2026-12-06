@@ -245,7 +245,8 @@ internal class MongoLogAppender(
      * which one read as it stands tells ([MongoLogLookups.heldOnPrimary]): unknown when that is [stream]'s request at
      * its version, an attempt a retry hid or its own stream not yet in a majority; a conflict, as before, when it is
      * not, since the insert then wrote nothing whether or not what took it is kept (#8152). That read never answers a
-     * commit: what the primary alone holds may be rolled back. A lookup's failure is thrown.
+     * commit: what the primary alone holds may be rolled back. A lookup's failure is thrown, and each caller
+     * answers it unknown ([keyRefused], the group's refusals): never compensated.
      */
     fun versionRefused(
         collection: AggregateCollection,

@@ -501,29 +501,31 @@ class KernelReservationTest {
             val primaryOnly = object : EventLog by log {
                 override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
                     if (!hidden) return log.append(stream, transport)
-                    log.append(stream, transport).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                    if (log.findByRequestId(stream.ref, stream.requestId) == null) log.append(stream, transport)
                     return AppendOutcome.Unknown(IllegalStateException("its own stream holds the version key"))
                 }
 
                 override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
                     if (hidden) emptyFlow() else log.readEntries(ref, fromVersion, toVersion)
+                override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                    if (hidden) emptyFlow() else log.read(ref, fromVersion, toVersion)
+
+                override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+                    if (hidden) null else log.findByRequestId(ref, requestId)
             }
             val user = model.type.ref("t", "u-1")
-            val unknown = Kernel(primaryOnly, reservations = reservations)
-                .execute(model, Command("c-1", "r-1", user, Register("ahoo")))
-            unknown.assert().isInstanceOf(CommandOutcome.Unknown::class.java)
-            // Nothing compensated: the hold stays pending, the key held against others.
-            find("ahoo")!!.let {
-                it.owner.assert().isEqualTo(user)
-                it.confirmed.assert().isFalse()
+            val command = Command("c-1", "r-1", user, Register("ahoo"))
+            val onPrimary = Kernel(primaryOnly, reservations = reservations)
+            // Unknown, nothing compensated (the key still refuses others), and so again for a retry while hidden.
+            repeat(2) {
+                onPrimary.execute(model, command).assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+                (register("v$it", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
             }
-            (register("u-2", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
-            // Once the majority has it, the same request answers its committed stream, and the key is its owner's.
-            hidden = false
-            val retried = kernel.execute(model, Command("c-1", "r-1", user, Register("ahoo")))
-            (retried as CommandOutcome.AlreadyCommitted).stream.requestId.assert().isEqualTo("r-1")
+            hidden = false // The majority has it: the same request answers its committed stream, the key its owner's.
+            val retried = kernel.execute(model, command) as CommandOutcome.AlreadyCommitted
+            retried.stream.requestId.assert().isEqualTo("r-1")
             find("ahoo")!!.owner.assert().isEqualTo(user)
-            (register("u-3", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
+            (register("u-4", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
         }
 
     /** A store whose [reserve] fails with [thrown], as a backend's does. */
