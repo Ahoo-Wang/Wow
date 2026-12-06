@@ -22,9 +22,9 @@ import java.sql.Connection
 import java.sql.SQLException
 
 /**
- * The reads of a [PostgresLogAppender] about a type the store cannot take as it stands: before any statement of its
- * streams ([refusalOf], [refuseIn]), and after a statement that ran nothing ([missingRefusal], [ungrantedRefusal],
- * [refusedAgain]). Each reads the store; none holds an append's state.
+ * The reads of a [PostgresLogAppender] and [PostgresLogGroupAppender] about a type the store cannot take as it stands:
+ * before any statement of its streams ([refusalOf], [refuseIn]), and after a statement that ran nothing
+ * ([missingRefusal], [ungrantedRefusal], [refusedAgain]). Each reads the store; none holds an append's state.
  */
 internal class PostgresTypeRefusals(
     private val tables: PostgresEventLogTables,
@@ -73,7 +73,7 @@ internal class PostgresTypeRefusals(
     }
 
     /**
-     * What [PostgresLogAppender.appendRefusing]'s rounds so far did: made the tables sure of again, ran a partition's
+     * What [PostgresLogGroupAppender.appendRefusing]'s rounds so far did: made the tables sure of again, ran a partition's
      * statement.
      */
     class Rounds {
@@ -82,7 +82,7 @@ internal class PostgresTypeRefusals(
     }
 
     /**
-     * Whether [PostgresLogAppender.appendRefusing] sends [group] again after [refused], having added to [refusals] each
+     * Whether [PostgresLogGroupAppender.appendRefusing] sends [group] again after [refused], having added to [refusals] each
      * type it names that the store cannot take (see there).
      */
     fun refusedAgain(
