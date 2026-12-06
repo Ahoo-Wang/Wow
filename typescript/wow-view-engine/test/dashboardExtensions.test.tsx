@@ -935,6 +935,75 @@ describe('a panel’s save held on one board, another board open (#8104)', () =>
   });
 });
 
+describe('a panel’s save held on a board not saved yet (#8104)', () => {
+  it('is still shown with 重试 and 放弃 once the board is first saved, and the submit waits', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const { engine, store } = setup();
+    render(
+      <DashboardWorkbench
+        engine={engine}
+        definitionId="overview"
+        instanceId="board"
+        defaultSidebarOpen
+      />,
+    );
+    await user.click(
+      await screen.findByRole('button', { name: 'New dashboard' }),
+    );
+    await startBuilding(user);
+    await addMenu(user, 'New analysis…');
+    const making = await screen.findByRole('dialog');
+    const title = within(making).getByRole('textbox', { name: 'Title' });
+    await user.clear(title);
+    await user.type(title, 'Mine');
+    await user.click(
+      within(making).getByRole('button', { name: 'Put on the dashboard' }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    vi.spyOn(store, 'create').mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'answer lost'),
+    );
+    await panelMenu(user, 'Mine', 'Save as a view…');
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Save view' }));
+    await within(dialog).findByText(
+      'Saving as “Mine” got no answer; it may already have gone through',
+    );
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // The board's first save.
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    const naming = await screen.findByRole('dialog', {
+      name: 'Save this dashboard',
+    });
+    await user.click(within(naming).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await startBuilding(user);
+    await panelMenu(user, 'Mine', 'Save as a view…');
+    const again = await screen.findByRole('dialog');
+
+    expect(
+      within(again).getByText(
+        'Saving as “Mine” got no answer; it may already have gone through',
+      ),
+    ).toBeTruthy();
+    expect(within(again).getByRole('button', { name: 'Abandon' })).toBeTruthy();
+    expect(
+      within(again).getByRole('button', { name: 'Save view' }),
+    ).toHaveProperty('disabled', true);
+    await user.click(within(again).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(
+      (await store.list('orders')).items.filter(
+        summary => summary.title === 'Mine',
+      ),
+    ).toHaveLength(1);
+    expect(engine.pendingWrites().size).toBe(0);
+  });
+});
+
 describe('a panel’s own look', () => {
   it('is picked with the visualization panel, marked on the panel, redrawn without a query, and put back', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });

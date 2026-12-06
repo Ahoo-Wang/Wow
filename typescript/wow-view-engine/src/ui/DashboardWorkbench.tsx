@@ -44,7 +44,7 @@ import type { ColorMode, ViewSurfaceProps } from './kit/ViewSurface.js';
 import { DashboardTabs } from './dashboard/DashboardTabs.js';
 import { boardFindingNamer } from './dashboard/findings.js';
 import { useBuildShell } from './dashboard/buildShell.js';
-import { useDashboardExtensions } from './dashboard/building.js';
+import { useBuilding } from './dashboard/building.js';
 import {
   DashboardEditExtensionsContext,
   useDashboardEditExtensions,
@@ -323,7 +323,11 @@ function DashboardWorkbenchBody({
   // The board's one live region: the grid, the tabs, the filters, the
   // building and its dialogs all say what they did in it (Q-03).
   const voice = useAnnouncer('dashboard-announcement');
-  const { extensions: own, dialogs } = useDashboardExtensions({
+  const {
+    extensions: own,
+    dialogs,
+    follow,
+  } = useBuilding({
     engine,
     runtime: board,
     dashboard,
@@ -424,7 +428,12 @@ function DashboardWorkbenchBody({
                 canEdit={canEdit}
                 editing={editing}
                 onEditingChange={setEditing}
-                onSaved={workbench.onSaved}
+                onSaved={made => {
+                  // A new board's first save is a copy, opened as another
+                  // runtime: what its panels hold goes with it.
+                  if (board) follow(board, made);
+                  workbench.onSaved(made);
+                }}
                 onNavigate={onNavigate}
                 onRenderFailure={onRenderFailure}
                 refusedFilters={board?.refusedFilters}

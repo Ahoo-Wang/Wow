@@ -91,7 +91,27 @@ function opener(): HTMLElement | null {
  * Every command goes through the board's own edits (`DashboardEditing`),
  * so nothing is written until 保存 saves the board.
  */
-export function useDashboardExtensions({
+export function useDashboardExtensions(options: DashboardExtensionsOptions): {
+  extensions: DashboardEditExtensions;
+  dialogs: ReactNode;
+} {
+  const { extensions, dialogs } = useBuilding(options);
+  return { extensions, dialogs };
+}
+
+/** What `useBuilding` gives the default workbench. */
+interface Building {
+  extensions: DashboardEditExtensions;
+  dialogs: ReactNode;
+  follow(from: DashboardRuntime, instance: ViewInstance): void;
+}
+
+/**
+ * `useDashboardExtensions`, with what only the default workbench tells it:
+ * a board with no saved instance that it saved as one (`follow`), so the
+ * outcomes its panel dialogs hold go with the board to the instance.
+ */
+export function useBuilding({
   engine,
   runtime: board,
   dashboard,
@@ -99,10 +119,7 @@ export function useDashboardExtensions({
   tabBar,
   optionsFor,
   say,
-}: DashboardExtensionsOptions): {
-  extensions: DashboardEditExtensions;
-  dialogs: ReactNode;
-} {
+}: DashboardExtensionsOptions): Building {
   const [open, setOpen] = useState<Open | null>(null);
   // Where the keyboard goes as a dialog closes: the control that asked,
   // noted as it asks. Read through one stable function — the dialog's focus
@@ -118,7 +135,7 @@ export function useDashboardExtensions({
     setOpen(next);
   }, []);
   const saves = usePanelSaves(engine, board, messages);
-  const { saving, begin, saveWith, heldLine } = saves;
+  const { saving, begin, saveWith, heldLine, follow } = saves;
   const names = panelNames(dashboard.panels, messages);
   const panelOf = (panelId: string | undefined) =>
     dashboard.panels.find(panel => panel.id === panelId) ?? null;
@@ -312,7 +329,7 @@ export function useDashboardExtensions({
       />
     </>
   );
-  return { extensions, dialogs };
+  return { extensions, dialogs, follow };
 }
 
 /**

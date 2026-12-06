@@ -38,12 +38,20 @@ interface Saved {
   (instance: ViewInstance, pointed: boolean): void;
 }
 
-/** A panel's held outcome, with the dialog's word for a landed save. */
-interface PanelHeld extends Held {
-  /** The panel the view was saved from, on the board of the entry's key. */
+/** Where a panel's save was sent from, with the dialog's word for it landing. */
+interface Sent {
+  /**
+   * The board on screen as it was sent. An entry keyed by its runtime
+   * follows it to its saved instance once it is first saved.
+   */
+  board: DashboardRuntime;
+  /** The panel the view was saved from, on that board. */
   panelId: string;
   saved: Saved;
 }
+
+/** A panel's held outcome, with where it was sent from. */
+interface PanelHeld extends Held, Sent {}
 
 /** Where a dialog's save stands, which the dialog says. */
 export interface Saving {
@@ -68,25 +76,21 @@ interface PanelSave {
 /** Between a board's part of a key and its panel's: no id holds it. */
 const SEP = '\u0000';
 
-/** The key of a board that has no saved instance, per runtime. */
-const unsavedBoards = new WeakMap<object, string>();
-let unsavedCount = 0;
+/** The board part of a key for its saved instance. */
+const savedPart = (id: string) => `saved${SEP}${id}`;
+
+/** The board part of a key for a board's runtime, while it has no saved instance. */
+const runtimePart = (id: string) => `runtime${SEP}${id}`;
 
 /**
  * The board part of a held entry's key: the board's saved instance, so the
  * same board opened again finds its panels' outcomes; a board not saved
- * yet is keyed by its runtime.
+ * yet is keyed by its runtime, and its entries move to its saved instance
+ * when it is first saved.
  */
 function boardPart(board: DashboardRuntime): string {
   const saved = board.getSnapshot().saved?.id;
-  if (saved !== undefined) return `saved${SEP}${saved}`;
-  let key = unsavedBoards.get(board);
-  if (key === undefined) {
-    unsavedCount += 1;
-    key = `runtime${SEP}${unsavedCount}`;
-    unsavedBoards.set(board, key);
-  }
-  return key;
+  return saved === undefined ? runtimePart(board.id) : savedPart(saved);
 }
 
 /** Where a panel's outcome is held: its board and its id (every board has a `panel-1`). */
@@ -122,10 +126,11 @@ function points(
  * The create goes out through no runtime (`panelViews.ts`), so the error
  * it rejects with is the only address its outcome has. An `unknown` is
  * held per board and panel, and that panel's dialog shows it with 重试 and
- * 放弃 when it opens again too, on the same board opened again included. Its submit waits for it, because another title would
- * be a second create that the first may already have made. A refusal is
- * said in the dialog, and is let go of in the engine after the commit that
- * says it.
+ * 放弃 when it opens again too: on the same board opened again, and on a
+ * new board once it is first saved. Its submit waits for it, because
+ * another title would be a second create that the first may already have
+ * made. A refusal is said in the dialog, and is let go of in the engine
+ * after the commit that says it.
  */
 export function usePanelSaves(
   engine: ViewEngine,
@@ -142,13 +147,48 @@ export function usePanelSaves(
   useLayoutEffect(() => {
     current.current = board;
   });
+  // The instance each board not saved before was saved as (`follow`), by
+  // its runtime's id.
+  const followed = useRef(new Map<string, string>());
+  // A board first saved: what its panels hold under its runtime moves to
+  // its saved instance, where its dialogs now look. The board saved in
+  // place has a saved instance of its own; the workbench's first save is a
+  // copy (`follow`), which it opens as another runtime, so the board saved
+  // may never be drawn again. Each entry asks the board it was sent from,
+  // after any render in which a board, its saved id or an entry moved.
+  const savedId = board?.getSnapshot().saved?.id;
+  useLayoutEffect(() => {
+    for (const [key, entry] of held) {
+      const from = entry.board;
+      const moved =
+        from.getSnapshot().saved?.id ?? followed.current.get(from.id);
+      if (
+        moved !== undefined &&
+        key === `${runtimePart(from.id)}${SEP}${entry.panelId}`
+      ) {
+        put(`${savedPart(moved)}${SEP}${entry.panelId}`, entry);
+        put(key, null);
+      }
+    }
+  }, [board, savedId, held, put]);
+
+  /**
+   * `from`, a board with no saved instance, was saved as `instance`: its
+   * panels' outcomes follow it there. A board saved before keeps its own.
+   */
+  const follow = useCallback(
+    (from: DashboardRuntime, instance: ViewInstance) => {
+      if (from.getSnapshot().saved === null)
+        followed.current.set(from.id, instance.id);
+    },
+    [],
+  );
 
   const send = useCallback(
     async (
       key: string,
-      panelId: string,
+      { board: from, panelId, saved }: Sent,
       save: SaveView,
-      saved: Saved,
     ): Promise<ViewInstance | null> => {
       setSaving({ pending: true, error: null });
       try {
@@ -159,7 +199,7 @@ export function usePanelSaves(
         return result;
       } catch (error) {
         if (isViewWriteError(error))
-          put(key, { state: error.state, panelId, saved });
+          put(key, { state: error.state, board: from, panelId, saved });
         setSaving({
           pending: false,
           error: toIssue(error, 'view.save.failed'),
@@ -174,7 +214,11 @@ export function usePanelSaves(
   const saveWith = useCallback(
     ({ panelId, save, saved }: PanelSave): Promise<ViewInstance | null> =>
       current.current
-        ? send(keyOf(current.current, panelId), panelId, save, saved)
+        ? send(
+            keyOf(current.current, panelId),
+            { board: current.current, panelId, saved },
+            save,
+          )
         : Promise.resolve(null),
     [send],
   );
@@ -207,10 +251,9 @@ export function usePanelSaves(
           retry: () => {
             void send(
               key,
-              entry.panelId,
+              entry,
               // A create replays to the instance it made.
               () => replay(entry) as Promise<ViewInstance>,
-              entry.saved,
             ).then(landed => landed !== null && close());
           },
           leave: () => {
@@ -222,7 +265,7 @@ export function usePanelSaves(
     );
   };
 
-  return { saving, begin, saveWith, heldLine };
+  return { saving, begin, saveWith, heldLine, follow };
 }
 
 const IDLE: Saving = { pending: false, error: null };
