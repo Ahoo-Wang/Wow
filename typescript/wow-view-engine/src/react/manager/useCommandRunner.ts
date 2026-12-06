@@ -333,6 +333,11 @@ export function useCommandRunner(
           // Already settled, which is the state this wanted it in.
         }
       }
+      // What the key recorded for a write the ledger no longer holds goes
+      // before the key is drawn as recorded while this command is out.
+      const gone = recordedFor(live.current, { engine, definitionId }).get(key);
+      if (gone?.handle && !engine.pendingWrites().has(gone.state.requestId))
+        record(key, null);
       // Claiming the slot also tags it: a command under new inputs keeps
       // the old ones' outcomes aside and takes up its own (`retagged`).
       commit({
