@@ -98,6 +98,13 @@ function remoteConfig(
  * what lives here is the part only an open view has — a conflict it can make
  * a copy out of, and the landing a recovered write has to be reported as.
  */
+/** The refusals of a header write that wait for the band's outcome (#8104). */
+const SETTLE_FIRST: ReadonlySet<string> = new Set([
+  'view.write.unknown-pending',
+  'view.write.conflict-pending',
+  'view.write.rejected-pending',
+]);
+
 export function WriteOutcome({
   commands,
   title,
@@ -117,6 +124,12 @@ export function WriteOutcome({
   // cause a render of its own.
   const original = useRef<WriteState | null>(null);
   const { write, error, pending } = commands.state;
+  // A header write refused because of the outcome on the band (#8104): said
+  // under it, and gone with it, since settling the band clears the error.
+  const first =
+    write && error && SETTLE_FIRST.has(error.code) ? (
+      <RefusalLine issue={error} />
+    ) : null;
 
   // Settled as soon as the runtime stops reporting it, whichever way the copy
   // went: it landed (the outcome slot is empty now), or it came back rejected,
@@ -201,6 +214,7 @@ export function WriteOutcome({
               : undefined,
           }}
         />
+        {first}
 
         <ConflictConfirm
           choice={confirming}
@@ -240,19 +254,24 @@ export function WriteOutcome({
 
   if (write?.kind === 'unknown')
     return (
-      <OutcomeActions
-        state={write}
-        pending={pending}
-        actions={{
-          retry: () => {
-            const action = write.payload.action;
-            void commands
-              .retry()
-              .then(result => result.landed && notify(action, result.instance));
-          },
-          leave: () => commands.abandon(),
-        }}
-      />
+      <>
+        <OutcomeActions
+          state={write}
+          pending={pending}
+          actions={{
+            retry: () => {
+              const action = write.payload.action;
+              void commands
+                .retry()
+                .then(
+                  result => result.landed && notify(action, result.instance),
+                );
+            },
+            leave: () => commands.abandon(),
+          }}
+        />
+        {first}
+      </>
     );
 
   if (write?.kind === 'rejected')
@@ -262,11 +281,14 @@ export function WriteOutcome({
     // and the line would sit over the view for the rest of the session
     // while the user fixes what it complained about.
     return (
-      <OutcomeActions
-        state={write}
-        pending={pending}
-        actions={{ dismiss: () => commands.abandon(write) }}
-      />
+      <>
+        <OutcomeActions
+          state={write}
+          pending={pending}
+          actions={{ dismiss: () => commands.abandon(write) }}
+        />
+        {first}
+      </>
     );
 
   // A command the engine refused before dispatching holds nothing to settle,

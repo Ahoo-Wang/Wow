@@ -158,6 +158,7 @@ const DASHBOARD_WORDS: Partial<Record<MessageKey, MessageKey>> = {
   'view.title.too-long': 'label.dashboard.title-too-long',
   'view.config.too-large': 'label.dashboard.config-too-large',
   'view.write.conflict': 'label.dashboard.write-conflict',
+  'view.write.conflict-pending': 'label.dashboard.write-conflict-pending',
   'view.write.forbidden': 'label.dashboard.write-forbidden',
   'view.write.in-flight': 'label.dashboard.write-in-flight',
   'view.write.not-found': 'label.dashboard.gone',

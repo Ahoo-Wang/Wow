@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useRef, useState } from 'react';
+import { issue } from '../filter/index.js';
 import {
   audienceOf,
   type Issue,
@@ -253,6 +254,9 @@ export function useSaveCommands(
       // A replay or a conflict choice: it addresses the outcome that is in
       // the way rather than being stopped by it. See {@link guarded}.
       recovery = false,
+      // A rename, audience change or delete: refused, with a sentence, while
+      // the band shows an outcome the engine holds. See {@link shownFirst}.
+      settleFirst = false,
     ): Promise<T> => {
       const commands = (queue.current ??=
         createCommandQueue<ViewRuntime | null>());
@@ -263,6 +267,11 @@ export function useSaveCommands(
         // earns a `view.write.unknown-pending` refusal, and the header would
         // show it as the failure of a click that was only second — over an
         // outcome the user still has to retry or abandon.
+        const shown = settleFirst ? shownFirst(engine, runtime) : null;
+        if (shown) {
+          setProgress({ runtime, pending: false, error: shown, savedAt: null });
+          return fallback;
+        }
         if (!guarded(runtime, recovery)) return fallback;
         setProgress({ runtime, pending: true, error: null, savedAt: null });
         try {
@@ -508,6 +517,35 @@ function guarded(runtime: ViewRuntime | null, recovery: boolean): boolean {
   return recovery || !blocksNewIntent(runtime.getSnapshot().write);
 }
 
+/**
+ * Why a rename, an audience change or a delete sent through the open view
+ * waits, while the band shows an outcome the engine still holds (#8104).
+ *
+ * The ledger shows one outcome per view: a write sent over one already shown
+ * would be recorded on nothing (`mayShow`), and an `unknown` there refuses the
+ * band's own overwrite, retry and save under the view's key. So the one on
+ * screen is settled first, and the sentence names it. An `unknown` was
+ * stopped already ({@link guarded}), with nothing said.
+ */
+function shownFirst(
+  engine: ViewEngine,
+  runtime: ViewRuntime | null,
+): Issue | null {
+  if (runtime === null || runtime.disposed) return null;
+  const write = runtime.getSnapshot().write;
+  if (!write || engine.pendingWrites().get(write.requestId) !== write)
+    return null;
+  const params = { action: write.payload.action };
+  switch (write.kind) {
+    case 'unknown':
+      return issue('view.write.unknown-pending', [], params);
+    case 'conflict':
+      return issue('view.write.conflict-pending', [], params);
+    case 'rejected':
+      return issue('view.write.rejected-pending', [], params);
+  }
+}
+
 /** A save or a copy that produced an instance is one the store took. */
 function landedSave(instance: ViewInstance | null): boolean {
   return instance !== null;
@@ -527,6 +565,9 @@ type Run = <T>(
   code: string,
   command: () => Promise<T>,
   fallback: T,
+  landed?: (outcome: T) => boolean,
+  recovery?: boolean,
+  settleFirst?: boolean,
 ) => Promise<T>;
 
 /**
@@ -545,6 +586,9 @@ function useInstanceWrites(
             'view.rename.failed',
             () => engine.rename(instanceId, title),
             null,
+            undefined,
+            false,
+            true,
           )
         : Promise.resolve(null),
     [engine, instanceId, run],
@@ -556,6 +600,9 @@ function useInstanceWrites(
             'view.changeAudience.failed',
             () => engine.changeAudience(instanceId, audience),
             null,
+            undefined,
+            false,
+            true,
           )
         : Promise.resolve(null),
     [engine, instanceId, run],
@@ -567,6 +614,9 @@ function useInstanceWrites(
             'view.delete.failed',
             () => engine.delete(instanceId).then(() => true),
             false,
+            undefined,
+            false,
+            true,
           )
         : Promise.resolve(false),
     [engine, instanceId, run],

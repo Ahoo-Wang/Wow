@@ -247,6 +247,10 @@ export const viewZhCN = {
   'view.write.in-flight': '这个视图正在保存，等它结束。',
   'view.write.unknown-pending':
     '上一次 {action} 还没有确认。先重试或搁置它，再写下一次。',
+  'view.write.conflict-pending':
+    '你上一次 {action} 之后，别人保存了这个视图。先处理它，再试一次。',
+  'view.write.rejected-pending':
+    '你上一次 {action} 被拒绝了。先点「知道了」，再试一次。',
   'view.write.conflict': '别人先保存了这个视图。',
   'view.write.forbidden': '你不能写这个视图。',
   'view.write.invalid': '服务端拒绝了这次写入：{reason}',

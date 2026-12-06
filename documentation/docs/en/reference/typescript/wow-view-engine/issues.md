@@ -627,6 +627,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `view.title.empty` | A view needs a title. |
 | `view.title.too-long` | A view’s title can be at most {max} characters. |
 | `view.write.conflict` | Someone else saved this view first. |
+| `view.write.conflict-pending` | Someone else saved this view after your last {action}. Answer that first, then try again. |
 | `view.write.conflict-unreadable` | Someone else saved first, and their version could not be read. |
 | `view.write.forbidden` | You may not write to this view. |
 | `view.write.in-flight` | This view is already being saved; wait for that to finish. |
@@ -634,6 +635,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `view.write.not-a-conflict` | That write is {kind}, not a conflict. |
 | `view.write.not-found` | This view no longer exists. |
 | `view.write.not-pending` | That write is already settled. |
+| `view.write.rejected-pending` | Your last {action} was refused. Dismiss it first, then try again. |
 | `view.write.storage` | This browser could not keep the change: its storage is full or turned off. |
 | `view.write.unavailable` | The server could not be reached. |
 | `view.write.unavailable.server` | The server could not handle this write: {reason} |
