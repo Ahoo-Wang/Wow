@@ -91,11 +91,11 @@ function opener(): HTMLElement | null {
  * Every command goes through the board's own edits (`DashboardEditing`),
  * so nothing is written until 保存 saves the board.
  */
-export function useDashboardExtensions(options: DashboardExtensionsOptions): {
+export function useDashboardExtensions(input: DashboardExtensionsOptions): {
   extensions: DashboardEditExtensions;
   dialogs: ReactNode;
 } {
-  const { extensions, dialogs } = useBuilding(options);
+  const { extensions, dialogs } = useBuilding(input);
   return { extensions, dialogs };
 }
 
