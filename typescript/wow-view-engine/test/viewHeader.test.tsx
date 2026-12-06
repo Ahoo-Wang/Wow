@@ -114,6 +114,7 @@ const NOTHING: SaveCommands = {
   abandon: () => undefined,
   resolveConflict: () =>
     Promise.resolve({ landed: false, written: false, instance: null }),
+  aside: null,
   can: {
     save: false,
     saveAs: false,
