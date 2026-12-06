@@ -448,12 +448,7 @@ internal class MongoLogGroupAppender(
                     ?.let { AppendOutcome.AlreadyCommitted(it) }
                     ?: AppendOutcome.Unknown(MongoException(error.code, error.message))
 
-            else -> single.duplicateOr(
-                collection,
-                stream,
-                AppendOutcome.Conflict(lookups.currentVersion(collection, stream.ref, deadline)),
-                deadline,
-            )
+            else -> single.versionRefused(collection, stream, MongoException(error.code, error.message), deadline)
         }
 
     /** The indexes of [members] whose streams are at their positions, read with one `find`. */
