@@ -70,8 +70,9 @@ object KnownDifferences {
         // refuses a target that names a scope alone.
         listed(IdentityRows.FIXED_OWNER_ONLY, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, FIXED_NAMES_ACME),
         listed(IdentityRows.FIXED_SHARED, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, FIXED_NAMES_ACME),
-        // #7632 too: the aggregate specification takes no reserved targets, so for a type fixed to warehouse it refuses
-        // `(shared)` to a caller without reach, and takes `(team)` without its tenant as a plain owner there.
+        // #7632 too: for a type fixed to warehouse the aggregate specification writes the fixed tenant beside the owner,
+        // so it refuses `(shared)` of warehouse to a caller without reach, and takes `(team)` of warehouse as a plain
+        // owner there, not the reserved one of acme.
         listed(IdentityRows.FIXED_SHARED, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, ACT_REFUSAL),
         listed(
             IdentityRows.FIXED_RESERVED_TENANT_OMITTED,
