@@ -37,11 +37,19 @@ import java.math.BigDecimal
  * and followed to its end through the order's 9.x `order_paid`, whose V10 `OrderPaid.amount` is a `BigDecimal`.
  */
 internal class NineXNonFiniteNumbersTest : MigrateDataFixtures() {
-    /** A row: the 9.x [stored] amount, the JSON number it reads as, and the text Wow's JSON writes for it. */
-    class Row(val stored: Decimal128, val read: (JsonNode) -> Boolean, val written: String) {
+    /**
+     * A row, [name]: the 9.x [stored] amount, the JSON number it reads as, and the text Wow's JSON writes for it, which
+     * for a finite one is the zero a `BigDecimal` field reads.
+     */
+    class Row(
+        private val name: String,
+        val stored: Decimal128,
+        val read: (JsonNode) -> Boolean,
+        val written: String,
+    ) {
         val finite: Boolean get() = !stored.isNaN && !stored.isInfinite
 
-        override fun toString(): String = if (stored == Decimal128.NEGATIVE_NaN) "-NaN" else stored.toString()
+        override fun toString(): String = name
     }
 
     /** The V10 order as a service whose `OrderPaid.amount` is a `Double` reads it. */
@@ -95,7 +103,7 @@ internal class NineXNonFiniteNumbersTest : MigrateDataFixtures() {
         reading.amount.compareTo(if (row.finite) 0.0 else row.stored.toDouble()).assert().isZero()
         if (row.finite) {
             val paid = EventCodec().decode(NineXExample.orderModel, record)
-            paid.toString().assert().contains("amount=0.00")
+            paid.toString().assert().contains("amount=${row.written}")
         } else {
             assertThrows<RuntimeException> { EventCodec().decode(NineXExample.orderModel, record) }
         }
@@ -127,7 +135,7 @@ internal class NineXNonFiniteNumbersTest : MigrateDataFixtures() {
             if (row.finite) {
                 exit.assert().describedAs(printed).isEqualTo(MigrateData.OK)
                 WowJson.mapper.readTree(store.load(ref)!!.state).get("paidAmount").decimalValue()
-                    .assert().isEqualTo(BigDecimal("0.00"))
+                    .compareTo(BigDecimal.ZERO).assert().isZero()
             } else {
                 exit.assert().describedAs(printed).isEqualTo(MigrateData.FAILED)
                 printed.assert()
@@ -142,22 +150,37 @@ internal class NineXNonFiniteNumbersTest : MigrateDataFixtures() {
     companion object {
         private const val INSTANCE = "order-non-finite"
         private const val PAID_VERSION = 3
+        private const val SIGNALLING_NAN = 0x7E00000000000000L
+        private const val NON_CANONICAL = 0x3041FFFFFFFFFFFFL
+
+        private fun nan(name: String, stored: Decimal128) =
+            Row(name, stored, { it.isDouble && it.doubleValue().isNaN() }, "\"NaN\"")
+
+        private fun zero(name: String, stored: Decimal128, zero: String) =
+            Row(name, stored, { it.isBigDecimal && it.decimalValue() == BigDecimal(zero) }, zero)
 
         @JvmStatic
         fun rows(): List<Arguments> = listOf(
-            Row(Decimal128.NaN, { it.isDouble && it.doubleValue().isNaN() }, "\"NaN\""),
-            Row(Decimal128.NEGATIVE_NaN, { it.isDouble && it.doubleValue().isNaN() }, "\"NaN\""),
+            nan("NaN", Decimal128.NaN),
+            nan("-NaN", Decimal128.NEGATIVE_NaN),
+            nan("a signalling NaN", Decimal128.fromIEEE754BIDEncoding(SIGNALLING_NAN, 0)),
             Row(
+                "Infinity",
                 Decimal128.POSITIVE_INFINITY,
                 { it.isDouble && it.doubleValue() == Double.POSITIVE_INFINITY },
                 "\"Infinity\"",
             ),
             Row(
+                "-Infinity",
                 Decimal128.NEGATIVE_INFINITY,
                 { it.isDouble && it.doubleValue() == Double.NEGATIVE_INFINITY },
                 "\"-Infinity\"",
             ),
-            Row(Decimal128.parse("-0.00"), { it.isBigDecimal && it.decimalValue() == BigDecimal("0.00") }, "0.00"),
+            zero("-0.00", Decimal128.parse("-0.00"), "0.00"),
+            zero("-0", Decimal128.NEGATIVE_ZERO, "0"),
+            zero("-0E+3", Decimal128.parse("-0E+3"), "0E+3"),
+            // A coefficient past 34 digits, 2^113 - 1, is not canonical: IEEE 754 reads it as zero.
+            zero("a coefficient past 34 digits", Decimal128.fromIEEE754BIDEncoding(NON_CANONICAL, -1), "0"),
         ).map { Arguments.of(it) }
     }
 }
