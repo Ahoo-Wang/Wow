@@ -129,7 +129,8 @@ internal object UnwrittenReads {
         /**
          * An object is held to, and walked below, only what its declared type declares, as before: what Jackson's
          * description of the declared type itself reads ([JacksonReads.reading]: its creator's parameters, setters and
-         * fields, its builder's properties when a builder builds it, its own `@JsonAnySetter`), not what the class it
+         * fields, its builder's properties when a builder builds it less those its own ignorals name, by the name each
+         * is read under, its own `@JsonAnySetter`), not what the class it
          * is read as reads (the one class an abstract type is read `as`, a concrete class's own `as`, an abstract type
          * written as itself and read `as` another class), by its own members, its builder or its any-setter. The
          * model's object holds the reader of the class read as; the declared type's own reading is asked of Jackson.
@@ -287,20 +288,34 @@ internal object UnwrittenReads {
         /**
          * Whether [type]'s own declaration holds [owner]'s [property] (its `@JsonAnySetter`, for none), where
          * [KeptAtMain.OWN_DECLARATIONS] keeps to it: of a property held as read ([read]) and of the any-setter, what
-         * Jackson's description of [type] itself reads ([ownReadOf]); of a property walked below, the class of the
-         * member that writes it, or the class its builder builds.
+         * Jackson's description of [type] itself reads ([ownReadOf], [readsOwn]); of a property walked below, the class
+         * of the member that writes it, or the class its builder builds.
          */
         private fun declares(type: Class<*>, owner: Node.Object, property: Node.Property?, read: Boolean = false) =
             KeptAtMain.OWN_DECLARATIONS !in kept || when {
                 property == null -> ownReadOf(type).anySetter
-                read -> JacksonReads.reads(ownReadOf(type).description, property.internalName, writer.reader)
+                read -> readsOwn(ownReadOf(type), property)
                 property.read == Node.Read.BUILDER -> owner.type.rawClass == type
                 else -> property.declaring?.isAssignableFrom(type) != false
             }
 
         /**
+         * Whether [own] reads [property] as this check found it before: a property of its description under the name
+         * it is read by or under the model's internal name of it (a builder's property keeps the internal name its
+         * method implies, which the built class's description, where the model looks it up, does not hold), and not
+         * one the declared type's own ignorals name.
+         */
+        private fun readsOwn(own: OwnRead, property: Node.Property): Boolean {
+            if (property.name in own.ignored) return false
+            val named = own.description.findProperties().filter { it.name == property.name }.map { it.internalName }
+            return (named + property.internalName).any { JacksonReads.reads(own.description, it, writer.reader) }
+        }
+
+        /**
          * What [type] itself reads, as Jackson describes the type and not the class it is read `as`: its builder's
-         * properties where a builder builds it, else its own; and whether it has an `@JsonAnySetter` of its own.
+         * properties where a builder builds it, less the names the type's own `@JsonIgnoreProperties` ignores, which
+         * Jackson's builder deserializer does not read and this check subtracted before, else its own; and whether it
+         * has an `@JsonAnySetter` of its own.
          */
         private fun ownReadOf(type: Class<*>): OwnRead = ownReads.getOrPut(type) {
             val config = writer.reader.deserializationConfig()
@@ -309,8 +324,11 @@ internal object UnwrittenReads {
             val read = builder?.let {
                 config.classIntrospectorInstance()
                     .introspectForDeserializationWithBuilder(config.constructType(it), description)
-            } ?: description
-            OwnRead(read, description.findAnySetterAccessor() != null)
+            }
+            val ignored = read?.let {
+                config.getDefaultPropertyIgnorals(type, description.classInfo)?.findIgnoredForDeserialization()
+            }
+            OwnRead(read ?: description, ignored.orEmpty(), description.findAnySetterAccessor() != null)
         }
 
         /** What an unwrapped value's object, written in its owner's place at [path], reads and that place leaves out. */
@@ -372,8 +390,12 @@ internal object UnwrittenReads {
         }
     }
 
-    /** Jackson's [description] of what a declared type itself reads, and whether it has an [anySetter] of its own. */
-    private class OwnRead(val description: BeanDescription, val anySetter: Boolean)
+    /**
+     * Jackson's [description] of what a declared type itself reads, the names of it the type's own ignorals excuse
+     * ([ignored]: of a builder's properties only, where its description does not apply them), and whether it has an
+     * [anySetter] of its own.
+     */
+    private class OwnRead(val description: BeanDescription, val ignored: Set<String>, val anySetter: Boolean)
 
     /** Whether [type] is a platform class, whose object this check walks at its holder's path and does not hold. */
     private fun isPlatform(type: Class<*>): Boolean = UNWALKED.any { type.name.startsWith(it) }
