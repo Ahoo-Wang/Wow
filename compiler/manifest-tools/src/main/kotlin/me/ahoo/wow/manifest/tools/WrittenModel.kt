@@ -135,17 +135,17 @@ internal sealed interface WrittenNode {
     /**
      * A property of an [Object]: the [name] it is written under (read under, when it is not written), Jackson's
      * [internalName] of it, the class [declaring] the member that writes it (that reads it, when none writes it), the
-     * class [reading] the reader's member that reads it (null for none: not read, or read as an unwrapped value written
-     * in its owner's place, which no property of the reader reads), and the [node] of its value. [written] whether the
-     * writer writes it, [read] how the reader reads it (null for not at all) and [required] whether the reader requires
-     * it; [suppressed] the values it is not written for; [unwrapped] the prefix and suffix its `@JsonUnwrapped` gives,
-     * when it is unwrapped, its [node] then the object written in its owner's place under the names written there
-     * ([WrittenModel.writtenOf] places them), or, for a value only read, read there (a write-only one, which nothing
-     * places); [ownSerializer] the class of the serializer it is written by when that is not the one its value's type
-     * has (a property's `@JsonSerialize` or `@JsonFormat`, a module's choice); [sensitive] whether it carries
-     * `@Sensitive`, itself, through an annotation class or on its value's class; [writeOnlyMark] whether a member
-     * Jackson holds for it says `WRITE_ONLY`; [shapes] the shapes its writer's or reader's state shows: a rename, an
-     * inclusion, an access, a view, a managed reference.
+     * class [reading] the reader's member that reads it (an unwrapped constructor parameter's constructor; null for
+     * none: not read, or read as an unwrapped value no member of the reader reads), and the [node] of its value.
+     * [written] whether the writer writes it, [read] how the reader reads it (null for not at all) and [required]
+     * whether the reader requires it; [suppressed] the values it is not written for; [unwrapped] the prefix and suffix
+     * its `@JsonUnwrapped` gives, when it is unwrapped, its [node] then the object written in its owner's place under
+     * the names written there ([WrittenModel.writtenOf] places them), or, for a value only read, read there (a
+     * write-only one, which nothing places); [ownSerializer] the class of the serializer it is written by when that is
+     * not the one its value's type has (a property's `@JsonSerialize` or `@JsonFormat`, a module's choice); [sensitive]
+     * whether it carries `@Sensitive`, itself, through an annotation class or on its value's class; [writeOnlyMark]
+     * whether a member Jackson holds for it says `WRITE_ONLY`; [shapes] the shapes its writer's or reader's state
+     * shows: a rename, an inclusion, an access, a view, a managed reference.
      */
     data class Property(
         val name: String,

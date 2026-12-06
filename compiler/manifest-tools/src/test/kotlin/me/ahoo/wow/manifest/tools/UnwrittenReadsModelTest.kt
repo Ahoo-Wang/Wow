@@ -48,7 +48,7 @@ class UnwrittenReadsModelTest {
     companion object {
         internal const val PACKAGE = "me.ahoo.wow.manifest.tools."
         internal const val KNOCK = "a constructor parameter of UnwrittenReadsTest\$Knock"
-        private const val CARD = "a constructor parameter of WoCard"
+        internal const val CARD = "a constructor parameter of WoCard"
         private const val KNOCK_CARD = "a constructor parameter of UrKnockCard"
         private const val SECRET = "a constructor parameter of UrSecretImpl"
         private const val BUILT_CARD = "a property of its builder UrBuiltCard\$Builder"
@@ -498,53 +498,6 @@ class UnwrittenReadsModelTest {
             }
         }
         answers.assert().allMatch { it.endsWith(": []") }
-    }
-
-    @Test
-    fun `an abstract type written as itself in an Optional passes as on main, whichever serializer Jackson built first`() {
-        // Jackson keeps one serializer of `Optional<WoHeld>`, whose static typing follows the position it was built for
-        // first (#8096, item 7), and the model follows it. Kept as `main` judged `WoHeld`, by its own declaration, the
-        // answer is `main`'s in either order; deleted, the model's follows the order, for step 4.
-        fun answers(kept: Set<KeptAtMain>, vararg types: Class<*>): List<String> {
-            StateJson.mapper.clearCaches()
-            WowJson.mapper.clearCaches()
-            val models = WrittenModels()
-            return types.flatMap { type ->
-                Writer.entries.flatMap { writer ->
-                    UnwrittenReads.problems("x", type, writer, models, kept)
-                        .map { "${type.simpleName} $writer ${it.what.replace(PACKAGE, "")}" }
-                }
-            }
-        }
-        val all = KeptAtMain.entries.toSet()
-        val model = all - KeptAtMain.OWN_DECLARATIONS
-        answers(
-            all,
-            WoStaticClassMaybe::class.java,
-            WoBothMaybe::class.java,
-            WoStaticMaybe::class.java,
-        ).assert().isEmpty()
-        answers(
-            all,
-            WoBothMaybe::class.java,
-            WoStaticMaybe::class.java,
-            WoStaticClassMaybe::class.java,
-        ).assert().isEmpty()
-        // Written as itself first: every `Optional<WoHeld>` after it is written so, `plain` included.
-        answers(model, WoStaticClassMaybe::class.java, WoBothMaybe::class.java).assert().containsExactly(
-            "WoStaticClassMaybe COMMAND_BODY held.holder, $CARD",
-            "WoStaticClassMaybe COMMAND_BODY held.number, $CARD",
-            "WoStaticClassMaybe WOW_JSON held.number, $CARD",
-            "WoBothMaybe COMMAND_BODY plain.holder, $CARD",
-            "WoBothMaybe COMMAND_BODY plain.number, $CARD",
-            "WoBothMaybe WOW_JSON plain.number, $CARD",
-        )
-        // Written as its runtime class first: only the property's own `typing` writes it as itself.
-        answers(model, WoBothMaybe::class.java, WoStaticClassMaybe::class.java).assert().containsExactly(
-            "WoBothMaybe COMMAND_BODY static.holder, $CARD",
-            "WoBothMaybe COMMAND_BODY static.number, $CARD",
-            "WoBothMaybe WOW_JSON static.number, $CARD",
-        )
     }
 
     @Test
