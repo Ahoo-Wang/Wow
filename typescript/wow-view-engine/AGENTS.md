@@ -470,7 +470,7 @@ src/
     useOpenView.ts            — `useOpenView`: opens an instance and owns its runtime — reopened when disposed under it, `retry`, the scope refused (`scopeFilterIssues`)
     useStale.ts               — `useStale`: whether a view's rows on screen answer an older question than the one on its way, the injected scope included (`outOfDate`), or are another page than the one being read (`RecordRuntime.turningPage`)
     useViewRuntime.ts         — `useViewRuntime`: one runtime's snapshot through `useSyncExternalStore`
-    pendingWrites.ts          — (internal) `usePendingWrites`: the writes an engine's ledger holds, through `useSyncExternalStore` over the ledger's own subscription — what every render that draws a held outcome reads (#8104)
+    pendingWrites.ts          — (internal) `usePendingWrites`: the writes an engine's ledger holds, through `useSyncExternalStore` over the ledger's own subscription — what every render that draws a held outcome from the ledger reads (#8104)
     useViewList.ts            — View summaries in the user's order
     useViewManager.ts         — Rename, delete, reorder, default, publish as a system view (D81); outcomes per row
     useWorkbench.ts           — One workbench's shell: list, open, leave, the header's outcomes, a view nobody saved a host hands it (`unsaved`); the views it holds are `workbench/heldView.ts`'s

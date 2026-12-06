@@ -99,18 +99,18 @@ const DRAWINGS = new WeakMap<ReadonlyMap<string, Outcome>, Drawing>();
  * sent it, a refusal is said as one rather than offered again. An outcome
  * with no handle (a refusal that never left, a reloaded preference conflict)
  * is never in the ledger, and is drawn as recorded; so is `inFlight`'s.
- * `pending` is the ledger's writes: as a render draws them
- * (`usePendingWrites`), or as a command asks between renders.
+ * `writes` is the ledger's: as a render draws them (`usePendingWrites`),
+ * or as a command asks between renders.
  */
 function asHeldNow(
-  pending: ReadonlyMap<string, WriteState>,
+  writes: ReadonlyMap<string, WriteState>,
   outcomes: ReadonlyMap<string, Outcome>,
   inFlight: string | null,
 ): ReadonlyMap<string, Outcome> {
   if (outcomes.size === 0) return outcomes;
   const moved = [...outcomes].filter(
     ([key, { handle, state }]) =>
-      key !== inFlight && handle && pending.get(state.requestId) !== state,
+      key !== inFlight && handle && writes.get(state.requestId) !== state,
   );
   if (moved.length === 0) return outcomes;
   const last = DRAWINGS.get(outcomes);
@@ -118,13 +118,13 @@ function asHeldNow(
     last?.inFlight === inFlight &&
     moved.every(
       ([key, { state }]) =>
-        last.drawn.get(key)?.state === pending.get(state.requestId),
+        last.drawn.get(key)?.state === writes.get(state.requestId),
     )
   )
     return last.drawn;
   const held = new Map(outcomes);
   for (const [key, outcome] of moved) {
-    const now = pending.get(outcome.state.requestId);
+    const now = writes.get(outcome.state.requestId);
     if (now) held.set(key, { ...outcome, state: now });
     else held.delete(key);
   }
@@ -159,10 +159,10 @@ function recordedFor(
 function outcomesFor(
   state: RunnerState,
   tag: ManagerTag,
-  pending: ReadonlyMap<string, WriteState>,
+  writes: ReadonlyMap<string, WriteState>,
   inFlight: string | null = null,
 ): ReadonlyMap<string, Outcome> {
-  return asHeldNow(pending, recordedFor(state, tag), inFlight);
+  return asHeldNow(writes, recordedFor(state, tag), inFlight);
 }
 
 /**

@@ -23,9 +23,12 @@ const NO_OP = () => {};
  * the ledger, so a write held or settled through any entrance draws again,
  * and a map nothing changes, so what a render derives from it — memoized by
  * hand or by the React Compiler — is derived again exactly when the ledger
- * moved. Every render that draws a held outcome reads it here; an event
+ * moved. Every render that draws a held outcome from the ledger reads it
+ * here (the band draws the runtime's report, `useViewRuntime`); an event
  * handler, which runs after the render it was drawn in, asks
- * `engine.pendingWrites()` as it is then. No engine holds nothing.
+ * `engine.pendingWrites()` as it is then. An engine whose ledger is out of
+ * reach is read as each render asks, unsubscribed (`unreached`). No engine
+ * holds nothing.
  */
 export function usePendingWrites(
   engine: ViewEngine | null | undefined,
