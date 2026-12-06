@@ -52,8 +52,8 @@ import java.util.ServiceLoader
  *   rejection, a decide function's [RejectedException], a [HandlingRejectedException]), which the caller already reads,
  *   and so nothing it should not see;
  * - else the description the first of [describers] gives ([FailureDescriber], built from the failure's structured
- *   fields); a describer that throws, an [Error] included but a fatal one or a cancellation, describes nothing and is
- *   logged ([ExtensionFailures]);
+ *   fields); a describer that throws anything but a fatal error, an [Error] or its own cancellation included,
+ *   describes nothing and is logged ([ExtensionFailures]);
  * - else nothing: the class name alone.
  *
  * The class name comes first, so the type an operator groups the entries by is the text before the first `: `, as the

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.kernel
 
+import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
@@ -64,15 +65,33 @@ class ExtensionFailuresTest {
         lines.single().assert().contains("failed with kotlin.NotImplementedError; it gives no opinion")
     }
 
-    private fun lines(block: () -> Unit): List<String> {
+    @Test
+    fun `each failure is logged at debug with the throwable in full, held back or not`() {
+        val debug = events {
+            repeat(3) { extensions.consulted(throwing) { it.classify(RuntimeException()) } }
+        }.filter { it.level == Level.DEBUG }
+        debug.assert().hasSize(3)
+        debug.forEach {
+            it.throwableProxy.className.assert().isEqualTo("kotlin.NotImplementedError")
+            it.throwableProxy.message.assert().isEqualTo("secret-value")
+        }
+    }
+
+    private fun lines(block: () -> Unit): List<String> =
+        events(block).filter { it.level == Level.WARN }.map { it.formattedMessage }
+
+    private fun events(block: () -> Unit): List<ILoggingEvent> {
         val logger = LoggerFactory.getLogger("me.ahoo.wow.kernel") as Logger
+        val level = logger.level
+        logger.level = Level.DEBUG
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(appender)
         try {
             block()
-            return appender.list.map { it.formattedMessage }.filter { it.startsWith("The failure classifier ") }
+            return appender.list.filter { it.formattedMessage.startsWith("The failure classifier ") }
         } finally {
             logger.detachAppender(appender)
+            logger.level = level
         }
     }
 }

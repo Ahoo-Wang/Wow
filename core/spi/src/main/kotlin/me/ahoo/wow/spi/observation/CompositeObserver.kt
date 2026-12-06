@@ -28,9 +28,10 @@ import kotlin.coroutines.EmptyCoroutineContext
  * others from being told: whatever it throws but a fatal error ([Fatals.isFatal]), an [Error] included (#7537), and a
  * cancellation or an interrupt too: an observer is told outside any suspension, so a cancellation it throws is its own,
  * never its caller's, and an interrupt's flag is not put back on what is a shared dispatcher's thread. Its
- * observation's [Observation.context] is read under the same guard. Its failure is logged at WARNING, naming the observer's class, the failure's class and the frame
- * that threw, never a message or a value: the first at once, then at most once a minute for each observer's class
- * ([RepeatedWarnings]), with how many were held back since.
+ * observation's [Observation.context] is read under the same guard. Its failure is logged at WARNING, naming the
+ * observer's class, the failure's class and the frame that threw, never a message or a value: the first at once, then
+ * at most once a minute for each observer's class ([RepeatedWarnings]), with how many were held back since. Each
+ * failure is also logged at DEBUG with the throwable in full, for an operator who turns that logger up.
  */
 internal class CompositeObserver(
     private val observers: List<Observer>,
@@ -98,6 +99,7 @@ internal class CompositeObserver(
 
     private fun warn(observer: Observer, failure: Throwable) {
         val type = observer.javaClass
+        logger.log(System.Logger.Level.DEBUG, "The observer ${type.name} failed; the work goes on without it.", failure)
         val held = warnings.due(type) ?: return
         val frame = failure.stackTrace.firstOrNull()?.let { " at $it" }.orEmpty()
         val since = if (held > 0) " ($held more since the last warning)" else ""

@@ -31,7 +31,8 @@ import me.ahoo.wow.spi.RepeatedWarnings
  *
  * Its warning names the extension's class, the failure's class and the frame that threw, never a message or a value:
  * the first at once, then at most once a minute for each extension's class ([RepeatedWarnings]), with how many were
- * held back since.
+ * held back since. Each failure is also logged at DEBUG with the throwable in full, for an operator who turns that
+ * logger up.
  */
 internal class ExtensionFailures(
     private val kind: String,
@@ -51,6 +52,7 @@ internal class ExtensionFailures(
 
     private fun warn(extension: Any, failure: Throwable) {
         val type = extension.javaClass
+        logger.debug(failure) { "The $kind ${type.name} failed; it gives no opinion." }
         val held = warnings.due(type) ?: return
         val frame = failure.stackTrace.firstOrNull()?.let { " at $it" }.orEmpty()
         val since = if (held > 0) " ($held more since the last warning)" else ""

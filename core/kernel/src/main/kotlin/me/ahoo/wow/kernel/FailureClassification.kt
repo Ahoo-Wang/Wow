@@ -37,9 +37,10 @@ import kotlin.time.Duration
  * handler's own `@Retry(recoverable, unrecoverable)` ([HandlerRetry.classify]), of the failure itself or, for an
  * [UnreadableEventException], of what the kernel could not read; then, for the failure and each of its causes
  * in turn, each of [classifiers] in order, the first class one gives deciding; [FailureClass.RECOVERABLE] when none
- * does. A classifier that throws, an [Error] included but a fatal one or a cancellation, gives no opinion: it is
- * logged ([ExtensionFailures]) and the next one is asked. [of] orders them: the application's, then the modules' found on the classpath ([MODULES]), then the caller's
- * own, then the built-in rules for Wow's SPI failures ([BuiltInFailures]). A [HandlingRejectedException] is no
+ * does. A classifier that throws anything but a fatal error, an [Error] or its own cancellation included, gives no
+ * opinion: it is logged ([ExtensionFailures]) and the next one is asked. [of] orders them: the application's, then the
+ * modules' found on the classpath ([MODULES]), then the caller's own, then the built-in rules for Wow's SPI failures
+ * ([BuiltInFailures]). A [HandlingRejectedException] is no
  * failure to classify: a business outcome, it parks the aggregate at once.
  *
  * It also gives the reason a parked aggregate records for a failure ([reasonOf]), by its [reasons]: the class name and

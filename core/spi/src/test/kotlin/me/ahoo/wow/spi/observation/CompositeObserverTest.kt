@@ -235,27 +235,6 @@ class CompositeObserverTest {
             .contains("failed with kotlin.NotImplementedError; the work goes on without it.")
     }
 
-    private fun warnings(block: () -> Unit): List<String> {
-        val logger = java.util.logging.Logger.getLogger(CompositeObserver::class.java.name)
-        val lines = CopyOnWriteArrayList<String>()
-        val handler = object : java.util.logging.Handler() {
-            override fun publish(record: java.util.logging.LogRecord) {
-                lines += record.message
-            }
-
-            override fun flush() = Unit
-
-            override fun close() = Unit
-        }
-        logger.addHandler(handler)
-        try {
-            block()
-            return lines.toList()
-        } finally {
-            logger.removeHandler(handler)
-        }
-    }
-
     @Test
     fun `an observer's own cancellation, or an observation whose context throws, should be left out`() {
         val cancelled = CancellationException("its own withTimeout")
@@ -283,6 +262,49 @@ class CompositeObserverTest {
                 observer.deciding(command).context
             }.exceptionOrNull().assert().isNull()
             Thread.interrupted().assert().isFalse()
+        }
+    }
+
+    @Test
+    fun `each observer failure is logged at debug with the throwable in full, held back or not`() {
+        val erring = object : Observer {
+            override fun executing(command: Command<*>, commandType: String): Observation =
+                throw NotImplementedError("secret-value")
+        }
+        val observer = CompositeObserver(listOf(erring), RepeatedWarnings(1.minutes, TestTimeSource()))
+        val debug = records { repeat(3) { observer.executing(command, "shop.cart.Open") } }
+            .filter { it.level == java.util.logging.Level.FINE }
+        debug.assert().hasSize(3)
+        debug.forEach {
+            it.thrown.assert().isInstanceOf(NotImplementedError::class.java)
+            it.thrown.message.assert().isEqualTo("secret-value")
+        }
+    }
+
+    private fun warnings(block: () -> Unit): List<String> =
+        records(block).filter { it.level == java.util.logging.Level.WARNING }.map { it.message }
+
+    private fun records(block: () -> Unit): List<java.util.logging.LogRecord> {
+        val logger = java.util.logging.Logger.getLogger(CompositeObserver::class.java.name)
+        val level = logger.level
+        logger.level = java.util.logging.Level.ALL
+        val records = CopyOnWriteArrayList<java.util.logging.LogRecord>()
+        val handler = object : java.util.logging.Handler() {
+            override fun publish(record: java.util.logging.LogRecord) {
+                records += record
+            }
+
+            override fun flush() = Unit
+
+            override fun close() = Unit
+        }
+        logger.addHandler(handler)
+        try {
+            block()
+            return records.toList()
+        } finally {
+            logger.removeHandler(handler)
+            logger.level = level
         }
     }
 }
