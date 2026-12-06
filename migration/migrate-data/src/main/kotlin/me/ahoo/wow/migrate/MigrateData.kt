@@ -171,7 +171,8 @@ internal class MigrateData(
             roles: Set<CheckpointRole>,
             block: suspend (CheckpointRepository, ImportedKeys) -> T
         ): T {
-            val holder = CheckpointHolder.of(line)
+            // It looks the host's name up.
+            val holder = blocking { CheckpointHolder.of(line) }
             val name = config.checkpointName
             if (name == null) {
                 val file = Path.of(config.checkpoint)
@@ -342,7 +343,7 @@ internal class MigrateData(
         val decoding = DecodeCheck(
             source = connections.source,
             plan = plan,
-            models = models(config),
+            models = blocking { models(config) },
             options = config.options(),
             report = { out.println(it.render()) },
         )
@@ -407,7 +408,7 @@ internal class MigrateData(
         val writer = SnapshotWriter(
             source = connections.source,
             plan = plan,
-            models = models(config),
+            models = blocking { models(config) },
             logOf = connections::logOf,
             storeOf = connections::snapshotStoreOf,
             checkpoints = checkpoints,

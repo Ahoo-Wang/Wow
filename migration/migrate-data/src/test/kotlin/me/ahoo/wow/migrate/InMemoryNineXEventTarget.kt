@@ -21,6 +21,9 @@ internal class InMemoryNineXEventTarget(private val source: InMemoryNineXEventSo
     /** Runs at each [count], as a test watches the thread it runs on. */
     var counting: () -> Unit = {}
 
+    /** Runs at each [revisionsOf], as a test watches the thread it runs on. */
+    var revising: () -> Unit = {}
+
     private fun held(aggregate: NineXAggregate): List<NineXStream> =
         source.inventory().firstOrNull { it.aggregate == aggregate }?.let { _ ->
             source.aggregateIds(
@@ -48,8 +51,10 @@ internal class InMemoryNineXEventTarget(private val source: InMemoryNineXEventSo
         return duplicates.map { NineXStreamKey(it.aggregateId.id, it.version) }.toSet()
     }
 
-    override fun revisionsOf(aggregate: NineXAggregate, name: String): List<String> =
-        held(aggregate).flatMap { it.events }.filter { it.name == name }.map { it.revision }.distinct()
+    override fun revisionsOf(aggregate: NineXAggregate, name: String): List<String> {
+        revising()
+        return held(aggregate).flatMap { it.events }.filter { it.name == name }.map { it.revision }.distinct()
+    }
 
     override fun count(aggregate: NineXAggregate, excluded: Set<String>): Long {
         counting()

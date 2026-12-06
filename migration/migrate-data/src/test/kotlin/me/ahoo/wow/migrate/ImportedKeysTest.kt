@@ -13,16 +13,25 @@
 
 package me.ahoo.wow.migrate
 
+import io.mockk.every
+import io.mockk.spyk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.reservation.ReservationScope
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import java.io.BufferedReader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.CountDownLatch
+import kotlin.io.path.listDirectoryEntries
 
 class ImportedKeysTest {
     @TempDir
@@ -113,6 +122,78 @@ class ImportedKeysTest {
     }
 
     @Test
+    fun `a retain of more keys than one chunk holds keeps each kept key, in order`(): Unit = runTest {
+        val path = directory.resolve("keys.jsonl")
+        val keys = FileImportedKeys(path)
+        keys.add((1..KEYS).map { key("order_no", "NO-$it") } + key("order_code", "C-1"))
+        keys.retain("order_no") { it.key.removePrefix("NO-").toInt() % 2 == 0 }
+        keys.keysOf("order_no").map { it.key }.assert().containsExactlyElementsOf((2..KEYS step 2).map { "NO-$it" })
+        keys.keysOf("order_code").map { it.key }.assert().containsExactly("C-1")
+        directory.listDirectoryEntries("*.tmp").assert().isEmpty()
+    }
+
+    @Test
+    fun `a retain that fails leaves the record as it was, and no temporary file`(): Unit = runTest {
+        val path = directory.resolve("keys.jsonl")
+        val keys = FileImportedKeys(path)
+        keys.add(listOf(key("order_no", "NO-1"), key("order_no", "NO-2")))
+        assertThrows<IllegalStateException> { keys.retain("order_no") { error("V10 is unavailable") } }
+        keys.keysOf("order_no").map { it.key }.assert().containsExactly("NO-1", "NO-2")
+        directory.listDirectoryEntries("*.tmp").assert().isEmpty()
+    }
+
+    /**
+     * #7983: a cancel while a retain opens the record's replacement. On `main` the open's result was dropped as the
+     * cancelled call returned: its temporary file was left beside the record, and its channel open.
+     */
+    @Test
+    fun `a cancel while a retain opens its replacement leaves no temporary file`(): Unit = runBlocking {
+        val path = directory.resolve("keys.jsonl")
+        FileImportedKeys(path).add(listOf(key("order_no", "NO-1")))
+        val opening = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val files = spyk(DurableFiles())
+        every { files.replacing(any()) } answers {
+            opening.countDown()
+            cancelled.await()
+            callOriginal()
+        }
+        val retain = launch(Dispatchers.Default) { FileImportedKeys(path, files).retain("order_no") { false } }
+        withContext(Dispatchers.IO) { opening.await() }
+        retain.cancel()
+        cancelled.countDown()
+        retain.join()
+        directory.listDirectoryEntries("*.tmp").assert().isEmpty()
+        FileImportedKeys(path).keysOf("order_no").map { it.key }.assert().containsExactly("NO-1")
+    }
+
+    /** #7983: a cancel while a read opens the record. On `main` the reader it opened was dropped unclosed. */
+    @Test
+    fun `a cancel while a read opens the record closes what it opened`(): Unit = runBlocking {
+        val path = directory.resolve("keys.jsonl")
+        FileImportedKeys(path).add(listOf(key("order_no", "NO-1")))
+        val opening = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val keys = FileImportedKeys(path) { file ->
+            opening.countDown()
+            cancelled.await()
+            object : BufferedReader(Files.newBufferedReader(file)) {
+                override fun close() {
+                    closed.countDown()
+                    super.close()
+                }
+            }
+        }
+        val read = launch(Dispatchers.Default) { keys.forEach("order_no") { } }
+        withContext(Dispatchers.IO) { opening.await() }
+        read.cancel()
+        cancelled.countDown()
+        read.join()
+        closed.count.assert().isZero()
+    }
+
+    @Test
     fun `in memory keys retain as the file does`(): Unit = runTest {
         val keys = InMemoryImportedKeys()
         keys.add(listOf(key("order_no", "NO-1"), key("order_code", "C-1"), key("order_no", "NO-2")))
@@ -120,5 +201,10 @@ class ImportedKeysTest {
         keys.all.assert().containsExactly(key("order_no", "NO-1"), key("order_code", "C-1"))
         mutableListOf<String>().also { seen -> keys.forEach("order_code") { seen += it.key } }
             .assert().containsExactly("C-1")
+    }
+
+    private companion object {
+        /** More keys than one chunk of a retain's writes holds. */
+        const val KEYS = 200
     }
 }
