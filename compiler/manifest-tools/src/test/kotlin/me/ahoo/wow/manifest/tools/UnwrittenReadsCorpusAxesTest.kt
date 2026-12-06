@@ -81,6 +81,8 @@ class UnwrittenReadsCorpusAxesTest {
             UcHoldsBagPlain::class.java,
             // The class read as unwraps a value of its own, which the declared type does not write (`STEP_4`).
             UcHoldsExtraFace::class.java,
+            // The class read as's override lists a subtype the declared type's getter does not (`STEP_4`).
+            UcHoldsPurseOwnListed::class.java,
         )
 
         private val SAME: List<Row> = Writer.entries.flatMap {
@@ -143,9 +145,22 @@ class UnwrittenReadsCorpusAxesTest {
                     it,
                     listOf("held.first.value.pin, $KNOCK", "held.second.value.pin, $PLAIN")
                 ),
-                // The declared type's getter lists a subtype its type does not: walked below the class read as's own
-                // value, which inherits the listing, not in the model of the getter's type alone.
+                // The declared type's getter lists a subtype its type does not: walked beside the getter's type, whether
+                // the class read as inherits the listing or ignores the getter.
                 Row(UcHoldsPurseListed::class.java, it, listOf("held.purse<UrNote>.knock.pin, $KNOCK")),
+                Row(UcHoldsPurseIgnored::class.java, it, listOf("held.purse<UrNote>.knock.pin, $KNOCK")),
+                // The class read as writes the getter by a converter, by a serializer of its own, or under another name:
+                // the declared type's value walked as the type writes it (`STEP_4`).
+                Row(UcHoldsKnockConverted::class.java, it, listOf("held.knock.pin, $KNOCK")),
+                Row(UcHoldsKnockStringed::class.java, it, listOf("held.knock.pin, $KNOCK")),
+                Row(UcHoldsKnockRenamed::class.java, it, listOf("held.knock.pin, $KNOCK")),
+                // A generic interface whose getter writes it over another argument, below where another declared type
+                // writes it: walked over each argument once, the second where the first writes it.
+                Row(
+                    UcHoldsLinkOuter::class.java,
+                    it,
+                    listOf("held.link.next.value.pin, $PLAIN", "held.link.value.pin, $KNOCK")
+                ),
                 // A `@JsonAnySetter` named by the declared type, whose own it is: not by the builder's beside it, nor by
                 // the class read as, which inherits it.
                 Row(UcBuiltBothBags::class.java, it, listOf("the entries the @JsonAnySetter of UcBuiltBothBags reads")),
@@ -275,6 +290,25 @@ class UnwrittenReadsCorpusAxesTest {
                     Row(UcHoldsWrapUnwrapped::class.java, it, emptyList(), listOf("held.knock.pin, $KNOCK")),
                     Row(UcHoldsWrapOff::class.java, it, emptyList(), listOf("held.wrap.knock.pin, $KNOCK")),
                     Row(UcHoldsWrapIgnored::class.java, it, emptyList(), emptyList()),
+                    // What the class read as writes of the getter: a value written whole, by a converter or a serializer
+                    // of its own; under its own name; with its own listing; nothing, where it ignores the getter. And
+                    // the generic interface over each argument, in the model's order.
+                    Row(UcHoldsKnockConverted::class.java, it, emptyList(), emptyList()),
+                    Row(UcHoldsKnockStringed::class.java, it, emptyList(), emptyList()),
+                    Row(UcHoldsKnockRenamed::class.java, it, emptyList(), listOf("held.code.pin, $KNOCK")),
+                    Row(
+                        UcHoldsPurseOwnListed::class.java,
+                        it,
+                        emptyList(),
+                        listOf("held.purse<UrNote>.knock.pin, $KNOCK")
+                    ),
+                    Row(UcHoldsPurseIgnored::class.java, it, emptyList(), emptyList()),
+                    Row(
+                        UcHoldsLinkOuter::class.java,
+                        it,
+                        emptyList(),
+                        listOf("held.link.value.pin, $KNOCK", "held.link.next.value.pin, $PLAIN")
+                    ),
                     // The class read as narrows the getter, or its type argument: the `Knock` it writes and reads.
                     Row(UcHoldsKnockNarrow::class.java, it, emptyList(), listOf("held.knock.pin, $KNOCK")),
                     Row(UcHoldsBoxNarrow::class.java, it, emptyList(), listOf("held.box.value.pin, $KNOCK")),

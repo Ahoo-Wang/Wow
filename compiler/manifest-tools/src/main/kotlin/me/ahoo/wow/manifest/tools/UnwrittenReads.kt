@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonSubTypes
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
@@ -150,8 +151,9 @@ internal object UnwrittenReads {
          * concrete class's own `as`, an abstract type written as itself and read `as` another class), by its own
          * members, its builder or its any-setter. Below the class an abstract type is read as, what the writer writes is
          * what it writes of the abstract type as well, and the walk goes below what Wow's JSON writes of the abstract
-         * type, each value of its type, an unwrapped value's properties in its place. The model's object holds the
-         * reader of the class read as; the declared type's own reading and writing are asked of Jackson.
+         * type, each value of its type and the subtypes its property lists itself, an unwrapped value's properties in
+         * its place, whatever the class read as holds. The model's object holds the reader of the class read as; the
+         * declared type's own reading and writing are asked of Jackson.
          */
         OWN_DECLARATIONS,
 
@@ -224,18 +226,18 @@ internal object UnwrittenReads {
         private val checked = HashSet<Pair<Class<*>, Class<*>?>>()
         private val walked = HashSet<Triple<WrittenModel, Int, Class<*>?>>()
         private val ownReads = HashMap<Class<*>, OwnRead>()
-        private val declaredWrites = HashMap<JavaType, Map<String, JavaType>>()
+        private val declaredWrites = HashMap<JavaType, Map<String, BeanProperty>>()
 
-        // The classes of the declared types' values whose models the walk is in ([declaredAt]): a type whose arguments
-        // grow at each level ([GrowingTypes]) writes a deeper one of its own class, which the walk goes into no further.
-        private val declaredModels = HashSet<Class<*>>()
+        // The declared types' values whose models the walk is in ([modelAt]), each type, or the class of one whose
+        // arguments grow at each level ([GrowingTypes]): that writes a deeper one of its class, which the walk goes into
+        // no further.
+        private val declaredModels = HashSet<Pair<Class<*>, JavaType?>>()
         private val writing = StateJson.mapper._serializationContext()
-        private val lookups = WrittenLookups(
-            StateJson.mapper,
-            writer.reader,
-            writing,
-            writer.reader._deserializationContext(),
-        )
+        private val reading = writer.reader._deserializationContext()
+        private val lookups = WrittenLookups(StateJson.mapper, writer.reader, writing, reading)
+        private val growing by lazy {
+            GrowingTypes(writing, reading, WrittenHierarchies(writing, reading), StateJson.mapper, lookups)
+        }
         private val unwrapped = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Node.Object, Boolean>())
 
         fun walk(model: WrittenModel, path: String) = walk(model, model.root, path)
@@ -298,7 +300,7 @@ internal object UnwrittenReads {
                 found += unwritten(owner, written, path, declared?.rawClass)
             }
             placedAt(below, written, path, platform, writes == null)
-            writes?.forEach { (name, type) -> declaredAt(below, written, name, type, at(path, name)) }
+            writes?.forEach { (name, property) -> declaredAt(property, at(path, name)) }
             if (KeptAtMain.BODY_ONLY_VALUES !in kept && writer == Writer.COMMAND_BODY) {
                 bodyOnlyAt(model, owner, declared, path)
             }
@@ -328,38 +330,51 @@ internal object UnwrittenReads {
         }
 
         /**
-         * The value of [type] the declared type writes under [name], at [path], below [owner], the class the type is read
-         * as, walked as this check walked what the declared type writes before: [owner]'s own value of that name where it
-         * is of that type, written or not, unwrapped or not, else the type's model, once on the way down for each class
-         * ([declaredModels]).
+         * The value the declared type writes by [property], at [path], below the class the type is read as, walked as
+         * this check walked what the declared type writes before, whatever that class holds under its name: the
+         * subtypes the property lists itself (`@JsonSubTypes`), then its type, each in its own model.
          */
-        private fun declaredAt(model: WrittenModel, owner: Node.Object, name: String, type: JavaType, path: String) {
-            val own = owner.property(name)
+        private fun declaredAt(property: BeanProperty, path: String) {
+            val listed = property.getAnnotation(JsonSubTypes::class.java)?.value.orEmpty()
+            listed.forEach { listedAt(property.type, it.value.java, path) }
+            modelAt(property.type, path)
+        }
+
+        /** [listed], a subtype a declared type's property lists itself, at [path]: of its value, elements or values. */
+        private fun listedAt(type: JavaType, listed: Class<*>, path: String) {
             when {
-                own != null && own.node.type == type -> walk(model, own.node, path)
-                declaredModels.add(type.rawClass) -> {
-                    walk(models.of(type, StateJson.mapper, writer.reader), path)
-                    declaredModels.remove(type.rawClass)
-                }
+                type.isArrayType || type.isCollectionLikeType -> listedAt(type.contentType, listed, "$path[]")
+                type.isMapLikeType -> listedAt(type.contentType, listed, "$path{}")
+                else -> attempt { writing.typeFactory.constructSpecializedType(type, listed) }
+                    ?.let { modelAt(it, "$path<${listed.simpleName}>") }
+            }
+        }
+
+        /** [type]'s own model, walked at [path] once on the way down ([declaredModels]). */
+        private fun modelAt(type: JavaType, path: String) {
+            val bound = type.rawClass to type.takeUnless { growing.isGrowing(type.rawClass) }
+            if (declaredModels.add(bound)) {
+                walk(models.of(type, StateJson.mapper, writer.reader), path)
+                declaredModels.remove(bound)
             }
         }
 
         /**
-         * What Wow's JSON writes of [type] by its own serializer, each name's type, as its writers told this check before,
-         * which walked it below a value read as another class: an unwrapped value's properties in its place, under the
-         * names written there, and no any-getter's entries. None where it writes no properties, or Jackson refuses to
-         * build its serializer or what it unwraps.
+         * What Wow's JSON writes of [type] by its own serializer, each name's writer, as its writers told this check
+         * before, which walked it below a value read as another class: an unwrapped value's properties in its place,
+         * under the names written there, and no any-getter's entries. None where it writes no properties, or Jackson
+         * refuses to build its serializer or what it unwraps.
          */
-        private fun declaredWritesOf(type: JavaType): Map<String, JavaType> = declaredWrites.getOrPut(type) {
+        private fun declaredWritesOf(type: JavaType): Map<String, BeanProperty> = declaredWrites.getOrPut(type) {
             val serializer = lookups.plainOf(type) as? BeanSerializerBase ?: return@getOrPut emptyMap()
-            val written = LinkedHashMap<String, JavaType>()
+            val written = LinkedHashMap<String, BeanProperty>()
             val properties = object : JsonObjectFormatVisitor.Base(writing) {
                 override fun property(prop: BeanProperty) {
-                    written[prop.name] = prop.type
+                    written[prop.name] = prop
                 }
 
                 override fun optionalProperty(prop: BeanProperty) {
-                    written[prop.name] = prop.type
+                    written[prop.name] = prop
                 }
             }
             val visitor = object : JsonFormatVisitorWrapper.Base(writing) {
