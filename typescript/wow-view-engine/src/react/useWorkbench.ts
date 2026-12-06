@@ -50,12 +50,12 @@ import {
   useViewManager,
   type ViewManagerController,
 } from './useViewManager.js';
-import { blocksNewIntent } from './writes.js';
 import { useInstanceSync } from './workbench/instanceSync.js';
 import { useSwitching } from './workbench/switching.js';
 import { useLeaveGuard, type LeaveGuard } from './workbench/leaveGuard.js';
 import type { NewViewOptions } from './workbench/newView.js';
 import { useReleaseDeleted } from './workbench/releaseDeleted.js';
+import { abandonOwn, useLettingGo } from './workbench/ownOutcomes.js';
 import { useAutoRun } from './workbench/autoRun.js';
 import {
   namedState,
@@ -468,10 +468,7 @@ export function useWorkbench(
     // switch does: one the manager sent through the view stays the manager
     // row's to answer (#8104).
     {
-      onLeave: () => {
-        const write = runtime?.getSnapshot().write;
-        if (write && sent.has(write.requestId)) commands.abandon(write);
-      },
+      onLeave: () => abandonOwn(runtime, sent, commands),
       guardUnload,
       // Saved in place, then left (R2-100): a personal view saved before,
       // that may be saved in place and has nothing in the way of a new
@@ -490,30 +487,7 @@ export function useWorkbench(
   // Read off the guard rather than the guard itself: `request` and `cancel`
   // are its stable parts, and the object is new on every render.
   const { request: requestOff, cancel: withdraw } = leave;
-  // A `conflict` or a `rejected` the view's own commands left (`sent`) is
-  // let go of in the engine, without asking, as the workbench itself
-  // switches away and nothing else asks: leaving is the answer to those, and
-  // they would be held for nothing (#8104). One the manager sent through the
-  // view stays the manager row's to answer. An `unknown` is never let go of
-  // that way: the guard asks, and settles it only on confirm. Not on the way
-  // to a board either: the host's route may decline it, and the view stays
-  // open with its outcome (`requestOff`).
-  const answered =
-    state?.write && !blocksNewIntent(state.write)
-      ? state.write.requestId
-      : null;
-  const { abandon } = commands;
-  const request = useCallback(
-    (next: () => void) =>
-      requestOff(() => {
-        const write =
-          answered === null ? undefined : engine.pendingWrites().get(answered);
-        if (write && !blocksNewIntent(write) && sent.has(write.requestId))
-          abandon(write);
-        next();
-      }),
-    [requestOff, answered, engine, abandon, sent],
-  );
+  const request = useLettingGo({ requestOff, engine, state, commands, sent });
   const { choose, openHanded } = useSwitching({
     chosen,
     setChosen,
