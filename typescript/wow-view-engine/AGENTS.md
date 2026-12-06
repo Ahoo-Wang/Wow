@@ -466,6 +466,7 @@ src/
     useRecordKanban.ts        — `RecordKanbanController`: the kanban's lanes beside the table controller (D83) — the lanes that ran, the one loading more, `loadLane`, the kanban half and `setKanban`, the lane fields and options
     useSaveCommands.ts        — Save, save-as, revert, rename, delete
     asideWrite.ts             — `SaveCommands.aside`: the outcome of a write the open view's band does not show (放进仪表盘; a rename, audience change or delete behind an outcome of its own), per saved view; an `unknown` held for the user, a definite one settled after it is said (#8104)
+    heldWrites.ts             — `useHeldWrites`: the outcomes an entrance holds for writes no runtime shows, by a key of its own (a saved view, a board's panel); an `unknown` until the user retries or abandons it, a definite one let go of in the engine after the commit that said it (#8104)
     useValueCandidates.ts     — A condition's values offered from the data: asked when the list opens, a typed fragment once typing pauses, aborted on change and on close; loading, the source's reason on failure, retry
     useCreateViewEngine.ts    — `useCreateViewEngine`: creates and disposes one engine for a component's lifetime
     useOpenView.ts            — `useOpenView`: opens an instance and owns its runtime — reopened when disposed under it, `retry`, the scope refused (`scopeFilterIssues`)

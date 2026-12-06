@@ -26,7 +26,7 @@
  * A definite answer (a `rejected`, a `conflict`) has nothing left to replay
  * honestly, so it is settled as soon as it has been said.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback } from 'react';
 import { issue } from '../filter/index.js';
 import type { Issue } from '../model/index.js';
 import {
@@ -35,6 +35,7 @@ import {
   type ViewRuntime,
   type WriteState,
 } from '../runtime/index.js';
+import { useHeldWrites, type Held } from './heldWrites.js';
 import { recovered, UNRECOVERED, type RecoveredWrite } from './writes.js';
 
 /**
@@ -93,50 +94,24 @@ export function useAsideWrite(
   /** Takes the save commands' `error` down with the line it is said by. */
   forget: () => void,
 ): AsideWrites {
-  const [held, setHeld] = useState<ReadonlyMap<string, WriteState>>(NONE);
-  const state = instanceId ? (held.get(instanceId) ?? null) : null;
-
-  const put = useCallback((id: string, next: WriteState | null) => {
-    setHeld(current => {
-      if ((current.get(id) ?? null) === next) return current;
-      const copy = new Map(current);
-      if (next) copy.set(id, next);
-      else copy.delete(id);
-      return copy;
-    });
-  }, []);
-
-  // A definite answer is settled once it has been said: this effect runs
-  // after the commit that rendered it. It asks the engine whether that very
-  // outcome is still held, so running twice (Strict Mode, a remount) settles
-  // it once, and the sentence stays in this hook's state either way.
-  useEffect(() => {
-    for (const write of held.values()) {
-      if (write.kind === 'unknown') continue;
-      if (engine.pendingWrites().get(write.requestId) === write)
-        engine.abandonWrite({ id: write.requestId });
-    }
-  }, [engine, held]);
+  const {
+    held,
+    put,
+    takeDown,
+    replay,
+    abandon: giveUp,
+  } = useHeldWrites<Held>(engine);
+  const state = instanceId ? (held.get(instanceId)?.state ?? null) : null;
 
   const keepAside = useCallback(
     <T>(command: () => Promise<T>, retrying?: string) =>
       async (): Promise<T> => {
         const from = instanceId;
-        if (from)
-          setHeld(current => {
-            const write = current.get(from);
-            return write && write.kind !== 'unknown'
-              ? without(current, from)
-              : current;
-          });
+        if (from) takeDown(from, write => write.state.kind !== 'unknown');
         try {
           const result = await command();
           if (from && retrying)
-            setHeld(current =>
-              current.get(from)?.requestId === retrying
-                ? without(current, from)
-                : current,
-            );
+            takeDown(from, write => write.state.requestId === retrying);
           return result;
         } catch (caught) {
           // Shown on the view: the band answers for it.
@@ -145,11 +120,11 @@ export function useAsideWrite(
             isViewWriteError(caught) &&
             runtime?.getSnapshot().write?.requestId !== caught.state.requestId
           )
-            put(from, caught.state);
+            put(from, { state: caught.state });
           throw caught;
         }
       },
-    [instanceId, put, runtime],
+    [instanceId, put, runtime, takeDown],
   );
 
   const waits = useCallback(
@@ -165,46 +140,27 @@ export function useAsideWrite(
   const retry = useCallback((): Promise<RecoveredWrite> => {
     if (!instanceId || state?.kind !== 'unknown')
       return Promise.resolve(UNRECOVERED);
-    const handle = { id: state.requestId };
     return run(
       'view.retry.failed',
       keepAside(
-        () =>
-          engine.retryWrite(handle).then(result => recovered(result, false)),
+        () => replay({ state }).then(result => recovered(result, false)),
         state.requestId,
       ),
       UNRECOVERED,
       undefined,
       true,
     );
-  }, [engine, instanceId, keepAside, run, state]);
+  }, [instanceId, keepAside, replay, run, state]);
 
   const abandon = useCallback(() => {
     if (!instanceId || !state) return;
-    if (state.kind === 'unknown')
-      try {
-        engine.abandonWrite({ id: state.requestId });
-      } catch {
-        // Already settled, which is what this wanted.
-      }
-    put(instanceId, null);
+    giveUp(instanceId);
     forget();
-  }, [engine, forget, instanceId, put, state]);
+  }, [forget, giveUp, instanceId, state]);
 
   return {
     aside: state ? { state, retry, abandon } : null,
     keepAside,
     waits,
   };
-}
-
-const NONE: ReadonlyMap<string, WriteState> = new Map();
-
-function without(
-  held: ReadonlyMap<string, WriteState>,
-  id: string,
-): ReadonlyMap<string, WriteState> {
-  const copy = new Map(held);
-  copy.delete(id);
-  return copy;
 }

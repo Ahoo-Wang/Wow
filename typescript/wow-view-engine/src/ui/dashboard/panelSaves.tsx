@@ -10,16 +10,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import type { Issue, ViewInstance } from '../../model/index.js';
 import { toIssue } from '../../runtime/failure/issues.js';
-import {
-  isViewWriteError,
-  type ViewEngine,
-  type WriteState,
-} from '../../runtime/index.js';
+import { useHeldWrites, type Held } from '../../react/heldWrites.js';
+import { isViewWriteError, type ViewEngine } from '../../runtime/index.js';
 import { OutcomeActions } from '../kit/OutcomeActions.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
+
+/** A panel's held outcome, with the dialog's word for a landed save. */
+interface PanelHeld extends Held {
+  saved(): void;
+}
 
 /** Where a dialog's save stands, which the dialog says. */
 export interface Saving {
@@ -55,27 +57,9 @@ interface PanelSave {
  */
 export function usePanelSaves(engine: ViewEngine, messages: MessageFormatters) {
   const [saving, setSaving] = useState<Saving>(IDLE);
-  const [held, setHeld] = useState<
-    ReadonlyMap<string, { state: WriteState; saved(): void }>
-  >(new Map());
-  // A refusal said in the dialog, to be let go of once it has been: after
-  // the commit that rendered it, once (Strict Mode runs this twice).
-  const [said, setSaid] = useState<WriteState | null>(null);
-  useEffect(() => {
-    if (said && engine.pendingWrites().get(said.requestId) === said)
-      engine.abandonWrite({ id: said.requestId });
-  }, [engine, said]);
-
-  const keep = useCallback(
-    (panelId: string, next: { state: WriteState; saved(): void } | null) =>
-      setHeld(current => {
-        const copy = new Map(current);
-        if (next) copy.set(panelId, next);
-        else copy.delete(panelId);
-        return copy;
-      }),
-    [],
-  );
+  // An unknown held for its panel's dialog; a refusal held until the
+  // commit that says it has let it go of in the engine.
+  const { held, put, replay, abandon } = useHeldWrites<PanelHeld>(engine);
 
   const send = useCallback(
     async (
@@ -86,19 +70,13 @@ export function usePanelSaves(engine: ViewEngine, messages: MessageFormatters) {
       setSaving({ pending: true, error: null });
       try {
         const result = await save();
-        keep(panelId, null);
+        put(panelId, null);
         setSaving(IDLE);
         saved();
         return result;
       } catch (error) {
-        if (isViewWriteError(error)) {
-          if (error.state.kind === 'unknown')
-            keep(panelId, { state: error.state, saved });
-          else {
-            keep(panelId, null);
-            setSaid(error.state);
-          }
-        }
+        if (isViewWriteError(error))
+          put(panelId, { state: error.state, saved });
         setSaving({
           pending: false,
           error: toIssue(error, 'view.save.failed'),
@@ -106,7 +84,7 @@ export function usePanelSaves(engine: ViewEngine, messages: MessageFormatters) {
         return null;
       }
     },
-    [keep],
+    [put],
   );
 
   /** A dialog's save, held to its panel's outcome. */
@@ -126,9 +104,8 @@ export function usePanelSaves(engine: ViewEngine, messages: MessageFormatters) {
    */
   const heldLine = (panelId: string | null, close: () => void): ReactNode => {
     const entry = panelId ? held.get(panelId) : undefined;
-    if (!panelId || !entry) return null;
+    if (!panelId || entry?.state.kind !== 'unknown') return null;
     const { state } = entry;
-    const handle = { id: state.requestId };
     return (
       <OutcomeActions
         state={state}
@@ -145,17 +122,12 @@ export function usePanelSaves(engine: ViewEngine, messages: MessageFormatters) {
             void send(
               panelId,
               // A create replays to the instance it made.
-              () => engine.retryWrite(handle) as Promise<ViewInstance>,
+              () => replay(entry) as Promise<ViewInstance>,
               entry.saved,
             ).then(landed => landed !== null && close());
           },
           leave: () => {
-            try {
-              engine.abandonWrite(handle);
-            } catch {
-              // Already settled, which is what this wanted.
-            }
-            keep(panelId, null);
+            abandon(panelId);
             setSaving(IDLE);
           },
         }}
