@@ -390,8 +390,10 @@ class UcUntypedLeaf(val note: String, pin: String?) : UcUntyped() {
     val hasPin: Boolean = pin != null
 }
 
-class UcHoldsUntypedListed(val sku: String, @get:JsonSubTypes(JsonSubTypes.Type(UcUntypedLeaf::class)) val held: UcUntyped)
+class UcHoldsUntypedListed(
+    val sku: String,
+    @get:JsonSubTypes(JsonSubTypes.Type(UcUntypedLeaf::class)) val held: UcUntyped,
+)
 
 /** A platform class whose reader reads a value its writer writes none of (`Random`'s `seed`), which no check holds. */
 class UcHoldsRandom(val sku: String, val random: java.util.Random)
-

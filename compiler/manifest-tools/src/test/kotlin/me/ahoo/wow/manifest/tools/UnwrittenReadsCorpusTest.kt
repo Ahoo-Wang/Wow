@@ -16,7 +16,6 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.UnwrittenReads.KeptAtMain
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
-import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.COMMAND_BODY
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.WOW_JSON
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Row
 import org.junit.jupiter.api.Test
@@ -52,10 +51,18 @@ class UnwrittenReadsCorpusTest {
         private val SAME: List<Row> = Writer.entries.flatMap {
             listOf(
                 // What the class read as reads beyond the declared type's own declaration: held to the declared type.
-                Row(UcHoldsAs::class.java, it, listOf("held.code, a field of UcAsBase", "held.pin, a setter of UcAsBase")),
+                Row(
+                    UcHoldsAs::class.java,
+                    it,
+                    listOf("held.code, a field of UcAsBase", "held.pin, a setter of UcAsBase")
+                ),
                 Row(UcHoldsListed::class.java, it, listed("UcListed")),
                 Row(UcHoldsPropListed::class.java, it, listed("UcProp")),
-                Row(UcHoldsUntypedListed::class.java, it, listOf("held<UcUntypedLeaf>.pin, a constructor parameter of UcUntypedLeaf")),
+                Row(
+                    UcHoldsUntypedListed::class.java,
+                    it,
+                    listOf("held<UcUntypedLeaf>.pin, a constructor parameter of UcUntypedLeaf")
+                ),
             )
         }
 
