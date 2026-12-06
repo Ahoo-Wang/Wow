@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.tools.UnwrittenReads.KeptAtMain
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
+import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.COMMAND_BODY
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.WOW_JSON
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Row
 import org.junit.jupiter.api.Test
@@ -43,9 +44,15 @@ class UnwrittenReadsCorpusTest {
             UcHoldsUnwrappedBag::class.java,
             // An unwrapped value's write-only member, which the model holds no name in place for (`WriteOnlyMarks`).
             UcHoldsUnwrappedMarked::class.java,
+            // A write-only value unwrapped in an unwrapped value's place (`WoUnwrappedWriteOnly`): Wow's JSON writes
+            // none of it, so an event fails every read (`Knock`'s `note`), and the walk of a command's body-only values
+            // goes below the owner's own properties only, not below it (for step 4).
+            UcHoldsUnwrappedWriteOnly::class.java,
             // A platform class is walked at its holder's path and not held itself: `Random` reads a `seed` its writer
             // writes none of.
             UcHoldsRandom::class.java,
+            // So is a Jackson class: `TokenStreamLocation`'s instantiator reads a `sourceRef` no member holds.
+            UcHoldsLocation::class.java,
         )
 
         private val SAME: List<Row> = Writer.entries.flatMap {
@@ -131,6 +138,20 @@ class UnwrittenReadsCorpusTest {
                 WOW_JSON,
                 listOf("held.pin, a setter of UcFieldMarkedAs"),
                 listOf("held.pin, a setter of UcFieldMarkedAsSub"),
+            ),
+            // A creator property no member holds (the class's own value instantiator): named by the class of the member
+            // that reads it, which there is none of, where `main` named the class read.
+            Row(
+                UcJavaInstantiated::class.java,
+                COMMAND_BODY,
+                listOf("extra, a constructor parameter of UcJavaInstantiated"),
+                listOf("extra, a constructor parameter of null"),
+            ),
+            Row(
+                UcJavaInstantiated::class.java,
+                WOW_JSON,
+                listOf("extra, a constructor parameter of UcJavaInstantiated", "secret, a constructor parameter of UcJavaInstantiated"),
+                listOf("extra, a constructor parameter of null", "secret, a constructor parameter of null"),
             ),
         ) + Writer.entries.map {
             // A subtype listed on the property that lists its own: the model flattens the middle into the leaves.

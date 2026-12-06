@@ -21,6 +21,7 @@ import com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
+import tools.jackson.core.TokenStreamLocation
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonPOJOBuilder
 
@@ -270,6 +271,9 @@ class UcUnwrappedMarkedSub : UcUnwrappedMarked() {
 
 class UcHoldsUnwrappedMarked(val sku: String, @field:JsonUnwrapped val inner: UcUnwrappedMarked)
 
+/** An unwrapped value whose class reads, unwrapped in its own place, a write-only value (`WoUnwrappedWriteOnly`). */
+class UcHoldsUnwrappedWriteOnly(val code: String, @field:JsonUnwrapped val inner: WoUnwrappedWriteOnly)
+
 // A write-only mark the declared type declares and a class below overrides: on a setter, which the override inherits (a
 // subtype listed on the class, on the property); on a getter, whose override's class reads the value by its
 // constructor or its builder; on a field, which the class below hides with its own, unmarked (a subtype listed on the
@@ -397,3 +401,9 @@ class UcHoldsUntypedListed(
 
 /** A platform class whose reader reads a value its writer writes none of (`Random`'s `seed`), which no check holds. */
 class UcHoldsRandom(val sku: String, val random: java.util.Random)
+
+// A creator property with no member: Jackson's own `TokenStreamLocation`'s `sourceRef`, and each of
+// `UcJavaInstantiated`'s, a Java class (the Kotlin module refuses a Kotlin class's own value instantiator).
+
+/** A payload holding Jackson's own `TokenStreamLocation`, whose instantiator reads a `sourceRef` no member holds. */
+class UcHoldsLocation(val sku: String, val location: TokenStreamLocation)
