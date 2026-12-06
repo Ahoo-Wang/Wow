@@ -195,9 +195,10 @@ class ServiceRouteCommandsTest {
     }
 
     /**
-     * A request naming its caller's own tenant alone names no target (#7564): it acts in the call's scope with the
-     * caller's own tenant, which is not written beside that scope, so a type fixed to another tenant is in its fixed
-     * tenant, as on `main` and as for the same request outside a call.
+     * A request naming its caller's own tenant alone (#7564) acts in the call's scope with the caller's own tenant. That
+     * tenant is written beside the call's scope only where the call's target holds it there: then the request is
+     * answered as the call's own target is, and a type fixed to another tenant refuses it (C). Otherwise it is left
+     * unwritten, so a fixed type is in its fixed tenant, as on `main`.
      */
     @Test
     fun `a request naming its caller's own tenant alone acts in the call's scope, and a fixed type is in its tenant`() {
@@ -213,9 +214,14 @@ class ServiceRouteCommandsTest {
         val fixed = nodeOf(TenantPolicy.fixed(mapOf(cartType to "warehouse")))
         val routed = fixed.post("/$CONTEXT/relay/own-tenant/c-1", null, headers = bob)
         routed.status.assert().describedAs(routed.body.toString()).isEqualTo(200)
-        val sent = fixed.commands.single()
-        sent.where().assert().isEqualTo(listOf("warehouse", "bob"))
-        sent.recorded().assert().isEqualTo(listOf("alice", TENANT, true))
+        // In a call of another tenant too: the caller's own tenant is not the call's, so it is not written.
+        val routedOverOther = fixed.post("/$CONTEXT/relay/own-tenant/c-3", null, headers = elsewhere)
+        routedOverOther.status.assert().describedAs(routedOverOther.body.toString()).isEqualTo(200)
+        val (sent, sentOverOther) = fixed.commands.toList()
+        for (command in listOf(sent, sentOverOther)) {
+            command.where().assert().isEqualTo(listOf("warehouse", "bob"))
+            command.recorded().assert().isEqualTo(listOf("alice", TENANT, true))
+        }
         // A call that writes the caller's own tenant beside its scope: the request is answered as the call's own
         // target is, refused by the fixed type as a request naming nothing is (C).
         val bobOfAcme = mapOf("X-Admin" to "true", WowHeaders.SCOPE to "tenant=\"$TENANT\", owner=\"bob\"")
@@ -223,7 +229,7 @@ class ServiceRouteCommandsTest {
             val refused = fixed.post("/$CONTEXT/relay/$how/c-2", null, headers = bobOfAcme)
             refused.body!!["code"].asString().assert().describedAs(how).isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         }
-        fixed.commands.single().assert().isSameAs(sent)
+        fixed.commands.toList().assert().containsExactly(sent, sentOverOther)
     }
 
     @Test
