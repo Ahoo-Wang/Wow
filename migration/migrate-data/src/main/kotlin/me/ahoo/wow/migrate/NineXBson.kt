@@ -57,8 +57,9 @@ internal object NineXBson {
     }
 
     /**
-     * [value] as a number: NaN and the infinities as the doubles they are, any other as the exact decimal the driver
-     * reads, its scale kept, as 9.x read it through the same driver.
+     * [value] as a number: NaN and the infinities as the doubles they are, a negative zero (which the driver refuses)
+     * as zero at its scale, and any other as the exact decimal the driver reads, its scale kept, as 9.x read it
+     * through the same driver.
      */
     private fun decimalNode(value: Decimal128): JsonNode {
         if (value.isNaN || value.isInfinite) {
