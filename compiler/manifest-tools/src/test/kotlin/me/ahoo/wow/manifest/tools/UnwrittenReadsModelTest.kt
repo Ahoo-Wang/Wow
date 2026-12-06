@@ -19,6 +19,7 @@ import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.COMMAND_BODY
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.WOW_JSON
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelMainRows.NOTHING
+import me.ahoo.wow.manifest.tools.UnwrittenReadsModelMainRows.ROOTS
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelMainRows.SAME
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
@@ -45,7 +46,7 @@ class UnwrittenReadsModelTest {
     }
 
     companion object {
-        private const val PACKAGE = "me.ahoo.wow.manifest.tools."
+        internal const val PACKAGE = "me.ahoo.wow.manifest.tools."
         internal const val KNOCK = "a constructor parameter of UnwrittenReadsTest\$Knock"
         private const val CARD = "a constructor parameter of WoCard"
         private const val KNOCK_CARD = "a constructor parameter of UrKnockCard"
@@ -434,15 +435,38 @@ class UnwrittenReadsModelTest {
         private const val GROWS = "a type whose arguments grow at each level"
 
         @JvmStatic
-        fun rows(): List<Arguments> {
-            val answered = SAME + CHANGED
-            // A fixture answered on one writer found nothing on the other.
+        fun rows(): List<Arguments> = table(NOTHING, SAME + CHANGED + ROOTS).map { Arguments.of(it) }
+
+        /** [nothing]'s rows on both writers, [answered], and each answered fixture's other writer, which found nothing. */
+        internal fun table(nothing: List<Class<*>>, answered: List<Row>): List<Row> {
             val unanswered = answered.map { it.type }.distinct().flatMap { type ->
                 Writer.entries.filter { writer -> answered.none { it.type == type && it.writer == writer } }
                     .map { Row(type, it, emptyList()) }
             }
-            return (NOTHING.flatMap { type -> Writer.entries.map { Row(type, it, emptyList()) } } + answered + unanswered)
-                .map { Arguments.of(it) }
+            return nothing.flatMap { type -> Writer.entries.map { Row(type, it, emptyList()) } } + answered + unanswered
+        }
+
+        /** [row]'s fixture's answer on its writer, with [kept] keeping `main`'s, without the package. */
+        internal fun answer(row: Row, kept: Set<KeptAtMain>, models: WrittenModels): List<String> =
+            UnwrittenReads.problems("x", row.type, row.writer, models, kept).map { it.what.replace(PACKAGE, "") }
+
+        /**
+         * Each mechanism deleted: the rows of [table] that do not take [step4]'s answer where it lists one, else their
+         * own; and each of [step4]'s rows that pins nothing, its answer the row's own.
+         */
+        internal fun deletedDiffers(table: List<Row>, step4: Map<KeptAtMain, List<Row>>): List<String> {
+            val models = WrittenModels()
+            return KeptAtMain.entries.flatMap { deleted ->
+                table.mapNotNull { row ->
+                    val expected = step4[deleted].orEmpty().firstOrNull { it.type == row.type && it.writer == row.writer }
+                        ?.now ?: row.now
+                    val actual = answer(row, KeptAtMain.entries.toSet() - deleted, models)
+                    if (actual == expected) null else "$deleted $row: $actual, expected $expected"
+                }
+            } + step4.values.flatten().mapNotNull { step ->
+                val row = table.single { it.type == step.type && it.writer == step.writer }
+                if (row.now == step.now) "$row pins nothing: ${step.now}" else null
+            }
         }
 
         /**
@@ -456,8 +480,7 @@ class UnwrittenReadsModelTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
     internal fun `each fixture's answer is main's, or the one listed where it changed`(row: Row) {
-        UnwrittenReads.problems("x", row.type, row.writer, WrittenModels())
-            .map { it.what.replace(PACKAGE, "") }.assert().isEqualTo(row.now)
+        answer(row, KeptAtMain.entries.toSet(), WrittenModels()).assert().isEqualTo(row.now)
     }
 
     @Test
@@ -466,6 +489,7 @@ class UnwrittenReadsModelTest {
         // Walked once each on a small stack, not in the table: each overflow builds thousands of levels.
         val answers = listOf(
             UrHoldsOpenMid::class.java,
+            UrOpenMid::class.java,
             WoMidAndSku::class.java,
             WoTwiceMid::class.java,
         ).flatMap { type ->
@@ -557,27 +581,7 @@ class UnwrittenReadsModelTest {
 
     @Test
     fun `each mechanism that keeps main's answer, deleted, changes its own rows to the model's answer and no other`() {
-        val models = WrittenModels()
-        val table = rows().map { it.get()[0] as Row }
-        val differ = KeptAtMain.entries.flatMap { deleted ->
-            val kept = KeptAtMain.entries.toSet() - deleted
-            table.mapNotNull { row ->
-                val expected = STEP_4.getValue(deleted).firstOrNull { it.type == row.type && it.writer == row.writer }
-                    ?.now ?: row.now
-                val actual = UnwrittenReads.problems(
-                    "x",
-                    row.type,
-                    row.writer,
-                    models,
-                    kept
-                ).map { it.what.replace(PACKAGE, "") }
-                if (actual == expected) null else "$deleted $row: $actual, expected $expected"
-            }
-        }
-        differ.assert().isEmpty()
-        STEP_4.values.flatten().forEach { step4 ->
-            table.single { it.type == step4.type && it.writer == step4.writer }.now.assert().isNotEqualTo(step4.now)
-        }
+        deletedDiffers(rows().map { it.get()[0] as Row }, STEP_4).assert().isEmpty()
     }
 
     @Test
