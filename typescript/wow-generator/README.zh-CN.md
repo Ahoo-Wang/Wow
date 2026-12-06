@@ -148,7 +148,11 @@ http(s) 输入的响应不是 2xx 或超时都会失败。Swagger 2.0 文档会�
   所以输出在 `NodeNext` 和 `bundler` 下都能编译，且写到哪里都一样。
 - API 方法名依次取 `methodNames`、`x-fetcher-method`，否则取 operationId 最后一段的 camelCase
   （`catalog.get_item` → `getItem`）。新增操作不会让已有方法改名；同一客户端的两个
-  操作同名时以退出码 4 失败。
+  操作同名时以退出码 4 失败。方法名为 `constructor`、`apiMetadata`、
+  `beforeExecute`、`afterExecute`、`then`、`toString`、`valueOf`、`toJSON` 或
+  `toLocaleString` 时同样失败：前两个是客户端自身的成员，接下来两个会被装饰器
+  在每次请求时调用，其余会被语言在未点名的情况下调用（`await client`、
+  `String(client)`）；用 `methodNames` 为该操作另起名字。
 - `--schema-docs full` 会在每个模型的文档注释中嵌入其 JSON schema；默认只含摘要。
 
 ## 属性可选性
