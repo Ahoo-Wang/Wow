@@ -36,4 +36,22 @@ describe('verifyGeneratedCode', () => {
       verified("export const Errors = {\n  A: 'a',\n  B: 'b',\n};"),
     ).not.toThrow();
   });
+
+  it('refuses a class whose second constructor is written as a method', () => {
+    expect(
+      verified(
+        'export class ItemsApiClient {\n  constructor(readonly apiMetadata?: string) {}\n  constructor(): Promise<string> {\n    throw new Error();\n  }\n}',
+      ),
+    ).toThrow(
+      /^The generated code does not compile; nothing was written\. This is a wow-generator bug:\n\/out\/contract\.ts:2 TS2392 [^\n]*\n\/out\/contract\.ts:3 TS2392 [^\n]*\n\/out\/contract\.ts:3 TS1093 /,
+    );
+  });
+
+  it('passes a class with one constructor', () => {
+    expect(
+      verified(
+        'export class ItemsApiClient {\n  constructor(readonly apiMetadata?: string) {}\n}',
+      ),
+    ).not.toThrow();
+  });
 });
