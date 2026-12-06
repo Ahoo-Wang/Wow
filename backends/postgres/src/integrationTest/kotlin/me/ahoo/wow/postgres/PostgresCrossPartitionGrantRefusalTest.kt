@@ -35,7 +35,8 @@ import java.sql.SQLException
  * or a table that still does not exist only while no partition's statement of the chunk ran. Once one ran, it may
  * have committed streams of any type: a `42501` leaves the chunk unknown, and a `42P01` makes the tables sure of
  * again and sends again, with the re-check of each type as before, a stream sent again then refused for a privilege
- * left unknown.
+ * left unknown. A stream appended alone after its partition's own statement aborted, refused for a privilege, refuses
+ * its type in that partition only: a stream of the type an earlier partition committed stays committed.
  *
  * The groups of one partition are [PostgresTypeGrantRefusalTest]'s; the account each test acts as is
  * [PostgresGrantRefusalFixture]'s.
@@ -96,6 +97,52 @@ class PostgresCrossPartitionGrantRefusalTest : PostgresGrantRefusalFixture() {
                 log.read(group[0].ref).toList().single().version.assert().isEqualTo(1)
                 account.rows(REFUND).assert().isEqualTo(1)
                 account.rows(ORDER).assert().isEqualTo(0)
+            }
+        }
+
+    @Test
+    fun `INSERT revoked at a later partition's stream alone refuses the type there, an earlier partition's stands`() =
+        withAccount(mapOf(ORDER to ALL, REFUND to ALL), TWO_PARTITIONS) { account ->
+            runBlocking {
+                // A NUL in the second partition fails the statement across partitions at bind, a definite abort. The
+                // first partition's statement commits refund's r; the second's aborts on the NUL too, and its streams
+                // are appended one by one. INSERT on refund is revoked as x's statement alone is prepared, which
+                // PostgreSQL refuses for a privilege: refund is refused in that partition, x and y, another aggregate
+                // so that only the type answers it, with no statement of its own. r, committed, stays so.
+                val kinds = mutableListOf<String>()
+                var alone = 0
+                val revoking = recording(account.dataSource, kinds) { kind ->
+                    if (kind == ALONE && ++alone == 2) {
+                        account.admin("REVOKE INSERT ON TABLE ${account.schema}.${logOf(REFUND)} FROM ${account.role}")
+                    }
+                }
+                val log = account.open(Ddl.VALIDATE, revoking)
+                val group = listOf(
+                    stream(refIn(refund, 0, "r"), 1),
+                    withNul(stream(refIn(order, 1, "n"), 1)),
+                    stream(refIn(refund, 1, "x"), 1),
+                    stream(refIn(refund, 1, "y"), 1),
+                    stream(refIn(order, 1, "b"), 1),
+                )
+
+                val outcomes = log.appendAll(group.map { Append.of(it) })
+
+                val sent = kinds.toList()
+                outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $sent")
+                    .isEqualTo(listOf("Committed", "Rejected", "Unwritable", "Unwritable", "Committed"))
+                sent.assert().isEqualTo(listOf(ACROSS, GROUP, GROUP, ALONE, ALONE, GRANTS, ALONE))
+                listOf(0 to 0, 4 to 1).forEach { (at, partition) ->
+                    (outcomes[at] as AppendOutcome.Committed).position.partition.assert().isEqualTo(partition)
+                    log.read(group[at].ref).toList().single().version.assert().isEqualTo(1)
+                }
+                val refused = assertThrows<IllegalStateException> {
+                    runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
+                }
+                refused.message.assert().isEqualTo(lacking(REFUND))
+                outcomes[2].assertRefusedAs(refused)
+                outcomes[3].assertRefusedAs(refused)
+                account.rows(REFUND).assert().isEqualTo(1)
+                account.rows(ORDER).assert().isEqualTo(1)
             }
         }
 
