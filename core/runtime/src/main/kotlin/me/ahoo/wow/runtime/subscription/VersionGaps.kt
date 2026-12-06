@@ -14,8 +14,13 @@
 package me.ahoo.wow.runtime.subscription
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.takeWhile
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.log.VersionPages
+import java.util.TreeMap
 
 /**
  * The versions a worker saw last of the aggregates it saw most recently, on a source whose aggregates' entries come
@@ -48,14 +53,6 @@ internal class VersionGaps {
 
     companion object {
         /**
-         * The version a retry's entries are expected to start at: the one [parked] is parked from when it is parked
-         * at a gap, which its reason records ([isGapPark]); null for any other park, whose first entry is the one it
-         * is parked at. The shape of a re-scan does not tell: a park at an undecodable record is recorded at the
-         * placeholder version 1, so its re-scan starts above it too once a version that reads the record retries it.
-         */
-        fun expectedFirst(parked: ParkedAggregate): Int? = parked.fromVersion.takeIf { isGapPark(parked) }
-
-        /**
          * Whether [parked] is parked at a version the source did not deliver: its reason is a [VersionGapException]'s,
          * which a reason names first by its class ([me.ahoo.wow.kernel.FailureReasons]), whatever an operator did to
          * the entry since. A retry that parks it again at a gap keeps it one; one that fails otherwise does not.
@@ -64,65 +61,238 @@ internal class VersionGaps {
 
         /** How a gap park's reason starts: the class name of [VersionGapException]. */
         private val GAP_REASON: String = VersionGapException::class.java.name
-
-        /**
-         * [scanned], a re-scan in the source's order, in the order a retry handles it: the entries before its first
-         * undecodable one in version order, so a late record, delivered after a later version, comes before it, and
-         * that undecodable entry, of no version, and the rest where the source holds them, since the retry stops at
-         * the undecodable entry, which fails, an operator's retry too.
-         */
-        fun ordered(scanned: List<SourcedEntry>): List<SourcedEntry> {
-            val barrier = scanned.indexOfFirst { UndecodableMessage.isUndecodable(it) }.takeIf { it >= 0 }
-                ?: scanned.size
-            return scanned.subList(0, barrier).sortedBy { it.stream.version } + scanned.subList(barrier, scanned.size)
-        }
     }
 }
 
 /**
- * How a retry walks [parked]'s entries: in the order [scanned] gives them, but on a source whose entries come at every
- * version ([contiguous]) in version order ([VersionGaps.ordered]), a late record before the later versions delivered
- * ahead of it; and, for a park at a gap, from the version missing, each expected at the version after the one before.
+ * Where a retry's walk stopped: the failing [entry], its [failure] (a [VersionGapException] or the handler's), and
+ * [position], the lowest source position among the entries the walk did not handle.
+ */
+internal class RetryStopped(
+    val entry: SourcedEntry,
+    val failure: Throwable,
+    val position: Long?,
+)
+
+/**
+ * How a retry walks [parked]'s entries as a stream without materializing the aggregate's whole history:
+ *
+ * - On a non-contiguous source (the context's log, or a command or receipts topic), entries are handled as emitted,
+ *   holding nothing beyond the backend's current page or broker poll batch, and stopping the flow on the first failure.
+ * - On a contiguous source (a state topic, [contiguous] true), in-order entries are handled as emitted with nothing
+ *   buffered; entries ahead of the expected version are held in a reorder window of at most [windowSize]
+ *   ([RETRY_WINDOW]) distinct versions of this aggregate (keeping the lowest-offset copy of any duplicate version), so
+ *   a late record within the window runs before the later versions delivered ahead of it. Past the window, an
+ *   automatic retry stops and parks at the missing version ([VersionGapException]), while an operator's retry
+ *   ([acceptGaps]) logs and accepts the gap, drains the window and streams on. An undecodable record stops the scan as
+ *   a barrier: the buffered entries before it drain first, then it is handled.
  */
 internal class RetryWalk(
-    scanned: List<SourcedEntry>,
     parked: ParkedAggregate,
+    private val source: EntrySource,
     private val contiguous: Boolean,
     private val acceptGaps: Boolean,
     private val subscription: String,
+    private val windowSize: Int = RETRY_WINDOW,
 ) {
-    private var expected: Int? = if (contiguous) VersionGaps.expectedFirst(parked) else null
+    /** Whether a missing initial expected version before any entry is handled is a real gap (a gap park). */
+    private val strictFirst: Boolean = contiguous && VersionGaps.isGapPark(parked)
 
-    /** The entries in the order the retry handles them. */
-    val entries: List<SourcedEntry> = if (contiguous) VersionGaps.ordered(scanned) else scanned
+    /** The next version expected on a contiguous source (starts at [parked]'s `fromVersion`). */
+    private var expected: Int = parked.fromVersion
+
+    /** Out-of-order versions ahead of [expected], keyed by version, keeping the earliest (lowest-offset) copy. */
+    private val window = TreeMap<Int, SourcedEntry>()
+
+    /** The highest ordinal handled by this walk so far, null before any entry is handled. */
+    var last: Long? = null
+        private set
 
     /**
-     * Where a park again at [entry] re-scans from: the lowest [position] among the entries the walk has not handled,
-     * [entry] included. In version order, a later version delivered at a lower offset than [entry]'s (a late [entry])
-     * is one of them, which a re-scan from [entry]'s own offset would never read again.
+     * Streams [entries] through [handle], stopping on the first failure (or gap / undecodable barrier), returning
+     * where it stopped or null when every entry was handled. External cancellation propagates untouched.
      */
-    fun positionFrom(entry: SourcedEntry, position: (SourcedEntry) -> Long?): Long? =
-        entries.subList(entries.indexOf(entry), entries.size).mapNotNull(position).minOrNull()
+    suspend fun run(entries: Flow<SourcedEntry>, handle: suspend (SourcedEntry) -> Throwable?): RetryStopped? =
+        if (!contiguous) runDirect(entries, handle) else runContiguous(entries, handle)
 
-    /**
-     * The version missing before [entry], which the retry parks the aggregate at again; null when none is, or when an
-     * operator's retry accepts the gap, which is logged with the versions it passes. [entry] is walked past.
-     */
-    fun gapBefore(entry: SourcedEntry): Int? {
-        if (!contiguous || UndecodableMessage.isUndecodable(entry)) {
+    private suspend fun runDirect(
+        entries: Flow<SourcedEntry>,
+        handle: suspend (SourcedEntry) -> Throwable?,
+    ): RetryStopped? {
+        var stopped: RetryStopped? = null
+        entries.takeWhile { entry ->
+            stopped = stepDirect(entry, handle)
+            stopped == null
+        }.collect()
+        return stopped
+    }
+
+    private suspend fun stepDirect(
+        entry: SourcedEntry,
+        handle: suspend (SourcedEntry) -> Throwable?,
+    ): RetryStopped? {
+        val ordinal = source.ordinalOf(entry)
+        if (last != null && ordinal <= last!!) {
+            return null
+        }
+        val failure = handle(entry)
+        if (failure != null) {
+            return RetryStopped(entry, failure, source.sourcePosition(entry))
+        }
+        last = ordinal
+        return null
+    }
+
+    private suspend fun runContiguous(
+        entries: Flow<SourcedEntry>,
+        handle: suspend (SourcedEntry) -> Throwable?,
+    ): RetryStopped? {
+        var stopped: RetryStopped? = null
+        var barrier: SourcedEntry? = null
+        entries.takeWhile { entry ->
+            if (UndecodableMessage.isUndecodable(entry)) {
+                barrier = entry
+                false
+            } else {
+                stopped = stepContiguous(entry, handle)
+                stopped == null
+            }
+        }.collect()
+        if (stopped != null) {
+            return stopped
+        }
+        stopped = drainRemaining(barrier, handle)
+        if (stopped != null) {
+            return stopped
+        }
+        val undecodable = barrier ?: return null
+        return handle(undecodable)?.let { RetryStopped(undecodable, it, source.sourcePosition(undecodable)) }
+    }
+
+    private suspend fun stepContiguous(
+        entry: SourcedEntry,
+        handle: suspend (SourcedEntry) -> Throwable?,
+    ): RetryStopped? {
+        val ordinal = source.ordinalOf(entry)
+        if (last != null && ordinal <= last!!) {
+            // A copy the topic holds twice, or a late version past an accepted gap.
             return null
         }
         val version = entry.stream.version
-        val gap = expected?.takeIf { version > it }
-        expected = version + 1
-        if (gap != null && acceptGaps) {
-            logger.warn {
-                "Subscription $subscription goes on past versions $gap to ${version - 1} of ${entry.stream.ref}, " +
-                    "which the topic did not deliver: an operator's retry accepts the gap."
-            }
+        val target = expected
+        if (version == target) {
+            return handleAndDrain(entry, handle)
+        }
+        if (version < target || window.containsKey(version)) {
             return null
         }
-        return gap
+        if (window.size < windowSize) {
+            window[version] = entry
+            return null
+        }
+        return onWindowFull(entry, target, handle)
+    }
+
+    /**
+     * Handles the arrival of [entry] when [window] already holds [windowSize] distinct versions ahead of [target]:
+     * stops at a genuine gap on an automatic retry, accepts the gap on an operator's retry, or starts from the lowest
+     * version present without a false gap when a normal handler-failure park's initial version never appeared.
+     */
+    private suspend fun onWindowFull(
+        entry: SourcedEntry,
+        target: Int,
+        handle: suspend (SourcedEntry) -> Throwable?,
+    ): RetryStopped? {
+        if (missingIsGap() && !acceptGaps) {
+            val first = if (entry.stream.version < window.firstKey()) entry else window.firstEntry().value
+            return RetryStopped(first, VersionGapException(target), lowestPosition(entry))
+        }
+        window[entry.stream.version] = entry
+        val first = window.pollFirstEntry().value
+        if (missingIsGap()) {
+            logAcceptedGap(target, first)
+        }
+        return handleAndDrain(first, handle)
+    }
+
+    private suspend fun drainRemaining(
+        barrier: SourcedEntry?,
+        handle: suspend (SourcedEntry) -> Throwable?,
+    ): RetryStopped? {
+        while (window.isNotEmpty()) {
+            val first = window.firstEntry().value
+            val target = expected
+            if (first.stream.version > target && missingIsGap()) {
+                if (!acceptGaps) {
+                    return RetryStopped(first, VersionGapException(target), lowestPosition(barrier))
+                }
+                logAcceptedGap(target, first)
+            }
+            window.remove(first.stream.version)
+            handleEntry(first, handle, barrier)?.let { return it }
+        }
+        return null
+    }
+
+    private suspend fun handleAndDrain(
+        entry: SourcedEntry,
+        handle: suspend (SourcedEntry) -> Throwable?,
+    ): RetryStopped? {
+        handleEntry(entry, handle)?.let { return it }
+        return drainContiguous(handle)
+    }
+
+    private suspend fun drainContiguous(handle: suspend (SourcedEntry) -> Throwable?): RetryStopped? {
+        while (window.isNotEmpty() && window.firstKey() == expected) {
+            val next = window.pollFirstEntry().value
+            handleEntry(next, handle)?.let { return it }
+        }
+        return null
+    }
+
+    private suspend fun handleEntry(
+        entry: SourcedEntry,
+        handle: suspend (SourcedEntry) -> Throwable?,
+        extra: SourcedEntry? = null,
+    ): RetryStopped? {
+        val ordinal = source.ordinalOf(entry)
+        if (last != null && ordinal <= last!!) {
+            return null
+        }
+        val failure = handle(entry)
+        if (failure != null) {
+            return RetryStopped(entry, failure, lowestPosition(entry, extra))
+        }
+        last = ordinal
+        expected = entry.stream.version + 1
+        return null
+    }
+
+    /** Whether a missing [expected] version counts as a gap: always on a gap park, and after the first handled entry. */
+    private fun missingIsGap(): Boolean = strictFirst || last != null
+
+    /**
+     * Lowest source position among the unhandled entries already read ([extra] and [window]); every unread record of
+     * the partition has a higher offset than all records already read, so this is the global minimum to re-scan from.
+     */
+    private fun lowestPosition(vararg extra: SourcedEntry?): Long? {
+        var min: Long? = null
+        fun take(entry: SourcedEntry?) {
+            val pos = entry?.let(source::sourcePosition) ?: return
+            if (min == null || pos < min!!) {
+                min = pos
+            }
+        }
+        extra.forEach(::take)
+        window.values.forEach(::take)
+        return min
+    }
+
+    private fun logAcceptedGap(missing: Int, next: SourcedEntry) {
+        logger.warn {
+            "Subscription $subscription goes on past versions $missing to ${next.stream.version - 1} of " +
+                "${next.stream.ref}, which the topic did not deliver: an operator's retry accepts the gap."
+        }
     }
 }
 
@@ -150,4 +320,7 @@ private val logger = KotlinLogging.logger(SubscriptionWorker::class.java.name)
 
 /** How many aggregates a worker remembers the last version of: handled, of a source that repeats; seen, for gaps. */
 internal const val REMEMBERED = 4_096
+
+/** How many out-of-order versions of one aggregate a state-topic retry holds ahead of a missing version. */
+internal const val RETRY_WINDOW: Int = VersionPages.SIZE
 private const val LOAD_FACTOR = 0.75f

@@ -105,9 +105,11 @@ class RetryPolicy @InternalWowApi constructor(
 /**
  * The tuning of a [SubscriptionRuntime].
  *
- * - [maxInFlight]: the entries one subscription may hold in one partition between its checkpoint and the last entry
- *   it took. It bounds both memory and what a crash replays; a subscription that reaches it stops taking
- *   entries from the shared tail and catches up on its own once it has room.
+ * - [maxInFlight]: the live entries one subscription may hold in one partition between its checkpoint and the last
+ *   entry it took, bounding what a crash replays, and the separate cap on concurrent automatic or requested parked
+ *   retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole
+ *   history); a subscription that reaches its live bound stops taking entries from the shared tail and catches up on
+ *   its own once it has room.
  * - [retry]: how a failing handler is retried before its aggregate is parked, unless its subscription has a budget of
  *   its own ([retryOf]).
  * - [checkpointInterval]: how often each subscription saves its checkpoint; [SubscriptionRuntime.stop] saves too.
