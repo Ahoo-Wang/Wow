@@ -23,6 +23,7 @@ import type { DashboardController } from '../../react/index.js';
 import type { DashboardRuntime, ViewEngine } from '../../runtime/index.js';
 import { panelNames } from './DashboardPanelCard.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
+import type { MessageKey } from '../kit/messages.js';
 import { SaveAsDialog } from '../workbench/SaveAsDialog.js';
 import type { DashboardEditExtensions, NewPanelSpot } from './extensions.js';
 import { NewAnalysisDialog, type NewAnalysis } from './NewAnalysisDialog.js';
@@ -116,7 +117,8 @@ export function useDashboardExtensions({
     back.current = opener();
     setOpen(next);
   }, []);
-  const { saving, begin, saveWith, heldLine } = usePanelSaves(engine, messages);
+  const saves = usePanelSaves(engine, board, messages);
+  const { saving, begin, saveWith, heldLine } = saves;
   const names = panelNames(dashboard.panels, messages);
   const panelOf = (panelId: string | undefined) =>
     dashboard.panels.find(panel => panel.id === panelId) ?? null;
@@ -257,8 +259,12 @@ export function useDashboardExtensions({
               panelId: promoted.id,
               save: () =>
                 engine.saveOwnedView(board, promoted.id, { title, scope }),
-              saved: () =>
-                say(messages.label('label.panel.save-owned.saved', { title })),
+              saved: sayLanded(
+                say,
+                messages,
+                'label.panel.save-owned.saved',
+                title,
+              ),
             });
           },
         }}
@@ -292,15 +298,14 @@ export function useDashboardExtensions({
               panelId: sharing.panelId,
               save: () =>
                 engine.copyPanelView(board, sharing.panelId, { title, scope }),
-              saved: () =>
-                say(
-                  messages.label(
-                    toSystem
-                      ? 'label.panel.copy-system.saved'
-                      : 'label.panel.copy-shared.saved',
-                    { title },
-                  ),
-                ),
+              saved: sayLanded(
+                say,
+                messages,
+                toSystem
+                  ? 'label.panel.copy-system.saved'
+                  : 'label.panel.copy-shared.saved',
+                title,
+              ),
             });
           },
         }}
@@ -308,6 +313,28 @@ export function useDashboardExtensions({
     </>
   );
   return { extensions, dialogs };
+}
+
+/**
+ * What a panel dialog says once its save landed: `pointedKey`'s sentence
+ * when the panel shows the view made, else one naming the view — a retry
+ * after the board was left and opened again makes the view and leaves the
+ * panel as it was (#8104).
+ */
+function sayLanded(
+  say: (message: string) => void,
+  messages: MessageFormatters,
+  pointedKey: MessageKey,
+  title: string,
+) {
+  return (instance: ViewInstance, pointed: boolean) =>
+    say(
+      pointed
+        ? messages.label(pointedKey, { title })
+        : messages.label('label.panel.save.unpointed', {
+            title: instance.title,
+          }),
+    );
 }
 
 /** The audiences offered where nothing is being saved. */

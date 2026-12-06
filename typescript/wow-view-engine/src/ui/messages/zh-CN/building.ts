@@ -75,6 +75,7 @@ export const buildingZhCN = {
     '已复制为系统视图「{title}」，这块面板改为显示它',
   'label.panel.copy-shared.saved':
     '已复制为共享视图「{title}」，这块面板改为显示它',
+  'label.panel.save.unpointed': '已另存为视图「{title}」，面板仍显示原来的内容',
   'label.panel.presentation.reset': '恢复为视图的样子',
   'label.panel.presentation.heading': '「{title}」在这里的展示',
   'label.panel.presentation.description':

@@ -2101,6 +2101,7 @@ const enCatalogue: {
     'label.panel.copy-system.heading': string;
     'label.panel.copy-system.description': string;
     'label.panel.copy-system.saved': string;
+    'label.panel.save.unpointed': string;
     'label.panel.presentation.reset': string;
     'label.panel.presentation.heading': string;
     'label.panel.presentation.description': string;

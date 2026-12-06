@@ -10,17 +10,38 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { useCallback, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { isViewPanel } from '../../dashboard/index.js';
 import type { Issue, ViewInstance } from '../../model/index.js';
 import { toIssue } from '../../runtime/failure/issues.js';
 import { useHeldWrites, type Held } from '../../react/heldWrites.js';
-import { isViewWriteError, type ViewEngine } from '../../runtime/index.js';
+import {
+  isViewWriteError,
+  type DashboardRuntime,
+  type ViewEngine,
+} from '../../runtime/index.js';
 import { OutcomeActions } from '../kit/OutcomeActions.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 
+/**
+ * What a dialog says once its save landed: `pointed` is whether the panel
+ * now shows the view made (D22 C).
+ */
+interface Saved {
+  (instance: ViewInstance, pointed: boolean): void;
+}
+
 /** A panel's held outcome, with the dialog's word for a landed save. */
 interface PanelHeld extends Held {
-  saved(): void;
+  /** The panel the view was saved from, on the board of the entry's key. */
+  panelId: string;
+  saved: Saved;
 }
 
 /** Where a dialog's save stands, which the dialog says. */
@@ -40,7 +61,57 @@ interface PanelSave {
   panelId: string;
   save(): Promise<ViewInstance>;
   /** Told once it landed, by the first attempt or by the retry. */
-  saved(): void;
+  saved: Saved;
+}
+
+/** Between a board's part of a key and its panel's: no id holds it. */
+const SEP = '\u0000';
+
+/** The key of a board that has no saved instance, per runtime. */
+const unsavedBoards = new WeakMap<object, string>();
+let unsavedCount = 0;
+
+/**
+ * The board part of a held entry's key: the board's saved instance, so the
+ * same board opened again finds its panels' outcomes; a board not saved
+ * yet is keyed by its runtime.
+ */
+function boardPart(board: DashboardRuntime): string {
+  const saved = board.getSnapshot().saved?.id;
+  if (saved !== undefined) return `saved${SEP}${saved}`;
+  let key = unsavedBoards.get(board);
+  if (key === undefined) {
+    unsavedCount += 1;
+    key = `runtime${SEP}${unsavedCount}`;
+    unsavedBoards.set(board, key);
+  }
+  return key;
+}
+
+/** Where a panel's outcome is held: its board and its id (every board has a `panel-1`). */
+function keyOf(board: DashboardRuntime, panelId: string): string {
+  return `${boardPart(board)}${SEP}${panelId}`;
+}
+
+/**
+ * Whether `board` shows the view a save made in `panelId`: a view panel,
+ * not owned, on `instance`. The engine points the panel only while the
+ * board the write was sent with is open; a retry after that board was left
+ * and opened again makes the view and leaves the panel as it was.
+ */
+function points(
+  board: DashboardRuntime | null,
+  panelId: string,
+  instance: ViewInstance,
+): boolean {
+  const panel = board
+    ?.getSnapshot()
+    .draft.panels.find(entry => entry.id === panelId);
+  return (
+    isViewPanel(panel) &&
+    panel.owned === undefined &&
+    panel.instanceId === instance.id
+  );
 }
 
 /**
@@ -49,34 +120,45 @@ interface PanelSave {
  *
  * The create goes out through no runtime (`panelViews.ts`), so the error
  * it rejects with is the only address its outcome has. An `unknown` is
- * held per panel, and that panel's dialog shows it with 重试 and 放弃 when
- * it opens again too. Its submit waits for it, because another title would
+ * held per board and panel, and that panel's dialog shows it with 重试 and
+ * 放弃 when it opens again too, on the same board opened again included. Its submit waits for it, because another title would
  * be a second create that the first may already have made. A refusal is
  * said in the dialog, and is let go of in the engine after the commit that
  * says it.
  */
-export function usePanelSaves(engine: ViewEngine, messages: MessageFormatters) {
+export function usePanelSaves(
+  engine: ViewEngine,
+  board: DashboardRuntime | null,
+  messages: MessageFormatters,
+) {
   const [saving, setSaving] = useState<Saving>(IDLE);
   // An unknown held for its panel's dialog; a refusal held until the
-  // commit that says it has let it go of in the engine.
+  // commit that says it has let it go of in the engine. Entries outlive
+  // the board on screen.
   const { held, put, replay, abandon } = useHeldWrites<PanelHeld>(engine);
+  // The board on screen as a save lands, not the one it was sent from.
+  const current = useRef(board);
+  useLayoutEffect(() => {
+    current.current = board;
+  });
 
   const send = useCallback(
     async (
+      key: string,
       panelId: string,
       save: SaveView,
-      saved: () => void,
+      saved: Saved,
     ): Promise<ViewInstance | null> => {
       setSaving({ pending: true, error: null });
       try {
         const result = await save();
-        put(panelId, null);
+        put(key, null);
         setSaving(IDLE);
-        saved();
+        saved(result, points(current.current, panelId, result));
         return result;
       } catch (error) {
         if (isViewWriteError(error))
-          put(panelId, { state: error.state, saved });
+          put(key, { state: error.state, panelId, saved });
         setSaving({
           pending: false,
           error: toIssue(error, 'view.save.failed'),
@@ -90,7 +172,9 @@ export function usePanelSaves(engine: ViewEngine, messages: MessageFormatters) {
   /** A dialog's save, held to its panel's outcome. */
   const saveWith = useCallback(
     ({ panelId, save, saved }: PanelSave): Promise<ViewInstance | null> =>
-      send(panelId, save, saved),
+      current.current
+        ? send(keyOf(current.current, panelId), panelId, save, saved)
+        : Promise.resolve(null),
     [send],
   );
 
@@ -103,8 +187,9 @@ export function usePanelSaves(engine: ViewEngine, messages: MessageFormatters) {
    * dialog's, for a retry that landed.
    */
   const heldLine = (panelId: string | null, close: () => void): ReactNode => {
-    const entry = panelId ? held.get(panelId) : undefined;
-    if (!panelId || entry?.state.kind !== 'unknown') return null;
+    const key = board && panelId !== null ? keyOf(board, panelId) : null;
+    const entry = key === null ? undefined : held.get(key);
+    if (key === null || entry?.state.kind !== 'unknown') return null;
     const { state } = entry;
     return (
       <OutcomeActions
@@ -120,14 +205,15 @@ export function usePanelSaves(engine: ViewEngine, messages: MessageFormatters) {
         actions={{
           retry: () => {
             void send(
-              panelId,
+              key,
+              entry.panelId,
               // A create replays to the instance it made.
               () => replay(entry) as Promise<ViewInstance>,
               entry.saved,
             ).then(landed => landed !== null && close());
           },
           leave: () => {
-            abandon(panelId);
+            abandon(key);
             setSaving(IDLE);
           },
         }}

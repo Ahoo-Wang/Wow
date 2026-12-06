@@ -807,6 +807,134 @@ describe('a panel’s save whose answer never came back (#8104)', () => {
   });
 });
 
+describe('a panel’s save held on one board, another board open (#8104)', () => {
+  /** A board whose one owned panel is `panel-1`, as every board's first is. */
+  const ownedBoard = (id: string, title: string): ViewInstance => ({
+    id,
+    definitionId: 'overview',
+    title,
+    scope: 'shared',
+    revision: '1',
+    config: dashboardConfig({
+      panels: [
+        {
+          id: 'panel-1',
+          kind: 'view',
+          title,
+          owned: { definitionId: 'orders', config: analysisConfig() },
+          bindings: [],
+          layout: { x: 0, y: 0, w: 12, h: 4 },
+        } as DashboardPanel,
+      ],
+    }),
+  });
+
+  async function heldOnA() {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const source = testSource();
+    const store = new MemoryViewStore({
+      instances: [
+        pending,
+        byWarehouse,
+        ownedBoard('board-a', 'North'),
+        ownedBoard('board-b', 'South'),
+      ],
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf(
+        [ordersDefinition(), overviewDefinition()],
+        () => source,
+      ),
+      store,
+    });
+    vi.spyOn(store, 'create').mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'answer lost'),
+    );
+    const at = (instanceId: string) => (
+      <DashboardWorkbench
+        engine={engine}
+        definitionId="overview"
+        instanceId={instanceId}
+      />
+    );
+    const view = render(at('board-a'));
+    await startBuilding(user);
+    await panelMenu(user, 'North', 'Save as a view…');
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Save view' }));
+    await within(dialog).findByText(
+      'Saving as “North” got no answer; it may already have gone through',
+    );
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const open = async (instanceId: string, panel: string) => {
+      view.rerender(at(instanceId));
+      await screen.findByRole('button', { name: `Actions for “${panel}”` });
+      await startBuilding(user);
+      await panelMenu(user, panel, 'Save as a view…');
+      return screen.findByRole('dialog');
+    };
+    return { engine, store, user, open };
+  }
+
+  const said = () =>
+    document.querySelector('[data-slot="dashboard-announcement"]')
+      ?.textContent ?? '';
+
+  it('is not shown on another board’s panel of the same id, whose save goes', async () => {
+    const { engine, store, open, user } = await heldOnA();
+    const dialog = await open('board-b', 'South');
+
+    expect(dialog.textContent).not.toContain('got no answer');
+    expect(
+      within(dialog).queryByRole('button', { name: 'Try again' }),
+    ).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Save view' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(
+      (await store.list('orders')).items.map(summary => summary.title),
+    ).toContain('South');
+    // A's unknown is still the engine's, for A's dialog.
+    expect([...engine.pendingWrites().values()]).toMatchObject([
+      { kind: 'unknown', payload: { action: 'create' } },
+    ]);
+  });
+
+  it('is shown again on its board opened anew, and a retry that lands says the view it made', async () => {
+    const { engine, store, open, user } = await heldOnA();
+    await open('board-b', 'South');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const dialog = await open('board-a', 'North');
+
+    expect(
+      within(dialog).getByText(
+        'Saving as “North” got no answer; it may already have gone through',
+      ),
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole('button', { name: 'Abandon' }),
+    ).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Try again' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(
+      (await store.list('orders')).items.filter(
+        summary => summary.title === 'North',
+      ),
+    ).toHaveLength(1);
+    expect(engine.pendingWrites().size).toBe(0);
+    // The board the write was sent with was left, so the panel was not
+    // pointed at the view; the sentence says so rather than that it was.
+    expect(said()).toBe(
+      'Saved as the view “North”; the panel still shows what it showed before',
+    );
+    await panelMenu(user, 'North', 'Save as a view…');
+    const again = await screen.findByRole('dialog');
+    expect(again.textContent).not.toContain('got no answer');
+  });
+});
+
 describe('a panel’s own look', () => {
   it('is picked with the visualization panel, marked on the panel, redrawn without a query, and put back', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });

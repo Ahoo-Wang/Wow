@@ -91,6 +91,10 @@ export const buildingMessages = {
     '“{view}” is not a system view, so readers in other tenants see nothing in this panel of a system dashboard. It is copied as a system view of {definition}, saved right away, and this panel shows the copy — looking and filtering as it does now. The original view stays as it is. Done saves the dashboard.',
   'label.panel.copy-system.saved':
     '“{title}” was copied as a system view; this panel shows it now',
+  // A panel's save that landed with the panel left as it was: a retry
+  // after the board was left and opened again (#8104).
+  'label.panel.save.unpointed':
+    'Saved as the view “{title}”; the panel still shows what it showed before',
 
   // A panel's own look (D22 D).
   'label.panel.presentation.reset': 'Look as the view does',
