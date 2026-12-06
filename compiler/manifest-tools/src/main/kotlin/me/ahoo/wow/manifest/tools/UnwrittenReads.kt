@@ -221,10 +221,12 @@ internal object UnwrittenReads {
     ) {
         val found = mutableListOf<String>()
 
-        // A class is checked, and a bean walked, once per declared type it is held to: the class an abstract type is
-        // read as, checked in that type's terms, is checked again where a payload holds it itself.
+        // A class is checked once per declared type's class it is held to, and a bean walked once per declared type,
+        // its arguments bound: the class an abstract type is read as, checked in that type's terms, is checked again
+        // where a payload holds it itself, and walked below each type it is read as the class of, as `Box<Knock>` and
+        // `Box<Plain>` read as one class write a `Knock` and a `Plain`.
         private val checked = HashSet<Pair<Class<*>, Class<*>?>>()
-        private val walked = HashSet<Triple<WrittenModel, Int, Class<*>?>>()
+        private val walked = HashSet<Triple<WrittenModel, Int, JavaType?>>()
         private val ownReads = HashMap<Class<*>, OwnRead>()
         private val declaredWrites = HashMap<JavaType, Map<String, BeanProperty>>()
 
@@ -244,7 +246,7 @@ internal object UnwrittenReads {
 
         private fun walk(model: WrittenModel, node: Node, path: String, declared: JavaType? = null) {
             when (node) {
-                is Node.Bean -> if (walked.add(Triple(model, node.ref, declared?.rawClass))) {
+                is Node.Bean -> if (walked.add(Triple(model, node.ref, declared))) {
                     objectAt(model, model.objectOf(node), path, declared)
                 }
                 is Node.Object -> objectAt(model, node, path, declared)

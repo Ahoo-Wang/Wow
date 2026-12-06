@@ -163,8 +163,22 @@ class UcPurseIgnoredImpl(val number: Int) : UcPurseIgnored() {
 
 class UcHoldsPurseIgnored(val sku: String, val held: UcPurseIgnored)
 
-// The declared type's own generic values, by their type's arguments: a generic interface that writes itself over
-// another, fixed, argument, below where another declared type writes it.
+// The declared type's own generic values, by their type's arguments: one generic interface held over two arguments and
+// read `as` a class of none, so each holds the same object; one that writes itself over another, fixed, argument, below
+// where another declared type writes it.
+
+/** Read `as` a class of no type argument: a value of it over any argument is an object of that one class. */
+@JsonDeserialize(`as` = UcAnyBox::class)
+interface UcLooseBox<T> {
+    val value: T
+}
+
+class UcAnyBox(override val value: Any?) : UcLooseBox<Any?>
+
+class UcHoldsLooseBoxes(
+    val first: UcLooseBox<UnwrittenReadsTest.Knock>,
+    val second: UcLooseBox<UnwrittenReadsTest.Plain>,
+)
 
 /** A generic interface whose getter writes it over another, fixed, argument. */
 @JsonDeserialize(`as` = UcLinkCard::class)

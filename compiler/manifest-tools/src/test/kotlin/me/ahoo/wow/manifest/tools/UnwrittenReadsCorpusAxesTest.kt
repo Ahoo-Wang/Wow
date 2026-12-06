@@ -154,6 +154,13 @@ class UnwrittenReadsCorpusAxesTest {
                 Row(UcHoldsKnockConverted::class.java, it, listOf("held.knock.pin, $KNOCK")),
                 Row(UcHoldsKnockStringed::class.java, it, listOf("held.knock.pin, $KNOCK")),
                 Row(UcHoldsKnockRenamed::class.java, it, listOf("held.knock.pin, $KNOCK")),
+                // A generic interface held over two arguments, read `as` one class of none: walked over each argument,
+                // the second's object the first's (`STEP_4`).
+                Row(
+                    UcHoldsLooseBoxes::class.java,
+                    it,
+                    listOf("first.value.pin, $KNOCK", "second.value.pin, $PLAIN")
+                ),
                 // A generic interface whose getter writes it over another argument, below where another declared type
                 // writes it: walked over each argument once, the second where the first writes it.
                 Row(
@@ -303,6 +310,7 @@ class UnwrittenReadsCorpusAxesTest {
                         listOf("held.purse<UrNote>.knock.pin, $KNOCK")
                     ),
                     Row(UcHoldsPurseIgnored::class.java, it, emptyList(), emptyList()),
+                    Row(UcHoldsLooseBoxes::class.java, it, emptyList(), emptyList()),
                     Row(
                         UcHoldsLinkOuter::class.java,
                         it,
