@@ -119,7 +119,7 @@ export interface ViewPreferences {
 
 - 已打开视图的结局存放在 `ViewRuntimeState.write`；所有写入方法成功时兑现各自的结果，非成功时以 `ViewWriteError` 拒绝，其 `handle` 与 `state` 直接交给调用方，不必从 `pendingWrites()` 里猜测并发命令的归属。
 - 未结清的结局同时登记在 `engine.pendingWrites()` 中，并可把 `handle` 传给同一组恢复动作，因此未打开实例的列表命令（`rename`、`delete`、偏好写入）同样可以重试、覆盖与放弃。
-- 视图结局栏不显示的写入结局（#8104）由发出它的入口持有。`SaveCommands.aside` 持放进仪表盘的结局（看板的保存，不经 runtime），也持视图自己有未结清结局时经它发出的改名、改受众、删除（`mayShow` 不让它们占结局栏）。这个槽按已保存视图分，工作台换到别的视图再回来还在。`unknown` 只由用户在结局栏或放进仪表盘的对话框里重试或放弃；它还在的时候，会挤掉它的下一次写入要等，原地说明在等哪一次，并给出重试与放弃。`rejected` 与冲突在说出来的那次提交之后由 hook 结清（`abandonWrite` 先比对 `pendingWrites()` 里还是不是那一个，所以 Strict Mode 的二次 effect 只结清一次），那句话留在 hook 的状态里，按「知道了」才撤下。放进仪表盘的冲突不提供覆盖：覆盖会把另一次保存之前读到的看板写回去；结清时记下 store 的 revision，再放一次就读到看板现在的样子。看板面板的另存为视图与复制各对话框按同样的规则持有自己的结局，按面板分（`ui/dashboard/panelSaves.tsx`）。管理器的结局按定义分：在另一个定义下发出命令，原定义各行的结局不丢，回到原定义仍在那一行上（`useCommandRunner` 的 `kept`）。
+- 视图结局栏不显示的写入结局（#8104）由发出它的入口持有。`SaveCommands.aside` 持放进仪表盘的结局（看板的保存，不经 runtime），也持视图自己有未结清结局时经它发出的改名、改受众、删除（`mayShow` 不让它们占结局栏）。这个槽按已保存视图分，工作台换到别的视图再回来还在。`unknown` 只由用户在结局栏或放进仪表盘的对话框里重试或放弃；它还在的时候，会挤掉它的下一次写入要等，原地说明在等哪一次，并给出重试与放弃。`rejected` 与冲突在说出来的那次提交之后由 hook 结清（`abandonWrite` 先比对 `pendingWrites()` 里还是不是那一个，所以 Strict Mode 的二次 effect 只结清一次），那句话留在 hook 的状态里，按「知道了」才撤下。放进仪表盘的冲突不提供覆盖：覆盖会把另一次保存之前读到的看板写回去；结清时记下 store 的 revision，再放一次就读到看板现在的样子。看板面板的另存为视图与复制各对话框按同样的规则持有自己的结局，按看板与面板分（`ui/dashboard/panelSaves.tsx`；每个看板都有 `panel-1`），离开看板再打开它，那个面板的对话框仍给出重试与放弃。离开后重试落地的，面板来不及改指新视图（`promotePanel` 不碰已销毁的看板 runtime），对话框就说出新视图的名字和面板仍显示原来的内容。两处共用一个按键持有结局的核心（`react/heldWrites.ts`）。管理器的结局按定义分：在另一个定义下发出命令，原定义各行的结局不丢，回到原定义仍在那一行上（`useCommandRunner` 的 `kept`）。
 - 这四种结局的载体就是上述两处，对应的动作是 `engine.retryWrite`、`engine.abandonWrite` 与 `engine.resolveConflict`；三种结局都保留原 `requestId` 与原 `payload`（改名保留目标标题，保存保留提交的配置，创建保留 `intent` 以区分首次保存与另存，偏好保留完整的目标 `ViewPreferences`；偏好冲突的 `remote` 是最新偏好而不是实例），覆盖与重试重放的是原意图而不是当前草稿，创建意图的重试返回新实例供 UI 提供"打开"。
 - `save` 等方法在非成功结局时先写入该状态再 reject，调用方据此展示选项。
 - 未知结果不是失败也不是成功。重试成功即推进基线；放弃后草稿仍在，用户可再次保存，此时生成新的 `requestId`；放弃或重试之前，同一目标不接受新的写入。
@@ -131,7 +131,7 @@ export interface ViewPreferences {
 
 ## 离开保护与导航
 
-`dirty = draft 与 saved.config 不相等`。工作台在已打开的 runtime 之间切换不销毁 runtime，因此不提示。关闭一个 `dirty` 或存在 `unknown` 写入的 runtime 时要求确认；确认离开先结清当前 `WriteState`（`useLeaveGuard(state, { onLeave })`，工作台传 `commands.abandon`）再执行切换；不需要问的离开，如果视图持着 `conflict` 或 `rejected`，也先经 `onLeave` 结清再切换——离开就是对它们的回答（#8104）。`unknown` 永远不会这样被放下：它要问，只在确认后结清——runtime 随即被释放，而 Engine 会继续持有那个 handle，指着一个谁也够不到的 runtime。守卫在工作台里构造，位置在 `ViewSurface` 的 `MessagesProvider` 之外，所以工作台把自己的 `messages` 一并交给它（`useLeaveGuard(state, { messages })`），否则整页都被翻译了只有这个对话框还是英文。导航不取消在途写入：写入完成时 runtime 仍存在则更新它，已销毁则丢弃结果，服务端状态不受影响。不提供跨浏览器刷新的草稿恢复。
+`dirty = draft 与 saved.config 不相等`。工作台在已打开的 runtime 之间切换不销毁 runtime，因此不提示。关闭一个 `dirty` 或存在 `unknown` 写入的 runtime 时要求确认；确认离开先结清当前 `WriteState`（`useLeaveGuard(state, { onLeave })`，工作台传 `commands.abandon`）再执行切换；不需要问的离开，如果视图持着 `conflict` 或 `rejected`，工作台自己的切换（侧栏、切换器、宿主推来的视图、返回）也先按句柄结清再切换——离开就是对它们的回答（#8104，在 `useWorkbench`，守卫本身照旧）；经宿主路由回到看板的那一次不结清，因为宿主可能不放行（`onNavigate` 没有返回值），视图留下时那句话和它的出路都还在。`unknown` 永远不会这样被放下：它要问，只在确认后结清——runtime 随即被释放，而 Engine 会继续持有那个 handle，指着一个谁也够不到的 runtime。守卫在工作台里构造，位置在 `ViewSurface` 的 `MessagesProvider` 之外，所以工作台把自己的 `messages` 一并交给它（`useLeaveGuard(state, { messages })`），否则整页都被翻译了只有这个对话框还是英文。导航不取消在途写入：写入完成时 runtime 仍存在则更新它，已销毁则丢弃结果，服务端状态不受影响。不提供跨浏览器刷新的草稿恢复。
 
 ## 持久化端口与一致性
 
