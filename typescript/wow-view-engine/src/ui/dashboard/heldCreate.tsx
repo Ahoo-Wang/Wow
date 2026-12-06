@@ -1,0 +1,95 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { blocksNewIntent, letGo } from '../../react/writes.js';
+import type { ViewEngine, WriteState } from '../../runtime/index.js';
+import type { MessageFormatters } from '../kit/MessagesProvider.js';
+import type { Saving } from './building.js';
+import { HeldWrite } from '../workbench/HeldWrite.js';
+
+/**
+ * The one outcome a panel's 另存为视图 or 复制…并替换 dialog sent, which it
+ * settles before it closes (#8104).
+ *
+ * Only its request id is kept; the state is read from the ledger at each
+ * render. An `unknown` holds the dialog open (`holding`) with 重试 and 放弃 in
+ * place (`line`); a definite answer is let go in the effect after the commit
+ * that drew the dialog's refusal line.
+ */
+export function useHeldCreate(
+  engine: ViewEngine,
+  messages: MessageFormatters,
+  /** The dialog asked for: a new one is a new question, holding nothing. */
+  open: object | null,
+  /** A retry landed: the view is made, and the dialog is done. */
+  onLanded: () => void,
+) {
+  const [saving, setSaving] = useState<Saving>({
+    pending: false,
+    error: null,
+  });
+  const [heldId, setHeldId] = useState<string | null>(null);
+  // Set while rendering, the way React has a prop's change adjust state.
+  const [asked, setAsked] = useState(open);
+  if (asked !== open) {
+    setAsked(open);
+    if (open !== null) setHeldId(null);
+  }
+  const answered = useRef<WriteState | null>(null);
+  const saidSaved = useRef<() => void>(() => {});
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const held = heldId === null ? undefined : engine.pendingWrites().get(heldId);
+  const holding = held?.kind === 'unknown';
+  useEffect(() => {
+    const state = answered.current;
+    if (state === null) return;
+    answered.current = null;
+    letGo(engine, state);
+  });
+
+  /** What the dialog's create came to in the engine, with its saved line. */
+  const sent = useCallback(
+    (saved: () => void) => (state: WriteState) => {
+      if (!blocksNewIntent(state)) {
+        answered.current = state;
+        return;
+      }
+      saidSaved.current = saved;
+      setHeldId(state.requestId);
+    },
+    [],
+  );
+  const heldLine =
+    holding && held ? (
+      <div className="fve:flex fve:flex-col fve:gap-1" data-slot="held-create">
+        <HeldWrite
+          engine={engine}
+          state={held}
+          confirm={messages.label('label.held.create.abandon')}
+          onAnswered={answer => {
+            // Answered either way: the dialog's own refusal line is over.
+            setSaving({ pending: false, error: null });
+            if (answer !== 'landed') return redraw();
+            setHeldId(null);
+            onLanded();
+            saidSaved.current();
+          }}
+        />
+        <p className="fve:text-xs" data-slot="held-create-wait">
+          {messages.label('label.held.create.wait')}
+        </p>
+      </div>
+    ) : undefined;
+  return { saving, setSaving, holding, sent, heldLine };
+}

@@ -22,7 +22,13 @@ import type {
 import { mayCreate } from '../../runtime/permissions.js';
 import { toIssue } from '../../runtime/failure/issues.js';
 import type { DashboardController } from '../../react/index.js';
-import type { DashboardRuntime, ViewEngine } from '../../runtime/index.js';
+import {
+  isViewWriteError,
+  type DashboardRuntime,
+  type ViewEngine,
+  type WriteState,
+} from '../../runtime/index.js';
+import { useHeldCreate } from './heldCreate.js';
 import { panelNames } from './DashboardPanelCard.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import { SaveAsDialog } from '../workbench/SaveAsDialog.js';
@@ -104,6 +110,12 @@ export function useDashboardExtensions({
   dialogs: ReactNode;
 } {
   const [open, setOpen] = useState<Open | null>(null);
+  const { saving, setSaving, holding, sent, heldLine } = useHeldCreate(
+    engine,
+    messages,
+    open,
+    () => setOpen(null),
+  );
   // Where the keyboard goes as a dialog closes: the control that asked,
   // noted as it asks. Read through one stable function — the dialog's focus
   // manager re-arms whenever `finalFocus` is a new function, and hands the
@@ -117,10 +129,6 @@ export function useDashboardExtensions({
     back.current = opener();
     setOpen(next);
   }, []);
-  const [saving, setSaving] = useState<Saving>({
-    pending: false,
-    error: null,
-  });
   const names = panelNames(dashboard.panels, messages);
   const panelOf = (panelId: string | undefined) =>
     dashboard.panels.find(panel => panel.id === panelId) ?? null;
@@ -158,7 +166,7 @@ export function useDashboardExtensions({
             },
           }
         : {},
-    [board, ask, engine],
+    [board, ask, engine, setSaving],
   );
   const extensions = useMemo<DashboardEditExtensions>(
     () => (tabBar === undefined ? commands : { ...commands, tabBar }),
@@ -184,8 +192,9 @@ export function useDashboardExtensions({
     return true;
   };
 
+  // Refused while a save dialog holds an `unknown` it would strand (#8104).
   const close = (next: boolean) => {
-    if (!next) setOpen(null);
+    if (!next && !holding) setOpen(null);
   };
   const looked = open?.kind === 'look' ? panelOf(open.panelId) : null;
   const promoted = open?.kind === 'promote' ? panelOf(open.panelId) : null;
@@ -251,12 +260,13 @@ export function useDashboardExtensions({
         // The board's audience first: a shared board that stood on a
         // personal view would be a panel some of its readers cannot open.
         defaultScope={boardScope}
+        held={heldLine}
         commands={{
           can,
           state: saving,
           saveAs: async ({ title, scope }) => {
             if (!promoted) return null;
-            return saveWith(setSaving, {
+            return saveWith(setSaving, sent, {
               save: () =>
                 engine.saveOwnedView(board, promoted.id, { title, scope }),
               saved: () =>
@@ -270,6 +280,7 @@ export function useDashboardExtensions({
         onOpenChange={close}
         finalFocus={finalFocus}
         intent={toSystem ? 'share-system' : 'share'}
+        held={heldLine}
         title={source?.title ?? ''}
         description={messages.label(
           toSystem
@@ -289,7 +300,7 @@ export function useDashboardExtensions({
           state: saving,
           saveAs: async ({ title, scope }) => {
             if (!sharing) return null;
-            return saveWith(setSaving, {
+            return saveWith(setSaving, sent, {
               save: () =>
                 engine.copyPanelView(board, sharing.panelId, { title, scope }),
               saved: () =>
@@ -311,7 +322,7 @@ export function useDashboardExtensions({
 }
 
 /** Where a dialog's save stands, which the dialog says. */
-interface Saving {
+export interface Saving {
   pending: boolean;
   error: Issue | null;
 }
@@ -319,10 +330,12 @@ interface Saving {
 /**
  * One save from a dialog: pending while it runs, `saved` told once it
  * landed, and the error it ended in kept for the dialog to say, answered
- * as `null`.
+ * as `null`. What the write came to in the engine, where it went out, is
+ * handed to `sent`.
  */
 async function saveWith<T>(
   setSaving: (saving: Saving) => void,
+  sent: (saved: () => void) => (state: WriteState) => void,
   { save, saved }: { save(): Promise<T>; saved(): void },
 ): Promise<T | null> {
   setSaving({ pending: true, error: null });
@@ -332,6 +345,7 @@ async function saveWith<T>(
     saved();
     return instance;
   } catch (error) {
+    if (isViewWriteError(error)) sent(saved)(error.state);
     setSaving({ pending: false, error: toIssue(error, 'view.save.failed') });
     return null;
   }
