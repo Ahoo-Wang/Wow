@@ -71,11 +71,17 @@ internal class ClickHouseExecutorCancellationTest {
                 }
             }
         }
-        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+        every {
+            client.query(match<String> { !it.startsWith("KILL QUERY") }, any<Map<String, Any>>(), any<QuerySettings>())
+        } answers {
             if (blockInCall) block()
             CompletableFuture.completedFuture(response)
         }
-        every { client.query(match<String> { it.startsWith("KILL QUERY") }, any<Map<String, Any>>()) } answers {
+        every {
+            client.query(match<String> { it.startsWith("KILL QUERY") }, any<Map<String, Any>>(), any<QuerySettings>())
+        } answers {
+            val settings = thirdArg<QuerySettings>()
+            settings.networkTimeout.assert().isEqualTo(ClickHouseExecutor.KILL_TIMEOUT_MILLIS)
             if (killed.incrementAndGet() == readers) {
                 allKilled.complete(Unit)
                 release.countDown()
@@ -119,12 +125,16 @@ internal class ClickHouseExecutorCancellationTest {
             every { inputStream } returns ByteArrayInputStream(byteArrayOf())
         }
         val client = mockk<Client> {
-            every { query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } answers {
+            every {
+                query(match<String> { !it.startsWith("KILL QUERY") }, any<Map<String, Any>>(), any<QuerySettings>())
+            } answers {
                 entered.countDown()
                 check(release.await(10, TimeUnit.SECONDS)) { "the blocked statement was never released" }
                 CompletableFuture.completedFuture(response)
             }
-            every { query(match<String> { it.startsWith("KILL QUERY") }, any<Map<String, Any>>()) } answers {
+            every {
+                query(match<String> { it.startsWith("KILL QUERY") }, any<Map<String, Any>>(), any<QuerySettings>())
+            } answers {
                 killed.complete(Unit)
                 release.countDown()
                 CompletableFuture.completedFuture(mockk<QueryResponse>(relaxed = true))
@@ -167,6 +177,8 @@ internal class ClickHouseExecutorCancellationTest {
         ClickHouseExecutor(client).rows(ClickHouseStatement("SELECT id")).toList()
             .map { it.path("id").intValue() }.assert().containsExactly(1, 2)
         verify(exactly = 1) { response.close() }
-        verify(exactly = 0) { client.query(any<String>(), any<Map<String, Any>>()) }
+        verify(exactly = 0) {
+            client.query(match<String> { it.startsWith("KILL QUERY") }, any<Map<String, Any>>(), any<QuerySettings>())
+        }
     }
 }

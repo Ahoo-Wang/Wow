@@ -378,6 +378,12 @@
     "description" : "The ClickHouse server's HTTP endpoint, such as http://localhost:8123: the Sink and the datasets open a client of it and its credentials, unless the application has a ClickHouse Client bean, which they use.",
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider"
   }, {
+    "name" : "wow.clickhouse.operation-timeout",
+    "type" : "java.time.Duration",
+    "description" : "How long each call of a ClickHouse client Wow builds may wait to connect, borrow a connection or read a reply (socket_timeout, connection_timeout and connection_request_timeout): a server that stops answering fails its callers instead of blocking them forever.",
+    "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
+    "defaultValue" : "PT30S"
+  }, {
     "name" : "wow.clickhouse.password",
     "type" : "java.lang.String",
     "description" : "The password to sign in with.",

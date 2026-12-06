@@ -60,7 +60,11 @@ class ClickHouseDatasetBindings @JvmOverloads constructor(
     /** What the tables of its datasets hold: the Sink's tables of the node's Manifest; none known by default. */
     private val sources: QueryDatasetSources = QueryDatasetSources.NONE,
 ) : CachedQueryBindings<QueryDataset>(QueryDataset::name), QueryDatasetSources by sources {
-    private val executor = ClickHouseExecutor(client, options.settings)
+    private val executor = ClickHouseExecutor(
+        client,
+        options.settings,
+        killTimeoutMillis = ClickHouseExecutor.killTimeoutMillis(client),
+    )
 
     override fun createBinding(key: QueryDataset): QueryBackendBinding<QueryBackend> {
         val storage = ClickHouseDatasetStorage.of(key, options.database)

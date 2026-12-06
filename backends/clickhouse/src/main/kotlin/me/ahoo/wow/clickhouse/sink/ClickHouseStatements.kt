@@ -16,9 +16,10 @@ package me.ahoo.wow.clickhouse.sink
 import com.clickhouse.client.api.Client
 import com.clickhouse.client.api.insert.InsertSettings
 import com.clickhouse.data.ClickHouseFormat
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.clickhouse
+import me.ahoo.wow.spi.VirtualThreads
 import java.io.ByteArrayInputStream
 
 /** The few statements the Sink runs, so that its logic is tested without a server. */
@@ -52,13 +53,16 @@ internal interface ClickHouseStatements {
 }
 
 /**
- * The statements over a client-v2 [client]. Its calls answer with futures; each is awaited on [Dispatchers.IO], since
- * the client may do part of the work on the calling thread. ClickHouse being unavailable fails a call as a
- * [me.ahoo.wow.spi.StorageUnavailableException] ([me.ahoo.wow.clickhouse.ClickHouseFailures]).
+ * The statements over a client-v2 [client]. Client-v2 executes requests synchronously on the calling thread by default,
+ * so each call runs on [dispatcher] ([VirtualThreads.dispatcher] by default). ClickHouse being unavailable fails a
+ * call as a [me.ahoo.wow.spi.StorageUnavailableException] ([me.ahoo.wow.clickhouse.ClickHouseFailures]).
  */
-internal class ClientStatements(private val client: Client) : ClickHouseStatements {
+internal class ClientStatements(
+    private val client: Client,
+    private val dispatcher: CoroutineDispatcher = VirtualThreads.dispatcher,
+) : ClickHouseStatements {
     override suspend fun execute(sql: String) {
-        Dispatchers.IO.clickhouse { client.execute(sql).awaitResponse().close() }
+        dispatcher.clickhouse { client.execute(sql).awaitResponse().close() }
     }
 
     override suspend fun insert(table: String, body: ByteArray, token: String) {
@@ -70,13 +74,13 @@ internal class ClientStatements(private val client: Client) : ClickHouseStatemen
             // being dropped without a word, under every ddl mode; a column the row leaves out takes its default.
             .serverSetting(SKIP_UNKNOWN_FIELDS, "0")
             .serverSetting(IGNORE_UNKNOWN_TUPLE_KEYS, "0")
-        Dispatchers.IO.clickhouse {
+        dispatcher.clickhouse {
             val rows = ByteArrayInputStream(body)
             client.insert(table, rows, ClickHouseFormat.JSONEachRow, settings).awaitResponse().close()
         }
     }
 
-    override suspend fun columns(database: String, name: String): List<ClickHouseColumn> = Dispatchers.IO.clickhouse {
+    override suspend fun columns(database: String, name: String): List<ClickHouseColumn> = dispatcher.clickhouse {
         client.queryAll(
             "SELECT name, type, default_kind, comment FROM system.columns " +
                 "WHERE database = {database:String} AND table = {name:String} ORDER BY position",
@@ -87,14 +91,14 @@ internal class ClientStatements(private val client: Client) : ClickHouseStatemen
         }
     }
 
-    override suspend fun uuid(database: String, name: String): String? = Dispatchers.IO.clickhouse {
+    override suspend fun uuid(database: String, name: String): String? = dispatcher.clickhouse {
         client.queryAll(
             "SELECT toString(uuid) AS uuid FROM system.tables WHERE database = {database:String} AND name = {name:String}",
             mapOf<String, Any>("database" to database, "name" to name),
         ).firstOrNull()?.getString("uuid")
     }
 
-    override suspend fun comment(database: String, name: String): String? = Dispatchers.IO.clickhouse {
+    override suspend fun comment(database: String, name: String): String? = dispatcher.clickhouse {
         client.queryAll(
             "SELECT comment FROM system.tables WHERE database = {database:String} AND name = {name:String}",
             mapOf<String, Any>("database" to database, "name" to name),
