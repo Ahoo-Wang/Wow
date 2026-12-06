@@ -186,17 +186,28 @@ abstract class ViewStoreContract {
         val written = create(ADMIN.with(WowHeaders.SCOPE, omitted), definition)
         val explicit = create(ADMIN.system, definition)
         list(ALICE.system, definition).assert().containsExactlyInAnyOrder(written, explicit)
-        // A caller of the platform without the system writer's role is refused by the authorizer, in either form.
+        // A caller of the platform without the system writer's role is refused by the authorizer, in either form, with
+        // the status and code `main` gave it in both (there admission refused the omitted form), before anything is
+        // read or written: the system writer then creates that view and writes those preferences as never written.
         val reader = Who.user("reader", ViewStoreContext.SYSTEM_TENANT_ID)
+        val refusedView = "/view-store/view/refused-${UUID.randomUUID()}/create-view"
+        val preferences = """{"definitionId":"$definition","order":["v1"]}"""
         for (who in listOf(reader.with(WowHeaders.SCOPE, omitted), reader.system)) {
-            store.post(VIEWS, body, who).assertProblem(FORBIDDEN, "wow.auth.forbidden").json["detail"].asString()
-                .assert().doesNotContain("may not act in another scope")
+            for (write in listOf(store.post(refusedView, body, who), store.post(PREFERENCES, preferences, who))) {
+                write.assertProblem(FORBIDDEN, "wow.auth.forbidden").json["detail"].asString().assert()
+                    .doesNotContain("may not act in another scope")
+            }
         }
         // A read in the omitted form reads what the full form reads, which `main` admitted, with or without the role.
         for (who in listOf(ADMIN, reader)) {
             list(who.with(WowHeaders.SCOPE, omitted), definition).assert().isEqualTo(list(who.system, definition))
                 .containsExactlyInAnyOrder(written, explicit)
         }
+        val created = store.post(refusedView, body, ADMIN.system).assertOk().id
+        store.post(VIEW_EVENTS, """{"kind":"list","filter":{"op":"id","value":"$created"}}""", ADMIN.system)
+            .assertOk().json.values().map { it["version"].asInt() }.assert().containsExactly(1)
+        store.post(PREFERENCES, preferences, ADMIN.system, ifMatch(0)).assertOk().json["version"].asInt().assert()
+            .isEqualTo(1)
         // A caller of another tenant naming (system) alone names its own tenant's (system), which is not reserved.
         store.post(VIEWS, body, ALICE_SHARING.with(WowHeaders.SCOPE, omitted))
             .assertProblem(FORBIDDEN, "wow.auth.forbidden")
@@ -213,8 +224,8 @@ abstract class ViewStoreContract {
             roles = roles.toList(),
             attributes = mapOf(Caller.APP to listOf(Who.APP)),
         )
-        val created = runBlocking { client.of(platformCaller(ViewStoreRoles.SYSTEM_WRITER)).wait(request()) }.ref.id
-        list(ALICE.system, definition).assert().contains(created)
+        val sent = runBlocking { client.of(platformCaller(ViewStoreRoles.SYSTEM_WRITER)).wait(request()) }.ref.id
+        list(ALICE.system, definition).assert().contains(sent)
         val refused = assertThrows<CommandRejectedException> {
             runBlocking { client.of(platformCaller()).wait(request()) }
         }
@@ -233,7 +244,16 @@ abstract class ViewStoreContract {
         val definition = definition()
         val written = """tenant="${Caller.DEFAULT_TENANT}", owner="${ViewStoreContext.SHARED_OWNER_ID}""""
         val body = """{"definitionId":"$definition","order":["v1"]}"""
-        val omitted = store.post(PREFERENCES, body, CAROL.shared).assertOk().id
+        // Without the shared writer's role the authorizer refuses it in either form, never admission, with the status
+        // and code `main` gave it in both, before anything is read or written: the shared writer then writes the shared
+        // preferences as never written.
+        for (who in listOf(ALICE.shared, ALICE.with(WowHeaders.SCOPE, written))) {
+            store.post(PREFERENCES, body, who).assertProblem(FORBIDDEN, "wow.auth.forbidden").json["detail"].asString()
+                .assert().doesNotContain("may not act in another scope")
+        }
+        val first = store.post(PREFERENCES, body, CAROL.shared, ifMatch(0)).assertOk()
+        first.json["version"].asInt().assert().isEqualTo(1)
+        val omitted = first.id
         // The matrix's viewer, whose own owner is (shared), with the shared writer's role.
         val viewer = Who.user("viewer", null, ViewStoreRoles.SHARED_WRITER)
             .with(OWNER, ViewStoreContext.SHARED_OWNER_ID)
@@ -244,11 +264,6 @@ abstract class ViewStoreContract {
         )
         for (who in writers) {
             store.post(PREFERENCES, body, who).assertOk().id.assert().isEqualTo(omitted)
-        }
-        // Without the shared writer's role the authorizer refuses it in either form, never admission.
-        for (who in listOf(ALICE.shared, ALICE.with(WowHeaders.SCOPE, written))) {
-            store.post(PREFERENCES, body, who).assertProblem(FORBIDDEN, "wow.auth.forbidden").json["detail"].asString()
-                .assert().doesNotContain("may not act in another scope")
         }
     }
 
