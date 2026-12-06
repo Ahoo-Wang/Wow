@@ -192,6 +192,15 @@ abstract class ViewStoreContract {
             store.post(VIEWS, body, who).assertProblem(FORBIDDEN, "wow.auth.forbidden").json["detail"].asString()
                 .assert().doesNotContain("may not act in another scope")
         }
+        // A read in the omitted form reads what the full form reads, which `main` admitted, with or without the role.
+        for (who in listOf(ADMIN, reader)) {
+            list(who.with(WowHeaders.SCOPE, omitted), definition).assert().isEqualTo(list(who.system, definition))
+                .containsExactlyInAnyOrder(written, explicit)
+        }
+        // A caller of another tenant naming (system) alone names its own tenant's (system), which is not reserved.
+        store.post(VIEWS, body, ALICE_SHARING.with(WowHeaders.SCOPE, omitted))
+            .assertProblem(FORBIDDEN, "wow.auth.forbidden")
+            .json["detail"].asString().assert().contains("may not act in another scope")
         // The node's command client, naming the system views with the caller's own tenant written: the same answers.
         val client = store.context.getBean(CommandClient::class.java)
         val system = TargetScope.of(ViewStoreContext.SYSTEM_TENANT_ID, Scope(ViewStoreContext.SYSTEM_OWNER_ID))
