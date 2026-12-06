@@ -475,7 +475,9 @@ export class CommandClient {
    * Sends a command with `Accept: text/event-stream` and answers one result
    * per hop as the wait advances, whatever its status. An admission refusal
    * rejects with its problem; a rejection after admission is the stream's
-   * last result.
+   * last result. A 2xx answer of another content type, one JSON document an
+   * intermediary sent whole, is read whole, as Kotlin's client reads it: its
+   * result is the stream's one result ({@link CommandResultStream}).
    *
    * @param request - The command and how to send it
    */
