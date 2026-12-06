@@ -70,6 +70,7 @@ abstract class CommandIntakeFixtures {
         observer: Observer = Observer.NONE,
         models: List<AggregateModel<*>> = listOf(stock.model),
         admin: TopicAdmin? = null,
+        intake: Boolean = true,
     ): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         name,
@@ -81,7 +82,7 @@ abstract class CommandIntakeFixtures {
         options = options,
         observer = observer,
         contracts = ContractDirectory(stockManifest()),
-        topics = SourceTopics(topics, PREFIX, producer, intake = true, admin = admin),
+        topics = SourceTopics(topics, PREFIX, producer, intake = intake, admin = admin),
     ).also {
         nodes += it
         channel.bind(it.address, it.forwardHandler)

@@ -218,7 +218,7 @@ class CommandIntake internal constructor(
      */
     internal suspend fun execute(wire: CommandWire, wait: WaitContext?, at: LogPosition? = null): HandledEntry {
         if (wire.type.startsWith(LEDGER_PREFIX)) {
-            ledger.execute(wire)?.let { reply(wire, it, null) }
+            executeLedger(wire, at)
             return HandledEntry.NOTHING
         }
         if (ledgerOnly) {
@@ -259,6 +259,11 @@ class CommandIntake internal constructor(
         }
         replyCommitted(wire, settlement.committed, next)
         return handledOf(settlement)
+    }
+
+    /** Runs the `wow.ledger.*` record [wire]: its refusal is answered, unless its id is blank ([unkeyed], #8133). */
+    private suspend fun executeLedger(wire: CommandWire, at: LogPosition?) {
+        ledger.execute(wire)?.let { if (unkeyed(wire, at, it) == null) reply(wire, it, null) }
     }
 
     /**

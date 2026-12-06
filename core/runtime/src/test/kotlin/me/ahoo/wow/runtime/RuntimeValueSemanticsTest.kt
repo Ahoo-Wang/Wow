@@ -24,5 +24,7 @@ class RuntimeValueSemanticsTest : ValueSemanticsSpec() {
             "built from initialBackoff and maxBackoff, which equals compares",
         "me.ahoo.wow.runtime.subscription.SystemicFailureOptions#probes" to
             "built from initialBackoff and maxBackoff, which equals compares",
+        "me.ahoo.wow.runtime.cluster.ReplyTo#execution" to
+            "built from context, subscription, ref and version, which equals compares",
     )
 }
