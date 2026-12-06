@@ -406,6 +406,35 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
     await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
   });
 
+  it('replays nothing it did not draw: an unknown add retried elsewhere into a refusal is drawn again, not sent', async () => {
+    const { engine, store, answers } = engineWith();
+    const { user, dialog } = await openDialog(engine);
+    answers.push('lost');
+    await user.click(button(dialog, 'Daily'));
+    const daily = row(dialog, 'board-1');
+    await within(daily).findByRole('button', { name: 'Try again' });
+    const [unknown] = engine.pendingWrites().values();
+
+    // Another entrance retries it, and the store refuses it this time; the
+    // dialog has not drawn again since.
+    answers.push('forbidden');
+    await engine.retryWrite({ id: unknown!.requestId }).catch(() => null);
+    expect(engine.pendingWrites().get(unknown!.requestId)?.kind).toBe(
+      'rejected',
+    );
+    const sends = vi.mocked(store.save).mock.calls.length;
+    await user.click(within(daily).getByRole('button', { name: 'Try again' }));
+
+    // Drawn again from the ledger: the refusal is said, then let go, and
+    // the refused add is not sent again.
+    expect(
+      await within(daily).findByText('You may not write to this view.'),
+    ).toBeTruthy();
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+    expect(vi.mocked(store.save).mock.calls.length).toBe(sends);
+    expect(screen.queryByText('Added to “Daily”')).toBeNull();
+  });
+
   it('keeps saying in the header that an add failed while another add of the view is still unknown', async () => {
     const { engine, answers } = engineWith();
     const { user, dialog } = await openDialog(engine);

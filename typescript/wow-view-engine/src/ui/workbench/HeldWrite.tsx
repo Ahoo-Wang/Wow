@@ -26,10 +26,10 @@ export type HeldAnswer = 'landed' | 'abandoned' | 'again';
  * the write may have landed — and then stops holding it.
  *
  * Nothing is kept here but whether the confirm is showing: the state is the
- * ledger's, read by the dialog at each render. A press on a write the ledger
- * has settled or answered again meanwhile, from another entrance, answers
- * `again`, which redraws the dialog from the ledger as it is now: a retry
- * because the engine refuses it, an abandon before it is sent.
+ * ledger's, read by the dialog at each render. Either press acts only on the
+ * very state drawn: on a write the ledger has settled or answered again
+ * meanwhile, from another entrance, it sends nothing and answers `again`,
+ * and the dialog draws what the ledger holds now.
  */
 export function HeldWrite({
   engine,
@@ -49,7 +49,13 @@ export function HeldWrite({
   const [busy, setBusy] = useState(false);
   const id = state.requestId;
 
+  // Whether the ledger still holds the very state drawn (#8104).
+  const drawn = () => engine.pendingWrites().get(id) === state;
+
   const retry = () => {
+    // A write retried into another answer since is not replayed: the store
+    // may have refused it, and only the dialog drawing it says so.
+    if (!drawn()) return onAnswered('again');
     setBusy(true);
     engine.retryWrite({ id }).then(
       () => {
@@ -67,7 +73,7 @@ export function HeldWrite({
     // Only the very state drawn: one retried into another answer through
     // another entrance since is drawn again from the ledger instead.
     // The engine refuses nothing it holds, so the very state drawn goes.
-    if (engine.pendingWrites().get(id) !== state) return onAnswered('again');
+    if (!drawn()) return onAnswered('again');
     engine.abandonWrite({ id });
     onAnswered('abandoned');
   };
