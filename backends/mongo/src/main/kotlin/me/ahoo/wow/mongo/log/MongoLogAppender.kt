@@ -171,7 +171,7 @@ internal class MongoLogAppender(
         lastSequences.remove(stream.ref)
         val reason = if (outcome is AppendOutcome.Unknown) GAP_UNKNOWN else GAP_FAILED
         placeholders.fill(collection, partition, sequence, reason, deadline)
-        return if (outcome is AppendOutcome.Conflict) duplicateOr(collection, stream, outcome, deadline) else outcome
+        return outcome
     }
 
     /**
@@ -195,8 +195,8 @@ internal class MongoLogAppender(
     }
 
     /**
-     * The outcome of [stream]'s insert that failed with [failure]. A duplicate key is a conflict or a duplicate
-     * request; a document beyond the size limit is refused; a failure that surely applied nothing
+     * The outcome of [stream]'s insert that failed with [failure]. A duplicate key is a conflict, a duplicate request
+     * or unknown ([keyRefused]); a document beyond the size limit is refused; a failure that surely applied nothing
      * ([MongoFailures.wroteNothing]) is thrown, so the command is answered with the storage error and compensated; any
      * other is unknown, since a retry's refusal may hide an attempt that was applied (#8079): the kernel answers it by
      * what the log holds at the stream's version.
@@ -211,12 +211,55 @@ internal class MongoLogAppender(
             MongoFailures.isTooLarge(failure) -> AppendOutcome.Rejected(failure)
             !failure.isDuplicateKey() ->
                 if (MongoFailures.wroteNothing(failure)) throw failure else unknown(collection, failure)
-            failure.message.orEmpty().contains(REQUEST_KEY) ->
-                lookups.requestIn(collection, stream.ref, stream.requestId, deadline)
-                    ?.let { AppendOutcome.AlreadyCommitted(it) } ?: AppendOutcome.Unknown(failure)
-
-            else -> AppendOutcome.Conflict(lookups.currentVersion(collection, stream.ref, deadline))
+            else -> keyRefused(failure, collection, stream, deadline)
         }
+
+    /**
+     * The outcome of [stream]'s insert that a key refused ([failure]): the request's committed stream when the request
+     * key refused it, else unknown; [versionRefused]'s when the version key did. A lookup that fails, whatever the
+     * failure, is unknown, never thrown: what holds the key may be this request's own stream, an attempt the driver's
+     * retry hid, which compensating would undo (#8152).
+     */
+    private fun keyRefused(
+        failure: MongoException,
+        collection: AggregateCollection,
+        stream: EventStreamRecord,
+        deadline: AppendDeadline,
+    ): AppendOutcome = try {
+        if (failure.message.orEmpty().contains(REQUEST_KEY)) {
+            lookups.requestIn(collection, stream.ref, stream.requestId, deadline)
+                ?.let { AppendOutcome.AlreadyCommitted(it) } ?: AppendOutcome.Unknown(failure)
+        } else {
+            versionRefused(collection, stream, failure, deadline)
+        }
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Whatever failed, the key's holder may be the request's own stream.
+        lookup: RuntimeException,
+    ) {
+        AppendOutcome.Unknown(lookup)
+    }
+
+    /**
+     * The outcome of [stream]'s insert that its version key refused ([refusal]). When a majority shows the version
+     * taken, a conflict, or the request's committed stream ([duplicateOr]). Else what took it is only on the primary,
+     * which one read as it stands tells ([MongoLogLookups.heldOnPrimary]): unknown when that is [stream]'s request at
+     * its version, an attempt a retry hid or its own stream not yet in a majority; a conflict, as before, when it is
+     * not, since the insert then wrote nothing whether or not what took it is kept (#8152). That read never answers a
+     * commit: what the primary alone holds may be rolled back. A lookup's failure is thrown, and each caller
+     * answers it unknown ([keyRefused], the group's refusals): never compensated.
+     */
+    fun versionRefused(
+        collection: AggregateCollection,
+        stream: EventStreamRecord,
+        refusal: MongoException,
+        deadline: AppendDeadline,
+    ): AppendOutcome {
+        val current = lookups.currentVersion(collection, stream.ref, deadline)
+        if (current < stream.version && lookups.heldOnPrimary(collection, stream, deadline)) {
+            return AppendOutcome.Unknown(refusal)
+        }
+        return duplicateOr(collection, stream, AppendOutcome.Conflict(current), deadline)
+    }
 
     /**
      * [failure], which may hide an applied attempt of an insert into [collection], as an unknown outcome; a refusal for

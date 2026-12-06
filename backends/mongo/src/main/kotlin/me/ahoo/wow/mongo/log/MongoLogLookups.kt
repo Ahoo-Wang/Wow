@@ -13,24 +13,29 @@
 
 package me.ahoo.wow.mongo.log
 
+import com.mongodb.ReadConcern
+import com.mongodb.ReadPreference
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.model.Filters
+import com.mongodb.client.model.Projections
 import com.mongodb.client.model.Sorts
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.AGGREGATE_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.FACTS
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.TENANT_ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.mongo
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import org.bson.Document
 import org.bson.conversions.Bson
 
 /**
  * Where an aggregate's streams are in its log collection: its partition, the filter of its streams (over the version
- * key), its current version and the stream of a request.
+ * key), its current version, the stream of a request and whether the primary holds a stream not yet in a majority.
  */
 internal class MongoLogLookups(private val partitions: Int, private val documents: MongoLogDocuments) {
     fun partitionOf(ref: AggregateRef): Int = Partitioner.partitionOf(ref, partitions)
@@ -67,6 +72,24 @@ internal class MongoLogLookups(private val partitions: Int, private val document
     fun currentVersion(collection: AggregateCollection, ref: AggregateRef, deadline: AppendDeadline): Int =
         deadline.of(collection.committed).find(refFilter(ref)).sort(Sorts.descending(VERSION)).limit(1).first()
             ?.getInteger(VERSION) ?: 0
+
+    /**
+     * Whether the primary, as it stands (`local`), holds [stream]'s request at [stream]'s version: one read of its
+     * version key's slot within [deadline]. A majority read may not show it yet; a failure is thrown.
+     */
+    fun heldOnPrimary(collection: AggregateCollection, stream: EventStreamRecord, deadline: AppendDeadline): Boolean =
+        deadline.of(collection.log.withReadConcern(ReadConcern.LOCAL).withReadPreference(ReadPreference.primary()))
+            .find(
+                Filters.and(
+                    Filters.eq(PARTITION, partitionOf(stream.ref)),
+                    Filters.eq(AGGREGATE_ID, stream.ref.id),
+                    Filters.eq(TENANT_ID, stream.ref.tenantId),
+                    Filters.eq(VERSION, stream.version),
+                    Filters.eq(REQUEST_ID, stream.requestId),
+                ),
+            )
+            .projection(Projections.include(ID))
+            .first() != null
 
     /**
      * The streams of [ref]. The version key is a partial index over the documents with a version, so
