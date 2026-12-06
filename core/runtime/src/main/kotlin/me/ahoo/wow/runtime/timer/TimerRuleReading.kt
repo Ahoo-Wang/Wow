@@ -50,7 +50,8 @@ internal class TimerRuleReading(private val loop: TimerLoop) {
      * What [timer]'s rule says of sending it at [now], all of it computed before the claim: its slot caught up
      * ([ScheduleSlots.caughtUp]), whether that slot expired, and the slot after it ([ScheduleSlots.afterFired]), which
      * an expired slot moves on to and a sent one of a rule that catches up moves on to as it is. These are the
-     * computations a send of this timer needs, the last of them made before the send instead of after it.
+     * computations a send of this timer needs, all made before the send; a sent slot of a coalescing rule still steps
+     * once more after the send ([nextOf]), and falls back on the slot after it read here only should that step fail.
      */
     fun slotsOf(timer: Timer, now: Long): Slots {
         val current = ScheduleSlots.caughtUp(timer, now)

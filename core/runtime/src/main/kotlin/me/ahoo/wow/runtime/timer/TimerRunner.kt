@@ -90,17 +90,19 @@ import kotlin.time.TimeSource
  * cannot be read. A stored rule that fails there (an expression or a time zone this node does not read,
  * [UnreadableScheduleRuleException]) is a failed attempt like any technical failure: the timer, claimed first, stays
  * PENDING at its slot as loaded, due again after [TimerOptions.retry]'s backoff, and is parked only once its attempts
- * are spent, with a reason naming its schedule's key and the part that fails. With the defaults that is at most 511 s
- * of backoff from the first attempt to the park (1 + 2 + ... + 256 s; the tenth attempt parks with no wait), a sum of
- * backoffs and not a bound on the time taken (a failed ledger write at the park, or a claim that lapses after a node
- * stops mid-attempt, adds to it), less when the timer already failed attempts: failed sends count toward the same
- * attempts. A node that reads the rule, owning the
- * partition by then (a rolling upgrade), fires it within those attempts with no operator; after the park an
- * operator's [retry] runs them again. Either way the slot as loaded is then sent, or coalesced into a later slot as its
- * rule's misfire says, however old it is: as for any retried slot, [TimerOptions.expiresAfter] is judged from the
- * [Timer.dueAt] the retry set, not from the slot's own time, so the slot expires only when its retry is itself attempted
- * that late; a later slot it is coalesced into is judged from its own time. A timer cancelled or rescheduled since it
- * was loaded fails the claim and is neither retried, parked nor entered in the ledger.
+ * are spent, with a reason naming its schedule's key and the part that fails. With the defaults that is 511 s of
+ * backoff from the first attempt to the park (1 + 2 + ... + 256 s; the tenth attempt parks with no wait), less when the
+ * timer already failed attempts: failed sends count toward the same attempts. It is more when the ledger write at the
+ * park fails, each failure waiting the last attempt's backoff (5 min with the defaults) before that attempt is made
+ * again, or when a node that reads the rule is refused by a busy target, whose refusals wait without spending an
+ * attempt. Nor is it a bound on the time taken: a claim that lapses after a node stops mid-attempt adds to that. A node
+ * that reads the rule, owning the partition by then (a rolling upgrade), fires it within those attempts with no
+ * operator; after the park an operator's [retry] runs them again. Either way the slot as loaded is then sent, or
+ * coalesced into a later slot as its rule's misfire says, however old it is: as for any retried slot,
+ * [TimerOptions.expiresAfter] is judged from the [Timer.dueAt] the retry set, not from the slot's own time, so the slot
+ * expires only when its retry is itself attempted that late; a later slot it is coalesced into is judged from its own
+ * time. A timer cancelled or rescheduled since it was loaded fails the claim and is neither retried, parked nor entered
+ * in the ledger.
  *
  * At least once, applied once: a crash after sending and before writing sends the timer again, and its target finds
  * the request id committed already.
@@ -150,8 +152,10 @@ class TimerRunner(
     }
 
     /**
-     * Sends the PARKED timers of [target] again, due now with their attempts reset, and resolves its ledger entry: an
-     * operator's retry ([resolve]). Any node may call it; the owner of the timers' partition sends them.
+     * Makes the PARKED timers of [target] due again now, their attempts reset, and resolves its ledger entry: an
+     * operator's retry ([resolve]). Any node may call it; the owner of the timers' partition attempts them: a timer
+     * whose rule it cannot read is retried and parked again, one it reads is sent, or coalesced as its rule's misfire
+     * says.
      *
      * @return how many timers were retried.
      */
@@ -481,9 +485,10 @@ class TimerRunner(
      * written PARKED, then the target recorded again. The ledger entry comes first, so a parked timer always has the
      * entry an operator retries or skips it by. A parking cut short leaves at most an entry whose timers are not
      * parked, which a retry or a skip resolves finding none; the timer, still claimed, is attempted again once the
-     * claim lapses, and parked then. The entry is recorded again once the timer may be PARKED, unless the store answered that
-     * the write did not take: an operator's retry or skip of the target may have resolved it meanwhile, having read its
-     * PARKED timers before this one was ([resolve]). A write whose answer was lost may have taken, so it records too.
+     * claim lapses, and parked then. The entry is recorded again once the timer may be PARKED, unless the store
+     * answered that the write did not take: an operator's retry or skip of the target may have resolved it meanwhile,
+     * having read its PARKED timers before this one was ([resolve]). A write whose answer was lost may have taken, so
+     * it records too.
      */
     private suspend fun park(part: Part, timer: Timer, attempts: Int, reason: String, now: Long) {
         val entry = entryOf(timer, reason, now)

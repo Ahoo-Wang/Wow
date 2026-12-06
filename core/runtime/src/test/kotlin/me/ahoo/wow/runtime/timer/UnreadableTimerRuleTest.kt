@@ -161,7 +161,7 @@ class UnreadableTimerRuleTest {
 
     @Test
     fun `an unreadable rule is retried after the timer's back-off and nothing is sent`(): Unit = runBlocking {
-        // Before the bounded retries: parked at the first attempt.
+        // main: the attempt throws before the claim at every poll; nothing is written, sent or parked.
         store.put(timer(ScheduleRule.Cron(MONTHLY, UNKNOWN_ZONE)))
         val loaded = held()
         runner().startPartition(0)
@@ -176,8 +176,8 @@ class UnreadableTimerRuleTest {
     @Test
     fun `a node that reads the rule, taking the timer within its attempts, sends it with no operator`(): Unit =
         runBlocking {
-            // Before the bounded retries: parked at the first attempt on the node that cannot read the zone; the next
-            // owner never sees it PENDING, and only an operator's retry sends it.
+            // main: the node that cannot read the zone writes nothing, and the next owner fires the timer at its next
+            // poll. Here the next owner fires it when its retry is due.
             TogglingZone.known = false
             try {
                 store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID), due = at(FEB)))
@@ -205,7 +205,7 @@ class UnreadableTimerRuleTest {
 
     @Test
     fun `an unreadable rule parks the timer once its attempts are spent, and only once`(): Unit = runBlocking {
-        // Before the bounded retries: parked at the first attempt, its attempts 1.
+        // main: the attempt throws before the claim at every poll, and the timer is never parked.
         val parkings = AtomicInteger()
         val counted = object : TimerStore by store {
             override suspend fun settle(changes: List<TimerChange>): List<Boolean> = store.settle(changes).also { won ->
@@ -494,7 +494,7 @@ class UnreadableTimerRuleTest {
     @Test
     fun `retries on one part of a rule log a WARN at most once a minute, a DEBUG each, and an ERROR at each park`(): Unit =
         runBlocking {
-            // Before the bounded retries: parked at the first attempt, logged at ERROR at most once a minute.
+            // main: an ERROR with the throwable at every poll.
             LoggedEvents.of<TimerRunner>().use { logged ->
                 val time = TestTimeSource()
                 val runner = runner()
@@ -531,7 +531,7 @@ class UnreadableTimerRuleTest {
             }
         }
 
-    // Readable rules fire and settle as on main: the computations before the claim are the ones main made.
+    // Readable rules fire and settle as on main.
 
     @Test
     fun `a timer due once fires and is done`(): Unit = runBlocking {
