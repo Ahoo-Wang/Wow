@@ -19,6 +19,7 @@ import type {
 } from '../../model/index.js';
 import type {
   ConflictChoice,
+  ViewEngine,
   WriteAction,
   WritePayload,
   WriteState,
@@ -67,6 +68,22 @@ export interface WriteOutcomeProps extends ViewWriteCallbacks {
   commands: SaveCommands;
   /** The view's title, so a copy out of a conflict can be offered from it. */
   title: string;
+  /**
+   * The engine whose ledger the conflict a copy came out of is read back
+   * from (`useEngineInReach`); absent for a header a host put together
+   * outside a workbench and a `ViewHost`.
+   */
+  engine?: ViewEngine;
+}
+
+/**
+ * The conflict a copy is being made out of: its request id. The state itself
+ * only where no engine is in reach to read it back from, and then
+ * `commands.abandon` checks it against the ledger before letting it go.
+ */
+interface Copied {
+  id: string;
+  unread?: WriteState;
 }
 
 /**
@@ -108,6 +125,7 @@ const SETTLE_FIRST: ReadonlySet<string> = new Set([
 export function WriteOutcome({
   commands,
   title,
+  engine,
   onSaved,
   onCreated,
   onRenamed,
@@ -116,13 +134,13 @@ export function WriteOutcome({
 }: WriteOutcomeProps) {
   const [confirming, setConfirming] = useState<ConflictChoice | null>(null);
   const [copying, setCopying] = useState(false);
-  // The conflict a copy is being made out of, captured when the dialog opens.
-  // Landing the copy is a write of its own, and from the moment it has an
-  // outcome the runtime reports *that* one — so this captured state is the
-  // only address the original conflict still has. A ref rather than state:
-  // nothing renders from it, and it is read from an effect that must not
-  // cause a render of its own.
-  const original = useRef<WriteState | null>(null);
+  // The conflict a copy is being made out of, by its request id, noted when
+  // the dialog opens. Landing the copy is a write of its own, and from the
+  // moment it has an outcome the runtime reports *that* one — so this id is
+  // the only address the original conflict still has; its state is the
+  // ledger's (#8104). A ref rather than state: nothing renders from it, and
+  // it is read from an effect that must not cause a render of its own.
+  const original = useRef<Copied | null>(null);
   const { write, error, pending } = commands.state;
   // A header write refused because of the outcome on the band (#8104): said
   // under it, and gone with it — the commands drop it once the band settles.
@@ -138,12 +156,18 @@ export function WriteOutcome({
   // strand a write in `engine.pendingWrites()` for the rest of the session.
   // A copy the engine refused before dispatching changes nothing here — the
   // runtime still reports the original, and it stays the user's to answer.
+  // Let go only while the ledger still holds that conflict: one settled
+  // through another entrance meanwhile is over already, and what the band
+  // shows now is drawn from the ledger as it is (#8104).
   useEffect(() => {
-    const held = original.current;
-    if (held === null || write === held) return;
+    const copied = original.current;
+    if (copied === null || write?.requestId === copied.id) return;
     original.current = null;
-    commands.abandon(held);
-  }, [commands, write]);
+    const held = engine
+      ? engine.pendingWrites().get(copied.id)
+      : copied.unread;
+    if (held?.kind === 'conflict') commands.abandon(held);
+  }, [commands, engine, write]);
 
   /**
    * A recovered write lands like the original one would have: a recovered
@@ -205,7 +229,9 @@ export function WriteOutcome({
             reload: () => setConfirming('reload'),
             copy: commands.can.saveAs
               ? () => {
-                  original.current = write;
+                  original.current = engine
+                    ? { id: write.requestId }
+                    : { id: write.requestId, unread: write };
                   setCopying(true);
                 }
               : undefined,

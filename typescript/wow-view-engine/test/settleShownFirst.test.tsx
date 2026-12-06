@@ -25,7 +25,7 @@ import { ViewStoreError } from '../src/index.js';
 import { useOpenView, useSaveCommands } from '../src/react/index.js';
 import { DataWorkbench } from '../src/ui/index.js';
 import { WriteOutcome } from '../src/ui/workbench/WriteOutcome.js';
-import { deferred } from './fixtures.js';
+import { deferred, recordConfig } from './fixtures.js';
 import { engineWith } from './fixtures/hooks.js';
 
 afterEach(cleanup);
@@ -323,5 +323,42 @@ describe('the refusal on screen (#8104)', () => {
         ),
       ).toBeNull(),
     );
+  });
+});
+
+describe('a copy out of the band’s conflict (#8104)', () => {
+  it('lets nothing go once the conflict was settled elsewhere while the copy dialog was open', async () => {
+    const { engine, store } = engineWith();
+    const user = userEvent.setup();
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="orders-1"
+      />,
+    );
+    await screen.findAllByRole('row');
+    // Another reader saved first: the view's own save ends in a conflict.
+    await store.save('orders-1', recordConfig({ pageSize: 30 }), '1', {
+      requestId: 'other',
+    });
+    const runtime = engine.openRuntimes()[0]!;
+    act(() => runtime.edit({ pageSize: 44 }));
+    await act(async () => {
+      await engine.save(runtime).catch(() => null);
+    });
+    await user.click(
+      await screen.findByRole('button', { name: 'Save my copy' }),
+    );
+    await screen.findByRole('dialog');
+    const [conflict] = engine.pendingWrites().values();
+
+    // The host settles it through the engine while the dialog is open.
+    act(() => engine.abandonWrite({ id: conflict!.requestId }));
+    await act(async () => {});
+
+    // Nothing is let go a second time, so nothing is said of a failed one.
+    expect(engine.pendingWrites().size).toBe(0);
+    expect(screen.queryByText('That write is already settled.')).toBeNull();
   });
 });

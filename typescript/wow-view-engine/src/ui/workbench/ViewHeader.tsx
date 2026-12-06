@@ -450,6 +450,7 @@ export function ViewHeader({
       <WriteOutcome
         commands={said}
         title={state.title}
+        engine={engine}
         onSaved={onSaved}
         onCreated={onCreated}
         onRenamed={onRenamed}
