@@ -464,9 +464,14 @@ export function useWorkbench(
         }
       : null,
     // Leaving settles the outcome first, because the runtime it belongs to
-    // is about to go.
+    // is about to go — one the view's own commands left (`sent`), as the
+    // switch does: one the manager sent through the view stays the manager
+    // row's to answer (#8104).
     {
-      onLeave: () => commands.abandon(),
+      onLeave: () => {
+        const write = runtime?.getSnapshot().write;
+        if (write && sent.has(write.requestId)) commands.abandon(write);
+      },
       guardUnload,
       // Saved in place, then left (R2-100): a personal view saved before,
       // that may be saved in place and has nothing in the way of a new

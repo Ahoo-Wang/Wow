@@ -253,6 +253,50 @@ describe('leaving a view that holds a refusal, at the workbench (#8104)', () => 
     expect(engine.pendingWrites().size).toBe(0);
   });
 
+  it('leaves a refusal the manager’s rename left on the view to the manager’s row when the reader confirms leaving their edits', async () => {
+    const { store, engine } = engineOf();
+    const user = userEvent.setup();
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="orders-1"
+      />,
+    );
+    await screen.findAllByRole('row');
+    await manageViews(user);
+    vi.spyOn(store, 'rename').mockRejectedValueOnce(
+      new ViewStoreError('FORBIDDEN', 'not yours'),
+    );
+    await user.click(
+      within(row('Mine')).getByRole('button', { name: 'Rename' }),
+    );
+    const field = within(row('Mine')).getByLabelText(/^Rename /);
+    await user.clear(field);
+    await user.type(field, 'Renamed{Enter}');
+    const refusal = 'You may not write to this view.';
+    await within(screen.getByRole('dialog')).findByText(refusal);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // The view's band holds it too, over edits the reader has not saved.
+    const [open] = engine.openRuntimes();
+    expect(open!.getSnapshot().write?.kind).toBe('rejected');
+    act(() => open!.edit({ pageSize: 44 }));
+
+    await user.click(screen.getByRole('button', { name: /, Switch view$/ }));
+    await user.click(
+      await screen.findByRole('menuitemradio', { name: /Pending orders/ }),
+    );
+    await user.click(await screen.findByRole('button', { name: 'Leave' }));
+    await screen.findByRole('heading', { level: 2, name: 'Pending orders' });
+
+    expect(engine.pendingWrites().size).toBe(1);
+    await manageViews(user);
+    expect(
+      await within(await screen.findByRole('dialog')).findByText(refusal),
+    ).toBeTruthy();
+  });
+
   it('keeps the refusal, on the band too, when the host’s route declines the way back to the board', async () => {
     const { store, engine } = engineOf();
     const user = userEvent.setup();
