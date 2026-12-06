@@ -296,15 +296,17 @@ internal class PostgresLogAppender(
      * - A table gone (`42P01`, [withTable]): the chunk's tables are made sure of again, once, each type whose table
      *   still does not exist is refused ([PostgresTypeRefusals.missingRefusal]: `ddl: none` makes none), and the
      *   others are sent again.
-     *   After a partition at a time committed some, those are appended again and answered AlreadyCommitted.
+     *   After a partition at a time committed some, those are appended again and answered AlreadyCommitted, unless
+     *   the re-check ([PostgresTypeRefusals.refuseIn]) refuses their type, as before.
      * - A privilege refused (`42501`): each type whose table the account may not insert into or read is refused
      *   ([PostgresTypeRefusals.ungrantedRefusal]), and the others are sent again.
      *
      * Every round after the first `42P01`'s sends again only when it refused one more type, so the call ends within
      * the chunk's types. A round that refuses none throws the failure, which the chunk answers as before. Once a
      * partition's statement ran after a definite abort ([AfterCommits]), it may have committed streams of any type:
-     * no type is refused for a grant or a missing table after it, and a `42P01` makes the tables sure of again, once,
-     * with the re-check ([PostgresTypeRefusals.refuseIn]), as before.
+     * no type is refused by [PostgresTypeRefusals.missingRefusal] or [PostgresTypeRefusals.ungrantedRefusal] after it,
+     * and a `42P01` makes the tables sure of again, once, with the re-check ([PostgresTypeRefusals.refuseIn]), as
+     * before.
      */
     private fun appendRefusing(
         connection: Connection,

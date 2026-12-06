@@ -31,9 +31,9 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import javax.sql.DataSource
 
 /**
- * #8088: a refusal of one aggregate type that is definite, found while the store makes sure of the type or at the write,
- * is thrown by an append alone and answered [AppendOutcome.Unwritable] for that type's streams in a group, which commits
- * the other types' streams.
+ * #8088: a refusal of one aggregate type that is definite, found while the store makes sure of the type or at the
+ * write, is thrown by an append alone and answered [AppendOutcome.Unwritable] for that type's streams in a group,
+ * which commits the other types' streams.
  */
 class PostgresTypeRefusalTest : PostgresLogFixtures() {
     @Test
@@ -183,7 +183,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
             val dropping = listOf(ORDER, REFUND).iterator()
             val counted = Statements(PostgresFixture.dataSource) { sql ->
                 if (GROUP_STATEMENT in sql && dropping.hasNext()) {
-                    admin("DROP TABLE ${tables.aggregate(dropping.next()).log}")
+                    execute("DROP TABLE ${tables.aggregate(dropping.next()).log}")
                 }
             }
             val options = PostgresEventLogOptions(ddl = Ddl.NONE)
@@ -197,7 +197,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
             val sent = counted.appends()
             outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $sent")
                 .isEqualTo(listOf("Unwritable", "Unwritable", "Committed"))
-            sent.assert().isEqualTo(listOf(GROUP, GROUP, GROUP))
+            sent.assert().isEqualTo(listOf(KIND_GROUP, KIND_GROUP, KIND_GROUP))
             log.read(group[2].ref).toList().single().version.assert().isEqualTo(1)
             listOf(0, 1).forEach { at ->
                 val alone = assertThrows<IllegalStateException> {
@@ -211,9 +211,9 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
     @Test
     fun `a table dropped under a group with a type refused by its name is made again, the refusal kept`(): Unit =
         runBlocking {
-            // Refund's table is dropped as the group's statement is prepared (42P01): the store makes the tables sure of
-            // again and checks the types again, partition already refused by its name, and the statement sent again
-            // without partition commits the others.
+            // Refund's table is dropped as the group's statement is prepared (42P01): the store makes the tables sure
+            // of again and checks the types again, partition already refused by its name, and the statement sent
+            // again without partition commits the others.
             val context = PostgresFixture.newContext("refused")
             PostgresFixture.log(PARTITIONS, context, listOf(ORDER, REFUND))
             val refundTable = PostgresEventLogTables(context).aggregate(REFUND).log
@@ -221,7 +221,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
             val counted = Statements(PostgresFixture.dataSource) { sql ->
                 if (GROUP_STATEMENT in sql && !dropped) {
                     dropped = true
-                    admin("DROP TABLE $refundTable")
+                    execute("DROP TABLE $refundTable")
                 }
             }
             val log = PostgresEventLog(counted.dataSource, context, PARTITIONS).also { it.createSchema() }
@@ -237,7 +237,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
             val sent = counted.appends()
             outcomes.map { it.javaClass.simpleName }.assert().describedAs("statements $sent")
                 .isEqualTo(listOf("Unwritable", "Committed", "Committed"))
-            sent.assert().isEqualTo(listOf(GROUP, GROUP))
+            sent.assert().isEqualTo(listOf(KIND_GROUP, KIND_GROUP))
             listOf(1, 2).forEach { at -> log.read(group[at].ref).toList().single().version.assert().isEqualTo(1) }
             val alone = assertThrows<IllegalStateException> {
                 runBlocking { log.append(stream(clashing.ref("t", "z"), 1), null) }
@@ -245,13 +245,6 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
             alone.message.assert().contains("would be the log's partition counters table")
             outcomes[0].assertRefusedAs(alone)
         }
-
-    /** Runs [sql] as the admin, on a connection of its own. */
-    private fun admin(sql: String) {
-        PostgresFixture.dataSource.connection.use { connection ->
-            connection.createStatement().use { it.execute(sql) }
-        }
-    }
 
     /**
      * [target] recording each statement its connections prepare, and each plain statement they create; [before] runs
@@ -261,11 +254,11 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
         val sent = ConcurrentLinkedQueue<String>()
         val dataSource: DataSource = proxy(DataSource::class.java, target)
 
-        /** The append statements sent, in order: [GROUP] for a group's of one partition, [ALONE] for a stream's. */
+        /** The append statements sent, in order: [KIND_GROUP] for a group's, [KIND_ALONE] for a stream's. */
         fun appends(): List<String> = sent.mapNotNull { sql ->
             when {
-                GROUP_STATEMENT in sql -> GROUP
-                "WITH current AS" in sql -> ALONE
+                GROUP_STATEMENT in sql -> KIND_GROUP
+                "WITH current AS" in sql -> KIND_ALONE
                 else -> null
             }
         }
@@ -305,10 +298,13 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
         const val CART = "cart"
 
         /** The kinds of append statement [Statements.appends] tells apart. */
-        const val GROUP = "group"
-        const val ALONE = "alone"
+        const val KIND_GROUP = "group"
+        const val KIND_ALONE = "alone"
 
-        /** What the statement of a group of one partition starts with ([PostgresEventLogTables.appendGroup]). */
+        /**
+         * What a group's statement starts with ([PostgresEventLogTables.appendGroup]), and the one across partitions
+         * too: the rows here have one partition.
+         */
         const val GROUP_STATEMENT = "WITH input (ord, branch,"
 
         /** The aggregate whose table would take the counter table's name. */

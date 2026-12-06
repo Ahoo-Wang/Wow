@@ -65,9 +65,9 @@ abstract class PostgresGrantRefusalFixture : PostgresLogFixtures() {
     }
 
     /**
-     * Runs [block] with an account of a schema of its own: the admin made the log and the tables of [tables]' aggregates,
-     * granting each its privileges, and every privilege on the format table, the counters and the registry; the log has
-     * [partitions] partitions.
+     * Runs [block] with an account of a schema of its own: the admin made the log and the tables of [tables]'
+     * aggregates, granting each its privileges, and every privilege on the format table, the counters and the registry;
+     * the log has [partitions] partitions.
      */
     protected fun withAccount(tables: Map<String, String>, partitions: Int = PARTITIONS, block: (Account) -> Unit) {
         val suffix = UUID.randomUUID().toString().replace("-", "").take(SUFFIX_LENGTH)
@@ -127,7 +127,8 @@ abstract class PostgresGrantRefusalFixture : PostgresLogFixtures() {
         /** The rows of [aggregate]'s log table, as the admin reads them. */
         fun rows(aggregate: String): Int = query("SELECT count(*) FROM $schema.${logOf(aggregate)}") { it.getInt(1) }
 
-        private fun <T> query(sql: String, read: (java.sql.ResultSet) -> T): T =
+        /** [read] of the first row of [sql], run as the admin. */
+        fun <T> query(sql: String, read: (java.sql.ResultSet) -> T): T =
             PostgresFixture.dataSource.connection.use { connection ->
                 connection.createStatement().use { statement ->
                     statement.executeQuery(sql).use { rows ->

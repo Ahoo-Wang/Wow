@@ -29,10 +29,10 @@ import org.junit.jupiter.api.assertThrows
 /**
  * #8088 on PostgreSQL across partitions, for a store's account that lacks a grant: a group across partitions, bound
  * as a values list or as arrays, refuses the type whose table the account may not insert into, and the others commit
- * in each partition. After a definite abort, appended a partition at a time, a type is refused for a grant or a
- * missing table only while no partition's statement of the chunk ran. Once one ran, it may have committed streams of
- * any type: a `42501` leaves the chunk unknown, and a `42P01` makes the tables sure of again and sends again, with
- * the re-check of each type as before.
+ * in each partition. After a definite abort, appended a partition at a time, a type is refused for a lacking grant
+ * or a table that still does not exist only while no partition's statement of the chunk ran. Once one ran, it may
+ * have committed streams of any type: a `42501` leaves the chunk unknown, and a `42P01` makes the tables sure of
+ * again and sends again, with the re-check of each type as before.
  *
  * The groups of one partition are [PostgresTypeGrantRefusalTest]'s; the account each test acts as is
  * [PostgresGrantRefusalFixture]'s.

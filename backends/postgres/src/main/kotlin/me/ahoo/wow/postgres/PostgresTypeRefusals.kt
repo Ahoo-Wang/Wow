@@ -129,8 +129,8 @@ internal class PostgresTypeRefusals(
         if (exists) return null
         return IllegalStateException(
             "The log table ${table.base} of the aggregate ${type.name} in ${type.context} does not exist, and the " +
-                "store did not create it: PostgreSQL refused the append, which wrote nothing. Create the table first, " +
-                "or open the log under ddl auto."
+                "store did not create it: PostgreSQL refused the append, which wrote nothing. Create the table " +
+                "first, or open the log under ddl auto."
         )
     }
 

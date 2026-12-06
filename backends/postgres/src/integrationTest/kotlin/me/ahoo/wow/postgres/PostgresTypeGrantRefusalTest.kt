@@ -438,19 +438,11 @@ class PostgresTypeGrantRefusalTest : PostgresGrantRefusalFixture() {
     }
 
     /** The columns of [aggregate]'s log table, quoted and separated by commas, as the admin reads them. */
-    private fun Account.columns(aggregate: String): String =
-        PostgresFixture.dataSource.connection.use { connection ->
-            connection.createStatement().use { statement ->
-                statement.executeQuery(
-                    "SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) " +
-                        "FROM information_schema.columns WHERE (quote_ident(table_schema) || '.' || " +
-                        "quote_ident(table_name))::regclass = '$schema.${logOf(aggregate)}'::regclass"
-                ).use { rows ->
-                    rows.next()
-                    rows.getString(1)
-                }
-            }
-        }
+    private fun Account.columns(aggregate: String): String = query(
+        "SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) " +
+            "FROM information_schema.columns WHERE (quote_ident(table_schema) || '.' || " +
+            "quote_ident(table_name))::regclass = '$schema.${logOf(aggregate)}'::regclass"
+    ) { it.getString(1) }
 
     /** [target], whose connections run [before] when a statement reading the table grants is prepared. */
     private fun onGrantRead(target: DataSource, before: () -> Unit): DataSource =
