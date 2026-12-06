@@ -26,10 +26,11 @@ export type HeldAnswer = 'landed' | 'abandoned' | 'again';
  * the write may have landed — and then stops holding it.
  *
  * Nothing is kept here but whether the confirm is showing: the state is the
- * ledger's, read by the dialog at each render. Either press acts only on the
- * very state drawn: on a write the ledger has settled or answered again
- * meanwhile, from another entrance, it sends nothing and answers `again`,
- * and the dialog draws what the ledger holds now.
+ * ledger's, read by the dialog at each render. 放弃 acts only on the very
+ * state drawn, 重试 only while the ledger still holds the request without an
+ * answer: on a write the ledger has settled or answered meanwhile, from
+ * another entrance, either sends nothing and answers `again`, and the dialog
+ * draws what the ledger holds now.
  */
 export function HeldWrite({
   engine,
@@ -54,8 +55,10 @@ export function HeldWrite({
 
   const retry = () => {
     // A write retried into another answer since is not replayed: the store
-    // may have refused it, and only the dialog drawing it says so.
-    if (!drawn()) return onAnswered('again');
+    // may have refused it, and only the dialog drawing it says so. One that
+    // got no answer again is still what the line says, and is replayed.
+    if (engine.pendingWrites().get(id)?.kind !== 'unknown')
+      return onAnswered('again');
     setBusy(true);
     engine.retryWrite({ id }).then(
       () => {

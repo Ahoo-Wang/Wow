@@ -435,6 +435,31 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
     expect(screen.queryByText('Added to “Daily”')).toBeNull();
   });
 
+  it('replays on the first press an unknown add retried elsewhere into another unknown', async () => {
+    const { engine, store, answers } = engineWith();
+    const { user, dialog } = await openDialog(engine);
+    answers.push('lost');
+    await user.click(button(dialog, 'Daily'));
+    const daily = row(dialog, 'board-1');
+    await within(daily).findByRole('button', { name: 'Try again' });
+    const [unknown] = engine.pendingWrites().values();
+
+    // Another entrance retries it, and it gets no answer again; the dialog
+    // has not drawn again since, and what it shows reads the same.
+    answers.push('lost');
+    await engine.retryWrite({ id: unknown!.requestId }).catch(() => null);
+    const again = engine.pendingWrites().get(unknown!.requestId);
+    expect(again?.kind).toBe('unknown');
+    expect(again).not.toBe(unknown);
+    const sends = vi.mocked(store.save).mock.calls.length;
+    await user.click(within(daily).getByRole('button', { name: 'Try again' }));
+
+    // The one press replays the request the ledger still holds unanswered.
+    expect(await screen.findByText('Added to “Daily”')).toBeTruthy();
+    expect(vi.mocked(store.save).mock.calls.length).toBe(sends + 1);
+    expect(engine.pendingWrites().size).toBe(0);
+  });
+
   it('keeps saying in the header that an add failed while another add of the view is still unknown', async () => {
     const { engine, answers } = engineWith();
     const { user, dialog } = await openDialog(engine);
