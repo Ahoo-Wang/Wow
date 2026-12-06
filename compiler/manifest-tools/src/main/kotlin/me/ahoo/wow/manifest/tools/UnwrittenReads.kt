@@ -230,10 +230,9 @@ internal object UnwrittenReads {
         private val ownReads = HashMap<Class<*>, OwnRead>()
         private val declaredWrites = HashMap<JavaType, Map<String, BeanProperty>>()
 
-        // The declared types' values whose models the walk is in ([modelAt]), each type, or the class of one whose
-        // arguments grow at each level ([GrowingTypes]): that writes a deeper one of its class, which the walk goes into
-        // no further.
-        private val declaredModels = HashSet<Pair<Class<*>, JavaType?>>()
+        // The declared types whose values' models the walk is in ([modelAt]), outermost first: it goes into none again,
+        // nor, of a class whose arguments grow at each level ([GrowingTypes]), a deeper one ([DeeperTypes]).
+        private val declaredTypes = ArrayList<JavaType>()
         private val writing = StateJson.mapper._serializationContext()
         private val reading = writer.reader._deserializationContext()
         private val lookups = WrittenLookups(StateJson.mapper, writer.reader, writing, reading)
@@ -352,12 +351,13 @@ internal object UnwrittenReads {
             }
         }
 
-        /** [type]'s own model, walked at [path] once on the way down ([declaredModels]). */
+        /** [type]'s own model, walked at [path] once on the way down ([declaredTypes]). */
         private fun modelAt(type: JavaType, path: String) {
-            val bound = type.rawClass to type.takeUnless { growing.isGrowing(type.rawClass) }
-            if (declaredModels.add(bound)) {
+            val grows = growing.isGrowing(type.rawClass)
+            if (declaredTypes.none { it == type || grows && DeeperTypes.isAtLeast(type, it) }) {
+                declaredTypes += type
                 walk(models.of(type, StateJson.mapper, writer.reader), path)
-                declaredModels.remove(bound)
+                declaredTypes.removeAt(declaredTypes.lastIndex)
             }
         }
 

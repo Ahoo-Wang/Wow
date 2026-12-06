@@ -232,12 +232,13 @@ class UnwrittenReadsCorpusAxesTest {
                 Row(UcHoldsFlatConflict::class.java, it, listOf("THROWS DatabindException"), emptyList()),
                 // The declared type writes a type whose arguments grow at each level twice, beside itself, over two
                 // arguments: `main`'s walk overflowed its stack, as on `UnwrittenReadsModelTest`'s growing types; the walk
-                // into that type's model stops at its class on the way down only, and goes into it again beside.
+                // goes into a type of that class that names a class it did not (`List`) and stops at a deeper one, on the
+                // way down only, and goes into it again beside.
                 Row(
                     UcHoldsGrowPair::class.java,
                     it,
                     listOf("THROWS StackOverflowError"),
-                    listOf("held.first.value.pin, $KNOCK", "held.second.value.pin, $PLAIN"),
+                    listOf("held.first.next.value[].pin, $KNOCK", "held.second.next.value[].pin, $PLAIN"),
                 ),
                 // The builder's own ignoral, which Jackson's builder deserializer reads: `main` refused a value Jackson
                 // never reads (a false refusal removed).
@@ -356,6 +357,13 @@ class UnwrittenReadsCorpusAxesTest {
                         it,
                         emptyList(),
                         listOf("held.link.value.pin, $KNOCK", "held.link.next.value.pin, $PLAIN")
+                    ),
+                    // The class read as writes no `next`, which only the declared type's growing type writes.
+                    Row(
+                        UcHoldsGrowPair::class.java,
+                        it,
+                        emptyList(),
+                        listOf("held.first.value.pin, $KNOCK", "held.second.value.pin, $PLAIN")
                     ),
                     // The class read as narrows the getter, or its type argument: the `Knock` it writes and reads.
                     Row(UcHoldsKnockNarrow::class.java, it, emptyList(), listOf("held.knock.pin, $KNOCK")),

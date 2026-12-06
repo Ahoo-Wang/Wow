@@ -1,0 +1,61 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import tools.jackson.databind.annotation.JsonDeserialize
+
+// The comparison corpus's axes of UnwrittenReadsCorpusBoundTest: where the walk below a value read `as` another class
+// stops, the declared type writing a type of its own class again. A generic type whose arguments grow through what its
+// reader reads only, which `main`'s walk of what is written finished, against one whose arguments grow through what its
+// writer writes (`UcGrowFace`), which `main`'s did not: each held directly, in a list, and below another declared type
+// (`UcHoldsGrowPair`).
+// `Knock` reads a constructor parameter (`pin`) no getter writes, `Plain` one too.
+
+/**
+ * A generic interface whose arguments grow through what its reader reads (`deeper`, a getter its reader keeps), which
+ * its writer leaves out, read as a class that does not grow; its getter writes it over a fixed other argument.
+ */
+@JsonDeserialize(`as` = UcReadGrowCard::class)
+@JsonIgnoreProperties(value = ["deeper"], allowSetters = true)
+interface UcReadGrowFace<T> {
+    val value: T
+    val next: UcReadGrowFace<UnwrittenReadsTest.Plain>?
+    val deeper: UcReadGrowFace<List<T>>?
+}
+
+@JsonIgnoreProperties("deeper")
+class UcReadGrowCard<T>(override val value: T, override val next: UcReadGrowFace<UnwrittenReadsTest.Plain>?) :
+    UcReadGrowFace<T> {
+    override val deeper: UcReadGrowFace<List<T>>?
+        get() = null
+}
+
+class UcHoldsReadGrow(val sku: String, val held: UcReadGrowFace<UnwrittenReadsTest.Knock>)
+
+class UcHoldsReadGrows(val sku: String, val held: List<UcReadGrowFace<UnwrittenReadsTest.Knock>>)
+
+@JsonDeserialize(`as` = UcReadGrowOuterImpl::class)
+abstract class UcReadGrowOuter {
+    abstract val link: UcReadGrowFace<UnwrittenReadsTest.Knock>
+}
+
+class UcReadGrowOuterImpl(override val link: UcReadGrowFace<UnwrittenReadsTest.Knock>) : UcReadGrowOuter()
+
+class UcHoldsReadGrowOuter(val sku: String, val held: UcReadGrowOuter)
+
+/** The fixtures' type whose arguments grow through what its writer writes (`UcGrowFace`), held directly, in a list. */
+class UcHoldsGrowFace(val sku: String, val held: UcGrowFace<UnwrittenReadsTest.Knock>)
+
+class UcHoldsGrowFaces(val sku: String, val held: List<UcGrowFace<UnwrittenReadsTest.Knock>>)
