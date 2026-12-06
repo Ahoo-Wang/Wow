@@ -53,7 +53,7 @@ import {
   resumableQueryRows,
   type Positioned,
   type StreamResumeOptions,
-} from './streams.js';
+} from './queryStreams.js';
 
 /** How a list is streamed: the request's options, and how it resumes. */
 export interface StreamOptions extends RequestOptions {
