@@ -41,5 +41,6 @@ export const headerMessages = {
     'Someone else saved this dashboard first, so the view was not added. Try again.',
   'label.board-pick.abandon':
     'This add may already have landed on “{board}”. Abandon it anyway?',
+  'label.board-pick.unlisted': 'A dashboard you can no longer open',
   'label.editor.pending': '{count} not applied',
 } satisfies Record<string, string>;

@@ -180,10 +180,13 @@ function useHeldAdds(open: boolean, boards: readonly DashboardChoice[] | null) {
     });
   // Boards the list no longer offers — the reader lost them, their list
   // failed, they were deleted — whose adds this opening still has to say.
+  // Nothing names them: the add's payload carries no title, and the id is
+  // no name a reader knows.
   const listed = new Set(boards?.map(board => board.id));
+  const title = messages.label('label.board-pick.unlisted');
   const unlisted = [...new Set([...(held?.keys() ?? []), ...drawn.keys()])]
     .filter(id => !listed.has(id))
-    .map(id => ({ id, title: id, definitionId: '', definitionTitle: '' }));
+    .map(id => ({ id, title, definitionId: '', definitionTitle: '' }));
   return { ledger, rowOf, forget, redraw, unlisted };
 }
 

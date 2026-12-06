@@ -3889,6 +3889,7 @@ const enCatalogue: {
     'label.board-pick.added': string;
     'label.board-pick.conflict': string;
     'label.board-pick.abandon': string;
+    'label.board-pick.unlisted': string;
     'label.editor.pending': string;
     'label.save.save': string;
     'label.save.apply-and-save': string;

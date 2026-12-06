@@ -545,7 +545,7 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
     );
   });
 
-  it('draws this view’s held adds on boards the list no longer offers, named by id', async () => {
+  it('draws this view’s held adds on boards the list no longer offers, named as one the reader can no longer open', async () => {
     const { engine, store, answers } = engineWith();
     answers.push('forbidden', 'lost');
     await engine.addToDashboard('board-2', 'orders-1').catch(() => null);
@@ -564,14 +564,17 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
     const gone = row(dialog, 'board-2');
 
     expect(within(dialog).queryByRole('button', { name: 'Weekly' })).toBeNull();
-    expect(gone.textContent).toContain('board-2');
+    expect(gone.textContent).toContain('A dashboard you can no longer open');
+    expect(gone.textContent).not.toContain('board-2');
     expect(
       await within(gone).findByText('You may not write to this view.'),
     ).toBeTruthy();
     await waitFor(() => expect(engine.pendingWrites().size).toBe(1));
     await user.click(within(gone).getByRole('button', { name: 'Abandon' }));
     expect(
-      within(gone).getByText(/may already have landed on “board-2”/),
+      within(gone).getByText(
+        'This add may already have landed on “A dashboard you can no longer open”. Abandon it anyway?',
+      ),
     ).toBeTruthy();
     await user.click(within(gone).getByRole('button', { name: 'Abandon' }));
     expect(engine.pendingWrites().size).toBe(0);
