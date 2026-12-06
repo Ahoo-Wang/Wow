@@ -13,9 +13,11 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
+import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonSerialize
@@ -27,7 +29,8 @@ import tools.jackson.databind.util.StdConverter
 // unwrapped value is declared (by the class read as only, by the declared type only, by both); how the class read as
 // overrides a getter the declared type writes (with a converter, with a serializer of its own, renamed, adding a
 // subtype listing; ignored and plain: `UcHoldsKnockIgnored`, `UcHoldsKnockAbstract`), and the declared type's listing
-// where the class read as ignores the getter; the declared type's own generic values, by their type's arguments.
+// where the class read as ignores the getter, and on its containers; the declared type's own generic values, by their
+// type's arguments.
 // `Knock` reads a constructor parameter (`pin`) no getter writes, `Plain` one too.
 
 /** A box of a `Knock`, unwrapped where a class holds it so: its `knock` written in that class's place. */
@@ -98,7 +101,7 @@ class UcHoldsWrapFlat(val sku: String, val held: UcWrapFlat)
 
 // How the class read as overrides a getter the declared type writes: with a converter, with a serializer of its own,
 // renamed, adding a subtype listing the declared type's getter does not have; and the declared type's own listing,
-// where the class read as ignores the getter.
+// where the class read as ignores the getter, and of a list's elements and a map's values.
 
 /** Writes a `Knock` as its note alone. */
 class UcKnockNote : StdConverter<UnwrittenReadsTest.Knock, Map<String, String>>() {
@@ -163,9 +166,31 @@ class UcPurseIgnoredImpl(val number: Int) : UcPurseIgnored() {
 
 class UcHoldsPurseIgnored(val sku: String, val held: UcPurseIgnored)
 
+/** A polymorphic type that names no subtype itself, each of whose subtypes holds a value of another class. */
+@JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
+abstract class UcPouch
+
+class UcPouchKnock(val knock: UnwrittenReadsTest.Knock) : UcPouch()
+
+class UcPouchPlain(val plain: UnwrittenReadsTest.Plain) : UcPouch()
+
+/** The declared type's getters list a subtype each, of a list's elements and of a map's values. */
+@JsonDeserialize(`as` = UcPouchesImpl::class)
+abstract class UcPouches {
+    @get:JsonSubTypes(JsonSubTypes.Type(UcPouchKnock::class))
+    abstract val list: List<UcPouch>
+
+    @get:JsonSubTypes(JsonSubTypes.Type(UcPouchPlain::class))
+    abstract val map: Map<String, UcPouch>
+}
+
+class UcPouchesImpl(override val list: List<UcPouch>, override val map: Map<String, UcPouch>) : UcPouches()
+
+class UcHoldsPouches(val sku: String, val held: UcPouches)
+
 // The declared type's own generic values, by their type's arguments: one generic interface held over two arguments and
 // read `as` a class of none, so each holds the same object; one that writes itself over another, fixed, argument, below
-// where another declared type writes it.
+// where another declared type writes it; one whose arguments grow at each level, written twice beside itself.
 
 /** Read `as` a class of no type argument: a value of it over any argument is an object of that one class. */
 @JsonDeserialize(`as` = UcAnyBox::class)
@@ -197,3 +222,34 @@ abstract class UcLinkOuter {
 class UcLinkOuterImpl(override val link: UcLinkFace<UnwrittenReadsTest.Knock>) : UcLinkOuter()
 
 class UcHoldsLinkOuter(val sku: String, val held: UcLinkOuter)
+
+/**
+ * An abstract class whose own getter writes it over a list of its argument, a type whose arguments grow at each level,
+ * read `as` a class that ignores that getter (Jackson's reader of it does not grow).
+ */
+@JsonDeserialize(`as` = UcGrowCard::class)
+abstract class UcGrowFace<T> {
+    abstract val value: T
+    open val next: UcGrowFace<List<T>>?
+        get() = null
+}
+
+class UcGrowCard<T>(override val value: T) : UcGrowFace<T>() {
+    @get:JsonIgnore
+    override val next: UcGrowFace<List<T>>?
+        get() = null
+}
+
+/** The declared type writes the growing type twice, beside itself, over two arguments. */
+@JsonDeserialize(`as` = UcGrowPairImpl::class)
+abstract class UcGrowPair {
+    abstract val first: UcGrowFace<UnwrittenReadsTest.Knock>
+    abstract val second: UcGrowFace<UnwrittenReadsTest.Plain>
+}
+
+class UcGrowPairImpl(
+    override val first: UcGrowFace<UnwrittenReadsTest.Knock>,
+    override val second: UcGrowFace<UnwrittenReadsTest.Plain>,
+) : UcGrowPair()
+
+class UcHoldsGrowPair(val sku: String, val held: UcGrowPair)

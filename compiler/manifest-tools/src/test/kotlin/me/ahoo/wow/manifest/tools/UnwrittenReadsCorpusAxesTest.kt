@@ -149,6 +149,15 @@ class UnwrittenReadsCorpusAxesTest {
                 // the class read as inherits the listing or ignores the getter.
                 Row(UcHoldsPurseListed::class.java, it, listOf("held.purse<UrNote>.knock.pin, $KNOCK")),
                 Row(UcHoldsPurseIgnored::class.java, it, listOf("held.purse<UrNote>.knock.pin, $KNOCK")),
+                // The same listing on a list's elements and on a map's values.
+                Row(
+                    UcHoldsPouches::class.java,
+                    it,
+                    listOf(
+                        "held.list[]<UcPouchKnock>.knock.pin, $KNOCK",
+                        "held.map{}<UcPouchPlain>.plain.pin, $PLAIN",
+                    )
+                ),
                 // The class read as writes the getter by a converter, by a serializer of its own, or under another name:
                 // the declared type's value walked as the type writes it (`STEP_4`).
                 Row(UcHoldsKnockConverted::class.java, it, listOf("held.knock.pin, $KNOCK")),
@@ -206,6 +215,15 @@ class UnwrittenReadsCorpusAxesTest {
 
         private val CHANGED: List<Row> = Writer.entries.flatMap {
             listOf(
+                // The declared type writes a type whose arguments grow at each level twice, beside itself, over two
+                // arguments: `main`'s walk overflowed its stack, as on `UnwrittenReadsModelTest`'s growing types; the walk
+                // into that type's model stops at its class on the way down only, and goes into it again beside.
+                Row(
+                    UcHoldsGrowPair::class.java,
+                    it,
+                    listOf("THROWS StackOverflowError"),
+                    listOf("held.first.value.pin, $KNOCK", "held.second.value.pin, $PLAIN"),
+                ),
                 // The builder's own ignoral, which Jackson's builder deserializer reads: `main` refused a value Jackson
                 // never reads (a false refusal removed).
                 Row(
