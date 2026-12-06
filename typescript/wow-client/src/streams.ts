@@ -57,7 +57,14 @@ const UNNAMED_EVENT = 'message';
  * lost, one that sends data that is no JSON, and one that outlasts its wait and
  * a grace (`CommandClient.stream`) error with a `wow.command.unknown`
  * {@link WowProblemError}, the command's outcome unknown and a retry with its
- * request id safe.
+ * request id safe. A 2xx answer whose content type is not
+ * `text/event-stream`, one JSON document an intermediary or a peer sent
+ * whole, is read whole within the same bound, as the Kotlin client reads it:
+ * a result is the stream's one result, then the stream is whole; a body that
+ * is no JSON, or JSON that is not shaped like a result (the members the
+ * Kotlin client requires, {@link isResultShaped}), errors with
+ * `wow.command.unknown`. So does a real event stream whose
+ * content type did not reach the client: it has to.
  */
 export type CommandResultStream<R = Record<string, unknown>> = ReadableStream<
   CommandResult<R>
@@ -127,13 +134,16 @@ function eventsOf(
  * carries `requestId` (`requestIdOf`), so a retry with the same id is
  * answered as the duplicate of a commit that did happen. An abort of the
  * caller's own signal fails it with the abort's reason, which carries
- * `requestId` too.
+ * `requestId` too. A 2xx answer that is no event stream ({@link isEventStream})
+ * is read whole instead, as one event's data ({@link wholeResult}).
  */
 export function commandResults<R>(
   answer: Answer,
   requestId: string,
   bound: AnswerBound,
 ): CommandResultStream<R> {
+  if (!isEventStream(answer.response))
+    return wholeResult<R>(answer, requestId, bound);
   const reader = eventsOf(
     answer,
     event => event !== END_EVENT,
@@ -198,6 +208,107 @@ export function commandResults<R>(
     },
   });
 }
+
+/**
+ * Whether `response` is a server-sent event stream: its content type is
+ * `text/event-stream`, case ignored, parameters allowed (internal, the one
+ * test of every reader that is given a 2xx answer it asked to be a stream).
+ *
+ * @param response - A 2xx answer to a request that accepts an event stream
+ */
+export function isEventStream(response: Response): boolean {
+  return (response.headers.get('Content-Type') ?? '')
+    .toLowerCase()
+    .startsWith('text/event-stream');
+}
+
+/**
+ * The command's result stream of a 2xx `answer` that is no event stream,
+ * one JSON document sent whole (an intermediary's, a peer's): its body read
+ * whole within `bound`, as the data of one event, with the answer's exact
+ * numbers, as the Kotlin client reads it. A result is the stream's one
+ * result, then the stream is whole. A body lost, or not read within the
+ * bound, a body that is no JSON, and JSON that is not shaped like a result
+ * ({@link isResultShaped}) fail the read with `wow.command.unknown`, carrying
+ * `requestId`; an abort of the caller's own signal with the abort's reason.
+ */
+function wholeResult<R>(
+  answer: Answer,
+  requestId: string,
+  bound: AnswerBound,
+): CommandResultStream<R> {
+  // Read through a reader of its own, so that a cancel reaches the body.
+  const body = answer.response.body?.getReader();
+  return new ReadableStream<CommandResult<R>>({
+    async pull(controller) {
+      let data: unknown;
+      try {
+        data = parseJson(await textOf(body), answer.numbers);
+      } catch (error) {
+        if (bound.abandoned) {
+          rememberRequestId(error, requestId);
+          throw error;
+        }
+        throw unknownOutcome(
+          bound.passed
+            ? `The command's answer did not come whole within ${bound.ms} ms, its wait and a grace: whether it committed is unknown.`
+            : "The command's answer, no event stream, was lost or is no JSON: whether it committed is unknown.",
+          requestId,
+          error,
+        );
+      } finally {
+        bound.clear();
+      }
+      if (!isResultShaped(data))
+        throw unknownOutcome(
+          "The command's answer, no event stream, is no result: whether it committed is unknown.",
+          requestId,
+        );
+      controller.enqueue(data as CommandResult<R>);
+      controller.close();
+    },
+    cancel(reason) {
+      bound.clear();
+      return body?.cancel(reason);
+    },
+  });
+}
+
+/** The whole text `body` reads, UTF-8; none for an answer with no body. */
+async function textOf(
+  body: ReadableStreamDefaultReader<Uint8Array> | undefined,
+): Promise<string> {
+  if (body === undefined) return '';
+  const decoder = new TextDecoder();
+  let text = '';
+  for (;;) {
+    const { done, value } = await body.read();
+    if (done) return text + decoder.decode();
+    text += decoder.decode(value, { stream: true });
+  }
+}
+
+/**
+ * Whether `data` is shaped like a command's result: it holds, of the types
+ * they have, the members the Kotlin client requires to read one
+ * (`CommandResult`'s parameters without a default), so that a gateway's own
+ * JSON (`{"status":"success","data":…}`) is no result here either.
+ */
+function isResultShaped(data: unknown): boolean {
+  if (!isObject(data)) return false;
+  const result = data as Record<string, unknown>;
+  return (
+    ['commandId', 'requestId', 'correlationId', 'status'].every(
+      key => typeof result[key] === 'string',
+    ) &&
+    ['ref', 'hop', 'function'].every(key => isObject(result[key])) &&
+    typeof result.signalTime === 'number'
+  );
+}
+
+/** Whether `value` is a JSON object. */
+const isObject = (value: unknown): boolean =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
  * Why a resumable streamed list ended: `complete` once every

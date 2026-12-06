@@ -24,6 +24,7 @@ import {
   WowHeaders,
   WowProblemError,
 } from '../src/index.js';
+import { isEventStream } from '../src/streams.js';
 import { commandResultOf } from '../src/testing.js';
 import {
   readAll,
@@ -206,5 +207,231 @@ describe('a command stream', () => {
     expect(requestIdOf(failure)).toBe(
       requests[0].headers.get(WowHeaders.REQUEST_ID),
     );
+  });
+
+  describe('answered 2xx with no event stream, one JSON document sent whole (#7894)', () => {
+    const committed = commandResultOf(REF);
+    const rejected = commandResultOf(REF, {
+      status: 'rejected',
+      errorCode: 'BadRequest',
+    } as never);
+    const newer = commandResultOf(REF, {
+      status: 'some-newer-status',
+    } as never);
+    const events = `event:committed\ndata:${JSON.stringify(committed)}\n\n${END}`;
+    /** A body with no content type: bytes set none. */
+    const untyped = (text: string) => new TextEncoder().encode(text);
+
+    /** What the caller gets: the stream's results, or the unknown outcome. */
+    async function answerOf(response: Response): Promise<unknown> {
+      const { requests } = stubFetch(() => response);
+      const outcome = await new CommandClient(client(), {
+        manifest: TEST_MANIFEST,
+      })
+        .stream({
+          command: 'c.a.X',
+          aggregateId: '1',
+          wait: WaitPlan.COMMITTED,
+        })
+        .then(readAll)
+        .catch((error: unknown) => error);
+      if (outcome instanceof WowProblemError) {
+        expect(outcome).toMatchObject({
+          code: 'wow.command.unknown',
+          retry: 'same-request',
+        });
+        expect(requestIdOf(outcome)).toBe(
+          requests[0].headers.get(WowHeaders.REQUEST_ID),
+        );
+        return 'unknown';
+      }
+      return outcome;
+    }
+
+    // [row, content type (null: none), body, what the caller gets]
+    const rows: [string, string | null, BodyInit | null, unknown][] = [
+      [
+        'a result on one line',
+        'application/json',
+        JSON.stringify(committed),
+        [committed],
+      ],
+      [
+        'a result over several lines',
+        'application/json',
+        JSON.stringify(committed, null, 2),
+        [committed],
+      ],
+      [
+        'a result with a charset',
+        'application/json; charset=utf-8',
+        JSON.stringify(committed),
+        [committed],
+      ],
+      [
+        "a rejected result, the stream's last",
+        'application/json',
+        JSON.stringify(rejected),
+        [rejected],
+      ],
+      [
+        'a result of a status this client does not know',
+        'application/json',
+        JSON.stringify(newer),
+        [newer],
+      ],
+      [
+        'a sign-in page',
+        'text/html',
+        '<html><body>Sign in</body></html>',
+        'unknown',
+      ],
+      ['an empty body', 'application/json', '', 'unknown'],
+      ['no body at all', 'application/json', null, 'unknown'],
+      [
+        'a gateway envelope with a string status',
+        'application/json',
+        '{"status":"success","data":{"id":"1"}}',
+        'unknown',
+      ],
+      [
+        'a result without its command id',
+        'application/json',
+        JSON.stringify({ ...committed, commandId: undefined }),
+        'unknown',
+      ],
+      [
+        'a result whose hop is no object',
+        'application/json',
+        JSON.stringify({ ...committed, hop: 'committed' }),
+        'unknown',
+      ],
+      [
+        'a result whose signal time is no number',
+        'application/json',
+        JSON.stringify({ ...committed, signalTime: '1' }),
+        'unknown',
+      ],
+      [
+        'a result whose status is no string',
+        'application/json',
+        JSON.stringify({ ...committed, status: 1 }),
+        'unknown',
+      ],
+      [
+        'a result after a byte order mark',
+        'application/json',
+        `\uFEFF${JSON.stringify(committed)}`,
+        [committed],
+      ],
+      [
+        'a JSON array',
+        'application/json',
+        JSON.stringify([committed]),
+        'unknown',
+      ],
+      ['a JSON string', 'application/json', '"committed"', 'unknown'],
+      ['a JSON null', 'application/json', 'null', 'unknown'],
+      [
+        'an object of another kind',
+        'application/json',
+        '{"type":"x","title":"y"}',
+        'unknown',
+      ],
+      [
+        'an object whose status is no string',
+        'application/json',
+        '{"status":1}',
+        'unknown',
+      ],
+      [
+        'an event stream, case and parameters aside',
+        'Text/Event-Stream; charset=UTF-8',
+        events,
+        [committed],
+      ],
+    ];
+    it.each(rows)('%s (%s)', async (_, type, body, expected) => {
+      const response = new Response(body, {
+        status: 200,
+        headers: type === null ? {} : { 'Content-Type': type },
+      });
+      await expect(answerOf(response)).resolves.toEqual(expected);
+    });
+
+    describe('an event stream whose content type did not reach the client (accepted worse than main)', () => {
+      // main parsed its events and answered them; the head reads it whole, as
+      // Kotlin's client does: its text is no JSON, so the outcome is unknown.
+      it('answers one relabelled text/plain as an unknown outcome', async () => {
+        const response = new Response(events, {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain' },
+        });
+        await expect(answerOf(response)).resolves.toBe('unknown');
+      });
+
+      it('answers one with no content type as an unknown outcome', async () => {
+        const response = new Response(untyped(events), { status: 200 });
+        expect(response.headers.get('Content-Type')).toBeNull();
+        await expect(answerOf(response)).resolves.toBe('unknown');
+      });
+    });
+
+    it('ends the bound of a whole answer once it is read', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        stubFetch(
+          () =>
+            new Response(JSON.stringify(committed), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+        );
+        const results = await new CommandClient(client(), {
+          manifest: TEST_MANIFEST,
+        })
+          .stream({ command: 'c.a.X', aggregateId: '1' })
+          .then(readAll);
+        expect(results).toEqual([committed]);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('cancels the body of a whole answer its reader cancels before it is read', async () => {
+      let cancelled: unknown;
+      const body = new ReadableStream<Uint8Array>({
+        cancel: reason => void (cancelled = reason),
+      });
+      stubFetch(
+        () =>
+          new Response(body, {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      );
+      const stream = await new CommandClient(client(), {
+        manifest: TEST_MANIFEST,
+      }).stream({ command: 'c.a.X', aggregateId: '1' });
+      await stream.cancel('left');
+      await vi.waitFor(() => expect(cancelled).toBe('left'));
+    });
+
+    it('tells an event stream by its content type alone', () => {
+      const of = (type?: string) =>
+        isEventStream(
+          new Response(
+            '',
+            type === undefined ? {} : { headers: { 'Content-Type': type } },
+          ),
+        );
+      expect(of('text/event-stream')).toBe(true);
+      expect(of('text/event-stream;charset=utf-8')).toBe(true);
+      expect(of('TEXT/EVENT-STREAM')).toBe(true);
+      expect(of('application/json')).toBe(false);
+      expect(of('text/plain')).toBe(false);
+      expect(of(undefined)).toBe(false);
+    });
   });
 });

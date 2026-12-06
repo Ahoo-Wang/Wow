@@ -121,6 +121,33 @@ describe('a command bounded by its wait and a grace', () => {
   );
 
   it(
+    'ends a command stream answered with one JSON document that stops after its head at its wait and a grace, as an over-long stream ends, and closes its connection (#7894)',
+    async () => {
+      const { fetcher, received } = await serve((_, response) => {
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        response.write('{"format":1,');
+      });
+      const reader = (
+        await new CommandClient(
+          { fetcher },
+          { manifest: TEST_MANIFEST },
+        ).stream({
+          command: 'c.a.X',
+          aggregateId: '1',
+          wait: WaitPlan.COMMITTED,
+          timeout: WAIT_MS,
+        })
+      ).getReader();
+      const settled = await within(settle(reader.read()), BOUND_MS);
+      expect(settled).not.toBe('pending');
+      expectUnknownOutcome(settled, received[0]?.requestId);
+      expect((settled as WowProblemError).problem.detail).toContain('within');
+      await vi.waitFor(() => expect(received[0]?.closed).toBe(true));
+    },
+    BOUND_MS + 3_000,
+  );
+
+  it(
     'ends a command stream that goes silent after a result at its wait and a grace, as an unknown outcome',
     async () => {
       const { fetcher, received } = await serve((_, response) => {
@@ -299,6 +326,42 @@ describe('an answer lost or unreadable after its head', () => {
     const failure = await pending;
     expect(failure).toBe(left);
     expect(requestIdOf(failure)).toBe(received[0]?.requestId);
+  });
+
+  it("fails a command stream answered with one JSON document with the caller's own abort mid-read, not as an unknown outcome (#7894)", async () => {
+    const { fetcher, received } = await serve((_, response) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.write('{"format":1,');
+    });
+    const abort = new AbortController();
+    const left = new Error('The caller left.');
+    const reader = (
+      await new CommandClient({ fetcher }, { manifest: TEST_MANIFEST }).stream({
+        command: 'c.a.X',
+        aggregateId: '1',
+        signal: abort.signal,
+      })
+    ).getReader();
+    const pending = settle(reader.read());
+    abort.abort(left);
+    const failure = await pending;
+    expect(failure).toBe(left);
+    expect(requestIdOf(failure)).toBe(received[0]?.requestId);
+    await vi.waitFor(() => expect(received[0]?.closed).toBe(true));
+  });
+
+  it('rejects a command stream answered with one JSON document whose connection is lost after its head as an unknown outcome, the loss its cause (#7894)', async () => {
+    const { fetcher, received } = await serve((_, response) => {
+      response.writeHead(200, { 'Content-Type': 'application/json' });
+      response.write('{"format":1,', () => response.socket?.destroy());
+    });
+    const stream = await new CommandClient(
+      { fetcher },
+      { manifest: TEST_MANIFEST },
+    ).stream({ command: 'c.a.X', aggregateId: '1' });
+    const failure = await settle(stream.getReader().read());
+    expectUnknownOutcome(failure, received[0]?.requestId);
+    expect((failure as WowProblemError).cause).toBeDefined();
   });
 
   it("fails a command stream with the caller's own abort mid-read, not as an unknown outcome, and closes its connection", async () => {

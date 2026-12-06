@@ -135,7 +135,12 @@ else with a `WowProblemError`: the RFC 9457 `problem` as written, its
 service sent one. `stream` emits every result after admission, whatever
 its status; a command refused at admission rejects the `stream` call itself
 with a `WowProblemError` whose `result.status` is `rejected`. A stream that
-fails midway errors with the same error, so a `for await` throws it.
+fails midway errors with the same error, so a `for await` throws it. A 2xx
+answer that is not `text/event-stream`, one JSON document a gateway sent
+whole, is read whole, as the Kotlin client reads it: its result is the
+stream's one result; anything else in it errors with `wow.command.unknown`.
+So the stream's content type has to reach the client: an event stream an
+intermediary relabels is read as one document, and errors the same way.
 
 ```ts
 import { FrameworkErrorCodes, WowProblemError } from '@ahoo-wang/wow-client';
