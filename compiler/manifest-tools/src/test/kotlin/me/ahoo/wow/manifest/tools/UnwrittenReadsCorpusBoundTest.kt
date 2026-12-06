@@ -87,6 +87,13 @@ class UnwrittenReadsCorpusBoundTest {
                     it,
                     listOf("held.link.face.value.first.second.pin, $PLAIN", "held.link.face.value.second.pin, $KNOCK")
                 ),
+                // Two types over a variable written beside each other, the second deeper than the first and naming no class
+                // it does not: the first is no longer held once walked, so the second is walked and its `Knock` named.
+                Row(
+                    UcHoldsFacePair::class.java,
+                    it,
+                    listOf("held.first.value.second.pin, $PLAIN", "held.second.value.second.pin, $KNOCK")
+                ),
             )
         }
 

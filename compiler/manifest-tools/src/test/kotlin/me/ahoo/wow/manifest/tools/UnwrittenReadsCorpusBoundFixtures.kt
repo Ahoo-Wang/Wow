@@ -192,3 +192,25 @@ class UcWrapCard<T>(
 ) : UcWrapFace<T>
 
 class UcHoldsWrapFace(val sku: String, val held: UcWrapFace<UcGhostArgument>)
+
+/** A generic interface that writes its one value, read as one class. */
+@JsonDeserialize(`as` = UcValueCard::class)
+interface UcValueFace<T> {
+    val value: T
+}
+
+class UcValueCard<T>(override val value: T) : UcValueFace<T>
+
+/**
+ * A declared type whose getters write a `UcValueFace` over each of its arguments: over `UcGhostFace`'s holder's argument
+ * and fixed argument, the second deeper than the first and naming no class it does not.
+ */
+@JsonDeserialize(`as` = UcFacePairImpl::class)
+interface UcFacePair<A, B> {
+    val first: UcValueFace<A>
+    val second: UcValueFace<B>
+}
+
+class UcFacePairImpl<A, B>(override val first: UcValueFace<A>, override val second: UcValueFace<B>) : UcFacePair<A, B>
+
+class UcHoldsFacePair(val sku: String, val held: UcFacePair<UcGhostArgument, UcGhostFixed>)
