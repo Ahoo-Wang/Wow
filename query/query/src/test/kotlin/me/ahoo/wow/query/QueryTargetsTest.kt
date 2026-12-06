@@ -112,6 +112,50 @@ class QueryTargetsTest {
     }
 
     @Test
+    fun `a reserved target is read whether or not its tenant, the caller's own, travelled with it (#7564)`() {
+        val team = TargetScope.of(TENANT, Scope("(team)"))
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val policy = TenantPolicy.CALLERS.withReserved(listOf(team, shared))
+        val reads = QueryTargets(policy)
+        // (team) of the caller's tenant, named with it (as before) and without it (refused before): the same read.
+        val omitted = TargetScope.of(scope = Scope("(team)"))
+        for (named in listOf(team, omitted)) {
+            val read = reads.of(cart, user, named)
+            listOf(read.tenantId, read.principal, read.targetScope).assert()
+                .isEqualTo(listOf(TENANT, Scope("(team)"), team))
+            reads.admit(user, named)
+            reads.acting(user, named).scope.assert().isEqualTo(Scope("(team)"))
+            reads.recheck(cart, read)
+        }
+        // (shared), which names no tenant, named with the caller's own: read there, the tenant kept as named.
+        val sharedOfTenant = TargetScope.of(TENANT, Scope("(shared)"))
+        val read = reads.of(cart, user, sharedOfTenant)
+        listOf(read.tenantId, read.principal, read.targetScope).assert()
+            .isEqualTo(listOf(TENANT, Scope("(shared)"), sharedOfTenant))
+        reads.recheck(cart, read)
+        // Another tenant's caller does not reach (team) of t-1 by leaving the tenant out: it names its own (team).
+        val stranger = user.copyWith(tenantId = "t-2")
+        refusal { reads.of(cart, stranger, omitted) }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+    }
+
+    @Test
+    fun `a reserved target names its tenant for a type fixed to another, whether or not it travelled (#7564)`() {
+        val team = TargetScope.of(TENANT, Scope("(team)"))
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val reads = QueryTargets(fixed.withReserved(listOf(team, shared)))
+        // Before #7564 the reserved target without its tenant was another scope of no tenant: in the fixed tenant for a
+        // cross-scope caller. It names its tenant now, which the fixed type refuses, as the target written out.
+        for (named in listOf(team, TargetScope.of(scope = Scope("(team)")))) {
+            refusal { reads.of(cart, operator, named) }.errorCode.assert().isEqualTo(QueryErrors.MALFORMED)
+            refusal { reads.of(cart, user, named) }.errorCode.assert().isEqualTo(QueryErrors.MALFORMED)
+        }
+        refusal { reads.of(cart, user, TargetScope.of(TENANT, Scope("(shared)"))) }
+            .errorCode.assert().isEqualTo(QueryErrors.MALFORMED)
+        // (shared) alone names no tenant: read in the fixed tenant, as before.
+        reads.of(cart, user, shared).tenantId.assert().isEqualTo("platform")
+    }
+
+    @Test
     fun `a cross-tenant read is refused while cross-tenant queries are off`() {
         refusal { QueryTargets().of(cart, operator, reads = CrossTenant.ALL) }
             .message.assert().contains("wow.query.allow-cross-tenant")

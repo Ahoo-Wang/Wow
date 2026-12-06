@@ -28,24 +28,47 @@ object KnownDifferences {
     private val OWN_SHARED =
         Admitted(TENANT, owner = "(shared)", space = null, operator = "viewer", TENANT, actedElsewhere = false)
 
+    /** The refusal of a type fixed to warehouse to a target naming acme. */
+    private val FIXED_NAMES_ACME = Refused(
+        FrameworkCodes.COMMAND_MALFORMED,
+        "The tenant of shop.cart is fixed to warehouse; the request names acme.",
+    )
+
+    /** `admin` as owner `(team)` in warehouse, a plain owner there, recorded acting elsewhere. */
+    private val TEAM_IN_WAREHOUSE =
+        Admitted("warehouse", owner = "(team)", space = null, "admin", TENANT, actedElsewhere = true)
+
     private fun listed(row: EntryCase, column: EntryColumn, issue: Int, answer: EntryAnswer) =
         KnownDifference(row.key, column.key, issue, answer)
 
     val ALL: List<KnownDifference<EntryAnswer>> = listOf(
-        // #7564: the Kotlin clients drop a target tenant that is the caller's own before admission compares it, so a
-        // reserved target naming the caller's own tenant is no longer the one reserved.
-        listed(ReservedRows.OWN_TENANT_WITHOUT_REACH, EntryColumn.SERVICE_ROUTE, 7564, ACT_REFUSAL),
-        listed(ReservedRows.OWN_TENANT_WITHOUT_REACH, EntryColumn.SERVICE_ROUTE_OF_CALLER, 7564, ACT_REFUSAL),
-        listed(ReservedRows.OWN_TENANT_WITHOUT_REACH, EntryColumn.NODE_CLIENT, 7564, ACT_REFUSAL),
-        listed(ReservedRows.OWN_TENANT_WITHOUT_REACH, EntryColumn.KOTLIN_CLIENT_USER, 7564, ACT_REFUSAL),
-        listed(ReservedRows.OWN_TENANT_WITHOUT_REACH, EntryColumn.KOTLIN_CLIENT_SERVICE, 7564, ACT_REFUSAL),
-        // #7632: the test DSL's routeCall and aggregate specification always name a tenant in their target, and the
-        // aggregate specification takes no reserved targets, so neither names a target the service reserves.
-        listed(ReservedRows.NO_TENANT_WITHOUT_REACH, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, ACT_REFUSAL),
+        // #7632: the test DSL's aggregate specification always names a tenant in its target and takes no reserved
+        // targets, so it names no target the service reserves.
         listed(ReservedRows.NO_TENANT_WITHOUT_REACH, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, ACT_REFUSAL),
+        listed(ReservedRows.OWN_TENANT_OMITTED_WITHOUT_REACH, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, ACT_REFUSAL),
+        listed(
+            ReservedRows.NO_TENANT_OWN_TENANT_NAMED_WITHOUT_REACH,
+            EntryColumn.TEST_DSL_AGGREGATE_SPEC,
+            7632,
+            ACT_REFUSAL,
+        ),
         listed(ReservedRows.OWN_TENANT_WITHOUT_REACH, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, ACT_REFUSAL),
         listed(PlatformRows.RESERVED_FROM_ANOTHER_TENANT, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, ACT_REFUSAL),
-        // #7632 too: neither keeps a reserved target that is the caller's own tenant and scope, so neither records it.
+        // #7632 too: the routeCall names the caller's own tenant in its target, so a type fixed to another tenant
+        // refuses a target that names a scope alone.
+        listed(IdentityRows.FIXED_OWNER_ONLY, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, FIXED_NAMES_ACME),
+        listed(IdentityRows.FIXED_SHARED, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, FIXED_NAMES_ACME),
+        // #7632 too: the aggregate specification takes no reserved targets, so for a type fixed to warehouse it refuses
+        // `(shared)` to a caller without reach, and takes `(team)` without its tenant as a plain owner there.
+        listed(IdentityRows.FIXED_SHARED, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, ACT_REFUSAL),
+        listed(
+            IdentityRows.FIXED_RESERVED_TENANT_OMITTED,
+            EntryColumn.TEST_DSL_AGGREGATE_SPEC,
+            7632,
+            TEAM_IN_WAREHOUSE,
+        ),
+        // #7632 too: the routeCall and the aggregate specification keep no reserved target that is the caller's own
+        // tenant and scope, so neither records it.
         listed(ReservedRows.OWN_SCOPE, EntryColumn.TEST_DSL_ROUTE_CALL, 7632, OWN_SHARED),
         listed(ReservedRows.OWN_SCOPE, EntryColumn.TEST_DSL_AGGREGATE_SPEC, 7632, OWN_SHARED),
         // #7740: both ends decide a relayed caller's request (#7676), and the relaying service, which does not reserve
@@ -53,5 +76,14 @@ object KnownDifferences {
         listed(ReservedRows.NO_TENANT_WITHOUT_REACH, EntryColumn.COMMAND_TOPIC_RELAY, 7740, ACT_REFUSAL),
         listed(ReservedRows.OWN_TENANT_WITHOUT_REACH, EntryColumn.COMMAND_TOPIC_RELAY, 7740, ACT_REFUSAL),
         listed(PlatformRows.RESERVED_FROM_ANOTHER_TENANT, EntryColumn.COMMAND_TOPIC_RELAY, 7740, ACT_REFUSAL),
+        listed(ReservedRows.OWN_TENANT_OMITTED_WITHOUT_REACH, EntryColumn.COMMAND_TOPIC_RELAY, 7740, ACT_REFUSAL),
+        listed(
+            ReservedRows.NO_TENANT_OWN_TENANT_NAMED_WITHOUT_REACH,
+            EntryColumn.COMMAND_TOPIC_RELAY,
+            7740,
+            ACT_REFUSAL,
+        ),
+        listed(IdentityRows.FIXED_SHARED_OWN_TENANT, EntryColumn.COMMAND_TOPIC_RELAY, 7740, ACT_REFUSAL),
+        listed(IdentityRows.FIXED_SHARED, EntryColumn.COMMAND_TOPIC_RELAY, 7740, ACT_REFUSAL),
     )
 }

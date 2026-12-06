@@ -13,13 +13,22 @@
 
 package me.ahoo.wow.viewstore.server
 
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
+import me.ahoo.wow.api.client.CommandClient
+import me.ahoo.wow.api.client.CommandRejectedException
+import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.viewstore.api.ViewStoreContext
+import me.ahoo.wow.viewstore.api.view.CreateView
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.assertThrows
 import java.util.UUID
 
 /**
@@ -160,6 +169,47 @@ abstract class ViewStoreContract {
             .startsWith("A caller of tenant (0) may not send a command into tenant (platform)")
         store.post("/view-store/view/$id/share-view", "{}", ADMIN.system)
             .assertProblem(FORBIDDEN, ViewStoreRejections.SYSTEM_VIEW_READ_ONLY)
+    }
+
+    /**
+     * The system target named without its tenant, the caller's own `(platform)` (#7564): the same reserved target as
+     * the tenant written out, on the command route and through the node's own command client, which keeps the caller's
+     * own tenant beside a scope. Admission names it; the view store's authorizer decides the write.
+     */
+    @Test
+    fun `the system views named without their tenant should be the reserved target the authorizer decides (#7564)`() {
+        val definition = definition()
+        val omitted = """owner="${ViewStoreContext.SYSTEM_OWNER_ID}""""
+        val body = """{"definitionId":"$definition","title":"Board","config":$RECORD}"""
+        // The route: the system writer writes there, the tenant written or not.
+        val written = create(ADMIN.with(WowHeaders.SCOPE, omitted), definition)
+        val explicit = create(ADMIN.system, definition)
+        list(ALICE.system, definition).assert().containsExactlyInAnyOrder(written, explicit)
+        // A caller of the platform without the system writer's role is refused by the authorizer, in either form.
+        val reader = Who.user("reader", ViewStoreContext.SYSTEM_TENANT_ID)
+        for (who in listOf(reader.with(WowHeaders.SCOPE, omitted), reader.system)) {
+            store.post(VIEWS, body, who).assertProblem(FORBIDDEN, "wow.auth.forbidden").json["detail"].asString()
+                .assert().doesNotContain("may not act in another scope")
+        }
+        // The node's command client, naming the system views with the caller's own tenant written: the same answers.
+        val client = store.context.getBean(CommandClient::class.java)
+        val system = TargetScope.of(ViewStoreContext.SYSTEM_TENANT_ID, Scope(ViewStoreContext.SYSTEM_OWNER_ID))
+        val view = CreateView(definition, "Client", mapOf("kind" to "record", "columns" to listOf("id")))
+        fun request() = CommandRequest.builder(view).targetScope(system).build()
+        fun platformCaller(vararg roles: String) = Caller.of(
+            tenantId = ViewStoreContext.SYSTEM_TENANT_ID,
+            scope = Scope("admin"),
+            subject = "admin",
+            roles = roles.toList(),
+            attributes = mapOf(Caller.APP to listOf(Who.APP)),
+        )
+        val created = runBlocking { client.of(platformCaller(ViewStoreRoles.SYSTEM_WRITER)).wait(request()) }.ref.id
+        list(ALICE.system, definition).assert().contains(created)
+        val refused = assertThrows<CommandRejectedException> {
+            runBlocking { client.of(platformCaller()).wait(request()) }
+        }
+        refused.code.assert().isEqualTo("wow.auth.forbidden")
+        refused.error.message.assert().doesNotContain("may not act in another scope")
     }
 
     /** The system target, which any caller names, reads the system views by id, never the platform's shared views. */

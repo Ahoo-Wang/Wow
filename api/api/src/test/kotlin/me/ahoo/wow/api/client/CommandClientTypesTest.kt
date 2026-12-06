@@ -214,6 +214,15 @@ class CommandClientTypesTest {
     }
 
     @Test
+    fun `beside a scope a target tenant that is the caller's own stays named (#7564)`() {
+        fun beside(tenant: String?) = CommandRequest.builder(AddItem("a"))
+            .targetScope(TargetScope.of(tenant, Scope("(system)"))).build()
+        targetTenantOf(beside("t"), "t").assert().isEqualTo("t")
+        targetTenantOf(beside("t2"), "t").assert().isEqualTo("t2")
+        targetTenantOf(beside(null), "t").assert().isNull()
+    }
+
+    @Test
     fun `a rejection should carry its error and violations, so a caller reads them without the result's`() {
         val blank = Violation.of("item", "not-blank", "blank")
         val invalid = ErrorInfo.of("wow.command.invalid", "Invalid.", listOf(blank))

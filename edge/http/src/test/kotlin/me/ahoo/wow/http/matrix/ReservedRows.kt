@@ -55,6 +55,28 @@ object ReservedRows {
     )
 
     /**
+     * `alice` naming the reserved owner `(team)` of her own tenant without the tenant: the same reserved target,
+     * whether or not its tenant, the caller's own, travelled (#7564).
+     */
+    val OWN_TENANT_OMITTED_WITHOUT_REACH = EntryCase(
+        "reserved-own-tenant-omitted-without-reach",
+        caller = "alice",
+        scope = "owner=\"(team)\"",
+        expected = Admitted("acme", owner = "(team)", space = null, "alice", "acme", actedElsewhere = true),
+    )
+
+    /**
+     * `alice` naming the reserved owner `(shared)`, which names no tenant, with her own tenant written: the same
+     * reserved target (#7564).
+     */
+    val NO_TENANT_OWN_TENANT_NAMED_WITHOUT_REACH = EntryCase(
+        "reserved-no-tenant-own-tenant-named-without-reach",
+        caller = "alice",
+        scope = "tenant=\"acme\", owner=\"(shared)\"",
+        expected = Admitted("acme", owner = "(shared)", space = null, "alice", "acme", actedElsewhere = true),
+    )
+
+    /**
      * `viewer`, whose own owner is the reserved `(shared)`, naming it: a reserved target stays a target though it is
      * the caller's own tenant and scope (#7498), on a service route and through the relay too, recorded acting
      * elsewhere.
@@ -71,6 +93,8 @@ object ReservedRows {
         NO_TENANT_WITH_REACH,
         OWN_TENANT_WITHOUT_REACH,
         OWN_TENANT_WITH_REACH,
+        OWN_TENANT_OMITTED_WITHOUT_REACH,
+        NO_TENANT_OWN_TENANT_NAMED_WITHOUT_REACH,
         OWN_SCOPE,
     )
 }
