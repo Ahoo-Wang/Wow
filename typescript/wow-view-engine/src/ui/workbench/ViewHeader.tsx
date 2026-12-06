@@ -44,7 +44,11 @@ import { useViewMessages } from '../kit/MessagesProvider.js';
 import { Tooltip, TooltipTrigger } from '../components/tooltip.js';
 import { AlertDialogContent, TooltipContent } from '../kit/popups.js';
 import { SaveActions, UnsavedMark } from './SaveActions.js';
-import { WriteOutcome, type ViewWriteCallbacks } from './WriteOutcome.js';
+import {
+  RecoveryCallbacksContext,
+  WriteOutcome,
+  type ViewWriteCallbacks,
+} from './WriteOutcome.js';
 import { TEXT_UI } from '../kit/layout.js';
 
 /**
@@ -381,15 +385,21 @@ export function ViewHeader({
           )}
 
           {!commitElsewhere && (
-            <SaveActions
-              commands={commands}
-              title={state.title}
-              onSaved={onSaved}
-              onCreated={onCreated}
-              // Where the view is built on another state, what is saved in
-              // place is saved there (D32): read, the bar offers a copy.
-              copyWhenClean={builds}
-            />
+            // 放进仪表盘's dialog, inside, draws the aside line too, and
+            // reports a recovered write as the band does.
+            <RecoveryCallbacksContext.Provider
+              value={{ onRenamed, onDeleted, onRecovered }}
+            >
+              <SaveActions
+                commands={commands}
+                title={state.title}
+                onSaved={onSaved}
+                onCreated={onCreated}
+                // Where the view is built on another state, what is saved in
+                // place is saved there (D32): read, the bar offers a copy.
+                copyWhenClean={builds}
+              />
+            </RecoveryCallbacksContext.Provider>
           )}
         </div>
 

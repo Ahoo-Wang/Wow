@@ -497,3 +497,31 @@ describe('a failure beside an aside outcome that is not its own (#8104)', () => 
     expect(commands().state.error?.code).toBe('view.title.empty');
   });
 });
+
+describe('an aside write that is not an add, retried from 放进仪表盘’s dialog (#8104)', () => {
+  it('tells the host a retried delete landed', async () => {
+    const onDeleted = vi.fn();
+    const onRecovered = vi.fn();
+    const { store, engine, runtime, commands, user } = await openHeader({
+      onDeleted,
+      onRecovered,
+    });
+    await refuseSave(store, engine, runtime);
+    vi.spyOn(store, 'delete').mockRejectedValueOnce(lost());
+    await act(async () => {
+      await commands().delete();
+    });
+    expect(commands().aside?.state).toMatchObject({
+      kind: 'unknown',
+      payload: { action: 'delete' },
+    });
+
+    const dialog = await pickBoards(user);
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Try again' }),
+    );
+
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+    expect(onRecovered).toHaveBeenCalledWith('delete');
+  });
+});

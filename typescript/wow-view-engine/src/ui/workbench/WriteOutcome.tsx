@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useEffect, useRef, useState } from 'react';
 import type {
   ViewConfig,
   ViewInstance,
@@ -23,7 +23,7 @@ import type {
   WritePayload,
   WriteState,
 } from '../../runtime/index.js';
-import type { SaveCommands } from '../../react/index.js';
+import type { RecoveredWrite, SaveCommands } from '../../react/index.js';
 import { ConflictConfirm } from './ConflictConfirm.js';
 import { OutcomeActions, RefusalLine } from '../kit/OutcomeActions.js';
 import { SaveAsDialog } from './SaveAsDialog.js';
@@ -63,6 +63,34 @@ export interface ViewWriteCallbacks {
   onDeleted?(): void;
   /** Called when a recovered write (retry, overwrite, reload) landed. */
   onRecovered?(action: WriteAction): void;
+}
+
+/** The callbacks a recovered aside write is reported through. */
+type RecoveryCallbacks = Pick<
+  ViewWriteCallbacks,
+  'onRenamed' | 'onDeleted' | 'onRecovered'
+>;
+
+/**
+ * The header's {@link RecoveryCallbacks}, for 放进仪表盘's dialog: it draws
+ * the aside line too, under the save button group, which does not take them.
+ */
+export const RecoveryCallbacksContext = createContext<RecoveryCallbacks>({});
+
+/**
+ * A recovered aside write, reported as the band reports one: a rename with
+ * the instance it produced, a delete as the view gone, and every landing
+ * through `onRecovered`.
+ */
+export function reportRecovered(
+  { onRenamed, onDeleted, onRecovered }: RecoveryCallbacks,
+  result: RecoveredWrite,
+  write: WriteState,
+): void {
+  const action = write.payload.action;
+  if (action === 'rename' && result.instance) onRenamed?.(result.instance);
+  if (action === 'delete') onDeleted?.();
+  onRecovered?.(action);
 }
 
 export interface WriteOutcomeProps extends ViewWriteCallbacks {
@@ -109,13 +137,13 @@ export function WriteOutcome(props: WriteOutcomeProps) {
         <AsideOutcome
           aside={commands.aside}
           pending={commands.state.pending}
-          onRecovered={(result, write) => {
-            const action = write.payload.action;
-            if (action === 'rename' && result.instance)
-              onRenamed?.(result.instance);
-            if (action === 'delete') onDeleted?.();
-            onRecovered?.(action);
-          }}
+          onRecovered={(result, write) =>
+            reportRecovered(
+              { onRenamed, onDeleted, onRecovered },
+              result,
+              write,
+            )
+          }
         />
       )}
     </>

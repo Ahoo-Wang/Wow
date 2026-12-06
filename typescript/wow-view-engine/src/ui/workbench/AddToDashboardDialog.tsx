@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { DashboardChoice, SaveCommands } from '../../react/index.js';
 import { Button } from '../components/button.js';
 import {
@@ -27,6 +27,7 @@ import { useViewMessages } from '../kit/MessagesProvider.js';
 import { DialogContent } from '../kit/popups.js';
 import type { WriteState } from '../../runtime/index.js';
 import { AsideOutcome } from './AsideOutcome.js';
+import { RecoveryCallbacksContext, reportRecovered } from './WriteOutcome.js';
 
 /**
  * 「放进仪表盘…」: the boards this reader may change, and a press on
@@ -52,6 +53,7 @@ export function AddToDashboardDialog({
   onAdded(board: DashboardChoice): void;
 }) {
   const messages = useViewMessages();
+  const recovery = useContext(RecoveryCallbacksContext);
   const [boards, setBoards] = useState<readonly DashboardChoice[] | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -153,7 +155,11 @@ export function AddToDashboardDialog({
                   })
                 : undefined
             }
-            onRecovered={() => {
+            onRecovered={(result, write) => {
+              // A rename, a change of audience or a delete held here lands
+              // as it would from the band.
+              if (write.payload.action !== 'save')
+                return reportRecovered(recovery, result, write);
               onOpenChange(false);
               if (heldBoard) onAdded(heldBoard);
             }}
