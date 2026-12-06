@@ -56,7 +56,8 @@ internal class PostgresLogAppender(
      * [stream], of [partition], in one autocommitted statement; [marks] when the call is clocked. A table the store, as
      * it now stands, cannot make sure of ([PostgresLogCatalog.tableOf]'s [IllegalStateException]) is thrown, or, when
      * [grouped] (a group of this one stream, [appendAll]), answered [AppendOutcome.Unwritable] with it; so is a table
-     * gone under the statement (`42P01`) that the store then cannot make sure of again, and a table the store's account
+     * gone under the statement (`42P01`) that the store then cannot make sure of again or that still does not exist
+     * ([missingRefusal]), and a table the store's account
      * may not insert into or read, once PostgreSQL refused the statement for a privilege (`42501`) and ran nothing
      * ([ungrantedRefusal]).
      */
@@ -83,6 +84,7 @@ internal class PostgresLogAppender(
                         UNDEFINED_TABLE -> {
                             catalog.forget(type.name, table)
                             refusalOf(connection, type)?.let { return@autoCommitted refused(it, grouped) }
+                            missingRefusal(connection, type)?.let { return@autoCommitted refused(it, grouped) }
                             appendIn(connection, catalog.tableOf(connection, type), partition, stream, transport, marks)
                         }
                         // Refused for a privilege, the statement ran nothing: refused when the type's table lacks it.
@@ -175,8 +177,8 @@ internal class PostgresLogAppender(
      * [IllegalStateException] of [PostgresLogCatalog.tableOf]: a table missing under `ddl: validate`, a format or a
      * registry record it cannot take) is [AppendOutcome.Unwritable] with it, and its chunk goes on with the other
      * types; a chunk of such streams alone sends nothing. A table gone under the statement (`42P01`) that the store
-     * then cannot make sure of again is answered so too, the chunk's other types appended again without it; so is a
-     * table the store's account may not insert into or read, read after PostgreSQL refused the statement for a
+     * then cannot make sure of again, or that still does not exist (`ddl: none`), is answered so too, the chunk's other
+     * types appended again without it; so is a table the store's account may not insert into or read, read after PostgreSQL refused the statement for a
      * privilege (`42501`), which ran nothing ([appendRefusing]). A statement that fails keeps each refused stream's
      * answer.
      *
@@ -246,8 +248,9 @@ internal class PostgresLogAppender(
 
     /**
      * [appendTaken], sent again after a statement that ran nothing for a type the store cannot take as it stands.
-     * - A table gone (`42P01`, [withTable]): the chunk's tables are made sure of again, once, and sent again. After a
-     *   partition at a time committed some, those are appended again and answered AlreadyCommitted.
+     * - A table gone (`42P01`, [withTable]): the chunk's tables are made sure of again, once, each type whose table
+     *   still does not exist is refused ([missingRefusal]: `ddl: none` makes none), and the others are sent again.
+     *   After a partition at a time committed some, those are appended again and answered AlreadyCommitted.
      * - A privilege refused (`42501`): each type whose table the account may not insert into or read is refused
      *   ([ungrantedRefusal]), and the others are sent again.
      *
@@ -269,11 +272,17 @@ internal class PostgresLogAppender(
             } catch (failure: PSQLException) {
                 val pending = group.map { it.stream.ref.type }.distinct().filter { it !in refusals }
                 val again = when (failure.sqlState) {
-                    UNDEFINED_TABLE -> !remade && run {
-                        remade = true
-                        pending.forEach { catalog.forget(it.name, catalog.tableOf(connection, it)) }
-                        refuseIn(connection, group, refusals)
-                        true
+                    UNDEFINED_TABLE -> {
+                        val first = !remade
+                        if (first) {
+                            remade = true
+                            pending.forEach { catalog.forget(it.name, catalog.tableOf(connection, it)) }
+                            refuseIn(connection, group, refusals)
+                        }
+                        val missing = pending.filter { it !in refusals }.count { type ->
+                            missingRefusal(connection, type)?.also { refusals[type] = it } != null
+                        }
+                        first || missing > 0
                     }
 
                     INSUFFICIENT_PRIVILEGE -> pending.count { type ->
@@ -285,6 +294,26 @@ internal class PostgresLogAppender(
                 if (!again) throw failure
             }
         }
+    }
+
+    /**
+     * After a statement that met no table (`42P01`), which ran nothing, and once the table was made sure of again: the
+     * refusal of [type] when its table still does not exist, as under `ddl: none`, which makes none. Null when it
+     * exists, or when the read fails: the failure is then answered as before.
+     */
+    private fun missingRefusal(connection: Connection, type: AggregateType): IllegalStateException? {
+        val table = tables.aggregate(type.name)
+        val exists = try {
+            PostgresSchema.exists(connection, table.log)
+        } catch (_: SQLException) {
+            return null
+        }
+        if (exists) return null
+        return IllegalStateException(
+            "The log table ${table.base} of the aggregate ${type.name} in ${type.context} does not exist, and the " +
+                "store did not create it (ddl none creates nothing): PostgreSQL refused the append, which wrote " +
+                "nothing. Create the table first."
+        )
     }
 
     /**

@@ -98,6 +98,52 @@ class PostgresTypeGrantRefusalTest : PostgresLogFixtures() {
         }
 
     @Test
+    fun `a table the account may not read refuses its type alone, naming SELECT`() =
+        withAccount(mapOf(ORDER to ALL, REFUND to "INSERT, UPDATE")) { account ->
+            runBlocking {
+                val log = account.open(Ddl.VALIDATE)
+                val group = listOf(stream(order.ref("t", "a"), 1), stream(refund.ref("t", "x"), 1))
+
+                val outcomes = log.appendAll(group.map { Append.of(it) })
+
+                outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                val alone = assertThrows<IllegalStateException> {
+                    runBlocking { log.append(stream(refund.ref("t", "z"), 1)) }
+                }
+                alone.message.assert().isEqualTo(lacking(REFUND, "SELECT"))
+                outcomes[1].assertRefusedAs(alone)
+                account.rows(REFUND).assert().isEqualTo(0)
+            }
+        }
+
+    @Test
+    fun `under ddl none a re-read of a missing table that fails leaves the chunk and an append alone unknown`() =
+        withAccount(mapOf(ORDER to ALL)) { account ->
+            runBlocking {
+                // Once a statement met no table, the third existence read on: past the two of the tables' check again,
+                // the ones that would refuse the missing table. The call sends again once, then answers as main.
+                var armed = false
+                var reads = 0
+                val failing = onPrepare(account.dataSource) { sql ->
+                    if ("INSERT INTO" in sql) armed = true
+                    if (armed && "to_regclass" in sql && ++reads >= 3) {
+                        throw SQLException("The table is not read.", "XX000")
+                    }
+                }
+                val log = account.open(Ddl.NONE, failing)
+                val group = listOf(stream(order.ref("t", "a"), 1), stream(refund.ref("t", "x"), 1))
+
+                val outcomes = log.appendAll(group.map { Append.of(it) })
+
+                outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Unknown::class.java) }
+                // Alone, one existence read of the table's check comes before the one that would refuse it.
+                reads = 1
+                log.append(stream(refund.ref("t", "z"), 1)).assert().isInstanceOf(AppendOutcome.Unknown::class.java)
+                log.read(group[0].ref).toList().assert().isEmpty()
+            }
+        }
+
+    @Test
     fun `two of three types without INSERT are each refused, and the third commits`() =
         withAccount(mapOf(ORDER to ALL, REFUND to "SELECT, UPDATE", CART to "SELECT, UPDATE")) { account ->
             runBlocking {
@@ -326,15 +372,17 @@ class PostgresTypeGrantRefusalTest : PostgresLogFixtures() {
     }
 
     /** [target], whose connections run [before] when a statement reading the table grants is prepared. */
-    private fun onGrantRead(target: DataSource, before: () -> Unit): DataSource {
+    private fun onGrantRead(target: DataSource, before: () -> Unit): DataSource =
+        onPrepare(target) { sql -> if ("has_table_privilege" in sql) before() }
+
+    /** [target], whose connections run [before] with each statement's text as it is prepared. */
+    private fun onPrepare(target: DataSource, before: (String) -> Unit): DataSource {
         fun <T : Any> proxy(type: Class<T>, delegate: T): T = type.cast(
             Proxy.newProxyInstance(
                 type.classLoader,
                 arrayOf(type),
                 InvocationHandler { _, method, args ->
-                    if (method.name == "prepareStatement" && "has_table_privilege" in (args?.firstOrNull() as? String ?: "")) {
-                        before()
-                    }
+                    if (method.name == "prepareStatement") (args?.firstOrNull() as? String)?.let(before)
                     val result = try {
                         method.invoke(delegate, *(args ?: emptyArray()))
                     } catch (failure: InvocationTargetException) {
@@ -376,10 +424,10 @@ class PostgresTypeGrantRefusalTest : PostgresLogFixtures() {
     private fun baseOf(aggregate: String) = PostgresEventLogTables(CONTEXT).aggregate(aggregate).base
 
     /** What an append of [aggregate], whose table the account may read and not insert into, throws. */
-    private fun lacking(aggregate: String) =
-        "The store's account lacks INSERT on the log table ${baseOf(aggregate)} of the aggregate $aggregate in " +
-            "$CONTEXT, which an append of it needs: PostgreSQL refused the append, which wrote nothing. Grant INSERT " +
-            "on ${baseOf(aggregate)} to the store's account."
+    private fun lacking(aggregate: String, privileges: String = "INSERT") =
+        "The store's account lacks $privileges on the log table ${baseOf(aggregate)} of the aggregate $aggregate in " +
+            "$CONTEXT, which an append of it needs: PostgreSQL refused the append, which wrote nothing. Grant " +
+            "$privileges on ${baseOf(aggregate)} to the store's account."
 
     /** The SQLSTATE of the [SQLException] this failure, or the outcome's, carries. */
     private fun Throwable.deniedState(): String? =
