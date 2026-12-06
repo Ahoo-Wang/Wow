@@ -45,6 +45,8 @@ import {
 } from './writes.js';
 import { settleOpenConditions } from './openConditions.js';
 import {
+  asideOf,
+  markAside,
   useAsideWrite,
   type AsideWrite,
   type AsideWrites,
@@ -290,6 +292,8 @@ export function useSaveCommands(
           return outcome;
         } catch (caught) {
           const failure = toIssue(caught, code);
+          // The failure of a write kept aside is said by the aside line.
+          markAside(caught, failure);
           // A workbench reuses this hook across views; another view's command
           // may have taken the slot while this one was in flight.
           setProgress(current =>
@@ -537,15 +541,23 @@ function wroteStore(write: RecoveredWrite): boolean {
   return write.written;
 }
 
-/** Takes the last failure down, where it is still this view's to say. */
+/**
+ * Takes the last failure down, where it is still this view's to say and is
+ * the failure of the aside write `requestId`: another one is not said by
+ * the aside line, and stays.
+ */
 function useForgetError(
   setProgress: (update: (current: CommandProgress) => CommandProgress) => void,
   runtime: ViewRuntime | null,
-): () => void {
+): (requestId: string) => void {
   return useCallback(
-    () =>
+    (requestId: string) =>
       setProgress(current =>
-        current.runtime === runtime ? { ...current, error: null } : current,
+        current.runtime === runtime &&
+        current.error !== null &&
+        asideOf(current.error) === requestId
+          ? { ...current, error: null }
+          : current,
       ),
     [runtime, setProgress],
   );

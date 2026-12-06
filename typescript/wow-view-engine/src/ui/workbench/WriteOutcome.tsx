@@ -28,6 +28,7 @@ import { ConflictConfirm } from './ConflictConfirm.js';
 import { OutcomeActions, RefusalLine } from '../kit/OutcomeActions.js';
 import { SaveAsDialog } from './SaveAsDialog.js';
 import { AsideOutcome } from './AsideOutcome.js';
+import { asideOf } from '../../react/asideWrite.js';
 
 /**
  * What a host is told about the writes of one open view.
@@ -295,6 +296,10 @@ function OwnOutcome({
 
   // A command the engine refused before dispatching holds nothing to settle,
   // so it is the one line with no way out and needs none.
-  // A failure of a write kept aside is said by that line, not twice.
-  return error && !commands.aside ? <RefusalLine issue={error} /> : null;
+  // A failure of a write kept aside is said by that line, not twice; any
+  // other is said here.
+  return error &&
+    !(commands.aside && asideOf(error) === commands.aside.state.requestId) ? (
+    <RefusalLine issue={error} />
+  ) : null;
 }

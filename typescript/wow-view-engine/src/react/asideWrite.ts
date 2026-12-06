@@ -91,8 +91,11 @@ export function useAsideWrite(
   runtime: ViewRuntime | null,
   instanceId: string | null,
   run: Run,
-  /** Takes the save commands' `error` down with the line it is said by. */
-  forget: () => void,
+  /**
+   * Takes the save commands' `error` down with the line it is said by:
+   * only where it is the failure of write `requestId` (`asideOf`).
+   */
+  forget: (requestId: string) => void,
 ): AsideWrites {
   const {
     held,
@@ -122,7 +125,10 @@ export function useAsideWrite(
             // under the same request id is the outcome it has replaced.
             if (shownOnAView(engine, runtime, id))
               takeDown(from, write => write.state.requestId === id);
-            else put(from, { state: caught.state });
+            else {
+              marks.set(caught, id);
+              put(from, { state: caught.state });
+            }
           }
           throw caught;
         }
@@ -162,7 +168,7 @@ export function useAsideWrite(
   const abandon = useCallback(() => {
     if (!instanceId || !state) return;
     giveUp(instanceId);
-    forget();
+    forget(state.requestId);
   }, [forget, giveUp, instanceId, state]);
 
   return {
@@ -170,6 +176,27 @@ export function useAsideWrite(
     keepAside,
     waits,
   };
+}
+
+/**
+ * The request id of the write each error kept aside failed, and of the
+ * issue the save commands made from it: the band hides only that one, as
+ * the aside line says it, and says every other failure itself.
+ */
+const marks = new WeakMap<object, string>();
+
+/** Marks `failure`, made from `caught`, with the aside write `caught` was. */
+export function markAside(caught: unknown, failure: Issue): void {
+  const id =
+    typeof caught === 'object' && caught !== null
+      ? marks.get(caught)
+      : undefined;
+  if (id !== undefined) marks.set(failure, id);
+}
+
+/** The request id of the aside write `failure` is the failure of, if any. */
+export function asideOf(failure: Issue): string | undefined {
+  return marks.get(failure);
 }
 
 /** Whether the outcome of write `id` is on the band of an open view. */

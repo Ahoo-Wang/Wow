@@ -463,3 +463,37 @@ describe('a command queued behind one that fills the aside slot (#8104)', () => 
     expect(audience).not.toHaveBeenCalled();
   });
 });
+
+describe('a failure beside an aside outcome that is not its own (#8104)', () => {
+  /** An add ending unknown in the slot, then a rename refused before it went. */
+  async function refusedBesideAnAdd() {
+    const opened = await openHeader();
+    vi.spyOn(opened.store, 'save').mockRejectedValueOnce(lost());
+    await act(async () => {
+      await opened.commands().addToDashboard!('board-1');
+    });
+    await screen.findByText(/Adding to a dashboard got no answer/);
+    await act(async () => {
+      await opened.commands().rename('');
+    });
+    return opened;
+  }
+
+  it('says on the band a refusal that is not the aside write’s', async () => {
+    const { commands } = await refusedBesideAnAdd();
+
+    expect(commands().state.error?.code).toBe('view.title.empty');
+    expect(screen.getByText('A view needs a title.')).toBeTruthy();
+    expect(
+      screen.getByText(/Adding to a dashboard got no answer/),
+    ).toBeTruthy();
+  });
+
+  it('leaves that refusal in the error when the aside is abandoned', async () => {
+    const { commands, user } = await refusedBesideAnAdd();
+    await user.click(screen.getByRole('button', { name: 'Abandon' }));
+
+    expect(commands().aside).toBeNull();
+    expect(commands().state.error?.code).toBe('view.title.empty');
+  });
+});
