@@ -383,6 +383,13 @@ class UrNote(val knock: UnwrittenReadsTest.Knock) : UrPurse()
 
 class UrHoldsListedNote(val sku: String, @get:JsonSubTypes(JsonSubTypes.Type(UrNote::class)) val purse: UrPurse)
 
+/** A property that lists a class that is no subtype of its type (`Knock`) before one that is. */
+class UrHoldsStrayListed(
+    val sku: String,
+    @get:JsonSubTypes(JsonSubTypes.Type(UnwrittenReadsTest.Knock::class), JsonSubTypes.Type(UrNote::class))
+    val purse: UrPurse,
+)
+
 /** The same listing on a list's property, which Jackson applies to each element. */
 class UrHoldsListedNotes(
     val sku: String,

@@ -188,6 +188,48 @@ class UcPouchesImpl(override val list: List<UcPouch>, override val map: Map<Stri
 
 class UcHoldsPouches(val sku: String, val held: UcPouches)
 
+/** The same listing of an array's elements. */
+@JsonDeserialize(`as` = UcPouchArrayImpl::class)
+abstract class UcPouchArray {
+    @get:JsonSubTypes(JsonSubTypes.Type(UcPouchKnock::class))
+    abstract val array: Array<UcPouch>
+}
+
+class UcPouchArrayImpl(override val array: Array<UcPouch>) : UcPouchArray()
+
+class UcHoldsPouchArray(val sku: String, val held: UcPouchArray)
+
+/** The declared type's getter lists a class that is no subtype of its type (`Knock`) before one that is. */
+@JsonDeserialize(`as` = UcStrayListedImpl::class)
+abstract class UcStrayListed {
+    @get:JsonSubTypes(JsonSubTypes.Type(UnwrittenReadsTest.Knock::class), JsonSubTypes.Type(UrNote::class))
+    abstract val purse: UrPurse
+}
+
+class UcStrayListedImpl(override val purse: UrPurse) : UcStrayListed()
+
+class UcHoldsStrayListed(val sku: String, val held: UcStrayListed)
+
+/** An open class with two getters under one name: Jackson builds its serializer only to write a value of it. */
+open class UcOpenConflicting {
+    @get:JsonProperty("a")
+    val x: Int = 1
+
+    @get:JsonProperty("a")
+    val y: Int = 2
+}
+
+/** The declared type unwraps a value of that open class, whose serializer Jackson refuses to build. */
+@JsonDeserialize(`as` = UcFlatConflictImpl::class)
+abstract class UcFlatConflict {
+    @get:JsonUnwrapped
+    abstract val inner: UcOpenConflicting
+}
+
+class UcFlatConflictImpl(override val inner: UcOpenConflicting) : UcFlatConflict()
+
+class UcHoldsFlatConflict(val sku: String, val held: UcFlatConflict)
+
 // The declared type's own generic values, by their type's arguments: one generic interface held over two arguments and
 // read `as` a class of none, so each holds the same object; one that writes itself over another, fixed, argument, below
 // where another declared type writes it; one whose arguments grow at each level, written twice beside itself.

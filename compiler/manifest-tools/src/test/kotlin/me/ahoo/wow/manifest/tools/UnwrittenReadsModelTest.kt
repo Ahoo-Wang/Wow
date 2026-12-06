@@ -336,6 +336,10 @@ class UnwrittenReadsModelTest {
             // A listing that names its own supertype back, which `main`'s walk could not resolve: walked once.
             Row(UrHoldsLoop::class.java, COMMAND_BODY, listOf("THROWS IllegalArgumentException"), listOf("held<UrLoopLeaf>.knock.pin, $KNOCK")),
             Row(UrHoldsLoop::class.java, WOW_JSON, listOf("THROWS IllegalArgumentException"), listOf("held<UrLoopLeaf>.knock.pin, $KNOCK")),
+            // A listing that names a class no subtype of the property's type, which `main`'s walk could not narrow the
+            // type to: left out. In a build the walk of [NestedUnwrapping] runs first and refuses it the same way.
+            Row(UrHoldsStrayListed::class.java, COMMAND_BODY, listOf("THROWS IllegalArgumentException"), listOf("purse<UrNote>.knock.pin, $KNOCK")),
+            Row(UrHoldsStrayListed::class.java, WOW_JSON, listOf("THROWS IllegalArgumentException"), listOf("purse<UrNote>.knock.pin, $KNOCK")),
         ) + (GROWING + listOf(UrAbstractDeep::class.java, UrHoldsSerializedDeep::class.java)).flatMap { type ->
             Writer.entries.map { Row(type, it, listOf("THROWS StackOverflowError"), now = emptyList()) }
         }

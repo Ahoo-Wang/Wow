@@ -158,6 +158,8 @@ class UnwrittenReadsCorpusAxesTest {
                         "held.map{}<UcPouchPlain>.plain.pin, $PLAIN",
                     )
                 ),
+                // And on an array's elements.
+                Row(UcHoldsPouchArray::class.java, it, listOf("held.array[]<UcPouchKnock>.knock.pin, $KNOCK")),
                 // The class read as writes the getter by a converter, by a serializer of its own, or under another name:
                 // the declared type's value walked as the type writes it (`STEP_4`).
                 Row(UcHoldsKnockConverted::class.java, it, listOf("held.knock.pin, $KNOCK")),
@@ -215,6 +217,19 @@ class UnwrittenReadsCorpusAxesTest {
 
         private val CHANGED: List<Row> = Writer.entries.flatMap {
             listOf(
+                // The declared type's getter lists a class that is no subtype of its type, which `main`'s walk could not
+                // narrow the type to: left out, and the subtype listed beside it walked. In a build the walk of
+                // `NestedUnwrapping` runs first and refuses it the same way.
+                Row(
+                    UcHoldsStrayListed::class.java,
+                    it,
+                    listOf("THROWS IllegalArgumentException"),
+                    listOf("held.purse<UrNote>.knock.pin, $KNOCK"),
+                ),
+                // The declared type unwraps a value whose serializer Jackson refuses to build (two getters under one
+                // name), which ended `main`'s walk: Jackson fails every write of it, and nothing is held to what the type
+                // writes. In a build the walk of `NestedUnwrapping` runs first and refuses it the same way.
+                Row(UcHoldsFlatConflict::class.java, it, listOf("THROWS DatabindException"), emptyList()),
                 // The declared type writes a type whose arguments grow at each level twice, beside itself, over two
                 // arguments: `main`'s walk overflowed its stack, as on `UnwrittenReadsModelTest`'s growing types; the walk
                 // into that type's model stops at its class on the way down only, and goes into it again beside.
@@ -486,6 +501,15 @@ class UnwrittenReadsCorpusAxesTest {
     @Test
     fun `each mechanism that keeps main's answer, deleted, changes its own rows to the model's answer and no other`() {
         UnwrittenReadsModelTest.deletedDiffers(rows().map { it.get()[0] as Row }, STEP_4).assert().isEmpty()
+    }
+
+    @Test
+    fun `with BODY_ONLY_VALUES deleted beside OWN_DECLARATIONS, a command walks the class read as's own write-only value`() {
+        // Step 4's walk: the body writes `knock`, which only the class read as declares (not walked while
+        // `OWN_DECLARATIONS` keeps to the declared type), and `Knock` reads a `pin` no getter writes.
+        val kept = KeptAtMain.entries.toSet() - KeptAtMain.BODY_ONLY_VALUES - KeptAtMain.OWN_DECLARATIONS
+        val row = Row(UcHoldsSoloHeld::class.java, Writer.COMMAND_BODY, emptyList())
+        UnwrittenReadsModelTest.answer(row, kept, WrittenModels()).assert().isEqualTo(listOf("held.knock.pin, $KNOCK"))
     }
 
     @Test
