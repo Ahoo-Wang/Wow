@@ -541,3 +541,59 @@ describe('a manager row drawn a render ago (#8104)', () => {
     );
   });
 });
+
+describe('a manager row drawn a render ago, pressed again (#8104)', () => {
+  /** A row that drew `answer`, which another entrance then retried into a refusal. */
+  async function drawnThenRetried(answer: ViewStoreError) {
+    const { engine, store } = setup();
+    let manager: ViewManagerController | undefined;
+    render(
+      <Standalone engine={engine} hold={parts => (manager = parts.manager)} />,
+    );
+    await waitFor(() => expect(rows()).toHaveLength(4));
+    const rename = vi.spyOn(store, 'rename');
+    rename.mockRejectedValueOnce(answer);
+    await act(async () => {
+      await manager!.rename('orders-1', 'Renamed');
+    });
+    const drawn = manager!;
+    const first = drawn.outcomes.get('orders-1')!;
+    rename.mockRejectedValueOnce(new ViewStoreError('FORBIDDEN', 'not yours'));
+    await engine.retryWrite({ id: first.requestId }).catch(() => null);
+    const refused = engine.pendingWrites().get(first.requestId)!;
+    expect(refused.kind).toBe('rejected');
+    return { engine, rename, drawn, refused };
+  }
+
+  it('sends no retry of a write the row did not draw', async () => {
+    const { engine, rename, drawn, refused } = await drawnThenRetried(
+      new ViewStoreError('UNAVAILABLE', 'no answer'),
+    );
+    const calls = rename.mock.calls.length;
+
+    let answer: boolean | undefined;
+    await act(async () => {
+      answer = await drawn.retry('orders-1');
+    });
+
+    expect(answer).toBe(false);
+    expect(rename.mock.calls.length).toBe(calls);
+    expect([...engine.pendingWrites().values()]).toEqual([refused]);
+  });
+
+  it('sends no conflict choice for a conflict the row drew that was answered again since', async () => {
+    const { engine, rename, drawn, refused } = await drawnThenRetried(
+      new ViewStoreError('CONFLICT', 'moved on', { instance: instances()[0] }),
+    );
+    const calls = rename.mock.calls.length;
+
+    let answer: boolean | undefined;
+    await act(async () => {
+      answer = await drawn.resolveConflict('orders-1', 'overwrite');
+    });
+
+    expect(answer).toBe(false);
+    expect(rename.mock.calls.length).toBe(calls);
+    expect([...engine.pendingWrites().values()]).toEqual([refused]);
+  });
+});
