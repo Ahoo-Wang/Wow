@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import type { Issue } from '../../model/index.js';
+import type { Issue, ViewInstance } from '../../model/index.js';
 import { toIssue } from '../../runtime/failure/issues.js';
 import {
   isViewWriteError,
@@ -27,11 +27,16 @@ export interface Saving {
   error: Issue | null;
 }
 
+/** The create a panel dialog sends. */
+interface SaveView {
+  (): Promise<ViewInstance>;
+}
+
 /** One panel's save, as a dialog sends it. */
-interface PanelSave<T> {
+interface PanelSave {
   /** The panel the view is saved from: the slot an unknown is held in. */
   panelId: string;
-  save(): Promise<T>;
+  save(): Promise<ViewInstance>;
   /** Told once it landed, by the first attempt or by the retry. */
   saved(): void;
 }
@@ -73,11 +78,11 @@ export function usePanelSaves(engine: ViewEngine, messages: MessageFormatters) {
   );
 
   const send = useCallback(
-    async <T,>(
+    async (
       panelId: string,
-      save: () => Promise<T>,
+      save: SaveView,
       saved: () => void,
-    ): Promise<T | null> => {
+    ): Promise<ViewInstance | null> => {
       setSaving({ pending: true, error: null });
       try {
         const result = await save();
@@ -106,7 +111,7 @@ export function usePanelSaves(engine: ViewEngine, messages: MessageFormatters) {
 
   /** A dialog's save, held to its panel's outcome. */
   const saveWith = useCallback(
-    <T,>({ panelId, save, saved }: PanelSave<T>): Promise<T | null> =>
+    ({ panelId, save, saved }: PanelSave): Promise<ViewInstance | null> =>
       send(panelId, save, saved),
     [send],
   );
@@ -139,7 +144,8 @@ export function usePanelSaves(engine: ViewEngine, messages: MessageFormatters) {
           retry: () => {
             void send(
               panelId,
-              () => engine.retryWrite(handle),
+              // A create replays to the instance it made.
+              () => engine.retryWrite(handle) as Promise<ViewInstance>,
               entry.saved,
             ).then(landed => landed !== null && close());
           },

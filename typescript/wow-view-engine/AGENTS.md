@@ -465,6 +465,7 @@ src/
     recordLayout.ts           — `switchLayout`: a layout switch with the page size moved to the new ladder (`ladderOf`), run when it crosses into or out of the kanban, the kanban's default written in; `setLayout` hands it on
     useRecordKanban.ts        — `RecordKanbanController`: the kanban's lanes beside the table controller (D83) — the lanes that ran, the one loading more, `loadLane`, the kanban half and `setKanban`, the lane fields and options
     useSaveCommands.ts        — Save, save-as, revert, rename, delete
+    asideWrite.ts             — `SaveCommands.aside`: the outcome of a write the open view's band does not show (放进仪表盘; a rename, audience change or delete behind an outcome of its own), per saved view; an `unknown` held for the user, a definite one settled after it is said (#8104)
     useValueCandidates.ts     — A condition's values offered from the data: asked when the list opens, a typed fragment once typing pauses, aborted on change and on close; loading, the source's reason on failure, retry
     useCreateViewEngine.ts    — `useCreateViewEngine`: creates and disposes one engine for a component's lifetime
     useOpenView.ts            — `useOpenView`: opens an instance and owns its runtime — reopened when disposed under it, `retry`, the scope refused (`scopeFilterIssues`)
@@ -653,6 +654,7 @@ src/
       gridBlocks.ts           — `gridBlocks`: the board's cells while it is built, soft blocks as near a square as the 80px row allows (`blockHeight`, D34), one row of them as rectangles — the library's own sums (`calcGridItemPosition`) at the width the grid is drawn at
       GridBlocksLayer.tsx     — `GridBlocksLayer`: that row drawn in the page as an inline SVG `<pattern>` filling the `dashboard-grid-blocks` layer (D74: no `data:` image, which a strict CSP refuses), coloured by `styles.css`
       building.tsx            — `useDashboardExtensions`: the default workbench's `DashboardEditExtensions` — a new owned analysis, a panel's own look and its reset, 另存为视图, 复制为共享视图并替换, the tab bar — and the four dialogs they open
+      panelSaves.tsx          — `usePanelSaves`: the panel dialogs' saves, an `unknown` held per panel with 重试/放弃 in its dialog, a refusal settled after it is said (#8104)
       commands.ts             — `panelCommands`: what one panel's menu offers — 「数据」 always (`ViewingCommands`) (导出数据… on a record panel with rows or an analysis panel with groups), 「编辑面板」 while the board is built (`EditingCommands`; 「恢复为视图的样子」 only over a look of its own, 「复制为共享视图并替换」 only over a personal view on a shared board), renaming and removing alone in the one-column reading, where the panel's 上移／下移 reorder it; `readerCommands`, a read-only board's export alone — and the builder the grid reaches through context
       ContentEditor.tsx       — The small form a note, a picture or a list of links is written in, what the kernel would refuse said at the field
       DashboardTabs.tsx       — The tab bar over the grid, two tabs or more: switch; while building, the edits — add, rename in place, move, delete (asked first when it holds panels) — and where the keyboard lands after each, drawn by `EditableTabs`; `tabTitle`
@@ -918,6 +920,7 @@ src/
       WorkbenchShell.tsx      — The frame the workbenches share, over one `useWorkbench`: the surface, the sidebar and its folds, the work column with what stands in it while no view is open, the manager and the leave dialog
       OpenViewColumn.tsx      — The open view in the work column: title bar with the editor's fold, origin bar, status line, conditions, the applied band and the result; the query strip, the fold's keyboard, and the title taking the keyboard when a view replaces another
       WriteOutcome.tsx        — The open view's last write, and the three ways out of a conflict
+      AsideOutcome.tsx        — The line for `SaveCommands.aside`: 重试/放弃 for an `unknown`, the sentence and 知道了 for a settled one; on the band and in 放进仪表盘's dialog
       describeConfig.ts       — One config in a sentence, for a conflict's side-by-side
       panelsToFix.ts          — `boardErrorTitle`: a board's red line said of its panels when only the open board's panels are broken (「有 N 个面板要先修正才能显示」), of the board otherwise; `saidByBoard`: a definition finding the open declared board already says by name
 ```
