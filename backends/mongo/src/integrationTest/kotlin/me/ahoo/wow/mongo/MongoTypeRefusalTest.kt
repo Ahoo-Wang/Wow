@@ -13,18 +13,23 @@
 
 package me.ahoo.wow.mongo
 
+import com.mongodb.MongoException
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoNoneFixtures.ORDER
 import me.ahoo.wow.mongo.MongoNoneFixtures.log
+import me.ahoo.wow.mongo.MongoNoneFixtures.logName
 import me.ahoo.wow.mongo.MongoNoneFixtures.newDatabase
 import me.ahoo.wow.mongo.MongoNoneFixtures.stream
+import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
+import org.bson.Document
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -63,6 +68,28 @@ class MongoTypeRefusalTest {
             outcomes[1].assertRefusedAs(alone)
         }
 
+    @Test
+    fun `a failure of a type's check that is not a missing action still throws the whole call`(): Unit = runBlocking {
+        // Refund's collection is a view, its format recorded: its index creation fails with an error of the server's
+        // that is not Unauthorized (13), which nothing of the call follows.
+        val database = newDatabase()
+        val context = MongoLogFixture.newContext("refused")
+        val log = log(database, context, Ddl.AUTO, listOf(ORDER))
+        val failing = AggregateType(context, REFUND)
+        val collection = MongoNames.of("wow_log", context, REFUND)
+        val db = MongoLogFixture.client.getDatabase(database)
+        db.getCollection(MongoFormat.COLLECTION)
+            .insertOne(Document("_id", collection).append("version", MongoEventLog.FORMAT))
+        db.createView(collection, logName(context), emptyList())
+        val served = AggregateType(context, ORDER)
+        val group = listOf(stream(served.ref("t", "a")), stream(failing.ref("t", "x")))
+
+        val thrown = assertThrows<MongoException> { runBlocking { log.appendAll(group.map { Append.of(it) }) } }
+
+        thrown.code.assert().isNotEqualTo(UNAUTHORIZED)
+        log.read(group[0].ref).toList().assert().isEmpty()
+    }
+
     private fun AppendOutcome.assertRefusedAs(alone: IllegalStateException) {
         val cause = (this as AppendOutcome.Unwritable).cause
         cause.assert().isInstanceOf(IllegalStateException::class.java)
@@ -72,5 +99,10 @@ class MongoTypeRefusalTest {
     private companion object {
         /** The aggregate whose collection would take the partition counters' name. */
         const val COUNTERS = "partition"
+
+        const val REFUND = "refund"
+
+        /** MongoDB's `Unauthorized`. */
+        const val UNAUTHORIZED = 13
     }
 }

@@ -267,8 +267,10 @@ internal class PostgresLogAppender(
 
     /**
      * [type]'s refusal, when the store cannot take it: a table that would take the counter table's name, found by the
-     * name alone, else [PostgresLogCatalog.tableOf]'s [IllegalStateException]. It runs before any statement of the
-     * type's streams.
+     * name alone, else [PostgresLogCatalog.tableOf]'s [IllegalStateException], or a privilege the store's account lacks
+     * to make sure of the table (`42501`: its schema's CREATE, the format table's, the catalogs' reads), naming the
+     * table and what PostgreSQL refused. It runs before any statement of the type's streams, so nothing of them was
+     * sent.
      */
     private fun refusalOf(connection: Connection, type: AggregateType): IllegalStateException? {
         tables.countersRefusal(type)?.let { return it }
@@ -277,6 +279,15 @@ internal class PostgresLogAppender(
             null
         } catch (refused: IllegalStateException) {
             refused
+        } catch (denied: SQLException) {
+            if (denied.sqlState != PostgresLogAccess.INSUFFICIENT_PRIVILEGE) throw denied
+            IllegalStateException(
+                "The store's account may not make sure of the log table ${tables.aggregate(type.name).base} of the " +
+                    "aggregate ${type.name} in ${type.context} (${denied.message}): the store makes sure of a table " +
+                    "before its first append. Grant the store's account that privilege, or make the table with an " +
+                    "account that has it.",
+                denied,
+            )
         }
     }
 
