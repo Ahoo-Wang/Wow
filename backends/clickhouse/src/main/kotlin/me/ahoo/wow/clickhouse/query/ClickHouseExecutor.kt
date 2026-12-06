@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.clickhouse.ClickHouseFailures
 import me.ahoo.wow.clickhouse.awaitResponse
 import me.ahoo.wow.clickhouse.sink.ClickHouseColumn
@@ -136,13 +137,21 @@ internal class ClickHouseExecutor(
         return ClickHouseTable(database, name, engine, columns)
     }
 
+    @Suppress("TooGenericExceptionCaught") // Best-effort server kill: never mask cancellation or leak out of watcher.
     private fun kill(queryId: String) {
         val killSettings = QuerySettings().apply { setNetworkTimeout(killTimeoutMillis, ChronoUnit.MILLIS) }
-        client.query("KILL QUERY WHERE query_id = {id:String} ASYNC", mapOf<String, Any>("id" to queryId), killSettings)
-            .whenComplete { response, error ->
-                response?.close()
+        try {
+            client.query(
+                "KILL QUERY WHERE query_id = {id:String} ASYNC",
+                mapOf<String, Any>("id" to queryId),
+                killSettings,
+            ).whenComplete { response, error ->
+                runCatching { response?.close() }
                 error?.let { log.debug(it) { "Unable to kill ClickHouse query [$queryId]." } }
             }
+        } catch (error: Exception) {
+            log.debug(error) { "Unable to kill ClickHouse query [$queryId]." }
+        }
     }
 
     private fun querySettings(queryId: String, timeout: Duration?): QuerySettings = QuerySettings()
@@ -162,6 +171,10 @@ internal class ClickHouseExecutor(
 
         /** Default client-side network timeout for `KILL QUERY` (5 seconds). */
         const val KILL_TIMEOUT_MILLIS: Long = 5_000L
+
+        /** Client-side network timeout for `KILL QUERY` on [client]: its `socket_timeout` when shorter than 5 s. */
+        fun killTimeoutMillis(client: Client): Long =
+            ClickHouseClients.socketTimeoutMillis(client)?.let { minOf(it, KILL_TIMEOUT_MILLIS) } ?: KILL_TIMEOUT_MILLIS
 
         /** Extra margin above `max_execution_time` so a live server answers `TIMEOUT_EXCEEDED` before the socket times out. */
         private const val NETWORK_TIMEOUT_MARGIN_SECONDS: Long = 1L

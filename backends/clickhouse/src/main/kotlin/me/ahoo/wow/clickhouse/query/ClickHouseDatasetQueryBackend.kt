@@ -30,7 +30,6 @@ import me.ahoo.wow.api.query.Projection
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
-import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.clickhouse.sink.ClickHouseSinkSchema
 import me.ahoo.wow.query.admission.AdmittedQuery
 import me.ahoo.wow.query.backend.BackendPage
@@ -64,9 +63,7 @@ class ClickHouseDatasetBindings @JvmOverloads constructor(
     private val executor = ClickHouseExecutor(
         client,
         options.settings,
-        killTimeoutMillis = ClickHouseClients.socketTimeoutMillis(client)
-            ?.let { minOf(it, ClickHouseExecutor.KILL_TIMEOUT_MILLIS) }
-            ?: ClickHouseExecutor.KILL_TIMEOUT_MILLIS,
+        killTimeoutMillis = ClickHouseExecutor.killTimeoutMillis(client),
     )
 
     override fun createBinding(key: QueryDataset): QueryBackendBinding<QueryBackend> {
