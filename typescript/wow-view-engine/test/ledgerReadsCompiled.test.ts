@@ -496,6 +496,7 @@ describe('the ledger as the published bundle draws it (#8104)', () => {
       true,
       new Set(HANDED_OUT),
     );
+    expect(readers).toContain('drawnIsHeld');
     // The UI's files that read the ledger or call what does.
     const named = [...readers].map(name => name.replace(/^\./, ''));
     const mention = new RegExp(
