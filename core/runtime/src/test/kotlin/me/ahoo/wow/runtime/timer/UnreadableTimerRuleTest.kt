@@ -432,7 +432,7 @@ class UnreadableTimerRuleTest {
             store.put(timer(ScheduleRule.Cron(MONTHLY), due = at(FEB)))
             clock.advance((at(FEB) - clock.millis()).milliseconds + 1.hours)
             val runner = runner()
-            runner.stepAfterSend = { _, _ -> throw IllegalStateException("a step that fails") }
+            runner.ruleReading.stepAfterSend = { _, _ -> throw IllegalStateException("a step that fails") }
             LoggedEvents.of<TimerRunner>().use { logged ->
                 runner.startPartition(0)
                 eventually { held().slot == 2L }
@@ -478,7 +478,7 @@ class UnreadableTimerRuleTest {
         clock.advance((at(FEB) - clock.millis()).milliseconds + 1.hours)
         val fatals = NodeFatals("node-1")
         val runner = runner(fatals = fatals)
-        runner.stepAfterSend = { _, _ -> throw OutOfMemoryError("a step that runs out of memory") }
+        runner.ruleReading.stepAfterSend = { _, _ -> throw OutOfMemoryError("a step that runs out of memory") }
         runner.startPartition(0)
         eventually { fatals.isFatal }
         sent.map { it.slot }.assert().containsExactly(1L)
@@ -494,7 +494,7 @@ class UnreadableTimerRuleTest {
             LoggedEvents.of<TimerRunner>().use { logged ->
                 val time = TestTimeSource()
                 val runner = runner()
-                runner.unreadableWarnings = RepeatedWarnings(timeSource = time)
+                runner.ruleReading.unreadableWarnings = RepeatedWarnings(timeSource = time)
                 runner.startPartition(0)
                 listOf("first", "second").forEach { key ->
                     store.put(timer(ScheduleRule.Cron(MONTHLY, UNKNOWN_ZONE), key = key))

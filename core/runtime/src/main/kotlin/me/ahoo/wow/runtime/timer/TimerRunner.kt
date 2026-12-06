@@ -25,8 +25,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
-import me.ahoo.wow.api.schedule.Misfire
-import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
@@ -35,7 +33,6 @@ import me.ahoo.wow.runtime.cluster.PartitionWork
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.Fatals
-import me.ahoo.wow.spi.RepeatedWarnings
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
@@ -119,19 +116,8 @@ class TimerRunner(
     private val options: TimerOptions get() = loop.options
     private val parts = ConcurrentHashMap<Int, Part>()
 
-    /**
-     * When a retry on a rule this node cannot step through is logged at WARN again, by the part of the rule that
-     * fails; a test's seam, to run its interval on a clock of its own.
-     */
-    @Volatile
-    internal var unreadableWarnings: RepeatedWarnings = RepeatedWarnings()
-
-    /**
-     * How a recurring timer's next slot is stepped to once its slot was sent ([ScheduleSlots.afterFired]); a test's
-     * seam, to make the step after a send fail where no rule does.
-     */
-    @Volatile
-    internal var stepAfterSend: (Timer, Long) -> Timer? = ScheduleSlots::afterFired
+    /** What this runner works out from a timer's rule before the claim, and logs when it cannot read the rule. */
+    internal val ruleReading = TimerRuleReading(loop)
 
     /** What the ledger parks this context's targets under: its [TimerOptions.PARKED_SUBSCRIPTION]. */
     val parkedSubscription: SubscriptionId = SubscriptionId(context, TimerOptions.PARKED_SUBSCRIPTION)
@@ -332,7 +318,7 @@ class TimerRunner(
         // Everything the rule says of this send, read before the claim: a rule this node cannot step through fails the
         // attempt before anything is sent. No suspension in it, so no cancellation of this runner's to tell apart.
         val slots = try {
-            slotsOf(timer, now)
+            ruleReading.slotsOf(timer, now)
         } catch (failure: Throwable) {
             if (Fatals.isFatal(failure)) {
                 throw failure
@@ -364,19 +350,6 @@ class TimerRunner(
         }
         part.busy.remove(claimed.id)
         settle(part, claimed, fired(claimed, outcome, loop.clock.millis(), slots.next))
-    }
-
-    /**
-     * What [timer]'s rule says of sending it at [now], all of it computed before the claim: its slot caught up
-     * ([ScheduleSlots.caughtUp]), whether that slot expired, and the slot after it ([ScheduleSlots.afterFired]), which
-     * an expired slot moves on to and a sent one of a rule that catches up moves on to as it is. These are the
-     * computations `main` made for the same timer, the last of them before the send instead of after it.
-     */
-    private fun slotsOf(timer: Timer, now: Long): Slots {
-        val current = ScheduleSlots.caughtUp(timer, now)
-        val expiry = options.expiresAfter
-        val expired = expiry != null && now - current.dueAt > expiry.inWholeMilliseconds
-        return Slots(current, expired, ScheduleSlots.afterFired(current, now))
     }
 
     /**
@@ -414,50 +387,22 @@ class TimerRunner(
         now: Long,
     ) {
         val claimed = claim(part, timer, timer, now) ?: return
-        logger.debug(failure) { "The rule of the timer ${timer.id} cannot be stepped through on this node." }
+        ruleReading.unreadable(timer, failure)
         failed(part, claimed, failure, now, unreadable = failure)
     }
 
     /**
      * [timer], claimed, after its slot was sent with [outcome] at [now]: a recurring rule moves on to its next slot,
-     * PENDING ([nextOf]); a rule due once, or one with no next time, is done, due when its slot was ([Timer.slotDueAt]),
+     * PENDING ([TimerRuleReading.nextOf]); a rule due once, or one with no next time, is done, due when its slot was ([Timer.slotDueAt]),
      * however many attempts or claims it took.
      */
     private fun fired(timer: Timer, outcome: String, now: Long, probe: Timer?): Timer =
-        nextOf(timer, now, probe)?.copyWith(outcome = outcome) ?: timer.copyWith(
+        ruleReading.nextOf(timer, now, probe)?.copyWith(outcome = outcome) ?: timer.copyWith(
             status = TimerStatus.FIRED,
             attempts = timer.attempts + 1,
             outcome = outcome,
             dueAt = timer.slotDueAt
         )
-
-    /**
-     * [timer]'s next slot once its slot was sent at [now]: [probe], the slot after it as read before the claim
-     * ([slotsOf]), unless its rule coalesces, which steps again from [now] to the latest time due
-     * ([ScheduleSlots.afterFired]). Should that step fail, which no rule the probe read reaches, the probe's slot it is:
-     * a slot this node's attempt sent is never parked by it, nor sent again.
-     */
-    @Suppress("TooGenericExceptionCaught") // Any failure but a fatal one falls back on the probe's slot.
-    private fun nextOf(timer: Timer, now: Long, probe: Timer?): Timer? {
-        val rule = timer.rule as? ScheduleRule.Cron ?: return probe
-        if (probe == null || rule.misfire != Misfire.COALESCE) {
-            return probe
-        }
-        return try {
-            stepAfterSend(timer, now)
-        } catch (failure: Throwable) {
-            if (Fatals.isFatal(failure)) {
-                throw failure
-            }
-            // The failure's message may quote the rule: in full at DEBUG only, its class at WARN.
-            logger.debug(failure) { "Stepping the timer ${timer.id} to its next slot failed." }
-            logger.warn {
-                "Stepping the timer ${timer.id} to its next slot failed (${failure.javaClass.name}); it moves on to " +
-                    "the slot read before its send."
-            }
-            probe
-        }
-    }
 
     private fun settle(part: Part, loaded: Timer, next: Timer) {
         settling += Settling(part, TimerChange(loaded, next))
@@ -505,13 +450,7 @@ class TimerRunner(
                     "Sending the timer ${timer.id} failed (attempt $attempts); retrying in $backoff."
                 }
             } else {
-                unreadableWarnings.due(unreadable.part)?.let { held ->
-                    val since = if (held > 0) " ($held more retried so since the last line)" else ""
-                    logger.warn {
-                        "The ${unreadable.part} of the rule of the timer ${timer.id} cannot be read on this node " +
-                            "(attempt $attempts); retrying in $backoff$since."
-                    }
-                }
+                ruleReading.retrying(timer, unreadable, attempts, backoff)
             }
             settle(
                 part,
@@ -530,10 +469,7 @@ class TimerRunner(
                 "Sending the timer ${timer.id} failed $attempts times; parking it under ${TimerOptions.PARKED_SUBSCRIPTION}."
             }
         } else {
-            logger.error {
-                "The ${unreadable.part} of the rule of the timer ${timer.id} could not be read on this node in $attempts " +
-                    "attempts; parking it under ${TimerOptions.PARKED_SUBSCRIPTION}."
-            }
+            ruleReading.parking(timer, unreadable, attempts)
         }
         park(part, timer, attempts, reason, now)
     }
@@ -621,12 +557,6 @@ class TimerRunner(
 
         fun untilNextFire(): Duration = (-next.elapsedNow()).coerceAtLeast(Duration.ZERO)
     }
-
-    /**
-     * What a timer's rule says of one send: its slot caught up, [current]; whether that slot [expired]; and the slot
-     * after it, [next], null when its rule has none.
-     */
-    private class Slots(val current: Timer, val expired: Boolean, val next: Timer?)
 
     /** A change waiting for the next [flush], of a timer of [part]. */
     private class Settling(val part: Part, val change: TimerChange)
