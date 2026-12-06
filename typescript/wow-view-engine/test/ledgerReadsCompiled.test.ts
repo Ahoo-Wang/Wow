@@ -160,13 +160,9 @@ function calleeName(call: ts.CallExpression): string | null {
   return null;
 }
 
-const ALIASES = new WeakMap<ts.SourceFile, Map<string, string>>();
-
 /** Each name `file` imports under another, by the name it uses: `drop` → `letGo`. */
 function importedAs(file: ts.SourceFile): Map<string, string> {
-  let aliases = ALIASES.get(file);
-  if (aliases) return aliases;
-  aliases = new Map();
+  const aliases = new Map<string, string>();
   for (const statement of file.statements) {
     const bindings = ts.isImportDeclaration(statement)
       ? statement.importClause?.namedBindings
@@ -175,7 +171,6 @@ function importedAs(file: ts.SourceFile): Map<string, string> {
       for (const { name, propertyName } of bindings.elements)
         if (propertyName) aliases.set(name.text, propertyName.text);
   }
-  ALIASES.set(file, aliases);
   return aliases;
 }
 
