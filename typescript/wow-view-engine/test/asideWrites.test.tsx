@@ -462,6 +462,45 @@ describe('a command queued behind one that fills the aside slot (#8104)', () => 
     });
     expect(audience).not.toHaveBeenCalled();
   });
+
+  it('lets go of a conflict a 设为共享 queued behind the add takes down before it was drawn', async () => {
+    const { store, engine, runtime, commands } = await openHeader();
+    await refuseSave(store, engine, runtime);
+    const answer = deferred<ViewInstance>();
+    let sent = false;
+    vi.spyOn(store, 'save').mockImplementationOnce(() => {
+      sent = true;
+      return answer.promise;
+    });
+
+    await act(async () => {
+      // Both pressed before the add answers: the second waits in the queue.
+      const add = commands().addToDashboard!('board-1');
+      const share = commands().changeAudience!('shared');
+      await vi.waitFor(() => expect(sent).toBe(true));
+      // Someone else saved the board meanwhile.
+      await store.save('board-1', board('board-1', 'Daily').config, '1', {
+        requestId: 'other',
+      });
+      answer.reject(
+        new ViewStoreError('CONFLICT', 'moved', {
+          instance: await store.get('board-1'),
+        }),
+      );
+      await Promise.all([add, share]);
+    });
+
+    // Main: the conflict stayed, and the next add conflicted on it again.
+    expect(
+      [...engine.pendingWrites().values()].map(write => write.kind),
+    ).not.toContain('conflict');
+    await act(async () => {
+      await commands().addToDashboard!('board-1');
+    });
+    expect(await lastPanel(store, 'board-1')).toMatchObject({
+      instanceId: 'orders-1',
+    });
+  });
 });
 
 describe('an aside unknown the host settles through the engine (#8104)', () => {

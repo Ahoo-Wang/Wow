@@ -19,7 +19,8 @@
  * has, so the entrance keeps it here: an `unknown` until the user retries
  * or abandons it, a definite answer (a `rejected`, a `conflict`) until it
  * has been said, and it is let go of in the engine after the commit that
- * said it. `useAsideWrite` keys it by saved view, `usePanelSaves` by panel.
+ * said it, or as it is taken down if that comes first. `useAsideWrite`
+ * keys it by saved view, `usePanelSaves` by panel.
  *
  * Not `useCommandRunner`: that holds the rows of one definition's list,
  * each with reload, overwrite and resubmit. These are a view's entrances,
@@ -48,7 +49,12 @@ export interface HeldWrites<E extends Held> {
   get(key: string): E | undefined;
   /** Holds `entry` under `key`, or takes the key's down with `null`. */
   put(key: string, entry: E | null): void;
-  /** Takes the key's entry down if it is there and `when` holds for it. */
+  /**
+   * Takes the key's entry down if it is there and `when` holds for it. A
+   * definite answer taken down is let go of in the engine too, if the
+   * engine still holds it: it may never have been drawn, and nothing else
+   * could reach it then.
+   */
   takeDown(key: string, when: (entry: E) => boolean): void;
   /** Replays the write behind `entry` under its own request id. */
   replay(entry: E): ReturnType<ViewEngine['retryWrite']>;
@@ -73,11 +79,7 @@ export function useHeldWrites<E extends Held>(
   // outcome is still held, so running twice (Strict Mode, a remount) settles
   // it once, and the sentence stays with the entrance either way.
   useEffect(() => {
-    for (const { state } of held.values()) {
-      if (blocksNewIntent(state)) continue;
-      if (engine.pendingWrites().get(state.requestId) === state)
-        engine.abandonWrite({ id: state.requestId });
-    }
+    for (const { state } of held.values()) letGo(engine, state);
   }, [engine, held]);
 
   const put = useCallback(
@@ -99,8 +101,9 @@ export function useHeldWrites<E extends Held>(
       const copy = new Map(live.current);
       copy.delete(key);
       change(copy);
+      letGo(engine, entry.state);
     },
-    [change],
+    [change, engine],
   );
 
   const get = useCallback((key: string) => live.current.get(key), []);
@@ -125,4 +128,14 @@ export function useHeldWrites<E extends Held>(
   );
 
   return { held, get, put, takeDown, replay, abandon };
+}
+
+/**
+ * Lets a definite answer go in the engine, if the engine still holds that
+ * very outcome; an `unknown` is the user's to settle, and is left alone.
+ */
+function letGo(engine: ViewEngine, state: WriteState): void {
+  if (blocksNewIntent(state)) return;
+  if (engine.pendingWrites().get(state.requestId) === state)
+    engine.abandonWrite({ id: state.requestId });
 }
