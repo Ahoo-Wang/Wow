@@ -18,11 +18,16 @@ import { usePendingWrites } from '../../react/pendingWrites.js';
 import { blocksNewIntent, letGo } from '../../react/writes.js';
 import type { ViewEngine, WriteState } from '../../runtime/index.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
-import type { Saving } from './building.js';
 import { HeldWrite } from '../workbench/HeldWrite.js';
 
 /** What a dialog's save says its failure under (`toIssue`). */
 export const SAVE_FAILED = 'view.save.failed';
+
+/** Where a dialog's save stands, which the dialog says. */
+export interface Saving {
+  pending: boolean;
+  error: Issue | null;
+}
 
 /**
  * A definite answer's sentence, as `toIssue` says the `ViewWriteError` it was

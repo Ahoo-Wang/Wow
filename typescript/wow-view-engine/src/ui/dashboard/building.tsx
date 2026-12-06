@@ -15,7 +15,6 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isOwnedPanel } from '../../dashboard/index.js';
 import type {
   FieldOption,
-  Issue,
   ViewInstance,
   ViewScope,
 } from '../../model/index.js';
@@ -28,7 +27,7 @@ import {
   type ViewEngine,
   type WriteState,
 } from '../../runtime/index.js';
-import { SAVE_FAILED, useHeldCreate } from './heldCreate.js';
+import { SAVE_FAILED, useHeldCreate, type Saving } from './heldCreate.js';
 import { panelNames } from './DashboardPanelCard.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import { SaveAsDialog } from '../workbench/SaveAsDialog.js';
@@ -319,12 +318,6 @@ export function useDashboardExtensions({
     </>
   );
   return { extensions, dialogs };
-}
-
-/** Where a dialog's save stands, which the dialog says. */
-export interface Saving {
-  pending: boolean;
-  error: Issue | null;
 }
 
 /**
