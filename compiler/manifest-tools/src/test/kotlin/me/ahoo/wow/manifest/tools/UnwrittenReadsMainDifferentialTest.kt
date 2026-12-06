@@ -28,7 +28,8 @@ import java.io.File
  * check's answer ([UnwrittenReads]) against `main`'s ([MainUnwrittenReads]), compared exactly (the refusals, their path
  * labels and their order). A difference passes only where a row of the tables that record both answers
  * ([UnwrittenReadsModelTest]'s and the corpus tests') lists that class and writer with `main`'s answer and the check's
- * as found; every other difference fails, each named.
+ * as found; every other difference fails, each named. Every difference, listed or not, is written to the module's
+ * build reports by [report].
  */
 class UnwrittenReadsMainDifferentialTest {
     /** [type]'s answers on [writer] where they differ: `main`'s and the check's, without the package. */
@@ -59,14 +60,37 @@ class UnwrittenReadsMainDifferentialTest {
                 "UnwrittenReadsModelTest holds the check's answer on an event",
         )
 
-        /** Each row that records `main`'s answer and the check's: [UnwrittenReadsModelTest]'s and the corpus tests'. */
-        private fun rows(): List<Row> = listOf(
-            UnwrittenReadsModelTest.rows(),
-            UnwrittenReadsCorpusTest.rows(),
-            UnwrittenReadsCorpusAxesTest.rows(),
-            UnwrittenReadsCorpusBoundTest.rows(),
-            UnwrittenReadsCorpusDeclaredTest.rows(),
-        ).flatten().map { it.get()[0] as Row }
+        /**
+         * Each row that records `main`'s answer and the check's, with the table it is in: [UnwrittenReadsModelTest]'s
+         * and the corpus tests'.
+         */
+        private fun rows(): List<Pair<String, Row>> = listOf(
+            "UnwrittenReadsModelTest" to UnwrittenReadsModelTest.rows(),
+            "UnwrittenReadsCorpusTest" to UnwrittenReadsCorpusTest.rows(),
+            "UnwrittenReadsCorpusAxesTest" to UnwrittenReadsCorpusAxesTest.rows(),
+            "UnwrittenReadsCorpusBoundTest" to UnwrittenReadsCorpusBoundTest.rows(),
+            "UnwrittenReadsCorpusDeclaredTest" to UnwrittenReadsCorpusDeclaredTest.rows(),
+        ).flatMap { (table, rows) -> rows.map { "$table.rows()" to it.get()[0] as Row } }
+
+        /**
+         * Writes every difference, listed or not, to the module's build reports, named by the Jackson the run reads
+         * with: a line per class and writer, its class, writer, `main`'s answer, the check's (each answer's refusals
+         * joined by ` | `), and `listed:` with the table whose row lists it ([listed]), or `UNLISTED`.
+         */
+        private fun report(differences: List<Difference>, listed: Map<Difference, String?>) {
+            val file = File("build/reports/unwritten-reads-differential-${WowJson.mapper.version()}.tsv")
+            file.parentFile.mkdirs()
+            val lines = differences.map { difference ->
+                listOf(
+                    difference.type.name.removePrefix(PACKAGE),
+                    difference.writer.name,
+                    difference.main.joinToString(" | "),
+                    difference.now.joinToString(" | "),
+                    listed[difference]?.let { "listed:$it" } ?: "UNLISTED",
+                ).joinToString("\t")
+            }
+            file.writeText((listOf("class\twriter\tmain\thead\tlisted") + lines).joinToString("\n", postfix = "\n"))
+        }
 
         /** The mappers whose caches an overflow leaves a serializer half built in: each writer's, and the body's. */
         private val mappers: List<JsonMapper> = listOf(StateJson.mapper, WowJson.mapper) +
@@ -111,7 +135,11 @@ class UnwrittenReadsMainDifferentialTest {
             }
         }
         val rows = rows()
-        val unlisted = differences.filterNot { difference -> rows.any { difference.listedBy(it) } }
+        val listed = differences.associateWith { difference ->
+            rows.firstOrNull { (_, row) -> difference.listedBy(row) }?.first
+        }
+        val unlisted = differences.filter { listed[it] == null }
+        report(differences, listed)
         val summary = "compared ${compared.size * UnwrittenReads.Writer.entries.size}, skipped ${skipped.size} " +
             "(${skipped.map { it.simpleName }}), differ ${differences.size}, unlisted ${unlisted.size}"
         println(summary)
