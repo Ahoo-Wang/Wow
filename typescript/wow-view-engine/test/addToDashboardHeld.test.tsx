@@ -699,13 +699,18 @@ describe('what the header still says of an add (#8104)', () => {
 
   it('stops saying an add left unknown once the ledger holds none of the view', async () => {
     const { engine, answers } = engineWith();
-    answers.push('lost');
+    // A refused add stays held beside it: only an `unknown` keeps the line.
+    answers.push('forbidden', 'lost');
+    await engine.addToDashboard('board-1', 'orders-1').catch(() => null);
     await engine.addToDashboard('board-1', 'orders-1').catch(() => null);
     expect(addAnswered(unknownAdd, engine, 'orders-1')).toBe(false);
 
-    const [id] = [...engine.pendingWrites().keys()];
-    engine.abandonWrite({ id: id! });
+    const unknown = [...engine.pendingWrites().values()].find(
+      state => state.kind === 'unknown',
+    )!;
+    engine.abandonWrite({ id: unknown.requestId });
 
+    expect(engine.pendingWrites().size).toBe(1);
     expect(addAnswered(unknownAdd, engine, 'orders-1')).toBe(true);
   });
 
