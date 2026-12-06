@@ -171,10 +171,12 @@ method of an operationId.
   last segment of the operationId camel-cased (`catalog.get_item` →
   `getItem`). Adding an operation never renames a method; two operations of
   one client with the same name fail with exit code 4. So does a method named
-  `constructor`, `apiMetadata`, `beforeExecute`, `afterExecute`, `then`,
-  `toString`, `valueOf`, `toJSON` or `toLocaleString`: the client holds the
-  first two, the decorators call the next two on every request, and the
-  language calls the others on the client without naming them
+  `constructor`, `apiMetadata`, `beforeExecute`, `afterExecute`,
+  `requestExecutors`, `then`, `toString`, `valueOf`, `toJSON` or
+  `toLocaleString`: the client holds the first two, the decorators call the
+  next two on every request, `@ahoo-wang/fetcher-decorator` 5.x keeps its
+  executors in `requestExecutors`, and the language calls the others on the
+  client without naming them
   (`await client`, `String(client)`); `methodNames` gives the operation
   another name.
 - `--schema-docs full` embeds each model's JSON schema in its doc comment;

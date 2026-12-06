@@ -16,7 +16,9 @@
  * document names, collisions after normalisation, and method names.
  */
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { Node, Project } from 'ts-morph';
 import { afterAll, describe, expect, it } from 'vitest';
 import { API_CLIENT_MEMBERS } from '../../src/analysis/clientNames';
@@ -243,11 +245,35 @@ describe('names no API client method takes', () => {
     apiMetadata: 'thing.api_metadata',
     beforeExecute: 'thing.before_execute',
     afterExecute: 'thing.after_execute',
+    requestExecutors: 'thing.request_executors',
     then: 'thing.then',
     toString: 'thing.to_string',
     valueOf: 'thing.value_of',
     toJSON: 'thing.to_j_s_o_n',
     toLocaleString: 'thing.to_locale_string',
+  };
+
+  /**
+   * What each major of `@ahoo-wang/fetcher-decorator` in the peer range reads
+   * on the client while one of its methods runs. CI runs the floor (5.1.5) and
+   * the current peer (8.x); 6.x is read from its published code.
+   */
+  const READ_BY_DECORATORS: Record<string, readonly string[]> = {
+    '5': ['apiMetadata', 'beforeExecute', 'afterExecute', 'requestExecutors'],
+    '6': ['apiMetadata', 'beforeExecute', 'afterExecute'],
+    '8': ['apiMetadata', 'beforeExecute', 'afterExecute'],
+  };
+
+  /** The major of `@ahoo-wang/fetcher-decorator` the tests run on. */
+  const decoratorMajor = (): string => {
+    let dir = dirname(
+      createRequire(import.meta.url).resolve('@ahoo-wang/fetcher-decorator'),
+    );
+    while (!existsSync(join(dir, 'package.json'))) dir = dirname(dir);
+    const { version } = JSON.parse(
+      readFileSync(join(dir, 'package.json'), 'utf8'),
+    ) as { version: string };
+    return version.split('.')[0];
   };
 
   /** How the language calls each name on an object whose caller never names it. */
@@ -306,12 +332,19 @@ await client.search();
 console.log(JSON.stringify([...read].filter(key => key !== 'search')));`,
       ),
     );
-    expect(readByRuntime).toEqual(
-      expect.arrayContaining(['apiMetadata', 'beforeExecute', 'afterExecute']),
+    // Exactly what the table says this major reads: a member the decorators
+    // read that the table (and so the list) lacks fails here.
+    expect([...new Set(readByRuntime)].sort()).toEqual(
+      [...(READ_BY_DECORATORS[decoratorMajor()] ?? [])].sort(),
     );
+    // Each name is the class's own, read by some major, or the language's.
     expect([...API_CLIENT_MEMBERS].sort()).toEqual(
       [
-        ...new Set([...held, ...readByRuntime, ...Object.keys(IMPLICIT_CALLS)]),
+        ...new Set([
+          ...held,
+          ...Object.values(READ_BY_DECORATORS).flat(),
+          ...Object.keys(IMPLICIT_CALLS),
+        ]),
       ].sort(),
     );
     expect(Object.keys(DERIVED).sort()).toEqual([...API_CLIENT_MEMBERS].sort());

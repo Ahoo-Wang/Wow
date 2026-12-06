@@ -30,6 +30,10 @@ export const OPERATION_METHOD_NAME_KEY = 'x-fetcher-method';
  * - `beforeExecute`, `afterExecute`: hooks the decorators call on the client
  *   before and after every request, so a method of that name would run on
  *   every call of every other one;
+ * - `requestExecutors`: where `@ahoo-wang/fetcher-decorator` 5.x, the floor
+ *   of the peer range, keeps each method's executor: every call reads it on
+ *   the client and caches a `Map` there, so a method of that name would make
+ *   every other one throw. 6.x and 8.x read it nowhere;
  * - `then`: `await client` would call the API, and never settle;
  * - `toString`, `valueOf`, `toJSON`, `toLocaleString`: converting the client
  *   to a string or to JSON would call the API (`String(client)`,
@@ -44,6 +48,7 @@ export const API_CLIENT_MEMBERS: readonly string[] = [
   'apiMetadata',
   'beforeExecute',
   'afterExecute',
+  'requestExecutors',
   'then',
   'toString',
   'valueOf',
