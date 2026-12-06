@@ -28,6 +28,7 @@ import {
   resourcesOf,
   testSource,
 } from './fixtures.js';
+import { setup } from './fixtures/manager.js';
 
 afterEach(cleanup);
 
@@ -338,6 +339,96 @@ describe('the manager’s outcomes as the ledger holds them, across renders (#81
     rerender({ definitionId: 'orders' });
 
     expect(result.current.manager.outcomes).toBe(drawn);
+  });
+
+  it('draws a kept outcome again once the ledger moves it a second time, ending on the refusal', async () => {
+    const { store, engine, result, rerender } = await managerAcross();
+    const rename = vi
+      .spyOn(store, 'rename')
+      .mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'answer lost'));
+    await act(async () => {
+      await result.current.manager.rename('orders-1', 'Renamed');
+    });
+    const [id] = [...engine.pendingWrites().keys()];
+    // Retried through another entrance into a second "not confirmed"…
+    rename.mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'again'));
+    await act(async () => {
+      await engine.retryWrite({ id: id! }).catch(() => null);
+    });
+    rerender({ definitionId: 'orders' });
+    expect(result.current.manager.outcomes.get('orders-1')).toBe(
+      engine.pendingWrites().get(id!),
+    );
+
+    // …and then into a refusal, with the same outcomes recorded throughout.
+    rename.mockRejectedValueOnce(new ViewStoreError('FORBIDDEN', 'not yours'));
+    await act(async () => {
+      await engine.retryWrite({ id: id! }).catch(() => null);
+    });
+    rerender({ definitionId: 'orders' });
+
+    expect(result.current.manager.outcomes.get('orders-1')?.kind).toBe(
+      'rejected',
+    );
+  });
+
+  it('draws the row whose command is out as recorded, and the one beside it as the ledger holds it', async () => {
+    const { engine, store } = setup();
+    const { result, rerender } = renderHook(() => {
+      const list = useViewList(engine, 'orders');
+      return { list, manager: useViewManager(engine, 'orders', { list }) };
+    });
+    await waitFor(() => expect(result.current.list.status).toBe('success'));
+    const lost = () => new ViewStoreError('UNAVAILABLE', 'answer lost');
+    const rename = vi
+      .spyOn(store, 'rename')
+      .mockRejectedValueOnce(lost())
+      .mockRejectedValueOnce(lost());
+    await act(async () => {
+      await result.current.manager.rename('orders-1', 'One');
+    });
+    await act(async () => {
+      await result.current.manager.rename('orders-2', 'Two');
+    });
+    const recorded = result.current.manager.outcomes.get('orders-1');
+    const idOf = (row: string) =>
+      [...engine.pendingWrites().values()].find(
+        write => 'id' in write.payload && write.payload.id === row,
+      )!.requestId;
+    const [first, second] = [idOf('orders-1'), idOf('orders-2')];
+    // Both retried through another entrance, into a fresh "not confirmed".
+    rename.mockRejectedValueOnce(lost()).mockRejectedValueOnce(lost());
+    await act(async () => {
+      await engine.retryWrite({ id: first }).catch(() => null);
+      await engine.retryWrite({ id: second }).catch(() => null);
+    });
+    rerender();
+    expect(result.current.manager.outcomes.get('orders-1')).toBe(
+      engine.pendingWrites().get(first),
+    );
+    // 重试 on the first row, slow to answer.
+    const held = deferred<void>();
+    const write = store.rename.bind(store);
+    rename.mockImplementationOnce(async (...args) => {
+      await held.promise;
+      return write(...args);
+    });
+    let retrying!: Promise<boolean>;
+    act(() => {
+      retrying = result.current.manager.retry('orders-1');
+    });
+    await waitFor(() =>
+      expect(result.current.manager.pending).toBe('orders-1'),
+    );
+
+    expect(result.current.manager.outcomes.get('orders-1')).toBe(recorded);
+    expect(result.current.manager.outcomes.get('orders-2')).toBe(
+      engine.pendingWrites().get(second),
+    );
+    held.resolve();
+    await act(async () => {
+      expect(await retrying).toBe(true);
+    });
   });
 
   it('draws nothing of a write settled elsewhere while a later command on the row is out', async () => {
