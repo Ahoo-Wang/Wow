@@ -146,9 +146,11 @@ export function WriteOutcome({
       <RefusalLine issue={error} />
     ) : null;
 
-  // Settled as soon as the runtime stops reporting it, whichever way the copy
-  // went: it landed (the outcome slot is empty now), or it came back rejected,
-  // unknown or in conflict itself (the slot holds the copy's). Either way the
+  // Settled as soon as the runtime stops reporting it. A copy that landed is
+  // `onSaved`'s: it lets the conflict go, which is what empties the outcome
+  // slot (the engine clears a slot only while it reports the write settled).
+  // This covers a copy that came back with an outcome of its own — rejected,
+  // unknown or in conflict — which the slot now holds. Either way the
   // original is no longer addressable from the screen, and leaving it would
   // strand a write in `engine.pendingWrites()` for the rest of the session.
   // A copy the engine refused before dispatching changes nothing here — the
