@@ -21,7 +21,7 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactNode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ViewStoreError } from '../src/index.js';
 import { useOpenView, useSaveCommands } from '../src/react/index.js';
@@ -350,6 +350,27 @@ describe('the band’s own unknown, settled elsewhere (#8104)', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(view.container.textContent).toBe('');
   });
+
+  it('says no more that the save got no answer once another entrance retries it into a refusal', async () => {
+    const { engine, result, spy } = await withBand('unknown');
+    expect(result.current.commands.state.error?.code).toBe(
+      'view.save.failed.unknown',
+    );
+    const { requestId } = result.current.commands.state.write!;
+
+    // Retried through the engine by its id, and refused this time: the
+    // ledger holds a definite answer under the id the sentence was left for.
+    spy.mockRejectedValueOnce(ANSWER.rejected);
+    await act(async () => {
+      await engine.retryWrite({ id: requestId }).catch(() => null);
+    });
+
+    expect(result.current.commands.state.write).toMatchObject({
+      requestId,
+      kind: 'rejected',
+    });
+    expect(result.current.commands.state.error).toBeNull();
+  });
 });
 
 /**
@@ -454,6 +475,16 @@ describe('a copy out of the band’s conflict (#8104)', () => {
     expect(
       await screen.findByRole('button', { name: 'Save my copy' }),
     ).toBeTruthy();
+  });
+
+  it('lets the conflict go once the copy is refused, under Strict Mode', async () => {
+    const { engine, refuseCopy } = await copyingOut(node => (
+      <StrictMode>{node}</StrictMode>
+    ));
+
+    await refuseCopy();
+
+    expect(held(engine)).toEqual(['create:rejected']);
   });
 });
 
