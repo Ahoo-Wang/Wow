@@ -42,8 +42,8 @@ export function HeldWrite({
   state: WriteState;
   /** The question 放弃 asks first, saying what may already have landed. */
   confirm: string;
-  /** With a retry's `again`, what it was answered with. */
-  onAnswered(answer: HeldAnswer, failure?: unknown): void;
+  /** What a press came to; the dialog draws the rest from the ledger. */
+  onAnswered(answer: HeldAnswer): void;
 }) {
   const messages = useViewMessages();
   const [confirming, setConfirming] = useState(false);
@@ -65,9 +65,9 @@ export function HeldWrite({
         setBusy(false);
         onAnswered('landed');
       },
-      (failure: unknown) => {
+      () => {
         setBusy(false);
-        onAnswered('again', failure);
+        onAnswered('again');
       },
     );
   };
