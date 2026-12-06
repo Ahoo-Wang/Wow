@@ -17,9 +17,9 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 /**
  * The wire names of the commands a subscription refers to ([SubscriptionManifest.derives],
  * [SubscriptionManifest.calls], [SubscriptionManifest.rejected], [SubscriptionManifest.committed],
- * [SubscriptionManifest.schedules]) and an aggregate schedules ([AggregateManifest.schedules]), as some Manifests
- * decide them. A module that does not decide a command refers to it by its class
- * (`#/$defs/<binary name>`, [Manifest.schemaRef]); such a reference names, on the wire:
+ * [SubscriptionManifest.schedules]), an aggregate schedules ([AggregateManifest.schedules]) and a command transforms
+ * to ([CommandManifest.transformsTo]), as some Manifests decide them. A module that does not decide a command refers
+ * to it by its class (`#/$defs/<binary name>`, [Manifest.schemaRef]); such a reference names, on the wire:
  *
  * - the full type name (`inventory.stock.ReserveStock`) of the one command of that schema an aggregate of the
  *   Manifests decides, a mounted command left out as [CommandIndex] leaves it;
@@ -53,13 +53,16 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
     fun wireNameOf(reference: String): String? = if (Manifest.isSchemaRef(reference)) names[reference] else reference
 
     /**
-     * [manifest] with every command its subscriptions refer to named by its wire name where it has one, each list
-     * distinct and sorted again, and without the schemas of `$defs` only the references rewritten held: the command's
-     * schema is its own context's to publish. A Manifest none of whose references changes is itself.
+     * [manifest] with every command its subscriptions, schedules and commands' [CommandManifest.transformsTo] refer to
+     * named by its wire name where it has one, each list distinct and sorted again, and without the schemas of `$defs`
+     * only the references rewritten held: the command's schema is its own context's to publish. A Manifest none of
+     * whose references changes is itself.
      */
     fun resolve(manifest: Manifest): Manifest {
         val references = manifest.contexts.flatMap { context ->
-            context.aggregates.flatMap { it.schedules.orEmpty() } + context.subscriptions
+            context.aggregates.flatMap { aggregate ->
+                aggregate.schedules.orEmpty() + aggregate.commands.flatMap { it.transformsTo.orEmpty() }
+            } + context.commands.flatMap { it.transformsTo.orEmpty() } + context.subscriptions
                 .flatMap { subscription -> REFERENCES.flatMap { list -> list(subscription).orEmpty() } }
         }
         if (references.none(names::containsKey)) {
@@ -68,7 +71,13 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
         val named = manifest.copyWith(
             contexts = manifest.contexts.map { context ->
                 context.copyWith(
-                    aggregates = context.aggregates.map { it.copyWith(schedules = named(it.schedules)) },
+                    aggregates = context.aggregates.map { aggregate ->
+                        aggregate.copyWith(
+                            commands = aggregate.commands.map { it.copyWith(transformsTo = named(it.transformsTo)) },
+                            schedules = named(aggregate.schedules),
+                        )
+                    },
+                    commands = context.commands.map { it.copyWith(transformsTo = named(it.transformsTo)) },
                     subscriptions = context.subscriptions.map {
                         it.copyWith(
                             derives = named(it.derives),

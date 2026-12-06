@@ -74,4 +74,60 @@ class PublicCommandsTest {
         // Without it, the document is the one of the Manifest without the command.
         written.assert().isEqualTo(document)
     }
+
+    @Test
+    fun `a public mounted command's transformsTo hides an internal target and keeps a cross-module target's schema`() {
+        val cart = MANIFEST.contexts.single().aggregates.first()
+        val settle = command("Settle", Creation.NONE).copyWith(internal = true)
+        val externalRef = Manifest.schemaRef("other.External")
+        val bridge = command("Bridge", Creation.NONE).copyWith(
+            mounted = true,
+            transformsTo = listOf("shop.cart.Settle", externalRef),
+        )
+        val manifest = MANIFEST.copyWith(
+            contexts = MANIFEST.contexts.map { context ->
+                context.copyWith(
+                    aggregates = listOf(cart.copyWith(commands = cart.commands + settle + bridge)) +
+                        context.aggregates.drop(1),
+                )
+            },
+            defs = MANIFEST.defs + mapOf(
+                // The internal command reaches the external schema too; the public mounted command must still hold it.
+                "sample.Settle" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("external" to mapOf("\$ref" to externalRef)),
+                ),
+                "sample.Bridge" to mapOf("type" to "object"),
+                "other.External" to mapOf("type" to "object"),
+            ),
+        )
+        val public = PublicCommands.of(manifest)
+        public.defs.keys.assert().doesNotContain("sample.Settle").contains("sample.Bridge", "other.External")
+        public.danglingSchemaRefs.assert().isEqualTo(manifest.danglingSchemaRefs)
+        val written = ManifestOpenApi.write(manifest)
+        OpenApiChecks.check(written)
+        @Suppress("UNCHECKED_CAST")
+        val schemas = (written["components"] as Map<String, Any?>)["schemas"] as Map<String, Any?>
+        schemas.keys.assert().doesNotContain("sample.Settle").contains("sample.Bridge", "other.External")
+
+        // An unresolved internal command schema ref in transformsTo still keeps the internal schema hidden.
+        val bySchema = manifest.copyWith(
+            contexts = manifest.contexts.map { context ->
+                context.copyWith(
+                    aggregates = listOf(
+                        cart.copyWith(
+                            commands = cart.commands + settle + bridge.copyWith(
+                                transformsTo = listOf(settle.schema, externalRef),
+                            ),
+                        ),
+                    ) + context.aggregates.drop(1),
+                )
+            },
+        )
+        val writtenBySchema = ManifestOpenApi.write(bySchema)
+        OpenApiChecks.check(writtenBySchema)
+        @Suppress("UNCHECKED_CAST")
+        val schemasBySchema = (writtenBySchema["components"] as Map<String, Any?>)["schemas"] as Map<String, Any?>
+        schemasBySchema.keys.assert().doesNotContain("sample.Settle").contains("sample.Bridge", "other.External")
+    }
 }

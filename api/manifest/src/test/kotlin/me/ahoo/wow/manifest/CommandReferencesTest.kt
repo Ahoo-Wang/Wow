@@ -234,4 +234,101 @@ class CommandReferencesTest {
             .containsExactly("inventory.stock.Reserve", "ordering.order.Cancel")
         resolved.defs.keys.assert().contains("inventory.api.Shared").doesNotContain("inventory.api.ReserveStock")
     }
+
+    private fun mountedOrdering(transformsTo: List<String>, extraDefs: List<String>): Manifest {
+        val mounted = CommandManifest(
+            name = "ImportOrder",
+            schema = ref("ordering.api.ImportOrder"),
+            mounted = true,
+            transformsTo = transformsTo,
+        )
+        val plain = CommandManifest(name = "Plain", schema = ref("ordering.api.Plain"), mounted = true)
+        val order = aggregate("order", command("Cancel", "ordering.api.CancelOrder"), mounted, plain)
+        val baseKeys = listOf(
+            "sample.orderState",
+            "ordering.api.CancelOrder",
+            "ordering.api.ImportOrder",
+            "ordering.api.Plain",
+            "inventory.api.Line",
+        ) + extraDefs
+        val reserveSchema = mapOf(
+            "type" to "object",
+            "properties" to mapOf("line" to mapOf("\$ref" to ref("inventory.api.Line"))),
+        )
+        return Manifest(
+            contexts = listOf(ContextManifest("ordering", aggregates = listOf(order))),
+            defs = baseKeys.associateWith<String, Any?> { mapOf("type" to "object") } +
+                ("inventory.api.ReserveStock" to reserveSchema),
+        )
+    }
+
+    @Test
+    fun `a mounted command's transformsTo should be in schemaRefs and named like the other command references`() {
+        val reserve = ref("inventory.api.ReserveStock")
+        val shared = ref("inventory.api.Shared")
+        val imported = ref("inventory.api.ImportStock")
+        val unknown = ref("elsewhere.api.Unknown")
+        val (lifecycleName, lifecycleClass) = Lifecycle.COMMANDS.entries.first()
+        val lifecycleRef = ref(lifecycleClass.name)
+        val service = mountedOrdering(
+            transformsTo = listOf(reserve, "ordering.order.Cancel", shared, imported, unknown, lifecycleRef),
+            extraDefs = listOf(
+                "inventory.api.Shared",
+                "inventory.api.ImportStock",
+                "elsewhere.api.Unknown",
+                lifecycleClass.name,
+            ),
+        )
+        service.schemaRefs.assert().contains(reserve, shared, imported, unknown, lifecycleRef)
+        service.copyWith(defs = emptyMap()).unresolvedSchemaRefs.assert()
+            .contains(reserve, shared, imported, unknown, lifecycleRef)
+
+        val assembled = ManifestAssembly.assemble(
+            listOf(ManifestFragment("ordering-domain", service)),
+            ServiceInfo("ordering-service", "10.0.0"),
+            listOf(inventory),
+            sentByClass,
+        ) { null }
+        val commands = assembled.contexts.single().aggregates.single().commands.associateBy { it.name }
+        commands.getValue("ImportOrder").transformsTo.assert().containsExactlyElementsOf(
+            listOf(unknown, imported, shared, "inventory.stock.Reserve", "ordering.order.Cancel", lifecycleName)
+                .sorted(),
+        )
+        // A null transformsTo stays null, never turned into an empty list.
+        commands.getValue("Plain").transformsTo.assert().isNull()
+        commands.getValue("Cancel").transformsTo.assert().isNull()
+        // Resolved targets and transitive defs only they held leave; unresolved targets keep their schemas.
+        assembled.defs.keys.assert()
+            .doesNotContain("inventory.api.ReserveStock", "inventory.api.Line", lifecycleClass.name)
+            .contains("inventory.api.Shared", "inventory.api.ImportStock", "elsewhere.api.Unknown")
+        assembled.danglingSchemaRefs.assert().isEmpty()
+    }
+
+    @Test
+    fun `a context command's transformsTo should be in schemaRefs and named, deduplicating resolved targets`() {
+        val reserve = ref("inventory.api.ReserveStock")
+        val runJob = CommandManifest(
+            name = "wow.job.Run",
+            schema = ref("ordering.api.RunJob"),
+            system = true,
+            transformsTo = listOf(reserve, "inventory.stock.Reserve"),
+        )
+        val stopJob = CommandManifest(name = "wow.job.Stop", schema = ref("ordering.api.StopJob"), system = true)
+        val service = Manifest(
+            contexts = listOf(ContextManifest("ordering", commands = listOf(runJob, stopJob))),
+            defs = mapOf(
+                "ordering.api.RunJob" to mapOf("type" to "object"),
+                "ordering.api.StopJob" to mapOf("type" to "object"),
+                "inventory.api.ReserveStock" to mapOf("type" to "object"),
+            ),
+        )
+        service.schemaRefs.assert().contains(reserve)
+        service.copyWith(defs = emptyMap()).unresolvedSchemaRefs.assert().contains(reserve)
+        val resolved = resolve(service, listOf(inventory))
+        val commands = resolved.contexts.single().commands.associateBy { it.name }
+        commands.getValue("wow.job.Run").transformsTo.assert().containsExactly("inventory.stock.Reserve")
+        commands.getValue("wow.job.Stop").transformsTo.assert().isNull()
+        resolved.defs.keys.assert().containsExactlyInAnyOrder("ordering.api.RunJob", "ordering.api.StopJob")
+        resolved.danglingSchemaRefs.assert().isEmpty()
+    }
 }
