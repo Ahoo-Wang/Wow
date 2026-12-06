@@ -19,7 +19,7 @@ import {
   within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { StrictMode } from 'react';
+import { StrictMode, useEffect } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
@@ -29,9 +29,18 @@ import {
   type DashboardViewConfig,
   type ViewInstance,
 } from '../src/index.js';
+import {
+  useSaveCommands,
+  useViewRuntime,
+  type SaveCommands,
+} from '../src/react/index.js';
 import { DataWorkbench } from '../src/ui/index.js';
+import { ViewSurface } from '../src/ui/kit/ViewSurface.js';
+import { ViewHeader } from '../src/ui/workbench/ViewHeader.js';
+import type { ViewWriteCallbacks } from '../src/ui/workbench/WriteOutcome.js';
 import {
   dashboardConfig,
+  deferred,
   mine,
   ordersDefinition,
   overviewDefinition,
@@ -55,14 +64,7 @@ const board = (id: string, title: string): ViewInstance => ({
 
 const lost = () => new ViewStoreError('UNAVAILABLE', 'answer lost');
 
-async function openWorkbench({
-  strict = false,
-  before,
-}: {
-  strict?: boolean;
-  /** Done to the engine before the workbench opens its view. */
-  before?: (engine: ViewEngine) => Promise<unknown>;
-} = {}) {
+function engineOf() {
   const store = new MemoryViewStore({
     instances: [
       mine,
@@ -77,6 +79,18 @@ async function openWorkbench({
     ),
     store,
   });
+  return { store, engine };
+}
+
+async function openWorkbench({
+  strict = false,
+  before,
+}: {
+  strict?: boolean;
+  /** Done to the engine before the workbench opens its view. */
+  before?: (engine: ViewEngine) => Promise<unknown>;
+} = {}) {
+  const { store, engine } = engineOf();
   await before?.(engine);
   const user = userEvent.setup();
   const workbench = (
@@ -89,6 +103,75 @@ async function openWorkbench({
   render(strict ? <StrictMode>{workbench}</StrictMode> : workbench);
   await screen.findAllByRole('row');
   return { store, engine, user };
+}
+
+/** The view's header alone, its save commands handed out after each commit. */
+function Header({
+  engine,
+  runtime,
+  onCommands,
+  ...callbacks
+}: {
+  engine: ViewEngine;
+  runtime: AnyViewRuntime;
+  onCommands(commands: SaveCommands): void;
+} & ViewWriteCallbacks) {
+  const state = useViewRuntime(runtime);
+  const commands = useSaveCommands(engine, runtime);
+  useEffect(() => onCommands(commands));
+  return (
+    <ViewSurface>
+      <ViewHeader
+        state={state}
+        kind="record"
+        commands={commands}
+        {...callbacks}
+      />
+    </ViewSurface>
+  );
+}
+
+/**
+ * The header of `orders-1`, for writes no gesture of the workbench sends:
+ * two commands at once, a delete through the save commands.
+ */
+async function openHeader(callbacks: ViewWriteCallbacks = {}) {
+  const { store, engine } = engineOf();
+  const runtime = await engine.open('orders-1');
+  let latest: SaveCommands | undefined;
+  render(
+    <Header
+      engine={engine}
+      runtime={runtime}
+      onCommands={commands => {
+        latest = commands;
+      }}
+      {...callbacks}
+    />,
+  );
+  await screen.findByRole('button', { name: 'More view actions' });
+  return {
+    store,
+    engine,
+    runtime,
+    user: userEvent.setup(),
+    commands: () => latest!,
+  };
+}
+
+/** The view's own save, refused by the store: an outcome its band holds. */
+async function refuseSave(
+  store: MemoryViewStore,
+  engine: ViewEngine,
+  runtime: AnyViewRuntime,
+) {
+  vi.spyOn(store, 'save').mockRejectedValueOnce(
+    new ViewStoreError('INVALID', 'too big'),
+  );
+  await act(async () => {
+    await engine.save(runtime).catch(() => undefined);
+  });
+  await screen.findByText(/The server refused this write: too big/);
 }
 
 const more = () => screen.getByRole('button', { name: 'More view actions' });
@@ -346,5 +429,37 @@ describe('an aside outcome a retry turns into the view’s own (#8104)', () => {
       expect(elsewhere!.getSnapshot().write?.kind).toBe('unknown'),
     );
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+});
+
+describe('a command queued behind one that fills the aside slot (#8104)', () => {
+  it('refuses a 设为共享 queued behind an add that ends unknown, and keeps the add’s', async () => {
+    const { store, engine, runtime, commands } = await openHeader();
+    await refuseSave(store, engine, runtime);
+    const answer = deferred<ViewInstance>();
+    let sent = false;
+    vi.spyOn(store, 'save').mockImplementationOnce(() => {
+      sent = true;
+      return answer.promise;
+    });
+    const audience = vi
+      .spyOn(store, 'changeAudience')
+      .mockRejectedValueOnce(lost());
+
+    await act(async () => {
+      // Both pressed before the add answers: the second waits in the queue.
+      const add = commands().addToDashboard!('board-1');
+      const share = commands().changeAudience!('shared');
+      await vi.waitFor(() => expect(sent).toBe(true));
+      answer.reject(lost());
+      await Promise.all([add, share]);
+    });
+
+    expect(commands().state.error?.code).toBe('view.write.unknown-pending');
+    expect(commands().aside?.state).toMatchObject({
+      kind: 'unknown',
+      payload: { action: 'save', id: 'board-1' },
+    });
+    expect(audience).not.toHaveBeenCalled();
   });
 });

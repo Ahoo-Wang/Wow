@@ -25,8 +25,11 @@
  * each with reload, overwrite and resubmit. These are a view's entrances,
  * with retry and abandon only.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ViewEngine, WriteState } from '../runtime/index.js';
+
+/** What an entrance holds before its first outcome. */
+const NONE: ReadonlyMap<string, never> = new Map();
 
 /** One held outcome, with what the entrance keeps beside it. */
 export interface Held {
@@ -35,8 +38,13 @@ export interface Held {
 
 /** What `useHeldWrites` gives an entrance. */
 export interface HeldWrites<E extends Held> {
-  /** Every held outcome, by key. */
+  /** Every held outcome, by key, as of this render. */
   readonly held: ReadonlyMap<string, E>;
+  /**
+   * The key's entry as it is now, `put` and `takeDown` included before the
+   * render they cause: a command queued behind another reads it here.
+   */
+  get(key: string): E | undefined;
   /** Holds `entry` under `key`, or takes the key's down with `null`. */
   put(key: string, entry: E | null): void;
   /** Takes the key's entry down if it is there and `when` holds for it. */
@@ -50,7 +58,14 @@ export interface HeldWrites<E extends Held> {
 export function useHeldWrites<E extends Held>(
   engine: ViewEngine,
 ): HeldWrites<E> {
-  const [held, setHeld] = useState<ReadonlyMap<string, E>>(() => new Map());
+  // The live map, which `put` and `takeDown` change at once; the state is
+  // its copy as of the render, which is what the screen is drawn from.
+  const live = useRef<ReadonlyMap<string, E>>(NONE);
+  const [held, setHeld] = useState<ReadonlyMap<string, E>>(NONE);
+  const change = useCallback((next: ReadonlyMap<string, E>) => {
+    live.current = next;
+    setHeld(next);
+  }, []);
 
   // A definite answer is settled once it has been said: this effect runs
   // after the commit that rendered it. It asks the engine whether that very
@@ -64,25 +79,30 @@ export function useHeldWrites<E extends Held>(
     }
   }, [engine, held]);
 
-  const put = useCallback((key: string, entry: E | null) => {
-    setHeld(current => {
-      if ((current.get(key) ?? null) === entry) return current;
+  const put = useCallback(
+    (key: string, entry: E | null) => {
+      const current = live.current;
+      if ((current.get(key) ?? null) === entry) return;
       const copy = new Map(current);
       if (entry) copy.set(key, entry);
       else copy.delete(key);
-      return copy;
-    });
-  }, []);
+      change(copy);
+    },
+    [change],
+  );
 
-  const takeDown = useCallback((key: string, when: (entry: E) => boolean) => {
-    setHeld(current => {
-      const entry = current.get(key);
-      if (!entry || !when(entry)) return current;
-      const copy = new Map(current);
+  const takeDown = useCallback(
+    (key: string, when: (entry: E) => boolean) => {
+      const entry = live.current.get(key);
+      if (!entry || !when(entry)) return;
+      const copy = new Map(live.current);
       copy.delete(key);
-      return copy;
-    });
-  }, []);
+      change(copy);
+    },
+    [change],
+  );
+
+  const get = useCallback((key: string) => live.current.get(key), []);
 
   const replay = useCallback(
     (entry: E) => engine.retryWrite({ id: entry.state.requestId }),
@@ -91,7 +111,7 @@ export function useHeldWrites<E extends Held>(
 
   const abandon = useCallback(
     (key: string) => {
-      const entry = held.get(key);
+      const entry = live.current.get(key);
       if (entry?.state.kind === 'unknown')
         try {
           engine.abandonWrite({ id: entry.state.requestId });
@@ -100,8 +120,8 @@ export function useHeldWrites<E extends Held>(
         }
       put(key, null);
     },
-    [engine, held, put],
+    [engine, put],
   );
 
-  return { held, put, takeDown, replay, abandon };
+  return { held, get, put, takeDown, replay, abandon };
 }

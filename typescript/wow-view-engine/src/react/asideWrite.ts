@@ -96,6 +96,7 @@ export function useAsideWrite(
 ): AsideWrites {
   const {
     held,
+    get,
     put,
     takeDown,
     replay,
@@ -129,14 +130,18 @@ export function useAsideWrite(
     [engine, instanceId, put, runtime, takeDown],
   );
 
+  // Read live when it is asked, at the front of the queue: the command
+  // ahead may have put an `unknown` here since this render.
   const waits = useCallback(
-    (needsSlot: boolean): Issue | null =>
-      needsSlot && state?.kind === 'unknown'
+    (needsSlot: boolean): Issue | null => {
+      const slot = instanceId ? get(instanceId)?.state : undefined;
+      return needsSlot && slot?.kind === 'unknown'
         ? issue('view.write.unknown-pending', [], {
-            action: state.payload.action,
+            action: slot.payload.action,
           })
-        : null,
-    [state],
+        : null;
+    },
+    [get, instanceId],
   );
 
   const retry = useCallback((): Promise<RecoveredWrite> => {
