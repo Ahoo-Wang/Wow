@@ -274,12 +274,14 @@ internal object UnwrittenReads {
                 val leaf = branch.node.type.rawClass
                 val unnamed = leaf == union.type.rawClass || readAs
                 if (own == null || unnamed || leaf in own) {
-                    // The class an abstract type is read as is held to the abstract type's own declaration.
-                    val declared = if (readAs && leaf != union.type.rawClass) union.type else null
-                    walk(model, branch.node, if (unnamed) path else "$path<${leaf.simpleName}>", declared)
+                    walk(model, branch.node, if (unnamed) path else "$path<${leaf.simpleName}>", heldTo(union, leaf))
                 }
             }
         }
+
+        /** The declared type [union]'s branch of [leaf] is held to: the abstract type, of the one class it is read as. */
+        private fun heldTo(union: Node.Union, leaf: Class<*>): JavaType? =
+            union.type.takeIf { union.readAs && leaf != union.type.rawClass }
 
         /** The subtypes this check found of [type] before, at any depth: a sealed type's, and its own listed ones. */
         private fun ownLeavesOf(type: Class<*>, seen: MutableSet<Class<*>> = HashSet()): Set<Class<*>> {
@@ -288,16 +290,11 @@ internal object UnwrittenReads {
         }
 
         private fun objectAt(model: WrittenModel, owner: Node.Object, path: String, declared: JavaType?) {
-            val platform = isPlatform(owner.type.rawClass)
-            // What is written of it, and walked below it: of its class, where it stands alone, or of its position.
-            val (below, written) = if (KeptAtMain.CLASS_WRITES in kept) classModelOf(model, owner) else model to owner
+            val (below, written) = checkAt(model, owner, path, declared)
             // Below the class an abstract type is read as, what the type writes, where [KeptAtMain.OWN_DECLARATIONS]
             // keeps to it.
             val type = declared?.takeIf { KeptAtMain.OWN_DECLARATIONS in kept }
-            if (!platform && checked.add(owner.type.rawClass to declared?.rawClass)) {
-                found += unwritten(owner, written, path, declared?.rawClass)
-            }
-            placedAt(below, written, path, platform, type == null)
+            placedAt(below, written, path, isPlatform(owner.type.rawClass), type == null)
             // The type held from its first entry, a union's as a model's root's: a value of it below is walked no more.
             type?.let { held ->
                 holding(held) { declaredWritesOf(held).forEach { (name, value) -> declaredAt(value, at(path, name)) } }
@@ -305,6 +302,23 @@ internal object UnwrittenReads {
             if (KeptAtMain.BODY_ONLY_VALUES !in kept && writer == Writer.COMMAND_BODY) {
                 bodyOnlyAt(model, owner, declared, path)
             }
+        }
+
+        /**
+         * [owner] at [path] checked once for each class and declared type's class it is held to ([declared]), against
+         * what is written of it, which is walked below it: of its class, where it stands alone, or of its position.
+         */
+        private fun checkAt(
+            model: WrittenModel,
+            owner: Node.Object,
+            path: String,
+            declared: JavaType?
+        ): Pair<WrittenModel, Node.Object> {
+            val (below, written) = if (KeptAtMain.CLASS_WRITES in kept) classModelOf(model, owner) else model to owner
+            if (!isPlatform(owner.type.rawClass) && checked.add(owner.type.rawClass to declared?.rawClass)) {
+                found += unwritten(owner, written, path, declared?.rawClass)
+            }
+            return below to written
         }
 
         /**
@@ -333,12 +347,35 @@ internal object UnwrittenReads {
         /**
          * The value the declared type writes by [property], at [path], below the class the type is read as, walked as
          * this check walked what the declared type writes before, whatever that class holds under its name: the
-         * subtypes the property lists itself (`@JsonSubTypes`), then its type, each in its own model.
+         * subtypes the property lists itself (`@JsonSubTypes`), then its type, each in its own model, its type's own
+         * object checked before the subtypes.
          */
         private fun declaredAt(property: BeanProperty, path: String) {
             val listed = property.getAnnotation(JsonSubTypes::class.java)?.value.orEmpty()
+            if (listed.isNotEmpty()) {
+                val model = models.of(property.type, StateJson.mapper, writer.reader)
+                ownAt(model, model.root, path)
+            }
             listed.forEach { listedAt(property.type, it.value.java, path) }
             modelAt(property.type, path)
+        }
+
+        /**
+         * The object a value of [node] is at [path], or of each element or value where [node] holds them as [listedAt]
+         * walks them, checked as [objectAt] checks it and walked no further: a union's branches at its own path.
+         */
+        private fun ownAt(model: WrittenModel, node: Node, path: String) {
+            when (node) {
+                is Node.Bean, is Node.Object -> checkAt(model, checkNotNull(model.objectOf(node)), path, null)
+                is Node.Array -> ownAt(model, node.element, "$path[]")
+                is Node.Map -> ownAt(model, node.value, "$path{}")
+                is Node.Union -> node.branches.forEach { branch ->
+                    val leaf = branch.node.type.rawClass
+                    val owner = model.objectOf(branch.node)?.takeIf { leaf == node.type.rawClass || node.readAs }
+                    owner?.let { checkAt(model, it, path, heldTo(node, leaf)) }
+                }
+                else -> Unit
+            }
         }
 
         /** [listed], a subtype a declared type's property lists itself, at [path]: of its value, elements or values. */

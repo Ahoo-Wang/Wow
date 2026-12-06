@@ -29,8 +29,8 @@ import tools.jackson.databind.util.StdConverter
 // unwrapped value is declared (by the class read as only, by the declared type only, by both); how the class read as
 // overrides a getter the declared type writes (with a converter, with a serializer of its own, renamed, adding a
 // subtype listing; ignored and plain: `UcHoldsKnockIgnored`, `UcHoldsKnockAbstract`), and the declared type's listing
-// where the class read as ignores the getter, and on its containers; the declared type's own generic values, by their
-// type's arguments.
+// where the class read as ignores the getter, and on its containers; the order the listing is walked in against the
+// listed property's type; the declared type's own generic values, by their type's arguments.
 // `Knock` reads a constructor parameter (`pin`) no getter writes, `Plain` one too.
 
 /** A box of a `Knock`, unwrapped where a class holds it so: its `knock` written in that class's place. */
@@ -229,6 +229,49 @@ abstract class UcFlatConflict {
 class UcFlatConflictImpl(override val inner: UcOpenConflicting) : UcFlatConflict()
 
 class UcHoldsFlatConflict(val sku: String, val held: UcFlatConflict)
+
+// The order the declared type's listing is walked in, against its type's own object: a concrete type and the subclass
+// its getter lists, of the value and of a list's elements; a listing of the getter's own type.
+
+/** A concrete class that reads a value no getter writes, and its subclass, which reads one of its own. */
+open class UcBase(val note: String, pin: String?) {
+    val hasPin: Boolean = pin != null
+}
+
+class UcSub(note: String, pin: String?) : UcBase(note, pin)
+
+/** The declared type's getter lists the subclass of its concrete type. */
+@JsonDeserialize(`as` = UcBaseListedImpl::class)
+abstract class UcBaseListed {
+    @get:JsonSubTypes(JsonSubTypes.Type(UcSub::class))
+    abstract val base: UcBase
+}
+
+class UcBaseListedImpl(override val base: UcBase) : UcBaseListed()
+
+class UcHoldsBaseListed(val sku: String, val held: UcBaseListed)
+
+/** The same listing of a list's elements. */
+@JsonDeserialize(`as` = UcBasesListedImpl::class)
+abstract class UcBasesListed {
+    @get:JsonSubTypes(JsonSubTypes.Type(UcSub::class))
+    abstract val bases: List<UcBase>
+}
+
+class UcBasesListedImpl(override val bases: List<UcBase>) : UcBasesListed()
+
+class UcHoldsBasesListed(val sku: String, val held: UcBasesListed)
+
+/** The declared type's getter lists its own type. */
+@JsonDeserialize(`as` = UcSelfListedImpl::class)
+abstract class UcSelfListed {
+    @get:JsonSubTypes(JsonSubTypes.Type(UnwrittenReadsTest.Knock::class))
+    abstract val knock: UnwrittenReadsTest.Knock
+}
+
+class UcSelfListedImpl(override val knock: UnwrittenReadsTest.Knock) : UcSelfListed()
+
+class UcHoldsSelfListed(val sku: String, val held: UcSelfListed)
 
 // The declared type's own generic values, by their type's arguments: one generic interface held over two arguments and
 // read `as` a class of none, so each holds the same object; one that writes itself over another, fixed, argument, below
