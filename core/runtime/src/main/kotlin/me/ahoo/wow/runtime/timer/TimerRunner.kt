@@ -76,7 +76,7 @@ import kotlin.time.TimeSource
  *   far behind, [me.ahoo.wow.runtime.wait.ResultCodes.SCHEDULE_NOT_DUE]): the timer stays PENDING, due again after
  *   [TimerOptions.retry]'s backoff, until its attempts are spent; its target is then recorded in the failure ledger
  *   under [TimerOptions.PARKED_SUBSCRIPTION] and the timer PARKED, in that order, for an operator to [retry] or [skip].
- *   A ledger that fails to record it leaves the timer PENDING, its last attempt sent again after the backoff;
+ *   A ledger that fails to record it leaves the timer PENDING, its last attempt made again after the backoff;
  * - refused as busy ([me.ahoo.wow.runtime.wait.ResultCodes.BUSY]): backpressure, not a failure:
  *   the timer stays PENDING, due again after [TimerOptions.retry]'s first backoff, its attempts as
  *   they were, up to [TimerOptions.maxBusyRetries] times in a row on this node; one refusal more counts as a failed
@@ -93,11 +93,15 @@ import kotlin.time.TimeSource
  * cannot be read. A stored rule that fails there (an expression or a time zone this node does not read,
  * [UnreadableScheduleRuleException]) is a failed attempt like any technical failure: the timer, claimed first, stays
  * PENDING at its slot as loaded, due again after [TimerOptions.retry]'s backoff, and is parked only once its attempts
- * are spent, with a reason naming its schedule's key and the part that fails. A node that reads the rule, owning the
+ * are spent, with a reason naming its schedule's key and the part that fails. With the defaults that is at most 511 s
+ * from the first attempt (1 + 2 + ... + 256 s of backoff; the tenth attempt parks with no wait), less when the timer
+ * already failed attempts: failed sends count toward the same attempts. A node that reads the rule, owning the
  * partition by then (a rolling upgrade), fires it within those attempts with no operator; after the park an
- * operator's [retry] runs them again. Either way the slot as loaded is then sent, or coalesced or expired as its
- * rule's misfire and [TimerOptions.expiresAfter] say. A timer cancelled or rescheduled since it was loaded fails the
- * claim and is neither retried, parked nor entered in the ledger.
+ * operator's [retry] runs them again. Either way the slot as loaded is then sent, or coalesced into a later slot as its
+ * rule's misfire says, however old it is: as for any retried slot, [TimerOptions.expiresAfter] is judged from the
+ * [Timer.dueAt] the retry set, not from the slot's own time, so the slot expires only when its retry is itself attempted
+ * that late; a later slot it is coalesced into is judged from its own time. A timer cancelled or rescheduled since it
+ * was loaded fails the claim and is neither retried, parked nor entered in the ledger.
  *
  * At least once, applied once: a crash after sending and before writing sends the timer again, and its target finds
  * the request id committed already.
@@ -445,8 +449,11 @@ class TimerRunner(
             if (Fatals.isFatal(failure)) {
                 throw failure
             }
-            logger.warn(failure) {
-                "Stepping the timer ${timer.id} to its next slot failed; it moves on to the slot read before its send."
+            // The failure's message may quote the rule: in full at DEBUG only, its class at WARN.
+            logger.debug(failure) { "Stepping the timer ${timer.id} to its next slot failed." }
+            logger.warn {
+                "Stepping the timer ${timer.id} to its next slot failed (${failure.javaClass.name}); it moves on to " +
+                    "the slot read before its send."
             }
             probe
         }
@@ -461,8 +468,8 @@ class TimerRunner(
      * One more failed attempt of [timer], as claimed, failed at [now]: PENDING again, due the backoff after [now], or
      * parked once its attempts are spent. A failure that is [unreadable], the timer's own rule which this node cannot
      * step through, logs no throwable here ([failedUnreadable] logs it at DEBUG): its retry at WARN at most once a
-     * minute for each part of a rule that fails, with how many were retried so since the last line, and its parking at
-     * ERROR, naming the part.
+     * minute for each part of a rule that fails on this runner (one for each context and log group), with how many were
+     * retried so since the last line, and its parking at ERROR, naming the part.
      */
     private suspend fun failed(
         part: Part,
@@ -543,9 +550,9 @@ class TimerRunner(
     private suspend fun park(part: Part, timer: Timer, attempts: Int, reason: String, now: Long) {
         val entry = entryOf(timer, reason, now)
         if (quietly("record the parked target of the timer ${timer.id}") { ledger.park(entry) } == null) {
-            // Never parked without its entry: its last attempt is sent again after the backoff, and parks then.
+            // Never parked without its entry: its last attempt is made again after the backoff, and parks then.
             val backoff = options.retry.backoff(attempts)
-            logger.error { "The timer ${timer.id} is not parked without its ledger entry; sending it again in $backoff." }
+            logger.error { "The timer ${timer.id} is not parked without its ledger entry; attempting it again in $backoff." }
             settle(
                 part,
                 timer,

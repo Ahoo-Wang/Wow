@@ -35,12 +35,6 @@ import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Instant
-import java.time.ZoneOffset
-import java.time.zone.ZoneRules
-import java.time.zone.ZoneRulesException
-import java.time.zone.ZoneRulesProvider
-import java.util.NavigableMap
-import java.util.TreeMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -167,7 +161,7 @@ class UnreadableTimerRuleTest {
 
     @Test
     fun `an unreadable rule is retried after the timer's back-off and nothing is sent`(): Unit = runBlocking {
-        // d873f3a621: parked at the first attempt.
+        // Before the bounded retries: parked at the first attempt.
         store.put(timer(ScheduleRule.Cron(MONTHLY, UNKNOWN_ZONE)))
         val loaded = held()
         runner().startPartition(0)
@@ -182,8 +176,8 @@ class UnreadableTimerRuleTest {
     @Test
     fun `a node that reads the rule, taking the timer within its attempts, sends it with no operator`(): Unit =
         runBlocking {
-            // d873f3a621: parked at the first attempt on the node that cannot read the zone; the next owner never
-            // sees it PENDING, and only an operator's retry sends it.
+            // Before the bounded retries: parked at the first attempt on the node that cannot read the zone; the next
+            // owner never sees it PENDING, and only an operator's retry sends it.
             TogglingZone.known = false
             try {
                 store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID), due = at(FEB)))
@@ -211,7 +205,7 @@ class UnreadableTimerRuleTest {
 
     @Test
     fun `an unreadable rule parks the timer once its attempts are spent, and only once`(): Unit = runBlocking {
-        // d873f3a621: parked at the first attempt, its attempts 1.
+        // Before the bounded retries: parked at the first attempt, its attempts 1.
         val parkings = AtomicInteger()
         val counted = object : TimerStore by store {
             override suspend fun settle(changes: List<TimerChange>): List<Boolean> = store.settle(changes).also { won ->
@@ -273,6 +267,53 @@ class UnreadableTimerRuleTest {
         }
 
     @Test
+    fun `an expired slot that failed on its rule is sent by a node that reads the rule within the attempts`(): Unit =
+        runBlocking {
+            // main expires it: nothing is written, so the reading node judges it late from its slot's time. Here the
+            // failed attempt moved its due time, from which expiry is judged as for any retried slot (#8201).
+            sentLateByReader(late = 3.hours, failures = 1, expiresAfter = 1.hours)
+        }
+
+    @Test
+    fun `a slot that grows older than its expiry while its rule fails is sent by a node that reads the rule`(): Unit =
+        runBlocking {
+            // main expires it, as above: no attempt passed its expiry, but the slot is older than it when it is sent.
+            sentLateByReader(late = Duration.ZERO, failures = 2, expiresAfter = 2.seconds)
+        }
+
+    /**
+     * A catching-up timer, its slot due at the clock's now, first attempted [late] after it, fails [failures] attempts on
+     * a node that cannot read its zone; a node that reads it, cancelling a slot sent [expiresAfter] late, then owns the
+     * partition within the attempts. Holds that the slot is sent there, older than [expiresAfter].
+     */
+    private suspend fun sentLateByReader(late: Duration, failures: Int, expiresAfter: Duration) {
+        TogglingZone.known = false
+        try {
+            val slot = clock.millis()
+            store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID, Misfire.CATCH_UP), due = slot))
+            val loaded = held()
+            clock.advance(late)
+            val old = runner(expiresAfter = expiresAfter)
+            old.startPartition(0)
+            for (n in 1 until failures) {
+                retried(n, "time zone", loaded)
+                clock.advance(retry.backoff(n))
+            }
+            retried(failures, "time zone", loaded)
+            old.stopPartition(0)
+            TogglingZone.known = true
+            runner(expiresAfter = expiresAfter).startPartition(0)
+            clock.advance(retry.backoff(failures))
+            eventually { held().slot == 2L }
+            (clock.millis() - slot).assert().isGreaterThan(expiresAfter.inWholeMilliseconds)
+            sent.assert().containsExactly(ScheduleContext(held().id, KEY, 1, slot, 0))
+            held().outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
+        } finally {
+            TogglingZone.known = false
+        }
+    }
+
+    @Test
     fun `the stored reason names the schedule and the part, never the expression or the zone`(): Unit = runBlocking {
         store.put(timer(ScheduleRule.Cron(UNPARSED, UNKNOWN_ZONE), key = "remind"))
         val loaded = held("remind")
@@ -314,8 +355,8 @@ class UnreadableTimerRuleTest {
     @Test
     fun `an operator's retry after later times of a coalescing rule came coalesces the parked slot`(): Unit =
         runBlocking {
-            // d873f3a621's guides: "that slot is sent once". The retried slot is the slot as loaded, caught up as its
-            // misfire says: here the parked slot and the next are counted in skipped, and the latest due is sent.
+            // Not "that slot is sent once", as the guides first said: the retried slot is the slot as loaded, caught up
+            // as its misfire says. Here the parked slot and the next are counted in skipped, and the latest due is sent.
             TogglingZone.known = false
             try {
                 store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID), due = at(FEB)))
@@ -392,8 +433,15 @@ class UnreadableTimerRuleTest {
             clock.advance((at(FEB) - clock.millis()).milliseconds + 1.hours)
             val runner = runner()
             runner.stepAfterSend = { _, _ -> throw IllegalStateException("a step that fails") }
-            runner.startPartition(0)
-            eventually { held().slot == 2L }
+            LoggedEvents.of<TimerRunner>().use { logged ->
+                runner.startPartition(0)
+                eventually { held().slot == 2L }
+                // The failure's message may quote the rule: its class only at WARN, the throwable at DEBUG.
+                val warning = logged.events.single { it.level == Level.WARN }
+                warning.throwableProxy.assert().isNull()
+                warning.formattedMessage.assert().contains("IllegalStateException").doesNotContain("a step that fails")
+                logged.events.count { it.level == Level.DEBUG && it.throwableProxy != null }.assert().isEqualTo(1)
+            }
             held().status.assert().isEqualTo(TimerStatus.PENDING)
             held().slotDueAt.assert().isEqualTo(at("2026-03-01T00:00:00Z"))
             held().outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
@@ -406,19 +454,21 @@ class UnreadableTimerRuleTest {
     @Test
     fun `a fatal error while the rule is read is the node's, and the timer is neither retried nor parked`(): Unit =
         runBlocking {
-            TogglingZone.fatal = true
+            // Only the first read fails so: the guard's own check decides, not a fatal read again as the part is found.
+            TogglingZone.fatalReads.set(1)
             try {
                 store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID)))
                 val fatals = NodeFatals("node-1")
                 runner(fatals = fatals).startPartition(0)
-                eventually { fatals.isFatal }
+                eventually { fatals.isFatal || held().attempts > 0 }
+                fatals.isFatal.assert().isTrue()
                 fatals.first!!.error.assert().contains("OutOfMemoryError")
                 held().status.assert().isEqualTo(TimerStatus.PENDING)
                 held().attempts.assert().isEqualTo(0)
                 entry().assert().isNull()
                 sent.assert().isEmpty()
             } finally {
-                TogglingZone.fatal = false
+                TogglingZone.fatalReads.set(0)
             }
         }
 
@@ -440,7 +490,7 @@ class UnreadableTimerRuleTest {
     @Test
     fun `retries on one part of a rule log a WARN at most once a minute, a DEBUG each, and an ERROR at each park`(): Unit =
         runBlocking {
-            // d873f3a621: parked at the first attempt, logged at ERROR at most once a minute.
+            // Before the bounded retries: parked at the first attempt, logged at ERROR at most once a minute.
             LoggedEvents.of<TimerRunner>().use { logged ->
                 val time = TestTimeSource()
                 val runner = runner()
@@ -529,41 +579,6 @@ class UnreadableTimerRuleTest {
     private suspend fun delay() {
         val from = loops.first().rounds
         eventually { loops.first().rounds >= from + 5 }
-    }
-
-    /**
-     * A region whose rules this JVM knows only while [known]: a node's time-zone data, before and after an update.
-     * Registered for the test JVM's life (a provider cannot be unregistered): a test that reads the rules of every
-     * available zone would meet it, failing or running out of memory as [known] and [fatal] say.
-     */
-    private object TogglingZone : ZoneRulesProvider() {
-        @Suppress("MayBeConst") // Not inlined: reading it initializes the object, which registers the provider.
-        val ID = "Wow/Test-7537"
-
-        @Volatile
-        var known = false
-
-        /** Whether reading the rules runs out of memory, a fatal error. */
-        @Volatile
-        var fatal = false
-
-        init {
-            registerProvider(this)
-        }
-
-        override fun provideZoneIds(): Set<String> = setOf(ID)
-
-        override fun provideRules(zoneId: String, forCaching: Boolean): ZoneRules {
-            if (fatal) {
-                throw OutOfMemoryError("Reading the rules of $zoneId ran out of memory.")
-            }
-            if (!known) {
-                throw ZoneRulesException("The rules of $zoneId are not on this node.")
-            }
-            return ZoneOffset.UTC.rules
-        }
-
-        override fun provideVersions(zoneId: String): NavigableMap<String, ZoneRules> = TreeMap()
     }
 
     private companion object {
