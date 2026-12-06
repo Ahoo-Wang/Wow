@@ -17,6 +17,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.FailureDescription
 import me.ahoo.wow.spi.subscription.FailureDescription.Companion.code
@@ -137,12 +138,14 @@ internal enum class KernelPhrase {
     NOT_READABLE,
     TIMED_OUT_AFTER,
     MS,
+    SCHEDULE,
 }
 
 /**
  * The kernel's own failures, described from their fields: an event the kernel cannot read ([UnreadableEventException],
- * by its name and revision; what it could not read is its cause's), and an attempt past its timeout
- * ([HandlerTimeoutException]). A name a description does not take (too long, or holding a character a name does not)
+ * by its name and revision; what it could not read is its cause's), an attempt past its timeout
+ * ([HandlerTimeoutException]), and a stored schedule's rule this node cannot step through
+ * ([UnreadableScheduleRuleException], by its key and the part that fails, never the rule's text). A name a description does not take (too long, or holding a character a name does not)
  * is left out, the rest kept.
  */
 internal object KernelDescriptions : FailureDescriber {
@@ -160,6 +163,13 @@ internal object KernelDescriptions : FailureDescriber {
             code(failure.timeout.inWholeMilliseconds),
             phrase(KernelPhrase.MS),
         )
+
+        is UnreadableScheduleRuleException -> listOfNotNull(
+            phrase(KernelPhrase.SCHEDULE),
+            runCatching { name(failure.key) }.getOrNull(),
+            phrase(failure.part),
+            phrase(KernelPhrase.NOT_READABLE),
+        ).let { FailureDescription.of(*it.toTypedArray()) }
 
         else -> null
     }
