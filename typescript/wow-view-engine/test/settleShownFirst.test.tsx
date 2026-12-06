@@ -326,6 +326,30 @@ describe('the refusal on screen (#8104)', () => {
   });
 });
 
+describe('the band’s own unknown, settled elsewhere (#8104)', () => {
+  it('says no more that the save got no answer once another entrance settles it', async () => {
+    const { engine, result } = await withBand('unknown');
+    const outcome = () => (
+      <WriteOutcome commands={result.current.commands} title="Mine" />
+    );
+    const view = render(outcome());
+    expect(result.current.commands.state.error?.code).toBe(
+      'view.save.failed.unknown',
+    );
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+
+    // The host settles it through the engine, by its id.
+    const { requestId } = result.current.commands.state.write!;
+    act(() => engine.abandonWrite({ id: requestId }));
+    view.rerender(outcome());
+
+    expect(result.current.commands.state.write).toBeNull();
+    expect(result.current.commands.state.error).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(view.container.textContent).toBe('');
+  });
+});
+
 describe('a copy out of the band’s conflict (#8104)', () => {
   it('lets nothing go once the conflict was settled elsewhere while the copy dialog was open', async () => {
     const { engine, store } = engineWith();

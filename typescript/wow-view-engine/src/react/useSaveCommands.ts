@@ -217,12 +217,16 @@ interface CommandProgress {
    */
   waits?: string;
   /**
-   * The request id of the conflict or refusal the last failure left in the
-   * ledger. Its sentence (`error`) is said only while the ledger holds it:
+   * The request id of the write the last failure left in the ledger: a
+   * conflict or a refusal, or an `unknown` the band shows. Its sentence
+   * (`error`) is said only while the ledger holds it as that kind of answer:
    * one let go through another entrance — the add dialog draws an add's on
-   * its board's row and lets it go — is over here too ({@link errorOf}).
+   * its board's row and lets it go, a host settles the band's — is over here
+   * too ({@link errorOf}).
    */
   left?: string;
+  /** Whether the write under `left` was left `unknown`. */
+  unanswered?: boolean;
 }
 
 const IDLE: CommandProgress = {
@@ -258,13 +262,17 @@ function failureOf(caught: unknown, code: string, sent?: Set<string>): Issue {
 
 /**
  * The progress a command's failure leaves on the runtime it ran on, with the
- * request id of a conflict or a refusal it left in the ledger; a slot another
- * view's command has taken since is left alone.
+ * request id of a conflict or a refusal it left in the ledger, or of an
+ * `unknown` the band shows; a slot another view's command has taken since is
+ * left alone. An add's `unknown` is not the band's: the header says it while
+ * any add of the view is `unknown` (`addAnswered`).
  */
 function failedOn(runtime: ViewRuntime | null, caught: unknown, error: Issue) {
+  const state = isViewWriteError(caught) ? caught.state : null;
+  const unanswered = blocksNewIntent(state);
   const left =
-    isViewWriteError(caught) && !blocksNewIntent(caught.state)
-      ? { left: caught.state.requestId }
+    state && (!unanswered || runtime?.getSnapshot().write === state)
+      ? { left: state.requestId, unanswered }
       : {};
   return (current: CommandProgress): CommandProgress =>
     current.runtime === runtime
@@ -614,7 +622,8 @@ function refusalOver(write: WriteState): Issue {
  * row may have turned that `unknown` into a conflict — and goes once any
  * entrance settles it: the view manager settles through the engine, not
  * these commands (#8104). A conflict or a refusal a command left is said
- * only while the ledger still holds it as one.
+ * only while the ledger still holds it as one, and an `unknown` on the band
+ * only while the ledger still holds it `unknown`.
  */
 function errorOf(
   engine: ViewEngine,
@@ -623,7 +632,7 @@ function errorOf(
 ): Issue | null {
   if (own.left !== undefined) {
     const now = engine.pendingWrites().get(own.left);
-    return now && !blocksNewIntent(now) ? own.error : null;
+    return now && blocksNewIntent(now) === own.unanswered ? own.error : null;
   }
   if (own.waits === undefined) return own.error;
   const shown = shownFirst(engine, runtime);
