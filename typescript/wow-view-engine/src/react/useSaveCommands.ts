@@ -445,11 +445,10 @@ export function useOwnSaveCommands(
       if (!runtime) return;
       // Only the very state the caller drew: one that took its request id
       // since, or was settled through another entrance, is not the caller's
-      // to let go — the view draws again from the ledger instead (#8104).
-      if (write && engine.pendingWrites().get(write.requestId) !== write) {
-        setProgress(current => ({ ...current }));
+      // to let go (#8104). The band is drawn from the runtime's report, which
+      // has moved with the ledger already.
+      if (write && engine.pendingWrites().get(write.requestId) !== write)
         return;
-      }
       // Abandoning is the user acting now, not an old callback arriving late,
       // so its outcome takes the slot however it is held.
       try {

@@ -562,11 +562,11 @@ describe('a manager row drawn a render ago, pressed again (#8104)', () => {
     await engine.retryWrite({ id: first.requestId }).catch(() => null);
     const refused = engine.pendingWrites().get(first.requestId)!;
     expect(refused.kind).toBe('rejected');
-    return { engine, rename, drawn, refused };
+    return { engine, rename, drawn, refused, current: () => manager! };
   }
 
-  it('sends no retry of a write the row did not draw', async () => {
-    const { engine, rename, drawn, refused } = await drawnThenRetried(
+  it('sends no retry of a write the row did not draw, and draws the row again', async () => {
+    const { engine, rename, drawn, refused, current } = await drawnThenRetried(
       new ViewStoreError('UNAVAILABLE', 'no answer'),
     );
     const calls = rename.mock.calls.length;
@@ -579,10 +579,13 @@ describe('a manager row drawn a render ago, pressed again (#8104)', () => {
     expect(answer).toBe(false);
     expect(rename.mock.calls.length).toBe(calls);
     expect([...engine.pendingWrites().values()]).toEqual([refused]);
+    await waitFor(() =>
+      expect(current().outcomes.get('orders-1')).toBe(refused),
+    );
   });
 
-  it('sends no conflict choice for a conflict the row drew that was answered again since', async () => {
-    const { engine, rename, drawn, refused } = await drawnThenRetried(
+  it('sends no conflict choice for a conflict the row drew that was answered again since, and draws the row again', async () => {
+    const { engine, rename, drawn, refused, current } = await drawnThenRetried(
       new ViewStoreError('CONFLICT', 'moved on', { instance: instances()[0] }),
     );
     const calls = rename.mock.calls.length;
@@ -595,5 +598,88 @@ describe('a manager row drawn a render ago, pressed again (#8104)', () => {
     expect(answer).toBe(false);
     expect(rename.mock.calls.length).toBe(calls);
     expect([...engine.pendingWrites().values()]).toEqual([refused]);
+    await waitFor(() =>
+      expect(current().outcomes.get('orders-1')).toBe(refused),
+    );
   });
+});
+
+describe('a manager recovery queued behind another command (#8104)', () => {
+  const conflict = () =>
+    new ViewStoreError('CONFLICT', 'moved on', { instance: instances()[0] });
+
+  it.each([
+    [
+      'retry',
+      'a refusal',
+      new ViewStoreError('UNAVAILABLE', 'no answer'),
+      new ViewStoreError('FORBIDDEN', 'not yours'),
+      (manager: ViewManagerController) => manager.retry('orders-1'),
+    ],
+    [
+      'conflict choice',
+      'another conflict',
+      conflict(),
+      conflict(),
+      (manager: ViewManagerController) =>
+        manager.resolveConflict('orders-1', 'overwrite'),
+    ],
+  ] as const)(
+    'sends no %s once another entrance answered the write again into %s while it waited',
+    async (_, _into, first, again, press) => {
+      const { engine, store } = setup();
+      let manager: ViewManagerController | undefined;
+      render(
+        <Standalone
+          engine={engine}
+          hold={parts => (manager = parts.manager)}
+        />,
+      );
+      await waitFor(() => expect(rows()).toHaveLength(4));
+      const real = store.rename.bind(store);
+      const rename = vi.spyOn(store, 'rename');
+      rename.mockRejectedValueOnce(first);
+      await act(async () => {
+        await manager!.rename('orders-1', 'Renamed');
+      });
+      const drawn = manager!.outcomes.get('orders-1')!;
+
+      // Another row's rename is out, slow to answer, and the press on this
+      // row waits behind it.
+      const held = deferred<void>();
+      rename.mockImplementationOnce(async (...args) => {
+        await held.promise;
+        return real(...args);
+      });
+      const calls = rename.mock.calls.length;
+      let other!: Promise<boolean>;
+      let pressed!: Promise<boolean>;
+      act(() => {
+        other = manager!.rename('orders-2', 'Other');
+        pressed = press(manager!);
+      });
+      await waitFor(() => expect(rename.mock.calls.length).toBe(calls + 1));
+
+      // Meanwhile another entrance retries this row's write, under the same
+      // request id, and gets another answer.
+      rename.mockRejectedValueOnce(again);
+      await engine.retryWrite({ id: drawn.requestId }).catch(() => null);
+      const now = engine.pendingWrites().get(drawn.requestId)!;
+      expect(now).not.toBe(drawn);
+      const sent = rename.mock.calls.length;
+
+      held.resolve();
+      await act(async () => {
+        await other;
+      });
+      let answer: boolean | undefined;
+      await act(async () => {
+        answer = await pressed;
+      });
+
+      expect(answer).toBe(false);
+      expect(rename.mock.calls.length).toBe(sent);
+      expect([...engine.pendingWrites().values()]).toEqual([now]);
+    },
+  );
 });

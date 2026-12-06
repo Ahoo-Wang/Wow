@@ -436,14 +436,9 @@ function useRecovery(
     (key: string): void => {
       const outcome = outcomes.get(key);
       if (!outcome || !drawnIsHeld(key, outcome.state)) return;
-      if (outcome.handle) {
-        try {
-          engine.abandonWrite(outcome.handle);
-        } catch {
-          // Already settled. Dropping it is the whole intent, and a row left
-          // showing a message nothing can clear is the only wrong answer.
-        }
-      }
+      // The ledger holds this very state (`drawnIsHeld`), so the engine has
+      // it to settle.
+      if (outcome.handle) engine.abandonWrite(outcome.handle);
       record(key, null);
     },
     [drawnIsHeld, engine, outcomes, record],
