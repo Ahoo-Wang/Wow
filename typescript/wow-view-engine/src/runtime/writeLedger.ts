@@ -113,8 +113,18 @@ export class WriteLedger {
    */
   private readonly scopes = new Map<string, ViewScope>();
   private readonly nextRequestId: () => string;
-  /** Who is told that `writes` changed; see `subscribe`. */
-  private readonly listeners = listenerSet();
+  /**
+   * Who is told that `writes` changed; see `subscribe`. A listener that
+   * throws is contained (`listenerSet`): a write is settled inside its own
+   * `try`, once the store confirmed it, and letting the throw out there would
+   * hold a write that landed as one to retry. The throw is the listener's,
+   * and is raised again on its own, outside the write.
+   */
+  private readonly listeners = listenerSet(error =>
+    queueMicrotask(() => {
+      throw error;
+    }),
+  );
   /** `writes` as of its last change, copied once; see `snapshot`. */
   private copy: ReadonlyMap<string, WriteState> | null = null;
 
