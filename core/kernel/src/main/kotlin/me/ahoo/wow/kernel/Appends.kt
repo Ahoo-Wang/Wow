@@ -51,6 +51,28 @@ internal class Appends(
         throw failure
     }
 
+    /**
+     * [appendCompensating], whatever the caller's cancellation, then [settleAppend]: an append that throws, having
+     * written nothing, fails as [RequestCheck.failed] answers its failure, a duplicate when the request is committed.
+     */
+    internal suspend fun appendSettled(
+        stream: EventStreamRecord,
+        evolved: CachedState,
+        attempt: AttemptScope,
+        commandType: CommandType,
+        requests: RequestCheck,
+    ): CommandOutcome? {
+        val appended = try {
+            withContext(NonCancellable) { appendCompensating(stream, attempt) }
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Compensated already: thrown unless its request is committed.
+            failure: Throwable,
+        ) {
+            return requests.failed(failure)
+        }
+        return settleAppend(appended, stream, evolved, attempt, commandType, requests)
+    }
+
     /** Appends [stream] of [attempt], observed: what it carries for delivery holds the append's trace. */
     private suspend fun appendObserved(stream: EventStreamRecord, attempt: AttemptScope): AppendOutcome {
         val appending = observer.appending(stream)
@@ -109,15 +131,16 @@ internal class Appends(
 
         is AppendOutcome.Unknown -> CommandOutcome.Unknown(appended.cause)
         is AppendOutcome.Rejected -> {
-            // Nothing was committed and nothing will be: compensated, and failed as a refusing backend always failed.
+            // Nothing of this attempt was committed and nothing will be: compensated, and failed as a refusing backend
+            // always failed, unless the request is committed (a retry decided again on a later state).
             attempt.compensate()
-            throw appended.cause
+            requests.failed(appended.cause)
         }
 
-        // The failure an append of the stream alone throws: settled as [appendCompensating] settles that failure.
+        // The failure an append of the stream alone throws: settled as [appendSettled] settles that failure.
         is AppendOutcome.Unwritable -> {
             attempt.compensate(appended.cause)
-            throw appended.cause
+            requests.failed(appended.cause)
         }
     }
 

@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.kernel
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.firstOrNull
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.spi.log.AggregateTail
@@ -32,8 +34,9 @@ import me.ahoo.wow.spi.log.ExecutionLease
  *   aggregate's whole history and this node holds the partition's lease ([ExecutionLease.HELD]): the request is
  *   then surely not the aggregate's (only a request id reused on another aggregate of the type, the caller's error,
  *   still reaches the backstop).
- * - An outcome that appends nothing (an admission refusal, a rejection, an unchanged one) never meets the request
- *   key, so the request id is looked up before it is answered: a retry is answered as a duplicate, as before.
+ * - An outcome that appends nothing (an admission refusal, a rejection, an unchanged one, a failure: a decision
+ *   that threw, an append that wrote nothing) never meets the request key, so the request id is looked up before it
+ *   is answered: a retry is answered as a duplicate, as before ([failed]).
  */
 internal class RequestCheck(
     private val log: EventLog,
@@ -160,6 +163,54 @@ internal class RequestCheck(
      */
     private suspend fun behindLog(version: Int): Boolean = log.read(ref, version + 1, version + 1).firstOrNull() != null
 
+    /**
+     * [failure], which this execution's command failed with, its attempt compensated and nothing of it appended (its
+     * decision threw, or its append wrote nothing): thrown, or the duplicate answer instead when the request is
+     * committed ([failedDuplicate]).
+     */
+    suspend fun failed(failure: Throwable): CommandOutcome = failedDuplicate(failure) ?: throw failure
+
+    /**
+     * The duplicate answer to [failure], as [failed] answers it, when a lookup finds the request committed: a retry
+     * whose original committed fails nothing, whatever deciding it again on a later state met. Null when the request
+     * id was looked up already, when [failure] is a cancellation (the caller's, or under
+     * [kotlinx.coroutines.NonCancellable] a backend's, answered as before) or a fatal error, and when it is not
+     * committed. A lookup that fails is thrown, [failure] suppressed in it, as every other lookup's failure is; a
+     * cancellation or a fatal error it meets is thrown as it is. The state the failure may have evolved is not cached
+     * again ([lookUp] caches nothing): the next command reloads it.
+     */
+    suspend fun failedDuplicate(failure: Throwable): CommandOutcome? {
+        if (lookedUp || failure is CancellationException || isFatal(failure)) {
+            return null
+        }
+        val duplicate = lookUpAfter(failure)
+        if (duplicate != null) {
+            val message = { "$ref's command ${command.id} failed on a committed request: answered as a duplicate." }
+            // What its compensations met is suppressed in it: logged, since the duplicate answer does not carry it.
+            if (failure.suppressed.isEmpty()) logger.debug(failure, message) else logger.warn(failure, message)
+        }
+        return duplicate
+    }
+
+    /**
+     * [lookUp] after [failure]: a lookup that fails is thrown, [failure] suppressed in it, and logged; a cancellation,
+     * which the job's coroutines may share, and a fatal error, which ends the node, are thrown as they are.
+     */
+    private suspend fun lookUpAfter(failure: Throwable): CommandOutcome? = try {
+        lookUp()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Whatever stops the lookup is thrown, [failure] suppressed in it.
+        lookupFailure: Throwable,
+    ) {
+        if (!isFatal(lookupFailure)) {
+            lookupFailure.addSuppressed(failure)
+            logger.warn(lookupFailure) { "Looking up the request of $ref's failed command ${command.id} failed." }
+        }
+        throw lookupFailure
+    }
+
     /** The duplicate answer to an outcome that appends nothing, decided on [loaded], when the request is committed. */
     private suspend fun refused(loaded: CachedState): CommandOutcome? =
         if (lookedUp) null else lookUp()?.let { answered(loaded, it) }
@@ -205,3 +256,5 @@ internal class RequestChecks(
         codec,
     )
 }
+
+private val logger = KotlinLogging.logger(Kernel::class.java.name)
