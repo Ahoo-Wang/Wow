@@ -22,10 +22,16 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.timer.TimerRunner
+import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
 /** Starting and stopping an ownership's partitions on their own, with the gates map they alone write. */
@@ -214,6 +220,89 @@ class PartitionRunsTest {
         steps.assert().containsExactly("subscriptions stopped")
         leases.owners(GROUP.name).assert().isEmpty()
         gates.assert().isEmpty()
+    }
+
+    @Test
+    fun `a contested partition asks the lease store once when gated`(): Unit = runBlocking {
+        leases.acquire(GROUP.name, 0, "node-2", options.leaseTtl).assert().isNotNull()
+        val counted = CountingLeases(leases)
+        val acquisitions = acquisitionGate()
+        gatedRuns(counted, acquisitions).acquire(0, null)
+        counted.acquireCalls.get().assert().isEqualTo(1)
+        gates.assert().isEmpty()
+        acquisitions.open.assert().isFalse()
+    }
+
+    @Test
+    fun `a probe that finds another node holding the partition closes the gate without a second call`(): Unit =
+        runBlocking {
+            leases.acquire(GROUP.name, 0, "node-2", options.leaseTtl).assert().isNotNull()
+            val counted = CountingLeases(leases)
+            val acquisitions = acquisitionGate()
+            acquisitions.failed("previous acquisition", IllegalStateException("down"), hold = true)
+            time += 1.seconds
+            gatedRuns(counted, acquisitions).acquire(0, null)
+            counted.acquireCalls.get().assert().isEqualTo(1)
+            acquisitions.state.assert().isEqualTo(AcquisitionGate.State.CLOSED)
+            gates.assert().isEmpty()
+        }
+
+    @Test
+    fun `an acquisition held back by an open gate does not call the lease store`(): Unit = runBlocking {
+        val counted = CountingLeases(leases)
+        val acquisitions = acquisitionGate()
+        acquisitions.failed("previous acquisition", IllegalStateException("down"), hold = true)
+        gatedRuns(counted, acquisitions).acquire(0, null)
+        counted.acquireCalls.get().assert().isEqualTo(0)
+        acquisitions.state.assert().isEqualTo(AcquisitionGate.State.HOLDING)
+        gates.assert().isEmpty()
+    }
+
+    @Test
+    fun `an uncontested partition with a gate acquires once and opens its gate`(): Unit = runBlocking {
+        val counted = CountingLeases(leases)
+        val acquisitions = acquisitionGate()
+        gatedRuns(counted, acquisitions).acquire(0, null)
+        counted.acquireCalls.get().assert().isEqualTo(1)
+        gates.getValue(0).open.assert().isTrue()
+        acquisitions.open.assert().isFalse()
+    }
+
+    private fun acquisitionGate(): AcquisitionGate = AcquisitionGate(
+        NODE,
+        GROUP.service,
+        base = 1.seconds,
+        cap = 10.seconds,
+        timeSource = time,
+        random = object : Random() {
+            override fun nextBits(bitCount: Int): Int = -1
+
+            override fun nextDouble(): Double = 1.0
+        },
+    )
+
+    private fun gatedRuns(leaseStore: LeaseStore, acquisitions: AcquisitionGate): PartitionRuns = PartitionRuns(
+        GROUP,
+        NODE,
+        leaseStore,
+        options,
+        time,
+        options.leaseTtl - options.renewInterval,
+        gates,
+        listOf(runtime),
+        intake,
+        emptyList(),
+        partitionChanged = { changed += it },
+        acquisitions = acquisitions,
+    )
+
+    private class CountingLeases(private val delegate: LeaseStore) : LeaseStore by delegate {
+        val acquireCalls = AtomicInteger()
+
+        override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+            acquireCalls.incrementAndGet()
+            return delegate.acquire(group, partition, owner, ttl)
+        }
     }
 
     private companion object {
