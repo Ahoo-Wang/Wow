@@ -29,7 +29,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ViewEngine, WriteState } from '../runtime/index.js';
 
 /** What an entrance holds before its first outcome. */
-const NONE: ReadonlyMap<string, never> = new Map();
+const NONE: ReadonlyMap<string, never> = new Map<string, never>();
 
 /** One held outcome, with what the entrance keeps beside it. */
 export interface Held {
