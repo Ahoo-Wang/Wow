@@ -336,11 +336,11 @@ describe('the tooltip on a time axis', () => {
       total__previous: [5, 1, 200][index],
       total__previous__currencies: 1,
     }));
-    // The first point's bucket before is no row of the result: nothing
-    // says its currency, and the change stands (#8010).
+    // The first point's bucket before is no row of the result: its currency
+    // cannot be verified against point 0's, so the change is withheld (#8010).
     expect(
       tooltipAt(line([{ kind: 'previous', metric: 'total' }]), read, 0),
-    ).toContain('previous ');
+    ).not.toContain('previous ');
     const html = tooltipAt(
       line([{ kind: 'previous', metric: 'total' }]),
       read,

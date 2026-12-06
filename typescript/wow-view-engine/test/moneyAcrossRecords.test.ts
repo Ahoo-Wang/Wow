@@ -381,7 +381,7 @@ describe('a point whose earlier bucket holds several currencies has no number', 
     );
   });
 
-  it('a card’s change against a year-ago bucket of several currencies has no number', () => {
+  it('a card’s change against a year-ago bucket over row-currency money has no number', () => {
     const rows = [usd(D1, 10), usd(D2, 12)].map(row => ({
       ...row,
       day: Date.parse(row.day as string),
@@ -399,7 +399,7 @@ describe('a point whose earlier bucket holds several currencies has no number', 
     const measured = shapeChart(card(), one, undefined, {
       timeZone: 'UTC',
     }) as MetricCardData;
-    expect(measured.period?.change).toEqual({ delta: 4, ratio: 0.5 });
+    expect(measured.period?.change).toBeNull();
   });
 
   it('a card over money whose year-ago bucket came without its currencies measures against nothing', () => {

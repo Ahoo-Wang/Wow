@@ -12,7 +12,7 @@
  */
 
 import { bucketChange, type BucketChange } from '../../analysis/index.js';
-import { crossesCurrencies } from '../../analysis/currency.js';
+import { earlierCurrencyUnverified } from '../../analysis/currency.js';
 import { formatChange, formatShare } from './axis.js';
 import type { CartesianPlan, DrawnSeries } from './cartesianPlan.js';
 import type { ChartTheme } from './theme.js';
@@ -144,20 +144,19 @@ export function cartesianTooltip(
   ): Pick<TooltipRow, 'note'> {
     const point = data.points[index];
     const value = point?.values[line.metric];
-    // The period before is the point before, on consecutive buckets: a
-    // dollar day after a yen day is two amounts, and no difference. The
-    // first point's bucket before is no row here, and a year back none is;
-    // nor, where the axis's buckets are not consecutive, is the point before
-    // known to be the bucket before. Those are not checked (#8010).
-    const before = data.points[index - 1];
+    // Over row-currency money, only `previous` on consecutive buckets with
+    // both rows carrying the same verified currency code can be subtracted:
+    // the first point's earlier bucket, a year back, a non-timeline axis, or
+    // a missing/unread currency cannot verify matching currencies (#8010).
+    const before =
+      line.kind === 'previous' && data.timeline === true
+        ? data.points[index - 1]?.x
+        : undefined;
     if (
       (line.kind !== 'previous' && line.kind !== 'previous-year') ||
       typeof value !== 'number' ||
       !context.words?.changeFrom ||
-      (line.kind === 'previous' &&
-        data.timeline === true &&
-        before !== undefined &&
-        crossesCurrencies(data.points, line.metric, [before.x, point.x]))
+      earlierCurrencyUnverified(data.points, line.metric, before, point.x)
     )
       return {};
     const delta = value - was;

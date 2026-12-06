@@ -280,21 +280,23 @@ export function amountCurrency(
  * Per drawn points (`CartesianData.points`, kept by every copy of the data
  * that spreads it): whether a series' amounts at some points of the axis
  * are in different currencies (`currenciesAcross` over the rows they were
- * read off). Kept beside the points rather than on them, since the shape is
- * public and frozen; a reading that compares two points (`bucketChange`,
- * a tooltip's change against an earlier period) asks it.
+ * read off), and whether an earlier-period change (`previous`,
+ * `previous-year`) lacks verified matching currencies (#8010). Kept beside
+ * the points rather than on them, since the shape is public and frozen.
  */
-const CROSSINGS = new WeakMap<
-  object,
-  (key: string, at: readonly unknown[]) => boolean
->();
+interface PointCurrencies {
+  crosses(key: string, at: readonly unknown[]): boolean;
+  earlierUnverified(key: string, before: unknown, at: unknown): boolean;
+}
 
-/** Registers what `crossesCurrencies` answers for `points`. */
+const CROSSINGS = new WeakMap<object, PointCurrencies>();
+
+/** Registers what `crossesCurrencies` and `earlierCurrencyUnverified` answer for `points`. */
 export function registerCrossings(
   points: object,
-  crosses: (key: string, at: readonly unknown[]) => boolean,
+  currencies: PointCurrencies,
 ): void {
-  CROSSINGS.set(points, crosses);
+  CROSSINGS.set(points, currencies);
 }
 
 /**
@@ -307,7 +309,23 @@ export function crossesCurrencies(
   key: string,
   at: readonly unknown[],
 ): boolean {
-  return CROSSINGS.get(points)?.(key, at) === true;
+  return CROSSINGS.get(points)?.crosses(key, at) === true;
+}
+
+/**
+ * Whether a change from an earlier-period line (`previous` or
+ * `previous-year`) to series `key` at `at` cannot verify that both periods
+ * share one currency (`before` is the previous point's `x` only when the
+ * line is `previous` on a consecutive timeline, else `undefined`). False
+ * for metrics that are not row-currency money or points no projection drew.
+ */
+export function earlierCurrencyUnverified(
+  points: object,
+  key: string,
+  before: unknown,
+  at: unknown,
+): boolean {
+  return CROSSINGS.get(points)?.earlierUnverified(key, before, at) === true;
 }
 
 /** Readings of several companions, joined: see `joinCurrencies`. */
