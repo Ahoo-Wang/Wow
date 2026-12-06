@@ -40,6 +40,6 @@ export const headerZhCN = {
   'label.board-pick.conflict':
     '别人先保存了这个仪表盘，视图没有放进去。再试一次。',
   'label.board-pick.abandon': '这次添加可能已经放进「{board}」了。仍要放弃吗？',
-  'label.board-pick.unlisted': '一个你已打不开的仪表盘',
+  'label.board-pick.unlisted': '列表里没有的仪表盘',
   'label.editor.pending': '{count} 项未应用',
 } satisfies Record<keyof typeof headerMessages, string>;

@@ -178,10 +178,11 @@ function useHeldAdds(open: boolean, boards: readonly DashboardChoice[] | null) {
       next.delete(boardId);
       return next;
     });
-  // Boards the list no longer offers — the reader lost them, their list
-  // failed, they were deleted — whose adds this opening still has to say.
-  // Nothing names them: the add's payload carries no title, and the id is
-  // no name a reader knows.
+  // Boards the list does not offer — the reader lost them, they were
+  // deleted, their list failed or was cut short — whose adds this opening
+  // still has to say. Nothing names them: the add's payload carries no
+  // title, and the id is no name a reader knows; "not in the list" is true
+  // whichever it was.
   const listed = new Set(boards?.map(board => board.id));
   const title = messages.label('label.board-pick.unlisted');
   const unlisted = [...new Set([...(held?.keys() ?? []), ...drawn.keys()])]
