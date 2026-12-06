@@ -252,7 +252,7 @@ suspend fun onBasketCheckedOut(event: StateTypedEvent<BasketState, BasketChecked
 
 ## 定时命令 {#schedule-a-command}
 
-`context.schedule(key, rule, command, id)`（`import me.ahoo.wow.api.subscribe.schedule`；块设置请求的其他字段，`context.schedule(key, rule, request)` 接收已经造好的请求）要求目标在 `key` 下为自己定时这条命令；`context.cancelSchedule(key, target)` 取消它。两者都记录到上下文中：运行时在处理函数返回的命令之后、按调用顺序发送它们。Saga 的任何处理函数都可以定时，`@OnSchedule` 任务的处理函数也可以。处理函数要在 `@Sends(schedules = [...])` 里声明被定时命令的类，Manifest 按完整类型名列出它们。聚合也可以在自己的决定中用 `DecideScope` 定时命令：见[编写聚合](./aggregates#ask-the-kernel-for-more)。
+`context.schedule(key, rule, command, id)`（`import me.ahoo.wow.api.subscribe.schedule`；块设置请求的其他字段，`context.schedule(key, rule, request)` 接收已经造好的请求）要求目标在 `key` 下为自己定时这条命令；`context.cancelSchedule(key, target)` 取消它。两者都记录到上下文中：运行时在处理函数返回的命令之后、按调用顺序发送它们。在已删除的目标上，`cancelSchedule` 会在目标仍保留该定时时取消它，否则什么也不改变，这样滞后的 Saga 不会停放；在不存在的目标上，它会以 `wow.aggregate.not-found` 被拒绝（交给处理 `CancelSchedule` 的 `@OnRejected` 处理函数，没有时停放 Saga），就像 `schedule` 在不存在或已删除的目标上被拒绝一样。Saga 的任何处理函数都可以定时，`@OnSchedule` 任务的处理函数也可以。处理函数要在 `@Sends(schedules = [...])` 里声明被定时命令的类，Manifest 按完整类型名列出它们。聚合也可以在自己的决定中用 `DecideScope` 定时命令：见[编写聚合](./aggregates#ask-the-kernel-for-more)。
 
 ## 从哪里开始 {#where-it-starts}
 

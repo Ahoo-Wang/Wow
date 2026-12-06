@@ -29,7 +29,8 @@ import java.time.Instant
 /**
  * Refuses [command] before deciding when the aggregate as [loaded] cannot take it, checked in this order: it does not
  * exist and the command does not create it; the command's caller may not change it ([reach]); it is deleted and the
- * command neither restores it nor is decided on a deleted aggregate ([DecideFunction.onDeleted]); it exists and the
+ * command neither restores it nor is decided on a deleted aggregate ([DecideFunction.onDeleted], which includes
+ * `CancelSchedule`); it exists and the
  * command must create it; it is not at the expected version.
  *
  * An aggregate the caller may not change is answered as one that does not exist, with the same code and message, as

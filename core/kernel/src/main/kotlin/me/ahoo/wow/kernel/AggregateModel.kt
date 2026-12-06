@@ -46,7 +46,7 @@ sealed interface DecideFunction<S : Any> {
 
     /**
      * Whether the command is decided on a deleted aggregate too (`@OnCommand(onDeleted = true)`), as the kernel
-     * decides `RestoreAggregate`; every other command is refused on one (`wow.aggregate.deleted`).
+     * decides `RestoreAggregate` and `CancelSchedule`; every other command is refused on one (`wow.aggregate.deleted`).
      */
     val onDeleted: Boolean
 

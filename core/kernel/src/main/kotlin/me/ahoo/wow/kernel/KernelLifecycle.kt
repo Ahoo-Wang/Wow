@@ -54,7 +54,8 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
  * rejected as [FrameworkCodes.COMMAND_MALFORMED]; one that holds a write-only value that is not null, which its stored
  * command would lose, or a value the two writings do not pair, or whose stored command its class does not read back,
  * as [FrameworkCodes.COMMAND_INVALID]; all when the schedule is set.
- * `wow.schedule.CancelSchedule` cancels it, a no-op when the aggregate keeps no schedule of that key.
+ * `wow.schedule.CancelSchedule` cancels it on a live or deleted aggregate, a no-op when the aggregate keeps no schedule
+ * of that key.
  */
 internal object KernelLifecycle {
     /** Every lifecycle command, enabled on a model unless it says otherwise. */
@@ -82,7 +83,7 @@ internal object KernelLifecycle {
         require(commandType in SystemCommandGroups.DECIDED_BY_EVERY_AGGREGATE) {
             "${commandType.name} is not a lifecycle command."
         }
-        return DecideFunction.Sync(Creation.NONE) { _, body ->
+        return DecideFunction.Sync(Creation.NONE, onDeleted = commandType == CancelSchedule::class.java) { _, body ->
             decide((this as MetadataScope).loaded, body, command.ref, classOf)
         }
     }
@@ -122,9 +123,10 @@ internal object KernelLifecycle {
     private val SYSTEM_EVENT_NAMES: Map<Class<*>, String> = SYSTEM_EVENTS.entries.associate { (name, type) -> type to name }
 
     /**
-     * Decides lifecycle command [body] on the metadata of [loaded]. A command that would change nothing is a no-op;
-     * one to a deleted aggregate never gets here unless it restores it. A `SetSchedule` whose command type the
-     * aggregate does not decide ([classOf]), or whose command it cannot store, is rejected ([scheduled]).
+     * Decides lifecycle or schedule command [body] on the metadata of [loaded]. A command that would change nothing is
+     * a no-op; one to a deleted aggregate never gets here unless it restores it or cancels a schedule
+     * ([CancelSchedule]). A `SetSchedule` whose command type the aggregate does not decide ([classOf]), or whose
+     * command it cannot store, is rejected ([scheduled]).
      */
     fun decide(
         loaded: CachedState,
