@@ -15,11 +15,9 @@ package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.firstOrNull
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -363,11 +361,11 @@ class Kernel(
             val prepared = try {
                 preparation.prepare(model, decider, attempt, loaded, command, commandType.name, reach, deciding)
             } catch (
-                @Suppress("TooGenericExceptionCaught") // Compensates whatever failed, then rethrows it unchanged.
+                @Suppress("TooGenericExceptionCaught") // Compensated, then thrown unless committed.
                 failure: Throwable,
             ) {
                 attempt.compensate(failure)
-                throw failure
+                return requests.failed(failure)
             }
             val (stream, evolved) = when (prepared) {
                 is Prepared.Done -> {
@@ -378,8 +376,7 @@ class Kernel(
                 is Prepared.Append -> prepared.stream to prepared.evolved
             }
             appending?.invoke(stream, evolved)
-            val appended = withContext(NonCancellable) { appends.appendCompensating(stream, attempt) }
-            appends.settleAppend(appended, stream, evolved, attempt, commandType, requests)?.let { return it }
+            appends.appendSettled(stream, evolved, attempt, commandType, requests)?.let { return it }
             attempts++
         }
         return CommandOutcome.Contended(maxAttempts)

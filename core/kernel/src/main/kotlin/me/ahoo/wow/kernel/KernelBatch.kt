@@ -265,12 +265,20 @@ internal class Batching(
         // Whether a stream before did not commit, and whether surely not: then none after it was appended either.
         var stopped = false
         var surely = false
+        // The lookups of the commands whose stream is unwritable, made when the first one is ([FailedLookups]).
+        var lookups: FailedLookups? = null
         batch.mapIndexed { at, member ->
             // The failure its append alone throws: it fails its own command, wherever it stands, as a thrown one does.
             (appended[at] as? AppendOutcome.Unwritable)?.let { unwritable ->
                 stopped = true
                 surely = true
-                return@mapIndexed member.failedWith(unwritable.cause, observations[at], alone = batch.size == 1)
+                return@mapIndexed member.failedWith(
+                    unwritable.cause,
+                    observations[at],
+                    alone = batch.size == 1,
+                    // A group answers every stream of the type unwritable: one bound for the batch's lookups.
+                    lookups ?: FailedLookups().also { lookups = it },
+                )
             }
             val settled = if (stopped) {
                 // Not appended: handed back, and observed by the run that settles it.
@@ -329,16 +337,17 @@ internal class Batching(
     }
 
     /**
-     * The outcomes of [batch], whose append threw [failure]: each command fails with it, compensated, and the
-     * observations of its execution and of its append, [observations], end with it.
+     * The outcomes of [batch], whose append threw [failure]: each command, compensated, fails with it unless its
+     * request is committed ([BatchMember.failedWith]), and the observations of its append, [observations], end with it.
      */
     private suspend fun failedAppend(
         batch: List<BatchMember>,
         observations: List<Observation>,
         failure: Exception,
     ): List<BatchOutcome> {
+        val lookups = FailedLookups()
         val outcomes = batch.mapIndexed { at, member ->
-            member.failedWith(failure, observations[at], alone = batch.size == 1)
+            member.failedWith(failure, observations[at], alone = batch.size == 1, lookups)
         }
         states.take(batch.first().stream.ref)
         return outcomes
@@ -346,20 +355,72 @@ internal class Batching(
 }
 
 /**
- * This member's command failed with [failure], which wrote nothing of its stream: compensated, and the observations of
- * its execution and of its append, [appending], ended with it. Every command of a batch is answered with one instance,
- * so what a compensation meets joins it only when the command is [alone] in its batch, and is logged otherwise: no
- * command's answer carries another's.
+ * This member's command failed with [failure], which wrote nothing of its stream: compensated, and answered as
+ * [RequestCheck.failed] answers it, a duplicate when its request is committed ([lookups]); the observation of its
+ * append, [appending], ended with [failure], and that of its execution with its answer. The commands of a batch that
+ * fail with one append's failure share its instance, so what a compensation meets joins it only when the command is
+ * [alone] in its batch, and is logged otherwise: no command's answer carries another's.
  */
 private suspend fun BatchMember.failedWith(
     failure: Throwable,
     appending: Observation,
     alone: Boolean,
-): BatchOutcome.Failed {
+    lookups: FailedLookups,
+): BatchOutcome {
     if (alone) attempt.compensate(failure) else attempt.compensateLogged(command, failure)
     appending.ended(failure)
-    executing.ended(failure)
-    return BatchOutcome.Failed(failure)
+    val duplicate = try {
+        executing.within { lookups.duplicateOf(requests, failure) }
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // The lookup's failure, the command's failure suppressed in it.
+        lookupFailure: Throwable,
+    ) {
+        // A fatal error ends the node: thrown, as a fatal error deciding is.
+        if (isFatal(lookupFailure)) throw lookupFailure
+        executing.ended(lookupFailure)
+        return BatchOutcome.Failed(lookupFailure)
+    }
+    if (duplicate == null) {
+        executing.ended(failure)
+        return BatchOutcome.Failed(failure)
+    }
+    executing.outcome(duplicate.observedName)
+    executing.end()
+    return BatchOutcome.Done(duplicate)
+}
+
+/**
+ * The request lookups of a batch's commands that failed with nothing appended ([RequestCheck.failedDuplicate]). A
+ * batch is appended and settled whatever its callers' cancellation, so once one lookup fails (the store does not
+ * answer) none more is sent: each later command is answered with that lookup's failure, and a failed batch holds its
+ * aggregate for one lookup's failure, not one per command. A lookup the backend cancels (no caller can cancel it
+ * here) is no answer: that command and every later one fail with their own failure, as before, with no more lookups.
+ */
+private class FailedLookups {
+    private var failed: Throwable? = null
+    private var cancelled = false
+
+    /**
+     * [RequestCheck.failedDuplicate] of [requests] for [failure]; once a lookup failed, its failure, thrown; once one
+     * was cancelled, null, with no lookup.
+     */
+    suspend fun duplicateOf(requests: RequestCheck, failure: Throwable): CommandOutcome? {
+        if (cancelled) return null
+        failed?.let { throw it }
+        return try {
+            requests.failedDuplicate(failure)
+        } catch (backend: CancellationException) {
+            cancelled = true
+            logger.debug(backend) { "A lookup of ${requests.ref}'s failed batch was cancelled by its backend." }
+            null
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // Remembered, then thrown unchanged.
+            lookupFailure: Throwable,
+        ) {
+            if (!isFatal(lookupFailure)) failed = lookupFailure
+            throw lookupFailure
+        }
+    }
 }
 
 /**
