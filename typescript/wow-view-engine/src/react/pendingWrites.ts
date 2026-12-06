@@ -55,7 +55,8 @@ const UNREACHED = new WeakMap<object, ReadonlyMap<string, WriteState>>();
  * as its handlers read them, so a render never draws less than they act on —
  * and the same map while it holds the same states, which is what a memo
  * compares. Nothing tells such a render that the ledger moved: it draws the
- * move at its next render, as `main` did.
+ * move at the next render this component makes (`main`'s bundle cached the
+ * read and never did).
  */
 function unreached(engine: ViewEngine): ReadonlyMap<string, WriteState> {
   const writes = engine.pendingWrites();
