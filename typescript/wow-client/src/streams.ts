@@ -20,30 +20,13 @@ import { parseJson } from './exactJson.js';
 import { type AnswerBound, unknownOutcome } from './answerBound.js';
 import type { Answer } from './http.js';
 import { type CommandResult, Stage } from './wire.js';
-import {
-  DEFAULT_RETRY,
-  FrameworkErrorCodes,
-  RAISED_PROBLEMS,
-} from './frameworkErrors.js';
-import {
-  fromGateway,
-  isProblem,
-  PROBLEM_TYPE_PREFIX,
-  rememberRequestId,
-  WowProblemError,
-} from './problem.js';
+import { rememberRequestId } from './problem.js';
 
-/** The event of each record of a streamed query list. */
-const ROW_EVENT = 'row';
+/** The event that ends an event stream (command or resumable list; decision D253). */
+export const END_EVENT = 'end';
 
-/** The event that ends a streamed query list that failed: the problem. */
-const ERROR_EVENT = 'error';
-
-/** The event that ends a resumable streamed query list (decision D253). */
-const END_EVENT = 'end';
-
-/** The name an event without one is read under. */
-const UNNAMED_EVENT = 'message';
+/** The `end` event's reason that says a command stream is whole. */
+const COMPLETE = 'complete';
 
 /**
  * The results of a command's event stream (`Accept: text/event-stream`), one
@@ -97,7 +80,7 @@ const isStage = (event: string | undefined) => RESULT_EVENTS.has(event!);
  * is left out otherwise: a newer server's event, which its reader skips
  * whatever it holds.
  */
-function eventsOf(
+export function eventsOf(
   answer: Answer,
   marked: (event: string | undefined) => boolean,
   knows: (event: string | undefined) => boolean,
@@ -209,17 +192,47 @@ export function commandResults<R>(
   });
 }
 
+/** Trims RFC 9110 optional whitespace (SP and HTAB) alone, leaving controls intact. */
+function trimOws(value: string): string {
+  return value.replace(/^[ \t]+|[ \t]+$/g, '');
+}
+
+/** Whether `value` contains `,` outside a quoted-string parameter (multiple or folded headers). */
+export function hasUnquotedComma(value: string): boolean {
+  let quoted = false;
+  let escaped = false;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    if (escaped) escaped = false;
+    else if (quoted && ch === '\\') escaped = true;
+    else if (ch === '"') quoted = !quoted;
+    else if (!quoted && ch === ',') return true;
+  }
+  return false;
+}
+
 /**
- * Whether `response` is a server-sent event stream: its content type is
- * `text/event-stream`, case ignored, parameters allowed (internal, the one
- * test of every reader that is given a 2xx answer it asked to be a stream).
+ * The `Content-Type` media type of `response`, before any `;` parameter with
+ * RFC 9110 OWS (`' '`, `'\t'`) trimmed; `undefined` when absent, blank, or
+ * carrying multiple/comma-folded values (internal).
+ */
+export function mediaTypeOf(response: Response): string | undefined {
+  const raw = response.headers.get('Content-Type');
+  if (raw === null || hasUnquotedComma(raw)) return undefined;
+  const type = trimOws(raw.split(';', 1)[0]);
+  return type.length === 0 ? undefined : type;
+}
+
+/**
+ * Whether `response` is a server-sent event stream: a single `Content-Type`
+ * header whose media type (before any `;` parameter, RFC 9110 OWS trimmed) is
+ * `text/event-stream`, case ignored (RFC 9110 §8.3.1; internal, the one test
+ * of every reader that is given a 2xx answer it asked to be a stream).
  *
  * @param response - A 2xx answer to a request that accepts an event stream
  */
 export function isEventStream(response: Response): boolean {
-  return (response.headers.get('Content-Type') ?? '')
-    .toLowerCase()
-    .startsWith('text/event-stream');
+  return mediaTypeOf(response)?.toLowerCase() === 'text/event-stream';
 }
 
 /**
@@ -309,306 +322,3 @@ function isResultShaped(data: unknown): boolean {
 /** Whether `value` is a JSON object. */
 const isObject = (value: unknown): boolean =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-/**
- * Why a resumable streamed list ended: `complete` once every
- * record was sent; the others are the server's, and resumable: the stream ran
- * for its hold time, its store had no query permit for its next chunk, or
- * the node is stopping.
- */
-type StreamEndReason =
-  'complete' | 'hold-expired' | 'permit-reclaimed' | 'node-stopping';
-
-/** The data of the `end` event that ends a resumable streamed list. */
-interface StreamEnd {
-  /** Why it ended. */
-  readonly reason: StreamEndReason | (string & {});
-  /** Whether asking again with `Last-Event-ID` goes on where it ended. */
-  readonly resumable: boolean;
-}
-
-/** One row of a streamed list, with its position. Kotlin's `Positioned`. */
-export interface Positioned<T> {
-  /** The row. */
-  readonly row: T;
-  /**
-   * The record's position, its event's `id`: an opaque cursor token to
-   * resume after it ({@link StreamResumeOptions.lastEventId}). Absent from a
-   * list whose sort cannot order a cursor, which cannot be resumed.
-   */
-  readonly position?: string;
-}
-
-/**
- * How a streamed list resumes. A stream the server ends with
- * a resumable `end`, one cut off before its `end`, and one that fails with a
- * retryable problem (a 429 after its `Retry-After`) are asked for again with
- * `Last-Event-ID`, the position of the last record read, and go on strictly
- * after it.
- */
-export interface StreamResumeOptions {
-  /** Starts after this position: a {@link Positioned.position} read before. */
-  readonly lastEventId?: string;
-  /**
-   * How many times in a row the stream is asked for without a record in
-   * between, the first request included, before it fails with what stopped
-   * it, as the Kotlin client's `RetryPolicy.maxAttempts`: the catalog's
-   * attempts by default; 1 never resumes.
-   */
-  readonly maxAttempts?: number;
-  /**
-   * The wait before the first resume without a `Retry-After`, doubled for
-   * each next, as `RetryPolicy.backoff`: the catalog's by default.
-   */
-  readonly backoffMs?: number;
-  /**
-   * The longest wait between attempts, as `RetryPolicy.maxRetryAfter`: the
-   * catalog's by default. A `Retry-After` beyond it is not waited out: the
-   * stream fails at once with the problem that asked for it.
-   */
-  readonly maxRetryAfterMs?: number;
-}
-
-const HOLD_EXPIRED: StreamEndReason = 'hold-expired';
-const COMPLETE: StreamEndReason = 'complete';
-
-/** Waits `ms`, or rejects once `signal` aborts. */
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const abort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason);
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', abort);
-      resolve();
-    }, ms);
-    signal?.addEventListener('abort', abort);
-  });
-}
-
-/**
- * The error of a query stream that lost its connection, or was cut off
- * before its `end` event, past its resumes (internal): a
- * `wow.peer.unavailable` problem, `retry` `new-request`, as the Kotlin
- * client's `HttpQueryApi` answers one, the network's error its `cause`.
- *
- * @param detail - What happened to the stream
- * @param cause - What the read or the request to resume failed with
- */
-function streamLost(detail: string, cause?: unknown): WowProblemError {
-  const code = FrameworkErrorCodes.PEER_UNAVAILABLE;
-  return new WowProblemError(
-    {
-      type: `${PROBLEM_TYPE_PREFIX}${code}`,
-      ...RAISED_PROBLEMS[code],
-      code,
-      detail,
-    },
-    cause === undefined ? {} : { cause },
-  );
-}
-
-function problemOf(data: unknown): WowProblemError {
-  return new WowProblemError(
-    isProblem(data)
-      ? data
-      : { type: 'about:blank', title: 'Query failed', status: 500 },
-  );
-}
-
-/**
- * The records of a resumable streamed list, read from
- * `response` and, each time the stream is to be resumed, from what `reopen`
- * answers for the position of the last record read (none before the first),
- * with how many records were read so far. Each record comes with its
- * position. With a `limit`, the stream is complete at the record that
- * reaches it, whatever follows: an end event, a cut-off, a lost connection
- * or more records, as the Kotlin client's is (`Streamed.read`, #7500); a
- * stream cut off before it is resumed as any other. An `error` event that is not
- * retryable, a failure `reopen` cannot get past, and an abort of `signal`
- * error the stream. The signal `reopen` is given aborts once `signal` does or
- * the stream's reader cancels it: a cancel during a wait to resume, or while
- * the stream is asked for again, sends nothing more and leaves no response
- * open.
- *
- * @param response - The first response
- * @param reopen - Asks for the stream again after a position
- * @param options - How the stream resumes, what cancels it, and the most
- *   records it reads (the query's `limit`)
- */
-export function resumableQueryRows<T>(
-  answer: Answer,
-  reopen: (
-    lastEventId: string | undefined,
-    received: number,
-    signal: AbortSignal,
-  ) => Promise<Answer>,
-  options: StreamResumeOptions & {
-    readonly signal?: AbortSignal;
-    readonly limit?: number;
-  } = {},
-): ReadableStream<Positioned<T>> {
-  const {
-    maxAttempts = DEFAULT_RETRY.maxAttempts,
-    backoffMs = DEFAULT_RETRY.backoffMs,
-    maxRetryAfterMs = DEFAULT_RETRY.maxRetryAfterMs,
-    signal,
-    limit,
-  } = options;
-  // A record's exact numbers are its answer's (review R4-Q, Q-9).
-  const isRow = (event: string | undefined) =>
-    event === ROW_EVENT || event === UNNAMED_EVENT;
-  const events = (from: Answer) =>
-    eventsOf(
-      from,
-      isRow,
-      event => isRow(event) || event === END_EVENT || event === ERROR_EVENT,
-    );
-  let reader = events(answer);
-  /**
-   * Releases a response the stream reads no more of: past the event that
-   * ended it, its body may still be open (a peer, a proxy or the caller's
-   * fetcher need not close it at once). A release that fails hides nothing:
-   * what ended the stream is what its reader learns.
-   */
-  const release = (from: typeof reader, reason?: unknown) =>
-    from.cancel(reason).catch(() => undefined);
-  let lastEventId = options.lastEventId;
-  let received = 0;
-  let failures = 0;
-  // Aborted once the reader cancels: a read in flight then ends, and must not
-  // be taken for a cut-off stream to ask for again. `halted` aborts with it or
-  // with `signal`, and a wait to resume, or a request to, ends with `halted`
-  // (`AbortSignal.any`: Node 20.3, Chrome 116, Firefox 124, Safari 17.4, all
-  // within the runtimes the compatibility page states).
-  const cancelling = new AbortController();
-  const halted =
-    signal === undefined
-      ? cancelling.signal
-      : AbortSignal.any([signal, cancelling.signal]);
-
-  /** Asks for the stream again, or throws `cause` once out of retries. */
-  async function resume(cause: unknown, delayMs?: number): Promise<void> {
-    for (;;) {
-      if (halted.aborted) throw halted.reason;
-      if (++failures >= maxAttempts) throw cause;
-      // A Retry-After past the longest wait between retries is not waited
-      // out: the stream fails with what said it, as the Kotlin client's
-      // resume does (`RetryPolicy.delayBefore`).
-      if (delayMs !== undefined && delayMs > maxRetryAfterMs) throw cause;
-      const wait =
-        delayMs ?? Math.min(maxRetryAfterMs, backoffMs * 2 ** (failures - 1));
-      if (wait > 0) await sleep(wait, halted);
-      try {
-        const next = await reopen(lastEventId, received, halted);
-        if (halted.aborted) {
-          // Answered as it was cancelled: nothing reads this response.
-          await next.response.body?.cancel(halted.reason);
-          throw halted.reason;
-        }
-        reader = events(next);
-        return;
-      } catch (error) {
-        if (
-          halted.aborted ||
-          (error instanceof WowProblemError &&
-            (error.retry === 'none' || fromGateway(error.problem)))
-        ) {
-          throw error;
-        }
-        if (error instanceof WowProblemError) {
-          delayMs = error.retryAfterMs;
-          cause = error;
-        } else {
-          // No answer at all: the stream could not be asked for again. Its
-          // wait is the backoff's, not the catalog's for the problem it reads as.
-          delayMs = undefined;
-          cause = streamLost(
-            'The query stream could not be asked for again.',
-            error,
-          );
-        }
-      }
-    }
-  }
-
-  return new ReadableStream<Positioned<T>>({
-    async pull(controller) {
-      try {
-        await read(controller);
-      } catch (error) {
-        await release(reader, error);
-        throw error;
-      }
-    },
-    cancel(reason) {
-      cancelling.abort(reason);
-      return reader.cancel(reason);
-    },
-  });
-
-  /** Reads the next record into `controller`, resuming as the stream says. */
-  async function read(
-    controller: ReadableStreamDefaultController<Positioned<T>>,
-  ): Promise<void> {
-    for (;;) {
-      let stop: unknown;
-      let delayMs: number | undefined;
-      try {
-        const next = await reader.read();
-        if (next.done) {
-          // Every stream ends with `end`: one without was cut off.
-          stop = streamLost('The query stream was cut off before its end.');
-        } else {
-          const { event, id, data } = next.value;
-          if (event === ROW_EVENT || event === UNNAMED_EVENT) {
-            if (id) lastEventId = id;
-            received++;
-            failures = 0;
-            controller.enqueue(
-              id ? { row: data as T, position: id } : { row: data as T },
-            );
-            if (limit !== undefined && received >= limit) {
-              await release(reader);
-              controller.close();
-            }
-            return;
-          }
-          if (event === END_EVENT) {
-            const end = data as StreamEnd;
-            if (end.reason === COMPLETE) {
-              await release(reader);
-              controller.close();
-              return;
-            }
-            stop = new TypeError(`The query stream ended: ${end.reason}.`);
-            if (!end.resumable) throw stop;
-            if (end.reason === HOLD_EXPIRED) delayMs = 0;
-          } else if (event === ERROR_EVENT) {
-            const error = problemOf(data);
-            if (error.retry === 'none') throw error;
-            stop = error;
-            delayMs = error.retryAfterMs;
-          } else {
-            continue;
-          }
-        }
-      } catch (error) {
-        if (error === stop || error instanceof WowProblemError) throw error;
-        // The connection was lost, unless the reader cancelled it (below).
-        stop = streamLost(
-          'The connection of the query stream was lost.',
-          error,
-        );
-      }
-      if (cancelling.signal.aborted) return;
-      // Only a stream read from the start, or whose records have positions, can be asked for again.
-      if (signal?.aborted) throw signal.reason;
-      if (lastEventId === undefined && received > 0) throw stop;
-      // This response ends here: release it before asking for another.
-      await release(reader, stop);
-      await resume(stop, delayMs);
-    }
-  }
-}

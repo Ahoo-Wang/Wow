@@ -17,6 +17,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import java.io.ByteArrayOutputStream
+import java.net.http.HttpHeaders
 import java.nio.ByteBuffer
 import java.util.concurrent.Flow.Publisher
 import java.util.concurrent.Flow.Subscriber
@@ -72,6 +73,75 @@ internal fun Flow<String>.serverSentEvents(): Flow<ServerSentEvent> = flow {
 }
 
 private const val BYTE_ORDER_MARK = "\uFEFF"
+private const val MAX_MEDIA_TYPE = 64
+private const val ASCII_SPACE = 0x20
+private const val DEL = 0x7F
+private const val C1_END = 0x9F
+
+/**
+ * Whether [headers] say the response is a server-sent event stream: a single `Content-Type` header whose media type
+ * (before any `;` parameter, RFC 9110 OWS trimmed) is `text/event-stream`, case ignored (RFC 9110 §8.3.1). Multiple
+ * or comma-folded `Content-Type` values are ambiguous and never match.
+ */
+internal fun isEventStream(headers: HttpHeaders): Boolean =
+    mediaTypeOf(headers).equals(HttpTransport.EVENT_STREAM, ignoreCase = true)
+
+/**
+ * The `Content-Type` media type of [headers], before any `;` parameter with OWS (`' '`, `'\t'`) trimmed; null when
+ * absent, blank, or carrying multiple/comma-folded values.
+ */
+private fun mediaTypeOf(headers: HttpHeaders): String? {
+    val values = headers.allValues(HttpTransport.CONTENT_TYPE)
+    if (values.size != 1) return null
+    val raw = values[0]
+    if (hasUnquotedComma(raw)) return null
+    return raw.substringBefore(';').trimOws().takeIf { it.isNotEmpty() }
+}
+
+/** The media type of [headers] safe for a problem detail: capped first, then control chars replaced. */
+internal fun reportedMediaTypeOf(headers: HttpHeaders): String? {
+    val values = headers.allValues(HttpTransport.CONTENT_TYPE)
+    if (values.isEmpty()) return null
+    val raw = if (values.size == 1 && !hasUnquotedComma(values[0])) {
+        values[0].substringBefore(';').trimOws()
+    } else {
+        values.joinToString(", ").trimOws()
+    }
+    if (raw.isEmpty()) return null
+    return raw.take(MAX_MEDIA_TYPE)
+        .map { if (it.code < ASCII_SPACE || it.code in DEL..C1_END) '?' else it }
+        .joinToString("")
+}
+
+/** Whether [value] contains `,` outside a quoted-string parameter (a folded multi-value header). */
+private fun hasUnquotedComma(value: String): Boolean {
+    var quoted = false
+    var escaped = false
+    for (ch in value) {
+        when {
+            escaped -> escaped = false
+            quoted && ch == '\\' -> escaped = true
+            ch == '"' -> quoted = !quoted
+            !quoted && ch == ',' -> return true
+        }
+    }
+    return false
+}
+
+/** Trims RFC 9110 optional whitespace (SP and HTAB) alone, leaving C0 controls intact. */
+private fun String.trimOws(): String = trim { it == ' ' || it == '\t' }
+
+/** Cancels the body publisher immediately without buffering bytes, releasing the HTTP connection. */
+internal fun Publisher<List<ByteBuffer>>.discard() {
+    subscribe(
+        object : Subscriber<List<ByteBuffer>> {
+            override fun onSubscribe(subscription: Subscription) = subscription.cancel()
+            override fun onNext(item: List<ByteBuffer>) = Unit
+            override fun onError(throwable: Throwable) = Unit
+            override fun onComplete() = Unit
+        },
+    )
+}
 
 /**
  * The lines of a response body the JDK client publishes ([java.net.http.HttpResponse.BodyHandlers.ofPublisher]),

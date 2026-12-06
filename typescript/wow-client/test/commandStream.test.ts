@@ -429,6 +429,15 @@ describe('a command stream', () => {
       expect(of('text/event-stream')).toBe(true);
       expect(of('text/event-stream;charset=utf-8')).toBe(true);
       expect(of('TEXT/EVENT-STREAM')).toBe(true);
+      expect(of('  text/event-stream ; charset=utf-8')).toBe(true);
+      expect(of('text/event-stream; note="a,b"')).toBe(true);
+      expect(of('text/event-stream; note="a\\",b"')).toBe(true);
+      expect(of('text/event-stream+json')).toBe(false);
+      expect(of('text/event-stream-v2')).toBe(false);
+      expect(of('text/event-stream; charset=utf-8, application/json')).toBe(
+        false,
+      );
+      expect(of('text/event-stream, text/event-stream')).toBe(false);
       expect(of('application/json')).toBe(false);
       expect(of('text/plain')).toBe(false);
       expect(of(undefined)).toBe(false);

@@ -37,6 +37,7 @@ import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpConnectTimeoutException
+import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.HttpTimeoutException
@@ -165,15 +166,20 @@ internal class HttpTransport(
         }
 
     /**
-     * [request] answered as a `text/event-stream`, its lines once the response's head says it is one, retried as its
-     * [kind] says of its problem; a 2xx response of another type (a peer that answered with one JSON document)
-     * is its body read whole, as the data of one event. The head and a body read whole are bounded as [exchange]'s
-     * answer is; the lines are bounded by what is left of the request's own timeout, a command's wait and its grace,
-     * when it has one ([PeerRequest.timeout]): past it their flow fails with an [HttpTimeoutException] (#6807). A
-     * request without one, a query's streamed list, which resumes from its position when its connection is lost,
-     * streams for as long as its peer sends.
+     * [request] answered as a `text/event-stream`, its lines once the response's head says it is one ([isEventStream]),
+     * retried as its [kind] says of its problem. A 2xx response of another content type is read whole as the data of
+     * one event when [allowWhole] is true (a command stream an intermediary answered with one JSON result, #7894);
+     * otherwise its body is discarded and it answers a non-retryable `wow.query.failed` (502) problem (#8146). The head
+     * and a body read whole are bounded as [exchange]'s answer is; the lines are bounded by what is left of the
+     * request's own timeout, a command's wait and its grace, when it has one ([PeerRequest.timeout]): past it their
+     * flow fails with an [HttpTimeoutException] (#6807). A request without one, a query's streamed list, which resumes
+     * from its position when its connection is lost, streams for as long as its peer sends.
      */
-    suspend fun stream(request: PeerRequest, kind: Exchange): Answer<Flow<String>> =
+    suspend fun stream(
+        request: PeerRequest,
+        kind: Exchange,
+        allowWhole: Boolean = false,
+    ): Answer<Flow<String>> =
         withRetries(request, kind) { base ->
             val sent = TimeSource.Monotonic.markNow()
             val bound = boundOf(request)
@@ -184,10 +190,14 @@ internal class HttpTransport(
                 val body = response.body()
                 when {
                     status !in SUCCESS -> Answer.Problem(Problems.read(status, response.headers(), body.bytes()))
-                    response.headers().firstValue(CONTENT_TYPE).orElse("").startsWith(EVENT_STREAM) -> Answer.Ok(
+                    isEventStream(response.headers()) -> Answer.Ok(
                         request.timeout?.let { body.lines().within(request, sent, it) } ?: body.lines(),
                     )
-                    else -> Answer.Ok(asEvent(body.bytes().decodeToString()))
+                    allowWhole -> Answer.Ok(asEvent(body.bytes().decodeToString()))
+                    else -> {
+                        body.discard()
+                        Answer.Problem(notEventStream(status, response.headers()))
+                    }
                 }
             }
         }
@@ -479,6 +489,19 @@ internal class HttpTransport(
         const val CONTENT_TYPE: String = "Content-Type"
         const val ACCEPT: String = "Accept"
         private val SUCCESS = 200..299
+
+        /** The non-retryable `wow.query.failed` (502) problem for a 2xx stream answer whose content type is not SSE. */
+        private fun notEventStream(status: Int, headers: HttpHeaders): PeerProblem {
+            val described = reportedMediaTypeOf(headers)?.let { "content type $it" } ?: "no content type"
+            return PeerProblem(
+                status = PeerProblem.BAD_GATEWAY,
+                code = FrameworkCodes.QUERY_FAILED,
+                detail = "The peer answered HTTP $status with $described, not $EVENT_STREAM.",
+                result = null,
+                retry = RetryAdvice.NONE,
+                retryAfter = null,
+            )
+        }
 
         /**
          * Whether this failure left the request unsent: a connection that was never made, or a lookup that listed no
