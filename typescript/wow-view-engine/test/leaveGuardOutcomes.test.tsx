@@ -16,6 +16,8 @@ import {
   render,
   renderHook,
   screen,
+  waitFor,
+  within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -39,6 +41,7 @@ import {
   testSource,
 } from './fixtures.js';
 import { panel, pending } from './fixtures/dashboard.js';
+import { row } from './fixtures/manager.js';
 
 afterEach(cleanup);
 
@@ -148,6 +151,37 @@ async function refuseSave(store: MemoryViewStore, engine: ViewEngine) {
   await screen.findByText(/The server refused this write: too big/);
 }
 
+/**
+ * A copy of `orders-1` made from the header's 另存为, refused by the store: a
+ * write the workbench's own command left, which the band holds.
+ */
+async function refuseOwnCopy(
+  store: MemoryViewStore,
+  user: ReturnType<typeof userEvent.setup>,
+) {
+  vi.spyOn(store, 'create').mockRejectedValueOnce(
+    new ViewStoreError('INVALID', 'too big'),
+  );
+  await user.click(screen.getByRole('button', { name: 'More view actions' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Save as' }));
+  const dialog = await screen.findByRole('dialog');
+  await user.type(within(dialog).getByLabelText('Title'), 'Copy');
+  await user.click(within(dialog).getByRole('button', { name: 'Create view' }));
+  await within(dialog).findByText(/The server refused this write: too big/);
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  // The band holds it too.
+  screen.getByText(/The server refused this write: too big/);
+}
+
+/** The manager, opened from the switcher as a reader with the sidebar closed does. */
+async function manageViews(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: /, Switch view$/ }));
+  await user.click(
+    await screen.findByRole('menuitem', { name: 'Manage views' }),
+  );
+}
+
 describe('leaving a view that holds a refusal, at the workbench (#8104)', () => {
   it('lets the refusal go in the engine as the switcher opens another view', async () => {
     const { store, engine } = engineOf();
@@ -160,7 +194,7 @@ describe('leaving a view that holds a refusal, at the workbench (#8104)', () => 
       />,
     );
     await screen.findAllByRole('row');
-    await refuseSave(store, engine);
+    await refuseOwnCopy(store, user);
     expect(engine.pendingWrites().size).toBe(1);
 
     await user.click(screen.getByRole('button', { name: /, Switch view$/ }));
@@ -169,6 +203,53 @@ describe('leaving a view that holds a refusal, at the workbench (#8104)', () => 
     );
 
     await screen.findByRole('heading', { level: 2, name: 'Pending orders' });
+    expect(engine.pendingWrites().size).toBe(0);
+  });
+
+  it('leaves a conflict the manager’s rename left on the view to the manager’s row as the switcher opens another view', async () => {
+    const { store, engine } = engineOf();
+    const user = userEvent.setup();
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="orders-1"
+      />,
+    );
+    await screen.findAllByRole('row');
+    await manageViews(user);
+    // Somebody else renamed it after the list was read.
+    await store.rename('orders-1', 'Theirs', '1', { requestId: 'other' });
+    await user.click(
+      within(row('Mine')).getByRole('button', { name: 'Rename' }),
+    );
+    const field = within(row('Mine')).getByLabelText(/^Rename /);
+    await user.clear(field);
+    await user.type(field, 'Renamed{Enter}');
+    await within(screen.getByRole('dialog')).findByText(
+      'Someone else saved this view first',
+    );
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: /, Switch view$/ }));
+    await user.click(
+      await screen.findByRole('menuitemradio', { name: /Pending orders/ }),
+    );
+    await screen.findByRole('heading', { level: 2, name: 'Pending orders' });
+
+    // The view's band showed it, but the switch lets go only of what the
+    // view's own commands left: the manager's row still answers for it.
+    expect(engine.pendingWrites().size).toBe(1);
+    await manageViews(user);
+    const line = (
+      await within(await screen.findByRole('dialog')).findByText(
+        'Someone else saved this view first',
+      )
+    ).closest<HTMLElement>('[data-slot="view-manager-row"]')!;
+    await user.click(within(line).getByRole('button', { name: 'Keep mine' }));
+    await waitFor(async () =>
+      expect((await store.get('orders-1')).title).toBe('Renamed'),
+    );
     expect(engine.pendingWrites().size).toBe(0);
   });
 

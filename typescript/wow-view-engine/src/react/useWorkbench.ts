@@ -38,7 +38,7 @@ import {
   useFilterEditor,
   type FilterEditorController,
 } from './useFilterEditor.js';
-import { useSaveCommands, type SaveCommands } from './useSaveCommands.js';
+import { useOwnSaveCommands, type SaveCommands } from './useSaveCommands.js';
 import {
   useOpenView,
   type DashboardOpening,
@@ -438,7 +438,10 @@ export function useWorkbench(
     runtime,
   });
   const refresh = useAutoRefresh(runtime);
-  const commands = useSaveCommands(engine, runtime);
+  // The request ids of the writes the workbench's own commands left: the
+  // switch lets go of those only (`request`). A holder, never rendered from.
+  const [sent] = useState(() => new Set<string>());
+  const commands = useOwnSaveCommands(engine, runtime, sent);
   const manager = useViewManager(engine, definitionId, { list });
   const leave = useLeaveGuard(
     state
@@ -482,13 +485,14 @@ export function useWorkbench(
   // Read off the guard rather than the guard itself: `request` and `cancel`
   // are its stable parts, and the object is new on every render.
   const { request: requestOff, cancel: withdraw } = leave;
-  // A `conflict` or a `rejected` the view holds is let go of in the engine,
-  // without asking, as the workbench itself switches away and nothing else
-  // asks: leaving is the answer to those, and they would be held for
-  // nothing (#8104). An `unknown` is never let go of that way: the guard
-  // asks, and settles it only on confirm. Not on the way to a board either:
-  // the host's route may decline it, and the view stays open with its
-  // outcome (`requestOff`).
+  // A `conflict` or a `rejected` the view's own commands left (`sent`) is
+  // let go of in the engine, without asking, as the workbench itself
+  // switches away and nothing else asks: leaving is the answer to those, and
+  // they would be held for nothing (#8104). One the manager sent through the
+  // view stays the manager row's to answer. An `unknown` is never let go of
+  // that way: the guard asks, and settles it only on confirm. Not on the way
+  // to a board either: the host's route may decline it, and the view stays
+  // open with its outcome (`requestOff`).
   const answered =
     state?.write && !blocksNewIntent(state.write)
       ? state.write.requestId
@@ -499,10 +503,11 @@ export function useWorkbench(
       requestOff(() => {
         const write =
           answered === null ? undefined : engine.pendingWrites().get(answered);
-        if (write && !blocksNewIntent(write)) abandon(write);
+        if (write && !blocksNewIntent(write) && sent.has(write.requestId))
+          abandon(write);
         next();
       }),
-    [requestOff, answered, engine, abandon],
+    [requestOff, answered, engine, abandon, sent],
   );
   const { choose, openHanded } = useSwitching({
     chosen,

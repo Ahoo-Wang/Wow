@@ -19,11 +19,12 @@ import {
   type ViewAudience,
   type ViewInstance,
 } from '../model/index.js';
-import type {
-  ConflictChoice,
-  ViewEngine,
-  ViewRuntime,
-  WriteState,
+import {
+  isViewWriteError,
+  type ConflictChoice,
+  type ViewEngine,
+  type ViewRuntime,
+  type WriteState,
 } from '../runtime/index.js';
 import type { SaveAsInput } from '../runtime/viewRuntimeTypes.js';
 import { stopsSave } from '../runtime/dashboard/panels.js';
@@ -234,6 +235,29 @@ export function useSaveCommands(
   engine: ViewEngine,
   runtime: ViewRuntime | null,
 ): SaveCommands {
+  return useOwnSaveCommands(engine, runtime);
+}
+
+/**
+ * What a command threw, as the Issue it shows; the request id of a write it
+ * left in the ledger goes into `sent` (ids only, never the state).
+ */
+function failureOf(caught: unknown, code: string, sent?: Set<string>): Issue {
+  if (isViewWriteError(caught)) sent?.add(caught.state.requestId);
+  return toIssue(caught, code);
+}
+
+/**
+ * {@link useSaveCommands}, keeping in `sent` the request id of every write
+ * its commands left in the ledger. Not exported from the package: the
+ * workbench's switch lets go only of those, and leaves a write the manager
+ * sent through the view to the manager's row (#8104).
+ */
+export function useOwnSaveCommands(
+  engine: ViewEngine,
+  runtime: ViewRuntime | null,
+  sent?: Set<string>,
+): SaveCommands {
   const state = useViewRuntime(runtime);
   // Command state belongs to one view. A workbench reuses this hook across
   // views, so progress and the last failure are tagged with the runtime they
@@ -292,7 +316,7 @@ export function useSaveCommands(
           }
           return outcome;
         } catch (caught) {
-          const failure = toIssue(caught, code);
+          const failure = failureOf(caught, code, sent);
           // A workbench reuses this hook across views; another view's command
           // may have taken the slot while this one was in flight.
           setProgress(current =>
@@ -312,7 +336,7 @@ export function useSaveCommands(
         }
       });
     },
-    [engine, runtime],
+    [engine, runtime, sent],
   );
 
   const own = progress.runtime === runtime ? progress : IDLE;
@@ -408,10 +432,9 @@ export function useSaveCommands(
         }));
       } catch (caught) {
         setProgress({
+          ...IDLE,
           runtime,
-          pending: false,
           error: toIssue(caught, 'view.abandon.failed'),
-          savedAt: null,
         });
       }
     },
