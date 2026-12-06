@@ -266,6 +266,31 @@ describe('a panel’s save dialog holding an unknown (#8104)', () => {
     });
   });
 
+  it('says a retry the store refuses, as the first refusal is said, then settles it', async () => {
+    const { user, dialog, engine } = await opened(['lost', 'forbidden']);
+    await submit(user, dialog);
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Try again' }),
+    );
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'You may not write to this view.',
+    );
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+    expect(within(dialog).getByRole('alert').textContent).toBe(
+      'You may not write to this view.',
+    );
+    expect(
+      (
+        within(dialog).getByRole('button', {
+          name: 'Save view',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('abandons only once the user confirms the view may have been made, and then closes', async () => {
     const { user, dialog, engine } = await opened(['lost']);
     await submit(user, dialog);

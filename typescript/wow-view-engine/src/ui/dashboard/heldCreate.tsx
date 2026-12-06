@@ -11,9 +11,14 @@
  * limitations under the License.
  */
 
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { blocksNewIntent, letGo } from '../../react/writes.js';
-import type { ViewEngine, WriteState } from '../../runtime/index.js';
+import {
+  isViewWriteError,
+  type ViewEngine,
+  type WriteState,
+} from '../../runtime/index.js';
+import { toIssue } from '../../runtime/failure/issues.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import type { Saving } from './building.js';
 import { HeldWrite } from '../workbench/HeldWrite.js';
@@ -24,8 +29,9 @@ import { HeldWrite } from '../workbench/HeldWrite.js';
  *
  * Only its request id is kept; the state is read from the ledger at each
  * render. An `unknown` holds the dialog open (`holding`) with 重试 and 放弃 in
- * place (`line`); a definite answer is let go in the effect after the commit
- * that drew the dialog's refusal line.
+ * place (`heldLine`); a definite answer — the first save's, or a retry's —
+ * is let go in the effect after the commit that drew the dialog's refusal
+ * line.
  */
 export function useHeldCreate(
   engine: ViewEngine,
@@ -48,7 +54,6 @@ export function useHeldCreate(
   }
   const answered = useRef<WriteState | null>(null);
   const saidSaved = useRef<() => void>(() => {});
-  const [, redraw] = useReducer((n: number) => n + 1, 0);
   const held = heldId === null ? undefined : engine.pendingWrites().get(heldId);
   const holding = held?.kind === 'unknown';
   useEffect(() => {
@@ -77,10 +82,17 @@ export function useHeldCreate(
           engine={engine}
           state={held}
           confirm={messages.label('label.held.create.abandon')}
-          onAnswered={answer => {
-            // Answered either way: the dialog's own refusal line is over.
-            setSaving({ pending: false, error: null });
-            if (answer !== 'landed') return redraw();
+          onAnswered={(answer, failure) => {
+            // Answered either way: the dialog's own refusal line is over,
+            // unless a retry the store refused says its own, as a save does.
+            const refused =
+              isViewWriteError(failure) && !blocksNewIntent(failure.state);
+            if (refused) sent(saidSaved.current)(failure.state);
+            setSaving({
+              pending: false,
+              error: refused ? toIssue(failure, 'view.save.failed') : null,
+            });
+            if (answer !== 'landed') return;
             setHeldId(null);
             onLanded();
             saidSaved.current();
