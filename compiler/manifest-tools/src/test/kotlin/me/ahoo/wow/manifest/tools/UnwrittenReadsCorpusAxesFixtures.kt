@@ -24,10 +24,10 @@ import tools.jackson.databind.annotation.JsonNaming
 import tools.jackson.databind.annotation.JsonPOJOBuilder
 
 // The comparison corpus's axes that `UnwrittenReadsCorpusFixtures.kt` does not cross, of UnwrittenReadsCorpusAxesTest,
-// on a class a builder builds: a class-level ignoral or inclusion on the built class against on its builder; a rename
-// on each way a value is read; a builder's property the built class does not declare; the built class's
-// `@JsonAnySetter` against its builder's. Those of a value read `as` another class:
-// `UnwrittenReadsCorpusReadAsFixtures.kt`.
+// on a class a builder builds: a class-level ignoral or inclusion on the built class against on its builder, for
+// reading and for writing only; a rename on each way a value is read, and below a value read `as` another class; a
+// builder's property the built class does not declare; the built class's `@JsonAnySetter` against its builder's. The
+// other axes of a value read `as` another class: `UnwrittenReadsCorpusReadAsFixtures.kt`.
 
 // A class-level ignoral or inclusion of `code`, which only the builder reads: on the built class, which Jackson's
 // builder deserializer does not read, or on the builder, which it does.
@@ -97,6 +97,23 @@ class UcIncludedOnBuilder(val note: String) {
         fun withCode(value: String): Builder = apply { code = value }
 
         fun build(): UcIncludedOnBuilder = UcIncludedOnBuilder(note + code.length)
+    }
+}
+
+/** The built class ignores `code` for writing only (`allowSetters`): its builder reads it, and nothing writes it. */
+@JsonDeserialize(builder = UcSettersOnBuilt.Builder::class)
+@JsonIgnoreProperties(value = ["code"], allowSetters = true)
+class UcSettersOnBuilt(val note: String) {
+    @JsonPOJOBuilder
+    class Builder {
+        private var note: String = ""
+        private var code: String = ""
+
+        fun withNote(value: String): Builder = apply { note = value }
+
+        fun withCode(value: String): Builder = apply { code = value }
+
+        fun build(): UcSettersOnBuilt = UcSettersOnBuilt(note + code.length)
     }
 }
 
@@ -205,6 +222,53 @@ class UcRenamedOnBuilt(val note: String, @get:JsonProperty("code", access = WRIT
         fun build(): UcRenamedOnBuilt = UcRenamedOnBuilt(note, code)
     }
 }
+
+// The same below a value read `as` another class, which reads the declared type's setter under another name (`code`):
+// the type's own ignoral of that name, which the class read as's own ignorals replace; and a creator property no member
+// reads, which the class read as's own value instantiator builds.
+
+/** The class read as reads the declared type's setter under another name. */
+@JsonDeserialize(`as` = UcRenamedPinImpl::class)
+abstract class UcRenamedPin {
+    private var secret: String = ""
+
+    open fun setPin(value: String) {
+        secret = value
+    }
+
+    fun pinLength(): Int = secret.length
+}
+
+class UcRenamedPinImpl : UcRenamedPin() {
+    @JsonProperty("code")
+    override fun setPin(value: String) = super.setPin(value)
+}
+
+class UcHoldsRenamedPin(val sku: String, val held: UcRenamedPin)
+
+/** The same, the declared type ignoring `code`, which the class read as reads, its own ignoral replacing the type's. */
+@JsonDeserialize(`as` = UcIgnoredPinImpl::class)
+@JsonIgnoreProperties("code")
+abstract class UcIgnoredPin {
+    private var secret: String = ""
+
+    open fun setPin(value: String) {
+        secret = value
+    }
+
+    fun pinLength(): Int = secret.length
+}
+
+@JsonIgnoreProperties("number")
+class UcIgnoredPinImpl : UcIgnoredPin() {
+    @JsonProperty("code")
+    override fun setPin(value: String) = super.setPin(value)
+}
+
+class UcHoldsIgnoredPin(val sku: String, val held: UcIgnoredPin)
+
+/** The declared type's creator reads `extra`, which no getter writes, and so does the class read as's instantiator. */
+class UcHoldsJavaInstantiated(val sku: String, val held: UcJavaInstantiatedHeld)
 
 // A builder's property the built class does not declare at all. Declared by a private constructor's property:
 // `UnwrittenReadsTest.Built`; by a public constructor's private property: `UrInheritedBuilt`.

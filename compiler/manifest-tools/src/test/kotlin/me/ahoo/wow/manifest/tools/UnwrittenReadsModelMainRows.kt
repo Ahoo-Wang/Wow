@@ -325,6 +325,7 @@ internal object UnwrittenReadsModelMainRows {
             // Below a value its position writes less of than its class (`CLASS_WRITES`, `STEP_4`): walked as the
             // class writes it.
             Row(UrHoldsIgnoredAt::class.java, it, listOf("inner.knock.pin, $KNOCK")),
+            Row(UrHoldsIgnoredBoxAt::class.java, it, listOf("inner.knock.pin, $KNOCK")),
             Row(UrHoldsWrittenAsSuper::class.java, it, listOf("card.knock.pin, $KNOCK")),
             // A subtype only the property lists, on the value and on a list's elements.
             Row(UrHoldsListedNote::class.java, it, listOf("purse<UrNote>.knock.pin, $KNOCK")),

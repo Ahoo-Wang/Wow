@@ -354,6 +354,11 @@ class UrIgnoredInner(val note: String, val knock: UnwrittenReadsTest.Knock? = nu
 
 class UrHoldsIgnoredAt(val sku: String, @field:JsonIgnoreProperties("knock") val inner: UrIgnoredInner)
 
+/** The same, of a class with a type argument: its own object is found in the model of its type, the argument bound. */
+class UrIgnoredBox<T>(val note: T, val knock: UnwrittenReadsTest.Knock? = null)
+
+class UrHoldsIgnoredBoxAt(val sku: String, @field:JsonIgnoreProperties("knock") val inner: UrIgnoredBox<String>)
+
 /** The same, the value written `as` a superclass that writes no `knock` (the property's `@JsonSerialize(as = …)`). */
 open class UrPlainCard(val number: String)
 

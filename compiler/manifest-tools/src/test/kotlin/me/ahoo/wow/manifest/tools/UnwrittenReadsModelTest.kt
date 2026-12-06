@@ -363,6 +363,14 @@ class UnwrittenReadsModelTest {
                     emptyList(),
                     listOf("inner.knock, a constructor parameter of UrIgnoredInner")
                 ),
+                // The same of a class with a type argument, whose own object its model holds under its bound type.
+                Row(UrHoldsIgnoredBoxAt::class.java, COMMAND_BODY, emptyList(), emptyList()),
+                Row(
+                    UrHoldsIgnoredBoxAt::class.java,
+                    WOW_JSON,
+                    emptyList(),
+                    listOf("inner.knock, a constructor parameter of UrIgnoredBox")
+                ),
                 Row(UrHoldsWrittenAsSuper::class.java, COMMAND_BODY, emptyList(), emptyList()),
                 Row(
                     UrHoldsWrittenAsSuper::class.java,
