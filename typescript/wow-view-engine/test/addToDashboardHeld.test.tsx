@@ -463,6 +463,33 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
     await waitFor(() => expect(header.textContent).not.toContain(failure));
   });
 
+  it('keeps saying in the header that an add failed when the last add sent is abandoned first and another is still unknown', async () => {
+    const { engine, answers } = engineWith();
+    const { user, dialog } = await openDialog(engine);
+    const failure = 'It could not be added to the dashboard.';
+    const header = document.querySelector<HTMLElement>(
+      '[data-slot="view-header-band"]',
+    )!;
+    answers.push('lost', 'lost');
+    await user.click(button(dialog, 'Daily'));
+    await within(row(dialog, 'board-1')).findByRole('button', {
+      name: 'Abandon',
+    });
+    await user.click(button(dialog, 'Weekly'));
+    const weekly = row(dialog, 'board-2');
+    await within(weekly).findByRole('button', { name: 'Abandon' });
+
+    // An add's `unknown` is not the band's: the line follows every add of
+    // the view, not the last one sent.
+    await user.click(within(weekly).getByRole('button', { name: 'Abandon' }));
+    await user.click(within(weekly).getByRole('button', { name: 'Abandon' }));
+
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(1));
+    // Read again at the workbench's next render, here for an edit.
+    act(() => engine.openRuntimes()[0]!.edit({ pageSize: 44 }));
+    expect(header.textContent).toContain(failure);
+  });
+
   it.each([
     ['forbidden', 'You may not write to this view.'],
     [
