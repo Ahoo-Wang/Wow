@@ -26,9 +26,10 @@ import org.junit.jupiter.params.provider.MethodSource
 /**
  * [UnwrittenReads] on the comparison corpus's axes of where the walk below a value read `as` another class stops
  * (`UnwrittenReadsCorpusBoundFixtures.kt`) answers as `main` did, or as listed where it changed, in
- * [UnwrittenReadsModelTest]'s terms: a type whose arguments grow through what its reader reads against through what its
- * writer writes, each held directly, in a list and below another declared type; through a getter written whole and
- * ignored for reading; a type written over a fixed argument that holds its holder's argument beside another class.
+ * [UnwrittenReadsModelTest]'s terms: a recursive type held directly or in a list; a type whose arguments grow through
+ * what its reader reads against through what its writer writes, each held directly, in a list and below another
+ * declared type; through a getter written whole and ignored for reading; a type written over a fixed argument that
+ * holds its holder's argument beside another class.
  */
 class UnwrittenReadsCorpusBoundTest {
     companion object {
@@ -36,6 +37,12 @@ class UnwrittenReadsCorpusBoundTest {
 
         private val SAME: List<Row> = Writer.entries.flatMap {
             listOf(
+                // A recursive abstract type read as one class, held directly, in a list, or over the argument its getter
+                // writes it over: held from its first entry, so the value of its own type it writes is not walked, as
+                // `main` walked each type once, and its other value is checked at its own path.
+                Row(UcHoldsChain::class.java, it, listOf("held.value.pin, $KNOCK")),
+                Row(UcHoldsChains::class.java, it, listOf("held[].value.pin, $KNOCK")),
+                Row(UcHoldsLinkDirect::class.java, it, listOf("held.value.pin, $PLAIN")),
                 // A type whose arguments grow through what its reader reads only, which `main`'s walk of what is written
                 // finished: its getter's type over a fixed other argument walked once, as on `main`, held directly, in
                 // a list or below another declared type.
@@ -95,6 +102,10 @@ class UnwrittenReadsCorpusBoundTest {
         /** Step 4's rows of [KeptAtMain.OWN_DECLARATIONS]: where it keeps `main`'s answer, the model's answer there. */
         private val OWN_DECLARATIONS: List<Row> = Writer.entries.flatMap {
             listOf(
+                // The model's object of the class read as at its own value of its type, one of its own there, walked
+                // once below its first.
+                Row(UcHoldsChain::class.java, it, emptyList(), listOf("held.next.value.pin, $KNOCK")),
+                Row(UcHoldsChains::class.java, it, emptyList(), listOf("held[].next.value.pin, $KNOCK")),
                 // The class read as's own values, in the model's order: the getter's type over the fixed argument once.
                 Row(
                     UcHoldsReadGrow::class.java,

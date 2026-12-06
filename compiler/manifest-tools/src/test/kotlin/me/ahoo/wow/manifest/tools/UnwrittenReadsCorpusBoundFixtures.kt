@@ -19,13 +19,30 @@ import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.ser.std.ToStringSerializer
 
 // The comparison corpus's axes of UnwrittenReadsCorpusBoundTest: where the walk below a value read `as` another class
-// stops, the declared type writing a type of its own class again. A generic type whose arguments grow through what its
-// reader reads only, which `main`'s walk of what is written finished, against one whose arguments grow through what its
-// writer writes (`UcGrowFace`), which `main`'s did not: each held directly, in a list, and below another declared type
-// (`UcHoldsGrowPair`). One whose arguments grow through a getter written by a serializer of its own and ignored for
-// reading, which the model's analysis of growing types does not see. A generic type written over a fixed argument that
-// holds its own argument and another class, which grows no further.
+// stops, the declared type writing a type of its own class again. A recursive abstract type read as one class, held
+// directly or in a list (its first entry a union, not a declared type's value). A generic type whose arguments grow
+// through what its reader reads only, which `main`'s walk of what is written finished, against one whose arguments grow
+// through what its writer writes (`UcGrowFace`), which `main`'s did not: each held directly, in a list, and below another
+// declared type (`UcHoldsGrowPair`). One whose arguments grow through a getter written by a serializer of its own and
+// ignored for reading, which the model's analysis of growing types does not see. A generic type written over a fixed
+// argument that holds its own argument and another class, which grows no further.
 // `Knock` reads a constructor parameter (`pin`) no getter writes, `Plain` one too.
+
+/** A recursive abstract type read as one class. */
+@JsonDeserialize(`as` = UcChainImpl::class)
+interface UcChain {
+    val next: UcChain?
+    val value: UnwrittenReadsTest.Knock
+}
+
+class UcChainImpl(override val next: UcChain?, override val value: UnwrittenReadsTest.Knock) : UcChain
+
+class UcHoldsChain(val sku: String, val held: UcChain)
+
+class UcHoldsChains(val sku: String, val held: List<UcChain>)
+
+/** The fixtures' generic link (`UcLinkFace`) held directly, over the argument its getter writes it over. */
+class UcHoldsLinkDirect(val sku: String, val held: UcLinkFace<UnwrittenReadsTest.Plain>)
 
 /**
  * A generic interface whose arguments grow through what its reader reads (`deeper`, a getter its reader keeps), which

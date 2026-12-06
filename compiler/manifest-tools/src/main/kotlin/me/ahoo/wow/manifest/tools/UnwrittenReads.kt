@@ -230,8 +230,9 @@ internal object UnwrittenReads {
         private val ownReads = HashMap<Class<*>, OwnRead>()
         private val declaredWrites = HashMap<JavaType, Map<String, BeanProperty>>()
 
-        // The declared types whose values' models the walk is in ([modelAt]), outermost first: it goes into none of them
-        // again, nor a deeper one of its class ([DeeperTypes]), which a class whose arguments grow at each level writes.
+        // The declared types whose values the walk is in ([objectAt], [modelAt]), outermost first: it goes into none of
+        // them again, nor a deeper one of its class ([DeeperTypes]), which a class whose arguments grow at each level
+        // writes.
         private val declaredTypes = ArrayList<JavaType>()
         private val writing = StateJson.mapper._serializationContext()
         private val reading = writer.reader._deserializationContext()
@@ -293,12 +294,15 @@ internal object UnwrittenReads {
             val (below, written) = if (KeptAtMain.CLASS_WRITES in kept) classModelOf(model, owner) else model to owner
             // Below the class an abstract type is read as, what the type writes, where [KeptAtMain.OWN_DECLARATIONS]
             // keeps to it.
-            val writes = declared?.takeIf { KeptAtMain.OWN_DECLARATIONS in kept }?.let { declaredWritesOf(it) }
+            val type = declared?.takeIf { KeptAtMain.OWN_DECLARATIONS in kept }
             if (!platform && checked.add(owner.type.rawClass to declared?.rawClass)) {
                 found += unwritten(owner, written, path, declared?.rawClass)
             }
-            placedAt(below, written, path, platform, writes == null)
-            writes?.forEach { (name, property) -> declaredAt(property, at(path, name)) }
+            placedAt(below, written, path, platform, type == null)
+            // The type held from its first entry, a union's as a model's root's: a value of it below is walked no more.
+            type?.let { held ->
+                holding(held) { declaredWritesOf(held).forEach { (name, value) -> declaredAt(value, at(path, name)) } }
+            }
             if (KeptAtMain.BODY_ONLY_VALUES !in kept && writer == Writer.COMMAND_BODY) {
                 bodyOnlyAt(model, owner, declared, path)
             }
@@ -351,10 +355,15 @@ internal object UnwrittenReads {
         /** [type]'s own model, walked at [path] once on the way down ([declaredTypes]). */
         private fun modelAt(type: JavaType, path: String) {
             if (declaredTypes.none { DeeperTypes.isAtLeast(type, it) }) {
-                declaredTypes += type
-                walk(models.of(type, StateJson.mapper, writer.reader), path)
-                declaredTypes.removeAt(declaredTypes.lastIndex)
+                holding(type) { walk(models.of(type, StateJson.mapper, writer.reader), path) }
             }
+        }
+
+        /** [block] walked with [type] held among the declared types the walk is in ([declaredTypes]). */
+        private inline fun holding(type: JavaType, block: () -> Unit) {
+            declaredTypes += type
+            block()
+            declaredTypes.removeAt(declaredTypes.lastIndex)
         }
 
         /**
