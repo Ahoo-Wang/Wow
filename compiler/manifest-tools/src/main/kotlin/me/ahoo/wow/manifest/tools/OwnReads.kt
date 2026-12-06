@@ -69,6 +69,7 @@ internal class OwnReads(private val writer: UnwrittenReads.Writer, private val l
         } == true
         OwnRead(
             read ?: description,
+            builder,
             ignored.orEmpty(),
             description.findAnySetterAccessor() != null,
             readWhole,
@@ -79,13 +80,15 @@ internal class OwnReads(private val writer: UnwrittenReads.Writer, private val l
 }
 
 /**
- * Jackson's [description] of what a declared type itself reads, the names of it the type's own ignorals excuse
- * ([ignored]: of a builder's properties only, where its description does not apply them), whether it has an
- * [anySetter] of its own, whether it is read whole ([readWhole]) as its own description says, whether its reader
- * reads another class ([readAs]), and the names a writer writes of it ([written], null where it cannot say them).
+ * Jackson's [description] of what a declared type itself reads, its [builder]'s where one builds it, the names of it
+ * the type's own ignorals excuse ([ignored]: of a builder's properties only, where its description does not apply
+ * them), whether it has an [anySetter] of its own, whether it is read whole ([readWhole]) as its own description says,
+ * whether its reader reads another class ([readAs]), and the names a writer writes of it ([written], null where it
+ * cannot say them).
  */
 internal class OwnRead(
     val description: BeanDescription,
+    private val builder: Class<*>?,
     val ignored: Set<String>,
     val anySetter: Boolean,
     readWhole: Lazy<Boolean>,
@@ -94,4 +97,22 @@ internal class OwnRead(
 ) {
     val readWhole: Boolean by readWhole
     val written: Set<String>? by written
+
+    /**
+     * Where the declared type itself reads its property [name], as this check named it before: its builder's property
+     * where a builder builds it, else a constructor's parameter, a setter or a field of the class declaring it; null
+     * where its description holds no property of that name read so.
+     */
+    fun siteOf(name: String): String? {
+        builder?.let { return "a property of its builder ${it.name}" }
+        val property = description.findProperties().firstOrNull { it.name == name }
+        return when {
+            property == null -> null
+            property.hasConstructorParameter() ->
+                "a constructor parameter of ${property.constructorParameter.declaringClass.name}"
+            property.hasSetter() -> "a setter of ${property.setter.declaringClass.name}"
+            property.hasField() -> "a field of ${property.field.declaringClass.name}"
+            else -> null
+        }
+    }
 }

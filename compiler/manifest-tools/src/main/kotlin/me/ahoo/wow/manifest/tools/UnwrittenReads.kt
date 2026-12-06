@@ -451,9 +451,9 @@ internal object UnwrittenReads {
          * What [owner], at [path], reads and the writer leaves out of [judged] (its class's object, or itself): each
          * property, and its any-setter's entries. Where [KeptAtMain.OWN_DECLARATIONS] keeps to its declared type (the
          * abstract type it is read as the class of, [declared], else its own), of what the type's own declaration holds,
-         * its any-setter's entries and a property no member reads named by the type, and, where the class read as is
-         * another, as the type itself is read, and below the class an abstract type is read as, with what the type's
-         * writer writes.
+         * its any-setter's entries and a property no member reads named as the type itself reads it, and, where the
+         * class read as is another, as the type itself is read, and below the class an abstract type is read as, with
+         * what the type's writer writes.
          */
         private fun unwritten(
             owner: Node.Object,
@@ -471,12 +471,15 @@ internal object UnwrittenReads {
             } ?: return emptyList()
             if (!readsProperties(owner, own, declared)) return emptyList()
             // An unwrapped value's properties are written in place, and its value is walked as any value's. One no member
-            // reads is named by the declared type where it keeps to it, as before.
+            // reads is named as the declared type itself reads it where it keeps to it, as before, else by the type.
             val named = if (own != null) type else owner.type.rawClass
             val properties = owner.properties
                 .filter { it.read != null && it.name !in written && it.unwrapped == null }
                 .filter { own == null || ownReads.reads(own, it) }
-                .map { "${at(path, it.name)}, ${siteOf(owner, it, named)}" }
+                .map {
+                    val ownSite = own?.takeIf { _ -> it.reading == null && it.declaring == null }?.siteOf(it.name)
+                    "${at(path, it.name)}, ${ownSite ?: siteOf(owner, it, named)}"
+                }
             return properties + listOfNotNull(entriesOf(owner, own, type, path))
         }
 
