@@ -137,13 +137,21 @@ internal class MongoLogCollections(
     /**
      * The collection of [type] for an append: [of], after its unique keys are made sure of under `ddl: none`
      * ([MongoUniqueKeys]), within the store's operation timeout. The keys come first, so a collection refused for
-     * them is not recorded in the registry.
+     * them is not recorded in the registry. A type whose collection would take the partition counters' name is refused
+     * before either, by its name alone.
      */
     fun writable(type: AggregateType): AggregateCollection {
         require(type.context == context) { "$type is not in context $context." }
+        val name = logNameOf(type.name)
+        check(name != countersName) { countersClash(type.name, name) }
         keys.beforeWrite(unensuredLogOf(type.name))
         return of(type.name)
     }
+
+    /** Why [aggregate], whose log collection would be [name], has none: [name] is the partition counters'. */
+    private fun countersClash(aggregate: String, name: String): String =
+        "The log collection $name of the aggregate $aggregate in $context would be the log's partition counters " +
+            "collection, so the aggregate cannot have one. Rename the aggregate."
 
     /**
      * Why a seal may not write into the collections [names] under `ddl: none`: the refusal of the first that does not
@@ -194,9 +202,7 @@ internal class MongoLogCollections(
     private fun ensure(aggregate: String): AggregateCollection {
         val collection =
             AggregateCollection(aggregate, MongoNames.of(PREFIX, context, aggregate), database, appendMillis, context)
-        require(collection.name != countersName) {
-            "The aggregate $aggregate of $context would take the name of the log's partition counters."
-        }
+        require(collection.name != countersName) { countersClash(aggregate, collection.name) }
         MongoFormat.claim(database, collection.name, FORMAT, ddl)
         val log = collection.log
         INDEXES.forEach { MongoFormat.index(log, it, ddl) }

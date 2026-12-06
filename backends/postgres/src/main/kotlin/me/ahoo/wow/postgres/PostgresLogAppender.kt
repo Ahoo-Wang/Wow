@@ -265,14 +265,20 @@ internal class PostgresLogAppender(
     private fun unwritableOf(entry: Append, refusals: Map<AggregateType, IllegalStateException>): AppendOutcome? =
         refusals[entry.stream.ref.type]?.let { AppendOutcome.Unwritable(it) }
 
-    /** [type]'s refusal: [PostgresLogCatalog.tableOf]'s [IllegalStateException], when the store cannot take it. */
-    private fun refusalOf(connection: Connection, type: AggregateType): IllegalStateException? =
-        try {
+    /**
+     * [type]'s refusal, when the store cannot take it: a table that would take the counter table's name, found by the
+     * name alone, else [PostgresLogCatalog.tableOf]'s [IllegalStateException]. It runs before any statement of the
+     * type's streams.
+     */
+    private fun refusalOf(connection: Connection, type: AggregateType): IllegalStateException? {
+        tables.countersRefusal(type)?.let { return it }
+        return try {
             catalog.tableOf(connection, type)
             null
         } catch (refused: IllegalStateException) {
             refused
         }
+    }
 
     /** [refusal] thrown, as an append alone throws it, or, when [grouped], answered [AppendOutcome.Unwritable]. */
     private fun refused(refusal: IllegalStateException, grouped: Boolean): AppendOutcome =
