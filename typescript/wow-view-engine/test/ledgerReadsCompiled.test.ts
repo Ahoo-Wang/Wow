@@ -395,11 +395,11 @@ function allSources(dir: string): string[] {
  * a ledger long moved: it goes through the hook instead.
  */
 const LEDGER_SITES = [
+  'react/commandProgress.ts: shownFirst',
   'react/manager/useCommandRunner.ts: useCommandRunner > execute',
   'react/manager/useCommandRunner.ts: useCommandRunner > held',
   'react/pendingWrites.ts: unreached',
   'react/pendingWrites.ts: usePendingWrites',
-  'react/useSaveCommands.ts: shownFirst',
   'react/useSaveCommands.ts: useOwnSaveCommands > abandon',
   'react/useWorkbench.ts: useWorkbench > request',
   'react/writes.ts: letGo',

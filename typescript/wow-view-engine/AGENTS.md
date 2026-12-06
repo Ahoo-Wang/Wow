@@ -465,6 +465,7 @@ src/
     recordLayout.ts           — `switchLayout`: a layout switch with the page size moved to the new ladder (`ladderOf`), run when it crosses into or out of the kanban, the kanban's default written in; `setLayout` hands it on
     useRecordKanban.ts        — `RecordKanbanController`: the kanban's lanes beside the table controller (D83) — the lanes that ran, the one loading more, `loadLane`, the kanban half and `setKanban`, the lane fields and options
     useSaveCommands.ts        — Save, save-as, revert, rename, delete
+    commandProgress.ts        — (internal) What a save command leaves behind (`CommandProgress`): its failure and the write it left in the ledger (`failureOf`, `failedOn`), the band's outcome a rename, an audience change or a delete waits for (`shownFirst`), and the error as a render reads it against the ledger (`errorOf`, #8104)
     useValueCandidates.ts     — A condition's values offered from the data: asked when the list opens, a typed fragment once typing pauses, aborted on change and on close; loading, the source's reason on failure, retry
     useCreateViewEngine.ts    — `useCreateViewEngine`: creates and disposes one engine for a component's lifetime
     useOpenView.ts            — `useOpenView`: opens an instance and owns its runtime — reopened when disposed under it, `retry`, the scope refused (`scopeFilterIssues`)
