@@ -20,7 +20,7 @@ import {
   useState,
 } from 'react';
 import { isViewPanel } from '../../dashboard/panels.js';
-import type { DashboardViewConfig } from '../../model/index.js';
+import type { DashboardViewConfig, Issue } from '../../model/index.js';
 import type { DashboardChoice, SaveCommands } from '../../react/index.js';
 import { blocksNewIntent, letGo } from '../../react/writes.js';
 import type { ViewEngine, WriteState } from '../../runtime/index.js';
@@ -47,9 +47,6 @@ interface Drawn {
 
 const NO_DRAWN: ReadonlyMap<string, readonly Drawn[]> = new Map();
 
-/** What the header says of an add left `unknown` (`toIssue`). */
-const ADD_UNKNOWN = 'view.addToDashboard.failed.unknown';
-
 /**
  * Every unsettled add of `viewId`, board by board, as the ledger holds it now.
  * Only `addToDashboard` names an added panel, and the panel it names points at
@@ -70,6 +67,25 @@ function heldAdds(
     found.set(payload.id, [...(found.get(payload.id) ?? []), state]);
   }
   return found;
+}
+
+/**
+ * Whether the header's add failure is answered: it says an add was left
+ * `unknown` (`toIssue`), and the ledger holds no `unknown` add of `viewId`
+ * any more — retried to its landing or abandoned, in this header's dialog or
+ * through any other entrance. Read from the ledger, so a second add still out
+ * keeps the line, and a header mounted afresh does not say it again.
+ */
+export function addAnswered(
+  error: Issue | null,
+  engine: ViewEngine | undefined,
+  viewId: string | null,
+): boolean {
+  if (error?.code !== 'view.addToDashboard.failed.unknown') return false;
+  if (!engine || viewId === null) return false;
+  for (const states of heldAdds(engine, viewId).values())
+    if (states.some(blocksNewIntent)) return false;
+  return true;
 }
 
 /** What the ledger holds for one board's row, read as the dialog renders. */
@@ -295,34 +311,32 @@ export function AddToDashboardDialog({
     };
   }, [open, read]);
   const { ledger, rowOf, forget, redraw, unlisted } = useHeldAdds(open, boards);
-  const { answered } = useContext(InReachContext);
+  const { reread } = useContext(InReachContext);
 
-  // What a callback does to the dialog, from the opening it was made in; one
-  // closed since only redraws the dialog now open from the ledger.
-  const here = (act: () => void) =>
-    live.current === opening ? act() : redraw();
-  // Landed: said either way, and the dialog of its own opening closes.
-  const landed = (board: DashboardChoice) => {
-    here(() => onOpenChange(false));
-    onAdded(board);
-  };
+  // A direct add is answered in the dialog open now, as on `main`: the header
+  // stops its menu while the add is out.
   const add = (board: DashboardChoice) => {
     setAdding(board.id);
     setFailed(null);
     forget(board.id);
     void commands.addToDashboard(board.id).then(saved => {
       setAdding(null);
-      if (saved) landed(board);
-      else here(() => setFailed(board.id));
+      if (!saved) return setFailed(board.id);
+      onOpenChange(false);
+      onAdded(board);
     });
   };
-  // A held add retried or abandoned here: what the header said of it is
-  // answered, and the failure line below is over — the row says the rest.
+  // A held add retried or abandoned: the failure line below is over — the
+  // row says the rest — and a landing is said and closes the dialog. Only in
+  // the opening it was pressed in: one closed since only redraws the dialog
+  // now open from the ledger. The header reads its own line from the ledger.
   const held = (board: DashboardChoice) => (answer: HeldAnswer) => {
-    const error = commands.state.error;
-    if (answer !== 'again' && error?.code === ADD_UNKNOWN) answered(error);
-    if (answer === 'landed') return landed(board);
-    here(() => setFailed(null));
+    reread();
+    const here = live.current === opening;
+    if (answer === 'landed') {
+      if (here) onOpenChange(false);
+      onAdded(board);
+    } else if (here) setFailed(null);
     redraw();
   };
   // A board is named with its definition where there is more than one.

@@ -12,7 +12,6 @@
  */
 
 import { createContext, useContext } from 'react';
-import type { Issue } from '../../model/index.js';
 import { EngineContext } from '../../react/engineContext.js';
 import type { ViewEngine } from '../../runtime/index.js';
 
@@ -28,24 +27,25 @@ export interface InReach {
   engine: ViewEngine | undefined;
   viewId: string | null;
   /**
-   * Told by a dialog that answered what the header's add failure was about —
-   * retried to its landing or abandoned — so the header stops saying it.
+   * Called by a dialog once it retried or abandoned a held write, so the
+   * header reads the ledger again: nothing subscribes to it, and what the
+   * header says of an add is read from it. It carries nothing.
    */
-  answered(failure: Issue): void;
+  reread(): void;
 }
 
-/** No header to tell: a workbench's own, and outside every header. */
+/** No header to read the ledger again: a workbench's own, and outside every header. */
 const NO_HEADER = () => {};
 
 /** What a workbench provides: its engine, with no view. */
 export function workbenchReach(engine: ViewEngine): InReach {
-  return { engine, viewId: null, answered: NO_HEADER };
+  return { engine, viewId: null, reread: NO_HEADER };
 }
 
 export const InReachContext = createContext<InReach>({
   engine: undefined,
   viewId: null,
-  answered: NO_HEADER,
+  reread: NO_HEADER,
 });
 
 /**

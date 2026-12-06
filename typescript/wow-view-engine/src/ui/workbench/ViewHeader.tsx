@@ -16,6 +16,7 @@ import {
   useId,
   useMemo,
   useRef,
+  useReducer,
   useState,
   type ReactNode,
   type RefObject,
@@ -23,7 +24,6 @@ import {
 import {
   audienceOf,
   isSystemScope,
-  type Issue,
   type ViewConfig,
   type ViewKind,
 } from '../../model/index.js';
@@ -45,6 +45,7 @@ import { AUDIENCE_ICON, KIND_ICON, SYSTEM_ICON } from '../kit/kinds.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { Tooltip, TooltipTrigger } from '../components/tooltip.js';
 import { AlertDialogContent, TooltipContent } from '../kit/popups.js';
+import { addAnswered } from './AddToDashboardDialog.js';
 import { SaveActions, UnsavedMark } from './SaveActions.js';
 import { WriteOutcome, type ViewWriteCallbacks } from './WriteOutcome.js';
 import { InReachContext, useEngineInReach } from './engineInReach.js';
@@ -186,19 +187,16 @@ export function ViewHeader({
     [titleRef],
   );
   // The dialogs under the commands read their own outcomes from the engine's
-  // ledger, for the saved view this bar stands for (#8104). One a dialog
-  // answered there is no longer this bar's to say.
+  // ledger, for the saved view this bar stands for (#8104). An add the ledger
+  // no longer holds `unknown` is no longer this bar's to say: read again
+  // when a dialog under it answers a held write, and at every render.
   const engine = useEngineInReach();
   const viewId = state?.saved?.id ?? null;
-  const [answered, setAnswered] = useState<Issue | null>(null);
-  const inReach = useMemo(
-    () => ({ engine, viewId, answered: setAnswered }),
-    [engine, viewId],
-  );
-  const said =
-    answered !== null && commands.state.error === answered
-      ? { ...commands, state: { ...commands.state, error: null } }
-      : commands;
+  const [, reread] = useReducer((n: number) => n + 1, 0);
+  const inReach = useMemo(() => ({ engine, viewId, reread }), [engine, viewId]);
+  const said = addAnswered(commands.state.error, engine, viewId)
+    ? { ...commands, state: { ...commands.state, error: null } }
+    : commands;
   if (!state) return null;
 
   // Preflight leaves a heading at the size and weight of the text around it,
