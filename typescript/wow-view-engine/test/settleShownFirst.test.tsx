@@ -243,6 +243,30 @@ describe('a header write while the band shows an outcome (#8104)', () => {
     expect(result.current.commands.state.error).toBeNull();
   });
 
+  it('says nothing of the band’s outcome once the view is disposed under the commands', async () => {
+    const { engine, store } = engineWith();
+    const runtime = await engine.open('orders-1');
+    const { result, rerender } = renderHook(() =>
+      useSaveCommands(engine, runtime),
+    );
+    vi.spyOn(store, 'save').mockRejectedValueOnce(ANSWER.rejected);
+    act(() => runtime.edit({ pageSize: 44 }));
+    await act(async () => {
+      await result.current.save();
+    });
+    await act(async () => {
+      await result.current.rename('Renamed');
+    });
+    expect(result.current.state.error?.code).toBe(CODE.rejected);
+
+    // The host releases the view; the commands still hold it.
+    act(() => runtime.dispose());
+    rerender();
+
+    expect(engine.pendingWrites().size).toBe(1);
+    expect(result.current.state.error).toBeNull();
+  });
+
   it('sends a header write as before when the band shows nothing', async () => {
     const { engine, store } = engineWith();
     const { result } = renderHook(() => {
