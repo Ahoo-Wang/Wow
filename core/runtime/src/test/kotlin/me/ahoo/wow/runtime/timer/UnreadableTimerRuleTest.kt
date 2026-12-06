@@ -269,28 +269,32 @@ class UnreadableTimerRuleTest {
     @Test
     fun `an expired slot that failed on its rule is sent by a node that reads the rule within the attempts`(): Unit =
         runBlocking {
-            // main expires it: nothing is written, so the reading node judges it late from its slot's time. Here the
-            // failed attempt moved its due time, from which expiry is judged as for any retried slot (#8201).
-            sentLateByReader(late = 3.hours, failures = 1, expiresAfter = 1.hours)
+            // main expires it: the expiry branch steps to the next slot before the claim and fails there, so nothing
+            // is written, and the reading node judges the slot late from its own time. Here the failed attempt moved
+            // its due time, from which expiry is judged as for any retried slot (#8201).
+            sentLateByReader(Misfire.CATCH_UP, late = 3.hours, failures = 1, expiresAfter = 1.hours)
         }
 
     @Test
-    fun `a slot that grows older than its expiry while its rule fails is sent by a node that reads the rule`(): Unit =
+    fun `a coalescing slot that grows older than its expiry while its rule fails is sent by a node that reads the rule`(): Unit =
         runBlocking {
-            // main expires it, as above: no attempt passed its expiry, but the slot is older than it when it is sent.
-            sentLateByReader(late = Duration.ZERO, failures = 2, expiresAfter = 2.seconds)
+            // main expires it: catching up parses the rule before the claim and fails there at every attempt, so
+            // nothing is written, and the reading node judges the slot, by then older than its expiry, from its own
+            // time. Here no attempt passed its expiry, and the reading node judges it from the last retry's due time.
+            sentLateByReader(Misfire.COALESCE, late = Duration.ZERO, failures = 2, expiresAfter = 2.seconds)
         }
 
     /**
-     * A catching-up timer, its slot due at the clock's now, first attempted [late] after it, fails [failures] attempts on
-     * a node that cannot read its zone; a node that reads it, cancelling a slot sent [expiresAfter] late, then owns the
-     * partition within the attempts. Holds that the slot is sent there, older than [expiresAfter].
+     * A timer of a monthly rule that [misfire]s as said, its slot due at the clock's now and no later time of it due,
+     * first attempted [late] after it, fails [failures] attempts on a node that cannot read its zone; a node that reads
+     * it, cancelling a slot sent [expiresAfter] late, then owns the partition within the attempts. Holds that the slot
+     * is sent there, older than [expiresAfter].
      */
-    private suspend fun sentLateByReader(late: Duration, failures: Int, expiresAfter: Duration) {
+    private suspend fun sentLateByReader(misfire: Misfire, late: Duration, failures: Int, expiresAfter: Duration) {
         TogglingZone.known = false
         try {
             val slot = clock.millis()
-            store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID, Misfire.CATCH_UP), due = slot))
+            store.put(timer(ScheduleRule.Cron(MONTHLY, TogglingZone.ID, misfire), due = slot))
             val loaded = held()
             clock.advance(late)
             val old = runner(expiresAfter = expiresAfter)

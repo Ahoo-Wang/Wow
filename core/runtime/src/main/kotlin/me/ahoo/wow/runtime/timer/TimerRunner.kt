@@ -91,8 +91,10 @@ import kotlin.time.TimeSource
  * [UnreadableScheduleRuleException]) is a failed attempt like any technical failure: the timer, claimed first, stays
  * PENDING at its slot as loaded, due again after [TimerOptions.retry]'s backoff, and is parked only once its attempts
  * are spent, with a reason naming its schedule's key and the part that fails. With the defaults that is at most 511 s
- * from the first attempt (1 + 2 + ... + 256 s of backoff; the tenth attempt parks with no wait), less when the timer
- * already failed attempts: failed sends count toward the same attempts. A node that reads the rule, owning the
+ * of backoff from the first attempt to the park (1 + 2 + ... + 256 s; the tenth attempt parks with no wait), a sum of
+ * backoffs and not a bound on the time taken (a failed ledger write at the park, or a claim that lapses after a node
+ * stops mid-attempt, adds to it), less when the timer already failed attempts: failed sends count toward the same
+ * attempts. A node that reads the rule, owning the
  * partition by then (a rolling upgrade), fires it within those attempts with no operator; after the park an
  * operator's [retry] runs them again. Either way the slot as loaded is then sent, or coalesced into a later slot as its
  * rule's misfire says, however old it is: as for any retried slot, [TimerOptions.expiresAfter] is judged from the
@@ -478,8 +480,8 @@ class TimerRunner(
      * Parks [timer], claimed, its [attempts] spent: its target is recorded in the failure ledger, then the timer is
      * written PARKED, then the target recorded again. The ledger entry comes first, so a parked timer always has the
      * entry an operator retries or skips it by. A parking cut short leaves at most an entry whose timers are not
-     * parked, which a retry or a skip resolves finding none; the timer, still claimed, is sent again once the claim
-     * lapses, and parked then. The entry is recorded again once the timer may be PARKED, unless the store answered that
+     * parked, which a retry or a skip resolves finding none; the timer, still claimed, is attempted again once the
+     * claim lapses, and parked then. The entry is recorded again once the timer may be PARKED, unless the store answered that
      * the write did not take: an operator's retry or skip of the target may have resolved it meanwhile, having read its
      * PARKED timers before this one was ([resolve]). A write whose answer was lost may have taken, so it records too.
      */
