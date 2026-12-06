@@ -19,9 +19,11 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
+import com.fasterxml.jackson.annotation.JsonValue
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.ser.std.ToStringSerializer
+import tools.jackson.databind.util.Converter
 import tools.jackson.databind.util.StdConverter
 
 // The comparison corpus's axes of UnwrittenReadsCorpusAxesTest below a value read `as` another class that
@@ -30,7 +32,8 @@ import tools.jackson.databind.util.StdConverter
 // overrides a getter the declared type writes (with a converter, with a serializer of its own, renamed, adding a
 // subtype listing; ignored and plain: `UcHoldsKnockIgnored`, `UcHoldsKnockAbstract`), and the declared type's listing
 // where the class read as ignores the getter, and on its containers; the order the listing is walked in against the
-// listed property's type; the declared type's own generic values, by their type's arguments.
+// listed property's type; how the declared type is written as another object; the declared type's own generic values,
+// by their type's arguments.
 // `Knock` reads a constructor parameter (`pin`) no getter writes, `Plain` one too.
 
 /** A box of a `Knock`, unwrapped where a class holds it so: its `knock` written in that class's place. */
@@ -272,6 +275,38 @@ abstract class UcSelfListed {
 class UcSelfListedImpl(override val knock: UnwrittenReadsTest.Knock) : UcSelfListed()
 
 class UcHoldsSelfListed(val sku: String, val held: UcSelfListed)
+
+// How the declared type is written as another object, which the class read as turns off: by its `@JsonValue`, a bean;
+// by its class's converter, to a bean (`UcHoldsValued`: by its `@JsonValue`, a text).
+
+/** The declared type is written as a bean by its `@JsonValue`, which the class read as turns off. */
+@JsonDeserialize(`as` = UcValuedBoxImpl::class)
+abstract class UcValuedBox {
+    @JsonValue
+    open fun box(): UcKnockWrap = UcKnockWrap(UnwrittenReadsTest.Knock("k", null))
+}
+
+class UcValuedBoxImpl(val note: String) : UcValuedBox() {
+    @JsonValue(false)
+    override fun box(): UcKnockWrap = UcKnockWrap(UnwrittenReadsTest.Knock(note, null))
+}
+
+class UcHoldsValuedBox(val sku: String, val held: UcValuedBox)
+
+/** Writes a box as a box of a `Knock`. */
+class UcBoxWrapping : StdConverter<UcConvertedBox, UcKnockWrap>() {
+    override fun convert(value: UcConvertedBox): UcKnockWrap = UcKnockWrap(UnwrittenReadsTest.Knock("k", null))
+}
+
+/** The declared type is written as a bean by its class's converter, which the class read as turns off. */
+@JsonDeserialize(`as` = UcConvertedBoxImpl::class)
+@JsonSerialize(converter = UcBoxWrapping::class)
+abstract class UcConvertedBox
+
+@JsonSerialize(converter = Converter.None::class)
+class UcConvertedBoxImpl(val note: String) : UcConvertedBox()
+
+class UcHoldsConvertedBox(val sku: String, val held: UcConvertedBox)
 
 // The declared type's own generic values, by their type's arguments: one generic interface held over two arguments and
 // read `as` a class of none, so each holds the same object; one that writes itself over another, fixed, argument, below

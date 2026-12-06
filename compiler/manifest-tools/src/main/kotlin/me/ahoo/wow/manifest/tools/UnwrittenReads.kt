@@ -23,7 +23,6 @@ import tools.jackson.databind.JavaType
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
 import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
-import tools.jackson.databind.ser.bean.BeanSerializerBase
 import me.ahoo.wow.manifest.tools.WrittenNode as Node
 
 /**
@@ -405,11 +404,12 @@ internal object UnwrittenReads {
         /**
          * What Wow's JSON writes of [type] by its own serializer, each name's writer, as its writers told this check
          * before, which walked it below a value read as another class: an unwrapped value's properties in its place,
-         * under the names written there, and no any-getter's entries. None where it writes no properties, or Jackson
-         * refuses to build its serializer or what it unwraps.
+         * under the names written there, and no any-getter's entries; where it is written as another object, by its
+         * `@JsonValue` or its class's converter, that object's, as its serializer hands the visit on. None where it
+         * writes no properties, or Jackson refuses to build its serializer or what it unwraps.
          */
         private fun declaredWritesOf(type: JavaType): Map<String, BeanProperty> = declaredWrites.getOrPut(type) {
-            val serializer = lookups.plainOf(type) as? BeanSerializerBase ?: return@getOrPut emptyMap()
+            val serializer = lookups.plainOf(type) ?: return@getOrPut emptyMap()
             val written = LinkedHashMap<String, BeanProperty>()
             val properties = object : JsonObjectFormatVisitor.Base(writing) {
                 override fun property(prop: BeanProperty) {
