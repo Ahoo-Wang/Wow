@@ -158,7 +158,11 @@ class FailureReasonsTest {
     @Test
     fun `a describer that throws an error should describe nothing, as one that throws an exception`() {
         val first = FailureDescriber { FailureDescription.of(FailureDescription.code(1)) }
-        listOf(NotImplementedError("TODO"), StackOverflowError("deep")).forEach { error ->
+        listOf(
+            NotImplementedError("TODO"),
+            StackOverflowError("deep"),
+            kotlinx.coroutines.CancellationException("its own withTimeout")
+        ).forEach { error ->
             val failing = FailureDescriber { throw error }
             FailureReasons.of(listOf(failing)).reasonOf(IllegalStateException("x")).assert()
                 .describedAs(error.javaClass.name).isEqualTo("java.lang.IllegalStateException")

@@ -157,13 +157,16 @@ class FailureClassificationTest {
     }
 
     @Test
-    fun `a classifier's cancellation should be rethrown as it is, never an opinion`() {
-        val cancelled = CancellationException("cancelled")
-        val throwing = FailureClassifier { throw cancelled }
-        val thrown = runCatching {
-            FailureClassification.of(listOf(throwing), modules = emptyList()).classify(ArithmeticException("x"), null)
-        }.exceptionOrNull()
-        thrown.assert().isSameAs(cancelled)
+    fun `a classifier's own cancellation or interrupt should be no opinion, the interrupt flag kept`() {
+        val unrecoverable = FailureClassifier { FailureClass.UNRECOVERABLE }
+        listOf(CancellationException("its own withTimeout"), InterruptedException("join")).forEach { failure ->
+            val throwing = FailureClassifier { throw failure }
+            FailureClassification.of(listOf(throwing, unrecoverable), modules = emptyList())
+                .classify(ArithmeticException("x"), null).assert().describedAs(failure.javaClass.name)
+                .isEqualTo(FailureClass.UNRECOVERABLE)
+            Thread.interrupted().assert().describedAs(failure.javaClass.name)
+                .isEqualTo(failure is InterruptedException)
+        }
     }
 
     @Test

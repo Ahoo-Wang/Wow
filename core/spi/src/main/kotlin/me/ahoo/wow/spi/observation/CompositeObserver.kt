@@ -20,14 +20,14 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.timer.Timer
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
-import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * One or several observers as one ([Observer.of]): each is told of every stage and event, in their order. An observation
  * of a stage is each observer's; its [Observation.context] is the first one's that has a context (a tracer's), so
  * one trace goes with the work. An observer only watches, so one that fails never fails the work nor keeps the
- * others from being told: whatever it throws but a fatal error ([Fatals.isFatal]) or a cancellation, an [Error]
- * included (#7537). Its failure is logged at WARNING, naming the observer's class, the failure's class and the frame
+ * others from being told: whatever it throws but a fatal error ([Fatals.isFatal]), an [Error] included (#7537), and a
+ * cancellation too, since an observer is told outside any suspension, so a cancellation it throws is its own; an
+ * interrupt keeps its thread's flag. Its observation's [Observation.context] is read under the same guard. Its failure is logged at WARNING, naming the observer's class, the failure's class and the frame
  * that threw, never a message or a value: the first at once, then at most once a minute for each observer's class
  * ([RepeatedWarnings]), with how many were held back since.
  */
@@ -87,8 +87,10 @@ internal class CompositeObserver(
 
     private inline fun <T> guarded(observer: Observer, otherwise: T, block: () -> T): T = try {
         block()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
+    } catch (interrupted: InterruptedException) {
+        Thread.currentThread().interrupt() // Its thread keeps the interrupt it was asked for.
+        warn(observer, interrupted)
+        otherwise
     } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) { // An observer never fails the work.
         if (Fatals.isFatal(failure)) {
             throw failure
@@ -110,7 +112,7 @@ internal class CompositeObserver(
 
     /** One stage's observation of one [observer], guarded as the observer is. */
     private inner class Guarded(private val observer: Observer, private val observation: Observation) : Observation {
-        override val context: CoroutineContext get() = observation.context
+        override val context: CoroutineContext get() = guarded(observer, EmptyCoroutineContext) { observation.context }
 
         override fun outcome(outcome: ObservedOutcome) = guarded(observer, Unit) { observation.outcome(outcome) }
 
@@ -121,8 +123,9 @@ internal class CompositeObserver(
 
     /** One stage's observations of several observers. */
     private inner class Composite(private val started: List<Pair<Observer, Observation>>) : Observation {
-        override val context: CoroutineContext =
-            started.map { it.second.context }.firstOrNull { it != EmptyCoroutineContext } ?: EmptyCoroutineContext
+        override val context: CoroutineContext = started
+            .map { (observer, observation) -> guarded(observer, EmptyCoroutineContext) { observation.context } }
+            .firstOrNull { it != EmptyCoroutineContext } ?: EmptyCoroutineContext
 
         override fun outcome(outcome: ObservedOutcome) =
             started.forEach { (observer, observation) -> guarded(observer, Unit) { observation.outcome(outcome) } }

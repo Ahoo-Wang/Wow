@@ -199,8 +199,8 @@ class CompositeObserverTest {
     }
 
     @Test
-    fun `an observer's fatal error or cancellation is thrown as it is`() {
-        listOf(OutOfMemoryError("heap"), CancellationException("stop")).forEach { failure ->
+    fun `an observer's fatal error is thrown as it is`() {
+        listOf(OutOfMemoryError("heap"), InternalError("vm")).forEach { failure ->
             val erring = object : Observer {
                 override fun executing(command: Command<*>, commandType: String): Observation = throw failure
             }
@@ -253,6 +253,26 @@ class CompositeObserverTest {
             return lines.toList()
         } finally {
             logger.removeHandler(handler)
+        }
+    }
+
+    @Test
+    fun `an observer's own cancellation, or an observation whose context throws, should be left out`() {
+        val cancelled = CancellationException("its own withTimeout")
+        val cancelling = object : Observer {
+            override fun executing(command: Command<*>, commandType: String): Observation = throw cancelled
+        }
+        val contextless = object : Observer {
+            override fun deciding(command: Command<*>): Observation = object : Observation {
+                override val context: CoroutineContext get() = throw NotImplementedError("context")
+            }
+        }
+        listOf(listOf(cancelling, Recording("a")), listOf(contextless), listOf(contextless, Recording("a"))).forEach {
+            val observer = Observer.of(it)
+            runCatching {
+                observer.executing(command, "shop.cart.Open").end()
+                observer.deciding(command).context
+            }.exceptionOrNull().assert().isNull()
         }
     }
 }
