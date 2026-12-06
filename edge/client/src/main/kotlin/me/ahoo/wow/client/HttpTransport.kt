@@ -37,6 +37,7 @@ import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpConnectTimeoutException
+import java.net.http.HttpHeaders
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.net.http.HttpTimeoutException
@@ -44,6 +45,8 @@ import java.nio.ByteBuffer
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Flow.Publisher
+import java.util.concurrent.Flow.Subscriber
+import java.util.concurrent.Flow.Subscription
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -165,15 +168,20 @@ internal class HttpTransport(
         }
 
     /**
-     * [request] answered as a `text/event-stream`, its lines once the response's head says it is one, retried as its
-     * [kind] says of its problem; a 2xx response of another type (a peer that answered with one JSON document)
-     * is its body read whole, as the data of one event. The head and a body read whole are bounded as [exchange]'s
-     * answer is; the lines are bounded by what is left of the request's own timeout, a command's wait and its grace,
-     * when it has one ([PeerRequest.timeout]): past it their flow fails with an [HttpTimeoutException] (#6807). A
-     * request without one, a query's streamed list, which resumes from its position when its connection is lost,
-     * streams for as long as its peer sends.
+     * [request] answered as a `text/event-stream`, its lines once the response's head says it is one ([isEventStream]),
+     * retried as its [kind] says of its problem. A 2xx response of another content type is read whole as the data of
+     * one event when [allowWhole] is true (a command stream an intermediary answered with one JSON result, #7894);
+     * otherwise its body is discarded and it answers a non-retryable `wow.query.failed` (502) problem (#8146). The head
+     * and a body read whole are bounded as [exchange]'s answer is; the lines are bounded by what is left of the
+     * request's own timeout, a command's wait and its grace, when it has one ([PeerRequest.timeout]): past it their
+     * flow fails with an [HttpTimeoutException] (#6807). A request without one, a query's streamed list, which resumes
+     * from its position when its connection is lost, streams for as long as its peer sends.
      */
-    suspend fun stream(request: PeerRequest, kind: Exchange): Answer<Flow<String>> =
+    suspend fun stream(
+        request: PeerRequest,
+        kind: Exchange,
+        allowWhole: Boolean = false,
+    ): Answer<Flow<String>> =
         withRetries(request, kind) { base ->
             val sent = TimeSource.Monotonic.markNow()
             val bound = boundOf(request)
@@ -184,10 +192,14 @@ internal class HttpTransport(
                 val body = response.body()
                 when {
                     status !in SUCCESS -> Answer.Problem(Problems.read(status, response.headers(), body.bytes()))
-                    response.headers().firstValue(CONTENT_TYPE).orElse("").startsWith(EVENT_STREAM) -> Answer.Ok(
+                    isEventStream(response.headers()) -> Answer.Ok(
                         request.timeout?.let { body.lines().within(request, sent, it) } ?: body.lines(),
                     )
-                    else -> Answer.Ok(asEvent(body.bytes().decodeToString()))
+                    allowWhole -> Answer.Ok(asEvent(body.bytes().decodeToString()))
+                    else -> {
+                        body.discard()
+                        Answer.Problem(notEventStream(status, response.headers()))
+                    }
                 }
             }
         }
@@ -479,6 +491,56 @@ internal class HttpTransport(
         const val CONTENT_TYPE: String = "Content-Type"
         const val ACCEPT: String = "Accept"
         private val SUCCESS = 200..299
+        private const val MAX_MEDIA_TYPE = 64
+        private const val ASCII_SPACE = 0x20
+        private const val DEL = 0x7F
+        private const val C1_END = 0x9F
+
+        /**
+         * Whether [headers] say the response is a server-sent event stream: its `Content-Type` media type (before any
+         * `;` parameter, trimmed) is `text/event-stream`, case ignored (RFC 9110 §8.3.1).
+         */
+        internal fun isEventStream(headers: HttpHeaders): Boolean =
+            mediaTypeOf(headers).equals(EVENT_STREAM, ignoreCase = true)
+
+        /** The `Content-Type` media type of [headers], before any `;` parameter and trimmed; null when absent/blank. */
+        private fun mediaTypeOf(headers: HttpHeaders): String? =
+            headers.firstValue(CONTENT_TYPE).orElse(null)
+                ?.substringBefore(';')
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+
+        /** The media type of [headers] safe for a problem detail: control chars replaced and length capped. */
+        internal fun reportedMediaTypeOf(headers: HttpHeaders): String? =
+            mediaTypeOf(headers)
+                ?.map { if (it.code < ASCII_SPACE || it.code in DEL..C1_END) '?' else it }
+                ?.joinToString("")
+                ?.take(MAX_MEDIA_TYPE)
+
+        /** The non-retryable `wow.query.failed` (502) problem for a 2xx stream answer whose content type is not SSE. */
+        private fun notEventStream(status: Int, headers: HttpHeaders): PeerProblem {
+            val described = reportedMediaTypeOf(headers)?.let { "content type $it" } ?: "no content type"
+            return PeerProblem(
+                status = PeerProblem.BAD_GATEWAY,
+                code = FrameworkCodes.QUERY_FAILED,
+                detail = "The peer answered HTTP $status with $described, not $EVENT_STREAM.",
+                result = null,
+                retry = RetryAdvice.NONE,
+                retryAfter = null,
+            )
+        }
+
+        /** Cancels the body publisher immediately without buffering bytes, releasing the HTTP connection. */
+        internal fun Publisher<List<ByteBuffer>>.discard() {
+            subscribe(
+                object : Subscriber<List<ByteBuffer>> {
+                    override fun onSubscribe(subscription: Subscription) = subscription.cancel()
+                    override fun onNext(item: List<ByteBuffer>) = Unit
+                    override fun onError(throwable: Throwable) = Unit
+                    override fun onComplete() = Unit
+                },
+            )
+        }
 
         /**
          * Whether this failure left the request unsent: a connection that was never made, or a lookup that listed no

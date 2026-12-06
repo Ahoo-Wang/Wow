@@ -23,7 +23,7 @@ import {
   PROBLEM_TYPE_PREFIX,
   WowProblemError,
 } from './problem.js';
-import { END_EVENT, eventsOf } from './streams.js';
+import { END_EVENT, eventsOf, isEventStream, mediaTypeOf } from './streams.js';
 
 /** The event of each record of a streamed query list. */
 const ROW_EVENT = 'row';
@@ -95,6 +95,44 @@ export interface StreamResumeOptions {
 
 const HOLD_EXPIRED: StreamEndReason = 'hold-expired';
 const COMPLETE: StreamEndReason = 'complete';
+const BAD_GATEWAY = 502;
+const MAX_MEDIA_TYPE = 64;
+
+/**
+ * The media type of `response` safe for a problem detail: control characters
+ * replaced and length capped at `MAX_MEDIA_TYPE`; `undefined` when absent or
+ * blank.
+ */
+function reportedMediaTypeOf(response: Response): string | undefined {
+  const type = mediaTypeOf(response);
+  if (type === undefined) return undefined;
+  return (
+    type
+      // eslint-disable-next-line no-control-regex -- sanitize control characters from header
+      .replace(/[\u0000-\u001f\u007f-\u009f]/g, '?')
+      .slice(0, MAX_MEDIA_TYPE)
+  );
+}
+
+/**
+ * The error of a query stream answered 2xx with a content type other than
+ * `text/event-stream` (internal): a non-retryable `wow.query.failed` (502)
+ * problem, as Kotlin's `HttpTransport` answers one (#8146).
+ */
+function notEventStream(response: Response): WowProblemError {
+  const code = FrameworkErrorCodes.QUERY_FAILED;
+  const type = reportedMediaTypeOf(response);
+  const described =
+    type === undefined ? 'no content type' : `content type ${type}`;
+  return new WowProblemError({
+    type: `${PROBLEM_TYPE_PREFIX}${code}`,
+    title: 'Query failed',
+    status: BAD_GATEWAY,
+    code,
+    retry: 'none',
+    detail: `The query stream was answered HTTP ${response.status} with ${described}, not text/event-stream.`,
+  });
+}
 
 /** Waits `ms`, or rejects once `signal` aborts. */
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -183,12 +221,18 @@ export function resumableQueryRows<T>(
   // A record's exact numbers are its answer's (review R4-Q, Q-9).
   const isRow = (event: string | undefined) =>
     event === ROW_EVENT || event === UNNAMED_EVENT;
-  const events = (from: Answer) =>
-    eventsOf(
+  const events = (from: Answer) => {
+    if (!isEventStream(from.response)) {
+      const error = notEventStream(from.response);
+      void from.response.body?.cancel(error).catch(() => undefined);
+      throw error;
+    }
+    return eventsOf(
       from,
       isRow,
       event => isRow(event) || event === END_EVENT || event === ERROR_EVENT,
     );
+  };
   let reader = events(answer);
   /**
    * Releases a response the stream reads no more of: past the event that

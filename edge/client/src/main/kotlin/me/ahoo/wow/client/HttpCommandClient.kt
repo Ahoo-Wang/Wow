@@ -116,7 +116,7 @@ internal class HttpCommandClient(
             emit(resultOf(peer, transport.exchange(peer.http, Exchange.COMMAND)))
             return@flow
         }
-        when (val answer = transport.stream(peer.http, Exchange.COMMAND)) {
+        when (val answer = transport.stream(peer.http, Exchange.COMMAND, allowWhole = true)) {
             is Answer.Ok -> {
                 // The stream's `end` event, after its last result, and its reason: `complete` says it is whole.
                 var ended = false

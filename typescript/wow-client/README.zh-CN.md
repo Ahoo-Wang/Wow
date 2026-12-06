@@ -117,7 +117,10 @@ reject（它的 `code`、`result`，服务回答了问题时还有 `problem`）�
 `WowProblemError` reject。中途失败的流以同一个错误结束，`for await` 会抛出它。内容类型
 不是 `text/event-stream` 的 2xx 回答（网关整份发来的一个 JSON 文档）被整份读取，与 Kotlin
 客户端一致：它的结果是流唯一的结果；其中的其他内容以 `wow.command.unknown` 结束。所以流的
-内容类型必须到达客户端：被中间层改了标签的事件流会被当作一个文档读取，同样以它结束。
+内容类型必须到达客户端：被中间层改了标签的事件流会被当作一个文档读取，同样以它结束。流式
+列表查询收到内容类型不是 `text/event-stream` 的 2xx 回答时，不会重试也不会被读成空列表：
+客户端丢弃其正文并立即以不可重试的 `wow.query.failed`（502）`WowProblemError` 失败，与
+Kotlin 客户端一致。
 
 ```ts
 import { FrameworkErrorCodes, WowProblemError } from '@ahoo-wang/wow-client';

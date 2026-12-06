@@ -193,16 +193,26 @@ export function commandResults<R>(
 }
 
 /**
- * Whether `response` is a server-sent event stream: its content type is
- * `text/event-stream`, case ignored, parameters allowed (internal, the one
- * test of every reader that is given a 2xx answer it asked to be a stream).
+ * The `Content-Type` media type of `response`, before any `;` parameter and
+ * trimmed; `undefined` when absent or blank (internal).
+ */
+export function mediaTypeOf(response: Response): string | undefined {
+  const raw = response.headers.get('Content-Type');
+  if (raw === null) return undefined;
+  const type = raw.split(';', 1)[0].trim();
+  return type.length === 0 ? undefined : type;
+}
+
+/**
+ * Whether `response` is a server-sent event stream: its `Content-Type` media
+ * type (before any `;` parameter, trimmed) is `text/event-stream`, case
+ * ignored (RFC 9110 §8.3.1; internal, the one test of every reader that is
+ * given a 2xx answer it asked to be a stream).
  *
  * @param response - A 2xx answer to a request that accepts an event stream
  */
 export function isEventStream(response: Response): boolean {
-  return (response.headers.get('Content-Type') ?? '')
-    .toLowerCase()
-    .startsWith('text/event-stream');
+  return mediaTypeOf(response)?.toLowerCase() === 'text/event-stream';
 }
 
 /**
