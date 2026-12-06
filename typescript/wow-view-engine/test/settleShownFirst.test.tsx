@@ -18,8 +18,10 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ViewStoreError } from '../src/index.js';
 import { useOpenView, useSaveCommands } from '../src/react/index.js';
@@ -350,40 +352,88 @@ describe('the band’s own unknown, settled elsewhere (#8104)', () => {
   });
 });
 
-describe('a copy out of the band’s conflict (#8104)', () => {
-  it('lets nothing go once the conflict was settled elsewhere while the copy dialog was open', async () => {
-    const { engine, store } = engineWith();
-    const user = userEvent.setup();
-    render(
+/**
+ * The open view's save ends in a conflict (another reader saved first), and
+ * the user opens the copy dialog on it.
+ */
+async function copyingOut(wrap: (node: ReactNode) => ReactNode = node => node) {
+  const { engine, store } = engineWith();
+  const user = userEvent.setup();
+  render(
+    wrap(
       <DataWorkbench
         engine={engine}
         definitionId="orders"
         instanceId="orders-1"
       />,
-    );
-    await screen.findAllByRole('row');
-    // Another reader saved first: the view's own save ends in a conflict.
-    await store.save('orders-1', recordConfig({ pageSize: 30 }), '1', {
-      requestId: 'other',
-    });
-    const runtime = engine.openRuntimes()[0]!;
-    act(() => runtime.edit({ pageSize: 44 }));
-    await act(async () => {
-      await engine.save(runtime).catch(() => null);
-    });
+    ),
+  );
+  await screen.findAllByRole('row');
+  await store.save('orders-1', recordConfig({ pageSize: 30 }), '1', {
+    requestId: 'other',
+  });
+  const runtime = engine.openRuntimes()[0]!;
+  act(() => runtime.edit({ pageSize: 44 }));
+  await act(async () => {
+    await engine.save(runtime).catch(() => null);
+  });
+  await user.click(await screen.findByRole('button', { name: 'Save my copy' }));
+  const dialog = await screen.findByRole('dialog');
+  const [conflict] = engine.pendingWrites().values();
+  expect(conflict?.kind).toBe('conflict');
+  /** The store refuses the copy: its own refusal takes the band. */
+  const refuseCopy = async () => {
+    vi.spyOn(store, 'create').mockRejectedValueOnce(ANSWER.rejected);
     await user.click(
-      await screen.findByRole('button', { name: 'Save my copy' }),
+      within(dialog).getByRole('button', { name: 'Create view' }),
     );
-    await screen.findByRole('dialog');
-    const [conflict] = engine.pendingWrites().values();
+    await screen.findByRole('button', { name: 'Dismiss' });
+  };
+  return { engine, user, runtime, conflict: conflict!, refuseCopy };
+}
+
+/** What the ledger holds, by the action each write carries. */
+const held = (engine: ReturnType<typeof engineWith>['engine']) =>
+  [...engine.pendingWrites().values()].map(
+    write => `${write.payload.action}:${write.kind}`,
+  );
+
+describe('a copy out of the band’s conflict (#8104)', () => {
+  it('lets nothing go once the conflict was settled elsewhere while the copy dialog was open', async () => {
+    const { engine, conflict } = await copyingOut();
 
     // The host settles it through the engine while the dialog is open.
-    act(() => engine.abandonWrite({ id: conflict!.requestId }));
+    act(() => engine.abandonWrite({ id: conflict.requestId }));
     await act(async () => {});
 
     // Nothing is let go a second time, so nothing is said of a failed one.
     expect(engine.pendingWrites().size).toBe(0);
     expect(screen.queryByText('That write is already settled.')).toBeNull();
+  });
+
+  it('lets go the conflict answered again under its own request id while the dialog was open, once the copy is refused', async () => {
+    const { engine, conflict, refuseCopy } = await copyingOut();
+
+    // The host retries it by id, and the store answers conflict again.
+    await act(async () => {
+      await engine.retryWrite({ id: conflict.requestId }).catch(() => null);
+    });
+    const again = engine.pendingWrites().get(conflict.requestId);
+    expect(again?.kind).toBe('conflict');
+    expect(again).not.toBe(conflict);
+    // Still drawn, still answerable, and the copy is still being made. The
+    // dialog over it is modal, so the band is read off the document.
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    const band = document.querySelector('[data-slot="write-outcome"]');
+    expect(
+      [...(band?.querySelectorAll('button') ?? [])].map(it => it.textContent),
+    ).toEqual(['Take theirs', 'Save my copy', 'Keep mine']);
+
+    await refuseCopy();
+
+    // The copy's refusal is on the band; the conflict it came out of is not
+    // left stranded in the ledger.
+    expect(held(engine)).toEqual(['create:rejected']);
   });
 });
 

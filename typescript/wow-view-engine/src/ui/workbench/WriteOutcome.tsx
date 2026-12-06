@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
   ViewConfig,
   ViewInstance,
@@ -132,6 +132,13 @@ export function WriteOutcome({
   }, []);
   const { write, error, pending } = commands.state;
   const { abandon } = commands;
+  // The request id of the conflict the band shows, or null: an id, never the
+  // state. Noted in a layout effect, which React runs before the clean-up
+  // below on the same commit, so that clean-up reads where the band went.
+  const shown = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    shown.current = write?.kind === 'conflict' ? write.requestId : null;
+  }, [write]);
   // A header write refused because of the outcome on the band (#8104): said
   // under it, and gone with it — the commands drop it once the band settles.
   const first =
@@ -150,10 +157,13 @@ export function WriteOutcome({
   // engine, which lets it go only while its ledger still holds that very
   // state: one settled through another entrance meanwhile is over already,
   // and one answered again under its request id is drawn as it is (#8104).
+  // A conflict answered again under its own request id is still the one the
+  // copy is made out of: the band draws it, and the copy's outcome lets it go.
   useEffect(() => {
     const drawn = write;
     return () => {
       if (!copyingOut.current || !mounted.current) return;
+      if (shown.current === drawn?.requestId) return;
       copyingOut.current = false;
       if (drawn?.kind === 'conflict') abandon(drawn);
     };
