@@ -216,6 +216,14 @@ class ServiceRouteCommandsTest {
         val sent = fixed.commands.single()
         sent.where().assert().isEqualTo(listOf("warehouse", "bob"))
         sent.recorded().assert().isEqualTo(listOf("alice", TENANT, true))
+        // A call that writes the caller's own tenant beside its scope: the request is answered as the call's own
+        // target is, refused by the fixed type as a request naming nothing is (C).
+        val bobOfAcme = mapOf("X-Admin" to "true", WowHeaders.SCOPE to "tenant=\"$TENANT\", owner=\"bob\"")
+        for (how in listOf("own-tenant", "plain")) {
+            val refused = fixed.post("/$CONTEXT/relay/$how/c-2", null, headers = bobOfAcme)
+            refused.body!!["code"].asString().assert().describedAs(how).isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        }
+        fixed.commands.single().assert().isSameAs(sent)
     }
 
     @Test

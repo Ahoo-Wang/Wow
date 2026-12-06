@@ -44,8 +44,8 @@ class ReservedTargets @InternalWowApi constructor(val targets: Set<TargetScope>)
      * - A target with the caller's own tenant is read without it.
      * - A target of another tenant, or without a scope, is reserved only as it is named.
      *
-     * Admission asks first whether a target is the caller's own place ([TargetScope.elsewhereFor]): written otherwise
-     * than exactly as reserved, that names no target, and this is not asked (`TenantPolicy.targetOf`).
+     * A target that is the caller's own tenant and scope, written otherwise than exactly as reserved, is the caller's
+     * own request: admission does not ask this of it.
      */
     fun reserves(caller: Caller, target: TargetScope): Boolean {
         if (target in targets) {
