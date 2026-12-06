@@ -1,0 +1,346 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  MemoryViewStore,
+  ViewEngine,
+  ViewStoreError,
+  type ViewInstance,
+} from '../src/index.js';
+import { DataWorkbench } from '../src/ui/index.js';
+import { AddToDashboardDialog } from '../src/ui/workbench/AddToDashboardDialog.js';
+import {
+  dashboardConfig,
+  mine,
+  ordersDefinition,
+  overviewDefinition,
+  resourcesOf,
+  testSource,
+} from './fixtures.js';
+import { panel, pending } from './fixtures/dashboard.js';
+
+afterEach(cleanup);
+
+/**
+ * #8104, 放进仪表盘: what an add left in the engine is drawn on its board's
+ * row, read from the ledger, and reached from there — never only on a line
+ * that the next opening clears.
+ */
+
+const board = (id: string, title: string): ViewInstance => ({
+  id,
+  definitionId: 'overview',
+  title,
+  scope: 'personal',
+  revision: '1',
+  config: dashboardConfig({
+    panels: [panel({ id: 'p0', layout: { x: 0, y: 0, w: 6, h: 4 } })],
+  }),
+});
+
+type Answer = 'ok' | 'lost' | 'conflict' | 'forbidden' | 'hold';
+
+function engineWith() {
+  const store = new MemoryViewStore({
+    instances: [
+      mine,
+      pending,
+      board('board-1', 'Daily'),
+      board('board-2', 'Weekly'),
+    ],
+  });
+  const engine = new ViewEngine({
+    resources: resourcesOf([ordersDefinition(), overviewDefinition()], () =>
+      testSource(),
+    ),
+    store,
+  });
+  const save = store.save.bind(store);
+  const answers: Answer[] = [];
+  let release: () => void = () => {};
+  vi.spyOn(store, 'save').mockImplementation(async (...args) => {
+    const answer = answers.shift() ?? 'ok';
+    if (answer === 'conflict') throw new ViewStoreError('CONFLICT', 'moved on');
+    if (answer === 'forbidden')
+      throw new ViewStoreError('FORBIDDEN', 'not yours');
+    if (answer === 'hold')
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+    const saved = await save(...args);
+    if (answer === 'lost')
+      throw new ViewStoreError('UNAVAILABLE', 'Answer lost after commit');
+    return saved;
+  });
+  return {
+    store,
+    engine,
+    answers,
+    release: () => release(),
+  };
+}
+
+async function openDialog(engine: ViewEngine) {
+  const user = userEvent.setup();
+  render(
+    <DataWorkbench
+      engine={engine}
+      definitionId="orders"
+      instanceId="orders-1"
+    />,
+  );
+  await screen.findAllByRole('row');
+  const reopen = async () => {
+    await user.click(screen.getByRole('button', { name: 'More view actions' }));
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Add to dashboard…' }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByRole('button', { name: 'Daily' });
+    return dialog;
+  };
+  return { user, dialog: await reopen(), reopen };
+}
+
+const row = (dialog: HTMLElement, id: string) =>
+  dialog.querySelector<HTMLElement>(`[data-board="${id}"]`)!;
+// By the board's title alone: a spinner joins the name while its add is out.
+const button = (dialog: HTMLElement, name: string) =>
+  within(dialog).getByRole('button', {
+    name: new RegExp(`${name}$`),
+  }) as HTMLButtonElement;
+
+describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () => {
+  it('draws an unknown add on its board, stops only that board, and finds it again after closing', async () => {
+    const { engine, answers } = engineWith();
+    const { user, dialog, reopen } = await openDialog(engine);
+    answers.push('lost');
+
+    await user.click(button(dialog, 'Daily'));
+
+    await within(row(dialog, 'board-1')).findByRole('button', {
+      name: 'Try again',
+    });
+    expect(button(dialog, 'Daily').disabled).toBe(true);
+    expect(button(dialog, 'Weekly').disabled).toBe(false);
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const again = await reopen();
+    expect(
+      within(row(again, 'board-1')).getByRole('button', { name: 'Try again' }),
+    ).toBeTruthy();
+    expect(button(again, 'Daily').disabled).toBe(true);
+  });
+
+  it('retries the unknown add in place, and once it lands says so as an add does', async () => {
+    const { engine, answers } = engineWith();
+    const { user, dialog } = await openDialog(engine);
+    answers.push('lost');
+    await user.click(button(dialog, 'Daily'));
+    await user.click(
+      await within(row(dialog, 'board-1')).findByRole('button', {
+        name: 'Try again',
+      }),
+    );
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await screen.findByText('Added to “Daily”')).toBeTruthy();
+    expect(engine.pendingWrites().size).toBe(0);
+  });
+
+  it('abandons the unknown add only once the user confirms it may have landed', async () => {
+    const { engine, answers } = engineWith();
+    const { user, dialog } = await openDialog(engine);
+    answers.push('lost');
+    await user.click(button(dialog, 'Daily'));
+    const daily = row(dialog, 'board-1');
+
+    await user.click(
+      await within(daily).findByRole('button', { name: 'Abandon' }),
+    );
+    expect(
+      within(daily).getByText(
+        'This add may already have landed on “Daily”. Abandon it anyway?',
+      ),
+    ).toBeTruthy();
+    await user.click(within(daily).getByRole('button', { name: 'Keep it' }));
+    expect(engine.pendingWrites().size).toBe(1);
+
+    await user.click(within(daily).getByRole('button', { name: 'Abandon' }));
+    await user.click(within(daily).getByRole('button', { name: 'Abandon' }));
+    expect(engine.pendingWrites().size).toBe(0);
+    expect(
+      within(daily).queryByRole('button', { name: 'Try again' }),
+    ).toBeNull();
+    expect(button(dialog, 'Daily').disabled).toBe(false);
+  });
+
+  it.each([
+    [
+      'conflict',
+      'Someone else saved this dashboard first, so the view was not added. Try again.',
+    ],
+    ['forbidden', 'You may not write to this view.'],
+  ] as const)(
+    'says a %s once, settles it, and keeps the sentence for this opening only',
+    async (answer, sentence) => {
+      const { engine, answers } = engineWith();
+      const { user, dialog, reopen } = await openDialog(engine);
+      answers.push(answer);
+
+      await user.click(button(dialog, 'Daily'));
+
+      expect(
+        await within(row(dialog, 'board-1')).findByText(sentence),
+      ).toBeTruthy();
+      await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+      expect(within(row(dialog, 'board-1')).getByText(sentence)).toBeTruthy();
+      expect(button(dialog, 'Daily').disabled).toBe(false);
+
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      const again = await reopen();
+      expect(within(again).queryByText(sentence)).toBeNull();
+    },
+  );
+
+  it('draws every entry a board holds: each definite answer said, the unknown with its ways out', async () => {
+    const { engine, answers } = engineWith();
+    // Two adds sent while no dialog was open: refused, then unanswered.
+    answers.push('forbidden', 'lost');
+    await engine.addToDashboard('board-1', 'orders-1').catch(() => null);
+    await engine.addToDashboard('board-1', 'orders-1').catch(() => null);
+    expect(engine.pendingWrites().size).toBe(2);
+
+    const { dialog } = await openDialog(engine);
+    const daily = row(dialog, 'board-1');
+
+    expect(
+      await within(daily).findByText('You may not write to this view.'),
+    ).toBeTruthy();
+    expect(
+      within(daily).getByRole('button', { name: 'Try again' }),
+    ).toBeTruthy();
+    // The refusal is settled once drawn; the unknown is the user's.
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(1));
+    expect([...engine.pendingWrites().values()][0]!.kind).toBe('unknown');
+  });
+
+  it('while its add is in flight, stops every board and draws no outcome yet', async () => {
+    const { engine, answers, release } = engineWith();
+    const { user, dialog } = await openDialog(engine);
+    answers.push('hold');
+
+    await user.click(button(dialog, 'Daily'));
+
+    await waitFor(() => expect(button(dialog, 'Daily').disabled).toBe(true));
+    expect(button(dialog, 'Weekly').disabled).toBe(true);
+    expect(dialog.querySelector('[data-slot="write-outcome"]')).toBeNull();
+    release();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('refuses this view’s add behind another view’s unknown add with main’s sentence, and draws that one nowhere here', async () => {
+    const { engine, answers } = engineWith();
+    answers.push('lost');
+    await engine.addToDashboard('board-1', 'pending').catch(() => null);
+
+    const { user, dialog } = await openDialog(engine);
+    expect(button(dialog, 'Daily').disabled).toBe(false);
+    expect(dialog.querySelector('[data-slot="write-outcome"]')).toBeNull();
+
+    await user.click(button(dialog, 'Daily'));
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'The last save has not been confirmed yet. Retry it or abandon it before writing again.',
+    );
+    expect(engine.pendingWrites().size).toBe(1);
+  });
+
+  it('redraws harmlessly when the add was settled elsewhere before the press', async () => {
+    const { engine, answers } = engineWith();
+    const { user, dialog } = await openDialog(engine);
+    answers.push('lost');
+    await user.click(button(dialog, 'Daily'));
+    const retry = await within(row(dialog, 'board-1')).findByRole('button', {
+      name: 'Try again',
+    });
+    const [id] = [...engine.pendingWrites().keys()];
+    engine.abandonWrite({ id: id! });
+
+    await user.click(retry);
+
+    await waitFor(() =>
+      expect(
+        within(row(dialog, 'board-1')).queryByRole('button', {
+          name: 'Try again',
+        }),
+      ).toBeNull(),
+    );
+    expect(button(dialog, 'Daily').disabled).toBe(false);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+  });
+});
+
+describe('放进仪表盘 with no engine in reach (#8104 not-place)', () => {
+  it('draws what main drew: the failure line, and nothing from the ledger', async () => {
+    const { engine, answers } = engineWith();
+    answers.push('lost');
+    await engine.addToDashboard('board-1', 'orders-1').catch(() => null);
+    const user = userEvent.setup();
+    const issue = {
+      code: 'view.write.unavailable',
+      params: {},
+    } as const;
+    render(
+      <AddToDashboardDialog
+        open
+        onOpenChange={() => {}}
+        title="Mine"
+        onAdded={() => {}}
+        commands={{
+          dashboards: async () => [
+            {
+              id: 'board-1',
+              title: 'Daily',
+              definitionId: 'overview',
+              definitionTitle: 'Overview',
+            },
+          ],
+          addToDashboard: async () => null,
+          state: { error: issue } as never,
+        }}
+      />,
+    );
+    const dialog = await screen.findByRole('dialog');
+    await user.click(
+      await within(dialog).findByRole('button', { name: 'Daily' }),
+    );
+
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'The server could not be reached.',
+    );
+    expect(dialog.querySelector('[data-slot="write-outcome"]')).toBeNull();
+    expect(engine.pendingWrites().size).toBe(1);
+  });
+});

@@ -25,6 +25,7 @@ import { DashboardBoard } from './dashboard/Board.js';
 import { RefreshControl } from './workbench/RefreshControl.js';
 import { StartingWords, useViewMessages } from './kit/MessagesProvider.js';
 import { useEngine } from '../react/engineContext.js';
+import { WorkbenchEngineContext } from './workbench/engineInReach.js';
 import { useRoutedNavigate } from './workbench/ViewEngineProvider.js';
 import {
   boardKey,
@@ -190,10 +191,15 @@ const DASHBOARD = ['dashboard'] as const;
  * engine names them (`useSay`).
  */
 export function DashboardWorkbench(props: DashboardWorkbenchProps) {
+  const engine = useEngine(props.engine);
+  // The dialogs under it read their own outcomes from this engine's ledger
+  // (#8104); `useEngine()` answers a host's components as it did.
   return (
-    <StartingWords engine={useEngine(props.engine)}>
-      <DashboardWorkbenchSurface {...props} />
-    </StartingWords>
+    <WorkbenchEngineContext.Provider value={engine}>
+      <StartingWords engine={engine}>
+        <DashboardWorkbenchSurface {...props} />
+      </StartingWords>
+    </WorkbenchEngineContext.Provider>
   );
 }
 

@@ -11,8 +11,18 @@
  * limitations under the License.
  */
 
-import { useEffect, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useReducer,
+  useState,
+} from 'react';
+import { isViewPanel } from '../../dashboard/panels.js';
+import type { DashboardViewConfig } from '../../model/index.js';
 import type { DashboardChoice, SaveCommands } from '../../react/index.js';
+import { blocksNewIntent, letGo } from '../../react/writes.js';
+import type { ViewEngine, WriteState } from '../../runtime/index.js';
 import { Button } from '../components/button.js';
 import {
   Dialog,
@@ -25,6 +35,189 @@ import {
 import { Spinner } from '../components/spinner.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { DialogContent } from '../kit/popups.js';
+import { HeaderViewContext, useEngineInReach } from './engineInReach.js';
+import { HeldWrite } from './HeldWrite.js';
+
+/** A definite answer this opening drew and let go: its sentence alone. */
+interface Drawn {
+  requestId: string;
+  sentence: string;
+}
+
+const NO_DRAWN: ReadonlyMap<string, readonly Drawn[]> = new Map();
+
+/**
+ * Every unsettled add of `viewId`, board by board, as the ledger holds it now.
+ * Only `addToDashboard` names an added panel, and the panel it names points at
+ * the view it put there — so a board's own save, and another view's add to the
+ * same board, are never taken for this one's.
+ */
+function heldAdds(
+  engine: ViewEngine,
+  viewId: string,
+): ReadonlyMap<string, readonly WriteState[]> {
+  const found = new Map<string, WriteState[]>();
+  for (const state of engine.pendingWrites().values()) {
+    const payload = state.payload;
+    if (payload.action !== 'save' || payload.addedPanel === undefined) continue;
+    const { panels } = payload.config as DashboardViewConfig;
+    const panel = panels?.find(each => each.id === payload.addedPanel);
+    if (!panel || !isViewPanel(panel) || panel.instanceId !== viewId) continue;
+    found.set(payload.id, [...(found.get(payload.id) ?? []), state]);
+  }
+  return found;
+}
+
+/** What the ledger holds for one board's row, read as the dialog renders. */
+interface HeldRow {
+  /** The `unknown` add, with its ways out: the board's button is stopped. */
+  unknown: WriteState | undefined;
+  /** Each definite answer, said once: this opening's copies and the ledger's. */
+  said: readonly Drawn[];
+}
+
+/**
+ * The view's adds the ledger holds, board by board, for an opening of the
+ * dialog (#8104). The ledger is read at each render and nothing subscribes to
+ * it: a render follows the opening and each of the dialog's own actions. A
+ * definite answer drawn on a listed board is let go in the effect after the
+ * commit that drew it, and only its sentence is kept, for this opening. An
+ * `unknown` is never copied.
+ */
+function useHeldAdds(open: boolean, boards: readonly DashboardChoice[] | null) {
+  const messages = useViewMessages();
+  const engine = useEngineInReach();
+  const viewId = useContext(HeaderViewContext);
+  const [drawn, setDrawn] = useState(NO_DRAWN);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const [shown, setShown] = useState(open);
+  if (shown !== open) {
+    setShown(open);
+    if (open) setDrawn(NO_DRAWN);
+  }
+  const ledger = engine && viewId !== null ? engine : null;
+  const held =
+    ledger && viewId !== null && open && boards !== null
+      ? heldAdds(ledger, viewId)
+      : null;
+  // Asked only of a definite answer: an `unknown` is drawn by `HeldWrite`.
+  const sentenceOf = useCallback(
+    (state: WriteState): string =>
+      state.kind === 'rejected'
+        ? messages.issue(state.issue)
+        : messages.label('label.board-pick.conflict'),
+    [messages],
+  );
+
+  useEffect(() => {
+    if (!ledger || !held || !boards) return;
+    const said: [string, Drawn][] = [];
+    for (const board of boards)
+      for (const state of held.get(board.id) ?? []) {
+        if (blocksNewIntent(state)) continue;
+        said.push([
+          board.id,
+          { requestId: state.requestId, sentence: sentenceOf(state) },
+        ]);
+        letGo(ledger, state);
+      }
+    if (said.length === 0) return;
+    // The ledger is the system this follows: what it no longer holds, the
+    // dialog keeps the sentence of — once, for the rest of this opening.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- see above
+    setDrawn(current => {
+      const next = new Map(current);
+      for (const [boardId, one] of said)
+        if (!next.get(boardId)?.some(d => d.requestId === one.requestId))
+          next.set(boardId, [...(next.get(boardId) ?? []), one]);
+      return next;
+    });
+  }, [ledger, held, boards, sentenceOf]);
+
+  const rowOf = (boardId: string): HeldRow => {
+    const states = held?.get(boardId) ?? [];
+    const kept = drawn.get(boardId) ?? [];
+    return {
+      unknown: states.find(blocksNewIntent),
+      said: [
+        ...kept,
+        ...states
+          .filter(state => !blocksNewIntent(state))
+          .filter(state => !kept.some(d => d.requestId === state.requestId))
+          .map(state => ({
+            requestId: state.requestId,
+            sentence: sentenceOf(state),
+          })),
+      ],
+    };
+  };
+  // A new intent on a board: what an earlier add there came to is over.
+  const forget = (boardId: string) =>
+    setDrawn(current => {
+      const next = new Map(current);
+      next.delete(boardId);
+      return next;
+    });
+  return { ledger, rowOf, forget, redraw };
+}
+
+/** One board: its button, and what the ledger holds for it. */
+function BoardRow({
+  board,
+  name,
+  row,
+  ledger,
+  adding,
+  onAdd,
+  onLanded,
+  onAnswered,
+}: {
+  board: DashboardChoice;
+  name: string;
+  row: HeldRow;
+  ledger: ViewEngine | null;
+  adding: string | null;
+  onAdd(): void;
+  onLanded(): void;
+  onAnswered(): void;
+}) {
+  const messages = useViewMessages();
+  return (
+    <li className="fve:flex fve:flex-col fve:gap-1" data-board={board.id}>
+      <Button
+        variant="outline"
+        className="fve:w-full fve:justify-start"
+        disabled={adding !== null || row.unknown !== undefined}
+        onClick={onAdd}
+      >
+        {adding === board.id && <Spinner />}
+        {name}
+      </Button>
+      {row.said.map(one => (
+        <p
+          key={one.requestId}
+          role="alert"
+          className="fve:text-xs fve:text-destructive"
+          data-slot="board-pick-answer"
+        >
+          {one.sentence}
+        </p>
+      ))}
+      {ledger && row.unknown && (
+        <HeldWrite
+          engine={ledger}
+          state={row.unknown}
+          confirm={messages.label('label.board-pick.abandon', {
+            board: board.title,
+          })}
+          onAnswered={answer =>
+            answer === 'landed' ? onLanded() : onAnswered()
+          }
+        />
+      )}
+    </li>
+  );
+}
 
 /**
  * 「放进仪表盘…」: the boards this reader may change, and a press on
@@ -32,6 +225,14 @@ import { DialogContent } from '../kit/popups.js';
  * board's own save, at the first free place of its first tab. The boards
  * are read as the dialog opens; one that cannot take the view says why in
  * the dialog, which stays open for another pick.
+ *
+ * What an add left in the engine is drawn on its board's row, read from the
+ * write ledger (#8104): an `unknown` with 重试 and 放弃, and only that
+ * board's button stopped, as the engine itself refuses; a conflict or a
+ * refusal said once and then let go. Closing the dialog therefore loses
+ * nothing: the next opening, from any workbench, finds the `unknown` again.
+ * A header with no engine in reach draws what it drew before — the failure
+ * line — and leaves every outcome to the host's `pendingWrites()`.
  */
 export function AddToDashboardDialog({
   open,
@@ -52,7 +253,7 @@ export function AddToDashboardDialog({
   const messages = useViewMessages();
   const [boards, setBoards] = useState<readonly DashboardChoice[] | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const { dashboards: read } = commands;
   // Each opening starts afresh — set while rendering, the way React has a
   // prop's change adjust state — and reads the boards anew.
@@ -61,7 +262,7 @@ export function AddToDashboardDialog({
     setShown(open);
     if (open) {
       setBoards(null);
-      setFailed(false);
+      setFailed(null);
     }
   }
   useEffect(() => {
@@ -74,19 +275,37 @@ export function AddToDashboardDialog({
       live = false;
     };
   }, [open, read]);
+  const { ledger, rowOf, forget, redraw } = useHeldAdds(open, boards);
 
+  const landed = (board: DashboardChoice) => {
+    onOpenChange(false);
+    onAdded(board);
+  };
   const add = (board: DashboardChoice) => {
     setAdding(board.id);
-    setFailed(false);
+    setFailed(null);
+    forget(board.id);
     void commands.addToDashboard(board.id).then(saved => {
       setAdding(null);
-      if (!saved) return setFailed(true);
-      onOpenChange(false);
-      onAdded(board);
+      if (!saved) return setFailed(board.id);
+      landed(board);
     });
   };
   // A board is named with its definition where there is more than one.
   const several = new Set(boards?.map(board => board.definitionId)).size > 1;
+  // The failure line is the command's own refusal: one that left nothing in
+  // the ledger (another view's `unknown` on the same board, an unsaved board,
+  // a full one). What the ledger holds is said on the row instead.
+  const rowSays = (boardId: string) => {
+    const row = rowOf(boardId);
+    return row.unknown !== undefined || row.said.length > 0;
+  };
+  const refusal =
+    failed !== null &&
+    commands.state.error !== null &&
+    !(ledger && rowSays(failed))
+      ? commands.state.error
+      : null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -114,28 +333,30 @@ export function AddToDashboardDialog({
             data-slot="board-choices"
           >
             {boards.map(board => (
-              <li key={board.id}>
-                <Button
-                  variant="outline"
-                  className="fve:w-full fve:justify-start"
-                  disabled={adding !== null}
-                  onClick={() => add(board)}
-                >
-                  {adding === board.id && <Spinner />}
-                  {several
+              <BoardRow
+                key={board.id}
+                board={board}
+                name={
+                  several
                     ? messages.label('label.board-pick.of', {
                         board: board.title,
                         definition: messages.say(board.definitionTitle),
                       })
-                    : board.title}
-                </Button>
-              </li>
+                    : board.title
+                }
+                row={rowOf(board.id)}
+                ledger={ledger}
+                adding={adding}
+                onAdd={() => add(board)}
+                onLanded={() => landed(board)}
+                onAnswered={redraw}
+              />
             ))}
           </ul>
         )}
-        {failed && commands.state.error && (
+        {refusal && (
           <p role="alert" className="fve:text-sm fve:text-destructive">
-            {messages.issue(commands.state.error)}
+            {messages.issue(refusal)}
           </p>
         )}
         <DialogFooter>

@@ -1,0 +1,101 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { useState } from 'react';
+import type { ViewEngine, WriteState } from '../../runtime/index.js';
+import { Button } from '../components/button.js';
+import { useViewMessages } from '../kit/MessagesProvider.js';
+import { OutcomeActions } from '../kit/OutcomeActions.js';
+
+/** What became of a retry or an abandon pressed on a held write. */
+export type HeldAnswer = 'landed' | 'abandoned' | 'again';
+
+/**
+ * An `unknown` a dialog sent, read from the engine's ledger, with the two ways
+ * out of it in place (#8104): 重试 replays the same request, 放弃 asks first —
+ * the write may have landed — and then stops holding it.
+ *
+ * Nothing is kept here but whether the confirm is showing: the state is the
+ * ledger's, read by the dialog at each render. A press on a write the ledger
+ * has settled meanwhile, from another entrance, is refused by the engine and
+ * answers `again`, which redraws the dialog from the ledger as it is now.
+ */
+export function HeldWrite({
+  engine,
+  state,
+  confirm,
+  onAnswered,
+}: {
+  engine: ViewEngine;
+  state: WriteState;
+  /** The question 放弃 asks first, saying what may already have landed. */
+  confirm: string;
+  onAnswered(answer: HeldAnswer): void;
+}) {
+  const messages = useViewMessages();
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const id = state.requestId;
+
+  const retry = () => {
+    setBusy(true);
+    engine.retryWrite({ id }).then(
+      () => {
+        setBusy(false);
+        onAnswered('landed');
+      },
+      () => {
+        setBusy(false);
+        onAnswered('again');
+      },
+    );
+  };
+  const abandon = () => {
+    setConfirming(false);
+    try {
+      engine.abandonWrite({ id });
+      onAnswered('abandoned');
+    } catch {
+      onAnswered('again');
+    }
+  };
+
+  if (confirming)
+    return (
+      <div
+        role="group"
+        className="fve:flex fve:flex-wrap fve:items-center fve:gap-2 fve:text-xs"
+        data-slot="held-write-confirm"
+      >
+        <span>{confirm}</span>
+        <Button size="xs" variant="destructive" onClick={abandon}>
+          {messages.label('label.unknown.leave')}
+        </Button>
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => setConfirming(false)}
+        >
+          {messages.label('label.held.keep')}
+        </Button>
+      </div>
+    );
+  return (
+    <OutcomeActions
+      state={state}
+      surface="row"
+      pending={busy}
+      actions={{ retry, leave: () => setConfirming(true) }}
+    />
+  );
+}

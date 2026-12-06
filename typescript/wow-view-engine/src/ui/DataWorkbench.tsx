@@ -29,6 +29,7 @@ import {
   useAddressedInstance,
 } from './workbench/address.js';
 import { useEngine } from '../react/engineContext.js';
+import { WorkbenchEngineContext } from './workbench/engineInReach.js';
 import {
   useBindings,
   useRoutedNavigate,
@@ -222,10 +223,15 @@ const DATA_KINDS: readonly DataViewKind[] = ['record', 'analysis'];
  * engine names them (`useSay`).
  */
 export function DataWorkbench(props: DataWorkbenchProps) {
+  const engine = useEngine(props.engine);
+  // The dialogs under it read their own outcomes from this engine's ledger
+  // (#8104); `useEngine()` answers a host's components as it did.
   return (
-    <StartingWords engine={useEngine(props.engine)}>
-      <DataWorkbenchSurface {...props} />
-    </StartingWords>
+    <WorkbenchEngineContext.Provider value={engine}>
+      <StartingWords engine={engine}>
+        <DataWorkbenchSurface {...props} />
+      </StartingWords>
+    </WorkbenchEngineContext.Provider>
   );
 }
 

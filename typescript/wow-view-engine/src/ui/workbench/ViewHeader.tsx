@@ -45,6 +45,7 @@ import { Tooltip, TooltipTrigger } from '../components/tooltip.js';
 import { AlertDialogContent, TooltipContent } from '../kit/popups.js';
 import { SaveActions, UnsavedMark } from './SaveActions.js';
 import { WriteOutcome, type ViewWriteCallbacks } from './WriteOutcome.js';
+import { HeaderViewContext } from './engineInReach.js';
 import { TEXT_UI } from '../kit/layout.js';
 
 /**
@@ -381,15 +382,19 @@ export function ViewHeader({
           )}
 
           {!commitElsewhere && (
-            <SaveActions
-              commands={commands}
-              title={state.title}
-              onSaved={onSaved}
-              onCreated={onCreated}
-              // Where the view is built on another state, what is saved in
-              // place is saved there (D32): read, the bar offers a copy.
-              copyWhenClean={builds}
-            />
+            // The saved view goes to the dialogs under the commands that read
+            // their own outcomes from the engine's ledger (#8104).
+            <HeaderViewContext.Provider value={state.saved?.id ?? null}>
+              <SaveActions
+                commands={commands}
+                title={state.title}
+                onSaved={onSaved}
+                onCreated={onCreated}
+                // Where the view is built on another state, what is saved in
+                // place is saved there (D32): read, the bar offers a copy.
+                copyWhenClean={builds}
+              />
+            </HeaderViewContext.Provider>
           )}
         </div>
 
