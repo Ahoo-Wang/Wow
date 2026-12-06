@@ -331,11 +331,10 @@ class UnwrittenReadsCorpusAxesTest {
                     Row(UcHoldsWrapUnwrapped::class.java, it, emptyList(), listOf("held.knock.pin, $KNOCK")),
                     Row(UcHoldsWrapOff::class.java, it, emptyList(), listOf("held.wrap.knock.pin, $KNOCK")),
                     Row(UcHoldsWrapIgnored::class.java, it, emptyList(), emptyList()),
-                    // What the class read as writes of the getter: a value written whole, by a converter or a serializer
-                    // of its own; under its own name; with its own listing; nothing, where it ignores the getter. And
-                    // the generic interface over each argument, in the model's order.
-                    Row(UcHoldsKnockConverted::class.java, it, emptyList(), emptyList()),
-                    Row(UcHoldsKnockStringed::class.java, it, emptyList(), emptyList()),
+                    // What the class read as writes of the getter: under its own name; with its own listing; nothing,
+                    // where it ignores the getter (a value it writes whole, by a converter or a serializer of its own,
+                    // `DECLARED_VALUES` walks as its declared type's, as here). And the generic interface over each
+                    // argument, in the model's order.
                     Row(UcHoldsKnockRenamed::class.java, it, emptyList(), listOf("held.code.pin, $KNOCK")),
                     Row(
                         UcHoldsPurseOwnListed::class.java,

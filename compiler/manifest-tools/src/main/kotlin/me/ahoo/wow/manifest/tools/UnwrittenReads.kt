@@ -164,9 +164,12 @@ internal object UnwrittenReads {
         OWN_SUBTYPES,
 
         /**
-         * Below a value its class writes as another object ([WrittenNode.Declared]: its `@JsonValue`, its class's
-         * converter), which the model describes nothing below, the walk goes as it went before: below what that
-         * object writes, as its serializer hands the visit on, each value as a declared type's.
+         * Below a value written as another object, or otherwise than its class is where nothing holds it
+         * ([WrittenNode.Declared], or a scalar of a class that is none), which the model describes nothing below, the
+         * walk goes as it went before: where its class writes it so (its `@JsonValue`, its class's converter), below
+         * what that object writes, as its serializer hands the visit on, each value as a declared type's; where its
+         * position does (a getter's converter or serializer of its own, a getter's content converter), below its class
+         * where nothing holds it, as a property's declared type.
          */
         DECLARED_VALUES,
     }
@@ -264,20 +267,25 @@ internal object UnwrittenReads {
                         walk(models.of(argument, StateJson.mapper, writer.reader), path)
                     }
                 }
-                is Node.Declared -> if (KeptAtMain.DECLARED_VALUES in kept) declaredValueAt(node, path)
-                is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+                is Node.Declared, is Node.Scalar -> if (KeptAtMain.DECLARED_VALUES in kept) declaredValueAt(node, path)
+                is Node.Enum, is Node.Tree -> Unit
             }
         }
 
         /**
-         * A value of [node]'s type, which its class writes as another object (its `@JsonValue`, its class's converter),
-         * at [path]: below what that object writes, as its serializer hands the visit on ([declaredWritesOf]), each
-         * value as a declared type's, the type held from here ([declaredTypes]).
+         * A value [node] at [path], written otherwise than its class is where nothing holds it, or as another object:
+         * where its position writes it so (a getter's converter or serializer of its own, a content converter), its
+         * class where nothing holds it ([modelAt]); where its class does (its `@JsonValue`, its class's converter),
+         * below what that object writes, as its serializer hands the visit on ([declaredWritesOf]), each value as a
+         * declared type's, the type held from here ([declaredTypes]).
          */
-        private fun declaredValueAt(node: Node.Declared, path: String) {
-            if (models.of(node.type, StateJson.mapper, writer.reader).root != node) return
-            holding(node.type) {
-                declaredWritesOf(node.type).forEach { (name, value) -> declaredAt(value, at(path, name)) }
+        private fun declaredValueAt(node: Node, path: String) {
+            val own = models.of(node.type, StateJson.mapper, writer.reader).root
+            when {
+                own != node -> modelAt(node.type, path, fixed = false)
+                node is Node.Declared -> holding(node.type) {
+                    declaredWritesOf(node.type).forEach { (name, value) -> declaredAt(value, at(path, name)) }
+                }
             }
         }
 

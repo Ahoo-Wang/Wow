@@ -145,9 +145,6 @@ class UnwrittenReadsModelTest {
          *   declaration (`UrReadable`, `UrHoldsReadable`, `UrHoldsPlainAs`, and `UrContentAs` and `UrOptionalContentAs`,
          *   read so by the list's or the reference's `contentAs`): `main` judged a declaration Jackson neither reads nor
          *   writes;
-         * - a value written as another object by its getter's converter (`UrHoldsConverted`, writing a bean as a map,
-         *   whose declared type `main` walked): the model describes nothing below such a value (a declared one), and
-         *   step 4 decides it;
          * - a class literal (`UrClassOf`), written and read as the class's name, whose argument `main` walked;
          * - a concrete class listing a subtype with no type id (`UrHoldsListedParent`), which Jackson writes as the
          *   value's own class and reads as the declared class only, and an abstract class whose named subtype reads its
@@ -295,8 +292,6 @@ class UnwrittenReadsModelTest {
                 listOf("plain.pin, a constructor parameter of UrPlain"),
                 now = emptyList()
             ),
-            Row(UrHoldsConverted::class.java, COMMAND_BODY, listOf("knock.pin, $KNOCK"), emptyList()),
-            Row(UrHoldsConverted::class.java, WOW_JSON, listOf("knock.pin, $KNOCK"), emptyList()),
             Row(UrClassOf::class.java, COMMAND_BODY, listOf("type.pin, $KNOCK"), emptyList()),
             Row(UrClassOf::class.java, WOW_JSON, listOf("type.pin, $KNOCK"), emptyList()),
             Row(UrHoldsListedParent::class.java, COMMAND_BODY, listOf("held<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
@@ -347,7 +342,9 @@ class UnwrittenReadsModelTest {
          * there. Each mechanism deleted, its rows take these answers, and every other row keeps its own.
          */
         private val STEP_4: Map<KeptAtMain, List<Row>> = mapOf(
-            // A property's own `@JsonIgnoreProperties` drops at its position a value the reader reads.
+            // A property's own `@JsonIgnoreProperties` drops at its position a value the reader reads. Not `plain`'s
+            // `WmPlainA`: checked first below `written`, a serializer of its own, which `DECLARED_VALUES` walks as its
+            // declared type, as `main` did.
             KeptAtMain.CLASS_WRITES to listOf(
                 Row(
                     WmContexts::class.java,
@@ -356,7 +353,6 @@ class UnwrittenReadsModelTest {
                     now = listOf(
                         "opens[].b, a constructor parameter of WmOpenTwo",
                         "maybe.b, a constructor parameter of WmTwo",
-                        "plain<WmPlainA>.a, a constructor parameter of WmPlainA",
                     ),
                 ),
                 // Walked as the position writes, not below the value it leaves out; on a command the body is the class's,
@@ -430,11 +426,13 @@ class UnwrittenReadsModelTest {
             KeptAtMain.OWN_SUBTYPES to listOf(
                 Row(UrPaid::class.java, WOW_JSON, emptyList(), listOf("card<UrVisa>.cvv, a constructor parameter of UrVisa")),
             ),
-            // A `@JsonValue` returning a bean, whose `Knock` reads a parameter no getter writes: nothing below it.
+            // A `@JsonValue` returning a bean, and a getter's converter writing a `Knock` as a map, whose `Knock` reads a
+            // parameter no getter writes: nothing below either.
             KeptAtMain.DECLARED_VALUES to Writer.entries.flatMap {
                 listOf(
                     Row(UrValued::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
                     Row(UrHoldsValued::class.java, it, listOf("valued.knock.pin, $KNOCK"), emptyList()),
+                    Row(UrHoldsConverted::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
                 )
             },
         )
