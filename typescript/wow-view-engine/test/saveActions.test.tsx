@@ -32,7 +32,7 @@ import {
   type ViewPermissions,
 } from '../src/index.js';
 import { useSaveCommands, useViewRuntime } from '../src/react/index.js';
-import { MessagesProvider, zhCN } from '../src/ui/index.js';
+import { MessagesProvider, ViewHost, zhCN } from '../src/ui/index.js';
 import { DataWorkbench } from '../src/ui/DataWorkbench.js';
 import type { SaveActionsProps } from '../src/ui/workbench/SaveActions.js';
 import { ViewHeader } from '../src/ui/workbench/ViewHeader.js';
@@ -852,6 +852,82 @@ describe('WriteOutcome', () => {
       'create',
     );
     expect(screen.queryByText('Someone else saved this view first')).toBeNull();
+  });
+
+  /**
+   * #8104: the conflict is let go through the engine the commands were
+   * built on. A host's header under a `ViewHost` of another engine read the
+   * conflict back from that one, found nothing, and left it in the commands'
+   * ledger for the session.
+   */
+  it('settles the write the copy came out of through the commands’ own engine, under a host of another engine', async () => {
+    const { engine, store } = setup();
+    const runtime = await engine.open('orders-1');
+    render(
+      <ViewHost engine={setup().engine}>
+        <Harness engine={engine} runtime={runtime} />
+      </ViewHost>,
+    );
+    await store.save('orders-1', recordConfig({ pageSize: 30 }), '1', {
+      requestId: 'other',
+    });
+    editIt(runtime);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Someone else saved this view first');
+    vi.spyOn(store, 'create').mockRejectedValueOnce(new Error('socket closed'));
+
+    await clickWhenEnabled('Save my copy');
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Create view' }),
+    );
+
+    await screen.findByText(/got no answer; it may already have gone through/);
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(1));
+    expect([...engine.pendingWrites().values()][0].payload.action).toBe(
+      'create',
+    );
+  });
+
+  /**
+   * #8104: only a copy lets the conflict go. A dialog closed without one
+   * leaves it the user's, however the band moves on afterwards.
+   */
+  it('lets nothing go for a copy dialog closed without a copy, as a later save takes the band', async () => {
+    const { engine, runtime } = await conflicted();
+    const [conflict] = engine.pendingWrites().values();
+
+    await clickWhenEnabled('Save my copy');
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // Saved again against the same baseline (the host's own save; the
+    // header's waits on the conflict): another conflict, under a new
+    // request, takes the band.
+    editIt(runtime, 26);
+    await act(async () => {
+      await engine.save(runtime).catch(() => null);
+    });
+    await waitFor(() =>
+      expect(runtime.getSnapshot().write?.requestId).not.toBe(
+        conflict!.requestId,
+      ),
+    );
+
+    expect(runtime.getSnapshot().write?.kind).toBe('conflict');
+    expect(engine.pendingWrites().get(conflict!.requestId)).toBe(conflict);
+    expect(engine.pendingWrites().size).toBe(2);
+  });
+
+  it('lets nothing go when the header is taken down while its copy dialog is open', async () => {
+    const { engine } = await conflicted();
+    const [conflict] = engine.pendingWrites().values();
+    await clickWhenEnabled('Save my copy');
+    await screen.findByRole('dialog');
+
+    cleanup();
+
+    expect([...engine.pendingWrites().values()]).toEqual([conflict]);
   });
 
   /**
