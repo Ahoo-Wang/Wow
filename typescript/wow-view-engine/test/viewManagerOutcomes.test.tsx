@@ -84,6 +84,72 @@ describe('ViewManager outcomes', () => {
     expect((await store.get('orders-1')).title).toBe('Renamed');
   });
 
+  it('keeps a conflict on its row while its Keep mine is out (#8104)', async () => {
+    const { engine, store } = setup();
+    await manage(engine);
+    await store.rename('orders-1', 'Theirs', '1', { requestId: 'other' });
+    fireEvent.click(
+      within(row('Mine')).getByRole('button', { name: 'Rename' }),
+    );
+    renameTo('Renamed');
+    const conflicted = await screen.findByText(
+      'Someone else saved this view first',
+    );
+    const line = conflicted.closest<HTMLElement>(
+      '[data-slot="view-manager-row"]',
+    )!;
+    // The overwrite is slow to answer.
+    const held = deferred<void>();
+    const rename = store.rename.bind(store);
+    vi.spyOn(store, 'rename').mockImplementationOnce(async (...args) => {
+      await held.promise;
+      return rename(...args);
+    });
+
+    fireEvent.click(within(line).getByRole('button', { name: 'Keep mine' }));
+
+    // The engine settles the conflict before it sends the overwrite; the
+    // row still says what the press answers until the answer comes.
+    await act(async () => {});
+    expect(
+      within(line).getByText('Someone else saved this view first'),
+    ).toBeTruthy();
+    held.resolve();
+    await landed(store);
+    expect((await store.get('orders-1')).title).toBe('Renamed');
+  });
+
+  it('keeps a preference conflict on its line while its Keep mine is out (#8104)', async () => {
+    const { engine, store } = setup();
+    await manage(engine);
+    await store.setPreferences(
+      'orders',
+      { order: ['orders-2'], defaultInstanceId: null, revision: '0' },
+      { requestId: 'other' },
+    );
+    fireEvent.keyDown(handle('Mine'), { key: 'ArrowDown' });
+    await screen.findByText('Someone else saved this view first');
+    const held = deferred<void>();
+    const put = store.setPreferences.bind(store);
+    vi.spyOn(store, 'setPreferences').mockImplementationOnce(
+      async (...args) => {
+        await held.promise;
+        return put(...args);
+      },
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
+
+    await act(async () => {});
+    expect(screen.getByText('Someone else saved this view first')).toBeTruthy();
+    held.resolve();
+    await waitFor(() =>
+      expect(
+        screen.queryByText('Someone else saved this view first'),
+      ).toBeNull(),
+    );
+  });
+
   it('reloads the list rather than replaying a preference conflict', async () => {
     const { engine, store } = setup();
     await manage(engine);
