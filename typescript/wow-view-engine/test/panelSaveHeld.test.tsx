@@ -321,6 +321,29 @@ describe('a panel’s save dialog holding an unknown (#8104)', () => {
   });
 });
 
+describe('a panel’s save dialog whose unknown is settled elsewhere (#8104)', () => {
+  it('no longer says the create got no answer once the ledger does not hold it', async () => {
+    const { user, dialog, engine, view } = await opened(['lost']);
+    await submit(user, dialog);
+    await within(dialog).findByRole('button', { name: 'Try again' });
+    const [unknown] = unknowns(engine);
+
+    // The host settles it through the engine, and draws the board again.
+    act(() => engine.abandonWrite({ id: unknown!.requestId }));
+    view.rerender(
+      <DashboardWorkbench
+        engine={engine}
+        definitionId="overview"
+        instanceId="board"
+      />,
+    );
+
+    expect(engine.pendingWrites().size).toBe(0);
+    expect(within(dialog).queryByRole('button', { name: 'Try again' })).toBeNull();
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+});
+
 describe('what a dialog it cannot refuse leaves in the ledger (#8104 left-over)', () => {
   const leftOver = (engine: ViewEngine) => {
     const [state] = unknowns(engine);

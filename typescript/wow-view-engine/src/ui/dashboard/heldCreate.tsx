@@ -23,6 +23,9 @@ import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import type { Saving } from './building.js';
 import { HeldWrite } from '../workbench/HeldWrite.js';
 
+/** What a dialog's save says its failure under (`toIssue`). */
+export const SAVE_FAILED = 'view.save.failed';
+
 /**
  * The one outcome a panel's 另存为视图 or 复制…并替换 dialog sent, which it
  * settles before it closes (#8104).
@@ -93,7 +96,7 @@ export function useHeldCreate(
             if (refused) sent(saidSaved.current)(failure.state);
             setSaving({
               pending: false,
-              error: refused ? toIssue(failure, 'view.save.failed') : null,
+              error: refused ? toIssue(failure, SAVE_FAILED) : null,
             });
             if (answer !== 'landed') return;
             setHeldId(null);
@@ -106,5 +109,11 @@ export function useHeldCreate(
         </p>
       </div>
     ) : undefined;
-  return { saving, setSaving, holding, sent, heldLine };
+  // The sentence of an `unknown` is said only while the ledger holds that
+  // create: settled through another entrance, it is over (#8104).
+  const said =
+    !holding && saving.error?.code === `${SAVE_FAILED}.unknown`
+      ? { ...saving, error: null }
+      : saving;
+  return { saving: said, setSaving, holding, sent, heldLine };
 }

@@ -28,7 +28,7 @@ import {
   type ViewEngine,
   type WriteState,
 } from '../../runtime/index.js';
-import { useHeldCreate } from './heldCreate.js';
+import { SAVE_FAILED, useHeldCreate } from './heldCreate.js';
 import { panelNames } from './DashboardPanelCard.js';
 import type { MessageFormatters } from '../kit/MessagesProvider.js';
 import { SaveAsDialog } from '../workbench/SaveAsDialog.js';
@@ -346,7 +346,7 @@ async function saveWith<T>(
     return instance;
   } catch (error) {
     if (isViewWriteError(error)) sent(saved)(error.state);
-    setSaving({ pending: false, error: toIssue(error, 'view.save.failed') });
+    setSaving({ pending: false, error: toIssue(error, SAVE_FAILED) });
     return null;
   }
 }
