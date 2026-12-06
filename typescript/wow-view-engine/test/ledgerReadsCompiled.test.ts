@@ -28,10 +28,15 @@
  *
  * CI runs the suite without the compiler (`--mode compiled` is a local
  * check), so this suite compiles the sources itself, with the plugin and the
- * preset the build uses, and reads what came out. A read the compiler or the
- * source check cannot see as a render's — one in a `useCallback` the render
- * calls, under a name nothing follows — is held by a list: outside the
- * runtime only the named handlers and the hook reach the ledger at all.
+ * preset the build uses, and reads what came out. It is a spelling guard: it
+ * knows the shapes a read has taken here — `pendingWrites` read off anything,
+ * `ledgerOf` named or imported under any name, a helper that reads called
+ * bare or under an import alias, a `useCallback` or a `useMemo` the render
+ * calls, a runner's check (`drawnIsHeld`) called by the render it was handed
+ * to — and lists the handlers outside the runtime that reach the ledger. A
+ * shape it does not know (a reader handed through a context, a namespace
+ * import) passes it. What holds the rule is the whole suite run under the
+ * compiler, `--mode compiled` (see #8205).
  */
 
 import babel from '@rolldown/plugin-babel';
@@ -142,12 +147,36 @@ function ownCalls(body: ts.Node): ts.CallExpression[] {
   return calls;
 }
 
-/** The name a call's callee is known by: `f(…)` → `f`, `a.b.f(…)` → `.f`. */
+/**
+ * The name a call's callee is known by: `f(…)` → `f`, `a.b.f(…)` → `.f`. A
+ * name imported under another is known by the one it was imported as:
+ * `import { letGo as drop }` makes `drop(…)` → `letGo`.
+ */
 function calleeName(call: ts.CallExpression): string | null {
   const callee = call.expression;
-  if (ts.isIdentifier(callee)) return callee.text;
+  if (ts.isIdentifier(callee))
+    return importedAs(callee.getSourceFile()).get(callee.text) ?? callee.text;
   if (ts.isPropertyAccessExpression(callee)) return `.${callee.name.text}`;
   return null;
+}
+
+const ALIASES = new WeakMap<ts.SourceFile, Map<string, string>>();
+
+/** Each name `file` imports under another, by the name it uses: `drop` → `letGo`. */
+function importedAs(file: ts.SourceFile): Map<string, string> {
+  let aliases = ALIASES.get(file);
+  if (aliases) return aliases;
+  aliases = new Map();
+  for (const statement of file.statements) {
+    const bindings = ts.isImportDeclaration(statement)
+      ? statement.importClause?.namedBindings
+      : undefined;
+    if (bindings && ts.isNamedImports(bindings))
+      for (const { name, propertyName } of bindings.elements)
+        if (propertyName) aliases.set(name.text, propertyName.text);
+  }
+  ALIASES.set(file, aliases);
+  return aliases;
 }
 
 /**
@@ -322,8 +351,11 @@ function renderReads(
   for (const [name, fn] of functionsOf(file)) {
     if (!fn.body) continue;
     const calls = ownCalls(fn.body);
-    // The compiler opens every function it compiled with `const $ = c(n)`.
-    if (!calls.some(call => calleeName(call) === cache)) continue;
+    // The compiler opens every function it compiled with `const $ = c(n)`,
+    // under the local name it imported `c` as.
+    const opens = (call: ts.CallExpression) =>
+      ts.isIdentifier(call.expression) && call.expression.text === cache;
+    if (!calls.some(opens)) continue;
     compiled.push(name);
     for (const call of calls) {
       const callee = calleeName(call);
@@ -354,11 +386,18 @@ function siteOf(node: ts.Node): string {
 
 /**
  * Every place in `file` that reaches the ledger: a `pendingWrites` read off
- * anything, however it is spelt, or `ledgerOf` named.
+ * anything, however it is spelt, `ledgerOf` named, or `ledgerOf` imported,
+ * under its own name or another.
  */
 function ledgerSites(file: ts.SourceFile): string[] {
   const found: string[] = [];
+  const at = relative(SRC, file.fileName);
   const visit = (node: ts.Node): void => {
+    if (
+      ts.isImportSpecifier(node) &&
+      (node.propertyName ?? node.name).text === 'ledgerOf'
+    )
+      found.push(`${at}: import ledgerOf`);
     const reaches =
       (ts.isPropertyAccessExpression(node) &&
         node.name.text === 'pendingWrites') ||
@@ -370,7 +409,7 @@ function ledgerSites(file: ts.SourceFile): string[] {
       (ts.isIdentifier(node) &&
         node.text === 'ledgerOf' &&
         !ts.isImportSpecifier(node.parent));
-    if (reaches) found.push(`${relative(SRC, file.fileName)}: ${siteOf(node)}`);
+    if (reaches) found.push(`${at}: ${siteOf(node)}`);
     ts.forEachChild(node, visit);
   };
   visit(file);
@@ -394,10 +433,18 @@ function allSources(dir: string): string[] {
  * `useMemo` a render calls included, is a render the compiler may draw from
  * a ledger long moved: it goes through the hook instead.
  */
+/**
+ * The checks a hook hands out that answer from the ledger as it is now, for
+ * a handler: a render that calls one, bare or off what the hook returned, is
+ * a read like any other.
+ */
+const HANDED_OUT = ['drawnIsHeld', '.drawnIsHeld'];
+
 const LEDGER_SITES = [
   'react/commandProgress.ts: shownFirst',
   'react/manager/useCommandRunner.ts: useCommandRunner > execute',
   'react/manager/useCommandRunner.ts: useCommandRunner > held',
+  'react/pendingWrites.ts: import ledgerOf',
   'react/pendingWrites.ts: unreached',
   'react/pendingWrites.ts: usePendingWrites',
   'react/useSaveCommands.ts: useOwnSaveCommands > abandon',
@@ -450,10 +497,12 @@ describe('the ledger as the published bundle draws it (#8104)', () => {
     const readers = ledgerReaders(
       files.map(({ path, code }) => parse(code, path)),
       true,
+      new Set(HANDED_OUT),
     );
     // The UI's files that read the ledger or call what does.
+    const named = [...readers].map(name => name.replace(/^\./, ''));
     const mention = new RegExp(
-      `\\b(?:${['pendingWrites', ...readers].join('|')})\\b`,
+      `\\b(?:${['pendingWrites', ...named].join('|')})\\b`,
     );
     const ui = files.filter(
       ({ path, code }) =>
@@ -492,6 +541,37 @@ describe('the ledger as the published bundle draws it (#8104)', () => {
       .flatMap(path => ledgerSites(parse(readFileSync(path, 'utf8'), path)));
 
     expect([...new Set(sites)].sort()).toEqual(LEDGER_SITES);
+  });
+
+  it('names an import of ledgerOf, and a reader called under another name', () => {
+    // Reader 10's shapes (R10-1): `ledgerOf` and a helper that reads,
+    // imported under other names, and a runner's check called by a render.
+    const id = join(SRC, 'ui/fixture-alias-read.tsx');
+    const code = `
+      import { ledgerOf as lo } from '../runtime/ledgerFeed.js';
+      import { letGo as drop } from '../react/writes.js';
+      export function useHeld(engine, id, runner, state) {
+        const { drawnIsHeld } = runner;
+        return [lo(engine), drop(engine, id), drawnIsHeld(id, state),
+          runner.drawnIsHeld(id, state)];
+      }
+    `;
+
+    expect(ledgerSites(parse(code, id))).toEqual([
+      'ui/fixture-alias-read.tsx: import ledgerOf',
+    ]);
+    expect(
+      sourceRenderReads(
+        code,
+        id,
+        new Set(['ledgerOf', 'letGo', ...HANDED_OUT]),
+      ).map(({ call }) => call),
+    ).toEqual([
+      'lo(engine)',
+      'drop(engine, id)',
+      'drawnIsHeld(id, state)',
+      'runner.drawnIsHeld(id, state)',
+    ]);
   });
 
   it('names a read a render makes through a useCallback or a useMemo by where it is', () => {

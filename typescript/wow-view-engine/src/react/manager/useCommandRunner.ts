@@ -21,7 +21,7 @@
  * outcome the row can render.
  */
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useReducer, useRef, useState } from 'react';
 import type {
   ViewEngine,
   WritePayload,
@@ -244,12 +244,12 @@ interface CommandRunner {
   /** The key of the write in flight, or null. */
   pending: string | null;
   /**
-   * The outcome a command would be landing on, or null when the state on
-   * hand was raised under other inputs and says nothing about this key. It is
-   * read between renders, so a queued command sees what the one ahead of it
-   * recorded.
+   * Whether the outcome under `key` is still `state` as the ledger holds it
+   * now, for a press that acts on what a row drew; on any other it draws the
+   * row again. A handler's check, run after the render: a render calls it
+   * never, and draws `outcomes` instead (#8104).
    */
-  held(key: string): Outcome | null;
+  drawnIsHeld(key: string, state: WriteState): boolean;
   /** Records an outcome under a key, or drops the one it holds. */
   record(key: string, outcome: Outcome | null): void;
   /** Whether something raised elsewhere was raised under these same inputs. */
@@ -323,6 +323,20 @@ export function useCommandRunner(
       );
     },
     [definitionId, engine],
+  );
+
+  // Nothing subscribes to the ledger, so what a row draws may be a render
+  // old: another entrance may have settled its write, or retried it into
+  // another answer, since (#8104). A recovery acts only on the very state
+  // the ledger holds for the key now; on any other it draws the row again.
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const drawnIsHeld = useCallback(
+    (key: string, state: WriteState): boolean => {
+      if (held(key)?.state === state) return true;
+      redraw();
+      return false;
+    },
+    [held],
   );
 
   const execute = useCallback(
@@ -418,7 +432,7 @@ export function useCommandRunner(
     run,
     outcomes: own.outcomes,
     pending: own.pending,
-    held,
+    drawnIsHeld,
     record,
     owns,
   };
