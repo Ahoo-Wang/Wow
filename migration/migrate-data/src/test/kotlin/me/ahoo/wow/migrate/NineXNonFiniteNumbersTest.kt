@@ -103,7 +103,7 @@ internal class NineXNonFiniteNumbersTest : MigrateDataFixtures() {
         reading.amount.compareTo(if (row.finite) 0.0 else row.stored.toDouble()).assert().isZero()
         if (row.finite) {
             val paid = EventCodec().decode(NineXExample.orderModel, record)
-            paid.toString().assert().contains("amount=${row.written}")
+            paid.toString().assert().contains("amount=${row.written},")
         } else {
             assertThrows<RuntimeException> { EventCodec().decode(NineXExample.orderModel, record) }
         }
@@ -151,7 +151,6 @@ internal class NineXNonFiniteNumbersTest : MigrateDataFixtures() {
         private const val INSTANCE = "order-non-finite"
         private const val PAID_VERSION = 3
         private const val SIGNALLING_NAN = 0x7E00000000000000L
-        private const val NON_CANONICAL = 0x3041FFFFFFFFFFFFL
 
         private fun nan(name: String, stored: Decimal128) =
             Row(name, stored, { it.isDouble && it.doubleValue().isNaN() }, "\"NaN\"")
@@ -179,8 +178,6 @@ internal class NineXNonFiniteNumbersTest : MigrateDataFixtures() {
             zero("-0.00", Decimal128.parse("-0.00"), "0.00"),
             zero("-0", Decimal128.NEGATIVE_ZERO, "0"),
             zero("-0E+3", Decimal128.parse("-0E+3"), "0E+3"),
-            // A coefficient past 34 digits, 2^113 - 1, is not canonical: IEEE 754 reads it as zero.
-            zero("a coefficient past 34 digits", Decimal128.fromIEEE754BIDEncoding(NON_CANONICAL, -1), "0"),
         ).map { Arguments.of(it) }
     }
 }

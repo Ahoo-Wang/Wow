@@ -21,7 +21,6 @@ import org.bson.types.ObjectId
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.JsonNodeFactory
 import java.math.BigDecimal
-import java.math.BigInteger
 import java.util.Date
 
 /**
@@ -58,9 +57,8 @@ internal object NineXBson {
     }
 
     /**
-     * [value] as the number IEEE 754 reads it: NaN and the infinities as the doubles they are, any other as an exact
-     * decimal, its scale kept. A coefficient past 34 digits is not canonical and reads as zero, which the driver's
-     * `bigDecimalValue` does not do.
+     * [value] as a number: NaN and the infinities as the doubles they are, any other as the exact decimal the driver
+     * reads, its scale kept, as 9.x read it through the same driver.
      */
     private fun decimalNode(value: Decimal128): JsonNode {
         if (value.isNaN || value.isInfinite) {
@@ -68,19 +66,12 @@ internal object NineXBson {
         }
         // `BigDecimal` has no negative zero, which `bigDecimalValue` refuses: `-0.00` reads as its text, `0.00`.
         val decimal = if (value.isNegative) BigDecimal(value.toString()) else value.bigDecimalValue()
-        return NODES.numberNode(
-            if (decimal.unscaledValue().abs() > MAX_COEFFICIENT) BigDecimal.valueOf(0, decimal.scale()) else decimal
-        )
+        return NODES.numberNode(decimal)
     }
 
-    /** The largest coefficient of a canonical `Decimal128`: 34 nines. */
-    private val MAX_COEFFICIENT: BigInteger = BigInteger.TEN.pow(DECIMAL128_DIGITS) - BigInteger.ONE
-
-    private const val DECIMAL128_DIGITS = 34
-
     /**
-     * [node] as the BSON value 9.x writes for it: a decimal as an exact `Decimal128`. It reads back through [toNode] as
-     * the same number for every node V10's JSON holds, where a NaN or an infinity is a string.
+     * [node] as the BSON value 9.x writes for it: a decimal as an exact `Decimal128`. A number `Decimal128` holds reads
+     * back through [toNode] as the same number; V10's JSON holds a NaN or an infinity as a string.
      */
     fun bsonOf(node: JsonNode): Any? = when {
         node.isObject -> Document().also { document ->
