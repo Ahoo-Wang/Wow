@@ -12,30 +12,51 @@
  */
 
 import { createContext, useContext } from 'react';
+import type { Issue } from '../../model/index.js';
 import { EngineContext } from '../../react/engineContext.js';
 import type { ViewEngine } from '../../runtime/index.js';
 
 /**
- * The engine a workbench draws, for the dialogs under it that read their own
- * outcomes from its write ledger (#8104). Private to `/ui`: `EngineContext`
- * is what `useEngine()` answers a host's own component with, and a workbench
- * given an `engine` prop does not change that answer.
+ * What the dialogs that read their own outcomes from the engine's write
+ * ledger (#8104) find above them. Private to `/ui`, and one context nested
+ * twice: a workbench provides the engine it draws, with no view; a
+ * `ViewHeader` provides it again with the saved view it stands for. A
+ * workbench given an `engine` prop leaves `EngineContext` — what `useEngine()`
+ * answers a host's own component with — as it was.
  */
-export const WorkbenchEngineContext = createContext<ViewEngine | undefined>(
-  undefined,
-);
+export interface InReach {
+  engine: ViewEngine | undefined;
+  viewId: string | null;
+  /**
+   * Told by a dialog that answered what the header's add failure was about —
+   * retried to its landing or abandoned — so the header stops saying it.
+   */
+  answered(failure: Issue): void;
+}
 
-/** The saved view a header stands for, for the same dialogs. */
-export const HeaderViewContext = createContext<string | null>(null);
+/** No header to tell: a workbench's own, and outside every header. */
+const NO_HEADER = () => {};
+
+/** What a workbench provides: its engine, with no view. */
+export function workbenchReach(engine: ViewEngine): InReach {
+  return { engine, viewId: null, answered: NO_HEADER };
+}
+
+export const InReachContext = createContext<InReach>({
+  engine: undefined,
+  viewId: null,
+  answered: NO_HEADER,
+});
 
 /**
- * The engine a dialog may read its held writes from: the workbench's, else a
- * `ViewHost`'s, else none — a hand-built header outside both, which then draws
- * what `main` drew and leaves the host its `pendingWrites()`, `retryWrite` and
- * `abandonWrite`. Never throws, unlike `useEngine()`.
+ * The engine a header's dialogs may read held writes from: the workbench's,
+ * else a `ViewHost`'s, else none — a hand-built header outside both, whose
+ * dialog then draws what `main` drew and leaves the host its
+ * `pendingWrites()`, `retryWrite` and `abandonWrite`. Never throws, unlike
+ * `useEngine()`.
  */
 export function useEngineInReach(): ViewEngine | undefined {
-  const own = useContext(WorkbenchEngineContext);
+  const own = useContext(InReachContext).engine;
   const host = useContext(EngineContext);
   return own ?? host;
 }

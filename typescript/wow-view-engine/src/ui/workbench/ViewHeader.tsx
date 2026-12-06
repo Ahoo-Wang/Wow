@@ -14,6 +14,7 @@
 import {
   useCallback,
   useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -22,6 +23,7 @@ import {
 import {
   audienceOf,
   isSystemScope,
+  type Issue,
   type ViewConfig,
   type ViewKind,
 } from '../../model/index.js';
@@ -45,7 +47,7 @@ import { Tooltip, TooltipTrigger } from '../components/tooltip.js';
 import { AlertDialogContent, TooltipContent } from '../kit/popups.js';
 import { SaveActions, UnsavedMark } from './SaveActions.js';
 import { WriteOutcome, type ViewWriteCallbacks } from './WriteOutcome.js';
-import { HeaderViewContext } from './engineInReach.js';
+import { InReachContext, useEngineInReach } from './engineInReach.js';
 import { TEXT_UI } from '../kit/layout.js';
 
 /**
@@ -183,6 +185,20 @@ export function ViewHeader({
     },
     [titleRef],
   );
+  // The dialogs under the commands read their own outcomes from the engine's
+  // ledger, for the saved view this bar stands for (#8104). One a dialog
+  // answered there is no longer this bar's to say.
+  const engine = useEngineInReach();
+  const viewId = state?.saved?.id ?? null;
+  const [answered, setAnswered] = useState<Issue | null>(null);
+  const inReach = useMemo(
+    () => ({ engine, viewId, answered: setAnswered }),
+    [engine, viewId],
+  );
+  const said =
+    answered !== null && commands.state.error === answered
+      ? { ...commands, state: { ...commands.state, error: null } }
+      : commands;
   if (!state) return null;
 
   // Preflight leaves a heading at the size and weight of the text around it,
@@ -382,9 +398,7 @@ export function ViewHeader({
           )}
 
           {!commitElsewhere && (
-            // The saved view goes to the dialogs under the commands that read
-            // their own outcomes from the engine's ledger (#8104).
-            <HeaderViewContext.Provider value={state.saved?.id ?? null}>
+            <InReachContext.Provider value={inReach}>
               <SaveActions
                 commands={commands}
                 title={state.title}
@@ -394,7 +408,7 @@ export function ViewHeader({
                 // place is saved there (D32): read, the bar offers a copy.
                 copyWhenClean={builds}
               />
-            </HeaderViewContext.Provider>
+            </InReachContext.Provider>
           )}
         </div>
 
@@ -436,7 +450,7 @@ export function ViewHeader({
       />
 
       <WriteOutcome
-        commands={commands}
+        commands={said}
         title={state.title}
         onSaved={onSaved}
         onCreated={onCreated}

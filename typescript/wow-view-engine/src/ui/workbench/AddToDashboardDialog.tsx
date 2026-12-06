@@ -16,6 +16,7 @@ import {
   useContext,
   useEffect,
   useReducer,
+  useRef,
   useState,
 } from 'react';
 import { isViewPanel } from '../../dashboard/panels.js';
@@ -35,8 +36,8 @@ import {
 import { Spinner } from '../components/spinner.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { DialogContent } from '../kit/popups.js';
-import { HeaderViewContext, useEngineInReach } from './engineInReach.js';
-import { HeldWrite } from './HeldWrite.js';
+import { InReachContext } from './engineInReach.js';
+import { HeldWrite, type HeldAnswer } from './HeldWrite.js';
 
 /** A definite answer this opening drew and let go: its sentence alone. */
 interface Drawn {
@@ -45,6 +46,9 @@ interface Drawn {
 }
 
 const NO_DRAWN: ReadonlyMap<string, readonly Drawn[]> = new Map();
+
+/** What the header says of an add left `unknown` (`toIssue`). */
+const ADD_UNKNOWN = 'view.addToDashboard.failed.unknown';
 
 /**
  * Every unsettled add of `viewId`, board by board, as the ledger holds it now.
@@ -80,14 +84,13 @@ interface HeldRow {
  * The view's adds the ledger holds, board by board, for an opening of the
  * dialog (#8104). The ledger is read at each render and nothing subscribes to
  * it: a render follows the opening and each of the dialog's own actions. A
- * definite answer drawn on a listed board is let go in the effect after the
- * commit that drew it, and only its sentence is kept, for this opening. An
- * `unknown` is never copied.
+ * definite answer drawn — on a listed board or on one the list no longer
+ * offers — is let go in the effect after the commit that drew it, and only
+ * its sentence is kept, for this opening. An `unknown` is never copied.
  */
 function useHeldAdds(open: boolean, boards: readonly DashboardChoice[] | null) {
   const messages = useViewMessages();
-  const engine = useEngineInReach();
-  const viewId = useContext(HeaderViewContext);
+  const { engine, viewId } = useContext(InReachContext);
   const [drawn, setDrawn] = useState(NO_DRAWN);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const [shown, setShown] = useState(open);
@@ -95,10 +98,11 @@ function useHeldAdds(open: boolean, boards: readonly DashboardChoice[] | null) {
     setShown(open);
     if (open) setDrawn(NO_DRAWN);
   }
-  const ledger = engine && viewId !== null ? engine : null;
+  const reach = engine && viewId !== null ? { engine, viewId } : null;
+  const ledger = reach?.engine ?? null;
   const held =
-    ledger && viewId !== null && open && boards !== null
-      ? heldAdds(ledger, viewId)
+    reach && open && boards !== null
+      ? heldAdds(reach.engine, reach.viewId)
       : null;
   // Asked only of a definite answer: an `unknown` is drawn by `HeldWrite`.
   const sentenceOf = useCallback(
@@ -110,13 +114,13 @@ function useHeldAdds(open: boolean, boards: readonly DashboardChoice[] | null) {
   );
 
   useEffect(() => {
-    if (!ledger || !held || !boards) return;
+    if (!ledger || !held) return;
     const said: [string, Drawn][] = [];
-    for (const board of boards)
-      for (const state of held.get(board.id) ?? []) {
+    for (const [boardId, states] of held)
+      for (const state of states) {
         if (blocksNewIntent(state)) continue;
         said.push([
-          board.id,
+          boardId,
           { requestId: state.requestId, sentence: sentenceOf(state) },
         ]);
         letGo(ledger, state);
@@ -132,7 +136,7 @@ function useHeldAdds(open: boolean, boards: readonly DashboardChoice[] | null) {
           next.set(boardId, [...(next.get(boardId) ?? []), one]);
       return next;
     });
-  }, [ledger, held, boards, sentenceOf]);
+  }, [ledger, held, sentenceOf]);
 
   const rowOf = (boardId: string): HeldRow => {
     const states = held?.get(boardId) ?? [];
@@ -158,7 +162,13 @@ function useHeldAdds(open: boolean, boards: readonly DashboardChoice[] | null) {
       next.delete(boardId);
       return next;
     });
-  return { ledger, rowOf, forget, redraw };
+  // Boards the list no longer offers — the reader lost them, their list
+  // failed, they were deleted — whose adds this opening still has to say.
+  const listed = new Set(boards?.map(board => board.id));
+  const unlisted = [...new Set([...(held?.keys() ?? []), ...drawn.keys()])]
+    .filter(id => !listed.has(id))
+    .map(id => ({ id, title: id, definitionId: '', definitionTitle: '' }));
+  return { ledger, rowOf, forget, redraw, unlisted };
 }
 
 /** One board: its button, and what the ledger holds for it. */
@@ -169,7 +179,6 @@ function BoardRow({
   ledger,
   adding,
   onAdd,
-  onLanded,
   onAnswered,
 }: {
   board: DashboardChoice;
@@ -177,22 +186,26 @@ function BoardRow({
   row: HeldRow;
   ledger: ViewEngine | null;
   adding: string | null;
-  onAdd(): void;
-  onLanded(): void;
-  onAnswered(): void;
+  /** Absent for a board the list no longer offers: nothing more goes on it. */
+  onAdd?: () => void;
+  onAnswered(answer: HeldAnswer): void;
 }) {
   const messages = useViewMessages();
   return (
     <li className="fve:flex fve:flex-col fve:gap-1" data-board={board.id}>
-      <Button
-        variant="outline"
-        className="fve:w-full fve:justify-start"
-        disabled={adding !== null || row.unknown !== undefined}
-        onClick={onAdd}
-      >
-        {adding === board.id && <Spinner />}
-        {name}
-      </Button>
+      {onAdd ? (
+        <Button
+          variant="outline"
+          className="fve:w-full fve:justify-start"
+          disabled={adding !== null || row.unknown !== undefined}
+          onClick={onAdd}
+        >
+          {adding === board.id && <Spinner />}
+          {name}
+        </Button>
+      ) : (
+        <span className="fve:text-sm">{name}</span>
+      )}
       {row.said.map(one => (
         <p
           key={one.requestId}
@@ -210,9 +223,7 @@ function BoardRow({
           confirm={messages.label('label.board-pick.abandon', {
             board: board.title,
           })}
-          onAnswered={answer =>
-            answer === 'landed' ? onLanded() : onAnswered()
-          }
+          onAnswered={onAnswered}
         />
       )}
     </li>
@@ -258,13 +269,21 @@ export function AddToDashboardDialog({
   // Each opening starts afresh — set while rendering, the way React has a
   // prop's change adjust state — and reads the boards anew.
   const [shown, setShown] = useState(open);
+  // Which opening a callback was made in: one from an opening closed since
+  // leaves the dialog now open alone.
+  const [opening, setOpening] = useState({});
   if (shown !== open) {
     setShown(open);
     if (open) {
       setBoards(null);
       setFailed(null);
+      setOpening({});
     }
   }
+  const live = useRef(opening);
+  useEffect(() => {
+    live.current = opening;
+  }, [opening]);
   useEffect(() => {
     if (!open) return;
     let live = true;
@@ -275,10 +294,16 @@ export function AddToDashboardDialog({
       live = false;
     };
   }, [open, read]);
-  const { ledger, rowOf, forget, redraw } = useHeldAdds(open, boards);
+  const { ledger, rowOf, forget, redraw, unlisted } = useHeldAdds(open, boards);
+  const { answered } = useContext(InReachContext);
 
+  // What a callback does to the dialog, from the opening it was made in; one
+  // closed since only redraws the dialog now open from the ledger.
+  const here = (act: () => void) =>
+    live.current === opening ? act() : redraw();
+  // Landed: said either way, and the dialog of its own opening closes.
   const landed = (board: DashboardChoice) => {
-    onOpenChange(false);
+    here(() => onOpenChange(false));
     onAdded(board);
   };
   const add = (board: DashboardChoice) => {
@@ -287,9 +312,18 @@ export function AddToDashboardDialog({
     forget(board.id);
     void commands.addToDashboard(board.id).then(saved => {
       setAdding(null);
-      if (!saved) return setFailed(board.id);
-      landed(board);
+      if (saved) landed(board);
+      else here(() => setFailed(board.id));
     });
+  };
+  // A held add retried or abandoned here: what the header said of it is
+  // answered, and the failure line below is over — the row says the rest.
+  const held = (board: DashboardChoice) => (answer: HeldAnswer) => {
+    const error = commands.state.error;
+    if (answer !== 'again' && error?.code === ADD_UNKNOWN) answered(error);
+    if (answer === 'landed') return landed(board);
+    here(() => setFailed(null));
+    redraw();
   };
   // A board is named with its definition where there is more than one.
   const several = new Set(boards?.map(board => board.definitionId)).size > 1;
@@ -323,7 +357,7 @@ export function AddToDashboardDialog({
             <Spinner />
             {messages.label('label.board-pick.loading')}
           </p>
-        ) : boards.length === 0 ? (
+        ) : boards.length + unlisted.length === 0 ? (
           <p className="fve:text-sm">
             {messages.label('label.board-pick.none')}
           </p>
@@ -348,8 +382,18 @@ export function AddToDashboardDialog({
                 ledger={ledger}
                 adding={adding}
                 onAdd={() => add(board)}
-                onLanded={() => landed(board)}
-                onAnswered={redraw}
+                onAnswered={held(board)}
+              />
+            ))}
+            {unlisted.map(board => (
+              <BoardRow
+                key={board.id}
+                board={board}
+                name={board.title}
+                row={rowOf(board.id)}
+                ledger={ledger}
+                adding={adding}
+                onAnswered={held(board)}
               />
             ))}
           </ul>

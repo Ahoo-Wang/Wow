@@ -913,7 +913,7 @@ src/
       MoreViewActions.tsx     — 「更多视图操作」 beside the save button (R2-98): 另存为, 设为共享／设为个人 for the open view, 放进仪表盘… (`AddToDashboardDialog`), and 复制链接 where a router puts the view in the address
       AddToDashboardDialog.tsx — 「放进仪表盘…」's dialog: the boards this reader may change, read as it opens; a press puts the open view on one, and a refusal is said in place; each board's unsettled add is read from the write ledger onto its row (#8104)
       HeldWrite.tsx           — An `unknown` a dialog sent, read from the ledger, with 重试 and 放弃 (confirmed) in place (#8104)
-      engineInReach.ts        — The `/ui`-private contexts the workbenches (engine) and `ViewHeader` (the saved view) provide to the dialogs that read their outcomes from the ledger (#8104); `useEngine()` is unchanged
+      engineInReach.ts        — The `/ui`-private context, nested twice, that the workbenches (their engine) and `ViewHeader` (the engine again, with the saved view) provide to the dialogs that read their outcomes from the ledger (#8104); `useEngine()` is unchanged
       SaveAsDialog.tsx        — What the create is: a copy of a saved view, the first save of one made from nothing, a board's own analysis promoted, or a personal view on a shared board copied for its readers (`share`, no audience asked); the system audience offered only where `createSystem` is granted (D81)
       ViewHeader.tsx          — Title bar: kind, audience, title, unsaved mark, save commands
       ViewList.tsx            — What this list is a list of — the definition's own title

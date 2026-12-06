@@ -29,7 +29,7 @@ import {
   useAddressedInstance,
 } from './workbench/address.js';
 import { useEngine } from '../react/engineContext.js';
-import { WorkbenchEngineContext } from './workbench/engineInReach.js';
+import { InReachContext, workbenchReach } from './workbench/engineInReach.js';
 import {
   useBindings,
   useRoutedNavigate,
@@ -226,12 +226,13 @@ export function DataWorkbench(props: DataWorkbenchProps) {
   const engine = useEngine(props.engine);
   // The dialogs under it read their own outcomes from this engine's ledger
   // (#8104); `useEngine()` answers a host's components as it did.
+  const inReach = useMemo(() => workbenchReach(engine), [engine]);
   return (
-    <WorkbenchEngineContext.Provider value={engine}>
+    <InReachContext.Provider value={inReach}>
       <StartingWords engine={engine}>
         <DataWorkbenchSurface {...props} />
       </StartingWords>
-    </WorkbenchEngineContext.Provider>
+    </InReachContext.Provider>
   );
 }
 

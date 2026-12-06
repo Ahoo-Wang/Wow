@@ -12,6 +12,7 @@
  */
 
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -24,9 +25,16 @@ import {
   MemoryViewStore,
   ViewEngine,
   ViewStoreError,
+  type AnyViewRuntime,
   type ViewInstance,
 } from '../src/index.js';
-import { DataWorkbench } from '../src/ui/index.js';
+import { useSaveCommands, useViewRuntime } from '../src/react/index.js';
+import {
+  DataWorkbench,
+  ViewHeader,
+  ViewHost,
+  ViewSurface,
+} from '../src/ui/index.js';
 import { AddToDashboardDialog } from '../src/ui/workbench/AddToDashboardDialog.js';
 import {
   dashboardConfig,
@@ -193,6 +201,8 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
       within(daily).queryByRole('button', { name: 'Try again' }),
     ).toBeNull();
     expect(button(dialog, 'Daily').disabled).toBe(false);
+    // Given up on, it is no failure to announce (R1-3).
+    expect(within(dialog).queryByRole('alert')).toBeNull();
   });
 
   it.each([
@@ -207,6 +217,13 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
       const { engine, answers } = engineWith();
       const { user, dialog, reopen } = await openDialog(engine);
       answers.push(answer);
+      // Let go only once its sentence is on screen.
+      const onScreen: boolean[] = [];
+      const abandon = engine.abandonWrite.bind(engine);
+      vi.spyOn(engine, 'abandonWrite').mockImplementation(target => {
+        onScreen.push(row(dialog, 'board-1').textContent!.includes(sentence));
+        abandon(target);
+      });
 
       await user.click(button(dialog, 'Daily'));
 
@@ -214,6 +231,7 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
         await within(row(dialog, 'board-1')).findByText(sentence),
       ).toBeTruthy();
       await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+      expect(onScreen).toEqual([true]);
       expect(within(row(dialog, 'board-1')).getByText(sentence)).toBeTruthy();
       expect(button(dialog, 'Daily').disabled).toBe(false);
 
@@ -299,6 +317,208 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
     );
     expect(button(dialog, 'Daily').disabled).toBe(false);
     expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+
+  it('redraws harmlessly when the add was settled elsewhere before an abandon', async () => {
+    const { engine, answers } = engineWith();
+    const { user, dialog } = await openDialog(engine);
+    answers.push('lost');
+    await user.click(button(dialog, 'Daily'));
+    const daily = row(dialog, 'board-1');
+    await user.click(
+      await within(daily).findByRole('button', { name: 'Abandon' }),
+    );
+    const [id] = [...engine.pendingWrites().keys()];
+    engine.abandonWrite({ id: id! });
+
+    await user.click(within(daily).getByRole('button', { name: 'Abandon' }));
+
+    expect(
+      within(daily).queryByRole('button', { name: 'Try again' }),
+    ).toBeNull();
+    expect(button(dialog, 'Daily').disabled).toBe(false);
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+
+  it.each([
+    ['a retry lands', 'Try again'],
+    ['it is abandoned', 'Abandon'],
+  ] as const)(
+    'no longer says in the header that the add failed once %s in the dialog',
+    async (_, press) => {
+      const { engine, answers } = engineWith();
+      const { user, dialog } = await openDialog(engine);
+      answers.push('lost');
+      await user.click(button(dialog, 'Daily'));
+      const daily = row(dialog, 'board-1');
+      await within(daily).findByRole('button', { name: press });
+      const header = document.querySelector<HTMLElement>(
+        '[data-slot="view-header-band"]',
+      )!;
+      expect(header.textContent).toContain(
+        'It could not be added to the dashboard.',
+      );
+
+      await user.click(within(daily).getByRole('button', { name: press }));
+      if (press === 'Abandon')
+        await user.click(within(daily).getByRole('button', { name: press }));
+
+      await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+      await waitFor(() =>
+        expect(header.textContent).not.toContain(
+          'It could not be added to the dashboard.',
+        ),
+      );
+    },
+  );
+
+  it('forgets what an earlier add to a board came to once a new one starts there', async () => {
+    const { engine, answers, release } = engineWith();
+    const { user, dialog } = await openDialog(engine);
+    const sentence =
+      'Someone else saved this dashboard first, so the view was not added. Try again.';
+    answers.push('conflict', 'hold');
+    await user.click(button(dialog, 'Daily'));
+    await within(row(dialog, 'board-1')).findByText(sentence);
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+
+    await user.click(button(dialog, 'Daily'));
+
+    await waitFor(() => expect(button(dialog, 'Daily').disabled).toBe(true));
+    expect(within(row(dialog, 'board-1')).queryByText(sentence)).toBeNull();
+    release();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('keeps a reopened dialog open when a retry from the closed opening lands', async () => {
+    const { engine, answers, release } = engineWith();
+    const { user, dialog, reopen } = await openDialog(engine);
+    answers.push('lost', 'hold');
+    await user.click(button(dialog, 'Daily'));
+    await user.click(
+      await within(row(dialog, 'board-1')).findByRole('button', {
+        name: 'Try again',
+      }),
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const again = await reopen();
+
+    release();
+
+    expect(await screen.findByText('Added to “Daily”')).toBeTruthy();
+    expect(engine.pendingWrites().size).toBe(0);
+    expect(screen.getByRole('dialog')).toBe(again);
+    await waitFor(() =>
+      expect(
+        within(row(again, 'board-1')).queryByRole('button', {
+          name: 'Try again',
+        }),
+      ).toBeNull(),
+    );
+  });
+
+  it('draws this view’s held adds on boards the list no longer offers, named by id', async () => {
+    const { engine, store, answers } = engineWith();
+    answers.push('forbidden', 'lost');
+    await engine.addToDashboard('board-2', 'orders-1').catch(() => null);
+    await engine.addToDashboard('board-2', 'orders-1').catch(() => null);
+    // The reader lost the board: the list leaves it out.
+    const list = store.list.bind(store);
+    vi.spyOn(store, 'list').mockImplementation(async (id, options) => {
+      const page = await list(id, options);
+      return {
+        ...page,
+        items: page.items.filter(item => item.id !== 'board-2'),
+      };
+    });
+
+    const { user, dialog } = await openDialog(engine);
+    const gone = row(dialog, 'board-2');
+
+    expect(within(dialog).queryByRole('button', { name: 'Weekly' })).toBeNull();
+    expect(gone.textContent).toContain('board-2');
+    expect(
+      await within(gone).findByText('You may not write to this view.'),
+    ).toBeTruthy();
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(1));
+    await user.click(within(gone).getByRole('button', { name: 'Abandon' }));
+    expect(
+      within(gone).getByText(/may already have landed on “board-2”/),
+    ).toBeTruthy();
+    await user.click(within(gone).getByRole('button', { name: 'Abandon' }));
+    expect(engine.pendingWrites().size).toBe(0);
+  });
+
+  it('draws nothing of a write that is not an add: a view’s own save, a rename', async () => {
+    const { engine, store, answers } = engineWith();
+    answers.push('conflict');
+    const other = await engine.open('orders-1');
+    act(() => other.edit({ pageSize: 44 }));
+    await engine.save(other).catch(() => null);
+    vi.spyOn(store, 'rename').mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'answer lost'),
+    );
+    await engine.rename('board-1', 'Renamed').catch(() => null);
+    expect(engine.pendingWrites().size).toBe(2);
+
+    const { dialog } = await openDialog(engine);
+
+    expect(
+      dialog.querySelector(
+        '[data-slot="write-outcome"], [data-slot="board-pick-answer"]',
+      ),
+    ).toBeNull();
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    expect(engine.pendingWrites().size).toBe(2);
+  });
+});
+
+/** A host's own header under `ViewHost`, with no workbench around it. */
+function HostHeader({
+  engine,
+  runtime,
+}: {
+  engine: ViewEngine;
+  runtime: AnyViewRuntime;
+}) {
+  const state = useViewRuntime(runtime);
+  const commands = useSaveCommands(engine, runtime);
+  return (
+    <ViewSurface>
+      <ViewHeader state={state} kind="record" commands={commands} />
+    </ViewSurface>
+  );
+}
+
+describe('放进仪表盘 under a host’s own header in ViewHost (#8104)', () => {
+  it('draws the held add from the host’s engine', async () => {
+    const { engine, answers } = engineWith();
+    answers.push('lost');
+    await engine.addToDashboard('board-1', 'orders-1').catch(() => null);
+    const runtime = await engine.open('orders-1');
+    const user = userEvent.setup();
+    render(
+      <ViewHost engine={engine}>
+        <HostHeader engine={engine} runtime={runtime} />
+      </ViewHost>,
+    );
+
+    await user.click(
+      await screen.findByRole('button', { name: 'More view actions' }),
+    );
+    await user.click(
+      await screen.findByRole('menuitem', { name: 'Add to dashboard…' }),
+    );
+    const dialog = await screen.findByRole('dialog');
+
+    expect(
+      await within(row(dialog, 'board-1')).findByRole('button', {
+        name: 'Try again',
+      }),
+    ).toBeTruthy();
   });
 });
 
