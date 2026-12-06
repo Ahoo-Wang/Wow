@@ -463,8 +463,9 @@ internal object UnwrittenReads {
          * What [owner], at [path], reads and the writer leaves out of [judged] (its class's object, or itself): each
          * property, and its any-setter's entries. Where [KeptAtMain.OWN_DECLARATIONS] keeps to its declared type (the
          * abstract type it is read as the class of, [declared], else its own), of what the type's own declaration holds,
-         * its any-setter's named by the type, and, where the class read as is another, as the type itself is read, and
-         * below the class an abstract type is read as, with what the type's writer writes.
+         * its any-setter's entries and a property no member reads named by the type, and, where the class read as is
+         * another, as the type itself is read, and below the class an abstract type is read as, with what the type's
+         * writer writes.
          */
         private fun unwritten(
             owner: Node.Object,
@@ -481,11 +482,13 @@ internal object UnwrittenReads {
                 writer.written(judged)
             } ?: return emptyList()
             if (!readsProperties(owner, own, declared)) return emptyList()
-            // An unwrapped value's properties are written in place, and its value is walked as any value's.
+            // An unwrapped value's properties are written in place, and its value is walked as any value's. One no member
+            // reads is named by the declared type where it keeps to it, as before.
+            val named = if (own != null) type else owner.type.rawClass
             val properties = owner.properties
                 .filter { it.read != null && it.name !in written && it.unwrapped == null }
                 .filter { own == null || readsOwn(own, it) }
-                .map { "${at(path, it.name)}, ${siteOf(owner, it)}" }
+                .map { "${at(path, it.name)}, ${siteOf(owner, it, named)}" }
             return properties + listOfNotNull(entriesOf(owner, own, type, path))
         }
 
@@ -521,11 +524,11 @@ internal object UnwrittenReads {
 
         /**
          * Where [owner]'s [property] is read: a constructor's parameter, a setter, a field, or a builder's property, of
-         * the class that declares the member reading it, or of [owner]'s class, whose reader reads it, where no member
-         * does (a creator property of the class's own value instantiator).
+         * the class that declares the member reading it, or of [named] where no member does (a creator property of the
+         * class's own value instantiator): [owner]'s class, whose reader reads it, or the declared type it is held to.
          */
-        private fun siteOf(owner: Node.Object, property: Node.Property): String {
-            val reading = (property.reading ?: property.declaring ?: owner.type.rawClass).name
+        private fun siteOf(owner: Node.Object, property: Node.Property, named: Class<*> = owner.type.rawClass): String {
+            val reading = (property.reading ?: property.declaring ?: named).name
             return when (property.read) {
                 Node.Read.BUILDER -> "a property of its builder $reading"
                 Node.Read.CREATOR -> "a constructor parameter of $reading"

@@ -187,6 +187,13 @@ class UnwrittenReadsCorpusAxesTest {
                 // A generic interface written as itself, whose class read as holds it over another argument: held to its
                 // own object, found by its type and its arguments.
                 Row(UcHoldsStaticBox::class.java, it, listOf("held.value.pin, $KNOCK")),
+                // A creator property no member reads, of the class read as's own instantiator: named by the declared
+                // type, as an any-setter's entries are (`STEP_4`).
+                Row(
+                    UcHoldsJavaInstantiated::class.java,
+                    it,
+                    listOf("held.extra, a constructor parameter of UcJavaInstantiatedHeld")
+                ),
             )
         } + listOf(
             // The built class's write-only getter of the name its builder reads: the body writes it, Wow's JSON does not.
@@ -256,13 +263,6 @@ class UnwrittenReadsCorpusAxesTest {
                     listOf("held.pin, a setter of UcIgnoredPin"),
                     listOf("held.code, a setter of UcIgnoredPinImpl"),
                 ),
-                // A creator property no member reads, of the class read as's own instantiator: named by that class.
-                Row(
-                    UcHoldsJavaInstantiated::class.java,
-                    it,
-                    listOf("held.extra, a constructor parameter of UcJavaInstantiatedHeld"),
-                    listOf("held.extra, a constructor parameter of UcJavaInstantiatedHeld\$Impl"),
-                ),
             )
         }
 
@@ -311,6 +311,13 @@ class UnwrittenReadsCorpusAxesTest {
                     ),
                     Row(UcHoldsPurseIgnored::class.java, it, emptyList(), emptyList()),
                     Row(UcHoldsLooseBoxes::class.java, it, emptyList(), emptyList()),
+                    // A creator property no member reads named by the class whose reader reads it, as an any-setter's.
+                    Row(
+                        UcHoldsJavaInstantiated::class.java,
+                        it,
+                        listOf("held.extra, a constructor parameter of UcJavaInstantiatedHeld"),
+                        listOf("held.extra, a constructor parameter of UcJavaInstantiatedHeld\$Impl")
+                    ),
                     Row(
                         UcHoldsLinkOuter::class.java,
                         it,
@@ -494,7 +501,8 @@ class UnwrittenReadsCorpusAxesTest {
             .held.pinLength().assert().isEqualTo(1)
         StateJson.mapper.readValue("""{"sku":"s","held":{"code":"c"}}""", UcHoldsIgnoredPin::class.java)
             .held.pinLength().assert().isEqualTo(1)
-        // The class read as's own instantiator reads `extra`, and Wow's JSON writes none of it.
+        // The class read as's own instantiator reads `extra`, and Wow's JSON writes none of it (named by that class at
+        // step 4).
         val read = """{"sku":"s","held":{"sku":"a","extra":"e"}}"""
         StateJson.mapper.readValue(read, UcHoldsJavaInstantiated::class.java).held.hasExtra().assert().isTrue()
         StateJson.mapper.writeValueAsString(UcHoldsJavaInstantiated("s", UcJavaInstantiatedHeld.Impl("a", "e")))
