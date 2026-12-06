@@ -74,7 +74,7 @@ class MongoLogAppenderTest : MongoLogFixtures() {
             // The driver refuses the oversized document as it reaches it, so the streams around it are appended
             // again, each alone: the last one's insert is refused once the first one committed.
             val context = MongoLogFixture.newContext()
-            val refused = MongoException(QUOTA_EXCEEDED, "refused")
+            val refused = wroteNothing()
             val client = faulty { document: Document, insert: () -> Unit ->
                 if (!document.containsKey(MongoEventLog.GAP) && document.toJson().contains("after")) throw refused
                 insert()
@@ -102,7 +102,7 @@ class MongoLogAppenderTest : MongoLogFixtures() {
     fun `a stream appended alone that the server refuses while nothing of the group committed is thrown`(): Unit =
         runBlocking {
             val context = MongoLogFixture.newContext()
-            val refused = MongoException(QUOTA_EXCEEDED, "refused")
+            val refused = wroteNothing()
             val client = faulty { document: Document, insert: () -> Unit ->
                 if (!document.containsKey(MongoEventLog.GAP) && document.toJson().contains("after")) throw refused
                 insert()
@@ -442,7 +442,7 @@ class MongoLogAppenderTest : MongoLogFixtures() {
         val client = faulty(many = { documents, insert ->
             if (refuse) {
                 refuse = false
-                throw MongoException(QUOTA_EXCEEDED, "refused")
+                throw wroteNothing()
             }
             insert(documents)
         })
@@ -453,21 +453,23 @@ class MongoLogAppenderTest : MongoLogFixtures() {
     }
 
     @Test
-    fun `an insert the server refuses, or any failure, is thrown with its sequence filled`(): Unit = runBlocking {
-        val context = MongoLogFixture.newContext()
-        val failures = ArrayDeque<RuntimeException>(
-            listOf(MongoException(QUOTA_EXCEEDED, "refused"), IllegalStateException("broken")),
-        )
-        val client = faulty { document: Document, insert: () -> Unit ->
-            if (!document.containsKey(MongoEventLog.GAP)) failures.removeFirstOrNull()?.let { throw it }
-            insert()
+    fun `an insert that wrote nothing is thrown, any other failure unknown, each with its sequence filled`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext()
+            val failures = ArrayDeque<RuntimeException>(
+                listOf(wroteNothing(), IllegalStateException("broken")),
+            )
+            val client = faulty { document: Document, insert: () -> Unit ->
+                if (!document.containsKey(MongoEventLog.GAP)) failures.removeFirstOrNull()?.let { throw it }
+                insert()
+            }
+            val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
+            assertThrownBy<MongoException> { runBlocking { log.append(group(context, "a").single().stream) } }
+            // Not the driver's, and nothing says it came before the send: main threw it (#8079).
+            log.append(group(context, "b").single().stream).assert().isInstanceOf(AppendOutcome.Unknown::class.java)
+            log.append(group(context, "c").single().stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            tailed(log, 1).single().stream.ref.id.assert().isEqualTo("c")
         }
-        val log = MongoEventLog(client, MongoLogFixture.DATABASE, context, 1).also { it.createSchema() }
-        assertThrownBy<MongoException> { runBlocking { log.append(group(context, "a").single().stream) } }
-        assertThrownBy<IllegalStateException> { runBlocking { log.append(group(context, "b").single().stream) } }
-        log.append(group(context, "c").single().stream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-        tailed(log, 1).single().stream.ref.id.assert().isEqualTo("c")
-    }
 
     @Test
     fun `a group member the server refuses alone is unknown or rejected, the others commit`(): Unit = runBlocking {

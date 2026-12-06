@@ -463,6 +463,31 @@ class KernelReservationTest {
         states.take(model.type.ref("t", "u-1"))!!.version.assert().isEqualTo(1)
     }
 
+    @Test
+    fun `an unknown append with an empty slot keeps its key pending, uncompensated, for a retry of its request`() =
+        runTest {
+            // #8079: a refusal a retry may have hidden an applied attempt behind (a grant missing, code 13) is unknown.
+            val refusing = object : EventLog by log {
+                override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
+                    AppendOutcome.Unknown(IllegalStateException("not authorized to insert"))
+            }
+            val user = model.type.ref("t", "u-1")
+            Kernel(refusing, reservations = reservations).execute(model, Command("c-1", "r-1", user, Register("ahoo")))
+                .assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+            // Not compensated: the hold stays pending until its time to live ends, and holds the key against others.
+            find("ahoo")!!.let {
+                it.owner.assert().isEqualTo(user)
+                it.confirmed.assert().isFalse()
+                it.expiresAt.assert().isNotNull()
+                it.holds.assert().hasSize(1)
+            }
+            (register("u-2", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
+            // The same request again, once the log takes it, reserves the key again as its owner and commits.
+            kernel.execute(model, Command("c-1", "r-1", user, Register("ahoo")))
+                .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            find("ahoo")!!.confirmed.assert().isTrue()
+        }
+
     /** A store whose [reserve] fails with [thrown], as a backend's does. */
     private fun failingWith(thrown: Exception) = object : ReservationStore by InMemoryReservationStore() {
         override suspend fun reserve(

@@ -125,22 +125,24 @@ class MongoGroupCarriedTest : MongoLogFixtures() {
         }
 
     @Test
-    fun `an insert the driver may have cut in batches, none of which landed, is thrown`(): Unit = runBlocking {
-        val context = MongoLogFixture.newContext()
-        val order = AggregateType(context, "order")
-        val log = splitting(context, landed = 0)
-        val group = listOf("a", "b", "c").map { Append.of(large(stream(it, 1, aggregate = order))) }
+    fun `an insert the driver may have cut in batches, none of which landed nor was applied, is thrown`(): Unit =
+        runBlocking {
+            // A failure that may hide an applied attempt answers each unknown instead (MongoAppendAppliedTest).
+            val context = MongoLogFixture.newContext()
+            val order = AggregateType(context, "order")
+            val log = splitting(context, landed = 0) { wroteNothing() }
+            val group = listOf("a", "b", "c").map { Append.of(large(stream(it, 1, aggregate = order))) }
 
-        assertThrownBy<MongoException> { runBlocking { log.appendAll(group) } }
-    }
+            assertThrownBy<MongoException> { runBlocking { log.appendAll(group) } }
+        }
 
     @Test
     fun `an insert the driver sends whole, which a failure refuses, is thrown without reading what landed`(): Unit =
         runBlocking {
-            // Under the gate the driver sends one batch: a failure, the server's or not, wrote none of it, so none is
-            // read back.
+            // Under the gate the driver sends one batch: a failure that surely applied none of it, the server's or not,
+            // is thrown, and none is read back. One that may hide an applied attempt is unknown (#8079).
             listOf<() -> RuntimeException>(
-                { MongoException(QUOTA_EXCEEDED, "refused") },
+                { wroteNothing() },
                 { IllegalStateException("state should be: open") },
             ).forEach { failure ->
                 val context = MongoLogFixture.newContext()
@@ -242,7 +244,8 @@ class MongoGroupCarriedTest : MongoLogFixtures() {
     @Test
     fun `a stream never sent behind one a failed round left without an outcome follows it`(): Unit = runBlocking {
         // B commits, X is refused (another node took it); the next round, A v1, C and D, past the gate, fails with
-        // none landed. A v2, never sent, is not unknown: it goes behind A v1, appended again alone.
+        // none landed and none applied. A v2, never sent, is not unknown: it goes behind A v1, appended again alone.
+        // A failure that may hide an applied attempt leaves that round unknown instead (MongoAppendAppliedTest).
         val context = MongoLogFixture.newContext()
         val order = AggregateType(context, "order")
         val other = MongoLogFixture.log(1, context)
@@ -252,7 +255,7 @@ class MongoGroupCarriedTest : MongoLogFixtures() {
                 runBlocking { other.append(stream("x", 1, aggregate = order)) }
                     .assert().isInstanceOf(AppendOutcome.Committed::class.java)
             } else if (documents.size > 1 && documents.none { it.containsKey(MongoEventLog.GAP) }) {
-                throw MongoException(QUOTA_EXCEEDED, "refused")
+                throw wroteNothing()
             }
             insert(documents)
         })

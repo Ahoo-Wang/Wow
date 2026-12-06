@@ -55,7 +55,9 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.bson.BsonDocument
 import org.bson.BsonInt32
 import org.bson.BsonMaximumSizeExceededException
+import org.bson.BsonSerializationException
 import org.bson.Document
+import org.bson.codecs.configuration.CodecConfigurationException
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -236,6 +238,35 @@ class MongoFailuresTest {
     }
 
     @Test
+    fun `only a failure that surely applied nothing is answered as having written nothing`() {
+        // #8079: a retry's answer hides the attempts before it, so the list is what surely wrote nothing.
+        val labelled = MongoException(UNAUTHORIZED, "not authorized").apply {
+            addLabel(MongoFailures.NO_WRITES_PERFORMED)
+        }
+        listOf(
+            labelled,
+            MongoException(BSON_OBJECT_TOO_LARGE, "BSONObj size is invalid"),
+            MongoException(MongoFailures.DOCUMENT_VALIDATION_FAILURE, "Document failed validation"),
+            BsonMaximumSizeExceededException("Payload document size is larger than maximum"),
+            CodecConfigurationException("Can't find a codec for class java.lang.Object."),
+            IllegalStateException("state should be: open"),
+            IllegalStateException("state should be: server session pool is open"),
+        ).forEach { MongoFailures.wroteNothing(it).assert().describedAs("$it").isTrue() }
+        listOf(
+            MongoException(UNAUTHORIZED, "not authorized"),
+            MongoNotPrimaryException(BsonDocument("code", BsonInt32(NOT_WRITABLE_PRIMARY)), address),
+            MongoNodeIsRecoveringException(BsonDocument("code", BsonInt32(SHUTDOWN_IN_PROGRESS)), address),
+            MongoException(WRITE_CONFLICT, "WriteConflict").apply { addLabel("RetryableWriteError") },
+            MongoSocketReadException("Prematurely reached end of stream", address),
+            MongoTimeoutException("Timed out while waiting for a server"),
+            // No MongoException, and nothing says it came before the send: one decoding the reply comes after the write.
+            BsonSerializationException("Detected unknown BSON type"),
+            IllegalStateException("a defect"),
+            IllegalArgumentException("a defect"),
+        ).forEach { MongoFailures.wroteNothing(it).assert().describedAs("$it").isFalse() }
+    }
+
+    @Test
     fun `an append to an unreachable server should throw the retryable error, never append`() {
         // Nothing reached the store: the command is answered as unavailable, not unknown (finding A2-6).
         val log = MongoEventLog(
@@ -334,6 +365,8 @@ class MongoFailuresTest {
         const val WRITE_CONFLICT = 112
         const val SELECTION_TIMEOUT_MS = 200L
         const val SHUTDOWN_IN_PROGRESS = 91
+        const val UNAUTHORIZED = 13
+        const val NOT_WRITABLE_PRIMARY = 10107
         const val DUPLICATE_KEY = 11000
         const val BSON_OBJECT_TOO_LARGE = 10334
     }

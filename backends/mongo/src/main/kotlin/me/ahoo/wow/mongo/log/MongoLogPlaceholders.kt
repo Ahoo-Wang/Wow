@@ -17,6 +17,7 @@ import com.mongodb.ErrorCategory
 import com.mongodb.MongoBulkWriteException
 import com.mongodb.MongoException
 import com.mongodb.ReadConcern
+import com.mongodb.ReadPreference
 import com.mongodb.client.model.Filters
 import com.mongodb.client.model.InsertManyOptions
 import com.mongodb.client.model.Projections
@@ -25,7 +26,6 @@ import me.ahoo.wow.mongo.MongoFailures
 import me.ahoo.wow.mongo.isDuplicateKey
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_CLOSED
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_FAILED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_NODE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_SEALED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_TO
@@ -58,15 +58,15 @@ import kotlin.time.TimeSource
  * not hold, keeps its block listed, and the tail seals it again.
  *
  * **A collection the store's account may not insert into** (#7598): a placeholder it refuses for that goes into
- * another collection the log knows, which the tails read as well, when its sequence surely holds no stream: a closing,
- * whose sequences were never given out, and a sequence whose stream's insert the server answered without writing it
- * ([GAP_FAILED]), once no attempt of it can still apply and the collection holds nothing at it ([stays]). There the
- * placeholder only lets the tails pass; in its own collection it also takes the position, so a stream that lands late
- * meets a duplicate key. So a sequence whose stream may still land there is left to the tail, which waits at it, as is
- * any placeholder no other collection takes. An append moves none, its round trips staying as they are: it leaves them
- * to the tail, which moves them once its append's timeout has passed since the refusal. A seal, which must reach every
- * collection its block names, keeps the block listed. Each refusal warns, naming the collection and the grant, and
- * none ends a tail.
+ * another collection the log knows, which the tails read as well, when no stream can land at its sequence: a closing,
+ * whose sequences were never given out, and a stream's sequence on two grounds ([stays]), the server's bound on the
+ * insert's attempts, past which none can still apply, and a read that finds nothing at the position; the stream's
+ * outcome, refused or unknown, is no ground. There the placeholder only lets the tails pass; in its own collection it
+ * also takes the position, so a stream that lands late meets a duplicate key. So a placeholder that does not move is
+ * left to the tail, which waits at it, as is any placeholder no other collection takes. An append moves none, its
+ * round trips staying as they are: it leaves them to the tail, which moves them once its append's timeout has passed
+ * since the refusal. A seal, which must reach every collection its block names, keeps the block listed. Each refusal
+ * warns, naming the collection and the grant, and none ends a tail.
  *
  * **Under `ddl: none`** (#7545, #8067) a placeholder goes only into a collection that exists with its unique keys: an
  * insert would create a missing one with the `_id` index alone. A fill's and a group's go into their stream's
@@ -162,7 +162,7 @@ internal class MongoLogPlaceholders(
             fillIn(collection, partition, sequence, reason, deadline)
         } catch (refusal: MongoException) {
             val what = "the placeholder at ${positions(listOf(positionId(partition, sequence)))}"
-            val staying = if (deadline == null) stays(collection, partition, sequence, reason, since) else null
+            val staying = if (deadline == null) stays(collection, partition, sequence, since) else null
             when {
                 deadline != null -> later(collection, refusal, what)
                 // A wait that only lasts until the append's timeout has its own warning: it hides no lasting one.
@@ -412,28 +412,25 @@ internal class MongoLogPlaceholders(
 
     /**
      * Why the placeholder at [sequence] of [partition], which [collection] refused for want of a grant, stays there for
-     * the tail, which waits at it; null when it may go into another collection, no stream being able to land at it:
-     * its stream surely did not land ([GAP_FAILED]), the stream's append, which left it unfilled first [since], has
-     * run past its timeout, so no attempt of its insert can still apply (each carries what is left of that timeout as
-     * its bound on the server, `maxTimeMS`, which the server enforces where it can interrupt the write: a bound as
-     * good as the server keeps it), and [collection] holds nothing at its position, read on its primary as it stands
-     * there (`local`). The server's last answer alone is not enough: a retried insert whose first attempt was applied
-     * answers with the retry's refusal, the driver keeping the later failure. A read that fails moves nothing.
+     * the tail, which waits at it; null when it may go into another collection. It moves on two grounds. The server's
+     * bound: each attempt of the stream's insert carried what was left of its append's timeout as its `maxTimeMS`,
+     * which the server enforces where it can interrupt the write, so once that timeout has passed since the sequence
+     * was first left unfilled ([since]), no attempt can still apply: a bound as good as the server keeps it. The read:
+     * [collection] holds nothing at the position, read on its primary as it stands there (`local`), so no attempt was
+     * applied before the bound either. A read that fails moves nothing.
      */
     private fun stays(
         collection: AggregateCollection,
         partition: Int,
         sequence: Long,
-        reason: String,
         since: TimeMark?,
     ): String? {
-        if (reason != GAP_FAILED) return "its stream's write is unknown"
         if (since == null || since.elapsedNow() < collections.appendMillis.milliseconds) {
             return APPLYING
         }
         val id = positionId(partition, sequence)
         val found = try {
-            collection.log.withReadConcern(ReadConcern.LOCAL)
+            collection.log.withReadConcern(ReadConcern.LOCAL).withReadPreference(ReadPreference.primary())
                 .find(Filters.and(Filters.eq(PARTITION, partition), Filters.eq(ID, id)))
                 .projection(Projections.include(ID))
                 .first()
