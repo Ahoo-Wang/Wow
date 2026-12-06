@@ -109,14 +109,17 @@ function recordedFor(
     : NO_OUTCOMES;
 }
 
-/** {@link recordedFor} as it is read: kept ones as the ledger holds them now. */
+/**
+ * {@link recordedFor} as it is read — rendered, or asked between renders —
+ * as the ledger holds it now, the current definition's outcomes and the kept
+ * ones alike. Only read: what the runner commits stays what its own commands
+ * recorded, so nothing of the ledger is copied into its state.
+ */
 function outcomesFor(
   state: RunnerState,
   tag: ManagerTag,
 ): ReadonlyMap<string, Outcome> {
-  return sameTag(state, tag)
-    ? state.outcomes
-    : asHeldNow(tag.engine, recordedFor(state, tag));
+  return asHeldNow(tag.engine, recordedFor(state, tag));
 }
 
 /**
@@ -147,10 +150,8 @@ function retagged(state: RunnerState, tag: ManagerTag): RunnerState {
   const kept = new Map(state.kept);
   if (state.outcomes.size > 0) kept.set(state.definitionId, state.outcomes);
   else kept.delete(state.definitionId);
-  const outcomes = asHeldNow(
-    tag.engine,
-    kept.get(tag.definitionId) ?? NO_OUTCOMES,
-  );
+  // As recorded: they are read as the ledger holds them (`outcomesFor`).
+  const outcomes = kept.get(tag.definitionId) ?? NO_OUTCOMES;
   kept.delete(tag.definitionId);
   return { ...tag, outcomes, pending: null, kept };
 }
@@ -239,12 +240,11 @@ export function useCommandRunner(
 
   // State raised under other inputs is about rows this render does not
   // list; what it kept for these inputs is shown, with nothing in flight.
-  const own = owns(state)
-    ? state
-    : {
-        outcomes: outcomesFor(state, { engine, definitionId }),
-        pending: null,
-      };
+  // Either way the outcomes are drawn as the ledger holds them now.
+  const own = {
+    outcomes: outcomesFor(state, { engine, definitionId }),
+    pending: owns(state) ? state.pending : null,
+  };
 
   const commit = useCallback((next: RunnerState): void => {
     live.current = next;

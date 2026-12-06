@@ -192,6 +192,43 @@ describe('the manager’s outcomes across definitions (#8104)', () => {
     },
   );
 
+  it('shows the refusal, not "not confirmed", for an outcome retried elsewhere after a command ran back there', async () => {
+    const { store, engine, result, visit } = await managerAcross();
+    const rename = vi
+      .spyOn(store, 'rename')
+      .mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'answer lost'));
+    await act(async () => {
+      await result.current.manager.rename('orders-1', 'Renamed');
+    });
+    await visit('overview');
+    await act(async () => {
+      await result.current.manager.rename('board-1', 'Weekly');
+    });
+    await visit('orders');
+    // A command under orders takes its kept outcomes back up.
+    await act(async () => {
+      expect(await result.current.manager.setDefault('orders-1')).toBe(true);
+    });
+    expect(result.current.manager.outcomes.get('orders-1')?.kind).toBe(
+      'unknown',
+    );
+
+    // Retried through another entrance afterwards, and refused.
+    const [id] = [...engine.pendingWrites().keys()];
+    rename.mockRejectedValueOnce(new ViewStoreError('FORBIDDEN', 'not yours'));
+    await act(async () => {
+      await engine.retryWrite({ id: id! }).catch(() => null);
+    });
+    const now = engine.pendingWrites().get(id!);
+    expect(now?.kind).toBe('rejected');
+
+    // The next render reads the ledger: no 重试 of a write the store refused.
+    await act(async () => {
+      expect(await result.current.manager.setDefault(null)).toBe(true);
+    });
+    expect(result.current.manager.outcomes.get('orders-1')).toBe(now);
+  });
+
   it('brings back no kept outcome settled elsewhere when a command runs back there', async () => {
     const { store, engine, result, visit } = await managerAcross();
     vi.spyOn(store, 'rename').mockRejectedValueOnce(
