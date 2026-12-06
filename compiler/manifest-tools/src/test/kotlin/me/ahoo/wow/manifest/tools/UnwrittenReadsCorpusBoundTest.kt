@@ -161,7 +161,10 @@ class UnwrittenReadsCorpusBoundTest {
                     UcHoldsDuoDeep::class.java,
                     it,
                     emptyList(),
-                    listOf("held.next.next.value.first.first.pin, $KNOCK", "held.next.next.value.first.second.pin, $PLAIN")
+                    listOf(
+                        "held.next.next.value.first.first.pin, $KNOCK",
+                        "held.next.next.value.first.second.pin, $PLAIN",
+                    )
                 ),
                 Row(
                     UcHoldsGhost::class.java,
@@ -176,7 +179,8 @@ class UnwrittenReadsCorpusBoundTest {
         private val STEP_4: Map<KeptAtMain, List<Row>> = mapOf(KeptAtMain.OWN_DECLARATIONS to OWN_DECLARATIONS)
 
         @JvmStatic
-        fun rows(): List<Arguments> = UnwrittenReadsModelTest.table(emptyList(), SAME + CHANGED).map { Arguments.of(it) }
+        fun rows(): List<Arguments> =
+            UnwrittenReadsModelTest.table(emptyList(), SAME + CHANGED).map { Arguments.of(it) }
     }
 
     @ParameterizedTest(name = "{0}")

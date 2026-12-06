@@ -45,8 +45,16 @@ class UnwrittenReadsCorpusDeclaredTest {
                 // subclass, as `main` checked a property's type before the subtypes it lists, of the value and of a list's
                 // elements. And a listing of the getter's own type: its object at the getter's own path.
                 Row(UcHoldsBaseListed::class.java, it, listOf("held.base.pin, $BASE", "held.base<UcSub>.pin, $SUB")),
-                Row(UcHoldsBasesListed::class.java, it, listOf("held.bases[].pin, $BASE", "held.bases[]<UcSub>.pin, $SUB")),
-                Row(UcHoldsBaseMapListed::class.java, it, listOf("held.bases{}.pin, $BASE", "held.bases{}<UcSub>.pin, $SUB")),
+                Row(
+                    UcHoldsBasesListed::class.java,
+                    it,
+                    listOf("held.bases[].pin, $BASE", "held.bases[]<UcSub>.pin, $SUB")
+                ),
+                Row(
+                    UcHoldsBaseMapListed::class.java,
+                    it,
+                    listOf("held.bases{}.pin, $BASE", "held.bases{}<UcSub>.pin, $SUB")
+                ),
                 Row(UcHoldsSelfListed::class.java, it, listOf("held.knock.pin, $KNOCK")),
                 // The same of a polymorphic class, whose own object is a branch of its union.
                 Row(

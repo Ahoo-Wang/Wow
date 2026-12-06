@@ -119,6 +119,9 @@ class UcDuoLinkCard<T>(
 
 class UcHoldsDuoLink(val sku: String, val held: UcDuoLinkFace<UnwrittenReadsTest.Knock>)
 
+/** `UcDuoDeepFace`'s fixed argument: its holder's argument (`UcDuo<Knock, Plain>`) beside `Plain`. */
+typealias UcDuoDeepArgument = UcDuo<UcDuo<UnwrittenReadsTest.Knock, UnwrittenReadsTest.Plain>, UnwrittenReadsTest.Plain>
+
 /**
  * A generic interface whose getter, written first, writes it over a fixed argument that holds its holder's argument
  * (`UcDuo<Knock, Plain>`) beside `Plain`, a class its holder's argument holds already.
@@ -126,12 +129,12 @@ class UcHoldsDuoLink(val sku: String, val held: UcDuoLinkFace<UnwrittenReadsTest
 @JsonDeserialize(`as` = UcDuoDeepCard::class)
 @JsonPropertyOrder("next", "value")
 interface UcDuoDeepFace<T> {
-    val next: UcDuoDeepFace<UcDuo<UcDuo<UnwrittenReadsTest.Knock, UnwrittenReadsTest.Plain>, UnwrittenReadsTest.Plain>>?
+    val next: UcDuoDeepFace<UcDuoDeepArgument>?
     val value: T
 }
 
 class UcDuoDeepCard<T>(
-    override val next: UcDuoDeepFace<UcDuo<UcDuo<UnwrittenReadsTest.Knock, UnwrittenReadsTest.Plain>, UnwrittenReadsTest.Plain>>?,
+    override val next: UcDuoDeepFace<UcDuoDeepArgument>?,
     override val value: T,
 ) : UcDuoDeepFace<T>
 
@@ -140,6 +143,12 @@ class UcHoldsDuoDeep(val sku: String, val held: UcDuoDeepFace<UcDuo<UnwrittenRea
 /** Writes its note and nothing of its argument. */
 class UcPhantom<X>(val note: String)
 
+/** `UcGhostFace`'s holder's argument: `Knock` only as the argument of a class that writes none of it, and `Plain`. */
+typealias UcGhostArgument = UcDuo<UcPhantom<UnwrittenReadsTest.Knock>, UnwrittenReadsTest.Plain>
+
+/** `UcGhostFace`'s fixed argument: its holder's argument beside `Knock`. */
+typealias UcGhostFixed = UcDuo<UcGhostArgument, UnwrittenReadsTest.Knock>
+
 /**
  * A generic interface whose getter, written first, writes it over a fixed argument that holds its holder's argument
  * beside `Knock`, which its holder's argument names only as the argument of a class that writes none of it.
@@ -147,16 +156,16 @@ class UcPhantom<X>(val note: String)
 @JsonDeserialize(`as` = UcGhostCard::class)
 @JsonPropertyOrder("next", "value")
 interface UcGhostFace<T> {
-    val next: UcGhostFace<UcDuo<UcDuo<UcPhantom<UnwrittenReadsTest.Knock>, UnwrittenReadsTest.Plain>, UnwrittenReadsTest.Knock>>?
+    val next: UcGhostFace<UcGhostFixed>?
     val value: T
 }
 
 class UcGhostCard<T>(
-    override val next: UcGhostFace<UcDuo<UcDuo<UcPhantom<UnwrittenReadsTest.Knock>, UnwrittenReadsTest.Plain>, UnwrittenReadsTest.Knock>>?,
+    override val next: UcGhostFace<UcGhostFixed>?,
     override val value: T,
 ) : UcGhostFace<T>
 
-class UcHoldsGhost(val sku: String, val held: UcGhostFace<UcDuo<UcPhantom<UnwrittenReadsTest.Knock>, UnwrittenReadsTest.Plain>>)
+class UcHoldsGhost(val sku: String, val held: UcGhostFace<UcGhostArgument>)
 
 /** An abstract wrap of a `UcWrapFace` over its own argument. */
 @JsonDeserialize(`as` = UcWrapImpl::class)
@@ -173,13 +182,13 @@ class UcWrapImpl<U>(override val face: UcWrapFace<U>?) : UcWrap<U>
 @JsonDeserialize(`as` = UcWrapCard::class)
 @JsonPropertyOrder("link", "value")
 interface UcWrapFace<T> {
-    val link: UcWrap<UcDuo<UcDuo<UcPhantom<UnwrittenReadsTest.Knock>, UnwrittenReadsTest.Plain>, UnwrittenReadsTest.Knock>>?
+    val link: UcWrap<UcGhostFixed>?
     val value: T
 }
 
 class UcWrapCard<T>(
-    override val link: UcWrap<UcDuo<UcDuo<UcPhantom<UnwrittenReadsTest.Knock>, UnwrittenReadsTest.Plain>, UnwrittenReadsTest.Knock>>?,
+    override val link: UcWrap<UcGhostFixed>?,
     override val value: T,
 ) : UcWrapFace<T>
 
-class UcHoldsWrapFace(val sku: String, val held: UcWrapFace<UcDuo<UcPhantom<UnwrittenReadsTest.Knock>, UnwrittenReadsTest.Plain>>)
+class UcHoldsWrapFace(val sku: String, val held: UcWrapFace<UcGhostArgument>)
