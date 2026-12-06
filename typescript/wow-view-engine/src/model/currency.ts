@@ -49,8 +49,10 @@ export function inCurrency(
  * rows themselves (`currencyPath`): one when every row holding an amount
  * holds the same code, mixed when they hold several. A row with no amount
  * adds nothing to a sum, so its currency is not asked; a row with an amount
- * and no readable code makes the whole unknown — an amount in no one's
- * currency cannot be added to the others either.
+ * and no readable code leaves a single-currency reading unknown — an amount
+ * in no one's currency cannot be stamped with another's — while two
+ * distinct codes are already mixed regardless of any unread row
+ * (`mixed > unknown > one`).
  */
 export function currencyOfRows(
   rows: readonly RecordData[],
@@ -58,36 +60,41 @@ export function currencyOfRows(
   currency: (row: RecordData) => unknown,
 ): CurrencyReading | undefined {
   const codes = new Set<string>();
+  let unknown = false;
   for (const row of rows) {
     if (typeof amount(row) !== 'number') continue;
     const code = currency(row);
-    if (!isCurrencyCode(code)) return undefined;
-    codes.add(code.toUpperCase());
+    if (!isCurrencyCode(code)) unknown = true;
+    else codes.add(code.toUpperCase());
   }
-  if (codes.size === 0) return undefined;
-  return codes.size === 1
-    ? { type: 'one', code: [...codes][0] }
-    : { type: 'mixed', count: codes.size };
+  if (codes.size > 1) return { type: 'mixed', count: codes.size };
+  if (unknown || codes.size === 0) return undefined;
+  return { type: 'one', code: [...codes][0] };
 }
 
 /**
- * Several readings as one: the same currency throughout is that currency,
- * and anything else — two currencies, or one of them mixed already — is
- * mixed. Unknown when any is: nothing can be said of an amount made of one
- * nobody could read.
+ * Several readings as one (`mixed > unknown > one`): the same currency
+ * throughout is that currency; two distinct currencies or any already-mixed
+ * reading is mixed, even beside an unread (`undefined`) reading; otherwise
+ * unknown when any reading is `undefined` or none were given.
  */
 export function joinCurrencies(
   readings: readonly (CurrencyReading | undefined)[],
 ): CurrencyReading | undefined {
   const codes = new Set<string>();
   let mixed = 0;
+  let unknown = false;
   for (const reading of readings) {
-    if (reading === undefined) return undefined;
+    if (reading === undefined) {
+      unknown = true;
+      continue;
+    }
     if (reading.type === 'mixed') mixed = Math.max(mixed, reading.count);
     else codes.add(reading.code);
   }
   if (mixed > 0 || codes.size > 1)
     return { type: 'mixed', count: Math.max(mixed, codes.size) };
+  if (unknown) return undefined;
   return codes.size === 1 ? { type: 'one', code: [...codes][0] } : undefined;
 }
 
