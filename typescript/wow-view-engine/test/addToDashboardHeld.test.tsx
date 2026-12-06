@@ -408,6 +408,37 @@ describe('放进仪表盘: an add’s outcome on its board’s row (#8104)', () 
     await waitFor(() => expect(header.textContent).not.toContain(failure));
   });
 
+  it.each([
+    ['forbidden', 'You may not write to this view.'],
+    [
+      'conflict',
+      'Someone else saved this dashboard first, so the view was not added. Try again.',
+    ],
+  ] as const)(
+    'stops saying in the header a %s add the dialog drew and let go',
+    async (answer, sentence) => {
+      const { engine, answers } = engineWith();
+      const { user, dialog } = await openDialog(engine);
+      const header = document.querySelector<HTMLElement>(
+        '[data-slot="view-header-band"]',
+      )!;
+      answers.push(answer);
+      await user.click(button(dialog, 'Daily'));
+      await within(row(dialog, 'board-1')).findByText(sentence);
+      await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      // Nothing subscribes to the ledger: the line is read again at the
+      // workbench's next render, here for an edit.
+      act(() => engine.openRuntimes()[0]!.edit({ pageSize: 44 }));
+
+      expect(header.textContent).not.toContain(
+        answer === 'forbidden' ? sentence : 'could not be added',
+      );
+    },
+  );
+
   it('says a direct add’s refusal in the dialog opened after the one it was sent from', async () => {
     // Through the header the menu is stopped while the add is out; the
     // dialog itself, opened again around it, said the refusal on main.

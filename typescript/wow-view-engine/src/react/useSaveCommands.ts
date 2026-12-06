@@ -214,6 +214,13 @@ interface CommandProgress {
    * The refusal itself is read from the band ({@link errorOf}).
    */
   waits?: string;
+  /**
+   * The request id of the conflict or refusal the last failure left in the
+   * ledger. Its sentence (`error`) is said only while the ledger holds it:
+   * one let go through another entrance — the add dialog draws an add's on
+   * its board's row and lets it go — is over here too ({@link errorOf}).
+   */
+  left?: string;
 }
 
 const IDLE: CommandProgress = {
@@ -245,6 +252,13 @@ export function useSaveCommands(
 function failureOf(caught: unknown, code: string, sent?: Set<string>): Issue {
   if (isViewWriteError(caught)) sent?.add(caught.state.requestId);
   return toIssue(caught, code);
+}
+
+/** The request id of a definite answer a command's failure left, if any. */
+function definiteLeft(caught: unknown): Pick<CommandProgress, 'left'> {
+  return isViewWriteError(caught) && !blocksNewIntent(caught.state)
+    ? { left: caught.state.requestId }
+    : {};
 }
 
 /**
@@ -321,7 +335,13 @@ export function useOwnSaveCommands(
           // may have taken the slot while this one was in flight.
           setProgress(current =>
             current.runtime === runtime
-              ? { runtime, pending: false, error: failure, savedAt: null }
+              ? {
+                  runtime,
+                  pending: false,
+                  error: failure,
+                  savedAt: null,
+                  ...definiteLeft(caught),
+                }
               : current,
           );
           return fallback;
@@ -586,13 +606,18 @@ function refusalOver(write: WriteState): Issue {
  * over, in the words of what the band shows now — a retry from the manager's
  * row may have turned that `unknown` into a conflict — and goes once any
  * entrance settles it: the view manager settles through the engine, not
- * these commands (#8104).
+ * these commands (#8104). A conflict or a refusal a command left is said
+ * only while the ledger still holds it as one.
  */
 function errorOf(
   engine: ViewEngine,
   runtime: ViewRuntime | null,
   own: CommandProgress,
 ): Issue | null {
+  if (own.left !== undefined) {
+    const now = engine.pendingWrites().get(own.left);
+    return now && !blocksNewIntent(now) ? own.error : null;
+  }
   if (own.waits === undefined) return own.error;
   const shown = shownFirst(engine, runtime);
   return shown?.requestId === own.waits ? refusalOver(shown) : null;
