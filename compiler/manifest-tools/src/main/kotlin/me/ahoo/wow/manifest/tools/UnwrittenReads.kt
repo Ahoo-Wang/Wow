@@ -295,19 +295,34 @@ internal object UnwrittenReads {
             if (!platform && checked.add(owner.type.rawClass to declared?.rawClass)) {
                 found += unwritten(owner, written, path, declared?.rawClass)
             }
+            placedAt(below, written, path, platform, writes == null)
+            writes?.forEach { (name, type) -> declaredAt(below, written, name, type, at(path, name)) }
+            if (KeptAtMain.BODY_ONLY_VALUES !in kept && writer == Writer.COMMAND_BODY) {
+                bodyOnlyAt(model, owner, declared, path)
+            }
+        }
+
+        /**
+         * The values of the properties [below] writes of [written], at [path] (in its place where it is a [platform]
+         * class's), each unwrapped value's object judged in its place: [written]'s own ones only where [ownValues]
+         * (not below the class an abstract type is read as, where what the type writes is walked instead).
+         */
+        private fun placedAt(
+            below: WrittenModel,
+            written: Node.Object,
+            path: String,
+            platform: Boolean,
+            ownValues: Boolean
+        ) {
             below.writtenOf(written).filter { it.kind == Node.Placed.Kind.PROPERTY }.forEach { placed ->
                 val inner = placed.owner
                 val property = checkNotNull(placed.property)
                 if (KeptAtMain.UNWRAPPED_OBJECTS !in kept && inner !== written && unwrapped.add(inner)) {
                     found += unwrittenInPlace(inner, path)
                 }
-                if (inner !== written || writes == null) {
+                if (inner !== written || ownValues) {
                     walk(below, property.node, if (platform) path else at(path, placed.name))
                 }
-            }
-            writes?.forEach { (name, type) -> declaredAt(below, written, name, type, at(path, name)) }
-            if (KeptAtMain.BODY_ONLY_VALUES !in kept && writer == Writer.COMMAND_BODY) {
-                bodyOnlyAt(model, owner, declared, path)
             }
         }
 
@@ -420,7 +435,12 @@ internal object UnwrittenReads {
          * its any-setter's named by the type, and, where the class read as is another, as the type itself is read, and
          * below the class an abstract type is read as, with what the type's writer writes.
          */
-        private fun unwritten(owner: Node.Object, judged: Node.Object, path: String, declared: Class<*>?): List<String> {
+        private fun unwritten(
+            owner: Node.Object,
+            judged: Node.Object,
+            path: String,
+            declared: Class<*>?
+        ): List<String> {
             val type = declared ?: owner.type.rawClass
             val own = if (KeptAtMain.OWN_DECLARATIONS in kept) ownReadOf(type) else null
             // A writer that cannot say the object's properties writes it as it says, and one read whole is read so.
@@ -429,27 +449,33 @@ internal object UnwrittenReads {
             } else {
                 writer.written(judged)
             } ?: return emptyList()
-            val readsProperties = if (own != null && (declared != null || own.readAs)) {
-                !own.readWhole
-            } else {
-                owner.readsProperties
-            }
-            if (!readsProperties) return emptyList()
+            if (!readsProperties(owner, own, declared)) return emptyList()
             // An unwrapped value's properties are written in place, and its value is walked as any value's.
             val properties = owner.properties
                 .filter { it.read != null && it.name !in written && it.unwrapped == null }
                 .filter { own == null || readsOwn(own, it) }
                 .map { "${at(path, it.name)}, ${siteOf(owner, it)}" }
+            return properties + listOfNotNull(entriesOf(owner, own, type, path))
+        }
+
+        /**
+         * Whether [owner] is read property by property: as its declared type is ([own], where it keeps to it) where it
+         * is read as another class ([declared], or the type's own `as` or mapping), else as its reader reads it.
+         */
+        private fun readsProperties(owner: Node.Object, own: OwnRead?, declared: Class<*>?): Boolean =
+            if (own != null && (declared != null || own.readAs)) !own.readWhole else owner.readsProperties
+
+        /**
+         * The entries [owner]'s any-setter reads at [path], where the declared type [type]'s own description ([own])
+         * keeps it.
+         */
+        private fun entriesOf(owner: Node.Object, own: OwnRead?, type: Class<*>, path: String): String? {
             val anySetter = owner.anySetter
-            val entries = if (anySetter != null && own?.anySetter != false) {
-                // Named by the declared type where it keeps to it, as before: not the class read as, nor a builder.
-                val named = if (own != null) type else anySetter
-                val reads = "the entries the @JsonAnySetter of ${named.name} reads"
-                if (path.isEmpty()) reads else "$path, $reads"
-            } else {
-                null
-            }
-            return properties + listOfNotNull(entries)
+            if (anySetter == null || own?.anySetter == false) return null
+            // Named by the declared type where it keeps to it, as before: not the class read as, nor a builder.
+            val named = if (own != null) type else anySetter
+            val reads = "the entries the @JsonAnySetter of ${named.name} reads"
+            return if (path.isEmpty()) reads else "$path, $reads"
         }
 
         /**

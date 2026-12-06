@@ -290,7 +290,12 @@ class UnwrittenReadsCorpusAxesTest {
         /** Step 4's rows of [KeptAtMain.UNWRAPPED_OBJECTS]. */
         private val UNWRAPPED_OBJECTS: List<Row> = Writer.entries.map {
             // `pin` of the `Knock` the class read as unwraps, in its place, and where the declared type's getter wrote it.
-            Row(UcHoldsKnockUnwrapped::class.java, it, emptyList(), listOf("held.pin, $KNOCK", "held.knock.pin, $KNOCK"))
+            Row(
+                UcHoldsKnockUnwrapped::class.java,
+                it,
+                emptyList(),
+                listOf("held.pin, $KNOCK", "held.knock.pin, $KNOCK")
+            )
         }
 
         /** Step 4's rows: where a mechanism keeps `main`'s answer, the model's answer there. */

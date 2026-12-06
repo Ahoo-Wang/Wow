@@ -226,7 +226,9 @@ class UcWholeHeldImpl : UcWholeHeld()
 class UcHoldsWholeHeld(val sku: String, val held: UcWholeHeld)
 
 @JsonDeserialize(`as` = UcWholeOpenImpl::class)
-open class UcWholeOpen @JsonCreator(mode = JsonCreator.Mode.DELEGATING) constructor(val note: String) {
+open class UcWholeOpen
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+constructor(val note: String) {
     private var secret: String = ""
 
     fun setPin(value: String) {
@@ -290,7 +292,9 @@ abstract class UcPartsHeld {
     fun pinLength(): Int = secret.length
 }
 
-class UcPartsHeldImpl @JsonCreator(mode = JsonCreator.Mode.DELEGATING) constructor(val note: String) : UcPartsHeld()
+class UcPartsHeldImpl
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+constructor(val note: String) : UcPartsHeld()
 
 class UcHoldsPartsHeld(val sku: String, val held: UcPartsHeld)
 
@@ -305,7 +309,9 @@ open class UcPartsOpen {
     fun pinLength(): Int = secret.length
 }
 
-class UcPartsOpenImpl @JsonCreator(mode = JsonCreator.Mode.DELEGATING) constructor(val note: String) : UcPartsOpen()
+class UcPartsOpenImpl
+@JsonCreator(mode = JsonCreator.Mode.DELEGATING)
+constructor(val note: String) : UcPartsOpen()
 
 class UcHoldsPartsOpen(val sku: String, val held: UcPartsOpen)
 
