@@ -320,6 +320,8 @@ internal object UnwrittenReadsModelMainRows {
         Row(UrStaticKnock::class.java, WOW_JSON, listOf("held.knock.pin, $KNOCK")),
         // An appended attribute of the read name: the body writes no such attribute, Wow's JSON's model counts it.
         Row(UrAppendedPin::class.java, COMMAND_BODY, listOf("pin, a constructor parameter of UrAppendedPin")),
+        // An `Optional` only read whose content its property reads whole (`contentUsing`): not growing, refused as on main.
+        Row(GtReadRefWhole::class.java, WOW_JSON, listOf("next, a setter of GtReadRefWhole")),
     ) + Writer.entries.flatMap {
         listOf(
             // Below a value its position writes less of than its class (`CLASS_WRITES`, `STEP_4`): walked as the

@@ -147,9 +147,9 @@ class UnwrittenReadsModelTest {
          * - a concrete class listing a subtype with no type id (`UrHoldsListedParent`), which Jackson writes as the
          *   value's own class and reads as the declared class only, and an abstract class whose named subtype reads its
          *   value through its own constructor (`UrHoldsNamedParent`): `main` judged classes Jackson does not read there;
-         * - a type whose arguments grow only through a builder's property (`GtBuilt`), a creator's parameter of an
-         *   ignored type (`GtCreatesIgnoredType`) or an `Optional` only read (`GtReadRefWhole`), which `main` refused
-         *   for that member: the model says unknown, and step 4 refuses it as unknown;
+         * - a type whose arguments grow only through a builder's property (`GtBuilt`) or a creator's parameter of an
+         *   ignored type (`GtCreatesIgnoredType`), which `main` refused for that member: the model says unknown, and
+         *   step 4 refuses it as unknown;
          * - a field Jackson reads no more than it writes, its type `@JsonIgnoreType` (`GtHoldsIgnoredType`) or left out
          *   by the class's `@JsonIncludeProperties` (`GtOnlyValue`): `main` judged a field Jackson ignores;
          * - an abstract class no subtype of which is named as a map's value or a reference's content (`WoKeptByKey`,
@@ -302,8 +302,6 @@ class UnwrittenReadsModelTest {
             Row(GtHoldsIgnoredType::class.java, WOW_JSON, listOf("deeper, a field of GtHoldsIgnoredType"), emptyList()),
             Row(GtOnlyValue::class.java, COMMAND_BODY, listOf("deeper, a field of GtOnlyValue"), emptyList()),
             Row(GtOnlyValue::class.java, WOW_JSON, listOf("deeper, a field of GtOnlyValue"), emptyList()),
-            // Growing through an `Optional` only read: `Unknown`, for step 4.
-            Row(GtReadRefWhole::class.java, WOW_JSON, listOf("next, a setter of GtReadRefWhole"), emptyList()),
             // An abstract class no subtype of which is named, as a map's value and a reference's content: `Unknown`.
             Row(WoKeptByKey::class.java, WOW_JSON, listOf("kept{}.kept, a setter of AttrKept"), emptyList()),
             Row(WoMaybeKept::class.java, WOW_JSON, listOf("kept.kept, a setter of AttrKept"), emptyList()),

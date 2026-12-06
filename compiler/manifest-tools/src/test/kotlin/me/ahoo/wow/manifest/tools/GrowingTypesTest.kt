@@ -237,7 +237,7 @@ open class GtReadAsSub<T>(val value: T?) {
     class Sub<T>(value: T?, val next: GtReadAsSub<List<T>>?) : GtReadAsSub<T>(value)
 }
 
-/** Grown through an `Optional` only read, whose content its property reads by a deserializer of its own. */
+/** An `Optional` only read, whose content its property reads by a deserializer of its own: read whole, not grown. */
 class GtReadRefWhole<T>(val value: T?) {
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     @set:JsonDeserialize(contentUsing = GtRefReader::class)
@@ -430,12 +430,13 @@ class GrowingTypesTest {
             GtRefined::class.java to true,
             GtListed::class.java to true,
             GtReadRefined::class.java to true,
-            // Through a list's own property where Jackson writes the list as a bean; a reference's content, which the
-            // walk reads as the content's own type though the property writes it by a serializer of its own.
+            // Through a list's own property where Jackson writes the list as a bean; a written reference's content, which
+            // the walk reads as the content's own type though the property writes it by a serializer of its own.
             GtPage::class.java to true,
             GtRefWhole::class.java to true,
             GtRefWrittenOnly::class.java to true,
-            GtReadRefWhole::class.java to true,
+            // Read only, and read whole by its property's contentUsing: neither writer nor reader descends into it.
+            GtReadRefWhole::class.java to false,
             // Through a property read by the reader's own reader of its type, though written whole.
             GtWrittenOnlyWhole::class.java to true,
             GtWrittenOnly::class.java to true,
