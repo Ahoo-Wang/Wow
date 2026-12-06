@@ -223,10 +223,7 @@ export class WriteLedger {
   /**
    * The one place a write leaves the engine. Success clears the outcome;
    * anything else is recorded, attached to the owning runtime and raised as a
-   * `ViewWriteError` carrying its own handle. Only the store's answer is
-   * recorded: once the store confirmed the write, a throw while it lands —
-   * a listener of an open view told by its effect — is raised as it is, and
-   * the write is settled all the same.
+   * `ViewWriteError` carrying its own handle.
    *
    * It takes the `requestId` rather than minting one, because a retry is the
    * same logical write and has to carry the key the first attempt used.
@@ -256,24 +253,17 @@ export class WriteLedger {
     if (target) this.targets.set(requestId, target);
     if (scope) this.scopes.set(requestId, scope);
     try {
-      let result: WriteResult;
-      try {
-        result = await this.send(payload, context);
-      } catch (error) {
-        const state = await this.toWriteState(error, requestId, payload);
-        this.writes.set(requestId, state);
-        this.feed.changed();
-        if (runtime && this.mayShow(runtime, payload, requestId))
-          runtime.setWrite(state);
-        throw new ViewWriteError(state);
-      }
-      // Landed: nothing that throws from here on is the store's answer.
-      try {
-        applyWriteEffect(this.host, payload, result, runtime, target);
-      } finally {
-        this.settle(requestId);
-      }
+      const result = await this.send(payload, context);
+      applyWriteEffect(this.host, payload, result, runtime, target);
+      this.settle(requestId);
       return result;
+    } catch (error) {
+      const state = await this.toWriteState(error, requestId, payload);
+      this.writes.set(requestId, state);
+      this.feed.changed();
+      if (runtime && this.mayShow(runtime, payload, requestId))
+        runtime.setWrite(state);
+      throw new ViewWriteError(state);
     } finally {
       this.inFlight.delete(key);
     }

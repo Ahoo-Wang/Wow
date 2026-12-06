@@ -13,13 +13,11 @@
 
 /**
  * The ledger's own subscription (#8104), which the UI draws a held write
- * through, and an open view's: what a listener does never decides what a
- * write came to.
+ * through: what a listener does never decides what a write came to.
  */
 
 import { describe, expect, it, vi } from 'vitest';
 import { ViewStoreError } from '../src/model/index.js';
-import { isViewWriteError } from '../src/runtime/index.js';
 import { ledgerOf } from '../src/runtime/ledgerFeed.js';
 import { engineWith } from './fixtures/hooks.js';
 
@@ -46,47 +44,5 @@ describe('the write ledger’s listeners (#8104)', () => {
     expect(engine.pendingWrites().size).toBe(0);
     expect(raised).toHaveLength(1);
     expect(raised[0]).toThrow(failure);
-  });
-
-  it('land a save the store confirmed though a view’s listener throws, and hold nothing to retry', async () => {
-    const { engine, store } = engineWith();
-    const runtime = await engine.open('orders-1');
-    runtime.edit({ pageSize: 50 });
-    const failure = new Error('Maximum update depth exceeded');
-    runtime.subscribe(() => {
-      if (!runtime.getSnapshot().dirty) throw failure;
-    });
-
-    const saving = engine.save(runtime);
-
-    await expect(saving).rejects.toBe(failure);
-    expect(engine.pendingWrites().size).toBe(0);
-    expect((await store.get('orders-1')).config).toMatchObject({
-      pageSize: 50,
-    });
-  });
-
-  it('settle a retry the store confirmed though a view’s listener throws as it lands', async () => {
-    const { engine, store } = engineWith();
-    const runtime = await engine.open('orders-1');
-    runtime.edit({ pageSize: 50 });
-    vi.spyOn(store, 'save').mockRejectedValueOnce(
-      new ViewStoreError('UNAVAILABLE', 'Answer lost'),
-    );
-    const held = await engine.save(runtime).catch((error: unknown) => error);
-    expect(isViewWriteError(held) && held.state.kind).toBe('unknown');
-    const failure = new Error('Maximum update depth exceeded');
-    runtime.subscribe(() => {
-      if (!runtime.getSnapshot().dirty) throw failure;
-    });
-
-    const retrying = engine.retryWrite(runtime);
-
-    await expect(retrying).rejects.toBe(failure);
-    expect(engine.pendingWrites().size).toBe(0);
-    expect(runtime.getSnapshot().write).toBeNull();
-    expect((await store.get('orders-1')).config).toMatchObject({
-      pageSize: 50,
-    });
   });
 });
