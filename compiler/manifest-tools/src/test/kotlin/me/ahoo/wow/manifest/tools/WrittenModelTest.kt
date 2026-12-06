@@ -613,7 +613,8 @@ class WrittenModelTest {
     fun `the model reads a builder's properties and an any-setter, and a type the writer refuses is unknown`() {
         WrittenModel.of(WmBuilt::class.java).let { it.objectOf(it.root)!!.property("a")!!.read }
             .assert().isEqualTo(WrittenNode.Read.BUILDER)
-        WrittenModel.of(WmAnySetter::class.java).let { it.objectOf(it.root)!!.anySetter }.assert().isTrue()
+        WrittenModel.of(WmAnySetter::class.java).let { it.objectOf(it.root)!!.anySetter }.assert()
+            .isEqualTo(WmAnySetter::class.java)
         (WrittenModel.of(WmDeep::class.java).root as WrittenNode.Unknown).reason.assert()
             .isEqualTo("a type whose arguments grow at each level")
         // A class without properties is an empty object; `Any` is what the writer finds no property of until it writes.

@@ -47,7 +47,8 @@ import java.lang.reflect.Type
 /**
  * Completes a Manifest fragment: fills `$defs` with the JSON Schema 2020-12 of every class the
  * fragment refers to, introspected from the compiled classes [classLoader] loads, and sets each aggregate's state
- * schema fingerprint.
+ * schema fingerprint. Its checks read what Wow's JSON writes and reads from the run's [WrittenModels], each payload
+ * walked once a run.
  *
  * - Schemas come from victools' generator with its Jackson module over a Kotlin-aware Jackson mapper, so they follow
  *   what Jackson writes: `@JsonProperty` names (also on a Kotlin constructor parameter, as Jackson reads them),
@@ -119,6 +120,7 @@ import java.lang.reflect.Type
 internal class SchemaIntrospector(
     private val classLoader: ClassLoader,
     private val schemaOverrides: Map<String, String> = emptyMap(),
+    private val models: WrittenModels,
 ) {
     private val mapper: JsonMapper = JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()
 
@@ -149,7 +151,7 @@ internal class SchemaIntrospector(
         val uncarried = CommandBodyProperties.problems(fragment, types)
         check(uncarried.isEmpty()) { CommandBodyProperties.problem(uncarried) }
         // A command's class reads only what the body a node writes holds, an event's only what Wow's JSON writes.
-        val unwritten = UnwrittenReads.problems(fragment, types)
+        val unwritten = UnwrittenReads.problems(fragment, types, models)
         check(unwritten.isEmpty()) { UnwrittenReads.problem(unwritten) }
         // A polymorphic type is described as what Wow's JSON writes of it, or the build says what to declare.
         val unknowable = PolymorphicTypes.problems(types.values + states, schemaOverrides.keys)

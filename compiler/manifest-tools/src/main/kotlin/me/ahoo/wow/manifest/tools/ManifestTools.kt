@@ -41,7 +41,9 @@ object ManifestTools {
      */
     @JvmStatic
     fun completeFragment(fragment: File, output: File, schemaOverrides: Map<String, String>) {
-        val introspector = SchemaIntrospector(ManifestTools::class.java.classLoader, schemaOverrides)
+        // One run: its checks share one walk of each payload's model, which the run drops at its end.
+        val models = WrittenModels()
+        val introspector = SchemaIntrospector(ManifestTools::class.java.classLoader, schemaOverrides, models)
         val completed = introspector.complete(ManifestJson.read(fragment))
         SchemaReferences.check(completed, "The completed fragment ${fragment.name}")
         val unqueryable = StateQueryFields.problems(completed, ManifestTools::class.java.classLoader)

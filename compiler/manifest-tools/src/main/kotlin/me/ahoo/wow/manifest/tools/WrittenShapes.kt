@@ -55,7 +55,8 @@ internal object WrittenShapes {
     /**
      * The annotation classes the rules of the Manifest's generation read, with the shapes they read each for: none for
      * one that changes neither a name nor the shape (Jackson's mark of its annotation classes, a bundle of others, a
-     * reader's setting).
+     * reader's setting). `@JsonDeserialize` has no row: its `as`, `builder`, deserializer and converter are read through
+     * the introspector, which names it (the class a value is read as, its builder, how it is read).
      */
     val ANNOTATIONS: Map<String, Set<Shape>> = mapOf(
         "${ANNOTATION}JacksonAnnotation" to emptySet(),
@@ -76,7 +77,6 @@ internal object WrittenShapes {
         "${ANNOTATION}JsonUnwrapped" to setOf(Shape.UNWRAPPED),
         "${ANNOTATION}JsonValue" to setOf(Shape.VALUE),
         "${DATABIND}JsonAppend" to setOf(Shape.OPEN_OBJECT),
-        "${DATABIND}JsonDeserialize" to emptySet(),
         "${DATABIND}JsonSerialize" to setOf(Shape.VALUE),
     )
 

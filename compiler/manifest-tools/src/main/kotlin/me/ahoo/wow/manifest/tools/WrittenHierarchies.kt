@@ -35,13 +35,13 @@ internal class WrittenHierarchies(
      * introspector finds (`@JsonSubTypes`, a mix-in's, a sealed type's, and those [property] lists itself), an
      * abstract one by its own, at any depth.
      */
-    fun leavesOf(type: Class<*>, property: BeanProperty?): List<Class<*>> {
-        val listed = property?.member?.let { attempt { introspector.findSubtypes(config, it) } }.orEmpty()
-        return (
-            leavesOf(type, HashSet()) + listed.map { it.type }.filter { type.isAssignableFrom(it) }
-                .flatMap { leavesOf(it, HashSet()) }
-            ).distinct()
-    }
+    fun leavesOf(type: Class<*>, property: BeanProperty?): List<Class<*>> =
+        (leavesOf(type, HashSet()) + listedOf(type, property).flatMap { leavesOf(it, HashSet()) }).distinct()
+
+    /** The subtypes of [type] that [property] lists itself (`@JsonSubTypes` on the property), in its order. */
+    fun listedOf(type: Class<*>, property: BeanProperty?): List<Class<*>> =
+        property?.member?.let { attempt { introspector.findSubtypes(config, it) } }.orEmpty()
+            .map { it.type }.filter { type.isAssignableFrom(it) }.distinct()
 
     private fun leavesOf(type: Class<*>, seen: MutableSet<Class<*>>): List<Class<*>> {
         if (!seen.add(type)) return emptyList()
