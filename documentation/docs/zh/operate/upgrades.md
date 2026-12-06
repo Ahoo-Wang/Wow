@@ -523,8 +523,8 @@ CoSec 的设备 ID `CoSec-Device-Id` 不再记入命令的请求事实，除非�
 **Kotlin 客户端在作用域旁保留自己的租户，不带租户的保留目标也能认出。** Kotlin 命令客户端（节点的 `CommandClient`，以及用户模式与服务模式下的 `HttpCommandClient`）在目标写了作用域时，现在一并发送调用方自己的租户，与命令路由和查询客户端已有的读法一致；只写调用方自己租户的目标仍然什么也不发送。类型固定在另一个租户时，下面四种请求现在被拒绝为 `wow.command.malformed`：
 
 - 跨作用域的调用方从 Kotlin 客户端在另一个作用域旁写出自己的租户（`TargetScope.of(ownTenant, Scope("bob"))`），与命令路由对同一个 `Wow-Scope` 已有的回答一样：去掉租户（`TargetScope.of(scope = Scope("bob"))`），就在固定的租户里行事。服务路由的处理函数在一次调用中发送命令，而这次调用的 `Wow-Scope` 在作用域旁写出调用方自己的租户（`tenant="acme", owner="bob"`）时，也同样被拒绝：从这次调用的 `Wow-Scope` 中去掉租户；
-- 自己的所有者不是它的调用方不带租户写出的保留目标（`owner="(team)"`，保留的是 `tenant="acme", owner="(team)"`）：对可以跨作用域行事的调用方，原先所有路径（命令路由也在内）都把它放行进固定的租户（不可以的调用方被拒绝为 403），现在所有路径都拒绝它，读取被拒绝为 `wow.query.malformed`：写明固定的租户（`tenant="warehouse", owner="(team)"`），就作为跨作用域目标在那里以所有者 `(team)` 行事；
-- Kotlin 客户端为自己的所有者不是它的调用方，把不带租户的保留目标与调用方自己的租户一起写出（`TargetScope.of(ownTenant, Scope("(shared)"))`），命令路由原先已经拒绝它（对不可跨作用域行事的调用方答以 403 `wow.auth.forbidden`）：去掉租户（`owner="(shared)"`）；
+- 自己的位置（租户与作用域）不是它的调用方不带租户写出的保留目标（`owner="(team)"`，保留的是 `tenant="acme", owner="(team)"`）：对可以跨作用域行事的调用方，原先所有路径（命令路由也在内）都把它放行进固定的租户（不可以的调用方被拒绝为 403），现在所有路径都拒绝它，读取被拒绝为 `wow.query.malformed`：写明固定的租户（`tenant="warehouse", owner="(team)"`），就作为跨作用域目标在那里以所有者 `(team)` 行事；
+- Kotlin 客户端为自己的位置（租户与作用域）不是它的调用方，把不带租户的保留目标与调用方自己的租户一起写出（`TargetScope.of(ownTenant, Scope("(shared)"))`），命令路由原先已经拒绝它（对不可跨作用域行事的调用方答以 403 `wow.auth.forbidden`）：去掉租户（`owner="(shared)"`）；
 - 自己的位置就是写明租户的保留目标的调用方（自己的所有者是 `(team)`，保留的是 `tenant="acme", owner="(team)"`），从 Kotlin 客户端（`TargetScope.of(ownTenant, Scope("(team)"))`）或在服务路由的一次调用中完全按保留形式写出它：它现在是目标，与命令路由原先的读法一样，所以对没有固定租户的类型，它被记录为在别处行事，租户与作用域不变。只写所有者（`owner="(team)"`），即调用方自己的位置，就在固定的租户里行事，并像以前一样记录为调用方自己的请求。
 
 反过来，只以另一种形式保留的调用方自己的位置，从 Kotlin 客户端写全时（自己的所有者是 `(shared)` 的调用方写 `TargetScope.of(ownTenant, Scope("(shared)"))`，以及在视图库中带着自己的租户写出 `(shared)` 的共享写入者），现在不是目标，租户与作用域不变，记录为调用方自己的请求；原先客户端丢掉租户，使它成了完全按保留形式写出的目标，记录为在别处行事。
