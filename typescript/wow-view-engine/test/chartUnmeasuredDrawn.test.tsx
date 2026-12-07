@@ -370,6 +370,22 @@ describe('a waterfall step nothing measured', () => {
     ).toBeNull();
   });
 
+  it('closes on the shown steps sum with truncation note when every shown step is measured, even with a totals row (#7951)', async () => {
+    const data = shaped(
+      { ...config, table: { columns: [], totals: true } },
+      [
+        { wh: 'north', a: 3 },
+        { wh: 'south', a: 5 },
+      ],
+      { a: 100 },
+    );
+    const { chart: frame, reading } = await drawn(data, chart, true);
+    expect(reading[reading.length - 1]).toEqual(['Total', '', '8']);
+    expect(
+      frame.querySelector('[data-slot="waterfall-total-basis"]')?.textContent,
+    ).toBe('The total is of the groups shown');
+  });
+
   it('closes on no number when nothing measured any step or the whole', async () => {
     const data = shaped(config, [
       { wh: 'north', a: null },

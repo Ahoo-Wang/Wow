@@ -52,20 +52,23 @@ export interface WaterfallData {
   steps: WaterfallStep[];
   /**
    * The total the steps arrive at, drawn as the closing bar from zero —
-   * left out when the spec asked for none (`WaterfallSpec.total`). It is
-   * the sum of the steps drawn, so the chart closes on itself; over rows
-   * cut short it is the total of the groups shown, which a drawing says.
-   * Where a step has no number (`WaterfallStep.unmeasured`) the sum of the
-   * others is no whole: the total is then the whole the totals row measured
-   * (`totalWhole`), else that sum, flagged as such (`totalPartial`), which a
-   * drawing says is of the steps measured; and with no step measured and no
+   * left out when the spec asked for none (`WaterfallSpec.total`). When every
+   * shown step is measured it is always the sum of the steps drawn, so the
+   * chart closes on itself; over rows cut short it stays the sum of the
+   * groups shown (with the truncation note) even when an ungrouped totals row
+   * measured the whole (#7951). Only when a shown step has no number
+   * (`WaterfallStep.unmeasured`) — so the sum of the others is no whole —
+   * does the total fall back to the whole the totals row measured
+   * (`totalWhole`), else that sum flagged as partial (`totalPartial`), which
+   * a drawing says is of the steps measured; and with no step measured and no
    * whole, it is left out and `totalUnmeasured` set.
    */
   total?: number;
   /**
    * Set when `total` is the whole the ungrouped totals row measured
-   * (`table.totals`) rather than the steps' sum: a step had no number, and
-   * the whole did. The steps then need not arrive at it.
+   * (`table.totals`) rather than the steps' sum: only when a shown step had
+   * no number and the whole did (never when every shown step is measured,
+   * even over truncated rows, #7951). The steps then need not arrive at it.
    */
   totalWhole?: true;
   /**
@@ -143,7 +146,9 @@ export function shapeWaterfall(
 
 /**
  * The closing total, one of four the data tell apart: the steps' sum while
- * every step was measured; past a step with none, the whole the totals row
+ * every shown step was measured — keeping step-to-total closure over
+ * truncated rows even when a totals row measured the whole (#7951), paired
+ * with the truncation note; past a step with none, the whole the totals row
  * measured (`totalWhole`), else the sum of those measured (`totalPartial`),
  * else nothing (`totalUnmeasured`).
  */
