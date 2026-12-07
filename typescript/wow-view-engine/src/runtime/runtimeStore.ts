@@ -137,7 +137,21 @@ export interface RuntimeStoreOptions<
  * what else is in it.
  */
 export class RuntimeStore<S extends ViewRuntimeState<ViewConfig>> {
-  private readonly listeners = listenerSet();
+  /**
+   * Who is told that this runtime's state changed. A listener that throws is
+   * contained (`listenerSet`), just as `LedgerFeed` contains the ledger's own
+   * listeners (#8208): notifying happens inside a confirmed write's landing
+   * (`applyWriteEffect`) and on failed writes (`setWrite`), so letting a
+   * listener's throw escape would stop the rest of the landing (other open
+   * copies of the view, change announcements, settling the write) or hide a
+   * `ViewWriteError`. Each throw is raised on its own in a microtask, outside
+   * the write.
+   */
+  private readonly listeners = listenerSet(error =>
+    queueMicrotask(() => {
+      throw error;
+    }),
+  );
   private readonly environment: RuntimeEnvironment;
   private readonly host: RuntimeStoreHost<S>;
   private readonly timer: RefreshTimer;

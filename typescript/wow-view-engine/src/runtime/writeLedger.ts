@@ -253,17 +253,22 @@ export class WriteLedger {
     if (target) this.targets.set(requestId, target);
     if (scope) this.scopes.set(requestId, scope);
     try {
-      const result = await this.send(payload, context);
+      let result: WriteResult;
+      try {
+        result = await this.send(payload, context);
+      } catch (error) {
+        const state = await this.toWriteState(error, requestId, payload);
+        this.writes.set(requestId, state);
+        this.feed.changed();
+        if (runtime && this.mayShow(runtime, payload, requestId))
+          runtime.setWrite(state);
+        throw new ViewWriteError(state);
+      }
+      // Once the store has confirmed the write, its landing never answers for
+      // the write (#8208): only `send` failures enter the store-error catch.
       applyWriteEffect(this.host, payload, result, runtime, target);
       this.settle(requestId);
       return result;
-    } catch (error) {
-      const state = await this.toWriteState(error, requestId, payload);
-      this.writes.set(requestId, state);
-      this.feed.changed();
-      if (runtime && this.mayShow(runtime, payload, requestId))
-        runtime.setWrite(state);
-      throw new ViewWriteError(state);
     } finally {
       this.inFlight.delete(key);
     }
