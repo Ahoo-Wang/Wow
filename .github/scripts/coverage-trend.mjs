@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import {
   AFTER_N_BUILDS,
   codecovClients,
-  flagsComplete,
+  reportComplete,
 } from './codecov-report.mjs';
 
 // Coverage must not drift down over time: the nightly's full ci.yml run on
@@ -128,7 +128,7 @@ if (
     process.env;
   if (!/^[0-9a-f]{40}$/.test(HEAD_SHA ?? '') || !GITHUB_REPOSITORY)
     throw new Error('HEAD_SHA and GITHUB_REPOSITORY are required');
-  const { api, uploadsOf, totalsOf } = codecovClients({
+  const { api, uploadsOf, totalsOf, totalsWithSessionsOf } = codecovClients({
     repository: GITHUB_REPOSITORY,
     token: GITHUB_TOKEN,
   });
@@ -145,7 +145,12 @@ if (
     process.exit(0);
   }
   const complete = await waitForReport({
-    complete: async () => flagsComplete(await uploadsOf(HEAD_SHA)),
+    complete: () =>
+      reportComplete({
+        sha: HEAD_SHA,
+        uploadsOf,
+        totalsWithSessionsOf,
+      }),
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     log: message => console.log(message),
   });

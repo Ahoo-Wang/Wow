@@ -10,10 +10,13 @@
 // informational (codecov.yml): nothing here gates a pull request.
 //
 // A commit's report is complete when each flag has its after_n_builds
-// distinct sessions, uploaded or carried forward. A main commit pushed while
-// its parent's shards were still uploading carries forward only those already
-// in (96dadfe, 2026-10-28: 2 of `integration`'s 4), so a report is read only
-// once it is complete.
+// distinct sessions merged into Codecov's totals (uploaded in `merged` state,
+// or carried forward in `complete`/`merged` state) and `/totals/` reports at
+// least that many sessions. A main commit pushed while its parent's shards were
+// still uploading carries forward only those already in (96dadfe, 2026-10-28:
+// 2 of `integration`'s 4), and an upload still `pending`, `processing`, or
+// `complete` is not yet merged into `/totals/` (#8261), so a report is read
+// only once it is complete.
 
 /**
  * The flags whose statuses wait for a number of sessions: codecov.yml's
@@ -35,8 +38,21 @@ function sessionName(upload) {
 }
 
 /**
- * The distinct sessions of each counted flag in a commit's uploads (Codecov's
- * API: `flags`, `upload_type`, `name`), uploaded and carried forward apart.
+ * Whether an upload has been merged into Codecov's commit totals: `uploaded`
+ * sessions are ready only once `merged`; `carriedforward` sessions are ready in
+ * `complete` or `merged`.
+ */
+function uploadReady(upload) {
+  if (upload.upload_type === 'carriedforward') {
+    return upload.state === 'complete' || upload.state === 'merged';
+  }
+  return upload.state === 'merged';
+}
+
+/**
+ * The distinct ready sessions of each counted flag in a commit's uploads
+ * (Codecov's API: `flags`, `upload_type`, `state`, `name`), uploaded and
+ * carried forward apart.
  */
 export function flagSessions(uploads, builds = AFTER_N_BUILDS) {
   const sessions = Object.fromEntries(
@@ -45,7 +61,8 @@ export function flagSessions(uploads, builds = AFTER_N_BUILDS) {
       { uploaded: new Set(), carried: new Set() },
     ]),
   );
-  for (const upload of uploads)
+  for (const upload of uploads) {
+    if (!uploadReady(upload)) continue;
     for (const flag of upload.flags ?? []) {
       const of = sessions[flag];
       if (!of) continue;
@@ -53,6 +70,7 @@ export function flagSessions(uploads, builds = AFTER_N_BUILDS) {
         upload.upload_type === 'carriedforward' ? 'carried' : 'uploaded';
       of[kind].add(sessionName(upload));
     }
+  }
   return sessions;
 }
 
@@ -62,6 +80,36 @@ export function flagsComplete(uploads, builds = AFTER_N_BUILDS) {
     ([flag, { uploaded, carried }]) =>
       new Set([...uploaded, ...carried]).size >= builds[flag],
   );
+}
+
+/**
+ * Whether Codecov holds a commit's complete, merged report: every counted flag
+ * has its `after_n_builds` merged/complete uploads, and when totals are read
+ * (`totalsWithSessionsOf`, or numeric `totalsOf`), each counted flag reports a
+ * non-null coverage total with at least `after_n_builds` merged sessions.
+ */
+export async function reportComplete({
+  sha,
+  uploadsOf,
+  totalsWithSessionsOf,
+  totalsOf,
+  builds = AFTER_N_BUILDS,
+}) {
+  const uploads = await uploadsOf(sha);
+  if (!flagsComplete(uploads, builds)) return false;
+  const readTotals = totalsWithSessionsOf ?? totalsOf;
+  if (!readTotals) return true;
+  const results = await Promise.all(
+    Object.entries(builds).map(async ([flag, expected]) => ({
+      expected,
+      total: await readTotals(sha, flag),
+    })),
+  );
+  return results.every(({ expected, total }) => {
+    if (total == null) return false;
+    if (typeof total === 'number') return true;
+    return total.coverage != null && (total.sessions ?? 0) >= expected;
+  });
 }
 
 /**
@@ -99,10 +147,15 @@ export function codecovClients({ repository, token }) {
     }
     return uploads;
   };
-  const totalsOf = async (sha, flag) => {
+  const totalsWithSessionsOf = async (sha, flag) => {
     const query = flag ? `&flag=${encodeURIComponent(flag)}` : '';
     const { totals } = await read(`${codecov}/totals/?sha=${sha}${query}`);
-    return totals?.coverage ?? null;
+    return {
+      coverage: totals?.coverage ?? null,
+      sessions: totals?.sessions ?? null,
+    };
   };
-  return { api, uploadsOf, totalsOf };
+  const totalsOf = async (sha, flag) =>
+    (await totalsWithSessionsOf(sha, flag)).coverage;
+  return { api, uploadsOf, totalsOf, totalsWithSessionsOf };
 }

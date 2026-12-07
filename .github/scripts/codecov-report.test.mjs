@@ -167,15 +167,17 @@ test('the coverage job uploads each check shard, integration shard and package a
 // #5093's head, 2026-10-28: its main commit (96dadfe) was pushed while
 // 715127c's integration shards were still uploading, so it carried forward 2
 // of the 4; the head's own commits carried those 2 forward twice over.
-const carried = (flag, name, times = 1) =>
+const carried = (flag, name, times = 1, state = 'complete') =>
   Array.from({ length: times }, (_, i) => ({
     flags: [flag],
     upload_type: 'carriedforward',
+    state,
     name: `CF[${i + 1}] - ${name}`,
   }));
-const uploaded = (flag, name) => ({
+const uploaded = (flag, name, state = 'merged') => ({
   flags: [flag],
   upload_type: 'uploaded',
+  state,
   name,
 });
 const JVM_UNIT = [
@@ -248,4 +250,50 @@ test('a report is complete once each flag has its after_n_builds distinct sessio
     ),
     false,
   );
+});
+
+test('uploads not yet merged into Codecov totals do not count toward completion', () => {
+  // #8261: an uploaded shard still in pending, processing, complete, or error is not merged yet.
+  for (const state of [
+    'pending',
+    'processing',
+    'complete',
+    'error',
+    undefined,
+  ]) {
+    const withUnmerged = COMPLETE_MAIN.map(u =>
+      u.name === 'integration-eshop' ? { ...u, state } : u,
+    );
+    assert.equal(
+      flagSessions(withUnmerged).integration.uploaded.size,
+      3,
+      `uploaded state=${state}`,
+    );
+    assert.equal(flagsComplete(withUnmerged), false, `uploaded state=${state}`);
+  }
+  // A carriedforward upload is ready in either complete or merged, not pending/processing/error.
+  for (const state of ['complete', 'merged']) {
+    const withCarried = COMPLETE_MAIN.map(u =>
+      u.name === 'integration-eshop'
+        ? carried('integration', 'integration-eshop', 1, state)[0]
+        : u,
+    );
+    assert.equal(
+      flagsComplete(withCarried),
+      true,
+      `carriedforward state=${state}`,
+    );
+  }
+  for (const state of ['pending', 'processing', 'error', undefined]) {
+    const withUnreadyCarried = COMPLETE_MAIN.map(u =>
+      u.name === 'integration-eshop'
+        ? { ...carried('integration', 'integration-eshop')[0], state }
+        : u,
+    );
+    assert.equal(
+      flagsComplete(withUnreadyCarried),
+      false,
+      `carriedforward state=${state}`,
+    );
+  }
 });
