@@ -52,7 +52,7 @@ internal abstract class GenerateManifestFragment @Inject constructor(
     /** The fragments `wow-compiler` wrote, `META-INF/wow/manifest/<module>.json`. */
     @get:InputFiles
     @get:SkipWhenEmpty
-    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val fragments: ConfigurableFileCollection
 
     /** The module's compiled classes and runtime class path, which the worker loads the referred classes from. */
