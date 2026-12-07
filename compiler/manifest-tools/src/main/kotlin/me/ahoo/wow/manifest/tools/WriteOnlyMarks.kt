@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.github.victools.jsonschema.generator.FieldScope
+import com.github.victools.jsonschema.generator.MethodScope
 import me.ahoo.wow.spi.json.WowJson
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.cfg.MapperConfig
@@ -25,6 +26,7 @@ import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.BeanPropertyDefinition
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentSkipListMap
+import kotlin.reflect.jvm.javaGetter
 
 /**
  * The schema's `writeOnly` as Wow's JSON reads and writes the class being described, and the write-only marks Wow's
@@ -68,15 +70,38 @@ internal class WriteOnlyMarks {
     private val untaken = ConcurrentSkipListMap<String, String>()
 
     /**
+     * Whether [field]'s property is read-only in the class being described: Wow's JSON writes it and does not read it
+     * back (#7852).
+     */
+    fun readOnly(field: FieldScope): Boolean {
+        val type = field.declarationDetails.schemaTargetType.erasedType
+        val name = field.declaredName
+        return written(type, name) && !read(type, name)
+    }
+
+    /**
      * Whether [field]'s property is write-only in the class being described. A write-only mark of a property Wow's
-     * JSON writes is noted, for [problems].
+     * JSON writes (directly or through a split Kotlin getter such as `@get:JvmName` or `internal val`, #7852) is
+     * noted, for [problems].
      */
     fun writeOnly(field: FieldScope): Boolean {
         val type = field.declarationDetails.schemaTargetType.erasedType
         val name = field.declaredName
-        if (!written(type, name)) return read(type, name)
+        if (!written(type, name)) {
+            splitGetterMark(type, field, name)?.let { mark -> untaken.putIfAbsent("${type.name}.$name", mark) }
+            return read(type, name)
+        }
         untakenMark(type, name)?.let { mark -> untaken.putIfAbsent("${type.name}.$name", mark) }
         return false
+    }
+
+    /**
+     * Notes a write-only mark Wow's JSON does not take on a computed property ([JacksonNames.computed]) that Wow's
+     * JSON writes, such as a `WRITE_ONLY` setter or creator parameter paired with a readable getter (#7852).
+     */
+    fun noteComputed(method: MethodScope, internalName: String) {
+        val type = method.declarationDetails.schemaTargetType.erasedType
+        untakenMark(type, internalName)?.let { mark -> untaken.putIfAbsent("${type.name}.$internalName", mark) }
     }
 
     /** Each property Wow's JSON writes that a write-only mark it does not take stands on, with where it stands. */
@@ -103,6 +128,23 @@ internal class WriteOnlyMarks {
                 markIn(supertype, name)?.takeIf { read(supertype, name) && !written(supertype, name) }
                     ?.let { "marked WRITE_ONLY on $it, where ${supertype.name} reads it and writes none of it" }
             }
+
+    /**
+     * Where a `WRITE_ONLY` mark stands on [field] (internal [name] of [type]) while Wow's JSON still writes the
+     * Kotlin property's value under another wire name through its split JVM getter (e.g. `@get:JvmName` or an
+     * `internal` property's mangled getter, #7852); null when none is written.
+     */
+    private fun splitGetterMark(type: Class<*>, field: FieldScope, name: String): String? {
+        val getter = KotlinMembers.propertyOf(field)?.javaGetter ?: return null
+        val description = writing(type)
+        val writtenAs = description.findProperties().firstOrNull { property ->
+            property.internalName != name &&
+                property.getter?.annotated == getter &&
+                JacksonReads.writes(description, property.internalName)
+        } ?: return null
+        val mark = markIn(type, name) ?: return null
+        return "marked WRITE_ONLY on $mark, while Wow's JSON writes it as '${writtenAs.name}'"
+    }
 
     /**
      * The first member Jackson holds for property [name] of [type], in its description for reading or for writing,

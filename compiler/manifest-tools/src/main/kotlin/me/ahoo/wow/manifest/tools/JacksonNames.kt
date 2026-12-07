@@ -110,12 +110,28 @@ internal class JacksonNames(
     }
 
     /**
+     * Whether [member]'s property is read-only, as Wow's JSON reads and writes the class being described
+     * ([WriteOnlyMarks.readOnly]): written by Wow's JSON and not read back (#7852). Overrides victools'
+     * annotation-only check, which can emit `readOnly` alongside `writeOnly` or misread conflicting access marks.
+     * Method-backed properties are handled by [Requiredness.readOnly].
+     */
+    override fun getReadOnlyCheck(member: MemberScope<*, *>): Boolean =
+        (member as? FieldScope)?.let(marks::readOnly) ?: false
+
+    /**
      * Whether [member]'s property is write-only, as Wow's JSON reads and writes the class being described
      * ([WriteOnlyMarks.writeOnly], which notes a write-only mark Wow's JSON does not take). A method the schema keeps is
-     * a computed property's getter ([computed]), which Wow's JSON writes: never write-only.
+     * a computed property's getter ([computed]), which Wow's JSON writes: never write-only, but still checked for an
+     * untaken `WRITE_ONLY` mark on its setter or creator parameter (#7852).
      */
-    override fun getWriteOnlyCheck(member: MemberScope<*, *>): Boolean =
-        (member as? FieldScope)?.let(marks::writeOnly) ?: false
+    override fun getWriteOnlyCheck(member: MemberScope<*, *>): Boolean = when (member) {
+        is FieldScope -> marks.writeOnly(member)
+        is MethodScope -> {
+            computed(member)?.let { marks.noteComputed(member, it.internalName) }
+            false
+        }
+        else -> false
+    }
 
     override fun getPropertyNameOverrideBasedOnJsonPropertyAnnotation(member: MemberScope<*, *>): String? {
         // Ask Jackson's BeanDescription of the concrete described type first, so later @JacksonAnnotationsInside
