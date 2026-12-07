@@ -108,3 +108,20 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "networkPolicy.public.from is empty"
+
+  - it: refuses a dedicated metrics port open to every pod when monitors are enabled
+    set:
+      metrics.serviceMonitor.enabled: true
+      networkPolicy.metrics.from: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "networkPolicy.metrics.from is empty"
+
+  - it: allows an empty metrics.from when no monitor scrapes a dedicated metrics port
+    set:
+      metrics.serviceMonitor.enabled: false
+      metrics.podMonitor.enabled: false
+      networkPolicy.metrics.from: []
+    asserts:
+      - hasDocuments:
+          count: 2

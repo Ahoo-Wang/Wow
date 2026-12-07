@@ -13,12 +13,14 @@ data:
   {{- with .Values.javaOpts }}
   JAVA_OPTS: {{ . | quote }}
   {{- end }}
+  {{- if not (hasKey .Values.config "OTEL_SERVICE_NAME") }}
   OTEL_SERVICE_NAME: {{ $name | quote }}
+  {{- end }}
   # The shutdown's bounds, which terminationGracePeriodSeconds counts (shutdown.*).
   WOW_WAIT_MAXTIMEOUT: {{ printf "%ds" (int .Values.shutdown.waitMaxTimeoutSeconds) | quote }}
   WOW_CLUSTER_DRAINTIMEOUT: {{ printf "%ds" (int .Values.shutdown.drainTimeoutSeconds) | quote }}
   WOW_SUBSCRIPTION_STOPTIMEOUT: {{ printf "%ds" (int .Values.shutdown.subscriptionStopTimeoutSeconds) | quote }}
-  {{- if and .Values.networkPolicy.enabled .Values.networkPolicy.public.onlyGateway (not (hasKey .Values.config "COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH")) }}
+  {{- if and .Values.networkPolicy.enabled .Values.networkPolicy.public.onlyGateway (not (include "wow-service.configSetsOnlyGateway" .)) }}
   # The statement CoSec asks of a service behind its gateway (wow.cosec.mode: gateway), which believes the CoSec-Identity
   # header it is sent: only the gateway can reach the public port, which the public NetworkPolicy makes true while
   # networkPolicy.public.from names the gateway's pods alone (networkPolicy.public.onlyGateway says so). A service that

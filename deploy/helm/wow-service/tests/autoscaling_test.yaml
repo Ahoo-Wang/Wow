@@ -59,7 +59,7 @@ tests:
             type: prometheus
             metadata:
               serverAddress: http://prometheus.monitoring:9090
-              query: sum(wow_subscription_backlog{namespace="shop", pod=~"eshop-ordering-service-.*"})
+              query: sum(wow_subscription_backlog{namespace="shop", pod=~"eshop-ordering-service-[a-z0-9]+-[a-z0-9]{5}"})
               threshold: "1000"
       - equal:
           path: spec.advanced.horizontalPodAutoscalerConfig.behavior.scaleDown.stabilizationWindowSeconds

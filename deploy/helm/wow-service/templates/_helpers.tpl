@@ -156,7 +156,7 @@ number is written as its digits, whatever its size; a fraction, a boolean or a t
 {{/*
 "true" when the entry of networkPolicy.public.from given names one namespace: it has no namespaceSelector (the
 release's own namespace), or its namespaceSelector requires kubernetes.io/metadata.name to be a name it gives, in
-matchLabels or as an In expression; empty otherwise.
+matchLabels or as an In expression with non-empty values; empty otherwise.
 */}}
 {{- define "wow-service.namesNamespace" -}}
 {{- if not (hasKey . "namespaceSelector") -}}
@@ -164,13 +164,61 @@ true
 {{- else if kindIs "map" .namespaceSelector -}}
 {{- $named := false -}}
 {{- with .namespaceSelector.matchLabels -}}
-{{- if get . "kubernetes.io/metadata.name" -}}{{- $named = true -}}{{- end -}}
+{{- if trim (toString (get . "kubernetes.io/metadata.name" | default "")) -}}{{- $named = true -}}{{- end -}}
 {{- end -}}
 {{- range .namespaceSelector.matchExpressions | default list -}}
-{{- if and (eq .key "kubernetes.io/metadata.name") (eq .operator "In") .values -}}{{- $named = true -}}{{- end -}}
+{{- if and (eq .key "kubernetes.io/metadata.name") (eq .operator "In") (kindIs "slice" .values) -}}
+{{- $allNamed := gt (len .values) 0 -}}
+{{- range .values -}}
+{{- if not (trim (toString .)) -}}{{- $allNamed = false -}}{{- end -}}
+{{- end -}}
+{{- if $allNamed -}}{{- $named = true -}}{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- if $named -}}true{{- end -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+"true" when the entry of networkPolicy.public.from given names pods positively by their labels: its podSelector has
+at least one matchLabels entry, or a matchExpressions entry with a non-empty key and operator Exists or In (with
+non-empty values). Negative-only selectors (DoesNotExist, NotIn) admit every unlabelled pod and return empty.
+*/}}
+{{- define "wow-service.namesPods" -}}
+{{- if kindIs "map" .podSelector -}}
+{{- $named := false -}}
+{{- if and (kindIs "map" .podSelector.matchLabels) (gt (len .podSelector.matchLabels) 0) -}}
+{{- $named = true -}}
+{{- end -}}
+{{- range .podSelector.matchExpressions | default list -}}
+{{- if trim (toString (.key | default "")) -}}
+{{- if eq .operator "Exists" -}}
+{{- $named = true -}}
+{{- else if and (eq .operator "In") (kindIs "slice" .values) -}}
+{{- $hasValues := gt (len .values) 0 -}}
+{{- range .values -}}
+{{- if not (trim (toString .)) -}}{{- $hasValues = false -}}{{- end -}}
+{{- end -}}
+{{- if $hasValues -}}{{- $named = true -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $named -}}true{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+"true" when config sets cosec.pipeline.identity.only-gateway-can-reach under any spelling Spring's relaxed binding
+reads (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH, COSEC_PIPELINE_IDENTITY_ONLY_GATEWAY_CAN_REACH, ...); empty otherwise.
+*/}}
+{{- define "wow-service.configSetsOnlyGateway" -}}
+{{- $found := false -}}
+{{- range $name, $value := .Values.config -}}
+{{- if eq (regexReplaceAll "[^A-Za-z0-9]" $name "" | upper) "COSECPIPELINEIDENTITYONLYGATEWAYCANREACH" -}}
+{{- $found = true -}}
+{{- end -}}
+{{- end -}}
+{{- if $found -}}true{{- end -}}
 {{- end -}}
 
 {{/* Refuses values that cannot work together; each template that renders them includes it, so one rendered alone (helm template -s) refuses them too. */}}
@@ -194,6 +242,9 @@ true
 {{- end -}}
 {{- if hasKey .Values.config "SPRING_APPLICATION_JSON" -}}
 {{- fail "config.SPRING_APPLICATION_JSON: put those keys under settings, which the chart renders as SPRING_APPLICATION_JSON" -}}
+{{- end -}}
+{{- if hasKey .Values.config "JAVA_OPTS" -}}
+{{- fail "config.JAVA_OPTS: set javaOpts instead" -}}
 {{- end -}}
 {{- /*
 The same keys through settings, which SPRING_APPLICATION_JSON makes override every variable, or through env, which
@@ -242,6 +293,9 @@ second key of the same name, which a strict YAML reader refuses.
 {{- if and .Values.networkPolicy.enabled (not .Values.networkPolicy.public.from) -}}
 {{- fail "networkPolicy.public.from is empty, which would admit every pod to the public port: name the gateway's pods, or disable networkPolicy" -}}
 {{- end -}}
+{{- if and .Values.networkPolicy.enabled (include "wow-service.metricsEnabled" .) (eq (include "wow-service.metricsPort" .) "metrics") (not .Values.networkPolicy.metrics.from) -}}
+{{- fail "networkPolicy.metrics.from is empty, which would admit every pod to the metrics port: name Prometheus' pods, disable the monitors, or disable networkPolicy" -}}
+{{- end -}}
 {{- /*
 The default from names the gateway's namespace as "", for you to name: a policy that selects the namespace "" admits no
 pod at all, so it is refused whether or not the chart makes the gateway-only statement.
@@ -263,10 +317,9 @@ the namespaces some other label selects, lets the owner of each such namespace p
 namespace by kubernetes.io/metadata.name, the label Kubernetes sets to the namespace's name, in its namespaceSelector's
 matchLabels or as an In expression; an entry without a namespaceSelector selects the pods of the release's own.
 */ -}}
-{{- if and .Values.networkPolicy.enabled .Values.networkPolicy.public.onlyGateway (not (hasKey .Values.config "COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH")) -}}
+{{- if and .Values.networkPolicy.enabled .Values.networkPolicy.public.onlyGateway (not (include "wow-service.configSetsOnlyGateway" .)) -}}
 {{- range $index, $from := .Values.networkPolicy.public.from -}}
-{{- $pods := $from.podSelector | default dict -}}
-{{- if not (or $pods.matchLabels $pods.matchExpressions) -}}
+{{- if not (include "wow-service.namesPods" $from) -}}
 {{- fail (printf "networkPolicy.public.from[%d] names no pods by their labels, so it admits every pod it reaches: the statement that only the gateway reaches the public port (networkPolicy.public.onlyGateway) would not hold, and each such pod could claim any identity; name the gateway's pods with a podSelector, or set onlyGateway: false" $index) -}}
 {{- end -}}
 {{- if not (include "wow-service.namesNamespace" $from) -}}
