@@ -39,7 +39,9 @@ class CursorPosition(values: List<Any?>) {
 
     override fun equals(other: Any?): Boolean = other is CursorPosition && values == other.values
     override fun hashCode(): Int = values.hashCode()
-    override fun toString(): String = "CursorPosition($values)"
+
+    // The sort values counted, never shown: a sort field can hold domain data (#8124).
+    override fun toString(): String = "CursorPosition(size=${values.size})"
 }
 
 /**

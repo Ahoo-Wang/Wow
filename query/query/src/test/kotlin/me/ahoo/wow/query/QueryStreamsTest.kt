@@ -279,8 +279,9 @@ class QueryStreamsTest {
         }
         runCatching { positionless.chunks(admitted).toList() }.exceptionOrNull().assert()
             .isInstanceOf(QueryExecutionException::class.java)
-        PositionedRecord(WowJson.mapper.createObjectNode(), "p").toString().assert()
-            .isEqualTo("PositionedRecord(position=p)")
+        PositionedRecord(WowJson.mapper.createObjectNode(), "secret-token").toString().assert()
+            .isEqualTo("PositionedRecord(positionLength=12)")
+            .doesNotContain("secret-token")
     }
 
     private companion object {

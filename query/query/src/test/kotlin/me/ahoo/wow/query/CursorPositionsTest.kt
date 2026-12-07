@@ -22,6 +22,7 @@ import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.backend.CursorPosition
 import me.ahoo.wow.query.backend.CursorPositionCodec
 import me.ahoo.wow.query.backend.CursorTokens
+import me.ahoo.wow.query.backend.PageWindow
 import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryExecutionException
@@ -50,7 +51,13 @@ class CursorPositionsTest {
         position.hashCode().assert().isEqualTo(CursorPosition(listOf("a", 1L)).hashCode())
         position.assert().isNotEqualTo(CursorPosition(listOf("a")))
         position.equals("a").assert().isFalse()
-        position.toString().assert().isEqualTo("CursorPosition([a, 1])")
+        position.toString().assert().isEqualTo("CursorPosition(size=2)")
+        val sensitive = CursorPosition(listOf("alice@example.com", 98765L))
+        sensitive.toString().assert().isEqualTo("CursorPosition(size=2)").doesNotContain("alice@example.com", "98765")
+        PageWindow.Keyset(sensitive, 10).toString().assert()
+            .isEqualTo("Keyset(after=CursorPosition(size=2), limit=10)")
+            .doesNotContain("alice@example.com", "98765")
+        PageWindow.Keyset(null, 10).toString().assert().isEqualTo("Keyset(after=null, limit=10)")
         assertThrows<UnsupportedOperationException> { (position.values as MutableList<Any?>).add("x") }
     }
 

@@ -30,13 +30,18 @@ class PagedListTest {
     }
 
     @Test
-    fun `should count its rows in a text, never show them (#7658)`() {
+    fun `should count its rows and omit cursor tokens in a text (#7658, #8124)`() {
         val rows = listOf(mapOf("pin" to "1234"), mapOf("pin" to "4321"))
         PagedList(150, rows).toString().assert().isEqualTo("PagedList(total=150, size=2, exact=true)")
-        CursorPage(rows, "next").toString().assert().isEqualTo("CursorPage(size=2, nextCursor=next)")
-        // Equal by their rows still: the text alone changed.
+        CursorPage(rows, "secret-token").toString().assert().isEqualTo("CursorPage(size=2, hasNext=true)")
+        CursorPage(rows, null).toString().assert().isEqualTo("CursorPage(size=2, hasNext=false)")
+        val query = CursorQuery(MatchAllFilter, size = 10, cursor = "secret-token")
+        query.toString().assert().contains("hasCursor=true").doesNotContain("secret-token")
+        CursorQuery(MatchAllFilter, size = 10, cursor = null).toString().assert().contains("hasCursor=false")
+        // Equal by their rows and cursor still: the text alone changed.
         PagedList(150, rows).assert().isNotEqualTo(PagedList(150, rows.reversed()))
         CursorPage(rows, "next").assert().isNotEqualTo(CursorPage(rows.reversed(), "next"))
+        CursorPage(rows, "a").assert().isNotEqualTo(CursorPage(rows, "b"))
     }
 
     @Test

@@ -81,7 +81,9 @@ class CursorQuery @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "CursorQuery(filter=$filter, projection=$projection, sort=$sort, size=$size, cursor=$cursor)"
+    // The cursor noted by presence alone: its token carries the last row's sort values (#8124).
+    override fun toString(): String =
+        "CursorQuery(filter=$filter, projection=$projection, sort=$sort, size=$size, hasCursor=${cursor != null})"
 
     private fun valueFields(): List<Any?> = listOf(filter, projection, sort, size, cursor)
 }

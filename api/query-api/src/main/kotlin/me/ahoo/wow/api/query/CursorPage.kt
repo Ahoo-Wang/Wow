@@ -31,8 +31,8 @@ class CursorPage<out T> @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    // The rows counted, never shown: they hold the domain's data.
-    override fun toString(): String = "CursorPage(size=${list.size}, nextCursor=$nextCursor)"
+    // The rows counted and the cursor noted by presence alone: both carry domain values (#7658, #8124).
+    override fun toString(): String = "CursorPage(size=${list.size}, hasNext=${nextCursor != null})"
 
     private fun valueFields(): List<Any?> = listOf(list, nextCursor)
 
