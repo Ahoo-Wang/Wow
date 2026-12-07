@@ -16,7 +16,9 @@ import { cn } from 'cn';
 import { useReferenceLabels } from '../../react/useReferenceLabels.js';
 import type { ReferenceLabelReader } from '../../runtime/referenceLabels.js';
 import { TooltipProvider } from '../components/tooltip.js';
+import { useCalendarYear } from './calendarClock.js';
 import type { DisplayContext } from './display.js';
+import { CURRENT_YEAR } from './displayTime.js';
 import {
   MessagesProvider,
   StartingWords,
@@ -364,6 +366,7 @@ function Surface({
   const outer = React.useContext(SurfaceDisplayContext).labels;
   const labels = own ?? outer;
   const version = useReferenceLabels(labels);
+  const year = useCalendarYear(clock, timeZone);
   const display = React.useMemo<DisplayContext>(
     () => ({
       locale: language,
@@ -372,8 +375,9 @@ function Surface({
       clock,
       ...(labels ? { labels } : {}),
       [LABELS_VERSION]: version,
+      [CURRENT_YEAR]: year,
     }),
-    [language, timeZone, say, clock, labels, version],
+    [language, timeZone, say, clock, labels, version, year],
   );
   // The surface keeps its own handle on the root — the resolved theme is read
   // off it — and hands the caller the same element. A caller's ref cannot

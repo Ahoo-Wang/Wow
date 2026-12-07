@@ -57,6 +57,8 @@ import {
 import type { EmbedBaseProps, EmbedInteraction } from './embed/options.js';
 import { useKindIssue, useKindWord } from './kit/kinds.js';
 import { StartingWords, useViewMessages } from './kit/MessagesProvider.js';
+import { useSurfaceDisplay } from './kit/ViewSurface.js';
+import { useReadingDay } from './kit/calendarClock.js';
 import { useEngine } from '../react/engineContext.js';
 import { useRoutedNavigate } from './workbench/ViewEngineProvider.js';
 import { boardKey, useAddressedBoard } from './workbench/address.js';
@@ -256,6 +258,12 @@ function EmbeddedBoard({
   const state = useViewRuntime(runtime);
   const dashboard = useDashboard(runtime);
   const messages = useViewMessages();
+  const display = useSurfaceDisplay();
+  const today = useReadingDay(
+    withRefresh ? dashboard.readAt : null,
+    runtime.environment,
+    display.timeZone,
+  );
   // The board's fixed scope, read-only on the filter bar's row (D27): an
   // embedded board draws no 「正在显示」 band, as the workbench does not.
   const { fixed } = useFilterEditor(runtime);
@@ -385,7 +393,7 @@ function EmbeddedBoard({
         {withRefresh && (
           <EmbedFreshness
             readAt={dashboard.readAt}
-            now={() => runtime.environment.now()}
+            today={today}
             refresh={interactive ? refresh : undefined}
             busy={dashboard.resolving || dashboard.status === 'loading'}
           />

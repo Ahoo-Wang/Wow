@@ -176,14 +176,14 @@ export function useEmbedExpand(enabled: boolean): {
  */
 export function EmbedFreshness({
   readAt,
-  now,
+  today,
   refresh,
   busy,
 }: {
   /** When the numbers on screen were read (`DashboardController.readAt`). */
   readAt: number | null;
-  /** The runtime's clock, which `readAt` is on. */
-  now(): Date;
+  /** The current ISO calendar day (`YYYY-MM-DD`) on the surface's clock (`useReadingDay`). */
+  today: string;
   /** The press, in a tier with controls; left out, the time alone. */
   refresh?: RefreshController;
   /** Whether a refresh would only replace requests already out. */
@@ -200,7 +200,7 @@ export function EmbedFreshness({
           className={cn('fve:text-muted-foreground fve:tabular-nums', TEXT_UI)}
         >
           {messages.label('label.refresh.read-at', {
-            time: readingTime(new Date(readAt), now(), display),
+            time: readingTime(new Date(readAt), today, display),
           })}
         </time>
       )}

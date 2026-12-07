@@ -769,6 +769,7 @@ src/
       alerts.tsx              — `LineAlert`: one callout one line high, tone deciding colour, icon and role
       band.ts                 — `bandText`: a number histogram's key as the band it starts, 「¥0～500」, its bounds short when short is exact; `segmentText`, a `GTE`＋`LT` segment written the same way
       badges.ts               — What a value an option names wears: its label, said in the surface's words (`DisplayContext.say`), and its tone — a cell's badges (`badgeEntries`), an enum's text (`optionLabel`)
+      calendarClock.ts        — Reactive calendar boundaries (`useReadingDay`, `useCalendarYear`) over `useSyncExternalStore`, so the React Compiler tracks day and year rollovers without render-time `clock.now()` reads (#8206)
       datePart.ts             — `datePartValue`: a calendar part's key named in the reader's language — 「周一」/Mon, 「20时」/20:00, 「9月」, 「3日」
       currency.ts             — Money in each record's own currency as the screen and a file read it: a field in the currency its row holds (`inRowCurrency`), an aggregate in its one currency or 「多种货币」 (`currencyText`), and the file's currency column (`currencyCsvText`)
       display.ts              — A value as its field shows it: enum labels, dates, bucket keys, calendar parts, an array of objects by its elements' title or its count (`heldReading`), never JSON; `summaryFunctionKey` names a summary in its column's vocabulary, `columnTitle` composes an analysis header from its two parts, and a time dimension's with its granularity or its cycle
