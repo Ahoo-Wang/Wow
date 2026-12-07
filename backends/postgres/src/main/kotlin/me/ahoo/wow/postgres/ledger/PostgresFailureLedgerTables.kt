@@ -16,6 +16,7 @@ package me.ahoo.wow.postgres.ledger
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.postgres.PostgresIdentifiers
 
 /** The failure ledger's table and statements. The column layout is part of the format ([FORMAT]). */
 internal class PostgresFailureLedgerTables(val name: String) {
@@ -45,6 +46,9 @@ internal class PostgresFailureLedgerTables(val name: String) {
         )
     """.trimIndent()
 
+    private val dueIndex = PostgresIdentifiers.limited("${name}_due")
+    private val tenantIndex = PostgresIdentifiers.limited("${name}_tenant")
+
     /**
      * The table, then its indexes: on (service, subscription, partition, next attempt), which answers what is due in
      * a node's partitions ([dueFirst]), and on (service, subscription, tenant, then the key), which answers a tenant's
@@ -55,8 +59,8 @@ internal class PostgresFailureLedgerTables(val name: String) {
         ddl,
         // The incarnation of the topic whose offset `from_position` is: a column added within the format (PostgresKeys).
         "ALTER TABLE $table ADD COLUMN IF NOT EXISTS from_incarnation text",
-        "CREATE INDEX IF NOT EXISTS \"${name}_due\" ON $table ($SUBSCRIPTION_COLUMNS, partition, next_attempt_at)",
-        "CREATE INDEX IF NOT EXISTS \"${name}_tenant\" ON $table ($SUBSCRIPTION_COLUMNS, tenant_id, $ORDER)",
+        "CREATE INDEX IF NOT EXISTS \"$dueIndex\" ON $table ($SUBSCRIPTION_COLUMNS, partition, next_attempt_at)",
+        "CREATE INDEX IF NOT EXISTS \"$tenantIndex\" ON $table ($SUBSCRIPTION_COLUMNS, tenant_id, $ORDER)",
     )
 
     /**
