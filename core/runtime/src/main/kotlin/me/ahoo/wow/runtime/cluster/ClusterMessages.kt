@@ -159,7 +159,12 @@ class CommandWire(
         correlationId = causation?.correlationId ?: id,
         ref = ref,
         hop = hop,
-        function = FunctionInfo(FunctionKind.COMMAND, ref.type.context, ref.type.name, type.substringAfterLast('.')),
+        function = FunctionInfo(
+            FunctionKind.COMMAND,
+            ref.type.context,
+            ref.type.name,
+            type.substringAfterLast('.').ifBlank { type },
+        ),
         status = CommandResult.Status.REJECTED,
         error = error,
         signalTime = now,
@@ -553,11 +558,14 @@ object ClusterCodec {
      * reads it with: for a reader that decides something of the record before its body is read
      * ([me.ahoo.wow.runtime.command.CommandIntake]).
      */
-    fun command(type: CommandType, wire: CommandWire): WireCommand.Read =
-        when (val read = bodies.decode(CommandBody.Tree(wire.body), type.type)) {
+    fun command(type: CommandType, wire: CommandWire): WireCommand.Read {
+        val body = CommandBody.Tree(wire.body)
+        bodies.bodyProblem(body)?.let { return WireCommand.Malformed(ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, it)) }
+        return when (val read = bodies.decode(body, type.type)) {
             is Decoded -> built(wire, read.value)
             is Undecodable -> WireCommand.Malformed(read.error(type.name))
         }
+    }
 
     /**
      * The command [wire] holds with [body], or [WireCommand.Malformed] when a type it is built into refuses one of its

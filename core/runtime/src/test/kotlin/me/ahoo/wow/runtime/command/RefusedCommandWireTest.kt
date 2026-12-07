@@ -15,11 +15,17 @@ package me.ahoo.wow.runtime.command
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Rejection
+import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.api.lifecycle.TransferOwner
+import me.ahoo.wow.api.lifecycle.TransferSpace
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitSignal
+import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryTopics
@@ -44,6 +50,10 @@ import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
+import me.ahoo.wow.runtime.wait.rejectedResult
+import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
@@ -158,6 +168,100 @@ class RefusedCommandWireTest {
             CommandMessages.rejectedOf(EnvelopeCodec.decode(receipts().single().value)).error.code.assert()
                 .isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
             log.findByRequestId(command.ref, command.requestId).assert().isNull()
+        }
+
+    @Test
+    fun `a trailing-dot command type is refused as unhandled instead of throwing on function name`(): Unit = runBlocking {
+        listOf("shop.cart.", ".", "shop.cart.   ").forEach { trailing ->
+            signalled.clear()
+            intake.execute(wire.copyWith(type = trailing), wait).assert().isEqualTo(HandledEntry.UNRECORDED)
+
+            val result = signalled.single().result
+            result.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            result.function.name.assert().isEqualTo(trailing)
+            result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
+        }
+        receipts().assert().hasSize(3)
+        // EventStreamRecord.rejectedResult also handles a trailing-dot commandType without throwing.
+        val stream = EventStreamRecord(
+            ref = command.ref,
+            version = 1,
+            commandId = "c-trail",
+            requestId = "r-trail",
+            commandType = "shop.cart.",
+            scope = Scope.NONE,
+            commitTime = NOW,
+            events = listOf(EventRecord("shop.cart.ItemAdded", 1, "{}")),
+        )
+        stream.rejectedResult(Rejection("shop.cart.declined", "declined"), NOW).function.name.assert()
+            .isEqualTo("shop.cart.")
+        // Settled, not thrown: the aggregate's next valid command still executes.
+        intake.execute(wire, null)
+        log.findByRequestId(command.ref, command.requestId)!!.version.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a command body containing a NUL character is refused as malformed before reaching the log`(): Unit =
+        runBlocking {
+            val nulValue = ClusterCodec.wire(
+                "shop.cart.AddItems",
+                Command("c-nul-val", "r-nul-val", command.ref, AddItems(listOf("bad\u0000item"))),
+                wire.replyTo,
+            )
+            val nulKeyBody = WowJson.mapper.createObjectNode().apply {
+                putArray("items").add("ok")
+                put("k\u0000", 1)
+            }
+            val nulKey = wire.copyWith(id = "c-nul-key", requestId = "r-nul-key", body = nulKeyBody)
+
+            listOf(nulValue, nulKey).forEach { bad ->
+                signalled.clear()
+                intake.execute(bad, wait).assert().isEqualTo(HandledEntry.UNRECORDED)
+                val error = signalled.single().result.error!!
+                error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+                error.message.assert().contains("\\u0000")
+                log.findByRequestId(bad.ref, bad.requestId).assert().isNull()
+            }
+            receipts().assert().hasSize(2)
+            // Settled, not thrown: the aggregate's next valid command executes.
+            intake.execute(wire, null)
+            log.findByRequestId(command.ref, command.requestId)!!.version.assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `oversized request, tenant, scope, and transfer ids on intake records are refused as malformed`(): Unit =
+        runBlocking {
+            val long = "x".repeat(AggregateIds.MAX_LENGTH + 1)
+            val transferOwner = ClusterCodec.wire(
+                Lifecycle.TRANSFER_OWNER,
+                Command("c-owner", "r-owner", command.ref, TransferOwner(long)),
+                wire.replyTo,
+            )
+            val transferSpace = ClusterCodec.wire(
+                Lifecycle.TRANSFER_SPACE,
+                Command("c-space", "r-space", command.ref, TransferSpace(long)),
+                wire.replyTo,
+            )
+            val cases = listOf(
+                wire.copyWith(id = "c-req", requestId = long),
+                wire.copyWith(id = "c-tenant", requestId = "r-tenant", ref = CART.ref(long, "alice")),
+                wire.copyWith(id = "c-scope-o", requestId = "r-scope-o", scope = Scope(ownerId = long)),
+                wire.copyWith(id = "c-scope-s", requestId = "r-scope-s", scope = Scope(spaceId = long)),
+                transferOwner,
+                transferSpace,
+            )
+            cases.forEach { bad ->
+                signalled.clear()
+                intake.execute(bad, wait).assert().isEqualTo(HandledEntry.UNRECORDED)
+                val error = signalled.single().result.error!!
+                error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+                log.findByRequestId(bad.ref, bad.requestId).assert().isNull()
+            }
+            receipts().assert().hasSize(cases.size)
+            // Unassigned creation with valid ids is still admitted and assigned an id.
+            val creation = wire.copyWith(id = "c-create", requestId = "r-create", ref = CART.unassigned(TENANT))
+            intake.execute(creation, null).assert().isEqualTo(HandledEntry.NOTHING)
+            log.findByRequestId(CART, TENANT, "r-create")!!.version.assert().isEqualTo(1)
         }
 
     private companion object {

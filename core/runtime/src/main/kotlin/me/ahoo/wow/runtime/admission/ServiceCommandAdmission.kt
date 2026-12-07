@@ -52,8 +52,9 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * 1. Its tenant is [tenants]' ([TenantPolicy.tenantOf], the one rule of every path): the tenant its ref names counts
  *    as named unless it is the acting one. One that names another tenant than its type's fixed one is refused as
  *    [FrameworkCodes.COMMAND_MALFORMED], as the gateway refuses a request that does.
- * 2. One that names an aggregate id admission refuses ([AggregateIds.refused]: too long, or one no route by its id
- *    reaches) is refused as [FrameworkCodes.COMMAND_MALFORMED], as the gateway refuses a request naming it.
+ * 2. One whose ids admission refuses ([AggregateIds.oversized]: an oversized request, aggregate, tenant, scope, or
+ *    transfer id, or an aggregate id no route by its id reaches) is refused as [FrameworkCodes.COMMAND_MALFORMED], as
+ *    the gateway refuses a request naming them.
  * 3. The node's [validators] (the gateway's) check its body, sent to its aggregate in that tenant: one they find
  *    violations in is refused as [FrameworkCodes.COMMAND_INVALID], listing them ([invalid]).
  * 4. One that names no aggregate whose id is its owner's, and has no owner, or whose owner is an id admission refuses,
@@ -109,9 +110,13 @@ internal class ServiceCommandAdmission(
         } catch (conflict: TenantConflictException) {
             return ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, conflict.message!!)
         }
-        if (ref.isAssigned) {
-            AggregateIds.refused(ref.id)?.let { return ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, it) }
-        }
+        AggregateIds.oversized(
+            command.requestId,
+            ref.id.takeIf { ref.isAssigned },
+            ref.tenantId,
+            command.scope,
+            command.body,
+        )?.let { return ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, it) }
         invalid(model, command, ref)?.let { return it }
         // One that names none and cannot be given one (no owner to take it from, or no creation) is the sender's mistake.
         unaddressed(model, command)?.let { return it }
