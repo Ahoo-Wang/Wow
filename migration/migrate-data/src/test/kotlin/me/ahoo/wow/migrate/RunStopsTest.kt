@@ -62,8 +62,12 @@ internal class RunStopsTest : MigrateDataFixtures() {
         fun running(): () -> Boolean = {
             Thread.currentThread().stackTrace.none { frame ->
                 val name = "me.ahoo.wow.migrate.$type"
-                (frame.className == name || frame.className.startsWith("$name$")) &&
-                    (method == null || frame.methodName == method)
+                val inType = frame.className == name || frame.className.startsWith("$name$")
+                val inMethod = method == null ||
+                    frame.methodName == method ||
+                    frame.methodName.startsWith("$method$") ||
+                    frame.className.startsWith("$name\$$method$")
+                inType && inMethod
             }
         }
     }
@@ -304,6 +308,14 @@ internal class RunStopsTest : MigrateDataFixtures() {
                 done = "PrepareKey order_no reservations done: 2 keys, 2 imported",
             ),
             Case(
+                name = "import --restart: converging a PrepareKey's imported keys (#7986)",
+                prepare = { it.imported(map = it.withKeys()) },
+                args = listOf("import", "--restart"),
+                stopIn = StopIn("ReservationImporter", "converge"),
+                stopped = "converging PrepareKey order_no before key",
+                done = "PrepareKey order_no reservations done: 2 keys, 0 imported, 2 already there",
+            ),
+            Case(
                 name = "import: the 9.x compensation",
                 prepare = { it.compensation() },
                 args = listOf("import"),
@@ -316,6 +328,18 @@ internal class RunStopsTest : MigrateDataFixtures() {
                     }
                 },
                 done = "9.x compensation done: 5 unresolved executions, 3 imported, 0 already parked, 2 not imported",
+            ),
+            Case(
+                name = "import --restart: converging imported 9.x compensation entries (#7986)",
+                prepare = { test ->
+                    test.compensation().also {
+                        test.run("import", "--config", it).assert().isEqualTo(MigrateData.OK)
+                    }
+                },
+                args = listOf("import", "--restart"),
+                stopIn = StopIn("CompensationImporter", "converge"),
+                stopped = "converging 9.x compensation,",
+                done = "9.x compensation done: 5 unresolved executions, 0 imported, 3 already parked, 2 not imported",
             ),
             Case(
                 name = "compare: the states",
@@ -369,6 +393,20 @@ internal class RunStopsTest : MigrateDataFixtures() {
                 done = "PrepareKey order_no compared: 2 confirmed keys, 0 differ",
             ),
             Case(
+                name = "compare: a PrepareKey's imported keys stale check (#7986)",
+                prepare = { test ->
+                    test.imported(map = test.withKeys()).also {
+                        test.prepared.remove("order_no", "NO-1")
+                        test.prepared.remove("order_no", "NO-2")
+                    }
+                },
+                args = listOf("compare"),
+                stopIn = StopIn("ReservationComparison"),
+                stopped = "comparing imported keys of PrepareKey order_no before key",
+                resumed = MigrateData.DIFFERS,
+                done = "2 imported keys no longer confirmed to their owner in 9.x",
+            ),
+            Case(
                 name = "compare: the 9.x compensation",
                 prepare = { test ->
                     test.compensation().also {
@@ -379,6 +417,20 @@ internal class RunStopsTest : MigrateDataFixtures() {
                 stopIn = StopIn("CompensationComparison"),
                 stopped = "the 9.x compensation compared up to the execution",
                 done = "9.x compensation compared: 3 unresolved executions, 0 differ, 2 not imported",
+            ),
+            Case(
+                name = "compare: imported 9.x compensation entries stale check (#7986)",
+                prepare = { test ->
+                    test.compensation().also {
+                        test.run("import", "--config", it).assert().isEqualTo(MigrateData.OK)
+                        test.nineXCompensation = InMemoryNineXCompensationSource(emptyList())
+                    }
+                },
+                args = listOf("compare"),
+                stopIn = StopIn("CompensationComparison"),
+                stopped = "comparing imported 9.x compensation entries:",
+                resumed = MigrateData.DIFFERS,
+                done = "3 imported entries no longer unresolved in 9.x",
             ),
             Case(
                 name = "snapshot: the walk",
@@ -408,16 +460,32 @@ internal class RunStopsTest : MigrateDataFixtures() {
                 done = "Snapshots done.",
             ),
             Case(
+                name = "export --dry-run: scanning a partition's page (#7986)",
+                prepare = { it.importedThenWritten() },
+                args = listOf("export", "--dry-run"),
+                stopIn = StopIn("EventStreamExporter", "scan"),
+                stopped = "scanning example at sequence",
+                done = "Dry run done: 1 streams would be exported; nothing was written.",
+            ),
+            Case(
                 name = "export: a partition's page",
                 prepare = { it.importedThenWritten() },
                 args = listOf("export"),
-                stopIn = StopIn("EventStreamExporter"),
+                stopIn = StopIn("EventStreamExporter", "export"),
                 stopped = "example exported up to",
                 atStop = { test ->
                     test.checkpoints().exportOf(NineXExample.CONTEXT)!!.partitions.assert().isNotEmpty()
                 },
                 done = "Export done: 9.x holds every stream V10 holds",
                 resumedFrom = { test -> test.exportTarget.written.size.assert().isEqualTo(1) },
+            ),
+            Case(
+                name = "export: verifying exported counts (#7986)",
+                prepare = { it.importedThenWritten() },
+                args = listOf("export"),
+                stopIn = StopIn("EventStreamExporter", "verify"),
+                stopped = "verifying example before example-service.order:",
+                done = "Export done: 9.x holds every stream V10 holds",
             ),
         )
     }

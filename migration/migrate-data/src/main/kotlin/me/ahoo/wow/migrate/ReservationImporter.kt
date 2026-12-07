@@ -182,6 +182,10 @@ internal class ReservationImporter(
         val reservations = store()
         var released = 0L
         imported.retain(name) { record ->
+            stopIfAsked(running) {
+                "converging PrepareKey $name before key ${record.key}, " +
+                    importResumes(options.dryRun, options.restart)
+            }
             when (reservationPlan.standing(record, reservations, this.reservations, source)) {
                 Standing.GONE -> false
                 Standing.CURRENT -> true
@@ -340,6 +344,10 @@ internal class ReservationComparison(
         var stale = 0L
         val reservations = store()
         imported.forEach(name) { record ->
+            stopIfAsked(running) {
+                "comparing imported keys of PrepareKey $name before key ${record.key}: its comparison records no " +
+                    "position, so the next compare compares it again from the first key"
+            }
             if (reservationPlan.standing(record, reservations, this.reservations, source) == Standing.STALE) {
                 report(
                     "DIFFERS PrepareKey $name/${record.key}: V10 ${record.owner()}, which 9.x no longer confirms it to"

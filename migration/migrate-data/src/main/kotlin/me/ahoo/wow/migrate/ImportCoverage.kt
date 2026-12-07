@@ -108,21 +108,39 @@ internal class ImportCoverage(
             return CoverageReport(aggregate, unchecked = unchecked).also { report(it.render()) }
         }
         val log = logOf(plan.of(aggregate).target.context)
-        val instances = HashSet<NineXAggregateId>()
-        // By instance, as the instances: one whose streams of the window fall on two pages is one instance missing.
-        val missing = HashSet<NineXAggregateId>()
+        val (streams, latest) = collectLatest(aggregate, from, to)
+        val missing = checkLatest(aggregate, log, from, latest.values)
+        if (missing.isEmpty()) {
+            checkpoints.update { it.with(aggregate, CoverageCheckpoint(to)) }
+        }
+        return CoverageReport(
+            aggregate,
+            from,
+            to,
+            streams,
+            latest.size.toLong(),
+            missing.size.toLong(),
+        ).also { report(it.render()) }
+    }
+
+    /** Collects the latest stream of each non-excluded instance across every page in `[from, to]`. */
+    private suspend fun collectLatest(
+        aggregate: NineXAggregate,
+        from: Long,
+        to: Long,
+    ): Pair<Long, Map<NineXAggregateId, NineXStream>> {
+        val latest = LinkedHashMap<NineXAggregateId, NineXStream>()
         var streams = 0L
         var after: NineXPosition? = null
         while (true) {
             val read = blocking { source.committedSince(aggregate, from, after, options.pageSize) }
             val page = read.takeWhile { it.createTime <= to }
             streams += page.size
-            val latest = page.filterNot { plan.excludes(aggregate, it.aggregateId.id) }.groupBy { it.aggregateId }
-                .values.map { versions -> versions.maxBy { it.version } }
-            instances += latest.map { it.aggregateId }
-            missingOf(aggregate, log, latest).forEach { (id, line) ->
-                report(line)
-                missing += id
+            page.filterNot { plan.excludes(aggregate, it.aggregateId.id) }.forEach { stream ->
+                val held = latest[stream.aggregateId]
+                if (held == null || stream.version >= held.version) {
+                    latest[stream.aggregateId] = stream
+                }
             }
             if (lastPage(read, page)) {
                 break
@@ -134,17 +152,31 @@ internal class ImportCoverage(
                     Instant.ofEpochMilli(from)
             }
         }
-        if (missing.isEmpty()) {
-            checkpoints.update { it.with(aggregate, CoverageCheckpoint(to)) }
+        return streams to latest
+    }
+
+    /** Checks each instance's latest stream in [latest] against [log] in page-sized batches, honouring [running]. */
+    private suspend fun checkLatest(
+        aggregate: NineXAggregate,
+        log: EventLog,
+        from: Long,
+        latest: Collection<NineXStream>,
+    ): Set<NineXAggregateId> {
+        val missing = HashSet<NineXAggregateId>()
+        val batches = latest.chunked(options.pageSize)
+        batches.forEachIndexed { index, batch ->
+            missingOf(aggregate, log, batch).forEach { (id, line) ->
+                report(line)
+                missing += id
+            }
+            if (index + 1 < batches.size) {
+                stopIfAsked(running) {
+                    "checking the latest streams of $aggregate in the log: it records where it read only once it " +
+                        "completes, so the next compare checks them again from ${Instant.ofEpochMilli(from)}"
+                }
+            }
         }
-        return CoverageReport(
-            aggregate,
-            from,
-            to,
-            streams,
-            instances.size.toLong(),
-            missing.size.toLong(),
-        ).also { report(it.render()) }
+        return missing
     }
 
     /** Whether [page], what of [read] is before the check's end, is the window's last. */
