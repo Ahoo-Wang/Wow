@@ -40,6 +40,7 @@ import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.FilterOperator
+import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
@@ -113,7 +114,7 @@ class DatasetPublicationWatcherTest {
             now += 5_000
             watcher.sync().assert().isEqualTo(0)
             queries.last().filter.operator.assert().isEqualTo(FilterOperator.GTE)
-            queries.last().filter.toString().assert().contains((900_000L - 30_000L).toString())
+            (queries.last().filter as GreaterThanOrEqualFilter).value.assert().isEqualTo(900_000L - 30_000L)
             watcher.syncAge().assert().isEqualTo(0.0)
             rows = listOf(row("orders", 2, at = now - 2_000))
             watcher.sync().assert().isEqualTo(1)

@@ -35,7 +35,7 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * - A caller names another scope (`Wow-Scope`) only when it may act across scopes
  *   ([Caller.crossScope]), or when the service reserves it ([TenantPolicy.reservedTargets]), which any caller names;
  *   any other caller naming one is refused, [QueryErrors.FORBIDDEN]. Where a reserved target names another tenant than
- *   the caller's, a type whose ownership is [Ownership.TENANT] is not opened by it (#8059, D532 ⑥). A target that acts
+ *   the caller's, a type whose ownership is [Ownership.TENANT] is not opened by it (#8059). A target that acts
  *   in exactly the caller's own tenant and scope is no target unless the service reserves it ([TenantPolicy.targetOf],
  *   #7498), which any caller names: [of], [acting] and [admit] take it as none. The tenants it reads across (`reads`)
  *   take a cross-scope caller alone.
@@ -150,8 +150,7 @@ class QueryTargets(
 
     /**
      * Whether the service's reserved targets open [type] (or a type-free check when null) for [caller] under [target]:
-     * a reserved target naming another tenant than [originTenantId] does not open an [Ownership.TENANT] type (#8059,
-     * D532 ⑥).
+     * a reserved target naming another tenant than [originTenantId] does not open an [Ownership.TENANT] type (#8059).
      */
     private fun opens(
         type: AggregateType?,
