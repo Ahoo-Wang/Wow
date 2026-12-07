@@ -28,7 +28,13 @@ import {
 } from '../src/index.js';
 import { DERIVED_KINDS } from '../src/model/cartesian.js';
 import { shapeChart } from '../src/analysis/chart.js';
-import { derivedValues } from '../src/analysis/derived.js';
+import {
+  derivedGap,
+  derivedValues,
+  draftGap,
+} from '../src/analysis/derived.js';
+import { gapNotes } from '../src/ui/charts/markWords.js';
+import { zhCN } from '../src/ui/index.js';
 import {
   cartesianPlan,
   type CartesianContext,
@@ -186,6 +192,113 @@ describe('a running share along a sorted categorical axis', () => {
       ],
     });
     expect(shaped(config).gaps?.[0]?.gap).toBe('not-additive');
+  });
+
+  it.each([
+    [
+      'a positive whole with a negative part (would pass 100%)',
+      [
+        { buyer: 'A', paid: 50 },
+        { buyer: 'B', paid: 30 },
+        { buyer: 'C', paid: -10 },
+      ],
+    ],
+    [
+      'a negative net whole (would turn negative)',
+      [
+        { buyer: 'A', paid: 1 },
+        { buyer: 'B', paid: -3 },
+      ],
+    ],
+  ])(
+    'is not drawn over %s, and says why in EN and ZH (#8122)',
+    (_what, rows) => {
+      const cfg = pareto();
+      const data = shaped(cfg, rows);
+      expect(data.derived).toBeUndefined();
+      expect(data.gaps).toEqual([
+        { kind: 'cumulative-share', metric: 'paid', gap: 'negative' },
+      ]);
+      expect(
+        draftGap(
+          cfg,
+          data,
+          { kind: 'cumulative-share', metric: 'paid' },
+          false,
+          [],
+          rows,
+        ),
+      ).toBe('negative');
+
+      const enNotes = gapNotes(
+        {
+          label: (key, params) => formatMessage(defaultMessages, key, params),
+          say: value => value,
+          issue: () => '',
+          issues: () => '',
+        },
+        data,
+        alias => alias,
+      );
+      expect(enNotes).toEqual([
+        'Running share (computed) is not drawn: some groups are negative, so a running share of the whole does not hold.',
+      ]);
+
+      const zhNotes = gapNotes(
+        {
+          label: (key, params) => formatMessage(zhCN, key, params),
+          say: value => value,
+          issue: () => '',
+          issues: () => '',
+        },
+        data,
+        alias => alias,
+      );
+      expect(zhNotes).toEqual([
+        '累计占比（算出的）没有画：有些组是负数，整体是净值，累计占比不再成立。',
+      ]);
+    },
+  );
+
+  it('still draws a running share when a group is zero, and a running total when a group is negative (#8122)', () => {
+    const withZero = shaped(pareto(), [
+      { buyer: 'A', paid: 50 },
+      { buyer: 'B', paid: 30 },
+      { buyer: 'C', paid: 0 },
+      { buyer: 'D', paid: 20 },
+    ]);
+    expect(withZero.gaps).toBeUndefined();
+    expect(withZero.derived?.[0]?.values).toEqual([0.5, 0.8, 0.8, 1]);
+
+    const runningTotal = shaped(pareto({}, 'cumulative'), [
+      { buyer: 'A', paid: 50 },
+      { buyer: 'B', paid: 30 },
+      { buyer: 'C', paid: -10 },
+    ]);
+    expect(runningTotal.gaps).toBeUndefined();
+    expect(runningTotal.derived?.[0]?.values).toEqual([50, 80, 70]);
+  });
+
+  it('refuses a server-computed running share whose hidden negative group pushes a share outside [0, 1] (#8122)', () => {
+    const cfg = pareto();
+    const visible: RecordData[] = [
+      { buyer: 'A', paid: 50 },
+      { buyer: 'B', paid: 30 },
+    ];
+    const data = shaped(cfg, visible, true);
+    const server = new Map<unknown, number | null>([
+      ['A', 50 / 70],
+      ['B', 80 / 70],
+    ]);
+    expect(
+      derivedGap(
+        cfg,
+        data,
+        { kind: 'cumulative-share', metric: 'paid' },
+        true,
+        server,
+      ),
+    ).toBe('negative');
   });
 });
 

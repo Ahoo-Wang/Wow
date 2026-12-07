@@ -482,12 +482,27 @@ describe('a running share past 100%', () => {
     { buyer: 'C', paid: -10 },
   ];
 
-  it('stands on an axis of shares that reaches it', () => {
-    const data = shapeChart(pareto, rows, undefined, {
+  it('refuses a running share over negative parts via derivedGap (#8122) while sharesReach still guards a pre-shaped share axis', () => {
+    const shaped = shapeChart(pareto, rows, undefined, {
       timeZone: 'UTC',
       cutShort: false,
     }) as CartesianData;
-    expect(data.derived?.[0]?.values[1]).toBeCloseTo(80 / 70, 12);
+    expect(shaped.derived).toBeUndefined();
+    expect(shaped.gaps).toEqual([
+      { kind: 'cumulative-share', metric: 'paid', gap: 'negative' },
+    ]);
+
+    const data: CartesianData = {
+      ...shaped,
+      derived: [
+        {
+          key: 'cumulative-share:paid',
+          kind: 'cumulative-share',
+          metric: 'paid',
+          values: [50 / 70, 80 / 70, 1],
+        },
+      ],
+    };
     const ctx: CartesianContext = {
       spec: pareto.chart,
       label: (_alias, value) => String(value),
