@@ -87,7 +87,7 @@ wow:
 
 | `ddl` | 启动时 |
 | --- | --- |
-| `auto`（默认） | 节点先用日志的分区数、`wow.kafka.topics.replication-factor`、`wow.kafka.topics.min-insync-replicas` 和 `wow.kafka.topics.configs.*` 创建缺失的主题，然后校验。它从不修改已存在的主题。`min-insync-replicas` 高于 `replication-factor` 会拒绝启动：每一次等待全部副本的写入都会失败。 |
+| `auto`（默认） | 节点先用日志的分区数、`wow.kafka.topics.replication-factor`、`wow.kafka.topics.min-insync-replicas` 和 `wow.kafka.topics.configs.*` 创建缺失的主题，然后校验。它从不修改已存在的主题。`wow.kafka.topics.configs.*` 会应用到 `auto` 创建的每一个主题（命令主题、回执主题与状态主题一并适用），因此包含 `compact` 的 `cleanup.policy` 会被拒绝（压缩命令主题或回执主题会在不产生缺口的情况下丢弃未读消息）。`min-insync-replicas` 小于 1 或高于 `replication-factor` 会拒绝启动：每一次等待全部副本的写入都会失败。 |
 | `validate` | 只要它的某个主题缺失，或者命令主题的分区数与日志不完全相同，节点就不启动。消息会列出每个这样的主题。发布失败台账的服务即使没有其他上下文调用它，也需要自己的命令主题，用于 ops 的 `wow.ledger.*` 操作。它还需要它发送命令的每个对端上下文的命令主题，它从不创建这些主题；当它的某个 Saga 可能向另一个上下文发送命令时（见上面的主题表），无论 Saga 是否处理这些命令的拒绝，它还需要自己的回执主题：没有处理函数接收的拒绝会停放 Saga 的聚合（[编写 Saga](../guide/sagas#handle-a-rejection)）。它不检查本上下文要写的回执主题：那些是给它发命令的上下文的主题，它的契约并不列出它们。 |
 | `none` | 节点不创建也不校验它的主题：主题由别人管理。但接收某个上下文命令的节点，在该命令主题缺失或分区数与日志不同时仍拒绝启动。 |
 
@@ -122,6 +122,8 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 
 有聚合类型经 Kafka 路由的上下文，无论 `wow.kafka.command-intake.enabled` 怎么设都会读取它的命令主题。否则，在应当执行其他上下文发来的命令的服务上，设置 `wow.kafka.command-intake.enabled: true`。ops 服务对停放聚合的操作也以同样方式到达，即服务命令主题上的 `wow.ledger.*` 命令。发布失败台账的服务在摄入关闭时也会自行读取它们：它只执行这些命令，越过其他命令（[ops 服务与控制台](./ops-console)）。此时它的命令主题必须存在，分区数与它的日志相同。
 
+`wow.kafka.offset-gap` 同样约束摄入对自身命令主题和回执主题的读取，而不只针对读取其他上下文事件流的订阅。如果保留策略在摄入读到之前删除了命令主题或回执主题上的偏移量，默认的 `fail` 会让摄入停下，直到以 `wow.kafka.offset-gap: earliest` 重启服务，而 `earliest` 会跳过这些已删除的命令或回执（并把缺口计入 `wow.subscription.offset.gaps`）。请把命令主题和回执主题的保留时间设得长于摄入可能遇到的任何宕机或积压。
+
 删除后重新创建的命令主题会丢掉它原有的内容：旧主题上摄入尚未取走的命令不会再执行。等待超过 `accepted` 的调用方会等到超时，用同一个请求 id 重试则会把它再发送一次，发到新主题。摄入按主题 id 分别保存检查点，与读取其他上下文事件流的订阅一样，所以不会从旧主题的偏移量开始读新主题；但节点只在摄入启动时读取一次主题 id。所以按这个顺序重新创建命令主题：
 
 1. 停止向它发送命令，等摄入取走它里面的命令；或者接受摄入尚未取走的命令就此丢失。
@@ -136,7 +138,7 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 
 服务读取其他上下文的主题时不使用消费组。它的租约把主题的分区分配给它的节点，方式与分配日志的分区相同；偏移量保存在服务自己的检查点存储里，与它的其他检查点放在一起。每个节点、每个主题一个消费者，供给读取该主题的每个订阅。所以在 Kafka 里没有需要管理、重置或监控的消费组；订阅的位置就是它的检查点。
 
-当分区里已经没有订阅要读取的那个偏移量时（被保留策略删除了），这就是一个**偏移量缺口**。`wow.kafka.offset-gap` 决定接下来怎么办：
+当分区里已经没有订阅或命令摄入要读取的那个偏移量时（被保留策略删除了），这就是一个**偏移量缺口**。`wow.kafka.offset-gap` 同时决定读取其他上下文主题的订阅，以及摄入读取自身命令主题与回执主题时接下来怎么办：
 
 - `fail`（默认）：读取失败，订阅停在原处并记录错误；
 - `earliest`：订阅从最早保留的偏移量接着读，跳过丢失的部分。
@@ -160,6 +162,6 @@ kafka-topics --bootstrap-server kafka:9092 --create --topic wow.eshop-ordering.o
 
 ## 客户端设置 {#client-settings}
 
-`wow.kafka.properties.*` 把设置原样传给每个生产者和消费者，例如 `security.protocol` 和 SASL 设置、`client.id` 或 `linger.ms`。少数设置归 Wow 所有、不能覆盖，因为传输的保证建立在它们之上：`acks=all` 的幂等生产者、不使用消费组、不提交任何东西也不自行重置偏移量的消费者，以及读取时不创建主题。
+`wow.kafka.properties.*` 把设置原样传给每个生产者和消费者，例如 `security.protocol` 和 SASL 设置、`client.id` 或 `linger.ms`。少数设置归 Wow 所有、不能覆盖，因为传输的保证建立在它们之上：`acks=all` 的幂等生产者、不使用消费组且不提交（`enable.auto.commit=false`）、不自行重置偏移量（`auto.offset.reset=none`）、只读已提交记录（`isolation.level=read_committed`，避免执行外部事务生产者已中止事务中的记录），以及读取时不创建主题（`allow.auto.create.topics=false`）。在 `wow.kafka.properties.*` 中设置 `partitioner.class`、`partitioner.ignore.keys=true` 或 `transactional.id` 会在启动时被拒绝，因为 Wow 依赖 Kafka 默认的按键分区器且不运行 Kafka 事务。
 
 `wow.kafka.*` 只接受 Kafka 传输声明的设置（[配置项](../reference/configuration)列出了它们），以及 `properties` 和 `topics.configs` 下的任意键；其他键会使启动失败，并指出该键。`topics.prefix`、`command-intake.enabled`、`ddl` 和 `topics.partition-refresh-interval` 是每个主题传输都有的设置，因此社区传输在它自己的类型下同样接受它们。
