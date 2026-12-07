@@ -71,21 +71,68 @@ internal object NineXBson {
     }
 
     /**
-     * [node] as the BSON value 9.x writes for it: a decimal as an exact `Decimal128`. A number `Decimal128` holds reads
-     * back through [toNode] as the same number; V10's JSON holds a NaN or an infinity as a string.
+     * Field paths in [node] holding a JSON number (neither `Int` nor `Long`) that BSON `Decimal128` cannot hold
+     * exactly (more than 34 significant digits, or an exponent outside Decimal128's range), paired with the reason
+     * (#8160).
      */
-    fun bsonOf(node: JsonNode): Any? = when {
+    fun unrepresentableDecimals(node: JsonNode, path: String = ""): List<Pair<String, String>> = buildList {
+        collectUnrepresentableDecimals(node, path, this)
+    }
+
+    private fun collectUnrepresentableDecimals(
+        node: JsonNode,
+        path: String,
+        found: MutableList<Pair<String, String>>,
+    ) {
+        when {
+            node.isObject -> node.properties().forEach { (name, value) ->
+                collectUnrepresentableDecimals(value, childPath(path, name), found)
+            }
+
+            node.isArray -> for (index in 0 until node.size()) {
+                collectUnrepresentableDecimals(node.get(index), "$path[$index]", found)
+            }
+
+            node.isNumber && !node.isInt && !node.isLong -> try {
+                Decimal128(node.decimalValue())
+            } catch (invalid: NumberFormatException) {
+                found += path to (invalid.message ?: "not representable as Decimal128")
+            }
+        }
+    }
+
+    /**
+     * [node] as the BSON value 9.x writes for it: a decimal as an exact `Decimal128`. A number `Decimal128` holds reads
+     * back through [toNode] as the same number; V10's JSON holds a NaN or an infinity as a string. A number `Decimal128`
+     * cannot hold exactly throws a named [MigrationException] (#8160).
+     */
+    fun bsonOf(node: JsonNode, path: String = "", context: String? = null): Any? = when {
         node.isObject -> Document().also { document ->
-            node.properties().forEach { (name, value) -> document.append(name, bsonOf(value)) }
+            node.properties().forEach { (name, value) ->
+                document.append(name, bsonOf(value, childPath(path, name), context))
+            }
         }
 
-        node.isArray -> (0 until node.size()).map { bsonOf(node.get(it)) }
+        node.isArray -> (0 until node.size()).map { index -> bsonOf(node.get(index), "$path[$index]", context) }
         node.isNull || node.isMissingNode -> null
         node.isBoolean -> node.booleanValue()
         node.isInt -> node.intValue()
         node.isLong -> node.longValue()
-        node.isIntegralNumber -> Decimal128(node.decimalValue())
-        node.isNumber -> Decimal128(node.decimalValue())
+        node.isIntegralNumber || node.isNumber -> decimal128Of(node, path, context)
         else -> node.asString()
     }
+
+    private fun decimal128Of(node: JsonNode, path: String, context: String?): Decimal128 = try {
+        Decimal128(node.decimalValue())
+    } catch (invalid: NumberFormatException) {
+        val where = listOfNotNull(context, path.takeIf { it.isNotEmpty() }?.let { "field $it" })
+            .joinToString(" ")
+            .ifEmpty { "value" }
+        throw MigrationException(
+            "Cannot write $where as BSON Decimal128 (${invalid.message}): " +
+                "Decimal128 holds at most 34 significant digits and exponents in [-6176, 6111].",
+        ).apply { initCause(invalid) }
+    }
+
+    private fun childPath(path: String, name: String): String = if (path.isEmpty()) name else "$path.$name"
 }

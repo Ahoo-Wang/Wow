@@ -67,9 +67,19 @@ internal class StreamReverter(
             )
         }
         val aggregate = candidates.single()
-        return record.events.filter { eventOf(aggregate, it) == null }
-            .map { "the V10 event ${it.name}@${it.revision} of $type has no 9.x event in the map" }
-            .distinct()
+        val problems = mutableListOf<String>()
+        record.events.forEach { event ->
+            if (eventOf(aggregate, event) == null) {
+                problems += "the V10 event ${event.name}@${event.revision} of $type has no 9.x event in the map"
+            } else {
+                NineXBson.unrepresentableDecimals(WowJson.mapper.readTree(event.body)).forEach { (path, reason) ->
+                    val field = if (path.isEmpty()) "" else " at $path"
+                    problems += "the V10 event ${event.name}@${event.revision} of $type holds a decimal$field that " +
+                        "BSON Decimal128 cannot hold exactly ($reason)"
+                }
+            }
+        }
+        return problems.distinct()
     }
 
     /** [record] as the 9.x stream it goes back to; a [MigrationException] when [problemsOf] finds a problem. */
