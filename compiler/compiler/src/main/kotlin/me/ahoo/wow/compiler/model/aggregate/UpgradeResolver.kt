@@ -23,6 +23,7 @@ import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.annotation.Upgrade
 import me.ahoo.wow.compiler.model.symbol.AnnotationSet
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
+import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.sourceName
 
 /**
@@ -89,7 +90,7 @@ internal object UpgradeResolver {
             if (Modifier.SUSPEND in function.modifiers) {
                 add("upgrade $name suspends: an upgrade does no I/O")
             }
-            if (function.annotations.any { it.annotationType.resolve().qualifiedName() == BLOCKING }) {
+            if (function.annotations.any { it.isOf(BLOCKING) }) {
                 add("upgrade $name is annotated @Blocking: an upgrade does no I/O")
             }
             if (function.isPrivate()) {

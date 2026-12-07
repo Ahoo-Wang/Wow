@@ -29,12 +29,13 @@ import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.compiler.model.KotlinNames
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
+import me.ahoo.wow.compiler.model.symbol.annotationClass
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.isKotlinProtected
 import me.ahoo.wow.compiler.model.symbol.isModuleInternal
 import me.ahoo.wow.compiler.model.symbol.isOf
-import me.ahoo.wow.compiler.model.symbol.jsonBeanProperty
+import me.ahoo.wow.compiler.model.symbol.jsonPropertiesIn
 import me.ahoo.wow.compiler.model.symbol.jsonWriteOnlyIn
 import me.ahoo.wow.compiler.model.symbol.sourceName
 import me.ahoo.wow.manifest.AccessAttributeName
@@ -87,7 +88,7 @@ internal data class AccessBinding(
  * An attribute never holds a sensitive value: an access attribute is answered raw as
  * `access.<name>` by every read of the state and on its published stream, and a query compares and groups it. So a
  * member that is `@Sensitive`, or overrides one that is, or is the getter Jackson joins to a `@Sensitive` property
- * ([jsonBeanProperty]: `getPhone()` of a field `phone`, the only way a Java state's attribute reads a field), or whose
+ * ([jsonPropertiesIn]: `getPhone()` or `@JsonProperty("phone") fun mobile()` of a field `phone`), or whose
  * values are of a `@Sensitive` type (a value class or an enum, or one wrapping a `@Sensitive` property), is refused.
  * What any other function computes from a sensitive field the compiler cannot see: deriving an attribute from one is
  * the author's to avoid.
@@ -201,7 +202,7 @@ internal object AccessResolver {
             "$where is private: the generated model calls it".takeIf { function.isPrivate() },
             "$where is protected: the generated model calls it from outside the state, so it is public or internal"
                 .takeIf { function.isKotlinProtected() },
-            sensitivityOf(state, function)?.let { "$where $it: $SENSITIVE_FIX" },
+            sensitivityOf(state, function, problems)?.let { "$where $it: $SENSITIVE_FIX" },
             writeOnly?.let { "$where $it: $WRITE_ONLY_FIX" },
         )
         problems += found
@@ -346,13 +347,19 @@ internal object AccessResolver {
     /**
      * What makes [function] `@Sensitive`, as [sensitivityOf] a property says it: its own annotation, a Java method's
      * (which `@Sensitive`'s getter target allows), or the one of a function it overrides; else, when Jackson takes it
-     * as the getter of a property of [state] ([jsonBeanProperty]: `getPin` of a field `pin`), what makes that property
-     * `@Sensitive`. Null when none is.
+     * as the getter of a property of [state] ([jsonPropertiesIn]: `getPin` or `@JsonProperty("pin") fun mobile()` of a
+     * field `pin`), what makes that property `@Sensitive`. Null when none is.
      */
-    private fun sensitivityOf(state: KSClassDeclaration, function: KSFunctionDeclaration): String? = said(
+    private fun sensitivityOf(
+        state: KSClassDeclaration,
+        function: KSFunctionDeclaration,
+        problems: MutableList<String>,
+    ): String? = said(
         function,
         generateSequence(function) { it.findOverridee() as? KSFunctionDeclaration }.firstOrNull { it.isSensitive() }
-            ?: function.jsonBeanProperty(state)?.declarations()?.firstOrNull { it.isSensitive() },
+            ?: function.jsonPropertiesIn(state, problems).firstNotNullOfOrNull { property ->
+                property.declarations().firstOrNull { it.isSensitive() }
+            },
         SENSITIVE_MARK,
     )
 
@@ -381,7 +388,7 @@ internal object AccessResolver {
         val getter = (this as? KSPropertyDeclaration)?.getter?.annotations.orEmpty()
         return (annotations + getter).any { annotation ->
             annotation.isOf(SENSITIVE) ||
-                annotation.annotationType.resolve().declaration.annotations.any { it.isOf(SENSITIVE) }
+                annotation.annotationClass().annotations.any { it.isOf(SENSITIVE) }
         }
     }
 

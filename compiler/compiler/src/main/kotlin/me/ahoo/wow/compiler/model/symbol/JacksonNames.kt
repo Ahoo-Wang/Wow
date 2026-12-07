@@ -20,9 +20,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
-import com.google.devtools.ksp.getDeclaredProperties
 import com.google.devtools.ksp.isConstructor
-import com.google.devtools.ksp.isPublic
 import com.google.devtools.ksp.symbol.ClassKind
 import com.google.devtools.ksp.symbol.KSAnnotated
 import com.google.devtools.ksp.symbol.KSAnnotation
@@ -162,42 +160,25 @@ internal fun KSPropertyDeclaration.jsonWriteOnlyIn(
 
 /**
  * The declaration whose mark makes this function of the state [owner] write-only (#7828); null when none does. Jackson
- * takes a function as a getter by a `@JsonProperty` of its own, or of a function it overrides, and as the getter of the
- * property its bean name names (`getPin`, or a Java class's `isOpen` returning a boolean: [jsonBeanProperty]). A function that is the
- * getter of no property is write-only when the nearest of those marks says `WRITE_ONLY`; the getter of a property is
- * weighed as [jsonWriteOnlyIn] weighs a property, its marks being the getter's, with the property's field, its
- * constructor parameter and its setter, a Java class's `setPin` among them. The property is then the one named.
+ * takes a function as a getter by a `@JsonProperty` / `@JsonGetter` of its own, or of a function it overrides, and as
+ * the getter of the property its bean name names ([jsonPropertiesIn]). A function that is the getter of no property is
+ * write-only when the nearest of those marks says `WRITE_ONLY`; the getter of a property is weighed as [jsonWriteOnlyIn]
+ * weighs a property, its marks being the getter's, with the property's field, its constructor parameter and its setter,
+ * a Java class's `setPin` among them. The property is then the one named.
  */
 internal fun KSFunctionDeclaration.jsonWriteOnlyIn(
     owner: KSClassDeclaration,
     problems: MutableList<String>,
 ): KSDeclaration? {
     val getter = overriddenChain().accessMark(problems) { it }
-    val property = jsonBeanProperty(owner) ?: return getter?.takeIf { (_, access) -> access == WRITE_ONLY }?.first
-    val name = property.simpleName.asString()
-    val setter = owner.beanSetter(name)
-        ?.overriddenChain()?.accessMark(problems) { it }?.let { (_, access) -> property to access }
-    return property.declarations().toList().writeOnlyIn(owner, getter, setter, problems)
-}
-
-/**
- * The property of the state [owner] Jackson takes this function as the getter of, by its bean name: a public function
- * without parameters named `get` and the name (`getPin`, `pin`), or, of a Java class, `is` and the name returning a
- * boolean, the name's first letter lower case unless its second is upper case (`getURL`, `URL`; `gettable`, `table`),
- * as Jackson's default names it. It is the
- * property of that name the nearest of [owner] and its supertypes declares (a type alias's class), private ones
- * included, as Jackson joins a class's fields to its getters; null when the function is no getter or none is declared.
- */
-internal fun KSFunctionDeclaration.jsonBeanProperty(owner: KSClassDeclaration): KSPropertyDeclaration? {
-    if (parameters.isNotEmpty() || extensionReceiver != null || !isPublic()) return null
-    // Jackson's Kotlin module names a Kotlin class's `isOpen()` `isOpen`, the getter of no field.
-    val java = origin == Origin.JAVA || origin == Origin.JAVA_LIB
-    val name = beanName(GET) ?: beanName(IS)?.takeIf {
-        java && returnType?.resolve()?.declaration?.qualifiedName?.asString() in BOOLEANS
-    } ?: return null
-    return owner.selfAndSupertypes()
-        .flatMap { it.getDeclaredProperties() }
-        .firstOrNull { it.simpleName.asString() == name }
+    val properties = jsonPropertiesIn(owner, problems)
+    if (properties.isEmpty()) return getter?.takeIf { (_, access) -> access == WRITE_ONLY }?.first
+    return properties.firstNotNullOfOrNull { property ->
+        val name = property.simpleName.asString()
+        val setter = owner.beanSetter(name)
+            ?.overriddenChain()?.accessMark(problems) { it }?.let { (_, access) -> property to access }
+        property.declarations().toList().writeOnlyIn(owner, getter, setter, problems)
+    }
 }
 
 /**
@@ -256,7 +237,7 @@ private val SERIALIZATION_NAMING_MARKS = setOf(
 /** Whether this annotation is one of [SERIALIZATION_NAMING_MARKS], or a bundle carrying one at any depth. */
 private fun KSAnnotation.namesForSerialization(seen: Set<KSDeclaration>): Boolean {
     if (SERIALIZATION_NAMING_MARKS.any { isOf(it) }) return true
-    val bundle = annotationType.resolve().declaration
+    val bundle = annotationClass()
     return bundle !in seen && bundle.annotations.any { it.isOf(JacksonAnnotationsInside::class.java.name) } &&
         bundle.annotations.any { it.namesForSerialization(seen + bundle) }
 }
@@ -472,10 +453,7 @@ private const val SETTER = "setter"
 private const val FIELD = "field"
 private const val ENABLED = "enabled"
 private const val ACCESS = "access"
-private const val GET = "get"
-private const val IS = "is"
 private const val SET = "set"
-private val BOOLEANS = setOf("kotlin.Boolean", "java.lang.Boolean")
 private val WRITE_ONLY = JsonProperty.Access.WRITE_ONLY.name
 
 /**
@@ -512,7 +490,7 @@ private fun KSAnnotation.accessOf(
     seen: Set<KSDeclaration>,
 ): String? {
     if (isOf(JsonProperty::class.java.name)) return holder.argumentsOf(JsonProperty::class, problems)?.enumName(ACCESS)
-    val bundle = annotationType.resolve().declaration
+    val bundle = annotationClass()
     if (bundle in seen || bundle.annotations.none { it.isOf(JacksonAnnotationsInside::class.java.name) }) return null
     return bundle.annotations.lastAccess(bundle, problems, seen + bundle)
 }
@@ -533,7 +511,7 @@ private fun KSAnnotated.anyGetterMark(problems: MutableList<String>): Boolean? =
 
 /** The `enabled` of the `@JsonAnyGetter` this annotation bundles, at any depth; null when it bundles none. */
 private fun KSAnnotation.bundledAnyGetter(problems: MutableList<String>, seen: Set<KSDeclaration>): Boolean? {
-    val bundle = annotationType.resolve().declaration
+    val bundle = annotationClass()
     if (bundle in seen || bundle.annotations.none { it.isOf(JacksonAnnotationsInside::class.java.name) }) return null
     return bundle.argumentsOf(JsonAnyGetter::class, problems)?.boolean(ENABLED)
         ?: bundle.annotations.firstNotNullOfOrNull { it.bundledAnyGetter(problems, seen + bundle) }
@@ -549,7 +527,7 @@ private fun KSAnnotated.ignoreMark(problems: MutableList<String>): Boolean? =
  * depth ([seen] the bundles already on the way); null when it bundles none.
  */
 private fun KSAnnotation.bundledIgnore(problems: MutableList<String>, seen: Set<KSDeclaration>): Boolean? {
-    val bundle = annotationType.resolve().declaration
+    val bundle = annotationClass()
     if (bundle in seen || bundle.annotations.none { it.isOf(JacksonAnnotationsInside::class.java.name) }) return null
     return bundle.argumentsOf(JsonIgnore::class, problems)?.boolean(AnnotationArguments.VALUE)
         ?: bundle.annotations.firstNotNullOfOrNull { it.bundledIgnore(problems, seen + bundle) }
@@ -578,16 +556,3 @@ private fun KSPropertyDeclaration.ownHolders(): List<KSAnnotated> =
 /** The parameter of this class's primary constructor named [name], a property's or a plain one; null for none. */
 private fun KSClassDeclaration.constructorParameter(name: String): KSValueParameter? =
     primaryConstructor?.parameters?.firstOrNull { it.name?.asString() == name }
-
-/**
- * The property name Jackson's default gives a function named [prefix] and a name (`getPin`, `pin`; `getURL`, `URL`);
- * null for a function of another name.
- */
-private fun KSFunctionDeclaration.beanName(prefix: String): String? {
-    val base = simpleName.asString().takeIf { it.length > prefix.length && it.startsWith(prefix) }
-        ?.substring(prefix.length) ?: return null
-    return when {
-        base[0] == base[0].lowercaseChar() || base.length > 1 && base[1].isUpperCase() -> base
-        else -> base.replaceFirstChar(Char::lowercaseChar)
-    }
-}

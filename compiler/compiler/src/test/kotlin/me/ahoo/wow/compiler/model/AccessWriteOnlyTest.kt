@@ -56,8 +56,6 @@ class AccessWriteOnlyTest {
             @Access @field:$json.JsonProperty(access = Marks.access) var unread: String = ""
             @field:$writeOnly private var x: String = ""
             @Access fun getX(): String = x
-            @field:$writeOnly private var table: String = ""
-            @Access fun gettable(): String = table
             @Access @get:$json.JsonProperty("cipherText") @set:$writeOnly var cipher: String = ""
             @Access override val key: String get() = department
             @Access override val pin: String get() = department
@@ -80,7 +78,7 @@ class AccessWriteOnlyTest {
             .contains("@JsonProperty of sample.DocumentState.unread: KSP evaluated no value for its argument access")
         // A getter Jackson joins to a marked field by its name, as Jackson's default names it.
         mapOf("getVault" to "DocumentState.vault", "getSealed" to "Safe.sealed", "getX" to "DocumentState.x")
-            .plus("gettable" to "DocumentState.table").forEach { (function, field) ->
+            .forEach { (function, field) ->
                 messages.assert().contains("@Access function $function is the getter of $field, which is write-only")
             }
     }
@@ -113,6 +111,8 @@ class AccessWriteOnlyTest {
                 @Access fun isFlagged(): Boolean = flagged
                 @field:$writeOnly private var url: String = ""
                 @Access fun getURL(): String = url
+                @field:$writeOnly private var table: String = ""
+                @Access fun gettable(): String = table
                 """.trimIndent(),
                 extra = "@JvmInline value class Pin(@$writeOnly val value: String)\n" +
                     "open class Shelf(@param:$writeOnly @Access val placed: String = \"\") " +
@@ -126,7 +126,7 @@ class AccessWriteOnlyTest {
         compiled.fragment().contexts.single().aggregates.single().access.map { it.name }.assert()
             .containsExactlyInAnyOrder(
                 "listed", "shown", "mixed", "moved", "placed", "badge", "shared", "looped", "shownCode", "keptOf",
-                "isFlagged", "getURL",
+                "isFlagged", "getURL", "gettable",
             )
     }
 }
