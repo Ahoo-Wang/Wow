@@ -111,21 +111,29 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
         }
 
     @Test
-    fun `a checkpoint under the current incarnation is not refused, the node having started on this version already`(): Unit =
+    fun `checkpoints covered under the current incarnation are not refused, while missing reader partitions are`(): Unit =
         runBlocking {
             keptByPreRelease()
             incarnations.record(A)
+            // Partial adoption: BOARD(0) is covered, BOARD(1) and OTHER(0) remain unadopted (#8086).
             store.save(incarnations.groupOf(A), BOARD, 0, 9)
+            incarnations.unadopted(A).map { it.subscription to it.partition }.assert()
+                .containsExactlyInAnyOrder(BOARD to 1, OTHER to 0)
+            // Once every unnamed (subscription, partition) has a named checkpoint, nothing is refused.
+            store.save(incarnations.groupOf(A), BOARD, 1, 9)
+            store.save(incarnations.groupOf(A), OTHER, 0, 9)
             incarnations.unadopted(A).assert().isEmpty()
         }
 
     @Test
-    fun `a checkpoint under an earlier incarnation recorded is not refused, and the topic created again reads as on main`(): Unit =
+    fun `checkpoints covered under an earlier incarnation recorded are not refused, and the topic created again reads from start`(): Unit =
         runBlocking {
             keptByPreRelease()
             incarnations.record(A)
             store.save(incarnations.groupOf(A), BOARD, 0, 9)
-            // Created again: incarnation B's group is empty, and the readers kept checkpoints in A.
+            store.save(incarnations.groupOf(A), BOARD, 1, 9)
+            store.save(incarnations.groupOf(A), OTHER, 0, 9)
+            // Created again: incarnation B's group is empty, and every unnamed (subscription, partition) was read in A.
             incarnations.unadopted(B).assert().isEmpty()
             incarnations.earlier(B).keys.assert().containsExactlyInAnyOrder("", A)
         }
@@ -177,7 +185,8 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
             store.save(base, BOARD, 0, 3)
             store.save(incarnations.groupOf(A), OTHER, 0, 9)
             incarnations.unadopted(A, setOf(BOARD)).assert().containsExactly(Checkpoint.of(BOARD, 0, 3))
-            incarnations.unadopted(A).assert().isEmpty()
+            // Even when all readers are checked, BOARD(0) is still unadopted while OTHER(0) is covered (#8086).
+            incarnations.unadopted(A).assert().containsExactly(Checkpoint.of(BOARD, 0, 3))
         }
 
     @Test
@@ -227,7 +236,7 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
         }
 
     @Test
-    fun `a topic some of whose readers kept checkpoints under its incarnation starts as on main, each reader from its start`(): Unit =
+    fun `a topic whose readers still have unadopted partitions beside named ones refuses until they are decided`(): Unit =
         runBlocking {
             // Before: twelve aggregates, kept by both readers at each partition's end under no incarnation; then the
             // board started on this version in partitions 0 and 1 alone, keeping checkpoints of incarnation A there.
@@ -261,19 +270,16 @@ class UnadoptedCheckpointsTest : TopicSubscriptionsFixtures() {
                 cluster = fastOptions(),
             ).also { started += it }
 
-            subscriptions.unadoptedAtStart().assert().isNull()
+            // #8086: BOARD(2..3) and OTHER(0..3) are unadopted, so the join refuses before any handler runs.
+            val refusal = subscriptions.unadoptedAtStart()
+            refusal.assert().isNotNull()
+            refusal!!.mixed.assert().isTrue()
+            refusal.checkpoints.size.assert().isEqualTo(6)
             subscriptions.start()
-            subscriptions.awaitStarted()
-            val after = (12 until 112).map { "o-$it" }.groupBy { partitionOf(it) }.values.map { it.first() }
-            topics.publish(*after.map { orderRecord(it, 1) }.toTypedArray())
-            eventually { read.values.all { it.containsAll(after) } }
-
-            subscriptions.lastJoinFailure.assert().isNull()
-            val replayed = before.filter { partitionOf(it) >= 2 }
-            // Where no reader kept a checkpoint of the incarnation, JOIN is the beginning: both read the partition
-            // again. Where the board kept one, the payout's JOIN is the end, past what it had not handled: as on main.
-            read.getValue(BOARD).assert().containsExactlyInAnyOrderElementsOf(replayed + after)
-            read.getValue(OTHER).assert().containsExactlyInAnyOrderElementsOf(replayed + after)
+            eventually { subscriptions.lastJoinFailure is UnadoptedCheckpointsException }
+            subscriptions.joinState.assert().isEqualTo(TopicSubscriptions.JoinState.JOINING)
+            read.getValue(BOARD).assert().isEmpty()
+            read.getValue(OTHER).assert().isEmpty()
         }
 
     private companion object {

@@ -37,6 +37,8 @@ internal class WorkerStarts(
     private val options: SubscriptionOptions,
     /** The checkpoint group of the log's import cut-over; null for a topic. */
     private val cutover: String?,
+    /** Subscriptions with checkpoints in an earlier named incarnation of this topic (#8086); empty otherwise. */
+    private val earlierReaders: Set<String> = emptySet(),
 ) {
     /** Per partition, the sequence up to which the log holds imported history ([cutover]); 0 for none. */
     private val importedThrough = ConcurrentHashMap<Int, Long>()
@@ -91,13 +93,18 @@ internal class WorkerStarts(
 
     /**
      * Where [subscription] starts without a checkpoint: as the host overrides it, else as it says, where it joins the
-     * partition's stream, ending after it when a subscription of [joined] other than it read that partition before. A
-     * partition no other subscription read is new to the group, whatever the others read: a topic's partition added
-     * since (read from its beginning, `TopicSubscriptions`), or one no node has started yet.
+     * partition's stream, ending after it when a subscription of [joined] other than it read that partition before —
+     * unless [subscription] already read an earlier incarnation of this topic ([earlierReaders]), in which case it is
+     * joining a recreated incarnation rather than being added late (#8086). A partition no other subscription read is
+     * new to the group, whatever the others read: a topic's partition added since (read from its beginning,
+     * `TopicSubscriptions`), or one no node has started yet.
      */
     private fun startOf(subscription: Subscription, joined: Set<String>): SubscriptionStart =
         options.starts[subscription.id]
-            ?: SubscriptionStart.of(subscription.startFrom, joined = joined.any { it != subscription.name })
+            ?: SubscriptionStart.of(
+                subscription.startFrom,
+                joined = subscription.name !in earlierReaders && joined.any { it != subscription.name },
+            )
 
     /** Per partition, the subscriptions of the group with a checkpoint there: those that have read it. */
     suspend fun joinedSubscriptions(): Map<Int, Set<String>> = joinedIn(checkpoints.list(group))

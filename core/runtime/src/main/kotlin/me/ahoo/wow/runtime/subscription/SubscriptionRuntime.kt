@@ -108,6 +108,8 @@ class SubscriptionRuntime internal constructor(
      * node's ([NodeFatals]).
      */
     private val fatals: NodeFatals = NodeFatals.NONE,
+    /** Subscriptions that read an earlier incarnation of this topic (#8086); empty for a log or a fresh topic. */
+    earlierReaders: Set<String> = emptySet(),
 ) : SubscriptionDirectory, SubscriptionPauses {
     /** The runtime of a context's own [log]; the internal constructor takes any source, a topic's among them. */
     constructor(
@@ -155,7 +157,7 @@ class SubscriptionRuntime internal constructor(
     private val orphanCheckpoints = GroupOrphans(group, ledger, directory)
 
     /** Where each subscription starts in a partition, and the partition's cut-over. */
-    private val workerStarts = WorkerStarts(group, source, checkpoints, options, cutover)
+    private val workerStarts = WorkerStarts(group, source, checkpoints, options, cutover, earlierReaders)
 
     /** How the workers' checkpoints are saved: every tick, at once when a held lane asks, and on a stop. */
     private val flush = CheckpointFlush(group, checkpoints, options.checkpointInterval)

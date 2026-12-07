@@ -82,21 +82,58 @@ internal class TopicIncarnations(
 
     /**
      * The checkpoints of [readers] (the topic's [readers] by default) kept under no incarnation, while the topic names
-     * [current] and they keep none under it nor under any incarnation recorded ([record]): a pre-release's, or those of
-     * a source that told no incarnation then. Nothing tells whether the topic was created again since they were saved,
-     * so they are neither read nor passed over ([requireAdopted]). Empty otherwise, and for a source that tells no
-     * incarnation. A checkpoint of a subscription that no longer reads the topic counts on neither side.
+     * [current] and that `(subscription, partition)` has no checkpoint under [current] nor under any incarnation
+     * recorded ([record]): a pre-release's, or those of a source that told no incarnation then. Nothing tells whether
+     * the topic was created again since they were saved, so they are neither read nor passed over ([requireAdopted]),
+     * including in a mixed state where other readers or partitions already have named checkpoints (#8086). Empty
+     * otherwise, and for a source that tells no incarnation. A checkpoint of a subscription that no longer reads the
+     * topic counts on neither side.
      */
-    suspend fun unadopted(current: String?, readers: Set<String>? = this.readers): List<Checkpoint> {
-        current ?: return emptyList()
+    suspend fun unadopted(current: String?, readers: Set<String>? = this.readers): List<Checkpoint> =
+        unadoptedState(current, readers).unadopted
+
+    /**
+     * The subscriptions of this topic that keep checkpoints under any earlier named incarnation (other than [current]);
+     * empty when [current] is null or no earlier incarnation is recorded. Used by `StartFrom.JOIN` so a subscription
+     * that already read the topic before it was created again starts the new incarnation from its beginning across every
+     * partition, rather than skipping to the end where another subscription saved a checkpoint first (#8086).
+     */
+    suspend fun earlierReaders(current: String?): Set<String> {
+        current ?: return emptySet()
+        val others = checkpoints.list(base)
+            .asSequence()
+            .filter { it.subscription.startsWith(MARKER) }
+            .map { it.subscription.removePrefix(MARKER) }
+            .filter { it != current }
+            .distinct()
+            .toList()
+        if (others.isEmpty()) {
+            return emptySet()
+        }
+        return buildSet {
+            others.forEach { incarnation ->
+                checkpoints.list(groupOf(incarnation)).asSequence().filter(::ofReader).mapTo(this) { it.subscription }
+            }
+        }
+    }
+
+    private class UnadoptedState(val unadopted: List<Checkpoint>, val mixed: Boolean)
+
+    private suspend fun unadoptedState(current: String?, readers: Set<String>?): UnadoptedState {
+        current ?: return UnadoptedState(emptyList(), false)
         val of = { checkpoint: Checkpoint -> readers?.contains(checkpoint.subscription) ?: true }
         val (markers, rows) = checkpoints.list(base).partition { it.subscription.startsWith(MARKER) }
         val unnamed = rows.filter(of)
         if (unnamed.isEmpty()) {
-            return emptyList()
+            return UnadoptedState(emptyList(), false)
         }
         val named = (markers.map { it.subscription.removePrefix(MARKER) } + current).distinct()
-        return unnamed.takeIf { named.none { checkpoints.list(groupOf(it)).any(of) } }.orEmpty()
+        val adopted = named
+            .flatMap { checkpoints.list(groupOf(it)) }
+            .filter(of)
+            .mapTo(mutableSetOf()) { it.subscription to it.partition }
+        val missing = unnamed.filter { (it.subscription to it.partition) !in adopted }
+        return UnadoptedState(missing, mixed = adopted.isNotEmpty())
     }
 
     /**
@@ -130,8 +167,9 @@ internal class TopicIncarnations(
 
     private suspend fun refusalOf(current: String?, readers: Set<String>?): UnadoptedCheckpointsException? {
         current ?: return null
-        return unadopted(current, readers).takeIf { it.isNotEmpty() }?.let {
-            UnadoptedCheckpointsException(topic, base, current, it)
+        val state = unadoptedState(current, readers)
+        return state.unadopted.takeIf { it.isNotEmpty() }?.let {
+            UnadoptedCheckpointsException(topic, base, current, it, mixed = state.mixed)
         }
     }
 
@@ -273,6 +311,7 @@ class UnadoptedCheckpointsException(
     val incarnation: String,
     val checkpoints: List<Checkpoint>,
     val others: List<UnadoptedCheckpointsException> = emptyList(),
+    val mixed: Boolean = false,
 ) : IllegalStateException() {
     /** Every group refused, each decided on its own: this one first. */
     val refused: List<UnadoptedCheckpointsException> get() = listOf(this) + others
@@ -282,7 +321,9 @@ class UnadoptedCheckpointsException(
 
     private val kept: String = "Topic $topic is its incarnation $incarnation, and ${checkpoints.size} checkpoints of " +
         "its subscriptions (${checkpoints.map { it.subscription }.distinct().sorted().joinToString()}) are kept in " +
-        "group $group under no incarnation, none under any incarnation of the topic: the guide's statements for " +
+        "group $group under no incarnation, " +
+        (if (mixed) "with no checkpoint for those partitions under any incarnation of the topic" else "none under any incarnation of the topic") +
+        ": the guide's statements for " +
         "${if ("/topic:" in group) "a topic" else "an intake"} take group '$group', and the stamp's group '$adopted'."
 
     /** What is kept, group by group, and why the node does not start on it. */
@@ -310,7 +351,7 @@ class UnadoptedCheckpointsException(
 
         /** One refusal of every group in [refused], in their order. */
         fun of(refused: List<UnadoptedCheckpointsException>): UnadoptedCheckpointsException = refused.first().let {
-            UnadoptedCheckpointsException(it.topic, it.group, it.incarnation, it.checkpoints, refused.drop(1))
+            UnadoptedCheckpointsException(it.topic, it.group, it.incarnation, it.checkpoints, refused.drop(1), it.mixed)
         }
     }
 }

@@ -283,8 +283,7 @@ class TopicSubscriptions internal constructor(
             val incarnation = retryForever(options.readRetry, { "read the incarnation of $topic" }, ::joinFailed) {
                 source.incarnation(topic)
             }
-            val run = join(partitions.size, incarnation)
-            tellEarlier(incarnation, left = null)
+            val run = join(partitions.size, incarnation, left = null, warnEarlier = true)
             deferred.complete(run)
             logger.info { "$node reads topic $topic (${partitions.size} partitions) for ${subscriptions.size} subscriptions." }
             if (partitionRefreshInterval.isFinite()) {
@@ -297,12 +296,20 @@ class TopicSubscriptions internal constructor(
      * Joins the lease group over [partitions] partitions of [incarnation] until it succeeds: each attempt that fails
      * has undone itself ([PartitionOwnership.start]), so the next one starts afresh.
      */
-    private suspend fun join(partitions: Int, incarnation: String?): Running {
+    private suspend fun join(
+        partitions: Int,
+        incarnation: String?,
+        left: String? = null,
+        warnEarlier: Boolean = false,
+    ): Running {
         state = JoinState.JOINING
         // Before any subscription reads: checkpoints kept under no incarnation hold the join back until an operator
-        // decides (#8064), the node's start having found none, or not been able to read them.
+        // decides (#8064, #8086), the node's start having found none, or not been able to read them.
         retryForever(options.readRetry, { "join $topic over checkpoints of no incarnation" }, ::joinFailed) {
             incarnations.requireAdopted(incarnation, readers)
+        }
+        if (warnEarlier) {
+            tellEarlier(incarnation, left)
         }
         val run = retryForever(options.readRetry, { "join $group over $partitions partitions" }, ::joinFailed) {
             joinOver(partitions, incarnation)
@@ -325,6 +332,7 @@ class TopicSubscriptions internal constructor(
      */
     private suspend fun joinOver(partitions: Int, incarnation: String?): Running {
         incarnations.record(incarnation)
+        val earlierReaders = incarnations.earlierReaders(incarnation)
         val runtime = SubscriptionRuntime(
             incarnations.groupOf(incarnation),
             entries(incarnations.guarded(source, incarnation), partitions, incarnation),
@@ -340,6 +348,7 @@ class TopicSubscriptions internal constructor(
             classification,
             catchUps = catchUps,
             fatals = fatals,
+            earlierReaders = earlierReaders,
         )
         val ownership = PartitionOwnership(
             group,
@@ -416,8 +425,7 @@ class TopicSubscriptions internal constructor(
                 running = null
             }
             if (recreated) {
-                join(count, incarnation)
-                tellEarlier(incarnation, left = current.incarnation)
+                join(count, incarnation, left = current.incarnation, warnEarlier = true)
             } else {
                 startAddedAtBeginning(current.partitions until count, incarnation)
                 join(count, incarnation)
