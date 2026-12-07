@@ -92,7 +92,15 @@ object ManifestTools {
             "The contracts on the class path do not match their types:\n" + mismatched.joinToString("\n") { "- $it" }
         }
         // A node checks each of its fragments by itself (ManifestLoader): so does its build.
-        fragments.forEach { SchemaReferences.check(it.manifest, "The fragment ${it.source}") }
+        fragments.forEach {
+            SchemaReferences.check(it.manifest, "The fragment ${it.source}")
+            SchemaReferences.checkPayloadSchemas(it.manifest, "The fragment ${it.source}")
+        }
+        val served = fragments.flatMap { it.manifest.contexts }.map { it.name }
+        val peerConflicts = PeerContracts.conflicts(PeerContracts.outside(served, contracts))
+        check(peerConflicts.isEmpty()) {
+            "Conflicting peer contracts on the class path:\n" + peerConflicts.joinToString("\n") { "- $it" }
+        }
         val manifest = ManifestAssembly.assemble(
             fragments,
             ServiceInfo(service, serviceVersion),

@@ -16,9 +16,12 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
+import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.FunctionManifest
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.PeerContracts
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionManifest
@@ -158,5 +161,129 @@ class SchemaReferencesTest {
             File(directory, "domain/contract-package.properties"),
         )
         SchemaReferences.dangling(ManifestJson.read(contract)).assert().isEmpty()
+    }
+
+    private fun writeFragmentDir(name: String, manifest: Manifest): File = File(directory, name).also { dir ->
+        ManifestJson.write(manifest, File(dir, "${Manifest.FRAGMENT_DIRECTORY}/$name.json"))
+    }
+
+    private fun writeContractDir(name: String, contextName: String, stateKey: String): File =
+        File(directory, name).also { dir ->
+            val item = AggregateManifest("item", state = StateManifest(Manifest.schemaRef(stateKey)))
+            val contract = Manifest(
+                contexts = listOf(ContextManifest(contextName, aggregates = listOf(item))),
+                defs = mapOf(stateKey to mapOf("type" to "object")),
+            )
+            ManifestJson.write(contract, File(dir, PeerContracts.RESOURCE))
+        }
+
+    private fun notesFragment(defs: Map<String, Any?>, stateSchema: String = Manifest.schemaRef("State")): Manifest =
+        Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "notes",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            "note",
+                            state = StateManifest(stateSchema),
+                            commands = listOf(CommandManifest("AddNote", schema = Manifest.schemaRef("AddNote"))),
+                            events = listOf(EventManifest("Noted", schema = Manifest.schemaRef("Noted"))),
+                        ),
+                    ),
+                ),
+            ),
+            defs = defs,
+        )
+
+    @Test
+    fun `merge refuses a fragment whose state or event schema definition is not an object, directly or via ref (#7764)`() {
+        val validObj = mapOf("type" to "object", "properties" to mapOf("note" to mapOf("type" to "string")))
+
+        listOf(
+            "string" to ("oops" to "a string"),
+            "number" to (42 to "a number"),
+            "list" to (listOf("a") to "a list"),
+            "null" to (null to "null"),
+            "boolean" to (true to "true"),
+        ).forEach { (label, pair) ->
+            val (badDef, kindText) = pair
+            val dir = writeFragmentDir(
+                "bad-state-$label",
+                notesFragment(mapOf("State" to badDef, "Noted" to validObj, "AddNote" to validObj)),
+            )
+            val out = File(directory, "out-$label.json")
+            assertThrows<IllegalStateException> {
+                ManifestTools.merge(listOf(dir), emptyMap(), "notes-service", "notes-service", "1.0.0", out)
+            }.message.assert().contains(
+                "where no walk follows",
+                "the state of notes.note",
+                "whose definition is $kindText, not a schema object",
+            )
+        }
+
+        // Reached via a property's $ref inside an event schema.
+        val refEvent = mapOf(
+            "type" to "object",
+            "properties" to mapOf("card" to mapOf("\$ref" to Manifest.schemaRef("Card"))),
+        )
+        val reachedDir = writeFragmentDir(
+            "bad-event-ref",
+            notesFragment(mapOf("State" to validObj, "Noted" to refEvent, "Card" to false, "AddNote" to validObj)),
+        )
+        val refOut = File(directory, "out-ref.json")
+        assertThrows<IllegalStateException> {
+            ManifestTools.merge(listOf(reachedDir), emptyMap(), "notes-service", "notes-service", "1.0.0", refOut)
+        }.message.assert().contains(
+            "where no walk follows",
+            "the body of event Noted of notes.note",
+            "whose definition is false, not a schema object",
+        )
+
+        // Command schema is not held to the object-definition rule.
+        val cmdNonObjectDir = writeFragmentDir(
+            "non-object-command",
+            notesFragment(mapOf("State" to validObj, "Noted" to validObj, "AddNote" to true)),
+        )
+        val mergedOut = File(directory, "out-cmd.json")
+        ManifestTools.merge(listOf(cmdNonObjectDir), emptyMap(), "notes-service", "notes-service", "1.0.0", mergedOut)
+            .assert().isEqualTo(1)
+        mergedOut.isFile.assert().isTrue()
+
+        // Non-#/$defs/ schema names are skipped by checkPayloadSchemas and left to ManifestMerger.
+        val nonRefDefs = mapOf("State" to validObj, "Noted" to validObj, "AddNote" to validObj)
+        SchemaReferences.checkPayloadSchemas(notesFragment(nonRefDefs, stateSchema = "State"), "non-ref")
+    }
+
+    @Test
+    fun `merge refuses two peer contracts that declare the same context (#7764)`() {
+        val localDir = writeFragmentDir(
+            "orders",
+            Manifest(
+                contexts = listOf(
+                    ContextManifest(
+                        "orders",
+                        aggregates = listOf(
+                            AggregateManifest("order", state = StateManifest(Manifest.schemaRef("OrderState"))),
+                        ),
+                    ),
+                ),
+                defs = mapOf("OrderState" to mapOf("type" to "object")),
+            ),
+        )
+        val peerA = writeContractDir("peer-a", "billing", "BillA")
+        val peerB = writeContractDir("peer-b", "billing", "BillB")
+        assertThrows<IllegalStateException> {
+            ManifestTools.merge(
+                listOf(localDir, peerA, peerB),
+                mapOf(peerA.path to "peer-a", peerB.path to "peer-b"),
+                "orders-service",
+                "orders-service",
+                "1.0.0",
+                File(directory, "merged-conflict.json"),
+            )
+        }.message.assert().contains(
+            "Conflicting peer contracts",
+            "context billing is declared by the contracts peer-a and peer-b",
+        )
     }
 }

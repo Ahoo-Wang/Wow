@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SensitiveSchemas
 
 /**
  * The rule that no reference of a Manifest dangles (#7294): every `#/$defs/<key>` a document refers to, wherever a
@@ -41,6 +42,34 @@ internal object SchemaReferences {
                 "takes by type, or of a command its subscriptions or aggregates schedule; apply the me.ahoo.wow " +
                 "plugin to a module whose fragment is not completed), and refer only to definitions the fragment " +
                 "holds in a schema declared in wow { schemaOverrides }."
+        }
+    }
+
+    /**
+     * Fails when any state or event schema of [manifest] refers where no walk follows, including a `$defs` value (its
+     * own or one it reaches) that is not a schema object ([SensitiveSchemas.unfollowedFrom], #7764). Command schemas
+     * are not held to it, and non-`#/$defs/` schema names are left to
+     * [me.ahoo.wow.manifest.ManifestMerger].
+     */
+    fun checkPayloadSchemas(manifest: Manifest, document: String) {
+        val problems = manifest.contexts.flatMap { context ->
+            context.aggregates.flatMap { aggregate ->
+                val owner = "${context.name}.${aggregate.name}"
+                val payloads = listOf("the state of $owner" to aggregate.state.schema) +
+                    aggregate.events.map { "the body of event ${it.name} of $owner" to it.schema }
+                payloads.flatMap { (payload, schema) ->
+                    if (!Manifest.isSchemaRef(schema)) {
+                        emptyList()
+                    } else {
+                        SensitiveSchemas.unfollowedFrom(Manifest.refSchema(Manifest.schemaKey(schema)), manifest.defs)
+                            .map { reference -> "$payload ($schema): $reference" }
+                    }
+                }
+            }
+        }
+        check(problems.isEmpty()) {
+            "$document holds payload schemas that refer where no walk follows:\n" +
+                problems.joinToString("\n") { "- $it" }
         }
     }
 }
