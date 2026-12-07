@@ -142,6 +142,8 @@ The function's return type is the route's answer:
 
 The storefront's `listing` answers `204` for a product that is not published, a draft or a delisted one, and for an id the caller cannot see. A client of the route reads the `204` as no value: the generated TypeScript method resolves `undefined` ([below](#the-generated-typescript-client)).
 
+A service route's answer is written as the handler returns it: Wow does not mask it by its response schema, even when the return type carries `@Sensitive` (which still appears as `x-wow-sensitive` in the Manifest and OpenAPI document). Wow masks what it reads from its stores for a caller, so values the handler reads through `call.queries` are already masked; a handler that returns data it built itself or read elsewhere is responsible for masking or omitting sensitive values ([Where masking stops](./queries#where-masking-stops)).
+
 ## Refusals and error codes
 
 A handler refuses a call by throwing a `RouteRefusal` with a code, a message shown to the caller, and optional `extensions`, which the problem writes as its members. The codes are `@ErrorCode` constants of the module, full codes of the context:

@@ -35,6 +35,9 @@ import kotlin.time.Duration
  *   aggregate's commits waiting together, at most [maxBatch]; one that does not say is handed one record a call.
  * - **Paced** ([minWriteInterval]): a batching sink may ask for its writes to start no closer together than an
  *   interval; the records arriving meanwhile join the next write.
+ * - **Raw records**: [write] receives raw committed [StateEventRecord]s (`@Sensitive` and write-only values unmasked),
+ *   as a store of the owner's; unlike the transport sink for published streams, a third-party sink writing to an
+ *   outside destination publishes raw values unless it masks or strips them itself.
  */
 @WowSpi
 fun interface Sink {

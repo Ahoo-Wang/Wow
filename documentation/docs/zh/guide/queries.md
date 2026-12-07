@@ -203,6 +203,8 @@ sms.send(customer.state.phone, text)
 | 日志与快照 | 写入时的每个事件和每个状态 | 存储的授权 |
 | [ClickHouse Sink 的表](../operate/clickhouse#the-tables) | 写入时的状态与事件；对它们的查询在返回时脱敏 | 数据库的授权 |
 | [Elasticsearch 事件 Sink 的索引](../operate/elasticsearch#event-search) | 写入时的事件；`events` 查询在返回时脱敏 | 索引的权限 |
+| 其他所有 `SinkProvider` 的 Sink | 提交时的原始 `StateEventRecord`（含 `@Sensitive` 和只写值），按属主自己的存储对待 | 目的地的访问权限；写入外部目的地的第三方 `Sink` 若不自行遮蔽或剔除，就会发布原始值 |
+| 命令主题、对端调用（转发与跨服务命令）以及定时存储 | 发送或定时时的完整命令体（定时会省去只写值，[JSON 值](../reference/json-values)） | 主题的 ACL 与保留期；内部端口的网络边界；日志与定时存储的授权 |
 | [`migrate-data compare`](../migrate/data#_5-compare) 的报告 | 有差异的字段的值，9.x 的和 V10 的 | 谁读这份报告 |
 | 服务自己声明了 `"lineage": "none"` 的[数据集](./datasets#protection) | 它的表里有什么就是什么：它只按声明为 `sensitive` 的字段脱敏 | 作者的断言：这张表里没有状态标为 `@Sensitive` 的值 |
 | 节点日志 | 失败的完整文本，即它的消息和堆栈，可能引用它失败时的值；停放聚合的原因除拒绝消息引用的内容外不含任何值（[停放的聚合](./failures#what-a-parked-aggregate-records)） | 日志的访问权限 |
@@ -210,7 +212,7 @@ sms.send(customer.state.phone, text)
 
 直接读这些地方的人，无论用 SQL 还是存储的客户端，读到的都是原始值。
 
-应用写给调用方的内容，掩码也到不了：命令的 `results`、拒绝消息和校验消息（包括模板里的 `${validatedValue}`）都按应用写出的样子离开，不脱敏。
+应用写给调用方的内容，掩码也到不了：服务路由的应答（[服务路由](./service-routes#answers)）、命令的 `results`、拒绝消息和校验消息（包括模板里的 `${validatedValue}`）都按应用写出的样子离开，不脱敏。服务路由处理函数经 `call.queries` 读到的值已经脱敏；返回自己构造的数据的处理函数要自己负责它。
 
 掩码沿着 Wow 遍历的 schema 键到达一个值：`#/$defs/<key>` 形式的 `$ref`、对象的 `properties` 和 `additionalProperties`、数组的 `items` 和 `prefixItems`，以及当作 schema 列表的 `allOf`、`anyOf` 和 `oneOf`。没有 `type` 的 schema 属于它的关键字所说的类型，同时带有两类关键字时两者都是，因为存储的值可能是其中任何一种。模块声明的 schema（`wow { schemaOverrides }`）可以用任何其他键：位于这样的键之下（`patternProperties`、`if`/`then`、`contentSchema`、写成对象的 `allOf`、`type` 没有指明对象的 schema 的 `properties`、schema 自己的键）的 `@Sensitive` 值没有任何读取能掩码，所以构建会拒绝它，并指明载荷、路径和键。Wow 不跟随的引用同样如此，无论出现在哪里：`$dynamicRef`、`$recursiveRef`，以及不是指向 Manifest 中已有定义的 `#/$defs/<key>` 的 `$ref`。只保存值而不保存 schema 的键（`const`、`enum`、`default`、`examples`、`x-wow-*` 关键字）可以保存任何内容；以这些名字命名的属性仍然是属性。节点自己的 fragment 在状态或事件中带有上述任一情形时（来自较早的构建或手写），节点不会启动：每个节点启动时编译 fragment 本身就能决定的每个自有状态和事件体的掩码，拒绝该 fragment，并指明 fragment、载荷和位置，无论节点是否提供读取或发布事件流。不经节点启动组装的 Manifest 在读取该载荷的地方被拒绝：从首次编译其 schema 起以 `wow.query.failed`（500）失败。节点这样拒绝其 schema 的命令（无论是它自己的还是对端契约的），持有它的定时在读取和发布时把它答为 `null`，与节点没有其 schema 的命令一样；它不会使启动失败。
 

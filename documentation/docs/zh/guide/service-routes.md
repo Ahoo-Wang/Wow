@@ -142,6 +142,8 @@ suspend fun quote(call: RouteCall, request: QuoteRequest): Quote {
 
 店面的 `listing` 对未发布的商品（草稿或已下架）答 `204`，对调用方看不到的 id 也是如此。路由的客户端把 `204` 读作没有值：生成的 TypeScript 方法解析为 `undefined`（[见下文](#the-generated-typescript-client)）。
 
+服务路由的应答按处理函数返回的样子直接写出：Wow 不会按它的应答 schema 对它脱敏，即使返回类型带有 `@Sensitive`（它仍会作为 `x-wow-sensitive` 出现在 Manifest 和 OpenAPI 文档中）。Wow 脱敏的是它为调用方从存储中读取的数据，因此处理函数经 `call.queries` 读到的值已经脱敏；返回自己构造或从别处读来数据的处理函数，要自己负责遮蔽或省去敏感值（[脱敏止步之处](./queries#where-masking-stops)）。
+
 ## 拒绝与错误码 {#refusals-and-error-codes}
 
 处理函数抛出 `RouteRefusal` 来拒绝一次调用，带上错误码、展示给调用方的消息，以及可选的 `extensions`（problem 会把它们写成自己的成员）。错误码是模块的 `@ErrorCode` 常量，且是上下文的完整错误码：
