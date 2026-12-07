@@ -56,6 +56,7 @@ jobs:
       cancel-in-progress: true
     name: Dokka
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,6 +94,7 @@ jobs:
       cancel-in-progress: true
     name: VitePress and Storybook
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,6 +137,7 @@ jobs:
       cancel-in-progress: true
     name: VitePress and Storybook (9.x)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout v9
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,6 +177,7 @@ jobs:
     name: Assemble and deploy
     needs: [dokka, site, site-9x]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     concurrency:
       group: pages
       cancel-in-progress: false
