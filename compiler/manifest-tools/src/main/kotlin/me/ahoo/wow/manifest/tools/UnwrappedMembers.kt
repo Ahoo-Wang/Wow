@@ -18,7 +18,6 @@ import com.fasterxml.classmate.members.ResolvedField
 import com.fasterxml.classmate.members.ResolvedMember
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
 import com.fasterxml.jackson.annotation.JsonUnwrapped
-import com.github.victools.jsonschema.generator.AnnotationHelper
 import com.github.victools.jsonschema.generator.CustomDefinition
 import com.github.victools.jsonschema.generator.CustomDefinitionProviderV2
 import com.github.victools.jsonschema.generator.SchemaGenerationContext
@@ -28,6 +27,7 @@ import com.github.victools.jsonschema.module.jackson.JsonUnwrappedDefinitionProv
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ArrayNode
 import tools.jackson.databind.node.ObjectNode
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.KClass
 
 /**
@@ -50,9 +50,13 @@ internal class UnwrappedMembers(private val general: SchemaGeneratorGeneralConfi
         general.customDefinitionProviders.last { it is JsonUnwrappedDefinitionProvider }
     }
 
+    /** Classes whose `@JacksonAnnotationsInside` bundles have already been verified acyclic in this generation. */
+    private val checkedTypes: MutableSet<Class<*>> = ConcurrentHashMap.newKeySet()
+
     override fun provideCustomSchemaDefinition(type: ResolvedType?, context: SchemaGenerationContext): CustomDefinition? {
         // A void method's type is null.
         type ?: return null
+        checkNoCyclicBundles(type.erasedType)
         val resolved = context.typeContext.resolveWithMembers(type)
         val unwrapped = (resolved.memberFields.asList() + resolved.memberMethods.asList()).mapNotNull { member ->
             unwrappedOf(member)?.let { member to it }
@@ -111,11 +115,96 @@ internal class UnwrappedMembers(private val general: SchemaGeneratorGeneralConfi
         return kotlinType?.toString() ?: declared.name
     }
 
-    /** The member's enabled `@JsonUnwrapped`, declared on it or on an annotation it carries; null for none. */
-    private fun unwrappedOf(member: ResolvedMember<*>): JsonUnwrapped? =
-        AnnotationHelper.resolveAnnotation(member, JsonUnwrapped::class.java) {
-            it.annotationClass.java.isAnnotationPresent(JacksonAnnotationsInside::class.java)
-        }.filter { it.enabled }.orElse(null)
+    /**
+     * The member's enabled `@JsonUnwrapped`, declared on it or inside an `@JacksonAnnotationsInside` bundle; null for
+     * none. Walked with a visited set instead of victools' `AnnotationHelper.resolveAnnotation`, which loops forever on
+     * a cyclic meta-annotation bundle (#7862).
+     */
+    private fun unwrappedOf(member: ResolvedMember<*>): JsonUnwrapped? {
+        member.annotations.get(JsonUnwrapped::class.java)?.let { return it.takeIf { unwrapped -> unwrapped.enabled } }
+        val seen = HashSet<Class<out Annotation>>()
+        val queue = ArrayDeque<Annotation>()
+        member.annotations.forEach(queue::add)
+        while (queue.isNotEmpty()) {
+            val current = queue.removeFirst()
+            if (current is JsonUnwrapped) {
+                return current.takeIf { it.enabled }
+            }
+            val annType = current.annotationClass.java
+            if (annType.isAnnotationPresent(JacksonAnnotationsInside::class.java) && seen.add(annType)) {
+                annType.annotations.forEach(queue::add)
+            }
+        }
+        return null
+    }
+
+    /**
+     * Refuses any cyclic `@JacksonAnnotationsInside` bundle on [type], its supertypes, fields, methods, constructors,
+     * or parameters before victools' `JacksonSchemaModule` calls `AnnotationHelper.resolveAnnotation` and hangs (#7862).
+     */
+    private fun checkNoCyclicBundles(type: Class<*>) {
+        if (skipBundleCheck(type) || !checkedTypes.add(type)) {
+            return
+        }
+        checkAnnotations(type.annotations, type.name)
+        type.declaredFields.forEach { checkAnnotations(it.annotations, "${type.name}#${it.name}") }
+        type.declaredMethods.forEach { method ->
+            checkAnnotations(method.annotations, "${type.name}#${method.name}")
+            method.parameterAnnotations.forEachIndexed { index, annotations ->
+                checkAnnotations(annotations, "${type.name}#${method.name}(param $index)")
+            }
+        }
+        type.declaredConstructors.forEach { ctor ->
+            checkAnnotations(ctor.annotations, "${type.name}.<init>")
+            ctor.parameterAnnotations.forEachIndexed { index, annotations ->
+                checkAnnotations(annotations, "${type.name}.<init>(param $index)")
+            }
+        }
+        type.superclass?.let(::checkNoCyclicBundles)
+        type.interfaces.forEach(::checkNoCyclicBundles)
+    }
+
+    private fun checkAnnotations(annotations: Array<Annotation>, site: String) {
+        if (annotations.isEmpty()) return
+        val acyclic = HashSet<Class<out Annotation>>()
+        val path = LinkedHashSet<Class<out Annotation>>()
+        annotations.forEach { annotation ->
+            findCycle(annotation.annotationClass.java, path, acyclic)?.let { cycle ->
+                error(
+                    "Cyclic @JacksonAnnotationsInside annotation bundle on $site: $cycle. " +
+                        "Schema generation cannot walk a meta-annotation bundle that references itself; " +
+                        "break the cycle between the bundle annotations.",
+                )
+            }
+        }
+    }
+
+    private fun findCycle(
+        annType: Class<out Annotation>,
+        path: LinkedHashSet<Class<out Annotation>>,
+        acyclic: MutableSet<Class<out Annotation>>,
+    ): String? {
+        if (annType in acyclic || !annType.isAnnotationPresent(JacksonAnnotationsInside::class.java)) {
+            return null
+        }
+        if (!path.add(annType)) {
+            val chain = path.dropWhile { it != annType } + annType
+            return chain.joinToString(" -> ") { "@${it.simpleName}" }
+        }
+        annType.annotations.forEach { nested ->
+            findCycle(nested.annotationClass.java, path, acyclic)?.let { return it }
+        }
+        path.remove(annType)
+        acyclic.add(annType)
+        return null
+    }
+
+    private fun skipBundleCheck(type: Class<*>): Boolean =
+        type.isPrimitive || type.isArray || PLATFORM_PREFIXES.any(type.name::startsWith)
+
+    private companion object {
+        val PLATFORM_PREFIXES = listOf("java.", "javax.", "kotlin.", "jdk.")
+    }
 
     /**
      * Each name [schema] lists, and each inlined `allOf` part of it lists, with [prefix] and [suffix]: as written. The
