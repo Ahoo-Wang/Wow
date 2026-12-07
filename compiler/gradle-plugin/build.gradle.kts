@@ -80,13 +80,28 @@ listOf(functionalPluginClasspath, functionalKspClasspath).forEach { configuratio
 // from Central declares it here, of a catalog version.
 val fixtureExternalKspClasspath: Configuration = configurations.create("fixtureExternalKspClasspath")
 val fixtureExternalTestClasspath: Configuration = configurations.create("fixtureExternalTestClasspath")
-listOf(fixtureExternalKspClasspath, fixtureExternalTestClasspath).forEach { configuration ->
+val fixtureExternalTestCompileClasspath: Configuration = configurations.create("fixtureExternalTestCompileClasspath")
+val fixtureExternalJacksonUnverifiedClasspath: Configuration =
+    configurations.create("fixtureExternalJacksonUnverifiedClasspath")
+listOf(
+    fixtureExternalKspClasspath,
+    fixtureExternalTestClasspath,
+    fixtureExternalJacksonUnverifiedClasspath,
+).forEach { configuration ->
     configuration.isCanBeConsumed = false
     configuration.attributes {
         attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
         attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
         attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
     }
+}
+// Compile-time test API dependencies (such as JSpecify annotations from JUnit 6's apiElements) that JAVA_RUNTIME omits (#7780).
+fixtureExternalTestCompileClasspath.isCanBeConsumed = false
+fixtureExternalTestCompileClasspath.extendsFrom(fixtureExternalTestClasspath)
+fixtureExternalTestCompileClasspath.attributes {
+    attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_API))
+    attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+    attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
 }
 val kspPlugin = libs.plugins.ksp.get()
 dependencies {
@@ -100,10 +115,16 @@ dependencies {
     fixtureExternalTestClasspath("org.junit.platform:junit-platform-launcher")
     fixtureExternalTestClasspath(platform(libs.fluent.assert.bom))
     fixtureExternalTestClasspath("me.ahoo.test:fluent-assert-core")
+    // Jackson 3.0.3 and its transitive kotlin-reflect/jspecify coordinates resolved by JacksonCheckFunctionalTest (#7780).
+    fixtureExternalJacksonUnverifiedClasspath(enforcedPlatform("tools.jackson:jackson-bom:3.0.3"))
+    fixtureExternalJacksonUnverifiedClasspath("tools.jackson.core:jackson-databind")
+    fixtureExternalJacksonUnverifiedClasspath("tools.jackson.module:jackson-module-kotlin")
 }
 val fixtureExternalClasspath: FileCollection = files(
     fixtureExternalKspClasspath,
     fixtureExternalTestClasspath,
+    fixtureExternalTestCompileClasspath,
+    fixtureExternalJacksonUnverifiedClasspath,
     configurations.named("kotlinBuildToolsApiClasspath"),
     configurations.named("kotlinCompilerPluginClasspathMain"),
 )

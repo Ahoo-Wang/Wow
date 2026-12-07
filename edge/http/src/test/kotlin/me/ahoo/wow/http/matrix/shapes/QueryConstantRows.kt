@@ -108,6 +108,7 @@ class QAllowGettersState(val id: String, val note: String) {
 object QAllowGettersStateProperties : SnapshotProperties() {
     val STATE__ID: QueryField<String> = QueryField.of("state.id")
     val STATE__NOTE: QueryField<String> = QueryField.of("state.note")
+    val STATE__DRAFT: QueryField<String> = QueryField.of("state.draft")
 }
 
 /**
@@ -212,9 +213,8 @@ object QueryConstantRows {
     )
 
     /**
-     * Q7: `@JsonIgnoreProperties(allowGetters = true)`: Wow's JSON writes the property, so the rule wants it described,
-     * read and queried as written (#7717); a query names it by its text, as Guide › Generated code says a path with no
-     * constant is queried.
+     * Q7: `@JsonIgnoreProperties(allowGetters = true)`: Wow's JSON writes the property, so it is described as
+     * `readOnly`, read, and queried by its constant (#7717).
      */
     val ALLOW_GETTERS = row(
         "constants-allow-getters",
@@ -223,7 +223,6 @@ object QueryConstantRows {
         "q-allow-getters-draft",
         written = true,
         QAllowGettersStateProperties,
-        byText = mapOf("state.draft" to "q-allow-getters-draft"),
     )
 
     val ALL: List<ShapeCase> =

@@ -24,20 +24,5 @@ object ShapeRows {
 
 /** The cells of the shape matrix that answer otherwise on `main`, by the issue that holds each. */
 object ShapeKnownDifferences {
-    val ALL: List<KnownDifference<ShapeAnswer>> = allowGetters()
-
-    /**
-     * #7717: the state schema leaves out a property `@JsonIgnoreProperties(allowGetters = true)` names, which Wow's
-     * JSON writes; #7812 now refuses that schema-vs-JSON mismatch at build time until #7717 describes `allowGetters`
-     * properties as read-only, so start and every read stay unstarted.
-     */
-    private fun allowGetters(): List<KnownDifference<ShapeAnswer>> {
-        val row = QueryConstantRows.ALLOW_GETTERS.key
-        return listOf(
-            KnownDifference(row, ShapeColumn.BUILD.key, 7717, ShapeAnswer.Refused(ShapePhrases.SCHEMA_PARITY)),
-            KnownDifference(row, ShapeColumn.START.key, 7717, ShapeAnswer.NotStarted),
-        ) + ShapeColumn.READS.map { column ->
-            KnownDifference(row, column.key, 7717, ShapeAnswer.NotStarted)
-        }
-    }
+    val ALL: List<KnownDifference<ShapeAnswer>> = emptyList()
 }

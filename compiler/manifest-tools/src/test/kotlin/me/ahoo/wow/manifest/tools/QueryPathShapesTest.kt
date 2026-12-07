@@ -687,9 +687,8 @@ class QueryPathShapesTest {
                 @JsonIgnoreProperties(value = ["seen"], allowGetters = true)
                 class AllowGettersState(val id: String) { var seen: Int = 0; ON_SOURCING }
                 """,
-                listOf("state.id"),
-                "a name @JsonIgnoreProperties lists has no constant, as the schema lists none (#7717)",
-                refusal = "#7812",
+                listOf("state.id", "state.seen"),
+                "a name @JsonIgnoreProperties(allowGetters = true) lists is written by Jackson and has a constant (#7717)",
             ),
             Row(
                 "MemberNeutralState",

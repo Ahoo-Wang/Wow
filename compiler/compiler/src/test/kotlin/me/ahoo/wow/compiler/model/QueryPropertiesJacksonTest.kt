@@ -120,6 +120,13 @@ class QueryPropertiesJacksonTest {
             fun onSourcing(event: DraftedDone) = Unit
         }
 
+        @JsonIgnoreProperties(value = ["draft"], allowGetters = true)
+        class AllowGettersState(val id: String) {
+            var draft: String = "d"
+            var seen: Int = 0
+            fun onSourcing(event: AllowGettersDone) = Unit
+        }
+
         @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy::class)
         open class Snaked
 
@@ -252,6 +259,8 @@ class QueryPropertiesJacksonTest {
         data class AnewDone(val n: Int)
         data class DraftedDo(val n: Int)
         data class DraftedDone(val n: Int)
+        data class AllowGettersDo(val n: Int)
+        data class AllowGettersDone(val n: Int)
         data class AliasNamedDo(val n: Int)
         data class AliasNamedDone(val n: Int)
         data class AliasDraftedDo(val n: Int)
@@ -303,6 +312,11 @@ class QueryPropertiesJacksonTest {
         @AggregateRoot
         class Drafty(private val state: DraftedState) {
             fun onCommand(command: DraftedDo): DraftedDone = DraftedDone(1)
+        }
+
+        @AggregateRoot
+        class AllowGetter(private val state: AllowGettersState) {
+            fun onCommand(command: AllowGettersDo): AllowGettersDone = AllowGettersDone(1)
         }
 
         @AggregateRoot
@@ -402,6 +416,7 @@ class QueryPropertiesJacksonTest {
     fun `a superclass's field mark does not reach a property declared anew, and its JsonIgnoreProperties does`() {
         paths("AnewState").assert().isEqualTo(listOf("state.id", "state.note", "state.seen"))
         paths("DraftedState").assert().isEqualTo(listOf("state.id", "state.seen"))
+        paths("AllowGettersState").assert().isEqualTo(listOf("state.id", "state.draft", "state.seen"))
     }
 
     @Test
