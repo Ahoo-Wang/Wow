@@ -38,7 +38,7 @@ outline: deep
 
 ## 你的代码：访问属性 {#your-code-access-attributes}
 
-新增或删除访问属性什么都不用做：上一版本的最后一个节点停下之后，节点会遍历历史。在 Elasticsearch 上用 `ddl: validate` 时，先在每个快照索引上映射新属性：有快照索引缺少它时节点拒绝启动。在 `auto` 下也一样，改了类型的属性若在快照索引中仍以先前的类型映射，节点拒绝启动，直到重建该索引（[Elasticsearch](./elasticsearch#field-mapped-later)）。一个属性改用另一种方式派生，而名字、类型和是否多值都不变，就要提高 `@AggregateRoot(accessRevision = n)`，它以同样的方式遍历历史；回滚会再遍历一次（[重建与重放](./replay#access-attributes)）。Wow 看不出派生方式变了：不提高修订号，历史就一直保留先前的值，直到每个聚合再次提交。
+就存储而言，新增或删除访问属性不需要手工迁移：上一版本的最后一个节点停下之后，节点会自动遍历历史。就服务契约而言，新增属性是增量变化，而删除、重命名或修改属性类型/多值性会被 Manifest 兼容性门禁报告为破坏性改变（因为引用它的策略或调用方会被破坏），因此删除属性需要等待下一个兼容线（主版本）或显式按破坏性改变更新基线（[Manifest 与兼容](../guide/manifest#the-compatibility-check)）。在 Elasticsearch 上用 `ddl: validate` 时，先在每个快照索引上映射新属性：有快照索引缺少它时节点拒绝启动。在 `auto` 下也一样，改了类型的属性若在快照索引中仍以先前的类型映射，节点拒绝启动，直到重建该索引（[Elasticsearch](./elasticsearch#field-mapped-later)）。一个属性改用另一种方式派生，而名字、类型和是否多值都不变，就要提高 `@AggregateRoot(accessRevision = n)`，它以同样的方式遍历历史；回滚会再遍历一次（[重建与重放](./replay#access-attributes)）。Wow 看不出派生方式变了：不提高修订号，历史就一直保留先前的值，直到每个聚合再次提交。
 
 ## 你的代码：契约 {#your-code-the-contract}
 

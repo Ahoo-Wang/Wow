@@ -63,8 +63,8 @@ import tools.jackson.databind.node.ObjectNode
  * `(tenantId, requestId)` and `(partition, sequence)`, so a condition without the aggregate scans the type's log. The
  * entry's [QueryBudget][me.ahoo.wow.query.admission.QueryBudget] (sizes, count limit, timeout) bounds it, the store's
  * [QueryBulkhead][me.ahoo.wow.query.admission.QueryBulkhead] bounds how many run at once, and [unpinned] may refuse it
- * ([UnpinnedEvents.REFUSE]); an analytics-heavy deployment serves the model from ClickHouse or
- * Elasticsearch.
+ * ([UnpinnedEvents.REFUSE]); an analytics-heavy deployment serves the `events` model from Elasticsearch
+ * (ClickHouse serves datasets via its Sink, not the `events` model).
  */
 @InternalWowApi
 object EventQueryGateways {

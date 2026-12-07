@@ -42,7 +42,7 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
         "kind": "LEFT",
         "on": [
           { "left": "o.tenant_id", "right": "c.tenant" },
-          { "left": "o.state.customerId", "right": "c.id" }
+          { "left": "o.owner_id", "right": "c.id" }
         ]
       }
     ],
@@ -60,7 +60,7 @@ Wow 表的保护级别在分析目录中只能收紧。当 Sink 的那一行降�
 
 以 `DraftDataset` 发往 `POST /analytics-catalog/dataset/draft-dataset`；数据集的 ID 为 `<context>.<name>`。
 
-- **关联**以租户为键，所以没有哪一行会关联到另一个租户的行，除非被关联的源是审批人审核过的共享维度：各租户共享的正是这种关联。`kind` 默认为 `INNER`；`LEFT` 关联缺失的一侧为 `null`。
+- **关联**以租户为键，所以没有哪一行会关联到另一个租户的行，除非被关联的源是审批人审核过的共享维度：各租户共享的正是这种关联。每个关联键都配对整列（`<alias>.<column>`），不能是 JSON 列内的子路径：要按状态属性关联，请读取 `_state_flat` 的扁平列或顶层列（例如 `owner_id`）。`kind` 默认为 `INNER`；`LEFT` 关联缺失的一侧为 `null`。
 - **列**取一个源的值 `<alias>.<column>`，或 JSON 列中的值 `<alias>.<column>.<path>`，或一个 `expression`。对于 Wow 表，文档列内的子路径只有在该聚合的 schema 通过 `wow_catalog.declared_paths` 声明时才能绑定（`{key}` 匹配类型化映射的键）：任何未声明的路径——例如运行时子类的属性、开放对象下的嵌套键，或尚未进入已采纳 schema 的新节点字段——都会被拒绝，因为 schema 未描述的值无法确认是安全的。表达式是一门小语言：引用、字面量、算术和比较、`and`、`or`、`not`、`in`、`between`、`is null`，以及对一组固定的 ClickHouse 函数的调用，即对同一行的值做的转换、日期、文本、条件和算术。任何读取其他行、其他表或服务器的东西都不能调用。`filters` 也是表达式，按查询过滤的方式解读。
 - **保护级别**跟随血缘：由敏感值计算出的列，与那个值受到同样的保护；列可以声明自己的保护级别（`sensitivity`），低于其血缘要求的声明需要审批人才能发布。
 - `identity` 指明标识一行的列，`eventTime` 指明相对时间过滤默认读取的列。两者都不能是受保护的列，即血缘所保护的列（除非它的 `sensitivity` 把保护降为无，这需要审批人）或自己声明了保护（带级别的 `sensitivity`）的列：指向这样一列的定义在起草或修订时会被拒绝，与服务的数据集文件相同（[从服务发布数据集](../guide/datasets#protection)）。
