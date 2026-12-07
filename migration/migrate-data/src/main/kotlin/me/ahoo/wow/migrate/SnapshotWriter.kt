@@ -148,7 +148,7 @@ internal class SnapshotWriter(
         val target = Target(
             aggregate,
             aggregatePlan,
-            models.of(aggregatePlan.target),
+            models.of(aggregatePlan),
             logOf(aggregatePlan.target.context),
             storeOf(aggregatePlan.target.context),
         )

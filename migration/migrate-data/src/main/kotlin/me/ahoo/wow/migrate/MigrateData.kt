@@ -202,6 +202,7 @@ internal class MigrateData(
     ): Int {
         val connections = checkpoints.connections
         val restart = RESTART in options
+        if (checksModelsEagerly(command, options, config)) blocking { alignedModels(plan, config) }
         return when (command) {
             CHECK -> if (DECODE in options) decodeCheck(plan, config, connections) else check(plan, connections)
             IMPORT -> import(plan, checkpoints, options)
@@ -209,7 +210,7 @@ internal class MigrateData(
                 ImportPasses(out, running).tail(plan, config, connections, repository, ONCE in options)
             }
             COMPARE -> checkpoints.holding(setOf(CheckpointRole.COMPARE)) { repository, keys ->
-                CompareCommand(out, models, running)
+                CompareCommand(out, { alignedModels(plan, it) }, running)
                     .compare(plan, config, connections, repository, keys, sample ?: CompareOptions.ALL, restart)
             }
             // The export writes into the 9.x store the import and the tail read, so it never runs beside them.
@@ -225,6 +226,14 @@ internal class MigrateData(
             }
         }
     }
+
+    private fun alignedModels(plan: MigrationPlan, config: MigrationConfig): MigrationModels =
+        models(config).also { MigrationManifestCheck.requireAligned(plan.manifest, it) }
+
+    private fun checksModelsEagerly(command: String, options: List<String>, config: MigrationConfig): Boolean =
+        (config.classpath.isNotEmpty() || config.manifests.isEmpty()) &&
+            command != COMPARE && command != SNAPSHOT &&
+            (command != CHECK || DECODE !in options) && (command != IMPORT || SNAPSHOTS !in options)
 
     /**
      * Runs [step]; a [MigrationException] it throws is printed as `FAILED`, and fails the run: with [UNAVAILABLE] when
@@ -343,7 +352,7 @@ internal class MigrateData(
         val decoding = DecodeCheck(
             source = connections.source,
             plan = plan,
-            models = blocking { models(config) },
+            models = blocking { alignedModels(plan, config) },
             options = config.options(),
             report = { out.println(it.render()) },
         )
@@ -368,10 +377,11 @@ internal class MigrateData(
      */
     private suspend fun import(plan: MigrationPlan, checkpoints: Checkpoints, options: List<String>): Int {
         val connections = checkpoints.connections
+        val config = checkpoints.config
+        val loaded = if (SNAPSHOTS in options) blocking { alignedModels(plan, config) } else null
         if (check(plan, connections) != OK) {
             return FAILED
         }
-        val config = checkpoints.config
         val passes = ImportPasses(out, running)
         if (DRY_RUN in options) {
             return passes.importAll(
@@ -390,10 +400,10 @@ internal class MigrateData(
             } else {
                 passes.importAll(plan, config, connections, options, repository, keys)
             }
-            if (done == OK && SNAPSHOTS in options) {
-                snapshot(plan, config, connections, repository, RESTART in options)
-            } else {
+            if (done != OK || loaded == null) {
                 done
+            } else {
+                snapshot(plan, config, connections, repository, RESTART in options, loaded)
             }
         }
     }
@@ -404,11 +414,12 @@ internal class MigrateData(
         connections: MigrationConnections,
         checkpoints: CheckpointRepository,
         restart: Boolean,
+        loaded: MigrationModels? = null,
     ): Int {
         val writer = SnapshotWriter(
             source = connections.source,
             plan = plan,
-            models = blocking { models(config) },
+            models = loaded ?: blocking { alignedModels(plan, config) },
             logOf = connections::logOf,
             storeOf = connections::snapshotStoreOf,
             checkpoints = checkpoints,

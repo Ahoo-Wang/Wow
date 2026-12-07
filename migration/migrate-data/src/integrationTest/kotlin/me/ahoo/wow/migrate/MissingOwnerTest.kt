@@ -116,7 +116,10 @@ class MissingOwnerTest {
         }
     }
 
-    private fun run(vararg args: String): Int = MigrateData(PrintStream(output, true)).run(args.toList())
+    private fun run(vararg args: String): Int = MigrateData(
+        PrintStream(output, true),
+        models = { MigrationModels(listOf(NineXExample.orderModel, NineXExample.ownedCartModel)) },
+    ).run(args.toList())
 
     @Test
     fun `on PostgreSQL, a cart with no owner takes its id, reaches its owner, and compares equal`() {

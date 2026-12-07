@@ -33,6 +33,9 @@ import java.time.ZoneOffset
 internal class MigrationModels(models: Collection<AggregateModel<*>>) {
     private val byType: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
 
+    /** The model of [type], or null when none was found. */
+    fun find(type: AggregateType): AggregateModel<*>? = byType[type]
+
     /** The model of [type]; a [MigrationException] when none was found. */
     fun of(type: AggregateType): AggregateModel<Any> {
         @Suppress("UNCHECKED_CAST") // The kernel only hands a model the states it built or read as its state type.
@@ -41,6 +44,10 @@ internal class MigrationModels(models: Collection<AggregateModel<*>>) {
                 "No V10 model of $type is on the class path: add the service's domain modules to \"classpath\".",
             )
     }
+
+    /** The model of [plan]'s target, checked against [plan]'s Manifest entry when present. */
+    fun of(plan: AggregatePlan): AggregateModel<Any> =
+        of(plan.target).also { MigrationManifestCheck.requireAligned(plan.target, plan.manifest, it) }
 
     companion object {
         /**

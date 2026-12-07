@@ -97,7 +97,7 @@ internal class DecodeCheck(
 
     /** Decodes every event of [aggregate]'s instances, reporting each that does not read. */
     suspend fun check(aggregate: NineXAggregate): DecodeReport {
-        val model = models.of(plan.of(aggregate).target)
+        val model = models.of(plan.of(aggregate))
         val stats = Stats()
         val permits = Semaphore(options.concurrency)
         var after: NineXAggregateId? = null

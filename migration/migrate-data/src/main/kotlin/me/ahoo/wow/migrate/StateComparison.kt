@@ -171,7 +171,7 @@ internal class StateComparison(
             throw MigrationException("The full import of $aggregate has not completed: run the import before compare.")
         }
         val log = logOf(aggregatePlan.target.context)
-        val target = Target(aggregatePlan, models.of(aggregatePlan.target), Kernel(log, codec), log)
+        val target = Target(aggregatePlan, models.of(aggregatePlan), Kernel(log, codec), log)
         val instances = blocking { snapshots.instances(aggregate) }
         val saved = checkpoints.load().comparisonOf(aggregate)?.takeUnless { options.restart }?.let { saved ->
             val dropped = droppedBecause(saved) ?: return@let saved

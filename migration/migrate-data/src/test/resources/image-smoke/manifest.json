@@ -107,6 +107,9 @@
               "schema": "#/$defs/example.OrderReceived"
             }
           ],
+          "retired": [
+            "OrderArchived"
+          ],
           "queries": []
         },
         {

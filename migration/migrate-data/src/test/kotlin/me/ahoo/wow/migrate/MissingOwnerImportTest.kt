@@ -55,7 +55,7 @@ class MissingOwnerImportTest {
             InMemoryNineXSnapshotSource(listOf(snapshot), events),
             events,
             plan,
-            MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel)),
+            MigrationModels(listOf(NineXExample.orderModel, NineXExample.ownedCartModel)),
             { log },
             checkpoints,
             CompareOptions(),
