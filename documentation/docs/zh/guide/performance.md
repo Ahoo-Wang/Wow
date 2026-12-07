@@ -9,8 +9,8 @@ outline: deep
 一个 Wow 节点怎样处理一条命令，在注明的硬件上有多快，在同一套规则下与 Axon Framework 4 相比如何，以及它在哪里到头。本页的每个数字都在构建文档时由已提交的基准报告写出，并注明测量它的构建、CPU 与 JDK。
 
 ::: tip 一屏看完
-- **在一台 4 核云端 runner 上**，一个节点与数据库、Kafka 共用 <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.server -->3<!-- /perf --> 个核，负载生成器占另外 <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.load -->1<!-- /perf --> 个，这个节点在 PostgreSQL 上以 <!-- perf:actions-snapshot/sustainable.postgres.E1:value -->1,957.8/s<!-- /perf --> 持续写入，p99 不超过 <!-- perf:actions-snapshot/sustainable.postgres.E1:p99Ms -->139.3 ms<!-- /perf -->（runner <!-- perf:actions-snapshot/sustainable.postgres.E1:cpu -->EPYC 7763<!-- /perf -->）；在 MongoDB 上为 <!-- perf:actions-snapshot/sustainable.mongo.E1:value -->2,975.1/s<!-- /perf -->（runner <!-- perf:actions-snapshot/sustainable.mongo.E1:cpu -->Xeon 6975P-C<!-- /perf -->）。两种存储各在自己的 runner 上运行，所以两者不作比较（[在一台 4 核云端 runner 上](#on-a-4-core-cloud-runner)）。
-- **在一台 18 核工作站上**，一个节点在 PostgreSQL 上以 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->34,316.4/s<!-- /perf --> 持续写入，p99 不超过 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.p99Ms -->199.7 ms<!-- /perf -->，此时有 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.clients -->4,096<!-- /perf --> 个客户端（[一个节点在工作站上能走多远](#how-far-one-node-goes-on-a-workstation)）。
+- **在一台 4 核云端 runner 上**，一个节点与数据库、Kafka 共用 <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.server -->3<!-- /perf --> 个核，负载生成器占另外 <!-- perf:actions-snapshot/sustainable.postgres.E1:cpus.load -->1<!-- /perf --> 个，这个节点在 PostgreSQL 上以 <!-- perf:actions-snapshot/sustainable.postgres.E1:value -->1,700.5/s<!-- /perf --> 持续写入，p99 不超过 <!-- perf:actions-snapshot/sustainable.postgres.E1:p99Ms -->193.5 ms<!-- /perf -->（runner <!-- perf:actions-snapshot/sustainable.postgres.E1:cpu -->EPYC 9V74<!-- /perf -->）；在 MongoDB 上为 <!-- perf:actions-snapshot/sustainable.mongo.E1:value -->303.8/s<!-- /perf -->（runner <!-- perf:actions-snapshot/sustainable.mongo.E1:cpu -->EPYC 9V74<!-- /perf -->）。两种存储各在自己的 runner 上运行，所以两者不作比较（[在一台 4 核云端 runner 上](#on-a-4-core-cloud-runner)）。
+- **在一台 18 核工作站上**，一个节点在 PostgreSQL 上以 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.value -->37,677.5/s<!-- /perf --> 持续写入，p99 不超过 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.p99Ms -->49.4 ms<!-- /perf -->，此时有 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-sweep:sustainable.clients -->1,024<!-- /perf --> 个客户端（[一个节点在工作站上能走多远](#how-far-one-node-goes-on-a-workstation)）。
 - **与 Axon Framework 4 相比**，同一个 PostgreSQL、同一套规则下，在节点与 PostgreSQL 共用 <!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:cpus.server -->2<!-- /perf --> 个核时，Wow 在 Saga 链上的峰值是 Axon 的 <!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:lo -->1.9<!-- /perf -->～<!-- perf:actions-axon/axon.axon-pg.100k.e3.peak:hi -->2.3<!-- /perf --> 倍，在 18 核上是 <!-- perf:m5max-axon/axon.m5max-axon-peak-e3.e3.peak:lo -->5.2<!-- /perf -->～<!-- perf:m5max-axon/axon.m5max-axon-peak-e3.e3.peak:hi -->5.4<!-- /perf --> 倍（[与 Axon Framework 4 对比](#against-axon-framework-4)）。
 
 要为部署定规模？见[容量规划](../operate/performance)。
@@ -52,27 +52,25 @@ outline: deep
 
 每个数字都来自其所在行注明的构建、JDK 与机器。各场景见[测了什么](#what-was-measured)。
 
-**GitHub Actions，每个套件一台 4 核 runner**：[actions-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md)，构建 `e3a4e937aa`。
-
-这些行来自 2 种 CPU 型号，每行注明了自己的型号：型号不同的两行既不能用来比较存储，也不能用来比较场景。
+**GitHub Actions，每个套件一台 4 核 runner**：[actions-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md)，构建 `385f3accbf`。
 
 | 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | 一个 | E1 | 均匀 | ≥ 5,010.8/s，闭环 | 2,975.1/s，开环，p99 198.7 ms | Xeon 6975P-C，JDK 25.0.5+8，`e3a4e937aa` |
-| MongoDB | 一个 | E2 | 均匀 | 2,261.6/s，闭环 | 1,272.2/s，开环，p99 190.5 ms | Xeon 6975P-C，JDK 25.0.5+8，`e3a4e937aa` |
-| MongoDB | 一个 | E3 | 均匀 | 1,466.6/s，闭环 | 1,008.3/s，开环，p99 173.1 ms | Xeon 6975P-C，JDK 25.0.5+8，`e3a4e937aa` |
-| PostgreSQL | 一个 | E1 | 均匀 | 4,474.9/s，闭环 | 1,957.8/s，开环，p99 139.3 ms | EPYC 7763，JDK 25.0.5+8，`e3a4e937aa` |
-| PostgreSQL | 一个 | E3 | 均匀 | 1,493.1/s，闭环 | 839.9/s，开环，p99 190.5 ms | EPYC 7763，JDK 25.0.5+8，`e3a4e937aa` |
+| MongoDB | 一个 | E1 | 均匀 | 3,240.6/s，闭环 | 303.8/s，开环，p99 59.4 ms | EPYC 9V74，JDK 25.0.5.1+2，`385f3accbf` |
+| MongoDB | 一个 | E2 | 均匀 | ≥ 1,835.1/s，闭环 | 114.7/s，开环，p99 162.8 ms | EPYC 9V74，JDK 25.0.5.1+2，`385f3accbf` |
+| MongoDB | 一个 | E3 | 均匀 | 1,103.1/s，闭环 | 103.4/s，开环，p99 186.4 ms | EPYC 9V74，JDK 25.0.5.1+2，`385f3accbf` |
+| PostgreSQL | 一个 | E1 | 均匀 | 3,401/s，闭环 | 1,700.5/s，开环，p99 193.5 ms | EPYC 9V74，JDK 25.0.5.1+2，`385f3accbf` |
+| PostgreSQL | 一个 | E3 | 均匀 | 1,818.1/s，闭环 | 113.6/s，开环，p99 165.9 ms | EPYC 9V74，JDK 25.0.5.1+2，`385f3accbf` |
 <!-- performance:end -->
 
-在 runner 上没有测量的：PostgreSQL 上 E2 与 E4 的可持续速率。
+在 runner 上没有测量的：PostgreSQL 上 E2 与 E4 的可持续速率。每项可持续速率都是在共享 runner 上做一次 5 探针二分查找的结果，因此短暂超过 200 ms 的 p99 抖动会把二分结果压低；各探针与固定速率阶梯的对照见 [actions-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md#l4-sustainable-rates)。
 
 ## 轻负载时 {#at-light-load}
 
 大部分时间里，服务运行在远低于峰值的速率上。这时一次写入的延迟主要是数据库向磁盘同步的时间，而不是节点的代码。
 
-- **云端 runner 上的 Saga 链，PostgreSQL**：转账速率 <!-- perf:actions-snapshot/cliff.postgres.E3.50:value -->50/s<!-- /perf --> 时，p50 <!-- perf:actions-snapshot/cliff.postgres.E3.50:p50Ms -->2.7 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.postgres.E3.50:p99Ms -->7.6 ms<!-- /perf -->；<!-- perf:actions-snapshot/cliff.postgres.E3.500:value -->500/s<!-- /perf --> 时，p50 <!-- perf:actions-snapshot/cliff.postgres.E3.500:p50Ms -->1.7 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.postgres.E3.500:p99Ms -->14.2 ms<!-- /perf -->（<!-- perf:actions-snapshot/cliff.postgres.E3.500:cpu -->Xeon 6975P-C<!-- /perf -->，构建 <!-- perf:actions-snapshot/cliff.postgres.E3.500:commit -->`e3a4e937aa`<!-- /perf -->）。
-- **同样的测量在 MongoDB 上**：<!-- perf:actions-snapshot/cliff.mongo.E3.50:value -->50/s<!-- /perf --> 时，p50 <!-- perf:actions-snapshot/cliff.mongo.E3.50:p50Ms -->5 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.mongo.E3.50:p99Ms -->14.8 ms<!-- /perf -->；<!-- perf:actions-snapshot/cliff.mongo.E3.500:value -->500/s<!-- /perf --> 时，p50 <!-- perf:actions-snapshot/cliff.mongo.E3.500:p50Ms -->8.4 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.mongo.E3.500:p99Ms -->62.5 ms<!-- /perf -->（<!-- perf:actions-snapshot/cliff.mongo.E3.500:cpu -->Xeon 6975P-C<!-- /perf -->）。
+- **云端 runner 上的 Saga 链，PostgreSQL**：转账速率 <!-- perf:actions-snapshot/cliff.postgres.E3.50:value -->50/s<!-- /perf --> 时，p50 <!-- perf:actions-snapshot/cliff.postgres.E3.50:p50Ms -->3.3 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.postgres.E3.50:p99Ms -->26.2 ms<!-- /perf -->；<!-- perf:actions-snapshot/cliff.postgres.E3.500:value -->500/s<!-- /perf --> 时，p50 <!-- perf:actions-snapshot/cliff.postgres.E3.500:p50Ms -->2.1 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.postgres.E3.500:p99Ms -->150.5 ms<!-- /perf -->（<!-- perf:actions-snapshot/cliff.postgres.E3.500:cpu -->EPYC 9V45<!-- /perf -->，构建 <!-- perf:actions-snapshot/cliff.postgres.E3.500:commit -->`385f3accbf`<!-- /perf -->）。
+- **同样的测量在 MongoDB 上**：<!-- perf:actions-snapshot/cliff.mongo.E3.50:value -->50/s<!-- /perf --> 时，p50 <!-- perf:actions-snapshot/cliff.mongo.E3.50:p50Ms -->6 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.mongo.E3.50:p99Ms -->21.5 ms<!-- /perf -->；<!-- perf:actions-snapshot/cliff.mongo.E3.300:value -->300/s<!-- /perf --> 时，p50 <!-- perf:actions-snapshot/cliff.mongo.E3.300:p50Ms -->15.2 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.mongo.E3.300:p99Ms -->107 ms<!-- /perf -->；<!-- perf:actions-snapshot/cliff.mongo.E3.500:value -->500/s<!-- /perf -->（接近该 runner 上 MongoDB 的 CPU 上限）时，p50 <!-- perf:actions-snapshot/cliff.mongo.E3.500:p50Ms -->57.6 ms<!-- /perf -->，p99 <!-- perf:actions-snapshot/cliff.mongo.E3.500:p99Ms -->1,744.9 ms<!-- /perf -->，失败 <!-- perf:actions-snapshot/cliff.mongo.E3.500:failed -->0<!-- /perf --> 条（<!-- perf:actions-snapshot/cliff.mongo.E3.500:cpu -->EPYC 7763<!-- /perf -->）。
 - **这对读者意味着什么：** 降低轻负载延迟的，是同步又快又稳的存储。
 
 ## 一个节点在工作站上能走多远 {#how-far-one-node-goes-on-a-workstation}
@@ -86,32 +84,32 @@ outline: deep
 
 每个数字都来自其所在行注明的构建、JDK 与机器。各场景见[测了什么](#what-was-measured)。
 
-**Apple M5 Max，18 核，64 GB，一台主机**：[m5max-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-snapshot.md)，构建 `103c8abfca`。
+**Apple M5 Max，18 核，64 GB，一台主机**：[m5max-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-snapshot.md)，构建 `385f3accbf`。
 
 | 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | 一个 | E1 | 单个热点账户 | 9,311.3/s，256 个客户端 | 9,311.3/s，256 个客户端，p99 82.4 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| MongoDB | 一个 | E1 | 均匀 | ≥ 23,903/s，4,096 个客户端 | 22,187.6/s，1,024 个客户端，p99 86.5 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| MongoDB | 一个 | E1 | Zipf | 14,312.2/s，1,024 个客户端 | 13,636.3/s，256 个客户端，p99 44.3 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| MongoDB | 一个 | E3 | 均匀 | 8,537.3/s，1,024 个客户端 | 6,104.9/s，256 个客户端，p99 76.3 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| PostgreSQL | 一个 | E1 | 单个热点账户 | 12,528.2/s，256 个客户端 | 12,528.2/s，256 个客户端，p99 50.9 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| PostgreSQL | 一个 | E1 | 均匀 | 35,786.9/s，1,024 个客户端 | 34,316.4/s，4,096 个客户端，p99 199.7 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| PostgreSQL | 一个 | E1 | Zipf | 17,406.2/s，256 个客户端 | 17,406.2/s，256 个客户端，p99 32.1 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| PostgreSQL | 一个 | E3 | 均匀 | 9,253.6/s，1,024 个客户端 | 8,699.7/s，256 个客户端，p99 49.7 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
+| MongoDB | 一个 | E1 | 单个热点账户 | 9,204.7/s，1,024 个客户端 | 8,317/s，256 个客户端，p99 119.3 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| MongoDB | 一个 | E1 | 均匀 | 14,022.2/s，256 个客户端 | 14,022.2/s，256 个客户端，p99 34.6 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| MongoDB | 一个 | E1 | Zipf | 14,040/s，1,024 个客户端 | 13,643.2/s，256 个客户端，p99 42.5 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| MongoDB | 一个 | E3 | 均匀 | 5,263.7/s，256 个客户端 | 5,263.7/s，256 个客户端，p99 91.6 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| PostgreSQL | 一个 | E1 | 单个热点账户 | 11,486.1/s，256 个客户端 | 11,486.1/s，256 个客户端，p99 71.7 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| PostgreSQL | 一个 | E1 | 均匀 | 37,677.5/s，1,024 个客户端 | 37,677.5/s，1,024 个客户端，p99 49.4 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| PostgreSQL | 一个 | E1 | Zipf | 17,561.9/s，256 个客户端 | 17,561.9/s，256 个客户端，p99 36.6 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| PostgreSQL | 一个 | E3 | 均匀 | 9,491.7/s，1,024 个客户端 | 8,651.8/s，256 个客户端，p99 47.4 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
 
 三个节点在同一台主机上：节点、存储与负载生成器分用同一组 CPU 核，所以这几行显示的是集群的开销（节点之间的转发），不是它带来的收益。跨多台机器的扩展尚未测量。
 
 | 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | 3 | E1 | 均匀 | 16,356.4/s，1,024 个客户端 | 16,356.4/s，1,024 个客户端，p99 151.6 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| MongoDB | 3 | E3 | 均匀 | 5,338.3/s，1,024 个客户端 | 4,686.3/s，256 个客户端，p99 93.2 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| PostgreSQL | 3 | E1 | 均匀 | 20,588.8/s，1,024 个客户端 | 20,588.8/s，1,024 个客户端，p99 111.6 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| PostgreSQL | 3 | E3 | 均匀 | 6,941.6/s，1,024 个客户端 | 6,017.3/s，256 个客户端，p99 73.7 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
+| MongoDB | 3 | E1 | 均匀 | 13,204/s，1,024 个客户端 | 11,569.6/s，256 个客户端，p99 42.2 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| MongoDB | 3 | E3 | 均匀 | 4,160.6/s，256 个客户端 | 4,160.6/s，256 个客户端，p99 107 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| PostgreSQL | 3 | E1 | 均匀 | 21,417.7/s，1,024 个客户端 | 21,417.7/s，1,024 个客户端，p99 107.5 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| PostgreSQL | 3 | E3 | 均匀 | 7,221.8/s，1,024 个客户端 | 6,180/s，256 个客户端，p99 66 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
 <!-- performance:end -->
 
 ## 一个热点聚合 {#a-hot-aggregate}
 
-一个聚合的命令在它的所有者上一条接一条地执行，所以无论集群多大，一个热点账户都限定了单个聚合能承受的速率。在工作站上，一个热点账户的峰值在 PostgreSQL 上为 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->12,528.2/s<!-- /perf -->，在 MongoDB 上为 <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->9,311.3/s<!-- /perf -->；按 Zipf 分布取键时峰值为 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-zipf-sweep:value -->17,406.2/s<!-- /perf --> 与 <!-- perf:m5max-snapshot/sweep.mongo.1.e1-zipf-sweep:value -->14,312.2/s<!-- /perf -->。模型允许时，把负载分散到多个聚合上。
+一个聚合的命令在它的所有者上一条接一条地执行，所以无论集群多大，一个热点账户都限定了单个聚合能承受的速率。在工作站上，一个热点账户的峰值在 PostgreSQL 上为 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->11,486.1/s<!-- /perf -->，在 MongoDB 上为 <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->9,204.7/s<!-- /perf -->；按 Zipf 分布取键时峰值为 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-zipf-sweep:value -->17,561.9/s<!-- /perf --> 与 <!-- perf:m5max-snapshot/sweep.mongo.1.e1-zipf-sweep:value -->14,040/s<!-- /perf -->。模型允许时，把负载分散到多个聚合上。
 
 ## 越过峰值 {#past-the-peak}
 
@@ -121,17 +119,17 @@ outline: deep
 
 ## 冷缓存 {#a-cold-cache}
 
-一百万个账户、没有任何缓存，在云端 runner 上（构建 <!-- perf:actions-snapshot/cold.postgres.E1:commit -->`e3a4e937aa`<!-- /perf -->；PostgreSQL 的 runner 为 <!-- perf:actions-snapshot/cold.postgres.E1:cpu -->Xeon 6975P-C<!-- /perf -->，MongoDB 的为 <!-- perf:actions-snapshot/cold.mongo.E1:cpu -->EPYC 9V74<!-- /perf -->）：
+一百万个账户、没有任何缓存，在云端 runner 上（构建 <!-- perf:actions-snapshot/cold.postgres.E1:commit -->`385f3accbf`<!-- /perf -->；PostgreSQL 的 runner 为 <!-- perf:actions-snapshot/cold.postgres.E1:cpu -->EPYC 9V74<!-- /perf -->，MongoDB 的为 <!-- perf:actions-snapshot/cold.mongo.E1:cpu -->Xeon 6975P-C<!-- /perf -->）：
 
-- 以 <!-- perf:actions-snapshot/cold.postgres.E1:value -->200/s<!-- /perf --> 写入时，p99 在 PostgreSQL 上为 <!-- perf:actions-snapshot/cold.postgres.E1:p99Ms -->5.1 ms<!-- /perf -->，在 MongoDB 上为 <!-- perf:actions-snapshot/cold.mongo.E1:p99Ms -->154.6 ms<!-- /perf -->；
-- 以 <!-- perf:actions-snapshot/cold.postgres.E4-state:value -->500/s<!-- /perf --> 按 id 读取时，为 <!-- perf:actions-snapshot/cold.postgres.E4-state:p99Ms -->3 ms<!-- /perf --> 与 <!-- perf:actions-snapshot/cold.mongo.E4-state:p99Ms -->4.9 ms<!-- /perf -->。
+- 以 <!-- perf:actions-snapshot/cold.postgres.E1:value -->200/s<!-- /perf --> 写入时，p99 在 PostgreSQL 上为 <!-- perf:actions-snapshot/cold.postgres.E1:p99Ms -->6.2 ms<!-- /perf -->，在 MongoDB 上为 <!-- perf:actions-snapshot/cold.mongo.E1:p99Ms -->25.3 ms<!-- /perf -->；
+- 以 <!-- perf:actions-snapshot/cold.postgres.E4-state:value -->500/s<!-- /perf --> 按 id 读取时，为 <!-- perf:actions-snapshot/cold.postgres.E4-state:p99Ms -->3.2 ms<!-- /perf --> 与 <!-- perf:actions-snapshot/cold.mongo.E4-state:p99Ms -->4.6 ms<!-- /perf -->。
 
 ## 三个节点，以及失去一个节点 {#three-nodes-and-a-node-lost}
 
-同一台云端 runner 上的三个节点，与数据库、Kafka 共用 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:cpus.server -->3<!-- /perf --> 个核（构建 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:commit -->`e3a4e937aa`<!-- /perf -->；PostgreSQL 的 runner 为 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:cpu -->EPYC 7763<!-- /perf -->，MongoDB 的为 <!-- perf:actions-snapshot/cluster.mongo.e1-steady:cpu -->Xeon 6975P-C<!-- /perf -->）：
+同一台云端 runner 上的三个节点，与数据库、Kafka 共用 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:cpus.server -->3<!-- /perf --> 个核（构建 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:commit -->`385f3accbf`<!-- /perf -->；PostgreSQL 的 runner 为 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:cpu -->EPYC 9V74<!-- /perf -->，MongoDB 的为 <!-- perf:actions-snapshot/cluster.mongo.e1-steady:cpu -->Xeon 8573C<!-- /perf -->）：
 
-- **稳态下**，以 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:value -->150/s<!-- /perf --> 写入时，p99 在 PostgreSQL 上为 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:p99Ms -->14.1 ms<!-- /perf -->，在 MongoDB 上为 <!-- perf:actions-snapshot/cluster.mongo.e1-steady:p99Ms -->13.7 ms<!-- /perf -->。
-- **运行中停掉一个节点：** 它的分区在几秒内移到其他节点。写入最差一秒的 p99 在 PostgreSQL 上为 <!-- perf:actions-snapshot/cluster.postgres.e1-handover:worstSecondP99Ms -->3,129.3 ms<!-- /perf -->，在 MongoDB 上为 <!-- perf:actions-snapshot/cluster.mongo.e1-handover:worstSecondP99Ms -->1,671.2 ms<!-- /perf -->；失败的写入分别为 <!-- perf:actions-snapshot/cluster.postgres.e1-handover:failed -->0<!-- /perf --> 与 <!-- perf:actions-snapshot/cluster.mongo.e1-handover:failed -->0<!-- /perf --> 条。在同一次交接中，saga 链在 MongoDB 上失败 <!-- perf:actions-snapshot/cluster.mongo.e3-handover:failed -->39<!-- /perf --> 条，在 PostgreSQL 上失败 <!-- perf:actions-snapshot/cluster.postgres.e3-handover:failed -->1<!-- /perf --> 条，各为一次运行，构建为 <!-- perf:actions-snapshot/cluster.mongo.e3-handover:commit -->`e3a4e937aa`<!-- /perf -->。MongoDB 上的失败都发生在被停节点重启之后、它的分区逐个追赶期间：这正是 [#6407](https://github.com/Ahoo-Wang/Wow/issues/6407)，此构建之后已修复（时间线见[报告](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md#l4-cluster-and-hand-over-e5)，修复的测量见[集群怎样恢复](#recovery)）。
+- **稳态下**，以 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:value -->150/s<!-- /perf --> 写入时，p99 在 PostgreSQL 上为 <!-- perf:actions-snapshot/cluster.postgres.e1-steady:p99Ms -->156.7 ms<!-- /perf -->，在 MongoDB 上为 <!-- perf:actions-snapshot/cluster.mongo.e1-steady:p99Ms -->21.1 ms<!-- /perf -->。
+- **运行中停掉一个节点：** 它的分区在几秒内移到其他节点。写入最差一秒的 p99 在 PostgreSQL 上为 <!-- perf:actions-snapshot/cluster.postgres.e1-handover:worstSecondP99Ms -->2,113.5 ms<!-- /perf -->，在 MongoDB 上为 <!-- perf:actions-snapshot/cluster.mongo.e1-handover:worstSecondP99Ms -->3,571.7 ms<!-- /perf -->；失败的写入分别为 <!-- perf:actions-snapshot/cluster.postgres.e1-handover:failed -->0<!-- /perf --> 与 <!-- perf:actions-snapshot/cluster.mongo.e1-handover:failed -->0<!-- /perf --> 条。在同一次交接中，saga 链在 MongoDB 上失败 <!-- perf:actions-snapshot/cluster.mongo.e3-handover:failed -->0<!-- /perf --> 条（p99 <!-- perf:actions-snapshot/cluster.mongo.e3-handover:p99Ms -->720.9 ms<!-- /perf -->），在 PostgreSQL 上失败 <!-- perf:actions-snapshot/cluster.postgres.e3-handover:failed -->0<!-- /perf --> 条（p99 <!-- perf:actions-snapshot/cluster.postgres.e3-handover:p99Ms -->745.5 ms<!-- /perf -->），各为一次运行，构建为 <!-- perf:actions-snapshot/cluster.mongo.e3-handover:commit -->`385f3accbf`<!-- /perf -->（每次运行见[报告](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md#l4-cluster-and-hand-over-e5)，恢复修复的对照测量见[集群怎样恢复](#recovery)）。
 - **没有测量：跨多台机器的扩展。** 这些节点与数据库共用一台机器，所以它们显示的是集群的开销，而不是它带来的收益。[容量规划](../operate/performance)给出上限，以及在你自己的机器上要做的测量。
 
 ### 集群怎样恢复 {#recovery}

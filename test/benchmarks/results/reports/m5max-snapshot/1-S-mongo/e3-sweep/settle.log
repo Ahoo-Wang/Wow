@@ -1,4 +1,18 @@
-[settle] 1s: node-1 0.02
-[settle] 2s: node-1 0.00
-[settle] 3s: node-1 0.01
-[settle] quiet after 3s (below 0.25 cores for 3 s in a row)
+[settle] 1s: node-1 1.56
+[settle] 2s: node-1 1.50
+[settle] 3s: node-1 1.82
+[settle] 4s: node-1 1.50
+[settle] 5s: node-1 1.91
+[settle] 6s: node-1 1.46
+[settle] 7s: node-1 1.64
+[settle] 8s: node-1 1.64
+[settle] 9s: node-1 1.42
+[settle] 10s: node-1 1.79
+[settle] 11s: node-1 1.38
+[settle] 12s: node-1 1.75
+[settle] 13s: node-1 1.10
+[settle] 14s: node-1 0.81
+[settle] 15s: node-1 0.12
+[settle] 16s: node-1 0.02
+[settle] 17s: node-1 0.01
+[settle] quiet after 17s (below 0.25 cores for 3 s in a row)

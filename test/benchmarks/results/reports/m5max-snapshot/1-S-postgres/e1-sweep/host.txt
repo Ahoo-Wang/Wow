@@ -1,30 +1,30 @@
-## begin 2026-12-03T04:25:20-0800
-uptime:  4:25  up  9:16, 4 users, load averages: 5.99 3.40 2.07
+## begin 2026-12-07T11:08:31-0800
+uptime: 11:08  up 1 day,  9:17, 4 users, load averages: 8.83 5.82 5.72
 swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
 containers: wow-e2e-bench-postgres wow-e2e-bench-kafka 
 busiest other processes (% of one core):
-  38.1 680 WindowServer
-  12.2 3603 Antigravity Helper
-  6.5 4210 Antigravity Helper (Renderer)
-  2.1 1111 Stats
-  1.3 867 AppleCentauriAlpha
-  0.7 923 wifip2pd
-  0.5 649 opendirectoryd
-  0.4 909 cfprefsd
+  100.0 491 mDNSResponder
+  37.4 419 WindowServer
+  28.4 1430 Antigravity Helper
+  8.5 2043 Antigravity Helper (Renderer)
+  3.3 594 AppleCentauriAlpha
+  1.9 7276 kubefwd
+  1.2 63092 bash
+  1.1 2551 Activity Monitor
 allowed JVMs (% of one core): none 
 other JVMs:
-## end 2026-12-03T04:30:04-0800
-uptime:  4:30  up  9:21, 3 users, load averages: 15.98 10.37 5.49
+## end 2026-12-07T11:13:16-0800
+uptime: 11:13  up 1 day,  9:22, 4 users, load averages: 23.43 12.23 8.29
 swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
 containers: wow-e2e-bench-postgres wow-e2e-bench-kafka 
 busiest other processes (% of one core):
-  32.9 680 WindowServer
-  13.8 3603 Antigravity Helper
-  5.7 750 symptomsd
-  5.4 4210 Antigravity Helper (Renderer)
-  1.0 867 AppleCentauriAlpha
-  0.9 15675 bash
-  0.7 923 wifip2pd
-  0.6 1 launchd
+  98.2 491 mDNSResponder
+  23.8 419 WindowServer
+  15.1 1430 Antigravity Helper
+  5.5 2043 Antigravity Helper (Renderer)
+  3.1 594 AppleCentauriAlpha
+  2.0 864 Stats
+  1.3 7276 kubefwd
+  0.8 376 mds
 allowed JVMs (% of one core): none 
 other JVMs:

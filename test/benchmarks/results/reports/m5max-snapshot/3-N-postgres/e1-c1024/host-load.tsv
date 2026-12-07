@@ -1,8 +1,8 @@
 epoch	load1	load5	load15	foreignCpu	topForeign	foreignContainers	hostCpu	generatorThread	allowedJvmCpu	foreignJvms	benchContainersUsec
-1796304164	38.60	28.95	20.24	77	WindowServer 30, Antigravity Helper 13, Antigravity Helper (Renderer) 7		100	0			wow-e2e-bench-postgres=840931361,wow-e2e-bench-kafka=331481659
-1796304176	39.96	29.53	20.55	62	WindowServer 34, Antigravity Helper 16, Antigravity Helper (Renderer) 7		1544	27			wow-e2e-bench-postgres=862212395,wow-e2e-bench-kafka=338529113
-1796304188	38.82	29.81	20.81	63	WindowServer 34, Antigravity Helper 18, Antigravity Helper (Renderer) 8		1480	28			wow-e2e-bench-postgres=888273949,wow-e2e-bench-kafka=346840741
-1796304201	42.41	30.87	21.29	34	WindowServer 14, Antigravity Helper 6, Antigravity Helper (Renderer) 4		1547	27			wow-e2e-bench-postgres=913540801,wow-e2e-bench-kafka=355190547
-1796304213	38.20	30.36	21.22	75	WindowServer 42, Antigravity Helper 18, Antigravity Helper (Renderer) 7		1529	25			wow-e2e-bench-postgres=937589025,wow-e2e-bench-kafka=362762581
-1796304226	42.62	31.66	21.84	25	WindowServer 14, Antigravity Helper 6, Antigravity Helper (Renderer) 4		1508	28			wow-e2e-bench-postgres=964478499,wow-e2e-bench-kafka=369776063
-1796304238	42.29	31.94	22.05	71	WindowServer 39, Antigravity Helper 18, Antigravity Helper (Renderer) 7		1537	29			wow-e2e-bench-postgres=990321445,wow-e2e-bench-kafka=378301074
+1796674113	64.41	38.58	25.26	165	mDNSResponder 99, WindowServer 25, Antigravity Helper 13		224	0			wow-e2e-bench-postgres=724224204,wow-e2e-bench-kafka=292011233
+1796674125	60.95	38.71	25.46	178	mDNSResponder 99, WindowServer 40, Antigravity Helper 21		1598	29			wow-e2e-bench-postgres=738809177,wow-e2e-bench-kafka=297557675
+1796674137	62.82	40.23	26.24	168	mDNSResponder 99, WindowServer 32, Antigravity Helper 17		1521	26			wow-e2e-bench-postgres=755992620,wow-e2e-bench-kafka=303337004
+1796674150	58.82	40.14	26.37	180	mDNSResponder 100, WindowServer 41, Antigravity Helper 22		1567	25			wow-e2e-bench-postgres=772868963,wow-e2e-bench-kafka=309011815
+1796674162	58.91	40.76	26.75	174	mDNSResponder 100, WindowServer 31, Antigravity Helper (Renderer) 20		1590	26			wow-e2e-bench-postgres=791266714,wow-e2e-bench-kafka=314872144
+1796674175	57.03	41.31	27.19	177	mDNSResponder 99, WindowServer 40, Antigravity Helper 21		1551	26			wow-e2e-bench-postgres=809843085,wow-e2e-bench-kafka=320568567
+1796674187	60.70	42.63	27.83	169	mDNSResponder 99, WindowServer 30, Antigravity Helper 16		1543	26			wow-e2e-bench-postgres=828729957,wow-e2e-bench-kafka=326287650

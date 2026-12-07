@@ -1,14 +1,14 @@
-1796302178 [settle] 1s: node-1 0.02
-1796302179 [settle] 2s: node-1 0.02
-1796302180 [settle] 3s: node-1 0.02
-1796302180 [settle] quiet after 3s (below 0.25 cores for 3 s in a row)
-1796302180 [bench] server build 103c8abfca, load generator 103c8abfca
-1796302220 [saturate] E1: concurrency=1 throughput=376.0/s p50=2ms errors={}
-1796302260 [saturate] E1: concurrency=4 throughput=1490.5/s p50=2ms errors={}
-1796302300 [saturate] E1: concurrency=16 throughput=3954.3/s p50=3ms errors={}
-1796302340 [saturate] E1: concurrency=64 throughput=8590.6/s p50=6ms errors={}
-1796302380 [saturate] E1: concurrency=256 throughput=15288.4/s p50=16ms errors={}
-1796302420 [saturate] E1: concurrency=1024 throughput=22187.6/s p50=44ms errors={}
-1796302460 [saturate] E1: concurrency=4096 throughput=23903.0/s p50=161ms errors={}
-1796302460 [saturate] saturation: 23903.0/s at concurrency 4096
-1796302461 [bench] results in /Users/ahoowang/.gemini/antigravity/worktrees/Wow/frozen_beta_performance_snapshot/test/benchmarks/results/e2e/m5max-snapshot-beta23/1-S-mongo/e1-sweep
+1796672024 [settle] 1s: node-1 0.03
+1796672025 [settle] 2s: node-1 0.01
+1796672026 [settle] 3s: node-1 0.02
+1796672026 [settle] quiet after 3s (below 0.25 cores for 3 s in a row)
+1796672026 [bench] server build 385f3accbf, load generator 385f3accbf
+1796672066 [saturate] E1: concurrency=1 throughput=400.6/s p50=2ms errors={}
+1796672106 [saturate] E1: concurrency=4 throughput=1252.8/s p50=2ms errors={}
+1796672146 [saturate] E1: concurrency=16 throughput=3428.3/s p50=4ms errors={}
+1796672186 [saturate] E1: concurrency=64 throughput=7375.6/s p50=7ms errors={}
+1796672226 [saturate] E1: concurrency=256 throughput=14022.2/s p50=17ms errors={}
+1796672266 [saturate] E1: concurrency=1024 throughput=10454.2/s p50=85ms errors={}
+1796672307 [saturate] E1: concurrency=4096 throughput=11645.5/s p50=337ms errors={}
+1796672307 [saturate] saturation: 14022.2/s at concurrency 256
+1796672307 [bench] results in /Users/ahoowang/.gemini/antigravity/worktrees/6136d06f-55d4-47dc-a250-e980b36946f7/swarm-backends-fixer-096c0e8d/test/benchmarks/results/e2e/m5max-snapshot-rc1-385f3accbf/1-S-mongo/e1-sweep

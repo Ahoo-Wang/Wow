@@ -41,37 +41,37 @@ outline: deep
 Wow 会合批：排在同一个聚合上的命令一起提交，几个分区的追加合并成一条语句。所以一条命令的成本随速率升高而下降；在高速率下测得的成本乘以低负载，得出的结果会偏小。取与你的速率最接近的那一行；落在两行之间时，取较低速率那一行的成本。
 :::
 
-一个节点，100,000 个账户。只标速率的行，是 beta.6 该套件 L3 三轮的中位数，速率为该套件校准选定的速率；节点绑定在一个核上，PostgreSQL 或 MongoDB 与 Kafka 各绑定一个核，CPU 按三者分项。标为“可持续”的行是 [T2](#sustainable) 的 L4 速率，其 CPU 是三者合计。大写入是五个约 2 KB 的事件；混合是一半 E1 写入、一半 E4 读取。提交数与 WAL 字节是 PostgreSQL 每条命令的数字。
+一个节点，100,000 个账户。只标速率的行，是快照中该套件 L3 三轮的中位数，速率为该套件校准选定的速率；节点绑定在一个核上，PostgreSQL 或 MongoDB 与 Kafka 各绑定一个核，CPU 按三者分项。标为“可持续”的行是 [T2](#sustainable) 的 L4 速率，其 CPU 是三者合计。大写入是五个约 2 KB 的事件；混合是一半 E1 写入、一半 E4 读取。提交数与 WAL 字节是 PostgreSQL 每条命令的数字。
 
 <!-- performance:begin unit-costs -->
 <!-- 由 .github/scripts/docs-capacity.mjs 依据各报告的 headline.json 生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
 
-CPU 以每条命令的毫秒计。构建 `e3a4e937aa`，JDK 25.0.5+8；每行注明其机器的 CPU。短横表示 L4 套件没有分项或没有计数的数字。
+CPU 以每条命令的毫秒计。构建 `385f3accbf`，JDK 25.0.5.1+2；每行注明其机器的 CPU。短横表示 L4 套件没有分项或没有计数的数字。
 
 **PostgreSQL**
 
 | 负载 | 速率 | 节点 | 数据库 | Kafka | 三者合计 | 提交数 | WAL 字节 | 机器 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| E1 写入 | 1,487.5/s | 0.579 | 0.431 | 0.335 | 1.34 | 0.674 | 1,132 | Xeon 8573C |
-| E1 写入 | 1,957.8/s，可持续 | – | – | – | 1.33 | – | – | EPYC 7763 |
-| E3 Saga 一步 | 478.7/s | 1.678 | 1.487 | 1.019 | 4.2 | 2.065 | 4,222 | EPYC 7763 |
-| E3 Saga 一步 | 839.9/s，可持续 | – | – | – | 3.34 | – | – | EPYC 7763 |
-| 大写入 | 546.4/s | 1.152 | 1.096 | 0.948 | 3.2 | 1.461 | 13,033 | EPYC 9V74 |
-| 混合 | 1,515.5/s | 0.61 | 0.363 | 0.295 | 1.28 | 1.064 | 610 | Xeon 8370C |
+| E1 写入 | 1,700.5/s，可持续 | – | – | – | 1.32 | – | – | EPYC 9V74 |
+| E1 写入 | 1,882.4/s | 0.443 | 0.241 | 0.252 | 0.95 | 0.317 | 1,085 | EPYC 9V74 |
+| E3 Saga 一步 | 113.6/s，可持续 | – | – | – | 8.89 | – | – | EPYC 9V74 |
+| E3 Saga 一步 | 804.3/s | 0.999 | 0.878 | 0.502 | 2.39 | 2.305 | 3,968 | EPYC 9V45 |
+| 大写入 | 807.2/s | 0.711 | 0.678 | 0.513 | 1.96 | 1.118 | 12,591 | EPYC 9V45 |
+| 混合 | 1,092.2/s | 0.84 | 0.413 | 0.428 | 1.68 | 1.274 | 612 | Xeon 8370C |
 
 **MongoDB**
 
 | 负载 | 速率 | 节点 | 数据库 | Kafka | 三者合计 | 机器 |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| E1 写入 | 1,771.1/s | 0.344 | 0.503 | 0.244 | 1.09 | EPYC 9V74 |
-| E1 写入 | 2,975.1/s，可持续 | – | – | – | 0.95 | Xeon 6975P-C |
-| E1 写入，Zipf 键 | 2,232.6/s | 0.335 | 0.408 | 0.186 | 0.93 | EPYC 9V45 |
-| E2 读己之写 | 869.8/s | 0.736 | 1.004 | 0.476 | 2.21 | EPYC 9V74 |
-| E2 读己之写 | 1,272.2/s，可持续 | – | – | – | 2.2 | Xeon 6975P-C |
-| E3 Saga 一步 | 375.2/s | 1.54 | 2.584 | 1.273 | 5.35 | EPYC 7763 |
-| E3 Saga 一步 | 1,008.3/s，可持续 | – | – | – | 2.8 | Xeon 6975P-C |
-| 大写入 | 1,048.4/s | 0.505 | 0.771 | 0.375 | 1.65 | EPYC 9V45 |
-| 混合 | 1,843.3/s | 0.405 | 0.505 | 0.22 | 1.13 | EPYC 9V45 |
+| E1 写入 | 303.8/s，可持续 | – | – | – | 5.22 | EPYC 9V74 |
+| E1 写入 | 1,517.7/s | 0.458 | 0.662 | 0.297 | 1.41 | Xeon 8573C |
+| E1 写入，Zipf 键 | 1,436.1/s | 0.542 | 0.691 | 0.357 | 1.58 | EPYC 9V74 |
+| E2 读己之写 | 114.7/s，可持续 | – | – | – | 11.32 | EPYC 9V74 |
+| E2 读己之写 | 1,154.3/s | 0.64 | 0.831 | 0.316 | 1.79 | EPYC 9V45 |
+| E3 Saga 一步 | 103.4/s，可持续 | – | – | – | 14.9 | EPYC 9V74 |
+| E3 Saga 一步 | 858.1/s | 0.691 | 1.147 | 0.483 | 2.32 | Xeon 6975P-C |
+| 大写入 | 935.2/s | 0.676 | 0.993 | 0.469 | 2.14 | EPYC 9V74 |
+| 混合 | 1,210.4/s | 0.689 | 0.806 | 0.416 | 1.91 | EPYC 9V74 |
 
 MongoDB 每条命令的提交数与日志字节数未测。
 <!-- performance:end -->
@@ -94,44 +94,42 @@ p99 不超过 200 ms 的最高速率：在 runner 上要求错误不超过 1%，
 
 每个数字都来自其所在行注明的构建、JDK 与机器。各场景见[测了什么](#what-was-measured)。
 
-**GitHub Actions，每个套件一台 4 核 runner**：[actions-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md)，构建 `e3a4e937aa`。
-
-这些行来自 2 种 CPU 型号，每行注明了自己的型号：型号不同的两行既不能用来比较存储，也不能用来比较场景。
+**GitHub Actions，每个套件一台 4 核 runner**：[actions-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/actions-snapshot.md)，构建 `385f3accbf`。
 
 | 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | 一个 | E1 | 均匀 | ≥ 5,010.8/s，闭环 | 2,975.1/s，开环，p99 198.7 ms | Xeon 6975P-C，JDK 25.0.5+8，`e3a4e937aa` |
-| MongoDB | 一个 | E2 | 均匀 | 2,261.6/s，闭环 | 1,272.2/s，开环，p99 190.5 ms | Xeon 6975P-C，JDK 25.0.5+8，`e3a4e937aa` |
-| MongoDB | 一个 | E3 | 均匀 | 1,466.6/s，闭环 | 1,008.3/s，开环，p99 173.1 ms | Xeon 6975P-C，JDK 25.0.5+8，`e3a4e937aa` |
-| PostgreSQL | 一个 | E1 | 均匀 | 4,474.9/s，闭环 | 1,957.8/s，开环，p99 139.3 ms | EPYC 7763，JDK 25.0.5+8，`e3a4e937aa` |
-| PostgreSQL | 一个 | E3 | 均匀 | 1,493.1/s，闭环 | 839.9/s，开环，p99 190.5 ms | EPYC 7763，JDK 25.0.5+8，`e3a4e937aa` |
+| MongoDB | 一个 | E1 | 均匀 | 3,240.6/s，闭环 | 303.8/s，开环，p99 59.4 ms | EPYC 9V74，JDK 25.0.5.1+2，`385f3accbf` |
+| MongoDB | 一个 | E2 | 均匀 | ≥ 1,835.1/s，闭环 | 114.7/s，开环，p99 162.8 ms | EPYC 9V74，JDK 25.0.5.1+2，`385f3accbf` |
+| MongoDB | 一个 | E3 | 均匀 | 1,103.1/s，闭环 | 103.4/s，开环，p99 186.4 ms | EPYC 9V74，JDK 25.0.5.1+2，`385f3accbf` |
+| PostgreSQL | 一个 | E1 | 均匀 | 3,401/s，闭环 | 1,700.5/s，开环，p99 193.5 ms | EPYC 9V74，JDK 25.0.5.1+2，`385f3accbf` |
+| PostgreSQL | 一个 | E3 | 均匀 | 1,818.1/s，闭环 | 113.6/s，开环，p99 165.9 ms | EPYC 9V74，JDK 25.0.5.1+2，`385f3accbf` |
 
-**Apple M5 Max，18 核，64 GB，一台主机**：[m5max-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-snapshot.md)，构建 `103c8abfca`。
+**Apple M5 Max，18 核，64 GB，一台主机**：[m5max-snapshot](https://github.com/Ahoo-Wang/Wow/blob/main/test/benchmarks/results/reports/m5max-snapshot.md)，构建 `385f3accbf`。
 
 | 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | 一个 | E1 | 单个热点账户 | 9,311.3/s，256 个客户端 | 9,311.3/s，256 个客户端，p99 82.4 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| MongoDB | 一个 | E1 | 均匀 | ≥ 23,903/s，4,096 个客户端 | 22,187.6/s，1,024 个客户端，p99 86.5 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| MongoDB | 一个 | E1 | Zipf | 14,312.2/s，1,024 个客户端 | 13,636.3/s，256 个客户端，p99 44.3 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| MongoDB | 一个 | E3 | 均匀 | 8,537.3/s，1,024 个客户端 | 6,104.9/s，256 个客户端，p99 76.3 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| PostgreSQL | 一个 | E1 | 单个热点账户 | 12,528.2/s，256 个客户端 | 12,528.2/s，256 个客户端，p99 50.9 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| PostgreSQL | 一个 | E1 | 均匀 | 35,786.9/s，1,024 个客户端 | 34,316.4/s，4,096 个客户端，p99 199.7 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| PostgreSQL | 一个 | E1 | Zipf | 17,406.2/s，256 个客户端 | 17,406.2/s，256 个客户端，p99 32.1 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| PostgreSQL | 一个 | E3 | 均匀 | 9,253.6/s，1,024 个客户端 | 8,699.7/s，256 个客户端，p99 49.7 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
+| MongoDB | 一个 | E1 | 单个热点账户 | 9,204.7/s，1,024 个客户端 | 8,317/s，256 个客户端，p99 119.3 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| MongoDB | 一个 | E1 | 均匀 | 14,022.2/s，256 个客户端 | 14,022.2/s，256 个客户端，p99 34.6 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| MongoDB | 一个 | E1 | Zipf | 14,040/s，1,024 个客户端 | 13,643.2/s，256 个客户端，p99 42.5 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| MongoDB | 一个 | E3 | 均匀 | 5,263.7/s，256 个客户端 | 5,263.7/s，256 个客户端，p99 91.6 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| PostgreSQL | 一个 | E1 | 单个热点账户 | 11,486.1/s，256 个客户端 | 11,486.1/s，256 个客户端，p99 71.7 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| PostgreSQL | 一个 | E1 | 均匀 | 37,677.5/s，1,024 个客户端 | 37,677.5/s，1,024 个客户端，p99 49.4 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| PostgreSQL | 一个 | E1 | Zipf | 17,561.9/s，256 个客户端 | 17,561.9/s，256 个客户端，p99 36.6 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| PostgreSQL | 一个 | E3 | 均匀 | 9,491.7/s，1,024 个客户端 | 8,651.8/s，256 个客户端，p99 47.4 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
 
 三个节点在同一台主机上：节点、存储与负载生成器分用同一组 CPU 核，所以这几行显示的是集群的开销（节点之间的转发），不是它带来的收益。跨多台机器的扩展尚未测量。
 
 | 存储 | 节点 | 场景 | 键 | 峰值 | 可持续 | CPU、JDK、构建 |
 | --- | ---: | --- | --- | --- | --- | --- |
-| MongoDB | 3 | E1 | 均匀 | 16,356.4/s，1,024 个客户端 | 16,356.4/s，1,024 个客户端，p99 151.6 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| MongoDB | 3 | E3 | 均匀 | 5,338.3/s，1,024 个客户端 | 4,686.3/s，256 个客户端，p99 93.2 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| PostgreSQL | 3 | E1 | 均匀 | 20,588.8/s，1,024 个客户端 | 20,588.8/s，1,024 个客户端，p99 111.6 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
-| PostgreSQL | 3 | E3 | 均匀 | 6,941.6/s，1,024 个客户端 | 6,017.3/s，256 个客户端，p99 73.7 ms | Apple M5 Max，JDK 25.0.5+8，`103c8abfca` |
+| MongoDB | 3 | E1 | 均匀 | 13,204/s，1,024 个客户端 | 11,569.6/s，256 个客户端，p99 42.2 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| MongoDB | 3 | E3 | 均匀 | 4,160.6/s，256 个客户端 | 4,160.6/s，256 个客户端，p99 107 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| PostgreSQL | 3 | E1 | 均匀 | 21,417.7/s，1,024 个客户端 | 21,417.7/s，1,024 个客户端，p99 107.5 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
+| PostgreSQL | 3 | E3 | 均匀 | 7,221.8/s，1,024 个客户端 | 6,180/s，256 个客户端，p99 66 ms | Apple M5 Max，JDK 25.0.5+8，`385f3accbf` |
 <!-- performance:end -->
 
 ### 冷缓存 {#cold-cache}
 
-一百万个账户、没有任何缓存，runner 上的一个节点（构建 <!-- perf:actions-snapshot/cold.postgres.E1:commit -->`e3a4e937aa`<!-- /perf -->；PostgreSQL 的 runner 为 <!-- perf:actions-snapshot/cold.postgres.E1:cpu -->Xeon 6975P-C<!-- /perf -->，MongoDB 的为 <!-- perf:actions-snapshot/cold.mongo.E1:cpu -->EPYC 9V74<!-- /perf -->）以 <!-- perf:actions-snapshot/cold.postgres.E1:value -->200/s<!-- /perf --> 写入时，p99 在 PostgreSQL 上为 <!-- perf:actions-snapshot/cold.postgres.E1:p99Ms -->5.1 ms<!-- /perf -->，在 MongoDB 上为 <!-- perf:actions-snapshot/cold.mongo.E1:p99Ms -->154.6 ms<!-- /perf -->。
+一百万个账户、没有任何缓存，runner 上的一个节点（构建 <!-- perf:actions-snapshot/cold.postgres.E1:commit -->`385f3accbf`<!-- /perf -->；PostgreSQL 的 runner 为 <!-- perf:actions-snapshot/cold.postgres.E1:cpu -->EPYC 9V74<!-- /perf -->，MongoDB 的为 <!-- perf:actions-snapshot/cold.mongo.E1:cpu -->Xeon 6975P-C<!-- /perf -->）以 <!-- perf:actions-snapshot/cold.postgres.E1:value -->200/s<!-- /perf --> 写入时，p99 在 PostgreSQL 上为 <!-- perf:actions-snapshot/cold.postgres.E1:p99Ms -->6.2 ms<!-- /perf -->，在 MongoDB 上为 <!-- perf:actions-snapshot/cold.mongo.E1:p99Ms -->25.3 ms<!-- /perf -->。
 
 **节点的速率怎样随核数变化：** 只测了两类硬件，不是一条曲线。介于两者之间时，按一条命令消耗的 CPU（T1）估算，而不是只按核数。
 
@@ -141,7 +139,7 @@ p99 不超过 200 ms 的最高速率：在 runner 上要求错误不超过 1%，
 
 | 上限 | 测得的情况 | 到达时怎么办 |
 | --- | --- | --- |
-| 单个聚合 | 工作站上单一热点账户的峰值在 PostgreSQL 上为 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->12,528.2/s<!-- /perf -->，在 MongoDB 上为 <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->9,311.3/s<!-- /perf -->（构建 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:commit -->`103c8abfca`<!-- /perf -->，<!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:cpu -->Apple M5 Max<!-- /perf -->） | 把负载分散到多个聚合 |
+| 单个聚合 | 工作站上单一热点账户的峰值在 PostgreSQL 上为 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:value -->11,486.1/s<!-- /perf -->，在 MongoDB 上为 <!-- perf:m5max-snapshot/sweep.mongo.1.e1-hot-sweep:value -->9,204.7/s<!-- /perf -->（构建 <!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:commit -->`385f3accbf`<!-- /perf -->，<!-- perf:m5max-snapshot/sweep.postgres.1.e1-hot-sweep:cpu -->Apple M5 Max<!-- /perf -->） | 把负载分散到多个聚合 |
 | 一个分区承载许多聚合 | 未测 | 在首次部署前选定分区数（[节点与分区](./scaling#nodes-and-partitions)） |
 | 数据库 | 它在每条命令上消耗的 CPU，见 T1 | 更大或更少共享的数据库；MongoDB 分片；把另一种聚合的日志放到另一个存储上 |
 | 连接 | 不是测量值：每个节点的连接池，再加一个池，不超过 `max_connections` | [确定连接池大小](./postgresql#size-the-pools) |
@@ -174,17 +172,17 @@ p99 不超过 200 ms 的最高速率：在 runner 上要求错误不超过 1%，
 
 | 输出 | 数值 | 来源 |
 | --- | --- | --- |
-| 节点数，按可持续速率 | 相当于一个节点可持续速率的 162%：每个节点按 60% 计需要 3 个，再加一个容纳失去节点的分区，共 4 个 | T2：E1 写入，PostgreSQL，1,957.8/s，EPYC 7763，`e3a4e937aa`；T2：E3 Saga 一步，PostgreSQL，839.9/s，EPYC 7763，`e3a4e937aa` |
-| 节点 CPU | 2 个核；按 60% 计为 3.33 个 | T1：E1 写入，PostgreSQL，1,487.5/s，Xeon 8573C，`e3a4e937aa`；T1：E3 Saga 一步，PostgreSQL，478.7/s，EPYC 7763，`e3a4e937aa` |
-| 数据库 CPU | 1.61 个核 | T1：E1 写入，PostgreSQL，1,487.5/s，Xeon 8573C，`e3a4e937aa`；T1：E3 Saga 一步，PostgreSQL，478.7/s，EPYC 7763，`e3a4e937aa` |
-| 每秒提交数 | 每秒 2,381 | T1：E1 写入，PostgreSQL，1,487.5/s，Xeon 8573C，`e3a4e937aa`；T1：E3 Saga 一步，PostgreSQL，478.7/s，EPYC 7763，`e3a4e937aa` |
-| 每秒 WAL | 每秒 4.38 MB | T1：E1 写入，PostgreSQL，1,487.5/s，Xeon 8573C，`e3a4e937aa`；T1：E3 Saga 一步，PostgreSQL，478.7/s，EPYC 7763，`e3a4e937aa` |
+| 节点数，按可持续速率 | 相当于一个节点可持续速率的 558%：每个节点按 60% 计需要 10 个，再加一个容纳失去节点的分区，共 11 个 | T2：E1 写入，PostgreSQL，1,700.5/s，EPYC 9V74，`385f3accbf`；T2：E3 Saga 一步，PostgreSQL，113.6/s，EPYC 9V74，`385f3accbf` |
+| 节点 CPU | 1.39 个核；按 60% 计为 2.31 个 | T1：E1 写入，PostgreSQL，1,882.4/s，EPYC 9V74，`385f3accbf`；T1：E3 Saga 一步，PostgreSQL，804.3/s，EPYC 9V45，`385f3accbf` |
+| 数据库 CPU | 0.92 个核 | T1：E1 写入，PostgreSQL，1,882.4/s，EPYC 9V74，`385f3accbf`；T1：E3 Saga 一步，PostgreSQL，804.3/s，EPYC 9V45，`385f3accbf` |
+| 每秒提交数 | 每秒 1,787 | T1：E1 写入，PostgreSQL，1,882.4/s，EPYC 9V74，`385f3accbf`；T1：E3 Saga 一步，PostgreSQL，804.3/s，EPYC 9V45，`385f3accbf` |
+| 每秒 WAL | 每秒 4.15 MB | T1：E1 写入，PostgreSQL，1,882.4/s，EPYC 9V74，`385f3accbf`；T1：E3 Saga 一步，PostgreSQL，804.3/s，EPYC 9V45，`385f3accbf` |
 | 每天的事件数 | 86,400,000 | 输入：Σ 峰值速率 × 每条命令的事件数 × 86,400 ÷ 峰均比 |
 | 3 年的日志存储 | 59.3 TB | 每个事件 627 B，actions-axon 报告中 PostgreSQL 上的 Wow，EPYC 9V74，`3fd5349050` |
 | 快照 | 0.9 GB | 每个快照 441 B，actions-axon 报告中 PostgreSQL 上的 Wow，EPYC 9V74，`3fd5349050` |
 <!-- performance:end -->
 
-**算例展示的是方法，用的是注明的行；它不是一份规模估算。** 它的节点与数据库 CPU 把在两种 CPU 型号上测得的成本相加（E1 一行在 <!-- perf:actions-snapshot/unit.postgres.e1-pg-uniform.100k.r1-head:cpu -->Xeon 8573C<!-- /perf --> 上，E3 一行在 <!-- perf:actions-snapshot/unit.postgres.e3-pg.100k.r1-head:cpu -->EPYC 7763<!-- /perf --> 上），它的字节数来自更早的一个构建，都在旁边注明。请按在你自己那类硬件上测得的行来估算（[怎样测出你自己的数字](#transfer)）。节点数针对的是 runner 这一类节点，数据库与它共用机器；节点独占机器时，改按节点 CPU 估算。堆没有计算，因为一个缓存状态占用的堆未测。
+**算例展示的是方法，用的是注明的行；它不是一份规模估算。** 它的节点与数据库 CPU 把在两种 CPU 型号上测得的成本相加（E1 一行在 <!-- perf:actions-snapshot/unit.postgres.e1-pg-uniform.100k.r1-head:cpu -->EPYC 9V74<!-- /perf --> 上，E3 一行在 <!-- perf:actions-snapshot/unit.postgres.e3-pg.100k.r1-head:cpu -->EPYC 9V45<!-- /perf --> 上），它的字节数来自更早的一个构建，都在旁边注明。请按在你自己那类硬件上测得的行来估算（[怎样测出你自己的数字](#transfer)）。节点数针对的是 runner 这一类节点，数据库与它共用机器；节点独占机器时，改按节点 CPU 估算。堆没有计算，因为一个缓存状态占用的堆未测。
 
 ## 7. 在哪里不再扩展 {#where-it-stops}
 

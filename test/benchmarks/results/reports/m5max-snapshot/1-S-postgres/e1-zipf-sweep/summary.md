@@ -1,19 +1,19 @@
 # 1-S-postgres/e1-zipf-sweep: E1 (zipf), 1 node(s) on postgres
 
-Peak 17,406.2/s at 256 clients.
-Sustainable (the highest step with a p99 of 200 ms or less and no error): 17,406.2/s at 256 clients, p99 32.1 ms.
-Failed more than 1% (not a peak): 4,096 clients: 20,776.3/s answered, failed 14.3% (104,008 × 429 wow.command.busy).
+Peak 17,561.9/s at 256 clients.
+Sustainable (the highest step with a p99 of 200 ms or less and no error): 17,561.9/s at 256 clients, p99 36.6 ms.
+Failed more than 1% (not a peak): 4,096 clients: 22,198.3/s answered, failed 14.4% (111,931 × 429 wow.command.busy).
 
 Generator cores are the load generator's, of the 18 processors it had; Generator thread is its busiest thread's, in cores. A step is generator-bound at 80% of the processors or 0.9 of a core for one thread. Other CPU is the processes that are not the benchmark's, in cores, mean / max over the step's window; a step is disturbed at 2 cores on average or a foreign container at 0.5. Host CPU is every process's, OrbStack's VM among them, mean cores. Containers is each of the benchmark's containers' CPU over the step's window, mean cores (its cgroup's).
 
 | Clients | Throughput (/s) | p50 (ms) | p99 (ms) | OK | Errors | Generator cores | Generator thread | Other CPU | Host CPU | Containers | Load (1 min, max) | |
 | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
-| 1 | 1,051.2 | 0.76 | 3.04 | 31,536 | 0 | 0.10 | 0.04 | 0.68 / 0.75 | 2.3 | kafka 0.28, postgres 0.22 | 11.6 |  |
-| 4 | 1,189.2 | 1.93 | 9.66 | 35,676 | 0 | 0.15 | 0.03 | 0.30 / 0.64 | 2.2 | postgres 0.30, kafka 0.28 | 8.9 |  |
-| 16 | 3,188.3 | 4.03 | 14.59 | 95,648 | 0 | 0.38 | 0.07 | 0.48 / 0.60 | 4.5 | postgres 0.49, kafka 0.34 | 8.5 |  |
-| 64 | 11,427.2 | 4.93 | 13.82 | 342,815 | 0 | 1.16 | 0.15 | 0.58 / 0.62 | 8.3 | postgres 1.12, kafka 0.43 | 11.0 |  |
-| 256 | 17,406.2 | 12.67 | 32.13 | 522,187 | 0 | 1.67 | 0.24 | 0.37 / 0.61 | 10.6 | postgres 1.70, kafka 0.46 | 15.5 |  |
-| 1,024 | 17,385.0 | 15.23 | 401.41 | 521,550 | 0 | 1.66 | 0.20 | 0.59 / 0.64 | 11.6 | postgres 2.04, kafka 0.49 | 17.2 |  |
-| 4,096 | 20,776.3 | 45.82 | 1638.40 | 623,289 | 104,008 × http-429-wow.command.busy | 1.98 | 0.26 | 0.59 / 0.61 | 13.5 | – | 19.6 |  |
+| 1 | 1,120.4 | 0.85 | 1.65 | 33,612 | 0 | 0.18 | 0.09 | 1.66 / 1.75 | 3.9 | kafka 0.29, postgres 0.25 | 18.6 |  |
+| 4 | 2,106.3 | 1.71 | 6.11 | 63,190 | 0 | 0.23 | 0.07 | 1.59 / 1.68 | 4.7 | postgres 0.58, kafka 0.33 | 12.3 |  |
+| 16 | 3,137.3 | 3.90 | 15.62 | 94,118 | 0 | 0.37 | 0.09 | 1.63 / 1.74 | 5.9 | postgres 0.65, kafka 0.35 | 10.8 |  |
+| 64 | 8,884.7 | 5.73 | 19.58 | 266,540 | 0 | 0.86 | 0.11 | 1.70 / 1.81 | 6.6 | postgres 1.02, kafka 0.41 | 13.7 |  |
+| 256 | 17,561.9 | 12.61 | 36.61 | 526,856 | 0 | 1.55 | 0.22 | 1.72 / 1.77 | 11.6 | postgres 1.71, kafka 0.44 | 12.2 |  |
+| 1,024 | 17,293.4 | 15.04 | 362.50 | 518,803 | 0 | 1.52 | 0.20 | 1.69 / 1.73 | 11.0 | postgres 1.93, kafka 0.47 | 13.9 |  |
+| 4,096 | 22,198.3 | 46.08 | 1630.21 | 665,949 | 111,931 × http-429-wow.command.busy | 1.97 | 0.27 | 1.71 / 1.94 | 14.6 | – | 19.2 |  |
 
-Load averages before: 12.89 12.45 8.30; after: 19.57 14.12 9.94.
+Load averages before: 21.40 16.43 11.59; after: 19.37 15.21 12.12.

@@ -1,5 +1,342 @@
-[bench] server build 103c8abfca, load generator 103c8abfca
+[bench] server build 385f3accbf, load generator 385f3accbf
 [bench] starting kafka and mongo
+ Image mongo:8.0.38 Pulling 
+ f03db95c7d0b Pulling fs layer 0B
+ 13b8ce636400 Pulling fs layer 0B
+ 4cd80df08cb2 Pulling fs layer 0B
+ f823a59ed0aa Pulling fs layer 0B
+ 7eaa03368b09 Pulling fs layer 0B
+ 4ffe74dc2991 Pulling fs layer 0B
+ fd2d29310ce3 Pulling fs layer 0B
+ 14b1c9b921ef Pulling fs layer 0B
+ fbe98b266680 Download complete 0B
+ 1cac01680fd7 Downloading 1.049MB
+ 1cac01680fd7 Download complete 0B
+ f823a59ed0aa Download complete 0B
+ 14b1c9b921ef Downloading 1.049MB
+ 14b1c9b921ef Downloading 2.097MB
+ 14b1c9b921ef Downloading 3.146MB
+ 14b1c9b921ef Downloading 5.243MB
+ 14b1c9b921ef Downloading 6.291MB
+ 14b1c9b921ef Downloading 7.34MB
+ 14b1c9b921ef Downloading 8.389MB
+ 14b1c9b921ef Downloading 10.49MB
+ 14b1c9b921ef Downloading 11.53MB
+ 14b1c9b921ef Downloading 12.58MB
+ 14b1c9b921ef Downloading 13.63MB
+ 14b1c9b921ef Downloading 15.73MB
+ 14b1c9b921ef Downloading 16.78MB
+ 14b1c9b921ef Downloading 17.83MB
+ 14b1c9b921ef Downloading 18.87MB
+ 14b1c9b921ef Downloading 19.92MB
+ 14b1c9b921ef Downloading 22.02MB
+ 7eaa03368b09 Download complete 0B
+ 14b1c9b921ef Downloading 22.02MB
+ 14b1c9b921ef Downloading 23.07MB
+ 14b1c9b921ef Downloading 23.07MB
+ 14b1c9b921ef Downloading 24.12MB
+ 14b1c9b921ef Downloading 25.17MB
+ 14b1c9b921ef Downloading 25.17MB
+ 14b1c9b921ef Downloading 26.21MB
+ 13b8ce636400 Downloading 1.049MB
+ 14b1c9b921ef Downloading 26.21MB
+ 13b8ce636400 Downloading 2.097MB
+ 14b1c9b921ef Downloading 27.26MB
+ 13b8ce636400 Download complete 0B
+ 14b1c9b921ef Downloading 29.36MB
+ 14b1c9b921ef Downloading 30.41MB
+ 14b1c9b921ef Downloading 31.46MB
+ 4ffe74dc2991 Download complete 0B
+ 14b1c9b921ef Downloading 32.51MB
+ f03db95c7d0b Download complete 0B
+ 14b1c9b921ef Downloading 33.55MB
+ fd2d29310ce3 Download complete 0B
+ 14b1c9b921ef Downloading 35.65MB
+ 14b1c9b921ef Downloading 36.7MB
+ 14b1c9b921ef Downloading 37.75MB
+ 14b1c9b921ef Downloading 38.8MB
+ 14b1c9b921ef Downloading 39.85MB
+ 14b1c9b921ef Downloading 40.89MB
+ 14b1c9b921ef Downloading 40.89MB
+ 14b1c9b921ef Downloading 41.94MB
+ 14b1c9b921ef Downloading 42.99MB
+ 14b1c9b921ef Downloading 42.99MB
+ 14b1c9b921ef Downloading 44.04MB
+ 4cd80df08cb2 Downloading 1.049MB
+ 14b1c9b921ef Downloading 45.09MB
+ 4cd80df08cb2 Downloading 2.097MB
+ 14b1c9b921ef Downloading 45.09MB
+ 4cd80df08cb2 Downloading 3.146MB
+ 14b1c9b921ef Downloading 46.14MB
+ 4cd80df08cb2 Downloading 5.243MB
+ 14b1c9b921ef Downloading 46.14MB
+ 4cd80df08cb2 Downloading 6.291MB
+ 14b1c9b921ef Downloading 47.19MB
+ 4cd80df08cb2 Downloading 7.34MB
+ 14b1c9b921ef Downloading 48.23MB
+ 4cd80df08cb2 Downloading 7.34MB
+ 14b1c9b921ef Downloading 48.23MB
+ 4cd80df08cb2 Downloading 8.389MB
+ 14b1c9b921ef Downloading 49.28MB
+ 4cd80df08cb2 Downloading 8.389MB
+ 14b1c9b921ef Downloading 49.28MB
+ 4cd80df08cb2 Downloading 9.437MB
+ 14b1c9b921ef Downloading 50.33MB
+ 4cd80df08cb2 Downloading 10.49MB
+ 4cd80df08cb2 Downloading 10.49MB
+ 14b1c9b921ef Downloading 51.38MB
+ 14b1c9b921ef Downloading 51.38MB
+ 4cd80df08cb2 Downloading 11.53MB
+ 14b1c9b921ef Downloading 52.43MB
+ 4cd80df08cb2 Downloading 12.58MB
+ 14b1c9b921ef Downloading 52.43MB
+ 4cd80df08cb2 Downloading 12.58MB
+ 14b1c9b921ef Downloading 53.48MB
+ 4cd80df08cb2 Downloading 13.63MB
+ 14b1c9b921ef Downloading 54.53MB
+ 4cd80df08cb2 Downloading 13.63MB
+ 14b1c9b921ef Downloading 54.53MB
+ 4cd80df08cb2 Downloading 14.68MB
+ 14b1c9b921ef Downloading 55.57MB
+ 4cd80df08cb2 Downloading 15.73MB
+ 14b1c9b921ef Downloading 56.62MB
+ 4cd80df08cb2 Downloading 15.73MB
+ 14b1c9b921ef Downloading 56.62MB
+ 4cd80df08cb2 Downloading 16.78MB
+ 14b1c9b921ef Downloading 57.67MB
+ 4cd80df08cb2 Downloading 16.78MB
+ 14b1c9b921ef Downloading 57.67MB
+ 4cd80df08cb2 Downloading 17.83MB
+ 14b1c9b921ef Downloading 58.72MB
+ 4cd80df08cb2 Downloading 18.87MB
+ 4cd80df08cb2 Downloading 18.87MB
+ 14b1c9b921ef Downloading 59.77MB
+ 14b1c9b921ef Downloading 59.77MB
+ 4cd80df08cb2 Downloading 19.92MB
+ 14b1c9b921ef Downloading 60.82MB
+ 4cd80df08cb2 Downloading 19.92MB
+ 14b1c9b921ef Downloading 60.82MB
+ 4cd80df08cb2 Downloading 20.97MB
+ 14b1c9b921ef Downloading 61.87MB
+ 4cd80df08cb2 Downloading 22.02MB
+ 14b1c9b921ef Downloading 62.91MB
+ 4cd80df08cb2 Downloading 22.02MB
+ 14b1c9b921ef Downloading 62.91MB
+ 4cd80df08cb2 Downloading 23.07MB
+ 14b1c9b921ef Downloading 63.96MB
+ 4cd80df08cb2 Downloading 24.12MB
+ 14b1c9b921ef Downloading 65.01MB
+ 4cd80df08cb2 Downloading 24.12MB
+ 4cd80df08cb2 Downloading 25.17MB
+ 14b1c9b921ef Downloading 65.01MB
+ 14b1c9b921ef Downloading 66.06MB
+ 4cd80df08cb2 Downloading 25.17MB
+ 14b1c9b921ef Downloading 66.06MB
+ 4cd80df08cb2 Downloading 26.21MB
+ 14b1c9b921ef Downloading 67.11MB
+ 4cd80df08cb2 Downloading 27.26MB
+ 14b1c9b921ef Downloading 68.16MB
+ 4cd80df08cb2 Downloading 27.26MB
+ 14b1c9b921ef Downloading 68.16MB
+ 4cd80df08cb2 Downloading 28.31MB
+ 14b1c9b921ef Downloading 69.21MB
+ 14b1c9b921ef Downloading 70.25MB
+ 4cd80df08cb2 Download complete 0B
+ 4cd80df08cb2 Extracting 1B
+ 14b1c9b921ef Downloading 72.35MB
+ 4cd80df08cb2 Extracting 1B
+ 14b1c9b921ef Downloading 73.4MB
+ 4cd80df08cb2 Extracting 1B
+ 14b1c9b921ef Downloading 74.45MB
+ f823a59ed0aa Pull complete 0B
+ 13b8ce636400 Extracting 1B
+ 4cd80df08cb2 Pull complete 0B
+ 14b1c9b921ef Downloading 75.5MB
+ 7eaa03368b09 Pull complete 0B
+ 13b8ce636400 Pull complete 0B
+ 4ffe74dc2991 Pull complete 0B
+ fd2d29310ce3 Pull complete 0B
+ 14b1c9b921ef Downloading 77.59MB
+ 14b1c9b921ef Downloading 78.64MB
+ 14b1c9b921ef Downloading 79.69MB
+ 14b1c9b921ef Downloading 80.74MB
+ 14b1c9b921ef Downloading 81.79MB
+ 14b1c9b921ef Downloading 83.89MB
+ 14b1c9b921ef Downloading 84.93MB
+ 14b1c9b921ef Downloading 85.98MB
+ 14b1c9b921ef Downloading 87.03MB
+ 14b1c9b921ef Downloading 89.13MB
+ 14b1c9b921ef Downloading 90.18MB
+ 14b1c9b921ef Downloading 91.23MB
+ 14b1c9b921ef Downloading 92.27MB
+ 14b1c9b921ef Downloading 94.37MB
+ 14b1c9b921ef Downloading 95.42MB
+ 14b1c9b921ef Downloading 96.47MB
+ 14b1c9b921ef Downloading 97.52MB
+ 14b1c9b921ef Downloading 98.57MB
+ 14b1c9b921ef Downloading 100.7MB
+ 14b1c9b921ef Downloading 101.7MB
+ 14b1c9b921ef Downloading 102.8MB
+ 14b1c9b921ef Downloading 103.8MB
+ 14b1c9b921ef Downloading 105.9MB
+ 14b1c9b921ef Downloading 107MB
+ 14b1c9b921ef Downloading 108MB
+ 14b1c9b921ef Downloading 109.1MB
+ 14b1c9b921ef Downloading 111.1MB
+ 14b1c9b921ef Downloading 112.2MB
+ 14b1c9b921ef Downloading 113.2MB
+ 14b1c9b921ef Downloading 114.3MB
+ 14b1c9b921ef Downloading 116.4MB
+ 14b1c9b921ef Downloading 117.4MB
+ 14b1c9b921ef Downloading 118.5MB
+ 14b1c9b921ef Downloading 119.5MB
+ 14b1c9b921ef Downloading 120.6MB
+ 14b1c9b921ef Downloading 122.7MB
+ 14b1c9b921ef Downloading 122.7MB
+ 14b1c9b921ef Downloading 122.7MB
+ 14b1c9b921ef Downloading 123.7MB
+ 14b1c9b921ef Downloading 124.8MB
+ 14b1c9b921ef Downloading 126.9MB
+ 14b1c9b921ef Downloading 127.9MB
+ 14b1c9b921ef Downloading 129MB
+ 14b1c9b921ef Downloading 130MB
+ 14b1c9b921ef Downloading 132.1MB
+ 14b1c9b921ef Downloading 133.2MB
+ 14b1c9b921ef Downloading 134.2MB
+ 14b1c9b921ef Downloading 135.3MB
+ 14b1c9b921ef Downloading 137.4MB
+ 14b1c9b921ef Downloading 138.4MB
+ 14b1c9b921ef Downloading 139.5MB
+ 14b1c9b921ef Downloading 140.5MB
+ 14b1c9b921ef Downloading 142.6MB
+ 14b1c9b921ef Downloading 143.7MB
+ 14b1c9b921ef Downloading 144.7MB
+ 14b1c9b921ef Downloading 145.8MB
+ 14b1c9b921ef Downloading 146.8MB
+ 14b1c9b921ef Downloading 148.9MB
+ 14b1c9b921ef Downloading 149.9MB
+ 14b1c9b921ef Downloading 151MB
+ 14b1c9b921ef Downloading 153.1MB
+ 14b1c9b921ef Downloading 154.1MB
+ 14b1c9b921ef Downloading 155.2MB
+ 14b1c9b921ef Downloading 155.2MB
+ 14b1c9b921ef Downloading 155.2MB
+ 14b1c9b921ef Downloading 155.2MB
+ 14b1c9b921ef Downloading 156.2MB
+ 14b1c9b921ef Downloading 157.3MB
+ 14b1c9b921ef Downloading 159.4MB
+ 14b1c9b921ef Downloading 160.4MB
+ 14b1c9b921ef Downloading 161.5MB
+ 14b1c9b921ef Downloading 162.5MB
+ 14b1c9b921ef Downloading 164.6MB
+ 14b1c9b921ef Downloading 165.7MB
+ 14b1c9b921ef Downloading 166.7MB
+ 14b1c9b921ef Downloading 168.8MB
+ 14b1c9b921ef Downloading 169.9MB
+ 14b1c9b921ef Downloading 172MB
+ 14b1c9b921ef Downloading 173MB
+ 14b1c9b921ef Downloading 175.1MB
+ 14b1c9b921ef Downloading 176.2MB
+ 14b1c9b921ef Downloading 177.2MB
+ 14b1c9b921ef Downloading 179.3MB
+ 14b1c9b921ef Downloading 180.4MB
+ 14b1c9b921ef Downloading 182.5MB
+ 14b1c9b921ef Downloading 183.5MB
+ 14b1c9b921ef Downloading 184.5MB
+ 14b1c9b921ef Downloading 186.6MB
+ 14b1c9b921ef Downloading 187.7MB
+ 14b1c9b921ef Downloading 189.8MB
+ 14b1c9b921ef Downloading 190.8MB
+ 14b1c9b921ef Downloading 192.9MB
+ 14b1c9b921ef Downloading 194MB
+ 14b1c9b921ef Downloading 195MB
+ 14b1c9b921ef Downloading 196.1MB
+ 14b1c9b921ef Downloading 198.2MB
+ 14b1c9b921ef Downloading 199.2MB
+ 14b1c9b921ef Downloading 200.3MB
+ 14b1c9b921ef Downloading 201.3MB
+ 14b1c9b921ef Downloading 203.4MB
+ 14b1c9b921ef Downloading 204.5MB
+ 14b1c9b921ef Downloading 205.5MB
+ 14b1c9b921ef Downloading 206.6MB
+ 14b1c9b921ef Downloading 208.7MB
+ 14b1c9b921ef Downloading 209.7MB
+ 14b1c9b921ef Downloading 210.8MB
+ 14b1c9b921ef Downloading 211.8MB
+ 14b1c9b921ef Downloading 212.9MB
+ 14b1c9b921ef Downloading 215MB
+ 14b1c9b921ef Downloading 216MB
+ 14b1c9b921ef Downloading 217.1MB
+ 14b1c9b921ef Downloading 218.1MB
+ 14b1c9b921ef Downloading 220.2MB
+ 14b1c9b921ef Downloading 221.2MB
+ 14b1c9b921ef Downloading 222.3MB
+ 14b1c9b921ef Downloading 223.3MB
+ 14b1c9b921ef Downloading 225.4MB
+ 14b1c9b921ef Downloading 226.5MB
+ 14b1c9b921ef Downloading 227.5MB
+ 14b1c9b921ef Downloading 228.6MB
+ 14b1c9b921ef Downloading 230.7MB
+ 14b1c9b921ef Downloading 231.7MB
+ 14b1c9b921ef Downloading 232.8MB
+ 14b1c9b921ef Downloading 233.8MB
+ 14b1c9b921ef Downloading 234.9MB
+ 14b1c9b921ef Downloading 237MB
+ 14b1c9b921ef Downloading 238MB
+ 14b1c9b921ef Downloading 239.1MB
+ 14b1c9b921ef Downloading 240.1MB
+ 14b1c9b921ef Downloading 242.2MB
+ 14b1c9b921ef Downloading 243.3MB
+ 14b1c9b921ef Downloading 244.3MB
+ 14b1c9b921ef Downloading 245.4MB
+ 14b1c9b921ef Downloading 247.5MB
+ 14b1c9b921ef Downloading 248.5MB
+ 14b1c9b921ef Downloading 249.6MB
+ 14b1c9b921ef Downloading 250.6MB
+ 14b1c9b921ef Downloading 251.7MB
+ 14b1c9b921ef Downloading 252.7MB
+ 14b1c9b921ef Downloading 252.7MB
+ 14b1c9b921ef Downloading 253.8MB
+ 14b1c9b921ef Downloading 254.8MB
+ 14b1c9b921ef Downloading 255.9MB
+ 14b1c9b921ef Downloading 257.9MB
+ 14b1c9b921ef Downloading 259MB
+ 14b1c9b921ef Downloading 260MB
+ 14b1c9b921ef Downloading 261.1MB
+ 14b1c9b921ef Downloading 263.2MB
+ 14b1c9b921ef Downloading 264.2MB
+ 14b1c9b921ef Downloading 265.3MB
+ 14b1c9b921ef Downloading 266.3MB
+ 14b1c9b921ef Downloading 267.4MB
+ 14b1c9b921ef Downloading 269.5MB
+ 14b1c9b921ef Downloading 270.5MB
+ 14b1c9b921ef Downloading 271.6MB
+ 14b1c9b921ef Downloading 272.6MB
+ 14b1c9b921ef Downloading 274.7MB
+ 14b1c9b921ef Downloading 275.6MB
+ 14b1c9b921ef Download complete 0B
+ 14b1c9b921ef Extracting 1B
+ 14b1c9b921ef Extracting 1B
+ 14b1c9b921ef Extracting 1B
+ 14b1c9b921ef Extracting 1B
+ 14b1c9b921ef Extracting 1B
+ 14b1c9b921ef Extracting 1B
+ 14b1c9b921ef Extracting 1B
+ 14b1c9b921ef Extracting 1B
+ 14b1c9b921ef Extracting 1B
+ 14b1c9b921ef Extracting 1B
+ 14b1c9b921ef Extracting 1B
+ 14b1c9b921ef Extracting 2B
+ 14b1c9b921ef Extracting 2B
+ 14b1c9b921ef Extracting 2B
+ 14b1c9b921ef Extracting 2B
+ 14b1c9b921ef Extracting 2B
+ 14b1c9b921ef Extracting 2B
+ 14b1c9b921ef Extracting 2B
+ f03db95c7d0b Pull complete 0B
+ f03db95c7d0b Pull complete 0B
+ 14b1c9b921ef Pull complete 0B
+ Image mongo:8.0.38 Pulled 
  Network wow-e2e-bench_default Creating 
  Network wow-e2e-bench_default Creating 
  Network wow-e2e-bench_default Created 
@@ -10,27 +347,27 @@
  Container wow-e2e-bench-kafka Created 
  Container wow-e2e-bench-kafka Starting 
  Container wow-e2e-bench-mongo Starting 
- Container wow-e2e-bench-kafka Started 
  Container wow-e2e-bench-mongo Started 
- Container wow-e2e-bench-mongo Waiting 
+ Container wow-e2e-bench-kafka Started 
  Container wow-e2e-bench-kafka Waiting 
+ Container wow-e2e-bench-mongo Waiting 
  Container wow-e2e-bench-mongo Healthy 
  Container wow-e2e-bench-kafka Healthy 
 [bench] starting node 1 on mongo
 [bench] nodes up; settling 2s
 [bench] seeding 100000 accounts
-[seed] 100000 accounts in 18.2s, 0 retried, 0 failed; p50 16.1 ms, p99 226.3 ms
+[seed] 100000 accounts in 24.5s, 0 retried, 0 failed; p50 26.1 ms, p99 227.3 ms
 [bench] checking every scenario once
-[check] E1: ok (48.2 ms)
-[check] E2: ok (32.6 ms)
-[check] E3: ok (20.5 ms)
-[check] E1-large: ok (8.7 ms)
-[check] E4-state: ok (1.9 ms)
-[check] E4-list: ok (47.1 ms)
+[check] E1: ok (37.9 ms)
+[check] E2: ok (32.2 ms)
+[check] E3: ok (22.3 ms)
+[check] E1-large: ok (7.6 ms)
+[check] E4-state: ok (2.2 ms)
+[check] E4-list: ok (60.5 ms)
 [bench] priming 100000 accounts
-[prime] 100000 accounts in 9.3s, 0 failed
-[settle] 1s: node-1 0.01
-[settle] 2s: node-1 0.03
+[prime] 100000 accounts in 9.8s, 0 failed
+[settle] 1s: node-1 0.04
+[settle] 2s: node-1 0.02
 [settle] 3s: node-1 0.01
 [settle] quiet after 3s (below 0.25 cores for 3 s in a row)
 [bench] session up: backend=mongo;nodes=1;accounts=100000;heap=1g;install=;args=;java=;bus=false; measure with --reuse, stop with bench.sh down
