@@ -137,7 +137,7 @@ class ViewSpec {
     @Test
     fun `another application, another owner or no application should not reach a view`() = viewSpec {
         created(ALICE)
-        listOf(SaveView(recordConfig()), RenameView("Mine"), ShareView).forEach { command ->
+        listOf(SaveView(recordConfig()), RenameView("Mine"), ShareView, DeleteAggregate()).forEach { command ->
             whenCommand(command, caller = user(ALICE, app = OTHER_APP)) {
                 expectRejected(ViewStoreRejections.NOT_FOUND)
             }
@@ -278,7 +278,13 @@ class ViewSpec {
         assertThrownBy<IllegalArgumentException> {
             whenCommand(SaveView(recordConfig()), caller = user(ALICE)) { }
         }.hasMessageContaining(FrameworkCodes.COMMAND_MALFORMED)
+        whenCommand(DeleteAggregate(), caller = system(nobody(app = OTHER_APP)), scope = SYSTEM) {
+            expectRejected(ViewStoreRejections.NOT_FOUND)
+        }
         whenCommand(DeleteAggregate(), caller = system(nobody(app = null)), scope = SYSTEM) {
+            expectRejected(ViewStoreRejections.APP_REQUIRED)
+        }
+        whenCommand(DeleteAggregate(), scope = SYSTEM) {
             expectEvents(AggregateDeleted())
         }
     }
@@ -286,7 +292,7 @@ class ViewSpec {
     @Test
     fun `a deleted view should take no command`() = viewSpec {
         created(ALICE)
-        whenCommand(DeleteAggregate(), caller = user(ALICE, app = null)) { expectEvents(AggregateDeleted()) }
+        whenCommand(DeleteAggregate()) { expectEvents(AggregateDeleted()) }
         whenCommand(RenameView("Again")) {
             expectRejected(FrameworkCodes.AGGREGATE_DELETED)
         }

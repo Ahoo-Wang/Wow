@@ -78,6 +78,9 @@ class ViewStoreCoSecTest {
         list(alice, definition).assertOk().ids.assert().containsExactly(id)
         list(signedIn("bob", USER_ROLE), definition).assertOk().ids.assert().isEmpty()
         list(signedIn("alice", USER_ROLE, app = "other-console"), definition).assertOk().ids.assert().isEmpty()
+        store.delete("/view-store/view/$id", signedIn("alice", USER_ROLE, app = "other-console"))
+            .assertProblem(NOT_FOUND, ViewStoreRejections.NOT_FOUND)
+        list(alice, definition).assertOk().ids.assert().containsExactly(id)
     }
 
     @Test
