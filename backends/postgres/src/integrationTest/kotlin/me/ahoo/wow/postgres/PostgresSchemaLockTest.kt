@@ -19,6 +19,7 @@ import me.ahoo.wow.postgres.query.PostgresQueryIndexes
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.assertTimeoutPreemptively
@@ -68,7 +69,7 @@ class PostgresSchemaLockTest {
         holding(tables.snapshot) { holder ->
             val wait = PostgresSchema.LockWait(timeout = 200.milliseconds, attempts = 2, backoff = 50.milliseconds)
             val started = TimeSource.Monotonic.markNow()
-            val failure = assertThrows<IllegalStateException> {
+            val failure = assertThrows<StorageUnavailableException> {
                 dataSource.connection.use { connection ->
                     PostgresFormat.schema(
                         connection,
@@ -163,7 +164,7 @@ class PostgresSchemaLockTest {
         dataSource.connection.use { holder ->
             PostgresSchema.locked(holder, tables.snapshot, PostgresSchema.LockWait.DEFAULT) {
                 val wait = PostgresSchema.LockWait(timeout = 200.milliseconds, attempts = 2, backoff = 50.milliseconds)
-                val failure = assertThrows<IllegalStateException> {
+                val failure = assertThrows<StorageUnavailableException> {
                     dataSource.connection.use { connection ->
                         PostgresFormat.schema(
                             connection,

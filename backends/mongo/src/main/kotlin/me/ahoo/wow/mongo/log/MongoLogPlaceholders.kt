@@ -493,7 +493,8 @@ internal class MongoLogPlaceholders(
     ) {
         val name = collection.name
         warnOnce("$name $kind") {
-            "The store's account may not insert into the log collection $name (${failure.message}): " +
+            "The store's account may not insert into the log collection $name " +
+                "(${MongoFailures.summaryOf(failure)}): " +
                 "${consequence()}. Grant the store's account insert on $name."
         }
     }

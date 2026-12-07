@@ -148,10 +148,11 @@ internal object PostgresFormat {
             query.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) else null }
         }
 
-    /** Whether [table] exists in the current schema. */
+    /** Whether [table] exists in the current schema (from `pg_class`, so an ungranted table is not hidden). */
     internal fun tableExists(connection: Connection, table: String): Boolean =
         connection.prepareStatement(
-            "SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name = ?",
+            "SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace " +
+                "WHERE n.nspname = current_schema() AND c.relname = ? AND c.relkind IN ('r', 'p', 'v', 'm', 'f')",
         ).use { query ->
             query.setString(1, table)
             query.executeQuery().use { it.next() }
