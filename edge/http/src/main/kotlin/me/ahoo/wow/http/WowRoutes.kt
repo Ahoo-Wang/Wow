@@ -401,8 +401,13 @@ private const val AGGREGATE = "aggregate"
 private const val COMMAND = "command"
 
 /** The target of a call [request] to a command route of [context] that no route of the Manifest matched. */
-private fun unknownTarget(context: String, request: ServerRequest, byId: Boolean): CommandTarget =
-    CommandTarget(context, request.pathVariable(AGGREGATE), request.pathVariable(COMMAND), byId, routed = false)
+private fun unknownTarget(context: String, request: ServerRequest, byId: Boolean): CommandTarget = CommandTarget(
+    context,
+    request.pathVariable(AGGREGATE),
+    request.pathVariable(COMMAND),
+    idVariable = CommandHandler.ID.takeIf { byId },
+    routed = false,
+)
 
 /**
  * The routes of [aggregate]'s commands, its system commands among them; on the [publicPort], its internal commands'
@@ -418,15 +423,16 @@ private fun CoRouterFunctionDsl.commandRoutes(
 ) {
     aggregate.commands.filterNot { publicPort && it.internal }.forEach { command ->
         command.routes.forEach { route ->
+            val idVariable = CommandRoutes.idVariable(route.path)
             val target = if (command.system) {
                 // A lifecycle command of an aggregate whose id is its owner's has a route by no id, the caller's own.
-                systemTarget(context, aggregate.name, command.name, route.path.contains(CommandRoutes.ID))
+                systemTarget(context, aggregate.name, command.name, idVariable)
             } else {
                 CommandTarget(
                     context,
                     aggregate.name,
                     command.name,
-                    route.path.contains(CommandRoutes.ID),
+                    idVariable = idVariable,
                     creates = command.creation == Creation.REQUIRED,
                     internal = command.internal,
                 )
@@ -448,8 +454,10 @@ private fun CoRouterFunctionDsl.contextRoutes(
     parameters: RouteParameters? = null,
 ) {
     context.commands.forEach { command ->
-        val target = systemTarget(context.name, null, command.name)
-        command.routes.forEach { route(it, target, handler, problems, parameters) }
+        command.routes.forEach { route ->
+            val target = systemTarget(context.name, null, command.name, CommandRoutes.idVariable(route.path))
+            route(route, target, handler, problems, parameters)
+        }
     }
 }
 
@@ -483,22 +491,28 @@ private fun systemTarget(
     context: String,
     aggregate: String?,
     name: String,
-    byId: Boolean = true
+    idVariable: String? = CommandHandler.ID,
 ): CommandTarget = when {
     name == SnapshotRebuilds.REBUILD_SNAPSHOT -> CommandTarget(
         context,
         SnapshotRebuilds.AGGREGATE,
         name,
-        byId = false,
+        idVariable = null,
         id = checkNotNull(aggregate),
     )
 
-    name in ScheduleJobs.COMMANDS -> CommandTarget(context, ScheduleJobs.AGGREGATE, name, byId = true)
+    name in ScheduleJobs.COMMANDS -> CommandTarget(
+        context,
+        ScheduleJobs.AGGREGATE,
+        name,
+        idVariable = idVariable,
+    )
+
     else -> CommandTarget(
         context,
         checkNotNull(aggregate) { "The system command $name has no aggregate." },
         name,
-        byId = byId,
+        idVariable = idVariable,
     )
 }
 
