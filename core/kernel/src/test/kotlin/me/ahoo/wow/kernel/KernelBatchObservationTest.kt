@@ -110,21 +110,21 @@ class KernelBatchObservationTest {
      */
     private class ScriptedLog(private val delegate: EventLog = InMemoryEventLog()) : EventLog by delegate {
         var commits: Int? = null
-        var failure: Exception? = null
+        var failure: Throwable? = null
         var unreadable: Exception? = null
 
         /** What each append answers, writing nothing, when set: [AppendOutcome.Unwritable] with it. */
-        var unwritable: Exception? = null
+        var unwritable: Throwable? = null
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
             failure?.let { throw it }
-            unwritable?.let { return AppendOutcome.Unwritable(it) }
+            unwritable?.let { return AppendOutcome.Unwritable.of(it) }
             return delegate.append(stream, transport)
         }
 
         override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
             failure?.let { throw it }
-            unwritable?.let { cause -> return streams.map { AppendOutcome.Unwritable(cause) } }
+            unwritable?.let { cause -> return streams.map { AppendOutcome.Unwritable.of(cause) } }
             val commits = commits ?: return delegate.appendAll(streams)
             return streams.mapIndexed { at, append ->
                 if (at < commits) delegate.append(append.stream, append.transport) else AppendOutcome.Conflict(at)
@@ -420,5 +420,77 @@ class KernelBatchObservationTest {
         )
         outcomes.map { ((it as BatchOutcome.Done).outcome as CommandOutcome.Committed).stream.version }
             .assert().containsExactly(2, 3)
+    }
+
+    private fun compensatingCartModel(undone: MutableList<String>) = aggregate<CartState>("example", "cart") {
+        initial { CartState(it.id) }
+        decide<CreateCart>(me.ahoo.wow.api.aggregate.Creation.REQUIRED) { _, command ->
+            me.ahoo.wow.api.decide.Decision.events(CartCreated(command.owner))
+        }
+        decide<AddItem> { _, command ->
+            onAppendFailure { undone += command.productId }
+            me.ahoo.wow.api.decide.Decision.events(ItemAdded(command.productId, command.quantity))
+        }
+        evolve<CartCreated> { owner = it.owner }
+        evolve<ItemAdded> { items[it.productId] = (items[it.productId] ?: 0) + it.quantity }
+    }
+
+    @Test
+    fun `a non-fatal Error from appendAll or Unwritable ends all observations, compensates, and evicts cache (#8325)`():
+        Unit = runBlocking {
+        val undone = mutableListOf<String>()
+        val model = compensatingCartModel(undone)
+        kernel.execute(model, Command("create", "create", ref, CreateCart("alice")))
+        listOf<(Error) -> Unit>(
+            { cause -> log.failure = cause },
+            { cause -> log.unwritable = cause },
+        ).forEach { fail ->
+            undone.clear()
+            observer.ended.clear()
+            val err = AssertionError("boom")
+            fail(err)
+            assertThrows<AssertionError> {
+                kernel.executeBatch(model, listOf(queued(AddItem("a", 1)), queued(AddItem("b", 1))))
+            }.message.assert().isEqualTo("boom")
+            log.failure = null
+            log.unwritable = null
+            undone.assert().containsExactly("a", "b")
+            states.states.assert().doesNotContainKey(ref)
+            observer.ended.filter { it.startsWith("append ") || it.startsWith("execute ") }
+                .map { it.replace(Regex("command-\\d+"), "command") }
+                .assert()
+                .containsExactlyInAnyOrder(
+                    "append 2 failed AssertionError",
+                    "append 3 failed AssertionError",
+                    "execute command failed AssertionError",
+                    "execute command failed AssertionError",
+                )
+        }
+    }
+
+    @Test
+    fun `a fatal OutOfMemoryError from appendAll ends all observations and evicts cache without compensating (#8325)`():
+        Unit = runBlocking {
+        val undone = mutableListOf<String>()
+        val model = compensatingCartModel(undone)
+        kernel.execute(model, Command("create", "create", ref, CreateCart("alice")))
+        observer.ended.clear()
+        val oom = OutOfMemoryError("heap")
+        log.failure = oom
+        assertThrows<OutOfMemoryError> {
+            kernel.executeBatch(model, listOf(queued(AddItem("c", 1)), queued(AddItem("d", 1))))
+        }.message.assert().isEqualTo("heap")
+        log.failure = null
+        undone.assert().isEmpty()
+        states.states.assert().doesNotContainKey(ref)
+        observer.ended.filter { it.startsWith("append ") || it.startsWith("execute ") }
+            .map { it.replace(Regex("command-\\d+"), "command") }
+            .assert()
+            .containsExactlyInAnyOrder(
+                "append 2 failed OutOfMemoryError",
+                "append 3 failed OutOfMemoryError",
+                "execute command failed OutOfMemoryError",
+                "execute command failed OutOfMemoryError",
+            )
     }
 }

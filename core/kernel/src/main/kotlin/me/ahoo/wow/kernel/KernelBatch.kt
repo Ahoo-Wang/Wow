@@ -283,6 +283,11 @@ internal class Batching(
             failure: Exception,
         ) {
             return@withContext failedAppend(batch, observations, failure)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // An Error leaves the batch after cleanup and ending observations.
+            error: Throwable,
+        ) {
+            abortedAppend(members, observations, error)
         }
         // Whether a stream before did not commit, and whether surely not: then none after it was appended either.
         var stopped = false
@@ -374,6 +379,23 @@ internal class Batching(
         }
         states.take(batch.first().stream.ref)
         return outcomes
+    }
+
+    /** Cleans up [members] and ends every started observation when [log.appendAll] fails with an [Error] (#8325). */
+    private suspend fun abortedAppend(
+        members: BatchMembers,
+        observations: List<Observation>,
+        error: Throwable,
+    ): Nothing {
+        val batch = members.streams
+        try {
+            abandon(members, error)
+        } finally {
+            observations.forEach { it.ended(error) }
+            batch.forEach { it.executing.ended(error) }
+            states.take(batch.first().stream.ref)
+        }
+        throw error
     }
 }
 
