@@ -102,7 +102,6 @@ open class CausesParent {
 class CausesKid : CausesParent()
 
 // A state and the constants a compiler that knew none of these shapes would have generated for it.
-@JsonIgnoreProperties(value = ["note"], allowGetters = true)
 class CausesState(val id: String) {
     var text: CausesText = CausesText("t")
     var count: CausesCount = CausesCount(1)
@@ -112,8 +111,6 @@ class CausesState(val id: String) {
     var tags: Map<String, Int> = emptyMap()
     var tree: JsonNode? = null
     var lines: List<CausesLine> = emptyList()
-
-    var note: String = "n"
 
     @get:JsonProperty("label")
     var title: String = "t"
@@ -147,6 +144,14 @@ class CausesState(val id: String) {
     var kid: CausesKid = CausesKid()
 }
 
+// A state whose explicit schema override omits a property Wow's JSON writes, exercising the root-state fallback.
+class CausesOmittedNoteState(val id: String, val note: String = "n")
+
+object CausesOmittedNoteStateProperties : SnapshotProperties() {
+    val STATE__ID: QueryField<String> = QueryField.of("state.id")
+    val STATE__NOTE: QueryField<String> = QueryField.of("state.note")
+}
+
 object CausesStateProperties : SnapshotProperties() {
     val STATE__ID: QueryField<String> = QueryField.of("state.id")
     val STATE__TEXT__RAW: QueryField<String> = QueryField.of("state.text.raw")
@@ -157,7 +162,6 @@ object CausesStateProperties : SnapshotProperties() {
     val STATE__TAGS__SIZE: QueryField<Int> = QueryField.of("state.tags.size")
     val STATE__TREE__X: QueryField<String> = QueryField.of("state.tree.x")
     val STATE__LINES__MEMO: QueryField<String> = QueryField.of("state.lines.memo")
-    val STATE__NOTE: QueryField<String> = QueryField.of("state.note")
     val STATE__TITLE: QueryField<String> = QueryField.of("state.title")
     val STATE__SECRET__PIN: QueryField<String> = QueryField.of("state.secret.pin")
     val STATE__HIDDEN: QueryField<String> = QueryField.of("state.hidden")
@@ -199,7 +203,6 @@ class StateQueryFieldsCausesTest {
             "names state.tree.x, below state.tree, which Wow's JSON writes as any JSON value, of " +
                 JsonNode::class.java.name,
             "names state.lines.memo, which Wow's JSON writes but the state's schema does not describe",
-            "names state.note, which Wow's JSON writes but the state's schema does not describe",
             "end the paths at ${name("Text")} with wow { queryLeaves.add(\"${name("Text")}\") }, which changes " +
                 "nothing Wow's JSON writes or reads",
             "end the paths at $line with wow { queryLeaves.add(\"$line\") }, which changes nothing",
@@ -242,6 +245,27 @@ class StateQueryFieldsCausesTest {
         message.assert().doesNotContain("state.id,")
     }
 
+    @Test
+    fun `root state omitted property names the state as its fallback remedy`(@TempDir dir: File) {
+        val omittedFragment = File(dir, "omitted-note-fragment.json")
+        val stateFragment = SchemaIntrospectorFixtures.stateFragment(CausesOmittedNoteState::class.java)
+        ManifestJson.write(stateFragment, omittedFragment)
+        val override = """{"type":"object","properties":{"id":{"type":"string"}}}"""
+        val omittedRefused = assertThrows<IllegalStateException> {
+            ManifestTools.completeFragment(
+                omittedFragment,
+                File(dir, "omitted-note-completed.json"),
+                mapOf(CausesOmittedNoteState::class.java.name to override),
+            )
+        }
+        val omittedState = CausesOmittedNoteState::class.java.name
+        omittedRefused.message.orEmpty().assert().contains(
+            "names state.note, which Wow's JSON writes but the state's schema does not describe",
+            "end the paths at $omittedState with wow { queryLeaves.add(\"$omittedState\") }, " +
+                "which leaves the state no constant of its own and changes nothing",
+        )
+    }
+
     private fun name(value: String): String = "me.ahoo.wow.manifest.tools.Causes$value"
 
     private companion object {
@@ -256,9 +280,8 @@ class StateQueryFieldsCausesTest {
             "me.ahoo.wow.manifest.tools.CausesState#pinned" to """{"type":"string"}""",
             "me.ahoo.wow.manifest.tools.CausesState#URL" to """{"type":"string"}""",
             "me.ahoo.wow.manifest.tools.CausesState#isPrimary" to """{"type":"string"}""",
-            // Explicit overrides omitting Jackson-written @Transient fields so StateQueryFields' fallback is exercised.
+            // Explicit override omitting a Jackson-written property so StateQueryFields' fallback is exercised.
             "me.ahoo.wow.manifest.tools.CausesLine" to """{"type":"object","properties":{"code":{"type":"string"}}}""",
-            "me.ahoo.wow.manifest.tools.CausesState#note" to """{"type":"string"}""",
         )
     }
 }

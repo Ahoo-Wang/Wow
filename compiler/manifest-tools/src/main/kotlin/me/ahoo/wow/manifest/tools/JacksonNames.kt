@@ -110,6 +110,25 @@ internal class JacksonNames(
     }
 
     /**
+     * Keeps fields listed in `@JsonIgnoreProperties(allowGetters = true)` that Wow's JSON still writes (#7717):
+     * victools' [JacksonSchemaModule.shouldIgnoreField] reads `JsonIgnoreProperties.Value.getIgnored()` rather than
+     * serialization ignorals and drops them. Kept fields are marked `readOnly` by [getReadOnlyCheck].
+     */
+    override fun shouldIgnoreField(field: FieldScope): Boolean {
+        if (!super.shouldIgnoreField(field)) return false
+        val described = field.declaringTypeMembers.allTypesAndOverrides().first().type
+        val description = getBeanDescriptionForClass(described)
+        val config = StateJson.mapper.serializationConfig()
+        val ignoral = config.annotationIntrospector.findPropertyIgnoralByName(config, description.classInfo)
+        val declared = field.declaredName
+        if (!ignoral.allowGetters || declared !in ignoral.ignored) return true
+        val property = description.findProperties().firstOrNull {
+            it.internalName == declared || it.internalName == field.name
+        } ?: return true
+        return property.name !in written.names(described.erasedType)
+    }
+
+    /**
      * Whether [member]'s property is read-only, as Wow's JSON reads and writes the class being described
      * ([WriteOnlyMarks.readOnly]): written by Wow's JSON and not read back (#7852). Overrides victools'
      * annotation-only check, which can emit `readOnly` alongside `writeOnly` or misread conflicting access marks.

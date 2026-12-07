@@ -288,16 +288,17 @@ internal fun KSClassDeclaration.jsonAnyGetterNames(problems: MutableList<String>
         .mapTo(HashSet()) { it.simpleName.asString() }
 
 /**
- * The properties this class's `@JsonIgnoreProperties` names, which Jackson writes none of: the class's own, else the
+ * The properties this class's `@JsonIgnoreProperties` names that Jackson writes none of: the class's own, else the
  * nearest supertype's, as Jackson finds a class annotation (#7704), a supertype written through a type alias being the
- * alias's class ([selfAndSupertypes]). Its `allowGetters` is not read: the state schema leaves the names out whatever
- * it says, and the constants follow the schema.
+ * alias's class ([selfAndSupertypes]). When `allowGetters = true`, Jackson still writes the listed properties and the
+ * state schema describes them as `readOnly` (#7717), so none are ignored for writing.
  */
 internal fun KSClassDeclaration.jsonIgnoredProperties(problems: MutableList<String>): Set<String> {
     val owner = selfAndSupertypes()
         .firstOrNull { it.annotations.any { annotation -> annotation.isOf(JsonIgnoreProperties::class.java.name) } }
         ?: return emptySet()
     val arguments = owner.argumentsOf(JsonIgnoreProperties::class, problems) ?: return emptySet()
+    if (arguments.boolean("allowGetters")) return emptySet()
     return arguments.strings(AnnotationArguments.VALUE).toSet()
 }
 

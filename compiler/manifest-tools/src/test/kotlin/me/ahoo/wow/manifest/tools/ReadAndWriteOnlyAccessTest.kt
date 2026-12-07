@@ -17,6 +17,7 @@ import com.fasterxml.classmate.ResolvedType
 import com.fasterxml.classmate.members.ResolvedField
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
 import com.fasterxml.jackson.annotation.JsonIgnore
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY
 import com.fasterxml.jackson.annotation.JsonProperty.Access.READ_WRITE
@@ -119,6 +120,24 @@ class AccessComputedWriteOnlyCreator(
     @get:JsonProperty(access = READ_WRITE)
     val pin: String
         get() = backing
+}
+
+@JsonIgnoreProperties(value = ["draft", "hidden", "internalOnly", "writeOnlyListed"], allowGetters = true)
+class AccessAllowGettersState(val sku: String) {
+    var draft: String = "fixed"
+
+    @get:JsonIgnore
+    var hidden: String = "ignored"
+
+    @field:JsonProperty(access = WRITE_ONLY)
+    @get:JsonProperty(access = WRITE_ONLY)
+    var writeOnlyListed: String = "secret"
+
+    @Suppress("unused")
+    private val unlisted: String = "ignored"
+
+    @Suppress("unused")
+    private val internalOnly: String = "private"
 }
 
 /**
@@ -266,5 +285,27 @@ class ReadAndWriteOnlyAccessTest {
             override fun isFakeContainerItemScope(): Boolean = false
         }
         writeOnlyCheck.invoke(jacksonNames, customMember).assert().isEqualTo(false)
+    }
+
+    @Test
+    fun `JsonIgnoreProperties allowGetters keeps written properties as readOnly and omits unwritten ones (#7717)`() {
+        val read = WowJson.mapper.readValue("""{"sku":"s","draft":"incoming"}""", AccessAllowGettersState::class.java)
+        val tree = WowJson.mapper.valueToTree<JsonNode>(read)
+        tree.get("draft").asString().assert().isEqualTo("fixed")
+        tree.has("hidden").assert().isFalse()
+        tree.has("internalOnly").assert().isFalse()
+
+        val completed = SchemaIntrospector(javaClass.classLoader)
+            .complete(stateFragment(AccessAllowGettersState::class.java))
+        val properties = defOf(completed, AccessAllowGettersState::class.java)["properties"] as Map<*, *>
+        properties.containsKey("draft").assert().isTrue()
+        properties.containsKey("hidden").assert().isFalse()
+        properties.containsKey("writeOnlyListed").assert().isFalse()
+        properties.containsKey("unlisted").assert().isFalse()
+        properties.containsKey("internalOnly").assert().isFalse()
+
+        val draft = properties["draft"] as Map<*, *>
+        draft["readOnly"].assert().isEqualTo(true)
+        draft.containsKey("writeOnly").assert().isFalse()
     }
 }
