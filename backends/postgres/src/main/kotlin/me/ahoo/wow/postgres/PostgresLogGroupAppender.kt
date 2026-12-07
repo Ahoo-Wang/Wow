@@ -87,8 +87,9 @@ internal class PostgresLogGroupAppender(
      * A group of more than [MAX_GROUP] streams is committed about [MAX_GROUP] at a time, keeping an aggregate's
      * streams together up to [MAX_STATEMENT_STREAMS] so every statement's parameters stay within the wire protocol's
      * 65,535 limit (#7916). A chunk that fails, whatever it throws, throws ([PostgresLogAppender.unsentOrOutcome])
-     * only while no chunk of the call was sent: once one was, the call returns, and that chunk's streams and the
-     * streams of the chunks after it, which it does not try, are [AppendOutcome.Unknown] ([EventLog.appendAll]).
+     * only while no chunk of the call was sent: once one was, the call returns, and in that chunk and any later
+     * untried chunk each aggregate's first untried stream is [AppendOutcome.Unknown] and any later stream of the same
+     * aggregate is the [AppendOutcome.Conflict] behind it ([notAppendedAfter], [EventLog.appendAll]).
      *
      * **Unwritable**. A stream whose aggregate's table the store, as it now stands, cannot make sure of (the
      * [IllegalStateException] of [PostgresLogCatalog.tableOf]: a table missing under `ddl: validate`, a format or a
@@ -121,7 +122,7 @@ internal class PostgresLogGroupAppender(
             }
             if (active.isEmpty()) return@forEach
             val group = active.map { it.value }
-            val chunkOutcomes = stopped?.let { failure -> group.map { AppendOutcome.Unknown(failure) } } ?: try {
+            val chunkOutcomes = stopped?.let { failure -> untriedOutcomes(group, failure) } ?: try {
                 appendChunk(active.map { parts[it.index] }, group, marks)
                     .also { chunkResults -> sent = sent || chunkResults.any { it !is AppendOutcome.Unwritable } }
             } catch (
@@ -130,7 +131,7 @@ internal class PostgresLogGroupAppender(
             ) {
                 if (!sent) throw failure
                 stopped = failure
-                group.map { AppendOutcome.Unknown(failure) }
+                untriedOutcomes(group, failure)
             }
             chunkOutcomes.forEachIndexed { at, outcome ->
                 val entry = active[at]
@@ -145,6 +146,20 @@ internal class PostgresLogGroupAppender(
             }
         }
         return outcomes.map { checkNotNull(it) }
+    }
+
+    /**
+     * Untried outcomes for [group] after [failure]: each aggregate's first untried stream is [AppendOutcome.Unknown],
+     * and any later stream of the same aggregate is the [AppendOutcome.Conflict] behind it ([notAppendedAfter], #8112).
+     */
+    private fun untriedOutcomes(group: List<Append>, failure: Exception): List<AppendOutcome> {
+        val seen = HashMap<AggregateRef, AppendOutcome.Conflict>()
+        return group.map { append ->
+            val stream = append.stream
+            seen[stream.ref] ?: AppendOutcome.Unknown(failure).also {
+                seen[stream.ref] = notAppendedAfter(stream, it)
+            }
+        }
     }
 
     /**

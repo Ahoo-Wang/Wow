@@ -23,11 +23,14 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.notAppendedAfter
 import org.junit.jupiter.api.Test
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
+import java.sql.SQLException
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import javax.sql.DataSource
 
 /**
@@ -133,6 +136,67 @@ class PostgresLogAppenderGroupLimitTest {
         chunks[1].size.assert().isEqualTo(11)
         val versionsOfA = chunks.flatten().filter { it.value.stream.ref.id == "a" }.map { it.value.stream.version }
         versionsOfA.assert().isEqualTo((1..(cap + 10)).toList())
+    }
+
+    @Test
+    fun `an aggregate's later untried stream in a failing or skipped later chunk is a conflict behind its first (#8112)`() {
+        val absent: ResultSet = mockk(relaxed = true) {
+            every { next() } returns true
+            every { getBoolean(1) } returns false
+        }
+        val probeStatement: PreparedStatement = mockk(relaxed = true) {
+            every { executeQuery() } returns absent
+        }
+        val connection: Connection = mockk(relaxed = true) {
+            every { autoCommit } returns true
+            every { prepareStatement(any<String>()) } answers {
+                val sql = firstArg<String>()
+                if (sql.startsWith("WITH input")) {
+                    val rows = ROW.findAll(sql).count()
+                    mockk<PreparedStatement>(relaxed = true) {
+                        every { executeQuery() } returns committedResultSet(rows)
+                    }
+                } else {
+                    probeStatement
+                }
+            }
+        }
+        val poolFailed = SQLException("The connection pool is exhausted.")
+        val acquisitions = AtomicInteger()
+        val dataSource: DataSource = mockk {
+            every { this@mockk.connection } answers {
+                // Chunk 0 acquires one connection and commits; chunk 1 fails before sending any statement.
+                if (acquisitions.incrementAndGet() == 1) connection else throw poolFailed
+            }
+        }
+        val tables = PostgresEventLogTables(context)
+        val logRows = PostgresLogRows(context)
+        val catalog = PostgresLogCatalog(dataSource, context, 64, Ddl.NONE, tables)
+        val typeRefusals = PostgresTypeRefusals(tables, catalog)
+        val single = PostgresLogAppender(dataSource, logRows, PostgresLogLookups(logRows), catalog, typeRefusals)
+        val groupAppender = PostgresLogGroupAppender(single, dataSource, tables, logRows, catalog, typeRefusals)
+
+        val maxGroup = PostgresLogGroupAppender.MAX_GROUP
+        // Chunk 0: maxGroup distinct aggregates; chunk 1: (maxGroup - 2) + [c v1, c v2]; chunk 2: [d v1, d v2].
+        val chunk0 = (1..maxGroup).map { Append.of(stream("a-$it", 1)) }
+        val c1 = stream("c", 1)
+        val c2 = stream("c", 2)
+        val chunk1 = (1..(maxGroup - 2)).map { Append.of(stream("b-$it", 1)) } + listOf(Append.of(c1), Append.of(c2))
+        val d1 = stream("d", 1)
+        val d2 = stream("d", 2)
+        val chunk2 = listOf(Append.of(d1), Append.of(d2))
+        val all = chunk0 + chunk1 + chunk2
+
+        val outcomes = groupAppender.appendAll(parts = List(all.size) { 0 }, streams = all, marks = null)
+        outcomes.take(maxGroup).forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+        val c1At = maxGroup + maxGroup - 2
+        val c2At = c1At + 1
+        val d1At = c2At + 1
+        val d2At = d1At + 1
+        (outcomes[c1At] as AppendOutcome.Unknown).cause.assert().isSameAs(poolFailed)
+        outcomes[c2At].assert().isEqualTo(notAppendedAfter(c1, outcomes[c1At]))
+        (outcomes[d1At] as AppendOutcome.Unknown).cause.assert().isSameAs(poolFailed)
+        outcomes[d2At].assert().isEqualTo(notAppendedAfter(d1, outcomes[d1At]))
     }
 
     private companion object {
