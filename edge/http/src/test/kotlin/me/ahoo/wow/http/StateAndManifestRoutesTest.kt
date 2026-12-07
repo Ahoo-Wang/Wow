@@ -158,15 +158,7 @@ class StateAndManifestRoutesTest {
 
     @Test
     fun `a state of an aggregate of its tenant is read by every owner of the tenant (D189)`() {
-        val manifest = cartManifest().let { manifest ->
-            val context = manifest.contexts.single()
-            manifest.copyWith(
-                contexts = listOf(
-                    context.copyWith(aggregates = context.aggregates.map { it.copyWith(ownership = Ownership.TENANT) }),
-                ),
-            )
-        }
-        val tenantWide = HttpNode(manifest = manifest)
+        val tenantWide = HttpNode(ownership = Ownership.TENANT)
         tenantWide.post("/shop/cart/c-1/add-item", """{"sku":"apple"}""").status.assert().isEqualTo(200)
         tenantWide.get("/shop/cart/c-1/state?version=1", user = "bob").status.assert().isEqualTo(200)
         tenantWide.get("/shop/cart/c-1/state/trace", user = "bob").status.assert().isEqualTo(200)

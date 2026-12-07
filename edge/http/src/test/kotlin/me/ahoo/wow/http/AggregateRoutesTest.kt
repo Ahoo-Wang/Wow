@@ -27,6 +27,7 @@ import org.springframework.web.reactive.function.server.RouterFunctions
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.util.pattern.PathPattern
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** The routes of each aggregate, found by `/{context}/{aggregate}` (roadmap §6 performance item 11). */
 class AggregateRoutesTest {
@@ -55,9 +56,11 @@ class AggregateRoutesTest {
         return (request.attributes()[RouterFunctions.MATCHING_PATTERN_ATTRIBUTE] as PathPattern?)?.patternString
     }
 
+    private fun wishlistModel() = cartModel(CopyOnWriteArrayList(), name = "wishlist")
+
     @Test
     fun `each aggregate's request matches its own routes`() {
-        val routes = HttpNode(manifest = withCopy("wishlist")).routes
+        val routes = HttpNode(manifest = withCopy("wishlist"), aggregates = listOf(wishlistModel())).routes
         matched(routes, HttpMethod.POST, "/shop/wishlist/1/add-item").assert().isEqualTo("/shop/wishlist/{id}/add-item")
         matched(routes, HttpMethod.POST, "/shop/cart/1/add-item").assert().isEqualTo("/shop/cart/{id}/add-item")
         matched(routes, HttpMethod.GET, "/shop/wishlist/1/state").assert().isEqualTo("/shop/wishlist/{id}/state")
@@ -66,7 +69,7 @@ class AggregateRoutesTest {
 
     @Test
     fun `a path of no aggregate falls through to the context's not-found route`() {
-        val routes = HttpNode(manifest = withCopy("wishlist")).routes
+        val routes = HttpNode(manifest = withCopy("wishlist"), aggregates = listOf(wishlistModel())).routes
         matched(routes, HttpMethod.POST, "/shop/nothing/1/add-item").assert().isEqualTo("/shop/**")
         // A path too short to name an aggregate, too.
         matched(routes, HttpMethod.POST, "/shop").assert().isEqualTo("/shop/**")
@@ -74,7 +77,10 @@ class AggregateRoutesTest {
 
     @Test
     fun `a route outside its aggregate's path keeps the routes one list`() {
-        val routes = HttpNode(manifest = withCopy("wishlist", RouteManifest("POST", "/shop/custom/open"))).routes
+        val routes = HttpNode(
+            manifest = withCopy("wishlist", RouteManifest("POST", "/shop/custom/open")),
+            aggregates = listOf(wishlistModel()),
+        ).routes
         matched(routes, HttpMethod.POST, "/shop/custom/open").assert().isEqualTo("/shop/custom/open")
         matched(routes, HttpMethod.POST, "/shop/wishlist/1/add-item").assert().isEqualTo("/shop/wishlist/{id}/add-item")
     }

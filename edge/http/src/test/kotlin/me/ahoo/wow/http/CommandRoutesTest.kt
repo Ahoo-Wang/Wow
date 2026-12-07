@@ -499,12 +499,12 @@ class CommandRoutesTest {
 
     @Test
     fun `only the lifecycle commands the Manifest lists have routes`() {
-        val node = HttpNode(manifest = cartManifest(lifecycle = listOf(Lifecycle.DELETE_AGGREGATE)))
+        val node = HttpNode(lifecycle = listOf(Lifecycle.DELETE_AGGREGATE))
         node.post("/shop/cart/c-1/add-item", """{"sku":"apple"}""").assertSucceeded()
         node.post("/shop/cart/c-1/wow.lifecycle.restore-aggregate", body = null)
             .assertProblem(404, code = null, withResult = false)
         node.client.delete().uri("/shop/cart/c-1").header("X-User", "alice").answer().assertSucceeded()
-        val none = HttpNode(manifest = cartManifest(lifecycle = emptyList()))
+        val none = HttpNode(lifecycle = emptyList())
         none.client.delete().uri("/shop/cart/c-1").header("X-User", "alice").answer()
             .assertProblem(404, code = null, withResult = false)
     }

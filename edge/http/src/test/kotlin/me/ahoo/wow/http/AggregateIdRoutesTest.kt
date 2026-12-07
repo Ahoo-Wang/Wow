@@ -22,6 +22,7 @@ import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.CommandRoutes
+import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SystemCommands
@@ -63,6 +64,7 @@ class AggregateIdRoutesTest {
             state = StateManifest(Manifest.schemaRef("Shelf")),
             commands = listOf(command("Stock", Creation.REQUIRED), command("Restock", Creation.NONE)) +
                 Lifecycle.COMMANDS.keys.sorted().map { SystemCommands.lifecycle(CONTEXT, "shelf", it) },
+            events = listOf(EventManifest("Stocked", schema = Manifest.schemaRef("Stocked"))),
         )
         val context = manifest.contexts.single()
         manifest.copyWith(

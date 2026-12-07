@@ -25,6 +25,7 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
@@ -75,6 +76,7 @@ import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.cluster.CommandRouter
+import me.ahoo.wow.runtime.manifest.checkManifest
 import me.ahoo.wow.runtime.snapshot.SnapshotRebuildModel
 import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.runtime.state.ReplayGate
@@ -143,8 +145,20 @@ const val CART_LOCKED = "cart.locked"
 
 val cartModel = cartModel(CopyOnWriteArrayList())
 
+/** The lifecycle commands [cartModel] and [cartManifest] enable for [ownership]: a tenant aggregate has no owner to transfer. */
+fun cartLifecycle(ownership: Ownership = Ownership.OWNER): List<String> =
+    Lifecycle.COMMANDS.keys.filter { ownership == Ownership.OWNER || it != Lifecycle.TRANSFER_OWNER }.sorted()
+
 /** The cart model, recording the commands it decides into [commands], with [ImportCart] mounted when [mounted]. */
-fun cartModel(commands: MutableList<Command<*>>, mounted: Boolean = false) = aggregate<Cart>(CONTEXT, "cart") {
+fun cartModel(
+    commands: MutableList<Command<*>>,
+    mounted: Boolean = false,
+    ownership: Ownership = Ownership.OWNER,
+    lifecycle: Collection<String> = cartLifecycle(ownership),
+    name: String = "cart",
+) = aggregate<Cart>(CONTEXT, name) {
+    ownership(ownership)
+    lifecycle(*lifecycle.mapNotNull(Lifecycle.COMMANDS::get).toTypedArray())
     initial { Cart() }
     decide<OpenCart>(Creation.REQUIRED) { _, body ->
         commands += command
@@ -171,24 +185,20 @@ fun cartModel(commands: MutableList<Command<*>>, mounted: Boolean = false) = agg
             else -> Decision.NoOp
         }
     }
-    alias<Checkout>("$CONTEXT.cart.CloseCart")
+    alias<Checkout>("$CONTEXT.$name.CloseCart")
     evolve<CartOpened> { note = it.note }
     evolve<ItemAdded> { items += it.quantity }
 }
 
-/**
- * The Manifest of [cartModel] as the compiler writes it, with the lifecycle commands [lifecycle] lists, the snapshot
- * rebuild, [ImportCart] mounted when [mounted], the commands [unaddressed] lists `@Unaddressed`: routed without an
- * id too, which a transformer finds the aggregate of, and those [internal] lists `@InternalCommand`.
- */
-/** The cart's events, by their Manifest names. */
+/** The cart's Manifest (`[cartModel]`), with [lifecycle], [mounted], [unaddressed], [internal], and [ownership]. */
 private val CART_EVENTS = listOf("CartOpened", "ItemAdded")
 
 fun cartManifest(
-    lifecycle: List<String> = Lifecycle.COMMANDS.keys.sorted(),
+    lifecycle: List<String>? = null,
     mounted: Boolean = false,
     unaddressed: Set<String> = emptySet(),
     internal: Set<String> = emptySet(),
+    ownership: Ownership = Ownership.OWNER,
 ): Manifest {
     fun command(name: String, creation: Creation, aliases: List<String> = emptyList()) = CommandManifest(
         name = name,
@@ -207,6 +217,7 @@ fun cartManifest(
                     AggregateManifest(
                         name = "cart",
                         state = StateManifest(Manifest.schemaRef("Cart")),
+                        ownership = ownership,
                         commands = listOf(
                             command("AddItem", Creation.ALLOWED),
                             command("Checkout", Creation.NONE, aliases = listOf("CloseCart")),
@@ -219,7 +230,7 @@ fun cartManifest(
                                 mounted = true,
                                 transformsTo = listOf("$CONTEXT.cart.OpenCart"),
                             ).takeIf { mounted },
-                        ) + lifecycle.map { SystemCommands.lifecycle(CONTEXT, "cart", it) } +
+                        ) + (lifecycle ?: cartLifecycle(ownership)).map { SystemCommands.lifecycle(CONTEXT, "cart", it) } +
                             SystemCommands.rebuild(CONTEXT, "cart"),
                         // The node's events, as a generated Manifest lists them: an event it does not know is masked
                         // whole on a read.
@@ -325,6 +336,9 @@ class HttpNode(
     mappers: List<ProblemMapper> = emptyList(),
     /** The subscriptions of the node's log, which [startSubscriptions] starts; with any, they are its waits' hops. */
     subscriptions: List<Subscription> = emptyList(),
+    ownership: Ownership = Ownership.OWNER,
+    lifecycle: Collection<String> = cartLifecycle(ownership),
+    cart: ((MutableList<Command<*>>) -> AggregateModel<*>)? = null,
     queries: (EventLog) -> HttpQueries = { HttpQueries.NONE },
 ) {
     val log = InMemoryEventLog(partitions = 2)
@@ -453,8 +467,10 @@ class HttpNode(
         }
         checkNotNull(deadlines).passOn(checkNotNull(waits))
     }
+    private val domainModels =
+        listOf(cart?.invoke(commands) ?: cartModel(commands, mounted, ownership, lifecycle)) + aggregates
     private val models = ModelRegistry(
-        listOf(cartModel(commands, mounted)) + aggregates +
+        domainModels +
             listOfNotNull(jobs.takeIf { it.isNotEmpty() }?.let { ScheduleJobModel.model(CONTEXT, it) }) +
             listOfNotNull(SnapshotRebuildModel.model(CONTEXT, setOf("cart")).takeIf { rebuilds }),
     )
@@ -489,7 +505,11 @@ class HttpNode(
     val httpQueries: HttpQueries = queries(store)
 
     /** The node's Manifest. */
-    val manifest: Manifest = (manifest ?: cartManifest(mounted = mounted)).withJobs(jobs)
+    val manifest: Manifest =
+        (manifest ?: cartManifest(lifecycle = lifecycle.sorted(), mounted = mounted, ownership = ownership))
+            .withJobs(jobs)
+
+    init { checkManifest(this.manifest, domainModels) }
 
     /** The node's public routes, which [client] calls and a test may serve on a real server. */
     val routes: RouterFunction<ServerResponse> = wowRoutes(
