@@ -27,6 +27,7 @@ import me.ahoo.wow.viewstore.api.ViewAudience
 import me.ahoo.wow.viewstore.api.ViewEntry
 import me.ahoo.wow.viewstore.api.ViewKind
 import me.ahoo.wow.viewstore.api.ViewStoreContext
+import me.ahoo.wow.viewstore.domain.ViewApps
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 import org.junit.jupiter.api.Test
 
@@ -179,9 +180,14 @@ class ViewStoreRoutesTest {
     fun `no view, or no application, should be refused with its code`() {
         val routes = ViewStoreRoutes(Reads())
         refusal { routes.view(call("alice"), ID) }.assert().isEqualTo(ViewStoreRejections.NOT_FOUND)
-        refusal { routes.view(call("alice", app = null), ID) }.assert().isEqualTo(ViewStoreRejections.APP_REQUIRED)
-        refusal { routes.systemViews(call("alice", app = null), null) }.assert()
-            .isEqualTo(ViewStoreRejections.APP_REQUIRED)
+        listOf(null, "", "   ", "\t\n").forEach { blankApp ->
+            refusal { routes.view(call("alice", app = blankApp), ID) }
+                .assert().isEqualTo(ViewStoreRejections.APP_REQUIRED)
+            refusal { routes.systemViews(call("alice", app = blankApp), null) }
+                .assert().isEqualTo(ViewStoreRejections.APP_REQUIRED)
+            ViewApps.normalize(blankApp).assert().isNull()
+        }
+        ViewApps.appOf(call("alice", app = "  $APP  ").caller).assert().isEqualTo(APP)
     }
 
     /** The code of the refusal [read] throws. */

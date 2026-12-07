@@ -18,6 +18,7 @@ import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.viewstore.domain.ViewApps
 
 /**
  * Keeps the view store's reads to an application: a read by a caller without one, a query of any model, a state
@@ -29,7 +30,7 @@ import me.ahoo.wow.query.policy.ReadAuthorizer
  */
 class ViewStoreApps : ReadAuthorizer {
     override suspend fun authorize(caller: Caller, read: ReadAction): ReadAuthorization =
-        if (caller.app != null) {
+        if (ViewApps.appOf(caller) != null) {
             ReadAuthorization.Allowed
         } else {
             ReadAuthorization.Denied.of(

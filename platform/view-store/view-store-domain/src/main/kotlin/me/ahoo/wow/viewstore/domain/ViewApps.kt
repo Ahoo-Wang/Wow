@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.viewstore.domain
 
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
 import me.ahoo.wow.api.decide.reject
@@ -24,7 +25,15 @@ import me.ahoo.wow.api.decide.reject
  */
 object ViewApps {
     /** The application of [command], or null when its request had none. */
-    fun appOf(command: Command<*>): String? = command.headers[RequestFacts.APP_ID]?.trim()?.ifEmpty { null }
+    fun appOf(command: Command<*>): String? = normalize(command.headers[RequestFacts.APP_ID])
+
+    /** The application of [caller], or null when its request had none. */
+    fun appOf(caller: Caller): String? = normalize(caller.app)
+
+    internal fun normalize(app: String?): String? {
+        val trimmed = app?.trim() ?: return null
+        return if (trimmed.isEmpty()) null else trimmed
+    }
 
     /** Rejects a command whose request names no application. */
     @Suppress("NOTHING_TO_INLINE") // Inline like error(): the rejecting line is the caller's.
