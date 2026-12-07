@@ -99,6 +99,8 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 忽略大小写的 `contains`、`starts-with` 或 `ends-with` 以 `regexp` 发送，`value` 的每个字母成为与它折叠在一起的所有字符组成的字符类（`äR` 即 `[Ää][Rr]`），因为 Elasticsearch 自己的 `case_insensitive` 只折叠 ASCII 字母。它与每个后端的比较方式相同，都按 Unicode 的简单大小写折叠（[查询语言](../reference/query-language#strings)）。它的模式最多 1,000 个字符，即 Elasticsearch 默认的 `index.max_regex_length`，约合 `value` 的 250 个字母：更长的 `value` 在发出任何请求之前就被回答 `storage-unsupported`。调高索引设置不会调高这个上限。
 
+在聚合的 `elements` 作用域内（Elasticsearch 在只保存各元素字段、不保存根记录键的嵌套文档上求值），`ANY`、`FIRST` 和 `LAST` 无法按根记录的键（`tenantId`、`aggregateId` 或 `version`）打破并列：`ANY` 返回匹配元素中出现次数最多的值，而非按记录键排序的第一个值；`FIRST` 和 `LAST` 在 `orderBy` 并列时按分片的内部顺序决定结果（不同分片数下可能不同）。在根记录层级上，三者均遵循标准的并列打破规则。
+
 ### 读到自己的写入 {#reading-your-own-write}
 
 命令的 `snapshot` 等待从不覆盖副本：聚合自己的快照存储包含该提交时它就结束。它的 `queryable` 等待则在副本的订阅 `wow.snapshot:<store>` 写入该提交后结束（[等待](../concepts/waits)）。在默认的 `refresh: none` 下，检索在这次写入之后、索引的刷新间隔内才能看到该提交，所以提交命令后重新加载列表的页面仍可能看不到它。
