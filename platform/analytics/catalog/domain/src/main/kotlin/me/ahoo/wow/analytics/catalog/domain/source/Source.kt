@@ -173,14 +173,13 @@ class Source(private val state: SourceState) {
                 field.event.isNotEmpty() || state.columns.none { it.name == field.path }
             }?.let { "${it.keyOf()} is not a column of ${state.table}: an analyst's source is reviewed by column." }
 
-            SourceKind.WOW -> fields.firstOrNull { field ->
-                SourceSensitivity.rank(field.level) < SourceSensitivity.rank(state.sensitivityOf(field.keyOf())?.level)
-            }?.let {
+            SourceKind.WOW -> fields.firstNotNullOfOrNull { field ->
+                state.sensitivityOf(field.keyOf())?.takeIf { SourceSensitivity.loosens(it, field) }
+            }?.let { current ->
+                val mask = current.strategy ?: "${current.keepPrefix}/${current.keepSuffix}"
                 reject(
                     SourceRejections.LOOSENING,
-                    "${it.keyOf()} is ${state.sensitivityOf(
-                        it.keyOf()
-                    )?.level}: a Wow source's value is only tightened.",
+                    "${current.keyOf()} is ${current.level} ($mask): a Wow source's value is only tightened.",
                 )
             }
         }

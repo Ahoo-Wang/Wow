@@ -33,6 +33,17 @@ internal object SourceSensitivity {
     /** The order of the levels: not sensitive, then [SensitivityLevel.DISPLAY], then [SensitivityLevel.CONFIDENTIAL]. */
     fun rank(level: SensitivityLevel?): Int = level?.let { it.ordinal + 1 } ?: 0
 
+    /**
+     * Whether replacing [was] with [now] weakens protection: lowering or removing the sensitivity level, clearing or
+     * changing a custom strategy, or keeping more prefix or suffix characters.
+     */
+    fun loosens(was: FieldSensitivity, now: FieldSensitivity?): Boolean {
+        if (was.level == null) return false
+        if (now == null || rank(now.level) < rank(was.level)) return true
+        if (was.strategy != null && now.strategy != was.strategy) return true
+        return now.keepPrefix > was.keepPrefix || now.keepSuffix > was.keepSuffix
+    }
+
     /** [sensitive] with each raw JSON column of [columns] above a value of it, at that value's highest level. */
     fun claimed(sensitive: List<FieldSensitivity>, columns: List<SourceColumn>): List<FieldSensitivity> {
         val names = columns.mapTo(HashSet()) { it.name }
@@ -55,18 +66,38 @@ internal object SourceSensitivity {
         val before = previous.associateBy { it.keyOf() }
         val next = claimed.associateBy { it.keyOf() }
         val pendingNow = linkedSetOf<String>()
-        val result = (now.keys + next.keys).mapNotNull { key ->
+        val result = (now.keys + next.keys).map { key ->
             val held = now[key]
             val claim = next[key]
-            val lowered = before[key]?.let { old -> claim == null || rank(claim.level) < rank(old.level) } ?: false
-            when {
-                lowered -> held.also { pendingNow += key }
-                claim == null -> held
-                held == null || rank(claim.level) > rank(held.level) -> claim
-                else -> held.also { if (key in pending && rank(claim.level) < rank(held.level)) pendingNow += key }
+            val lowered = before[key]?.let { old -> loosens(old, claim) } ?: false
+            val kept = when {
+                claim == null -> now.getValue(key)
+                held == null -> claim
+                else -> tighten(held, claim)
             }
+            if (lowered || (key in pending && loosens(kept, claim))) {
+                pendingNow += key
+            }
+            kept
         }
         return result to pendingNow.toList()
+    }
+
+    /**
+     * Merges [claim] into [held] without loosening protection: takes the higher level and the stricter mask of both,
+     * preserving an existing custom strategy until an approver approves changing or removing it.
+     */
+    private fun tighten(held: FieldSensitivity, claim: FieldSensitivity): FieldSensitivity {
+        val heldRank = rank(held.level)
+        if (heldRank == 0) return claim
+        if (rank(claim.level) < heldRank) return held
+        val strategy = held.strategy ?: claim.strategy
+        return held.copy(
+            level = claim.level,
+            keepPrefix = if (strategy != null) 0 else minOf(held.keepPrefix, claim.keepPrefix),
+            keepSuffix = if (strategy != null) 0 else minOf(held.keepSuffix, claim.keepSuffix),
+            strategy = strategy,
+        )
     }
 
     /** What the source gives once the [keys] pending take what [claimed] says of them; a value it names no more goes. */
