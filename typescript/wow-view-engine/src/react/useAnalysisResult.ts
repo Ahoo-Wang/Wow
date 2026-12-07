@@ -311,7 +311,10 @@ export function useAnalysisResult(
               ...(timeZone === undefined ? {} : { timeZone }),
               ...(askedAt === undefined ? {} : { now: new Date(askedAt) }),
               cutShort: view.truncated || view.atLimit !== undefined,
-              ...(view.splitWhole ? { splitWhole: view.splitWhole } : {}),
+              ...(view.splitWhole &&
+              ran.chart.cartesian?.x === chart.cartesian?.x
+                ? { splitWhole: view.splitWhole }
+                : {}),
               ...(view.approximate ? { approximate: view.approximate } : {}),
               ...(definition?.analysis
                 ? { valueOrder: valueOrderOf(definition, ran) }
@@ -343,14 +346,17 @@ export function useAnalysisResult(
     !asksForWhole(ran) &&
     asksForWhole({ ...ran, chart });
   // So does a split picked past the palette over rows that ran without its
-  // axis's whole: its rest is folded into 「其他」 against that (D33 Q56).
+  // axis's whole — including when `x` and `splitBy` swapped, since the kept
+  // whole was grouped by the old axis (#8056): its rest is folded into
+  // 「其他」 against that (D33 Q56).
   const wantsSplitWhole =
     view !== null &&
     ran !== undefined &&
     analysis.layout === 'chart' &&
     drawable &&
-    !foldsSplit(ran, view.rows) &&
-    foldsSplit({ ...ran, chart }, view.rows);
+    foldsSplit({ ...ran, chart }, view.rows) &&
+    (!foldsSplit(ran, view.rows) ||
+      ran.chart.cartesian?.x !== chart.cartesian?.x);
   // And so does a chart that asks the source for a hidden metric the rows
   // that ran lack — a line Wow computes (D87–D88), a card's same period a
   // year earlier (D90): a chart edit never asks the source, and without the

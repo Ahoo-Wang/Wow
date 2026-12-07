@@ -617,7 +617,8 @@ export function drawnResultIssues(
     drawn.layout === 'chart' &&
     !asTable &&
     !said.some(one => SHARE_REFUSAL_CODES.includes(one.code)) &&
-    foldsSplit(drawn, data.view.rows);
+    foldsSplit(drawn, data.view.rows) &&
+    ran.chart.cartesian?.x === drawn.chart.cartesian?.x;
   // A shape the draft's own validation refuses already says so, as an
   // error about its metric: said again as a warning about the rows, it
   // would be the same sentence twice.
