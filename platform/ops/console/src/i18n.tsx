@@ -97,6 +97,10 @@ const SHELL = {
     historyActionRefused: "Refused by the owning service",
     historyResolved: "Resolved",
     historyUnknown: "Event",
+    errorTitle: "Something went wrong",
+    errorDescription: "An unexpected error interrupted this view.",
+    errorRetry: "Try again",
+    errorHome: "Back to overview",
   },
   "zh-CN": {
     product: "Wow 运维",
@@ -166,6 +170,10 @@ const SHELL = {
     historyActionRefused: "所属服务已拒绝",
     historyResolved: "已解决",
     historyUnknown: "事件",
+    errorTitle: "页面发生错误",
+    errorDescription: "此视图因意外错误中断。",
+    errorRetry: "重试",
+    errorHome: "返回概览",
   },
 } satisfies Record<Locale, Record<string, string>>;
 

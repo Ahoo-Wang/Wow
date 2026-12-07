@@ -13,6 +13,7 @@
 
 import { Link, NavLink, Outlet, type RouteObject } from "react-router";
 import { StoreIcon } from "lucide-react";
+import { RouteError } from "@/components/ErrorBoundary";
 import { Badge } from "@/components/ui/badge";
 import {
   Empty,
@@ -148,6 +149,7 @@ function Shell() {
 export const routes: RouteObject[] = [
   {
     element: <Shell />,
+    errorElement: <RouteError />,
     children: [
       { index: true, element: <ShopPage /> },
       { path: "basket", element: <BasketPage /> },
