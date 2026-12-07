@@ -375,4 +375,80 @@ describe('holdFilters', () => {
     ]);
     expect(runtime.getSnapshot().filters.values.region).toBeUndefined();
   });
+
+  it('drops cross-filter origin (from) on newly held filters so the originating panel is also narrowed', async () => {
+    const { runtime, clock, scope } = await harness();
+    // Reader cross-filters region from `chart`: `chart` itself stays unnarrowed.
+    expect(runtime.crossFilter('chart', { warehouse: 'EU' }).kind).toBe('set');
+    expect(runtime.getSnapshot().filters.from).toEqual({ region: 'chart' });
+    clock.advance(AUTO_APPLY_DELAY_MS);
+    expect(scope('chart')).not.toContain('"EU"');
+
+    // Holding an unrelated filter keeps the reader's cross-filter origin intact.
+    runtime.holdFilters({ values: { status: ['SHIPPED'] } });
+    expect(runtime.getSnapshot().filters.from).toEqual({ region: 'chart' });
+    // And setFilters preserves a non-held filter's `from` while another filter is held.
+    expect(
+      runtime.setFilters({
+        values: { region: ['US'] },
+        from: { region: 'chart' },
+      }),
+    ).toEqual([]);
+    expect(runtime.getSnapshot().filters.from).toEqual({ region: 'chart' });
+
+    // Host now locks region to CN: `from.region` must be cleared so `chart` is narrowed too.
+    runtime.holdFilters({ values: { region: ['CN'] } });
+    expect(runtime.getSnapshot().filters.from).toBeUndefined();
+    clock.advance(AUTO_APPLY_DELAY_MS);
+    expect(scope('chart')).toContain('"CN"');
+
+    // Opening with both `filters.from` and `held` on the same filter clears `from` before the first query.
+    const { engine, store, source } = await engineWith();
+    const saved = await store.create(
+      {
+        definitionId: 'overview',
+        title: 'Board',
+        scope: 'shared',
+        config: board(),
+      },
+      { requestId: 'board-held-from' },
+    );
+    const opened = await engine.open(saved.id, {
+      filters: { values: { region: ['EU'] }, from: { region: 'chart' } },
+      held: { values: { region: ['CN'] } },
+    });
+    await nextTask();
+    if (!(opened instanceof DashboardViewRuntime))
+      throw new Error('expected a dashboard');
+    expect(opened.getSnapshot().filters.from).toBeUndefined();
+    const chartQueries = vi
+      .mocked(source.aggregate)
+      .mock.calls.map(([query]) => JSON.stringify(query.filter));
+    expect(chartQueries.length).toBeGreaterThan(0);
+    for (const filterJson of chartQueries) expect(filterJson).toContain('"CN"');
+  });
+
+  it('tolerates malformed setFilters payloads while host-held filters are active', async () => {
+    const { runtime } = await harness();
+    runtime.holdFilters({
+      values: { region: ['CN'] },
+      unit: AggregationDateUnit.WEEK,
+    });
+
+    for (const malformed of [
+      null,
+      undefined,
+      'invalid',
+      [],
+      {},
+      { values: null },
+      { values: ['not-a-record'], from: 'not-a-record' },
+    ]) {
+      expect(runtime.setFilters(malformed as never)).toEqual([]);
+      expect(runtime.getSnapshot().filters).toEqual({
+        values: { region: ['CN'], status: ['PENDING'] },
+        unit: AggregationDateUnit.WEEK,
+      });
+    }
+  });
 });

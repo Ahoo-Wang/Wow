@@ -34,6 +34,7 @@ import {
 } from '../../dashboard/index.js';
 import {
   isEmptyFilter,
+  isPlainObject,
   issue,
   type FieldKindRegistry,
 } from '../../filter/index.js';
@@ -140,6 +141,7 @@ export class FilterValues {
     const applied = this.host.applied();
     const current = this.host.current();
     const defaults = defaultFilters(applied);
+    const from = current.from ? { ...current.from } : undefined;
     const wanted: DashboardFilters = {
       ...current,
       values: { ...current.values },
@@ -148,7 +150,10 @@ export class FilterValues {
       const start = value ?? defaults.values[name];
       if (start === undefined) delete wanted.values[name];
       else wanted.values[name] = start;
+      delete from?.[name];
     }
+    if (from && Object.keys(from).length > 0) wanted.from = from;
+    else delete wanted.from;
     if (grouping) {
       const unit = held?.unit ?? defaults.unit;
       if (unit !== undefined) wanted.unit = unit;
@@ -254,17 +259,20 @@ export class FilterValues {
     refused: Issue[],
   ): DashboardFilters {
     const current = this.host.current();
-    const values = { ...wanted.values };
-    const from = wanted.from ? { ...wanted.from } : undefined;
+    const record = isPlainObject(wanted) ? wanted : undefined;
+    const asked = record && isPlainObject(record.values) ? record.values : {};
+    const values: Record<string, FilterValue> = { ...asked };
+    const from =
+      record && isPlainObject(record.from) ? { ...record.from } : undefined;
     for (const name of this.held) {
-      if (Object.prototype.hasOwnProperty.call(wanted.values, name))
+      if (Object.prototype.hasOwnProperty.call(asked, name))
         refused.push(heldIssue(name));
       const kept = current.values[name];
       if (kept !== undefined) values[name] = kept;
       else delete values[name];
       delete from?.[name];
     }
-    const unit = this.heldUnit ? current.unit : wanted.unit;
+    const unit = this.heldUnit ? current.unit : record?.unit;
     return {
       values,
       ...(from && Object.keys(from).length > 0 ? { from } : {}),
