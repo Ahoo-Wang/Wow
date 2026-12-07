@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.UnwrittenReads.KeptAtMain
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.CARD
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.PACKAGE
@@ -23,42 +22,23 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 
 /**
- * [UnwrittenReads]' answer does not depend on which position Jackson built a shared serializer for first, where a
- * mechanism keeps `main`'s answer; deleted, the model's answer follows that order, for step 4.
+ * [UnwrittenReads]' answer does not depend on which position Jackson built a shared serializer for first (#8096 item 7).
  */
 class UnwrittenReadsOrderTest {
     @Test
-    fun `an abstract type written as itself in an Optional passes as on main, whichever serializer Jackson built first`() {
-        // Jackson keeps one serializer of `Optional<WoHeld>`, whose static typing follows the position it was built for
-        // first (#8096, item 7), and the model follows it. Kept as `main` judged `WoHeld`, by its own declaration, the
-        // answer is `main`'s in either order; deleted, the model's follows the order, for step 4.
-        fun answers(kept: Set<KeptAtMain>, vararg types: Class<*>): List<String> {
+    fun `an abstract type written as itself in an Optional gives the same answer whichever serializer Jackson built first`() {
+        fun answers(vararg types: Class<*>): List<String> {
             StateJson.mapper.clearCaches()
             WowJson.mapper.clearCaches()
             val models = WrittenModels()
             return types.flatMap { type ->
                 Writer.entries.flatMap { writer ->
-                    UnwrittenReads.problems("x", type, writer, models, kept)
+                    UnwrittenReads.problems("x", type, writer, models)
                         .map { "${type.simpleName} $writer ${it.what.replace(PACKAGE, "")}" }
                 }
             }
         }
-        val all = KeptAtMain.entries.toSet()
-        val model = all - KeptAtMain.OWN_DECLARATIONS
         try {
-            answers(
-                all,
-                WoStaticClassMaybe::class.java,
-                WoBothMaybe::class.java,
-                WoStaticMaybe::class.java,
-            ).assert().isEmpty()
-            answers(
-                all,
-                WoBothMaybe::class.java,
-                WoStaticMaybe::class.java,
-                WoStaticClassMaybe::class.java,
-            ).assert().isEmpty()
-            // Order-dependent references answer Unknown (#8096 item 7), so both walk orders give the same answer.
             val expectedModel = listOf(
                 "WoBothMaybe COMMAND_BODY static.holder, $CARD",
                 "WoBothMaybe COMMAND_BODY static.number, $CARD",
@@ -68,13 +48,11 @@ class UnwrittenReadsOrderTest {
                 "WoStaticMaybe WOW_JSON held.number, $CARD",
             )
             answers(
-                model,
                 WoStaticClassMaybe::class.java,
                 WoBothMaybe::class.java,
                 WoStaticMaybe::class.java,
             ).assert().containsExactlyElementsOf(expectedModel)
             answers(
-                model,
                 WoBothMaybe::class.java,
                 WoStaticClassMaybe::class.java,
                 WoStaticMaybe::class.java,

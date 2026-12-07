@@ -79,10 +79,11 @@ internal class JacksonNames(
         // repeats each default getter of its interfaces as a bridge, which the generator offers and Jackson
         // skips for the interface's getter.
         val described = method.declaringTypeMembers.allTypesAndOverrides().first().type
-        val property = getBeanDescriptionForClass(described).findProperties()
-            .firstOrNull { it.getter?.name == raw.name } ?: return null
+        val properties = getBeanDescriptionForClass(described).findProperties()
+        val property = properties.firstOrNull { it.getter?.name == raw.name } ?: return null
         val declaring = described.erasedType
-        val backed = generateSequence(declaring) { it.superclass }.any { type ->
+        val fieldOwnedByOther = properties.any { it !== property && it.field?.name == property.internalName }
+        val backed = !fieldOwnedByOther && generateSequence(declaring) { it.superclass }.any { type ->
             type.declaredFields.any { it.name == property.internalName && !Modifier.isStatic(it.modifiers) }
         }
         val writes = property.name in written.names(declaring)
@@ -124,8 +125,10 @@ internal class JacksonNames(
         }
         if (member is FieldScope) {
             val described = member.declaringTypeMembers.allTypesAndOverrides().first().type
-            val property = getBeanDescriptionForClass(described).findProperties()
-                .firstOrNull { it.internalName == member.declaredName || it.field?.name == member.declaredName }
+            val matches = getBeanDescriptionForClass(described).findProperties()
+                .filter { it.internalName == member.declaredName || it.field?.name == member.declaredName }
+            val property = matches.firstOrNull { it.name in written.names(described.erasedType) }
+                ?: matches.firstOrNull()
             if (property != null) {
                 return property.name.takeIf { it != member.declaredName }
             }

@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools;
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 
 import java.util.Map;
 
@@ -32,5 +33,9 @@ public class JavaMethodVariableExtras {
     @JsonAnyGetter
     public <T> Map<String, T> entries() {
         return Map.of();
+    }
+
+    @JsonAnySetter
+    public void putEntry(String key, Object value) {
     }
 }

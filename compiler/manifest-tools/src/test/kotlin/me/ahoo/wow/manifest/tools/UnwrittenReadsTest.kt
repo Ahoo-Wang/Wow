@@ -261,7 +261,6 @@ class UnwrittenReadsTest {
         listOf(
             Entries::class.java,
             Coded::class.java,
-            Delegated::class.java,
             Ignored::class.java,
             Listed::class.java,
             Computed::class.java,
@@ -269,5 +268,13 @@ class UnwrittenReadsTest {
             complete(fragment(command = type, event = type)).defs.assert().describedAs(type.name)
                 .containsKey(type.name)
         }
+        // Delegated is read whole so UnwrittenReads accepts it, while #7959 refuses it end-to-end on round-tripped payloads.
+        UnwrittenReads.problems(
+            "x",
+            Delegated::class.java,
+            UnwrittenReads.Writer.WOW_JSON,
+            WrittenModels()
+        ).assert().isEmpty()
+        refusal(fragment(command = Delegated::class.java, event = Delegated::class.java)).assert().contains("#7959")
     }
 }

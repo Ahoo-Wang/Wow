@@ -217,8 +217,13 @@ internal fun membersOf(definition: BeanPropertyDefinition): List<AnnotatedMember
 internal fun isSensitive(member: AnnotatedMember?, type: JavaType): Boolean {
     val annotations = member?.annotations()?.toList().orEmpty()
     return annotations.any { it is Sensitive || it.annotationClass.java.isAnnotationPresent(Sensitive::class.java) } ||
-        type.rawClass.isAnnotationPresent(Sensitive::class.java)
+        isSensitiveClass(type.rawClass)
 }
+
+/** Whether [rawClass] carries `@Sensitive`, directly or through a meta-annotation. */
+internal fun isSensitiveClass(rawClass: Class<*>): Boolean =
+    rawClass.isAnnotationPresent(Sensitive::class.java) ||
+        rawClass.annotations.any { it.annotationClass.java.isAnnotationPresent(Sensitive::class.java) }
 
 /** [block]'s answer, or null where Jackson refuses to build what it asks. */
 // An exception only: an error fails loudly. Jackson's stack ending as it builds is caught where it builds

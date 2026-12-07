@@ -30,7 +30,6 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.databind.DatabindException
-import tools.jackson.databind.exc.InvalidDefinitionException
 import tools.jackson.databind.json.JsonMapper
 
 /**
@@ -78,36 +77,29 @@ class UnwrittenReadsBuildRefusalsTest {
     }
 
     @Test
-    fun `representative E- categories are still refused end-to-end by earlier checks before UnwrittenReads runs`() {
-        assertThrows<InvalidDefinitionException> { complete(command = CsFilter::class.java) }
-        assertThrows<InvalidDefinitionException> { complete(event = CsFilter::class.java) }
-
-        assertThrows<IllegalArgumentException> { complete(command = WoConflicting::class.java) }
-        assertThrows<DatabindException> { complete(event = WoConflicting::class.java) }
-
-        assertThrows<IllegalArgumentException> { complete(command = UcHoldsFlatConflict::class.java) }
-        assertThrows<DatabindException> { complete(event = UcHoldsFlatConflict::class.java) }
-
-        assertThrows<StackOverflowError> { onSmallStack { complete(command = WmChain::class.java) } }
-        assertThrows<StackOverflowError> { onSmallStack { complete(event = WmChain::class.java) } }
-
-        assertThrows<StackOverflowError> { onSmallStack { complete(command = WmDeep::class.java) } }
-        assertThrows<StackOverflowError> { onSmallStack { complete(event = WmDeep::class.java) } }
-
-        assertThrows<StackOverflowError> { onSmallStack { complete(command = UpGrowRaw::class.java) } }
-        assertThrows<StackOverflowError> { onSmallStack { complete(event = UpGrowRaw::class.java) } }
-
-        assertThrows<StackOverflowError> { onSmallStack { complete(command = UpGrowArrayList::class.java) } }
-        assertThrows<StackOverflowError> { onSmallStack { complete(event = UpGrowArrayList::class.java) } }
-
-        listOf(GtThroughArray::class.java, UpGrowArray::class.java).forEach { type ->
-            val commandError = runCatching { onSmallStack { complete(command = type) } }.exceptionOrNull()
-            (commandError is DatabindException || commandError is StackOverflowError).assert()
-                .describedAs("${type.simpleName} command: $commandError").isTrue()
-            val eventError = runCatching { onSmallStack { complete(event = type) } }.exceptionOrNull()
-            (eventError is DatabindException || eventError is StackOverflowError).assert()
-                .describedAs("${type.simpleName} event: $eventError").isTrue()
+    fun `representative E- categories are refused end-to-end`() {
+        listOf(
+            CsFilter::class.java,
+            WoConflicting::class.java,
+            UcHoldsFlatConflict::class.java,
+            WmChain::class.java,
+            WmDeep::class.java,
+            GtThroughArray::class.java,
+        ).forEach { type ->
+            assertThrows<IllegalStateException> { onSmallStack { complete(command = type) } }
+            assertThrows<IllegalStateException> { onSmallStack { complete(event = type) } }
         }
+        listOf(UpGrowRaw::class.java, UpGrowArrayList::class.java).forEach { type ->
+            assertThrows<StackOverflowError> { onSmallStack { complete(command = type) } }
+            assertThrows<StackOverflowError> { onSmallStack { complete(event = type) } }
+        }
+        val grow = UpGrowArray::class.java
+        val commandError = runCatching { onSmallStack { complete(command = grow) } }.exceptionOrNull()
+        (commandError is DatabindException || commandError is StackOverflowError).assert()
+            .describedAs("UpGrowArray command: $commandError").isTrue()
+        val eventError = runCatching { onSmallStack { complete(event = grow) } }.exceptionOrNull()
+        (eventError is DatabindException || eventError is StackOverflowError).assert()
+            .describedAs("UpGrowArray event: $eventError").isTrue()
     }
 
     companion object {

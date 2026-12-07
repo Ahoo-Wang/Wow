@@ -49,6 +49,10 @@ class OwnBodySerializer : tools.jackson.databind.ValueSerializer<OwnBody>() {
 data class EntriesBody(val quantity: Int) {
     @get:com.fasterxml.jackson.annotation.JsonAnyGetter
     val entries: Map<String, String> get() = mapOf("productId" to "p-1")
+
+    @Suppress("UnusedParameter")
+    @com.fasterxml.jackson.annotation.JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /** A command written as one of its values. */
@@ -185,8 +189,11 @@ class CommandBodyPropertiesTest {
             SchemaIntrospector(javaClass.classLoader, overrides).complete(fragment(type, idProperty = "productId"))
                 .defs.assert().describedAs(type.name).isNotEmpty()
         }
-        // A delegating creator's class is written whole, and asked as any other: a property neither writes is refused.
-        complete(fragment(DelegatedBody::class.java, idProperty = "productId")).defs.assert().isNotEmpty()
+        // A delegating creator's class passes CommandBodyProperties (and is refused by #7959 at completion); a missing property is still refused first.
+        CommandBodyProperties.problems(
+            fragment(DelegatedBody::class.java, idProperty = "productId"),
+            mapOf(DelegatedBody::class.java.name to DelegatedBody::class.java),
+        ).assert().isEmpty()
         refusal(fragment(DelegatedBody::class.java, idProperty = "missing")).assert()
             .contains("its @AggregateId property missing is written neither by a node's body nor by Wow's JSON")
     }
@@ -208,7 +215,12 @@ class CommandBodyPropertiesTest {
         )
         // A computed time is computed again on every node; an id Wow's JSON alone writes is carried by the ref.
         complete(fragment(OccurredComputed::class.java, occurredAtProperty = "placedAt")).defs.assert().isNotEmpty()
-        complete(fragment(IdWrittenOnly::class.java, idProperty = "productId")).defs.assert().isNotEmpty()
+        val idWrittenOverride = mapOf(
+            IdWrittenOnly::class.java.name to
+                """{"type":"object","properties":{"productId":{"type":["string","null"]},"quantity":{"type":"integer"}}}""",
+        )
+        SchemaIntrospector(javaClass.classLoader, idWrittenOverride)
+            .complete(fragment(IdWrittenOnly::class.java, idProperty = "productId")).defs.assert().isNotEmpty()
     }
 
     @Test
@@ -223,9 +235,14 @@ class CommandBodyPropertiesTest {
             // Written by the body a node writes alone, which every node reads it from (#7657).
             fragment(WriteOnlyId::class.java, idProperty = "productId"),
             fragment(WriteOnlyTime::class.java, occurredAtProperty = "placedAt"),
-            fragment(IdWrittenOnly::class.java, idProperty = "productId"),
         ).forEach { fragment ->
             complete(fragment).defs.assert().isNotEmpty()
         }
+        val idWrittenOverride = mapOf(
+            IdWrittenOnly::class.java.name to
+                """{"type":"object","properties":{"productId":{"type":["string","null"]},"quantity":{"type":"integer"}}}""",
+        )
+        SchemaIntrospector(javaClass.classLoader, idWrittenOverride)
+            .complete(fragment(IdWrittenOnly::class.java, idProperty = "productId")).defs.assert().isNotEmpty()
     }
 }

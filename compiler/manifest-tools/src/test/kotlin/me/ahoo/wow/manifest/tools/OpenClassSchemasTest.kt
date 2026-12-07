@@ -41,6 +41,10 @@ class ExtrasByMethod(val sku: String) {
 class ExtrasByProperty(val sku: String) {
     @get:JsonAnyGetter
     val extras: Map<String, Int> = mapOf("count" to 1)
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(name: String, value: Any?) = Unit
 }
 
 /** A state whose any-getter and any-setter are a property's field, as Kotlin puts the marks with no use-site. */
@@ -78,6 +82,10 @@ class ExtrasAlone {
 class ExtrasNamedAsProperty(val sku: String, val note: String) {
     @JsonAnyGetter
     fun sku(): Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(name: String, value: Any?) = Unit
 }
 
 /** A state a writer appends an attribute to. */

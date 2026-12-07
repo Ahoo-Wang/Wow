@@ -93,6 +93,10 @@ class BagExtras(val sku: String) {
 class StringExtras(val sku: String) {
     @get:JsonAnyGetter
     val extras: Map<String, String> = emptyMap()
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /** A state whose any-getter's map holds any value. */
@@ -106,6 +110,10 @@ class AnyExtras(val sku: String) {
 class PlainExtras(val sku: String) {
     @JsonAnyGetter
     fun entries(): Map<String, List<ExtraPlain>> = emptyMap()
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /**

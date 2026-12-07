@@ -52,9 +52,14 @@ class ContractShapesInventoryTest {
         Shape.IGNORAL to listOf(CsIgnoral::class.java),
         Shape.INCLUSION to listOf(CsInclusion::class.java),
         Shape.ACCESS to listOf(CsAccess::class.java),
-        Shape.SCALAR to WireTypes.SCALARS.keys.toList() + CsAmount::class.java,
+        Shape.SCALAR to WireTypes.SCALARS.keys.toList() + listOf(CsAmount::class.java, CsPrimitiveOptionals::class.java),
         Shape.ENUM to listOf(CsEnum::class.java),
-        Shape.CONTAINER to listOf(CsContainer::class.java, CsIndexedList::class.java, CsTags::class.java),
+        Shape.CONTAINER to listOf(
+            CsContainer::class.java,
+            CsIndexedList::class.java,
+            CsIterableAndStrings::class.java,
+            CsTags::class.java,
+        ),
         Shape.REFERENCE to listOf(CsReference::class.java, CsHolder::class.java),
         Shape.UNION to listOf(CsUnion::class.java, CsByProperty::class.java),
         Shape.UNWRAPPED to listOf(CsUnwrapped::class.java),
@@ -239,7 +244,6 @@ class ContractShapesInventoryTest {
      * class's field is erased to its value's type, so no reflected field shows `@JvmInline`.
      */
     private val annotationsNoFixtureCarries = setOf(
-        "${A}JsonAnySetter",
         "${A}JsonApplyView",
         "${A}JsonAutoDetect",
         "${A}JsonGetter",

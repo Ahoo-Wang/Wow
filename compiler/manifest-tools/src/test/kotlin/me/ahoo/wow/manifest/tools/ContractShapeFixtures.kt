@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonBackReference
 import com.fasterxml.jackson.annotation.JsonFilter
 import com.fasterxml.jackson.annotation.JsonFormat
@@ -34,6 +35,9 @@ import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.annotation.JsonAppend
 import tools.jackson.databind.annotation.JsonNaming
 import java.util.Optional
+import java.util.OptionalDouble
+import java.util.OptionalInt
+import java.util.OptionalLong
 import java.util.concurrent.atomic.AtomicReference
 
 // One class per shape of the contract shapes table (ContractShapesInventoryTest), each the least that produces it.
@@ -76,6 +80,10 @@ class CsContainer(
 )
 
 class CsIndexedList(val items: ArrayList<CsBean>)
+
+class CsIterableAndStrings(val iterable: Iterable<String>, val strings: Array<String>)
+
+class CsPrimitiveOptionals(val i: OptionalInt, val l: OptionalLong, val d: OptionalDouble)
 
 class CsReference(val optional: Optional<String>, val atomic: AtomicReference<String>)
 
@@ -142,6 +150,10 @@ class CsUnwrapped(@JsonUnwrapped(prefix = "p_") val inner: CsBean, val own: Stri
 class CsOpenObject(val a: String) {
     @JsonAnyGetter
     fun extra(): Map<String, Any?> = emptyMap()
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 class CsTree(val node: JsonNode)

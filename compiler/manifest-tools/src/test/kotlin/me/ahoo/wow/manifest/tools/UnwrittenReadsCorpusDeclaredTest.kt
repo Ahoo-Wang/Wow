@@ -14,15 +14,12 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.UnwrittenReads.KeptAtMain
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.KNOCK
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Row
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
-import org.junit.jupiter.params.provider.MethodSource
 
 /**
  * [UnwrittenReads] on the comparison corpus's axes below a value read `as` another class that
@@ -112,25 +109,16 @@ class UnwrittenReadsCorpusDeclaredTest {
             )
         }
 
-        /** Step 4's rows: where a mechanism keeps `main`'s answer, the model's answer there. */
-        private val STEP_4: Map<KeptAtMain, List<Row>> = mapOf(
-            KeptAtMain.OWN_DECLARATIONS to OWN_DECLARATIONS,
-            KeptAtMain.UNTYPED_SUBTYPES to UNTYPED_SUBTYPES,
-        )
+        /** Step 4's rows: the model's answer on each fixture. */
+        private val STEP_4: List<Row> = OWN_DECLARATIONS + UNTYPED_SUBTYPES
 
         @JvmStatic
         fun rows(): List<Arguments> = UnwrittenReadsModelTest.table(emptyList(), SAME).map { Arguments.of(it) }
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("rows")
-    internal fun `each fixture's answer is main's, or the one listed where it changed`(row: Row) {
-        UnwrittenReadsModelTest.answer(row, KeptAtMain.entries.toSet(), WrittenModels()).assert().isEqualTo(row.now)
-    }
-
     @Test
-    fun `each mechanism that keeps main's answer, deleted, changes its own rows to the model's answer and no other`() {
-        UnwrittenReadsModelTest.deletedDiffers(rows().map { it.get()[0] as Row }, STEP_4).assert().isEmpty()
+    fun `each fixture takes its step-4 WrittenModel answer`() {
+        UnwrittenReadsModelTest.step4Differs(rows().map { it.get()[0] as Row }, STEP_4).assert().isEmpty()
     }
 
     @Test

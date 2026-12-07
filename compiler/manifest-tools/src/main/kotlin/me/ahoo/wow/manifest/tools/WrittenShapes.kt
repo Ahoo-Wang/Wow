@@ -116,14 +116,19 @@ internal object WrittenShapes {
         // Containers and references.
         "${SER}jdk.CollectionSerializer" to Shape.CONTAINER,
         "${SER}jdk.IndexedListSerializer" to Shape.CONTAINER,
+        "${SER}jdk.IterableSerializer" to Shape.CONTAINER,
         "${SER}jdk.StringCollectionSerializer" to Shape.CONTAINER,
         "${SER}jdk.IndexedStringListSerializer" to Shape.CONTAINER,
         "${SER}jdk.ObjectArraySerializer" to Shape.CONTAINER,
+        "${SER}jdk.StringArraySerializer" to Shape.CONTAINER,
         "${SER}jdk.JDKArraySerializers\$IntArraySerializer" to Shape.CONTAINER,
         "${SER}jdk.MapSerializer" to Shape.CONTAINER,
         "${SER}jdk.AtomicReferenceSerializer" to Shape.REFERENCE,
         "tools.jackson.databind.ext.jdk8.Jdk8OptionalSerializer" to Shape.REFERENCE,
         // Scalars.
+        "tools.jackson.databind.ext.jdk8.OptionalIntSerializer" to Shape.SCALAR,
+        "tools.jackson.databind.ext.jdk8.OptionalLongSerializer" to Shape.SCALAR,
+        "tools.jackson.databind.ext.jdk8.OptionalDoubleSerializer" to Shape.SCALAR,
         "${SER}jdk.StringSerializer" to Shape.SCALAR,
         // Text by toString: a character, a period, a zone offset.
         "${SER}std.ToStringSerializer" to Shape.SCALAR,
