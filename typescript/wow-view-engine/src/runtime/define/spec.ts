@@ -73,6 +73,12 @@ export interface FieldSpec {
    */
   label?: string;
   /**
+   * `true` hides the field from the derived definition while keeping the rest
+   * of its spec (label, narrowing, options) in place so showing it again
+   * restores them.
+   */
+  hidden?: boolean;
+  /**
    * The kind, where the descriptor leaves a choice: `copyable`-style
    * reference ids, a string read as a category. Left out, the descriptor's
    * value type says it (text, number, yes/no, a moment, a category).

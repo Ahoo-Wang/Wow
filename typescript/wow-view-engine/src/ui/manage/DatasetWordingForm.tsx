@@ -68,7 +68,8 @@ function rowsOf(
     .filter(name => !(name in safeWritten));
   return [...named, ...rest].map(name => {
     const value = safeWritten[name];
-    const spec = isPlainObject(value) ? value : undefined;
+    const rawSpec = isPlainObject(value) ? value : undefined;
+    const spec = rawSpec ? without(rawSpec, 'hidden') : undefined;
     const raw =
       typeof value === 'string'
         ? value
@@ -81,8 +82,8 @@ function rowsOf(
       derived: derived.get(name) ?? name,
       label,
       opened: { key: label, shown: say(label) },
-      shown: value !== false,
-      ...(spec ? { spec } : {}),
+      shown: value !== false && rawSpec?.hidden !== true,
+      ...(spec && Object.keys(spec).length > 0 ? { spec } : {}),
     };
   });
 }
@@ -103,13 +104,19 @@ function wordingOf(
   const fields: Record<string, FieldSpec | string | false> = {};
   for (const row of rows) {
     const label = row.label.trim();
-    fields[row.name] = !row.shown
-      ? false
-      : row.spec
-        ? label
-          ? { ...row.spec, label }
-          : without(row.spec, 'label')
-        : label || {};
+    const spec = row.spec
+      ? label
+        ? { ...row.spec, label }
+        : without(row.spec, 'label')
+      : undefined;
+    if (!row.shown) {
+      fields[row.name] = {
+        ...(spec ?? (label ? { label } : {})),
+        hidden: true,
+      };
+    } else {
+      fields[row.name] = spec ?? (label || {});
+    }
   }
   for (const [name, entry] of Object.entries(
     isPlainObject(written) ? written : {},

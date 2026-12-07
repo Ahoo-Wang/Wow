@@ -31,12 +31,12 @@ export interface DefineDatasetSpec {
   title: string;
   recordNoun?: string;
   /**
-   * The host's words over the derived fields, which only narrow and name
-   * (D86): a string is a field's label, a `FieldSpec` narrows it as in
-   * **defineView**, `false` hides it. The fields named come first, in the
-   * order named; the rest follow in the descriptor's order. A path the
-   * descriptor no longer lists is ignored, so an override outlives a
-   * column the dataset dropped.
+   * The host's words over the derived fields, which only narrow and name:
+   * a string is a field's label, a `FieldSpec` narrows it as in **defineView**
+   * (with `hidden: true` hiding it while keeping its spec intact), and legacy
+   * `false` hides it. The fields named come first, in the order named; the
+   * rest follow in the descriptor's order. A path the descriptor no longer
+   * lists is ignored, so an override outlives a column the dataset dropped.
    */
   fields?: Readonly<Record<string, FieldSpec | string | false>>;
 }
@@ -97,7 +97,11 @@ export function defineDataset(
       const label = derived.get(path);
       if (label === undefined) continue;
       derived.delete(path);
-      if (override === false) continue;
+      if (
+        override === false ||
+        (isPlainObject(override) && override.hidden === true)
+      )
+        continue;
       fields[path] =
         typeof override === 'string'
           ? (nonBlank(override) ?? label)

@@ -88,6 +88,7 @@ export interface DefineViewSpec {
 | 成员 | 作用 |
 |---|---|
 | `label` | 读者认识它的那个词。不写时取描述符里的标题，没有标题取说明，再没有就是路径——准入会说出来（`definition.field.unlabelled`，一条 note） |
+| `hidden` | `true` 从派生出的定义里隐藏该字段，同时保留其余规格（标签、收窄、选项等），重新显示时原样恢复 |
 | `kind` | 描述留有选择余地时的类型：可复制的引用 id、当作类别读的字符串。不写时由描述的值类型决定 |
 | `cell` | 单元格的读法：`string`、`number`、`boolean`、`date`、`datetime`、`enum`、`status`、`tags`、`link`、`text`、`copyable` |
 | `operators` | 提供的比较，必须是该路径比较的子集，超出是警告 `definition.field.operator-wider` |
@@ -108,6 +109,7 @@ export interface FieldSpec {
   deprecated?: { message?: string };
   elements?: Readonly<Record<string, FieldSpec | string>>;
   elementTitle?: string;
+  hidden?: boolean;
   kind?: FieldKindId;
   label?: string;
   more?: Partial<Pick<FieldDefinition, 'numberFormat' | 'numeric' | 'temporal' | 'remote' | 'stringComparison'>>;

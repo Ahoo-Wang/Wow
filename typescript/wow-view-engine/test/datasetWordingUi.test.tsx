@@ -19,6 +19,7 @@
  */
 
 import {
+  FilterOperator,
   QueryModels,
   type DescriptorResult,
   type QueryModelDescriptor,
@@ -170,7 +171,7 @@ describe('the wording tab of the view manager (D91)', () => {
       ID,
       {
         title: '订单',
-        fields: { city: '城市', order_id: {}, channel: false },
+        fields: { city: '城市', order_id: {}, channel: { hidden: true } },
       },
       '0',
       expect.objectContaining({ requestId: expect.any(String) }),
@@ -646,5 +647,190 @@ describe('the wording tab of the view manager (D91)', () => {
       'value',
       '',
     );
+  });
+
+  it('preserves a field spec narrowing across hide, save, reload, and unhide (#8087)', async () => {
+    const narrowed: FieldSpec = {
+      label: '销售渠道',
+      operators: [FilterOperator.EQ, FilterOperator.IN],
+      sortable: false,
+      options: { online: '线上', store: '门店' },
+    };
+    const storedMap = new Map<
+      string,
+      { wording: DatasetOverrides; revision: string }
+    >();
+    const set = vi.fn(
+      (dataset: string, wording: DatasetOverrides, revision: string) => {
+        const next = String(Number(revision) + 1);
+        storedMap.set(dataset, { wording, revision: next });
+        return Promise.resolve(next);
+      },
+    );
+    const makeEngine = async () => {
+      const engine = new ViewEngine({
+        resources: [],
+        store: new MemoryViewStore({ permissions: permitting(true) }),
+      });
+      await new DatasetResources(engine, {
+        catalogs: {
+          list: () =>
+            Promise.resolve([
+              {
+                context: 'analytics',
+                dataset: 'order_wide',
+                title: 'Orders',
+                version: 'sha256:1',
+              },
+            ]),
+          source: () => sourceOf(descriptor()),
+          overrides: () => ({ fields: { channel: narrowed } }),
+          wordings: {
+            list: () => Promise.resolve(new Map(storedMap)),
+            set,
+          },
+        },
+      }).refresh();
+      return engine;
+    };
+
+    // 1. Open with host code overrides (nothing stored yet), hide channel, save.
+    const first = await makeEngine();
+    const view1 = render(
+      <DataWorkbench engine={first} definitionId={ID} defaultSidebarOpen />,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage views' }),
+    );
+    let manager = await screen.findByRole('dialog');
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+    fireEvent.click(
+      within(manager).getByRole('checkbox', { name: 'Show channel' }),
+    );
+    fireEvent.change(within(manager).getByLabelText('Name of city'), {
+      target: { value: '配送城市' },
+    });
+    fireEvent.click(
+      within(manager).getByRole('checkbox', { name: 'Show city' }),
+    );
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(
+        'Saved. Views opened from now on read the new words.',
+      ),
+    );
+    expect(set.mock.calls[0][1].fields?.channel).toStrictEqual({
+      ...narrowed,
+      hidden: true,
+    });
+    expect(set.mock.calls[0][1].fields?.city).toStrictEqual({
+      label: '配送城市',
+      hidden: true,
+    });
+    expect(
+      (first.definitions.get(ID) as DataViewDefinition).fields.map(f => f.name),
+    ).toEqual(['order_id']);
+    view1.unmount();
+
+    // 2. Reload fresh engine from stored wording: channel stays hidden with its
+    //    custom label shown in the form, and unhiding restores every narrowing
+    //    member while omitting `hidden`.
+    const second = await makeEngine();
+    expect(
+      (second.definitions.get(ID) as DataViewDefinition).fields.map(
+        f => f.name,
+      ),
+    ).toEqual(['order_id']);
+    render(
+      <DataWorkbench engine={second} definitionId={ID} defaultSidebarOpen />,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage views' }),
+    );
+    manager = await screen.findByRole('dialog');
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+    expect(within(manager).getByLabelText('Name of channel')).toHaveProperty(
+      'value',
+      '销售渠道',
+    );
+    const checkbox = within(manager).getByRole('checkbox', {
+      name: 'Show channel',
+    });
+    expect(checkbox.getAttribute('aria-checked')).toBe('false');
+
+    fireEvent.click(checkbox);
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(
+        'Saved. Views opened from now on read the new words.',
+      ),
+    );
+    const restoredSpec = set.mock.calls[1][1].fields?.channel;
+    expect(restoredSpec).toStrictEqual(narrowed);
+    expect('hidden' in (restoredSpec as object)).toBe(false);
+    const restoredField = (
+      second.definitions.get(ID) as DataViewDefinition
+    ).fields.find(f => f.name === 'channel');
+    expect(restoredField).toMatchObject({
+      name: 'channel',
+      label: '销售渠道',
+      operators: [FilterOperator.EQ, FilterOperator.IN],
+    });
+    expect(restoredField?.sortable).toBeUndefined();
+    expect(restoredField?.options?.map(option => option.value)).toEqual([
+      'online',
+      'store',
+    ]);
+  });
+
+  it('still reads legacy stored false as hidden and writes cleanly when unhidden (#8087)', async () => {
+    const { engine, set } = await setup(true, {
+      stored: {
+        fields: {
+          channel: false,
+          city: { label: '城市', hidden: false },
+        },
+      },
+    });
+    expect(
+      (engine.definitions.get(ID) as DataViewDefinition).fields.map(
+        f => f.name,
+      ),
+    ).toEqual(['city', 'order_id']);
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage views' }),
+    );
+    const manager = await screen.findByRole('dialog');
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+    const checkbox = within(manager).getByRole('checkbox', {
+      name: 'Show channel',
+    });
+    expect(checkbox.getAttribute('aria-checked')).toBe('false');
+
+    // Unhide legacy false and save -> omits hidden cleanly, and explicit hidden: false is also stripped.
+    fireEvent.click(checkbox);
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(
+        'Saved. Views opened from now on read the new words.',
+      ),
+    );
+    expect(set.mock.calls[0][1].fields).toStrictEqual({
+      channel: {},
+      city: { label: '城市' },
+      order_id: {},
+    });
+    expect(
+      (engine.definitions.get(ID) as DataViewDefinition).fields.map(
+        f => f.name,
+      ),
+    ).toEqual(['channel', 'city', 'order_id']);
   });
 });

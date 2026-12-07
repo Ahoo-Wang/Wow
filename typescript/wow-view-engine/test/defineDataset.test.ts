@@ -23,7 +23,11 @@ import {
   QueryFieldRoles,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it } from 'vitest';
-import { builtinFieldKindRegistry, defineDataset } from '../src/index.js';
+import {
+  builtinFieldKindRegistry,
+  defineDataset,
+  defineView,
+} from '../src/index.js';
 import { narrowDefinition } from '../src/capabilities/index.js';
 import { describedField, ordersDescriptor } from './fixtures/descriptor.js';
 
@@ -311,5 +315,43 @@ describe('defineDataset', () => {
       path: ['fields'],
       params: { field: 'fields' },
     });
+  });
+
+  it('hides fields with FieldSpec.hidden: true alongside legacy false, and shows hidden: false (#8087)', () => {
+    const desc = dataset();
+    const definition = defineDataset(desc, {
+      id: 'analytics.order_wide',
+      source: 'analytics.order_wide',
+      title: 'Orders',
+      fields: {
+        amount: { label: 'Revenue', sortable: false, hidden: true },
+        city: { label: 'City', sortable: false, hidden: false },
+        phone: false,
+      },
+    });
+    expect(definition.fields.map(f => f.name)).toEqual([
+      'city',
+      'order_id',
+      'tenant_id',
+      'updated_at',
+      'depts',
+    ]);
+    expect(definition.fields[0]).toMatchObject({
+      name: 'city',
+      label: 'City',
+    });
+    expect(definition.fields[0]?.sortable).toBeUndefined();
+
+    const view = defineView(desc, {
+      id: 'orders',
+      source: 'orders',
+      title: 'Orders',
+      fields: {
+        order_id: 'Order',
+        city: { label: 'City', hidden: true },
+        amount: { label: 'Amount', hidden: false },
+      },
+    });
+    expect(view.fields.map(f => f.name)).toEqual(['order_id', 'amount']);
   });
 });
