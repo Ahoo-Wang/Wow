@@ -199,8 +199,9 @@ internal class SharedTopicConsumer(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.warn("The consumer of {} failed; its tails read again.", topic, failure)
-            end(session, failure)
+            val translated = KafkaFailures.translate(failure)
+            logger.warn("The consumer of {} failed; its tails read again.", topic, translated)
+            end(session, translated)
         } catch (failure: Error) {
             // Fails the readers too, which would wait forever otherwise, then goes on failing.
             end(session, failure)

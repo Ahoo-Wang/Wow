@@ -34,6 +34,7 @@ import org.apache.kafka.clients.consumer.Consumer
 import org.apache.kafka.clients.consumer.ConsumerRecords
 import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.clients.consumer.OffsetOutOfRangeException
+import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.errors.WakeupException
 import org.apache.kafka.common.utils.Utils
@@ -202,6 +203,8 @@ class KafkaPartitionedSource(
                     }
                 }
             }
+        } catch (failure: KafkaException) {
+            throw KafkaFailures.translate(failure)
         } finally {
             withContext(NonCancellable + dispatcher) { closeAtOnce(consumer) }
         }
@@ -222,6 +225,8 @@ class KafkaPartitionedSource(
                 offsets.filterTo(TreeSet()) { it in start until end }
             }
             return readAt(consumer, target, wanted)
+        } catch (failure: KafkaException) {
+            throw KafkaFailures.translate(failure)
         } finally {
             withContext(NonCancellable + dispatcher) { closeAtOnce(consumer) }
         }
@@ -288,6 +293,8 @@ class KafkaPartitionedSource(
         } catch (woken: WakeupException) {
             // Only the close wakes this consumer, once the source is closed: the call fails as one after the close.
             throw IllegalStateException(CLOSED, woken)
+        } catch (failure: KafkaException) {
+            throw KafkaFailures.translate(failure)
         }
     }
 
