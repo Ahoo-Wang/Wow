@@ -16,6 +16,7 @@ import { createRoot } from "react-dom/client";
 import { createHashRouter, RouterProvider } from "react-router";
 import "@ahoo-wang/wow-view-engine/styles.css";
 import "./index.css";
+import { ErrorBoundary } from "@/app/ErrorBoundary.tsx";
 import { ServicesProvider } from "@/app/services.tsx";
 import { I18nProvider } from "@/i18n.tsx";
 import { ROUTES } from "@/router.tsx";
@@ -29,10 +30,12 @@ const router = createHashRouter(ROUTES);
 
 createRoot(root).render(
   <StrictMode>
-    <I18nProvider>
-      <ServicesProvider services={services}>
-        <RouterProvider router={router} />
-      </ServicesProvider>
-    </I18nProvider>
+    <ErrorBoundary>
+      <I18nProvider>
+        <ServicesProvider services={services}>
+          <RouterProvider router={router} />
+        </ServicesProvider>
+      </I18nProvider>
+    </ErrorBoundary>
   </StrictMode>,
 );

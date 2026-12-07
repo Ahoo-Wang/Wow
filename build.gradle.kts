@@ -14,6 +14,8 @@
 import io.gitlab.arturbosch.detekt.DetektPlugin
 import io.gitlab.arturbosch.detekt.extensions.DetektExtension
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.logging.Logger
@@ -33,6 +35,7 @@ import org.w3c.dom.Element
 import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -461,10 +464,14 @@ val SPRINGDOC_JACKSON_TEST = "testOnSpringdocJackson"
 val TOOL_CLASSPATH = Regex("""^(kotlin|dokka|jacoco|detekt$|functionalPluginClasspath|fixtureExternal).*""")
 fun String.isBuildClasspath(): Boolean = !TOOL_CLASSPATH.matches(this)
 
+val useMavenLocal = providers.gradleProperty("wow.mavenLocal").orNull.toBoolean()
+
 allprojects {
     repositories {
-        mavenLocal()
         mavenCentral()
+        if (useMavenLocal) {
+            mavenLocal()
+        }
     }
     // The repository build's own platform (R5.C-4, D287): the versions Wow is built, tested and linted with, the
     // Spring Boot BOM, the test and lint platforms among them. Only the classpaths the build resolves extend from it,
@@ -805,50 +812,70 @@ val requireSignatures = providers.gradleProperty("wow.publication.signed").orNul
 val prebuiltPublication = providers.gradleProperty("wow.publication.prebuilt").orNull.toBoolean()
 val publicationProjects = releaseProjects + dependenciesProject
 
-fun runProcess(command: List<String>, stdin: String? = null): String {
-    val errors = File.createTempFile("wow-process", ".log")
-    try {
-        val process = try {
-            ProcessBuilder(command).redirectError(errors).start()
-        } catch (e: IOException) {
-            throw GradleException("Cannot run ${command.first()}: ${e.message}", e)
-        }
-        process.outputStream.use { input -> stdin?.let { input.write(it.toByteArray()) } }
-        val output = process.inputStream.bufferedReader().readText()
-        if (process.waitFor() != 0) {
-            throw GradleException("${command.joinToString(" ")} failed:\n${errors.readText()}")
-        }
-        return output
-    } finally {
-        errors.delete()
-    }
-}
-
 // A GnuPG home of its own (a short temporary path: gpg-agent's socket lives in it), so no check touches a keyring.
 class GnupgHome {
     val directory: File = Files.createTempDirectory("wow-gnupg").toFile()
+    private val closed = AtomicBoolean(false)
 
     fun gpg(vararg args: String, stdin: String? = null) =
         runProcess(listOf("gpg", "--homedir", directory.path, "--batch", "--quiet") + args, stdin)
 
     fun close() {
+        if (!closed.compareAndSet(false, true)) return
         runCatching { runProcess(listOf("gpgconf", "--homedir", directory.path, "--kill", "gpg-agent")) }
         directory.deleteRecursively()
+    }
+
+    companion object {
+        fun runProcess(command: List<String>, stdin: String? = null): String {
+            val errors = File.createTempFile("wow-process", ".log")
+            try {
+                val process = try {
+                    ProcessBuilder(command).redirectError(errors).start()
+                } catch (e: IOException) {
+                    throw GradleException("Cannot run ${command.first()}: ${e.message}", e)
+                }
+                process.outputStream.use { input -> stdin?.let { input.write(it.toByteArray()) } }
+                val output = process.inputStream.bufferedReader().readText()
+                if (process.waitFor() != 0) {
+                    throw GradleException("${command.joinToString(" ")} failed:\n${errors.readText()}")
+                }
+                return output
+            } finally {
+                errors.delete()
+            }
+        }
+    }
+}
+
+fun runProcess(command: List<String>, stdin: String? = null): String = GnupgHome.runProcess(command, stdin)
+
+// Managed as a Gradle BuildService so gpg-agent and the temporary GnuPG directory are always cleaned up on build
+// finish, even when configuration or an earlier task fails before publicationCheck runs.
+abstract class ThrowawaySigningService : BuildService<BuildServiceParameters.None>, AutoCloseable {
+    val home: GnupgHome = GnupgHome()
+    val secretKey: String = try {
+        val unprotected = arrayOf("--pinentry-mode", "loopback", "--passphrase", "")
+        home.gpg(*unprotected, "--quick-gen-key", "Wow publicationCheck (throwaway)", "rsa3072", "sign", "1d")
+        home.gpg(*unprotected, "--armor", "--export-secret-keys")
+    } catch (e: Throwable) {
+        home.close()
+        throw e
+    }
+
+    override fun close() {
+        home.close()
     }
 }
 
 val publicationCheckRequested =
     gradle.startParameter.taskNames.any { it.substringAfterLast(':') == "publicationCheck" }
-val throwawaySigningHome: GnupgHome? = if (publicationCheckRequested && !requireSignatures) {
-    GnupgHome().apply {
-        val unprotected = arrayOf("--pinentry-mode", "loopback", "--passphrase", "")
-        gpg(*unprotected, "--quick-gen-key", "Wow publicationCheck (throwaway)", "rsa3072", "sign", "1d")
+val throwawaySigningService: Provider<ThrowawaySigningService>? =
+    if (publicationCheckRequested && !requireSignatures) {
+        gradle.sharedServices.registerIfAbsent("wowThrowawaySigning", ThrowawaySigningService::class.java) {}
+    } else {
+        null
     }
-} else {
-    null
-}
-val throwawaySigningKey: String? = throwawaySigningHome
-    ?.gpg("--pinentry-mode", "loopback", "--passphrase", "", "--armor", "--export-secret-keys")
 
 configure(publishProjects) {
     val isBom = bomProjects.contains(this)
@@ -871,12 +898,15 @@ configure(publishProjects) {
                     password = System.getenv("GITHUB_TOKEN")
                 }
             }
-            maven {
-                name = "LinYiPackages"
-                url = uri(project.properties["linyiPackageReleaseUrl"].toString())
-                credentials {
-                    username = project.properties["linyiPackageUsername"]?.toString()
-                    password = project.properties["linyiPackagePwd"]?.toString()
+            val linyiUrl = providers.gradleProperty("linyiPackageReleaseUrl").orNull?.takeIf { it.isNotBlank() }
+            if (linyiUrl != null) {
+                maven {
+                    name = "LinYiPackages"
+                    url = uri(linyiUrl)
+                    credentials {
+                        username = providers.gradleProperty("linyiPackageUsername").orNull
+                        password = providers.gradleProperty("linyiPackagePwd").orNull
+                    }
                 }
             }
         }
@@ -936,8 +966,8 @@ configure(publishProjects) {
     }
     configure<SigningExtension> {
         val releasePublication = project in publicationProjects
-        if (releasePublication && throwawaySigningKey != null) {
-            useInMemoryPgpKeys(throwawaySigningKey, "")
+        if (releasePublication && throwawaySigningService != null) {
+            useInMemoryPgpKeys(throwawaySigningService.get().secretKey, "")
         } else if (isInCI) {
             val signingKeyId = System.getenv("SIGNING_KEYID")
             val signingKey = System.getenv("SIGNING_SECRETKEY")
@@ -949,9 +979,14 @@ configure(publishProjects) {
         // and leave the Sign tasks out (settings.gradle.kts), so they require the signatures: the publications then
         // upload the `.asc` files the preflight made beside the files it signed, and a missing one fails the publish.
         if (releasePublication) {
-            isRequired = requireSignatures || throwawaySigningKey != null || prebuiltPublication
+            isRequired = requireSignatures || throwawaySigningService != null || prebuiltPublication
         }
         sign(extensions.getByType(PublishingExtension::class).publications)
+    }
+    if (throwawaySigningService != null && project in publicationProjects) {
+        tasks.withType<Sign>().configureEach {
+            usesService(throwawaySigningService)
+        }
     }
 }
 
@@ -1053,7 +1088,10 @@ tasks.register("publicationCheck") {
     val deployRepository = deployCheckRepository.get().asFile
     val rootDirectory = rootDir
     val offline = gradle.startParameter.isOffline
-    val throwawaySigning = throwawaySigningHome
+    val throwawaySigning = throwawaySigningService
+    if (throwawaySigning != null) {
+        usesService(throwawaySigning)
+    }
     // The release key, to verify its signatures with, from where this build's signatory takes it.
     val releaseKey = if (isInCI) {
         System.getenv("SIGNING_SECRETKEY")
@@ -1129,15 +1167,20 @@ tasks.register("publicationCheck") {
             .forEach { problems += "$it: a deploy job would upload other bytes than this build published" }
 
         // Every signature a deploy job uploads verifies against the key this build signed with.
-        val verifying = throwawaySigning ?: releaseKey?.let { key ->
-            GnupgHome().apply {
-                val keyFile = File(key).takeIf { it.isFile } ?: File(directory, "key.asc").apply { writeText(key) }
-                gpg(
-                    "--pinentry-mode", "loopback", "--passphrase-fd", "0", "--import", keyFile.path,
-                    stdin = releaseKeyPassword.orEmpty(),
-                )
+        val ownedVerifying = if (throwawaySigning == null) {
+            releaseKey?.let { key ->
+                GnupgHome().apply {
+                    val keyFile = File(key).takeIf { it.isFile } ?: File(directory, "key.asc").apply { writeText(key) }
+                    gpg(
+                        "--pinentry-mode", "loopback", "--passphrase-fd", "0", "--import", keyFile.path,
+                        stdin = releaseKeyPassword.orEmpty(),
+                    )
+                }
             }
+        } else {
+            null
         }
+        val verifying = throwawaySigning?.get()?.home ?: ownedVerifying
         try {
             val signatures = uploaded.filterKeys { it.endsWith(".asc") }.toSortedMap()
             if (verifying == null) {
@@ -1150,7 +1193,7 @@ tasks.register("publicationCheck") {
                 }
             }
         } finally {
-            verifying?.close()
+            ownedVerifying?.close()
         }
 
         // A marker of another group is a directory of the group's, `api` or `service`.

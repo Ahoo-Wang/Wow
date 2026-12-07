@@ -13,6 +13,7 @@
 
 import { Navigate, type RouteObject } from "react-router";
 import App from "@/app/App.tsx";
+import { RouteError } from "@/app/ErrorBoundary.tsx";
 import BoardsPage from "@/pages/BoardsPage.tsx";
 import CallerPage from "@/pages/CallerPage.tsx";
 import DatasetsPage from "@/pages/DatasetsPage.tsx";
@@ -38,6 +39,7 @@ export const ROUTES: RouteObject[] = [
   {
     path: "/",
     element: <App />,
+    errorElement: <RouteError />,
     children: [
       { index: true, element: <Navigate to={SOURCES_PATH} replace /> },
       { path: SOURCES_PATH.slice(1), element: <SourcesPage /> },

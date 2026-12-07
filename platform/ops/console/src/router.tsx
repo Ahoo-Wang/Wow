@@ -13,6 +13,7 @@
 
 import { Navigate, type RouteObject } from "react-router";
 import App from "@/app/App.tsx";
+import { RouteError } from "@/app/ErrorBoundary.tsx";
 import CallerPage from "@/pages/CallerPage.tsx";
 import OverviewPage from "@/pages/OverviewPage.tsx";
 import ParkedPage from "@/pages/ParkedPage.tsx";
@@ -27,6 +28,7 @@ export const ROUTES: RouteObject[] = [
   {
     path: "/",
     element: <App />,
+    errorElement: <RouteError />,
     children: [
       { index: true, element: <Navigate to={OVERVIEW_PATH} replace /> },
       { path: OVERVIEW_PATH.slice(1), element: <OverviewPage /> },

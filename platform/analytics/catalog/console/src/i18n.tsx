@@ -157,6 +157,10 @@ const SHELL = {
       "The catalog's warehouse connection (wow.analytics.catalog.connection): the first part of the source's id.",
     drafted: "Drafted {id}.",
     openDrafted: "Open it",
+    errorTitle: "Something went wrong",
+    errorDescription: "An unexpected error interrupted this view.",
+    errorRetry: "Try again",
+    errorHome: "Back to sources",
   },
   "zh-CN": {
     documentTitle: "Wow 数据目录",
@@ -285,6 +289,10 @@ const SHELL = {
       "目录的仓库连接（wow.analytics.catalog.connection）：数据源 ID 的第一部分。",
     drafted: "已起草 {id}。",
     openDrafted: "打开",
+    errorTitle: "页面发生错误",
+    errorDescription: "此视图因意外错误中断。",
+    errorRetry: "重试",
+    errorHome: "返回数据源",
   },
 } satisfies Record<Locale, Record<string, string>>;
 
