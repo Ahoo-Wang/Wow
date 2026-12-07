@@ -55,6 +55,7 @@ private fun StringBuilder.render(value: QueryValueSchema) {
     append(",e=").append(value.enumValues).append(",ed=").append(value.enumDescriptions)
     append(",title=").append(value.title).append(",d=").append(value.description)
     append(",v=").append(value.variant).append(",a=").append(value.aliases).append(",dep=").append(value.deprecated)
+    append(",txt=").append(value.text).append(",dn=").append(value.declaredNames?.sorted())
     value.properties.forEach { (name, child) ->
         append(",p:").append(name).append('=')
         render(child)

@@ -170,9 +170,23 @@ class QuerySchemaVersionTest {
                 nullable = false,
                 deprecated = QueryDeprecation(),
             ),
+            QueryValueSchema(
+                QueryValueKind.SCALAR,
+                valueTypes = setOf(QueryValueType.STRING),
+                nullable = false,
+                text = true,
+            ),
             arrayFixture(scalarFixture()),
             mapFixture(scalarFixture()),
             objectFixture("first" to scalarFixture()),
         ).forEach { changed -> named(changed).assert().isNotEqualTo(base) }
+        // Closed object's declared names move the version; insertion order alone keeps the same version (#7581).
+        val openObj = QueryValueSchema(QueryValueKind.OBJECT)
+        val closedEmpty = QueryValueSchema(QueryValueKind.OBJECT, declaredNames = emptySet())
+        val closedAB = QueryValueSchema(QueryValueKind.OBJECT, declaredNames = setOf("a", "b"))
+        val closedBA = QueryValueSchema(QueryValueKind.OBJECT, declaredNames = setOf("b", "a"))
+        named(closedEmpty).assert().isNotEqualTo(named(openObj))
+        named(closedAB).assert().isNotEqualTo(named(closedEmpty))
+        named(closedAB).assert().isEqualTo(named(closedBA))
     }
 }
