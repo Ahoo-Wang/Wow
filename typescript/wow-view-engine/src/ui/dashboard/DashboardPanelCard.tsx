@@ -28,11 +28,13 @@ import {
 } from '../../dashboard/index.js';
 import {
   canonicalJson,
+  presentationMembers,
   type DashboardPanel,
   type Issue,
+  type ViewConfig,
 } from '../../model/index.js';
 import type { DashboardPanelView } from '../../react/index.js';
-import { useAnalysisEditor } from '../../react/index.js';
+import { useAnalysisEditor, useViewRuntime } from '../../react/index.js';
 import { useStale } from '../../react/useStale.js';
 import { isRecordRuntime } from '../../runtime/index.js';
 import { isAnalysisRuntime } from '../../runtime/viewRuntimeTypes.js';
@@ -270,7 +272,14 @@ export function DashboardPanelCard({
   const messages = useViewMessages();
   const name = given ?? panelName(panel, 0, messages);
   const heading = panel.panel.kind === 'heading';
-  const drawn = useMemo(() => drawnContent(panel.panel), [panel.panel]);
+  const childDraft = useViewRuntime(panel.runtime ?? null)?.draft;
+  const drawn = useMemo(
+    () =>
+      panel.panel.kind === 'view'
+        ? drawnPresentation(childDraft)
+        : drawnContent(panel.panel),
+    [panel.panel, childDraft],
+  );
   const menuTrigger = useRef<HTMLButtonElement>(null);
   // The export window, mounted the first time it opens — a panel nobody
   // exports from runs no export hooks — and kept while it closes.
@@ -382,8 +391,10 @@ export function DashboardPanelCard({
         >
           {/* One boundary per panel: a markdown body or a row that throws
               takes this card's body and leaves the rest of the grid alone.
-              A content panel's failure is its content's: a content replaced
-              under the same panel is drawn afresh (`drawnContent`). */}
+              A content panel's failure is its content's (`drawnContent`), and
+              a view panel's is its runtime's and how it draws
+              (`drawnPresentation`, #8111), so a replaced content, chart or
+              layout is drawn afresh while re-renders and re-runs are not. */}
           <RenderBoundary
             name="panel"
             panelId={panel.id}
@@ -548,10 +559,11 @@ function PanelBody({
  * let go for a new content, and a content that throws is not drawn again,
  * and reported again, at every render of the board. Only a picture draws
  * its panel's title (the name of its link); every other content's title is
- * the card's header. A view panel is keyed by its runtime instead: `null`.
+ * the card's header.
  */
-function drawnContent(panel: DashboardPanel): string | null {
-  if (panel.kind === 'view') return null;
+function drawnContent(
+  panel: Exclude<DashboardPanel, { kind: 'view' }>,
+): string {
   // `undefined` members are left out of the string.
   return canonicalJson({
     ...panel,
@@ -560,6 +572,25 @@ function drawnContent(panel: DashboardPanel): string | null {
     tab: undefined,
     title: panel.kind === 'image' ? panel.title : undefined,
   });
+}
+
+/**
+ * How a view panel draws its rows, as one string: the child draft's
+ * presentation members (`presentationMembers`) — the layout, the chart — so
+ * switching a chart or layout that failed to draw tries the new drawing
+ * afresh while keeping the same child runtime (#8111). Moving, resizing,
+ * renaming, re-rendering or re-running the board leaves this unchanged, so a
+ * throwing panel is not drawn again, and reported again, on every render or
+ * run.
+ */
+function drawnPresentation(draft: ViewConfig | undefined): string | null {
+  if (!draft) return null;
+  const picked: Record<string, unknown> = {};
+  const record = draft as unknown as Record<string, unknown>;
+  for (const member of presentationMembers(draft.kind)) {
+    if (record[member] !== undefined) picked[member] = record[member];
+  }
+  return canonicalJson(picked);
 }
 
 /**
