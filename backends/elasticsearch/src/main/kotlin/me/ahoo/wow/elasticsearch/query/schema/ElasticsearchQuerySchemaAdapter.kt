@@ -15,6 +15,7 @@ package me.ahoo.wow.elasticsearch.query.schema
 
 import co.elastic.clients.elasticsearch._types.mapping.Property
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
@@ -62,6 +63,8 @@ internal class ElasticsearchQuerySchemaAdapter(
     override suspend fun facts(logicalSchema: LogicalQuerySchema): QueryStorageFacts = try {
         beforeLoad(logicalSchema)
         facts(logicalSchema, mappingResolver.currentOrLoad(indexName), model)
+    } catch (error: CancellationException) {
+        throw error
     } catch (error: QuerySchemaUnavailableException) {
         throw error
     } catch (error: Exception) {
