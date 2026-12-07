@@ -130,4 +130,38 @@ class PublicCommandsTest {
         val schemasBySchema = (writtenBySchema["components"] as Map<String, Any?>)["schemas"] as Map<String, Any?>
         schemasBySchema.keys.assert().doesNotContain("sample.Settle").contains("sample.Bridge", "other.External")
     }
+
+    @Test
+    fun `a value or bare string naming an internal schema neither leaks it nor hides an unrelated schema (#7798)`() {
+        val cart = MANIFEST.contexts.single().aggregates.first()
+        val settle = command("Settle", Creation.NONE).copyWith(internal = true)
+        val manifest = MANIFEST.copyWith(
+            contexts = MANIFEST.contexts.map { context ->
+                context.copyWith(
+                    aggregates = listOf(cart.copyWith(commands = cart.commands + settle)) + context.aggregates.drop(1),
+                )
+            },
+            defs = MANIFEST.defs + mapOf(
+                "sample.CreateCart" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf(
+                        "kind" to mapOf("type" to "string", "const" to Manifest.schemaRef("sample.Receipt")),
+                        "note" to mapOf("type" to "string", "examples" to listOf(Manifest.schemaRef("sample.Receipt"))),
+                        "fallback" to mapOf("type" to "object", "default" to Manifest.refSchema("sample.Receipt")),
+                    ),
+                ),
+                "sample.Settle" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf(
+                        "receipt" to Manifest.refSchema("sample.Receipt"),
+                        "mention" to mapOf("type" to "string", "const" to Manifest.schemaRef("sample.Keep")),
+                    ),
+                ),
+                "sample.Receipt" to mapOf("type" to "object"),
+                "sample.Keep" to mapOf("type" to "object"),
+            ),
+        )
+        val public = PublicCommands.of(manifest)
+        public.defs.keys.assert().doesNotContain("sample.Settle", "sample.Receipt").contains("sample.Keep")
+    }
 }

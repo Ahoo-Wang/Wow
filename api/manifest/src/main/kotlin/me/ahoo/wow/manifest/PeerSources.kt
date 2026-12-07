@@ -52,9 +52,7 @@ object PeerSources {
             throw ContractException(problems)
         }
         val resolved = manifest.copyWith(contexts = contexts)
-        val held = PeerContracts.referenced(manifest.schemaRefs, manifest.defs).keys
-        val holds = PeerContracts.referenced(resolved.schemaRefs, manifest.defs).keys
-        return resolved.copyWith(defs = manifest.defs.filterKeys { it !in held || it in holds })
+        return resolved.copyWith(defs = PeerContracts.pruneUnusedDefs(manifest, resolved))
     }
 
     /** What to do about the event class [binary] no contract lists, as [locate] finds it on the class path. */

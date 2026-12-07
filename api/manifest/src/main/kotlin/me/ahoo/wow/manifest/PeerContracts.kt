@@ -114,24 +114,20 @@ object PeerContracts {
         },
     )
 
-    /** The [defs] the schema references [refs] point to, and those their schemas point to, by key. */
-    internal fun referenced(refs: List<String>, defs: Map<String, Any?>): Map<String, Any?> {
-        val reached = sortedMapOf<String, Any?>()
-        fun visit(node: Any?) {
-            when (node) {
-                is Map<*, *> -> node.values.forEach(::visit)
-                is List<*> -> node.forEach(::visit)
-                is String -> if (Manifest.isSchemaRef(node)) {
-                    val key = Manifest.schemaKey(node)
-                    if (key in defs && key !in reached) {
-                        reached[key] = defs[key]
-                        visit(defs[key])
-                    }
-                }
-            }
-        }
-        refs.forEach(::visit)
-        return reached
+    /** The [defs] the schema references [refs] point to, and those their subschemas refer to, by key (#7798). */
+    internal fun referenced(refs: List<String>, defs: Map<String, Any?>): Map<String, Any?> =
+        SchemaWalk.reachable(refs.filter(Manifest::isSchemaRef).map(Manifest::schemaKey), defs)
+
+    /**
+     * The definitions of [before] kept for [after]: every definition reachable from [after]'s [Manifest.schemaRefs]
+     * together with every unreferenced definition of [before] (not reached by [before]'s [Manifest.schemaRefs]) and
+     * everything those definitions transitively reference, so resolving a reference never leaves a kept definition
+     * dangling (#7798).
+     */
+    internal fun pruneUnusedDefs(before: Manifest, after: Manifest): Map<String, Any?> {
+        val held = referenced(before.schemaRefs, before.defs).keys
+        val unheld = (before.defs.keys - held).map(Manifest::schemaRef)
+        return referenced(after.schemaRefs + unheld, before.defs)
     }
 
     /**

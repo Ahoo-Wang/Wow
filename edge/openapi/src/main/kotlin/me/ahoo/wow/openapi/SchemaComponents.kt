@@ -14,6 +14,8 @@
 package me.ahoo.wow.openapi
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaWalk
+import me.ahoo.wow.manifest.SensitiveSchemas
 
 /**
  * The Manifest's JSON Schemas (`$defs`) as the document's `components.schemas`: OpenAPI 3.1's schemas
@@ -95,11 +97,20 @@ internal class SchemaComponents(
     private fun componentOf(key: String, input: Boolean): String = if (input) inputNameOf(key) else nameOf(key)
 
     /**
-     * [node] with every `$ref` into `$defs` pointing to its component; as an [input], to the input where there is one,
-     * and with each read-only property out of each object's `required`, which goes when that leaves it empty.
+     * [node] with every `$ref` into `$defs` in a schema position pointing to its component; as an [input], to the
+     * input where there is one, and with each read-only property out of each object's `required`, which goes when that
+     * leaves it empty. Value-holding keywords (`const`, `enum`, `default`, `examples`, `example`, `dependentRequired`,
+     * `x-wow-*`) are kept verbatim, while named subschema maps (`properties`, `$defs`, ...) rewrite each member schema
+     * (#7798).
      */
     private fun rewrite(node: Any?, input: Boolean): Any? = when (node) {
-        is Map<*, *> -> LinkedHashMap<String, Any?>().also { rewritten ->
+        is Map<*, *> -> rewriteObject(node, input)
+        is List<*> -> node.map { rewrite(it, input) }
+        else -> node
+    }
+
+    private fun rewriteObject(node: Map<*, *>, input: Boolean): Map<String, Any?> =
+        LinkedHashMap<String, Any?>().also { rewritten ->
             node.forEach { (key, value) ->
                 val name = key.toString()
                 when {
@@ -110,14 +121,17 @@ internal class SchemaComponents(
                     input && name == REQUIRED && value is List<*> ->
                         value.filterNot { readOnly(node, it) }.takeIf { it.isNotEmpty() }?.let { rewritten[name] = it }
 
+                    SensitiveSchemas.holdsValues(name) -> rewritten[name] = value
+                    name in SensitiveSchemas.NAMED && value is Map<*, *> -> rewritten[name] = rewriteNamed(value, input)
                     else -> rewritten[name] = rewrite(value, input)
                 }
             }
         }
 
-        is List<*> -> node.map { rewrite(it, input) }
-        else -> node
-    }
+    private fun rewriteNamed(entries: Map<*, *>, input: Boolean): Map<String, Any?> =
+        LinkedHashMap<String, Any?>().also { named ->
+            entries.forEach { (member, schema) -> named[member.toString()] = rewrite(schema, input) }
+        }
 
     /** The keys [roots] are, or that their schemas refer to, transitively, among those of `$defs`. */
     private fun reached(roots: Set<String>): Set<String> {
@@ -164,36 +178,12 @@ internal class SchemaComponents(
         private fun readOnly(node: Map<*, *>, name: Any?): Boolean =
             ((node[PROPERTIES] as? Map<*, *>)?.get(name) as? Map<*, *>)?.get(READ_ONLY) == true
 
-        /** The keys a schema refers to, directly; an `enum` or a `const` refers to none. */
-        private fun references(node: Any?): Set<String> = mutableSetOf<String>().also { into ->
-            fun visit(value: Any?) {
-                when (value) {
-                    is Map<*, *> -> value.forEach { (key, member) ->
-                        when {
-                            key == Json.REF && member is String && Manifest.isSchemaRef(member) ->
-                                into += Manifest.schemaKey(member)
+        /** The keys a schema refers to directly in subschema positions (#7798). */
+        private fun references(node: Any?): Set<String> = SchemaWalk.refKeys(node)
 
-                            key != ENUM && key != CONST -> visit(member)
-                        }
-                    }
-
-                    is List<*> -> value.forEach(::visit)
-                }
-            }
-            visit(node)
+        /** Whether a schema holds a read-only property in any subschema, its references not followed (#7798). */
+        private fun readOnlyWithin(node: Any?): Boolean = SchemaWalk.anySchema(node) { schema ->
+            (schema[PROPERTIES] as? Map<*, *>)?.values?.any { (it as? Map<*, *>)?.get(READ_ONLY) == true } == true
         }
-
-        /** Whether a schema holds a read-only property anywhere within it, its references not followed. */
-        private fun readOnlyWithin(node: Any?): Boolean = when (node) {
-            is Map<*, *> ->
-                (node[PROPERTIES] as? Map<*, *>)?.values?.any { (it as? Map<*, *>)?.get(READ_ONLY) == true } == true ||
-                    node.any { (key, value) -> key != ENUM && key != CONST && readOnlyWithin(value) }
-
-            is List<*> -> node.any(::readOnlyWithin)
-            else -> false
-        }
-
-        private const val ENUM = "enum"
-        private const val CONST = "const"
     }
 }

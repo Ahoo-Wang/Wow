@@ -14,6 +14,7 @@
 package me.ahoo.wow.openapi
 
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.SchemaWalk
 import me.ahoo.wow.manifest.copyWith
 
 /**
@@ -46,21 +47,7 @@ internal object PublicCommands {
         return public.copyWith(defs = manifest.defs.filterKeys { it in kept })
     }
 
-    /** The keys of [defs] that [keys] are, or that their schemas refer to, transitively. */
-    private fun reached(keys: Collection<String>, defs: Map<String, Any?>): Set<String> {
-        val reached = mutableSetOf<String>()
-        fun visit(node: Any?) {
-            when (node) {
-                is Map<*, *> -> node.values.forEach(::visit)
-                is List<*> -> node.forEach(::visit)
-                is String -> if (Manifest.isSchemaRef(node)) enter(Manifest.schemaKey(node), defs, reached, ::visit)
-            }
-        }
-        keys.forEach { enter(it, defs, reached, ::visit) }
-        return reached
-    }
-
-    private fun enter(key: String, defs: Map<String, Any?>, reached: MutableSet<String>, visit: (Any?) -> Unit) {
-        if (key in defs && reached.add(key)) visit(defs[key])
-    }
+    /** The keys of [defs] that [keys] are, or that their subschemas refer to, transitively (#7798). */
+    private fun reached(keys: Collection<String>, defs: Map<String, Any?>): Set<String> =
+        SchemaWalk.reachable(keys, defs).keys
 }
