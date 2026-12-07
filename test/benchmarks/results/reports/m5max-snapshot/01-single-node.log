@@ -1,23 +1,23 @@
-[2026-12-03 04:24:30] up 1-S-postgres (attempt 1): --backend=postgres --accounts=100000 --heap=1g
-[2026-12-03 04:25:20] sweep 1-S-postgres/e1-sweep
-[2026-12-03 04:30:05] sweep 1-S-postgres/e1-top
-[2026-12-03 04:31:30] e1: Peak 35,786.9/s at 1,024 clients: the step at 8,192 clients failed 1.8% (12,150 × 429 wow.command.busy), which ends a sweep; a step that fails more than 1% is not a peak.
-[2026-12-03 04:31:30] sweep 1-S-postgres/e3-sweep
-[2026-12-03 04:36:15] sweep 1-S-postgres/e1-zipf-sweep
-[2026-12-03 04:41:01] the e1-zipf sweep's 4,096-client step failed more than 1%; no steps past it can be a peak
-[2026-12-03 04:41:01] e1-zipf: Peak 17,406.2/s at 256 clients: the step at 4,096 clients failed 14.3% (104,008 × 429 wow.command.busy), which ends a sweep; a step that fails more than 1% is not a peak.
-[2026-12-03 04:41:01] sweep 1-S-postgres/e1-hot-sweep
-[2026-12-03 04:48:44] the e1-hot sweep's 4,096-client step failed more than 1%; no steps past it can be a peak
-[2026-12-03 04:48:44] e1-hot: Peak 12,528.2/s at 256 clients: the step at 4,096 clients failed 46.8% (523,437 × 429 wow.command.busy), which ends a sweep; a step that fails more than 1% is not a peak.
-[2026-12-03 04:48:50] up 1-S-mongo (attempt 1): --backend=mongo --accounts=100000 --heap=1g
-[2026-12-03 04:49:36] sweep 1-S-mongo/e1-sweep
-[2026-12-03 04:54:21] sweep 1-S-mongo/e1-top
-[2026-12-03 04:55:46] e1: Peak 23,903.0/s at 4,096 clients: the step at 8,192 clients failed 5.9% (35,073 × 429 wow.command.busy), which ends a sweep; a step that fails more than 1% is not a peak; the throughput was still rising when the failures began (4,096 clients passed the 22,187.6/s below them by more than the band).
-[2026-12-03 04:55:46] sweep 1-S-mongo/e3-sweep
-[2026-12-03 05:00:34] sweep 1-S-mongo/e1-zipf-sweep
-[2026-12-03 05:05:19] the e1-zipf sweep's 4,096-client step failed more than 1%; no steps past it can be a peak
-[2026-12-03 05:05:19] e1-zipf: Peak 14,312.2/s at 1,024 clients: the step at 4,096 clients failed 14.6% (87,450 × 429 wow.command.busy), which ends a sweep; a step that fails more than 1% is not a peak; the throughput was still rising when the failures began (1,024 clients passed the 13,636.3/s below them by more than the band).
-[2026-12-03 05:05:19] sweep 1-S-mongo/e1-hot-sweep
-[2026-12-03 05:11:57] the e1-hot sweep's 4,096-client step failed more than 1%; no steps past it can be a peak
-[2026-12-03 05:11:57] e1-hot: Peak 9,311.3/s at 256 clients: the step at 4,096 clients failed 49.4% (611,662 × 429 wow.command.busy), which ends a sweep; a step that fails more than 1% is not a peak.
-[2026-12-03 05:12:02] single node done
+[2026-12-07 11:07:39] up 1-S-postgres (attempt 1): --backend=postgres --accounts=100000 --heap=1g
+[2026-12-07 11:08:31] sweep 1-S-postgres/e1-sweep
+[2026-12-07 11:13:16] sweep 1-S-postgres/e1-top
+[2026-12-07 11:14:41] e1: Peak 37,677.5/s at 1,024 clients: 8,192 clients answered 20,565.5/s, -45.4% on the best step below it, within the band or a fall.
+[2026-12-07 11:14:41] sweep 1-S-postgres/e3-sweep
+[2026-12-07 11:19:28] sweep 1-S-postgres/e1-zipf-sweep
+[2026-12-07 11:24:13] the e1-zipf sweep's 4,096-client step failed more than 1%; no steps past it can be a peak
+[2026-12-07 11:24:13] e1-zipf: Peak 17,561.9/s at 256 clients: the step at 4,096 clients failed 14.4% (111,931 × 429 wow.command.busy), which ends a sweep; a step that fails more than 1% is not a peak.
+[2026-12-07 11:24:13] sweep 1-S-postgres/e1-hot-sweep
+[2026-12-07 11:31:57] the e1-hot sweep's 4,096-client step failed more than 1%; no steps past it can be a peak
+[2026-12-07 11:31:57] e1-hot: Peak 11,486.1/s at 256 clients: the step at 4,096 clients failed 46.4% (486,249 × 429 wow.command.busy), which ends a sweep; a step that fails more than 1% is not a peak.
+[2026-12-07 11:32:04] up 1-S-mongo (attempt 1): --backend=mongo --accounts=100000 --heap=1g
+[2026-12-07 11:33:42] sweep 1-S-mongo/e1-sweep
+[2026-12-07 11:38:27] sweep 1-S-mongo/e1-top
+[2026-12-07 11:40:06] e1: Peak 14,022.2/s at 256 clients: the step at 8,192 clients failed 65.6% (515,370 × 429 wow.command.busy), which ends a sweep; a step that fails more than 1% is not a peak.
+[2026-12-07 11:40:06] sweep 1-S-mongo/e3-sweep
+[2026-12-07 11:45:13] sweep 1-S-mongo/e1-zipf-sweep
+[2026-12-07 11:49:58] the e1-zipf sweep's 4,096-client step failed more than 1%; no steps past it can be a peak
+[2026-12-07 11:49:58] e1-zipf: Peak 14,040.0/s at 1,024 clients: the step at 4,096 clients failed 14.5% (84,922 × 429 wow.command.busy), which ends a sweep; a step that fails more than 1% is not a peak.
+[2026-12-07 11:49:58] sweep 1-S-mongo/e1-hot-sweep
+[2026-12-07 11:57:37] the e1-hot sweep's 4,096-client step failed more than 1%; no steps past it can be a peak
+[2026-12-07 11:57:37] e1-hot: Peak 9,204.7/s at 1,024 clients: the step at 4,096 clients failed 51.0% (324,537 × 429 wow.command.busy, 160 × 504 wow.wait.timeout), which ends a sweep; a step that fails more than 1% is not a peak; the throughput was still rising when the failures began (1,024 clients passed the 8,317.0/s below them by more than the band).
+[2026-12-07 11:57:43] single node done

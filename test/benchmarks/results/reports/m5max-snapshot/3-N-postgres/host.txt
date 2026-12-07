@@ -1,30 +1,30 @@
-## up, attempt 1 2026-12-03T05:12:05-0800
-uptime:  5:12  up 10:03, 3 users, load averages: 18.96 12.11 11.15
+## up, attempt 1 2026-12-07T11:57:48-0800
+uptime: 11:57  up 1 day, 10:06, 4 users, load averages: 17.43 12.45 12.32
 swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
 containers: 
 busiest other processes (% of one core):
-  46.0 680 WindowServer
-  9.0 3603 Antigravity Helper
-  5.6 4210 Antigravity Helper (Renderer)
-  4.6 1141 UniversalControl
-  2.7 867 AppleCentauriAlpha
-  2.7 32029 bash
-  1.6 975 BTLEServer
-  1.5 673 bluetoothd
+  99.5 491 mDNSResponder
+  31.3 419 WindowServer
+  12.2 1430 Antigravity Helper
+  3.4 2043 Antigravity Helper (Renderer)
+  2.2 80316 bash
+  2.2 594 AppleCentauriAlpha
+  1.0 611 sysmond
+  0.9 7276 kubefwd
 allowed JVMs (% of one core): none 
 other JVMs:
-## down 2026-12-03T05:25:23-0800
-uptime:  5:25  up 10:16, 3 users, load averages: 40.57 33.92 23.74
+## down 2026-12-07T12:11:12-0800
+uptime: 12:11  up 1 day, 10:20, 4 users, load averages: 52.71 44.14 29.78
 swap: total = 0.00M  used = 0.00M  free = 0.00M  (encrypted)
 containers: wow-e2e-bench-postgres wow-e2e-bench-kafka 
 busiest other processes (% of one core):
-  31.2 680 WindowServer
-  15.3 3603 Antigravity Helper
-  14.2 4210 Antigravity Helper (Renderer)
-  5.5 876 sysmond
-  3.5 3599 Antigravity
-  3.4 1111 Stats
-  2.6 36700 mdworker_shared
-  1.8 750 symptomsd
+  99.4 491 mDNSResponder
+  36.1 419 WindowServer
+  20.7 1430 Antigravity Helper
+  6.6 611 sysmond
+  6.3 2043 Antigravity Helper (Renderer)
+  2.8 594 AppleCentauriAlpha
+  1.9 488 symptomsd
+  1.6 7276 kubefwd
 allowed JVMs (% of one core): none 
 other JVMs:

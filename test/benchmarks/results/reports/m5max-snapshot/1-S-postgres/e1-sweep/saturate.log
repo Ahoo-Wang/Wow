@@ -1,14 +1,14 @@
-1796300721 [settle] 1s: node-1 0.01
-1796300722 [settle] 2s: node-1 0.02
-1796300723 [settle] 3s: node-1 0.02
-1796300723 [settle] quiet after 3s (below 0.25 cores for 3 s in a row)
-1796300724 [bench] server build 103c8abfca, load generator 103c8abfca
-1796300764 [saturate] E1: concurrency=1 throughput=547.4/s p50=1ms errors={}
-1796300804 [saturate] E1: concurrency=4 throughput=2251.3/s p50=1ms errors={}
-1796300844 [saturate] E1: concurrency=16 throughput=6250.8/s p50=2ms errors={}
-1796300884 [saturate] E1: concurrency=64 throughput=10920.0/s p50=5ms errors={}
-1796300924 [saturate] E1: concurrency=256 throughput=23200.1/s p50=10ms errors={}
-1796300964 [saturate] E1: concurrency=1024 throughput=35786.9/s p50=27ms errors={}
-1796301004 [saturate] E1: concurrency=4096 throughput=34316.4/s p50=117ms errors={}
-1796301004 [saturate] saturation: 35786.9/s at concurrency 1024
-1796301004 [bench] results in /Users/ahoowang/.gemini/antigravity/worktrees/Wow/frozen_beta_performance_snapshot/test/benchmarks/results/e2e/m5max-snapshot-beta23/1-S-postgres/e1-sweep
+1796670512 [settle] 1s: node-1 0.02
+1796670513 [settle] 2s: node-1 0.02
+1796670514 [settle] 3s: node-1 0.02
+1796670514 [settle] quiet after 3s (below 0.25 cores for 3 s in a row)
+1796670515 [bench] server build 385f3accbf, load generator 385f3accbf
+1796670555 [saturate] E1: concurrency=1 throughput=1148.9/s p50=0ms errors={}
+1796670595 [saturate] E1: concurrency=4 throughput=1654.5/s p50=1ms errors={}
+1796670635 [saturate] E1: concurrency=16 throughput=3868.0/s p50=3ms errors={}
+1796670675 [saturate] E1: concurrency=64 throughput=8863.9/s p50=5ms errors={}
+1796670715 [saturate] E1: concurrency=256 throughput=23597.8/s p50=10ms errors={}
+1796670755 [saturate] E1: concurrency=1024 throughput=37677.5/s p50=26ms errors={}
+1796670795 [saturate] E1: concurrency=4096 throughput=36409.0/s p50=110ms errors={}
+1796670795 [saturate] saturation: 37677.5/s at concurrency 1024
+1796670796 [bench] results in /Users/ahoowang/.gemini/antigravity/worktrees/6136d06f-55d4-47dc-a250-e980b36946f7/swarm-backends-fixer-096c0e8d/test/benchmarks/results/e2e/m5max-snapshot-rc1-385f3accbf/1-S-postgres/e1-sweep

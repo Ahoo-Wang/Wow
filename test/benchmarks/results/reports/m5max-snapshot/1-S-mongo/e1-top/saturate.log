@@ -1,9 +1,22 @@
-1796302462 [settle] 1s: node-1 0.02
-1796302463 [settle] 2s: node-1 0.01
-1796302464 [settle] 3s: node-1 0.01
-1796302464 [settle] quiet after 3s (below 0.25 cores for 3 s in a row)
-1796302465 [bench] server build 103c8abfca, load generator 103c8abfca
-1796302505 [saturate] E1: concurrency=4096 throughput=23864.8/s p50=158ms errors={}
-1796302546 [saturate] E1: concurrency=8192 throughput=18491.9/s p50=436ms errors={http-429-wow.command.busy=35073}
-1796302546 [saturate] saturation: 23864.8/s at concurrency 4096
-1796302546 [bench] results in /Users/ahoowang/.gemini/antigravity/worktrees/Wow/frozen_beta_performance_snapshot/test/benchmarks/results/e2e/m5max-snapshot-beta23/1-S-mongo/e1-top
+1796672309 [settle] 1s: node-1 1.45
+1796672310 [settle] 2s: node-1 1.31
+1796672311 [settle] 3s: node-1 1.85
+1796672312 [settle] 4s: node-1 1.53
+1796672313 [settle] 5s: node-1 1.85
+1796672314 [settle] 6s: node-1 1.50
+1796672315 [settle] 7s: node-1 1.75
+1796672316 [settle] 8s: node-1 1.50
+1796672317 [settle] 9s: node-1 1.68
+1796672318 [settle] 10s: node-1 1.53
+1796672319 [settle] 11s: node-1 1.46
+1796672320 [settle] 12s: node-1 1.51
+1796672321 [settle] 13s: node-1 0.85
+1796672322 [settle] 14s: node-1 0.16
+1796672323 [settle] 15s: node-1 0.01
+1796672324 [settle] 16s: node-1 0.01
+1796672324 [settle] quiet after 16s (below 0.25 cores for 3 s in a row)
+1796672324 [bench] server build 385f3accbf, load generator 385f3accbf
+1796672365 [saturate] E1: concurrency=4096 throughput=11400.1/s p50=348ms errors={}
+1796672406 [saturate] E1: concurrency=8192 throughput=9021.3/s p50=573ms errors={http-429-wow.command.busy=515370}
+1796672406 [saturate] saturation: 11400.1/s at concurrency 4096
+1796672406 [bench] results in /Users/ahoowang/.gemini/antigravity/worktrees/6136d06f-55d4-47dc-a250-e980b36946f7/swarm-backends-fixer-096c0e8d/test/benchmarks/results/e2e/m5max-snapshot-rc1-385f3accbf/1-S-mongo/e1-top

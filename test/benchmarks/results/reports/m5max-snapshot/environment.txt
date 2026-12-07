@@ -1,7 +1,7 @@
-## 01-single-node.sh 2026-12-03T04:24:30-0800
-commit: 103c8abfcafffffc5bcfabbc2529a3ee834629e1
-server build: 103c8abfcafffffc5bcfabbc2529a3ee834629e1 (/Users/ahoowang/.gemini/antigravity/worktrees/Wow/frozen_beta_performance_snapshot/test/benchmarks/server/build/install/benchmark-server)
-load generator build: 103c8abfcafffffc5bcfabbc2529a3ee834629e1
+## 01-single-node.sh 2026-12-07T11:07:39-0800
+commit: 385f3accbf51ef253547ae51a687a1b44f2e87f0
+server build: 385f3accbf51ef253547ae51a687a1b44f2e87f0 (/Users/ahoowang/.gemini/antigravity/worktrees/6136d06f-55d4-47dc-a250-e980b36946f7/swarm-backends-fixer-096c0e8d/test/benchmarks/server/build/install/benchmark-server)
+load generator build: 385f3accbf51ef253547ae51a687a1b44f2e87f0
 changed paths: 0
 machine: Mac17,14, Apple M5 Max, 18 cores (6 Super + 12 Performance), 64 GB
 macOS: 27.2.1 (26B131)
@@ -10,10 +10,10 @@ docker: 29.8.2, 16 CPUs, 50498138112 bytes
 jdk: OpenJDK Runtime Environment Temurin-25.0.5+8 (build 25.0.5+8-LTS)
 step JFR: off
 allowed JVMs (pid, %cpu, rss KB, started, command): none
-## 02-three-nodes.sh 2026-12-03T05:12:05-0800
-commit: 103c8abfcafffffc5bcfabbc2529a3ee834629e1
-server build: 103c8abfcafffffc5bcfabbc2529a3ee834629e1 (/Users/ahoowang/.gemini/antigravity/worktrees/Wow/frozen_beta_performance_snapshot/test/benchmarks/server/build/install/benchmark-server)
-load generator build: 103c8abfcafffffc5bcfabbc2529a3ee834629e1
+## 02-three-nodes.sh 2026-12-07T11:57:48-0800
+commit: 385f3accbf51ef253547ae51a687a1b44f2e87f0
+server build: 385f3accbf51ef253547ae51a687a1b44f2e87f0 (/Users/ahoowang/.gemini/antigravity/worktrees/6136d06f-55d4-47dc-a250-e980b36946f7/swarm-backends-fixer-096c0e8d/test/benchmarks/server/build/install/benchmark-server)
+load generator build: 385f3accbf51ef253547ae51a687a1b44f2e87f0
 changed paths: 0
 machine: Mac17,14, Apple M5 Max, 18 cores (6 Super + 12 Performance), 64 GB
 macOS: 27.2.1 (26B131)

@@ -334,6 +334,7 @@ test("the recovery report's arms are summarize.py's, each with its own build, ma
 
 test('a JDK is the version its run records, never an assumed one', () => {
   assert.equal(jdkOf('Eclipse Adoptium 25.0.5+8-LTS'), '25.0.5+8');
+  assert.equal(jdkOf('Eclipse Adoptium 25.0.5.1+2-LTS'), '25.0.5.1+2');
   assert.equal(
     jdkOf(
       'OpenJDK Runtime Environment Temurin-21.0.9+10 (build 21.0.9+10-LTS)',

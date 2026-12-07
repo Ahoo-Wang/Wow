@@ -1,6 +1,6 @@
 # 3-N-postgres/e3-c1024: E3 (uniform), 3 node(s) on postgres
 
-Result 5,896.3/s at 1,024 clients.
+Result 6,087.9/s at 1,024 clients.
 Sustainable (the highest step with a p99 of 200 ms or less and no error): none.
 Failed more than 1% (not a peak): none.
 
@@ -8,6 +8,6 @@ Generator cores are the load generator's, of the 18 processors it had; Generator
 
 | Clients | Throughput (/s) | p50 (ms) | p99 (ms) | OK | Errors | Generator cores | Generator thread | Other CPU | Host CPU | Containers | Load (1 min, max) | |
 | ---: | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
-| 1,024 | 5,896.3 | 133.12 | 757.76 | 353,776 | 0 | 0.85 | 0.12 | 0.88 / 2.27 | 12.0 | – | 44.9 |  |
+| 1,024 | 6,087.9 | 125.95 | 745.47 | 365,271 | 0 | 0.79 | 0.10 | 1.74 / 1.86 | 11.8 | – | 56.5 |  |
 
-Load averages before: 40.74 31.79 22.06; after: 40.57 33.92 23.74.
+Load averages before: 58.32 42.44 27.85; after: 52.71 44.14 29.78.

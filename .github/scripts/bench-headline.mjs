@@ -35,7 +35,7 @@ export const REPORTS_DIR = 'test/benchmarks/results/reports';
 export const REPORTS = {
   'actions-snapshot': {
     environment: 'actions',
-    runs: { l3: '44123394372', l4: '44131893810' },
+    runs: { l3: '47898189756', l4: '47898291909' },
     read: actionsSnapshot,
   },
   'm5max-snapshot': {
@@ -114,7 +114,7 @@ export const NOT_RECORDED = 'not recorded';
  */
 export function jdkOf(text) {
   const version =
-    /(\d+(?:\.\d+){1,2}\+\d+)/.exec(text ?? '')?.[1] ??
+    /\b(\d+(?:\.\d+){1,3}\+\d+)/.exec(text ?? '')?.[1] ??
     /\b(\d{2})\b/.exec(text ?? '')?.[1];
   return version ?? NOT_RECORDED;
 }
