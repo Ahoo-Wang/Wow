@@ -341,6 +341,11 @@
       ],
       "errors": [
         {
+          "code": "eshop-payment.payment.order-id-mismatch",
+          "status": 400,
+          "description": "The payment's aggregate id does not match the order id."
+        },
+        {
           "code": "eshop-payment.payment.wrong-status",
           "status": 409,
           "description": "The payment's status does not allow the command."
