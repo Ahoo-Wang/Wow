@@ -175,6 +175,17 @@ internal class ParkWrites(
     }
 
     /**
+     * Moves [parked]'s position in the ledger to [next] after an earlier entry in the retry ended unrecorded, so a
+     * crash before resolve never replays the unrecorded entry behind [next] (#7816). Keeps [parked]'s reason and
+     * failure time; writes no new record when the entry is already gone or re-homed.
+     */
+    suspend fun advance(parked: ParkedAggregate, next: SourcedEntry): ParkedAggregate =
+        parked.copyWith(
+            fromVersion = next.stream.version,
+            fromPosition = source.sourcePosition(next),
+        ).also { repark(it, parked.partition) }
+
+    /**
      * Records in the ledger that [parked]'s aggregate can no longer be retried, only skipped: the source does not
      * hold what it is parked from any more ([gone]). Its reason is [gone]'s message as it is, not a failure's reason
      * (`FailureReasons`): Wow writes that message from positions alone, so it holds no value ([UnrecoverableException]).

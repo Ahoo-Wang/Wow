@@ -154,7 +154,10 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
      * (unless it is a replay that has already failed and is persisting a new parking while [hasLedgerEntry] is true,
      * #8119), or false while a skip runs, since the skip discards what is parked. Null when neither runs.
      */
-    fun running(ref: AggregateRef, hasLedgerEntry: Boolean = false): Deferred<Boolean>? = when (val state = states[ref]) {
+    fun running(
+        ref: AggregateRef,
+        hasLedgerEntry: Boolean = false,
+    ): Deferred<Boolean>? = when (val state = states[ref]) {
         is State.Retrying -> state.result.takeIf { state.joinable || !hasLedgerEntry }
         is State.Skipping -> SKIPPING
         else -> null

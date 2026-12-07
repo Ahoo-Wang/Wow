@@ -49,8 +49,26 @@ internal class ParkedRetryRun(
             }
             // At every version, the entries stream on from where they are expected, unless an operator accepts a gap.
             val walk = RetryWalk(parked, source, gaps != null, item.acceptGaps, subscription.name)
+            // After an unrecorded entry (nothing written to the log), move the parked position past it before running
+            // the next entry so a crash before resolve cannot replay it behind a later commit (#7816).
+            var unrecorded = false
             val stopped = try {
-                walk.run(source.retryEntries(parked), ::retried)
+                walk.run(source.retryEntries(parked)) { entry ->
+                    if (!subscription.takes(entry.stream) || passesOver(entry)) {
+                        return@run null
+                    }
+                    if (unrecorded) {
+                        if (!item.replay) {
+                            parked = writes.advance(parked, entry)
+                        }
+                        unrecorded = false
+                    }
+                    val handled = handling.handle(entry)
+                    if (handled.getOrNull()?.unrecorded == true) {
+                        unrecorded = true
+                    }
+                    handled.exceptionOrNull()
+                }
             } catch (gone: UnrecoverableException) {
                 if (item.replay) {
                     notReplayed(ref, item, gone)
@@ -63,31 +81,7 @@ internal class ParkedRetryRun(
             }
             val last = walk.last
             if (stopped != null) {
-                // Still failing: the entries before this one are handled, so the aggregate stays parked from
-                // this one, with the new reason; a resolve that raced it leaves nothing to update.
-                val from = (stopped.failure as? VersionGapException)?.missing ?: stopped.entry.stream.version
-                synchronized(lock) {
-                    // Copies of the entries handled here that the tail delivers later are skipped.
-                    parking.retried(ref, last)
-                    if (item.replay) {
-                        // Once the new parking is visible in the ledger, a retry starts its own run (#8119).
-                        parking.stopping(ref)
-                    }
-                }
-                val (reparked, notify) = parkedAgain(
-                    item,
-                    stopped.entry,
-                    stopped.failure,
-                    parked.partition,
-                    from,
-                    stopped.position,
-                )
-                parked = reparked
-                restoreParked(ref, item, parked)
-                item.result.complete(false)
-                if (notify) {
-                    tellParked(parked)
-                }
+                parked = finishStopped(ref, item, parked, stopped, last)
                 return
             }
             // In the partition read: an entry re-homed meanwhile stays parked, its entries there unhandled here. An
@@ -113,14 +107,39 @@ internal class ParkedRetryRun(
     }
 
     /**
-     * Retries [entry]: what its handler failed with; null when it was handled, or is one the subscription does not
-     * take or passes over.
+     * Persists a retry or replay that stopped at [stopped], restores its parked state, completes [item], and emits
+     * a live-park notice after state restoration when a replay created a new parking (#8119).
      */
-    private suspend fun retried(entry: SourcedEntry): Throwable? {
-        if (!subscription.takes(entry.stream) || passesOver(entry)) {
-            return null
+    private suspend fun finishStopped(
+        ref: AggregateRef,
+        item: LaneItem.Retry,
+        parked: ParkedAggregate,
+        stopped: RetryStopped,
+        last: Long?,
+    ): ParkedAggregate {
+        val from = (stopped.failure as? VersionGapException)?.missing ?: stopped.entry.stream.version
+        synchronized(lock) {
+            // Copies of the entries handled here that the tail delivers later are skipped.
+            parking.retried(ref, last)
+            if (item.replay) {
+                // Once the new parking is visible in the ledger, a retry starts its own run (#8119).
+                parking.stopping(ref)
+            }
         }
-        return handling.handle(entry).exceptionOrNull()
+        val (reparked, notify) = parkedAgain(
+            item,
+            stopped.entry,
+            stopped.failure,
+            parked.partition,
+            from,
+            stopped.position,
+        )
+        restoreParked(ref, item, reparked)
+        item.result.complete(false)
+        if (notify) {
+            tellParked(reparked)
+        }
+        return reparked
     }
 
     /**
