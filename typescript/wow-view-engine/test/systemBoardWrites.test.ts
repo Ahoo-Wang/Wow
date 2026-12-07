@@ -257,28 +257,57 @@ describe('放进仪表盘 into a stored system board asks the system-board rule 
     expect(panelsOf(saved)).toHaveLength(2);
   });
 
-  it('decides between two adds to one system board by their reads, the loser written nowhere', async () => {
+  it('holds the in-flight lock across requireSystemPanels so overlapping creates cannot duplicate a system board', async () => {
+    const { engine, store } = boardAt('shared');
+    const get = store.get.bind(store);
+    const entered = deferred<void>();
+    const slow = deferred<ViewInstance>();
+    let ordersReads = 0;
+    vi.spyOn(store, 'get').mockImplementation(async (id, options) => {
+      if (id === 'sys-orders' && ++ordersReads === 1) {
+        entered.resolve();
+        return slow.promise;
+      }
+      return get(id, options);
+    });
+    const create = vi.spyOn(store, 'create');
+
+    const first = engine.publishAsSystem('board-1');
+    await entered.promise;
+    const second = failureOf(engine.publishAsSystem('board-1'));
+    expect(said(await second)?.code).toBe('view.write.in-flight');
+
+    slow.resolve(await get('sys-orders'));
+    await expect(first).resolves.toMatchObject({ scope: 'system' });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('decides between two adds to one system board without letting the second race past the first’s panel check', async () => {
     const { engine, store } = boardAt('system');
     // The first add's read of the view it adds, made again by the rule, is
     // slow; the second's is not.
+    const entered = deferred<void>();
     const slow = deferred<ViewInstance>();
     const get = store.get.bind(store);
     let returnsReads = 0;
     vi.spyOn(store, 'get').mockImplementation(async (id, options) => {
-      if (id === 'sys-returns' && ++returnsReads === 2) return slow.promise;
+      if (id === 'sys-returns' && ++returnsReads === 2) {
+        entered.resolve();
+        return slow.promise;
+      }
       return get(id, options);
     });
 
-    const first = failureOf(engine.addToDashboard('board-1', 'sys-returns'));
-    const second = engine.addToDashboard('board-1', 'sys-orders');
-    const landed = await second;
-    slow.resolve(await get('sys-returns'));
+    const first = engine.addToDashboard('board-1', 'sys-returns');
+    await entered.promise;
+    const second = failureOf(engine.addToDashboard('board-1', 'sys-orders'));
 
-    // The second reached the store first, and the first meets its version.
+    expect(said(await second)?.code).toBe('view.write.in-flight');
+    slow.resolve(await get('sys-returns'));
+    const landed = await first;
     expect(
       panelsOf(landed).map(panel => 'instanceId' in panel && panel.instanceId),
-    ).toEqual(['sys-orders', 'sys-orders']);
-    expect(await first).toMatchObject({ state: { kind: 'conflict' } });
+    ).toEqual(['sys-orders', 'sys-returns']);
     expect(panelsOf(await get('board-1'))).toHaveLength(2);
   });
 });

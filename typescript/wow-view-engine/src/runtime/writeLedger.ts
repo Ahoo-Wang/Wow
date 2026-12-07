@@ -165,12 +165,16 @@ export class WriteLedger {
         ? { config: payload.config, scope: scope ?? 'system' }
         : null;
     const into = payload.action === 'create' ? payload.input : saving;
-    if (into)
-      await requireSystemPanels(into.config, this.host.referenceOf, into.scope);
-    return this.replay(payload, this.nextRequestId(), runtime, {
-      target,
-      scope: saving?.scope,
-    });
+    return this.replay(
+      payload,
+      undefined,
+      runtime,
+      { target, scope: saving?.scope },
+      into
+        ? () =>
+            requireSystemPanels(into.config, this.host.referenceOf, into.scope)
+        : undefined,
+    );
   }
 
   /** Replays the original intent under its original `requestId`. */
@@ -244,9 +248,10 @@ export class WriteLedger {
    */
   private async replay(
     payload: WritePayload,
-    requestId: string,
+    retryId: string | undefined,
     runtime: ManagedViewRuntime | undefined,
     { target, scope }: DispatchOptions,
+    before?: () => Promise<void>,
   ): Promise<WriteResult> {
     // One write at a time per target. Two saves of one view would carry the
     // same expected revision, so the second reports a conflict the user caused
@@ -259,14 +264,16 @@ export class WriteLedger {
       throw new ViewCommandError(
         issue('view.write.in-flight', [], { action: payload.action }),
       );
-    this.requireNoUnknownWrite(key, requestId);
+    this.requireNoUnknownWrite(key, retryId);
     this.inFlight.add(key);
 
-    const context: WriteOptions = { requestId };
-    if (runtime) this.owners.set(requestId, runtime);
-    if (target) this.targets.set(requestId, target);
-    if (scope) this.scopes.set(requestId, scope);
     try {
+      if (before) await before();
+      const requestId = retryId ?? this.nextRequestId();
+      const context: WriteOptions = { requestId };
+      if (runtime) this.owners.set(requestId, runtime);
+      if (target) this.targets.set(requestId, target);
+      if (scope) this.scopes.set(requestId, scope);
       let result: WriteResult;
       try {
         result = await this.send(payload, context);
@@ -483,7 +490,10 @@ export class WriteLedger {
    * ends up as two instances, so a new intent waits; only the replay of the
    * unknown write itself, under its own `requestId`, goes through.
    */
-  private requireNoUnknownWrite(key: string, requestId: string): void {
+  private requireNoUnknownWrite(
+    key: string,
+    requestId: string | undefined,
+  ): void {
     for (const [pendingId, pending] of this.writes) {
       if (pendingId === requestId || pending.kind !== 'unknown') continue;
       if (writeKey(pending.payload, this.owners.get(pendingId)) !== key)
