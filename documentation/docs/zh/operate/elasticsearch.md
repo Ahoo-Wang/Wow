@@ -101,6 +101,8 @@ fun elasticsearchResponseTimeout(): Rest5ClientBuilderCustomizer = object : Rest
 
 在聚合的 `elements` 作用域内（Elasticsearch 在只保存各元素字段、不保存根记录键的嵌套文档上求值），`ANY`、`FIRST` 和 `LAST` 无法按根记录的键（`tenantId`、`aggregateId` 或 `version`）打破并列：`ANY` 返回匹配元素中出现次数最多的值，而非按记录键排序的第一个值；`FIRST` 和 `LAST` 在 `orderBy` 并列时按分片的内部顺序决定结果（不同分片数下可能不同）。在根记录层级上，三者均遵循标准的并列打破规则。
 
+状态和事件 body 中的字符串字段映射为带 `ignore_above: 8191` 的 `keyword`，以免超过 Lucene 32,766 字节词项上限的值导致写入失败。超过 8,191 个字符的字符串仍保存在 `_source` 中，快照加载和列表行均可原样读回，根层级的 `exists` 与 `isNull` 过滤也仍通过 `_ignored` 识别它；但它不会被索引，也没有 doc value：等值、范围、字面匹配、排序、`TERMS` 分组、表达式以及基于 doc value 的 `ANY`、`FIRST` 和 `LAST` 聚合都会跳过它。
+
 ### 读到自己的写入 {#reading-your-own-write}
 
 命令的 `snapshot` 等待从不覆盖副本：聚合自己的快照存储包含该提交时它就结束。它的 `queryable` 等待则在副本的订阅 `wow.snapshot:<store>` 写入该提交后结束（[等待](../concepts/waits)）。在默认的 `refresh: none` 下，检索在这次写入之后、索引的刷新间隔内才能看到该提交，所以提交命令后重新加载列表的页面仍可能看不到它。

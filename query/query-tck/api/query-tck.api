@@ -458,9 +458,11 @@ public abstract class me/ahoo/wow/query/tck/SnapshotMatrixCases : me/ahoo/wow/qu
 	public static final field SEARCH_UNDER_OR_REFUSED Ljava/lang/String;
 	public final fun matrix - ANY inside elements is the first element by the record's key ()V
 	public final fun matrix - ANY, FIRST and LAST answer a tie by the record's key, the aggregate id first ()V
+	public final fun matrix - ANY, FIRST and LAST over a string past Elasticsearch's keyword limit ()V
 	public final fun matrix - FIRST and LAST inside elements answer a tie by the record's key ()V
 	public final fun matrix - a HAVING at a sum equal to a decimal operand ()V
 	public final fun matrix - a HAVING at a sum past 2^53 and at a decimal boundary ()V
+	public final fun matrix - a HAVING on percentile, variance and stddev compares in doubles ()V
 	public final fun matrix - a NUL and an unpaired surrogate in a literal match ()V
 	public final fun matrix - a NUL in a group's missing key ()V
 	public final fun matrix - a NUL in the operand of an equality, a membership and a range ()V

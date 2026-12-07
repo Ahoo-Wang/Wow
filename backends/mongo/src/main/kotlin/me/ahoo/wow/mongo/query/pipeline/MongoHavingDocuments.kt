@@ -26,18 +26,18 @@ import java.math.BigDecimal
  * compared as MongoDB computed it (#7590), as the core's residual HAVING compares it: a double against the operand as a
  * double, an integer or a Decimal128 exactly against the operand's shortest decimal text, so a sum of 2^53 + 1 is past
  * 2^53 and an exact average of 1/3 is not the double 0.3333333333333333. MongoDB compares numbers of different BSON
- * types by value, exactly. The BSON comparison total order still ranks `null` below every number, so every numeric
- * form conjoins a `$ne: null` guard. [HavingExpression.IsNull] is the only unguarded form: the first `$project` and
- * every derived stage carry ALL metric aliases forward, so the alias always exists and `Document(metric, null)` is IS
- * NULL while `Filters.ne(metric, null)` is NOT NULL.
+ * types by value, exactly. The BSON comparison total order still ranks `null` and `NaN` below every number, so every
+ * numeric form conjoins `$ne: null` and `$ne: Decimal128.NaN` guards, and [HavingExpression.IsNull] treats `NaN` as
+ * `null` too, matching [me.ahoo.wow.mongo.ExactBson] on the residual path. The first `$project` and every derived stage
+ * carry ALL metric aliases forward, so the alias always exists.
  */
 internal fun HavingExpression.toHavingDocument(): Bson = when (this) {
     is HavingExpression.And -> Filters.and(operands.map { it.toHavingDocument() })
     is HavingExpression.Or -> Filters.or(operands.map { it.toHavingDocument() })
     is HavingExpression.IsNull -> if (negated) {
-        Filters.ne(metric, null)
+        Filters.nin(metric, NULL_OR_NAN)
     } else {
-        Document(metric, null)
+        Filters.`in`(metric, NULL_OR_NAN)
     }
     is HavingExpression.Condition -> numericHavingMatch(metric) { value, operand ->
         Document(operator.mongoOperator, listOf(value, operand(this.value)))
@@ -83,3 +83,6 @@ private fun numericHavingMatch(metric: String, condition: (value: String, operan
 
 /** An operand compared with an exact metric: its shortest decimal text (admission keeps every operand finite). */
 private fun exactOperand(value: Double): Any = Decimal128(BigDecimal.valueOf(value))
+
+/** Null or a legacy NaN (BSON matches both double and Decimal128 NaN against [Decimal128.NaN]). */
+private val NULL_OR_NAN: List<Any?> = listOf(null, Decimal128.NaN)

@@ -52,8 +52,17 @@ internal object SnapshotMatrixKnown {
     /** #7933: FIRST and LAST over elements tied on `orderBy`, by the record's key. */
     val EDGE_TIES_IN_ELEMENTS = QueryMatrixRow("edge-ties-in-elements")
 
-    /** T-F6 (#7590, decided exact): HAVING a sum past 2^53, and an exact average of 1/3 against its double. */
+    /** T-F6 (#7590, #8015, decided exact): HAVING a sum past 2^53, and exact averages of 1/3 and 4/3 against doubles. */
     val HAVING_EXACTNESS = QueryMatrixRow("having-exactness")
+
+    /** #8015: HAVING on percentile, variance and stddev computed in doubles, never arbitrary-precision numeric. */
+    val HAVING_SPREAD_PERCENTILE_DOUBLES = QueryMatrixRow("having-spread-percentile-doubles")
+
+    /**
+     * #8015: ANY, FIRST and LAST over a state string longer than Elasticsearch's `ignore_above` keyword limit (8,191
+     * characters).
+     */
+    val OVERLONG_KEYWORD_ANY_EDGE = QueryMatrixRow("overlong-keyword-any-edge")
 
     /**
      * #7590: HAVING a sum equal to a decimal operand a double cannot hold exactly, on every store, Elasticsearch's
@@ -114,6 +123,8 @@ internal object SnapshotMatrixKnown {
         ANY_IN_ELEMENTS,
         EDGE_TIES_IN_ELEMENTS,
         HAVING_EXACTNESS,
+        HAVING_SPREAD_PERCENTILE_DOUBLES,
+        OVERLONG_KEYWORD_ANY_EDGE,
         HAVING_DECIMAL_OPERAND,
         SEARCH_TERMS,
         SEARCH_UNDER_OR,
@@ -201,16 +212,32 @@ internal object SnapshotMatrixKnown {
             "expression 0.07 {bucket:null,n:2}",
         ),
         // A HAVING compares a metric as its store computed it: an exact sum of 2^53 + 1 is past 2^53, an exact average
-        // of 1/3 is not the double 0.3333333333333333.
+        // of 1/3 is not 0.3333333333333333, and an exact average of 4/3 is strictly past 1.3333333333333333 (#8015).
         // THIRD's mean, 1/3 to 34 digits, is a third in doubles to the derived metric: tripled, 1.0. FIFTH and TENTH,
         // 0.2 and 0.1, add in doubles in the windows: a total of 0.30000000000000004, a running average of
         // 0.15000000000000002.
         HAVING_EXACTNESS.key to rows(
             "past BIG",
+            "four-thirds-gt FOUR_THIRDS",
             "derived BIG",
+            "derived FOUR_THIRDS",
             "derived THIRD",
             "window FIFTH 0.30000000000000004 0.2",
             "window TENTH 0.30000000000000004 0.15000000000000002",
+        ),
+        // Percentile, variance and stddev compute in doubles (#8015): 2^53 + 1 rounds to 2^53, so percentile(50) is
+        // 2^53 (not past it) and [2^53, 2^53 + 1] has zero spread; only [1, 3] has positive variance and stddev.
+        HAVING_SPREAD_PERCENTILE_DOUBLES.key to rows(
+            "percentile-eq BIG",
+            "percentile-eq PAIR",
+            "variance-gt SPREAD",
+            "stddev-gt SPREAD",
+        ),
+        // A string past 8,191 characters is kept by ANY, FIRST and LAST on stores without a keyword doc-value cap,
+        // while a normal string in the same query is answered identically on every store.
+        OVERLONG_KEYWORD_ANY_EDGE.key to rows(
+            "NORMAL any Normal first Normal last Normal",
+            "OVERLONG any overlong(8200) first overlong(8200) last overlong(8200)",
         ),
         // A sum of 0.1 equals the operand 0.1, exact or in doubles, and a sum of 0.2 is past it.
         HAVING_DECIMAL_OPERAND.key to rows("eq 0.1 TENTH", "gt 0.1 FIFTH"),
@@ -299,5 +326,16 @@ internal object SnapshotMatrixKnown {
         // Elasticsearch's ANY inside elements is the value most elements hold, the same on every run: a nested document
         // holds only its element's fields, so no sort reaches the record's key.
         KnownDifference(ANY_IN_ELEMENTS.key, WowColumns.ELASTICSEARCH, 8007, rows("{any:\"P\"}")),
+        // Elasticsearch caps state keyword fields at ignore_above = 8,191 characters, so longer strings have no doc
+        // value and are skipped by doc-value-backed ANY, FIRST and LAST aggregations.
+        KnownDifference(
+            OVERLONG_KEYWORD_ANY_EDGE.key,
+            WowColumns.ELASTICSEARCH,
+            8015,
+            rows(
+                "NORMAL any Normal first Normal last Normal",
+                "OVERLONG any Short first Short last Short",
+            ),
+        ),
     )
 }

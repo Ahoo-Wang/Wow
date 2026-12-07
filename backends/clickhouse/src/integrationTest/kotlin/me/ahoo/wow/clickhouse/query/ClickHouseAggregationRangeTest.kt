@@ -20,8 +20,12 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.HavingExpression
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.query.backend.aggregate
@@ -32,6 +36,7 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.node.ObjectNode
 import java.math.BigDecimal
+import java.math.BigInteger
 
 /** A metric is its exact value or the query fails: no sum wraps, and none past the double range reads as no rows. */
 class ClickHouseAggregationRangeTest {
@@ -100,6 +105,88 @@ class ClickHouseAggregationRangeTest {
         empty.path("count").longValue().assert().isEqualTo(0L)
     }
 
+    @Test
+    fun `a Float32 metric widens to Float64 so native and residual HAVING agree`(): Unit = runBlocking {
+        val target = table("range_float32_having", "Float32", listOf("0.1"))
+        val tenant = listOf(AggregationGroup.Terms(QueryField("tenant_id"), "tenant"))
+        val peak = AggregationMetric.Numeric(AggregationFunction.MAX, AggregationExpression.Field(AMOUNT), "peak")
+        val count = AggregationMetric.Count("n")
+        val residualWindow = AggregationMetric.Derived("all", DerivedExpression.Total("n"))
+        val widened = 0.1f.toDouble()
+        listOf(
+            "native-0.1" to Pair(listOf(peak), HavingExpression.Condition("peak", ComparisonOperator.EQ, 0.1)) to 0,
+            "native-widened" to Pair(listOf(peak), HavingExpression.Condition("peak", ComparisonOperator.EQ, widened)) to 1,
+            // Adding a Total window forces HAVING onto the residual path over JSONEachRow-decoded rows.
+            "residual-0.1" to Pair(
+                listOf(peak, count, residualWindow),
+                HavingExpression.Condition("peak", ComparisonOperator.EQ, 0.1),
+            ) to 0,
+            "residual-widened" to Pair(
+                listOf(peak, count, residualWindow),
+                HavingExpression.Condition("peak", ComparisonOperator.EQ, widened),
+            ) to 1,
+        ).forEach { (case, expectedSize) ->
+            val (label, spec) = case
+            val (metrics, having) = spec
+            val query = AggregationQuery(groupBy = tenant, metrics = metrics, having = having)
+            val rows = target.backend.aggregate(QueryAdmission.Trusted.aggregate(query, target.schema())).toList()
+            rows.size.assert().describedAs(label).isEqualTo(expectedSize)
+        }
+    }
+
+    @Test
+    fun `a UInt256 column compares exact values at or above 2^255 in HAVING`(): Unit = runBlocking {
+        // 10^77 lies strictly between 2^255 (~5.79e76, past Int256) and 2^256 (~1.16e77), with exact shortest decimal text.
+        val tenPow77 = BigInteger.TEN.pow(77)
+        val target = table(
+            "range_uint256_having",
+            "UInt256",
+            listOf(tenPow77.toString(), tenPow77.add(BigInteger.ONE).toString()),
+        )
+        val tenant = listOf(AggregationGroup.Terms(QueryField("tenant_id"), "tenant"))
+        val minMetric = AggregationMetric.Numeric(AggregationFunction.MIN, AggregationExpression.Field(AMOUNT), "least")
+        val maxMetric = AggregationMetric.Numeric(AggregationFunction.MAX, AggregationExpression.Field(AMOUNT), "most")
+        val count = AggregationMetric.Count("n")
+        val residualWindow = AggregationMetric.Derived("all", DerivedExpression.Total("n"))
+        val boundary = 1.0E77
+        val overflow = 1.0E78
+        listOf(
+            "max > 10^77" to HavingExpression.Condition("most", ComparisonOperator.GT, boundary) to 1,
+            "max == 10^77" to HavingExpression.Condition("most", ComparisonOperator.EQ, boundary) to 0,
+            "min == 10^77" to HavingExpression.Condition("least", ComparisonOperator.EQ, boundary) to 1,
+            "min > 10^77" to HavingExpression.Condition("least", ComparisonOperator.GT, boundary) to 0,
+            "max > -0.5" to HavingExpression.Condition("most", ComparisonOperator.GT, -0.5) to 1,
+            "max <= -0.5" to HavingExpression.Condition("most", ComparisonOperator.LTE, -0.5) to 0,
+            "max < 10^78" to HavingExpression.Condition("most", ComparisonOperator.LT, overflow) to 1,
+            "max >= 10^78" to HavingExpression.Condition("most", ComparisonOperator.GTE, overflow) to 0,
+        ).forEach { (case, expectedSize) ->
+            val (label, having) = case
+            val nativeQuery = AggregationQuery(
+                groupBy = tenant,
+                metrics = listOf(minMetric, maxMetric),
+                having = having,
+            )
+            val residualQuery = AggregationQuery(
+                groupBy = tenant,
+                metrics = listOf(minMetric, maxMetric, count, residualWindow),
+                having = having,
+            )
+            target.backend.aggregate(QueryAdmission.Trusted.aggregate(nativeQuery, target.schema())).toList()
+                .size.assert().describedAs("native $label").isEqualTo(expectedSize)
+            target.backend.aggregate(QueryAdmission.Trusted.aggregate(residualQuery, target.schema())).toList()
+                .size.assert().describedAs("residual $label").isEqualTo(expectedSize)
+        }
+        val single = table("range_uint256_sum", "UInt256", listOf(tenPow77.add(BigInteger.ONE).toString()))
+        val sumMetric = AggregationMetric.Numeric(AggregationFunction.SUM, AggregationExpression.Field(AMOUNT), "total")
+        val sumQuery = AggregationQuery(
+            groupBy = tenant,
+            metrics = listOf(sumMetric),
+            having = HavingExpression.Condition("total", ComparisonOperator.GT, boundary),
+        )
+        single.backend.aggregate(QueryAdmission.Trusted.aggregate(sumQuery, single.schema())).toList()
+            .assert().hasSize(1)
+    }
+
     /** SUM, AVG and COUNT of an `amount` column of the [native] type holding [values]. */
     private suspend fun aggregate(
         table: String,
@@ -111,6 +198,14 @@ class ClickHouseAggregationRangeTest {
             AggregationMetric.Count("count"),
         ),
     ): Result<ObjectNode> {
+        val target = table(table, native, values)
+        val query = AggregationQuery(metrics = metrics)
+        return runCatching {
+            target.backend.aggregate(QueryAdmission.Trusted.aggregate(query, target.schema())).toList().single()
+        }
+    }
+
+    private suspend fun table(table: String, native: String, values: List<String>): DatasetTarget {
         val database = ClickHouseContainers.DATABASE
         ClickHouseContainers.execute("DROP TABLE IF EXISTS $database.$table")
         ClickHouseContainers.execute(
@@ -137,11 +232,7 @@ class ClickHouseAggregationRangeTest {
                 nullable(false)
             }
         }
-        val target = DatasetTarget(dataset, ClickHouseDatasetBindings(ClickHouseContainers.client))
-        val query = AggregationQuery(metrics = metrics)
-        return runCatching {
-            target.backend.aggregate(QueryAdmission.Trusted.aggregate(query, target.schema())).toList().single()
-        }
+        return DatasetTarget(dataset, ClickHouseDatasetBindings(ClickHouseContainers.client))
     }
 
     private companion object {

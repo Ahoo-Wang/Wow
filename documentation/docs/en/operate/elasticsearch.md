@@ -101,6 +101,8 @@ A `contains`, `starts-with` or `ends-with` that ignores case is sent as a `regex
 
 Inside an aggregation's `elements` scope (evaluated over nested documents that hold only each element's fields, not the root record's key), `ANY`, `FIRST` and `LAST` cannot break ties by the root record's key (`tenantId`, `aggregateId`, or `version`): `ANY` returns the most frequent value among the matching elements rather than the first by record key, and `FIRST` and `LAST` break ties on `orderBy` by the shard's internal order (which can differ across shard counts). At the root record level, all three follow the standard tie-breaking rule.
 
+State and event body string fields are mapped as `keyword` with `ignore_above: 8191` so values past Lucene's 32,766-byte term limit do not fail writes. A string longer than 8,191 characters is stored in `_source` and returned intact by snapshot loads and list rows, and root-level `exists` and `isNull` filters still recognize it through `_ignored`, but it is not indexed and has no doc value: equality, range, literal matches, sorts, `TERMS` groups, expressions, and doc-value-backed `ANY`, `FIRST` and `LAST` aggregations skip it.
+
 ### Reading your own write {#reading-your-own-write}
 
 A command's `snapshot` wait never covers the copy: it ends once the aggregate's own snapshot store has the commit. Its `queryable` wait ends once the copy's subscription, `wow.snapshot:<store>`, has written it ([Waiting](../concepts/waits)). With the default `refresh: none`, a search sees the commit within the index's refresh interval after that write, so a page that submits a command and then reloads a list can still miss it.

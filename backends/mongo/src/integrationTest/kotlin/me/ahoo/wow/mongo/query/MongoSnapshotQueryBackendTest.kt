@@ -14,7 +14,19 @@
 package me.ahoo.wow.mongo.query
 
 import com.mongodb.client.model.Indexes
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.AggregationDateUnit
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationFunction
+import me.ahoo.wow.api.query.AggregationGroup
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.ComparisonOperator
+import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
+import me.ahoo.wow.api.query.HavingExpression
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.query.backend.QueryBackend
@@ -24,6 +36,9 @@ import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_MID_UNIT
 import me.ahoo.wow.query.tck.SnapshotDateBucketCases.Companion.GAP_START
 import me.ahoo.wow.query.tck.SnapshotMatrixCases.Companion.SEARCH_UNDER_OR_REFUSED
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
+import org.bson.Document
+import org.bson.types.Decimal128
+import org.junit.jupiter.api.Test
 
 /** The query backend contract against MongoDB: each test's fresh context is a fresh snapshot collection. */
 class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
@@ -49,4 +64,54 @@ class MongoSnapshotQueryBackendTest : QueryBackendSpec() {
 
     override fun binding(type: AggregateType): QueryBackendBinding<QueryBackend> =
         MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context).binding(type)!!
+
+    @Test
+    fun `legacy Decimal128 NaN metric fails numeric HAVING and matches IS NULL natively and residually`(): Unit =
+        runBlocking {
+            val fixture = given(
+                listOf(
+                    snapshot("nan", """{"name":"NaN","status":"BAD","amount":1,"createdAt":$T0}"""),
+                    snapshot("ok", """{"name":"Ok","status":"OK","amount":2,"createdAt":${T0 + DAY}}"""),
+                ),
+            )
+            // Simulate a legacy BSON Decimal128 NaN stored directly in the collection.
+            MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+                .getCollection(MongoSnapshotStore.collectionName(type.context, type.name))
+                .updateOne(
+                    Document("aggregate_id", "nan"),
+                    Document("\$set", Document("state.amount", Decimal128.NaN)),
+                ).modifiedCount.assert().isEqualTo(1L)
+
+            val total = AggregationMetric.Numeric(
+                AggregationFunction.SUM,
+                AggregationExpression.Field(QueryField("state.amount")),
+                "total",
+            )
+            val createdAt = QueryField("state.createdAt")
+            suspend fun days(dense: Boolean, having: HavingExpression) = fixture.aggregate(
+                AggregationQuery(
+                    filter = GreaterThanOrEqualFilter(createdAt, T0),
+                    groupBy = listOf(
+                        AggregationGroup.DateHistogram(createdAt, "day", AggregationDateUnit.DAY, dense = dense),
+                    ),
+                    metrics = listOf(total),
+                    having = having,
+                ),
+            ).map { it.path("day").longValue() }
+
+            val cases = listOf(
+                "lt-zero" to HavingExpression.Condition("total", ComparisonOperator.LT, 0.0) to emptyList(),
+                "ne-zero" to HavingExpression.Condition("total", ComparisonOperator.NE, 0.0) to listOf(T0 + DAY),
+                "between" to HavingExpression.Between("total", -10.0, 10.0) to listOf(T0 + DAY),
+                "in" to HavingExpression.In("total", listOf(2.0)) to listOf(T0 + DAY),
+                "is-null" to HavingExpression.IsNull("total") to listOf(T0),
+                "is-not-null" to HavingExpression.IsNull("total", negated = true) to listOf(T0 + DAY),
+            )
+            cases.forEach { (case, expected) ->
+                val (label, having) = case
+                // Native HAVING (non-dense) and residual HAVING (dense fill forces HAVING over ExactBson rows).
+                days(dense = false, having = having).assert().describedAs("native $label").isEqualTo(expected)
+                days(dense = true, having = having).assert().describedAs("residual $label").isEqualTo(expected)
+            }
+        }
 }
