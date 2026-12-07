@@ -16,7 +16,9 @@ package me.ahoo.wow.runtime.subscription
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
@@ -30,7 +32,9 @@ import org.junit.jupiter.api.Test
 import java.time.Clock
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * An entry's handling waiting before its attempt, behind the partition's throttle or pause, is given up by its worker's
@@ -133,6 +137,51 @@ class EntryHandlingStopTest {
         attempts.get().assert().isEqualTo(0)
         handled.cancelAndJoin()
     }
+
+    @Test
+    fun `cancelling a probing lane suspended on throttle acquire releases the pause probe mutex (#8324)`(): Unit =
+        runBlocking {
+            // Pause with a 1ms backoff so the first lane acquires the probe mutex and then suspends on the full
+            // throttle. Cancelling that lane must release PartitionPause.probe so a later lane can still probe.
+            val paused = PartitionPause(
+                "group",
+                "projection",
+                0,
+                SystemicFailureOptions(
+                    initialBackoff = 1.milliseconds,
+                    maxBackoff = 1.milliseconds,
+                ),
+                Clock.systemUTC(),
+            )
+            paused.failed(cart("y"), FailureClass.SYSTEMIC, IllegalStateException("down"), probing = false)
+            throttle.backpressure(cart("y"))
+            throttle.acquire(never).assert().isTrue()
+            val behind = EntryHandling(
+                "group",
+                subscription,
+                0,
+                LogSource(InMemoryEventLog(partitions = 1)),
+                options,
+                options.retry,
+                RuntimeFailures.DEFAULT,
+                paused,
+                throttle,
+                Observer.NONE,
+                Random(0),
+                0L,
+                running,
+            )
+
+            val probingLane = async { behind.handle(entry) }
+            delay(20.milliseconds)
+            repeat(WAITS) { yield() }
+            probingLane.cancelAndJoin()
+            throttle.release()
+
+            // Probe mutex was released: a subsequent lane acquires it and runs the handler.
+            withTimeout(5.seconds) { behind.handle(entry) }.isSuccess.assert().isTrue()
+            attempts.get().assert().isEqualTo(1)
+        }
 
     private companion object {
         const val WAITS = 20

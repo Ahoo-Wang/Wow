@@ -194,9 +194,16 @@ internal class EntryHandling(
      * Passes the partition's pause and throttle before an attempt for [ref]: whether it holds the pause's probe. A wait
      * there is an attempt not started, which a stop gives up at once ([giveUp]), holding nothing.
      */
+    @Suppress("TooGenericExceptionCaught") // Releases the pause probe on cancellation or any failure before rethrowing.
     private suspend fun enter(ref: AggregateRef): Boolean {
         val probing = pause.admit(running.stop) ?: giveUp(ref)
-        if (!throttle.acquire(running.stop)) {
+        val acquired = try {
+            throttle.acquire(running.stop)
+        } catch (failure: Throwable) {
+            pause.release(probing)
+            throw failure
+        }
+        if (!acquired) {
             pause.release(probing)
             giveUp(ref)
         }
