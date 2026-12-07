@@ -329,7 +329,8 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
 
     /**
      * A former name of the command or event type [T]: records of an event stored under it are read as [T], and a
-     * request id recorded with a command under it is a retry of [T].
+     * request id recorded with a command under it is a retry of [T]. A simple name (with no dot) is qualified with
+     * this aggregate's [type] (`context.aggregate.<former>`), as the compiler and the Manifest qualify it.
      */
     inline fun <reified T : Any> alias(former: String) {
         addAlias(T::class.java, former)
@@ -481,7 +482,8 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
 
     fun addAlias(typeClass: Class<*>, former: String) {
         require(former.isNotBlank()) { "$type gives ${typeClass.name} a blank alias." }
-        aliases.getOrPut(typeClass) { LinkedHashSet() } += former
+        val qualified = if ('.' in former) former else "$type.$former"
+        aliases.getOrPut(typeClass) { LinkedHashSet() } += qualified
     }
 
     fun build(): AggregateModel<S> {

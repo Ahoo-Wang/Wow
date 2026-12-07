@@ -49,8 +49,26 @@ internal class ParkedRetryRun(
             }
             // At every version, the entries stream on from where they are expected, unless an operator accepts a gap.
             val walk = RetryWalk(parked, source, gaps != null, item.acceptGaps, subscription.name)
+            // After an unrecorded entry (nothing written to the log), move the parked position past it before running
+            // the next entry so a crash before resolve cannot replay it behind a later commit (#7816).
+            var unrecorded = false
             val stopped = try {
-                walk.run(source.retryEntries(parked), ::retried)
+                walk.run(source.retryEntries(parked)) { entry ->
+                    if (!subscription.takes(entry.stream) || passesOver(entry)) {
+                        return@run null
+                    }
+                    if (unrecorded) {
+                        if (!item.replay) {
+                            parked = writes.advance(parked, entry)
+                        }
+                        unrecorded = false
+                    }
+                    val handled = handling.handle(entry)
+                    if (handled.getOrNull()?.unrecorded == true) {
+                        unrecorded = true
+                    }
+                    handled.exceptionOrNull()
+                }
             } catch (gone: UnrecoverableException) {
                 if (item.replay) {
                     notReplayed(ref, item, gone)
@@ -63,16 +81,7 @@ internal class ParkedRetryRun(
             }
             val last = walk.last
             if (stopped != null) {
-                // Still failing: the entries before this one are handled, so the aggregate stays parked from
-                // this one, with the new reason; a resolve that raced it leaves nothing to update.
-                val from = (stopped.failure as? VersionGapException)?.missing ?: stopped.entry.stream.version
-                parked = parkedAgain(item, stopped.entry, stopped.failure, parked.partition, from, stopped.position)
-                if (last != null) {
-                    // Copies of the entries handled here that the tail delivers later are skipped.
-                    synchronized(lock) { parking.retried(ref, last) }
-                }
-                restoreParked(ref, item, parked)
-                item.result.complete(false)
+                parked = finishStopped(ref, item, parked, stopped, last)
                 return
             }
             // In the partition read: an entry re-homed meanwhile stays parked, its entries there unhandled here. An
@@ -98,17 +107,45 @@ internal class ParkedRetryRun(
     }
 
     /**
-     * Retries [entry]: what its handler failed with; null when it was handled, or is one the subscription does not
-     * take or passes over.
+     * Persists a retry or replay that stopped at [stopped], restores its parked state, completes [item], and emits
+     * a live-park notice after state restoration when a replay created a new parking (#8119).
      */
-    private suspend fun retried(entry: SourcedEntry): Throwable? {
-        if (!subscription.takes(entry.stream) || passesOver(entry)) {
-            return null
+    private suspend fun finishStopped(
+        ref: AggregateRef,
+        item: LaneItem.Retry,
+        parked: ParkedAggregate,
+        stopped: RetryStopped,
+        last: Long?,
+    ): ParkedAggregate {
+        val from = (stopped.failure as? VersionGapException)?.missing ?: stopped.entry.stream.version
+        synchronized(lock) {
+            // Copies of the entries handled here that the tail delivers later are skipped.
+            parking.retried(ref, last)
+            if (item.replay) {
+                // Once the new parking is visible in the ledger, a retry starts its own run (#8119).
+                parking.stopping(ref)
+            }
         }
-        return handling.handle(entry).exceptionOrNull()
+        val (reparked, notify) = parkedAgain(
+            item,
+            stopped.entry,
+            stopped.failure,
+            parked.partition,
+            from,
+            stopped.position,
+        )
+        restoreParked(ref, item, reparked)
+        item.result.complete(false)
+        if (notify) {
+            tellParked(reparked)
+        }
+        return reparked
     }
 
-    /** [entry] still fails: reparked from [from], or parked anew by a replay, which has no entry to repark. */
+    /**
+     * [entry] still fails: reparked from [from], or parked anew by a replay, which has no entry to repark.
+     * Returns the entry and whether a live-park notice should be emitted after the state is restored (#8119).
+     */
     private suspend fun parkedAgain(
         item: LaneItem.Retry,
         entry: SourcedEntry,
@@ -116,15 +153,13 @@ internal class ParkedRetryRun(
         partition: Int,
         from: Int,
         position: Long?,
-    ): ParkedAggregate = if (item.replay) {
+    ): Pair<ParkedAggregate, Boolean> = if (item.replay) {
         // A parking an operator sees, retried and requested as any, told as a live park is: the console may show the
         // one before resolved. Preserve `position` (`stopped.position`) so a state-topic replay keeps the lowest
         // unhandled offset across buffered window entries (#8230).
-        val (parked, changed) = writes.park(entry, failure, from, position)
-        if (changed) tellParked(parked)
-        parked
+        writes.park(entry, failure, from, position)
     } else {
-        writes.repark(entry, failure, partition, from, position)
+        writes.repark(entry, failure, partition, from, position) to false
     }
 
     /** A replay of [ref]'s parking, resolved elsewhere, that the source cannot read again: nothing to replay. */

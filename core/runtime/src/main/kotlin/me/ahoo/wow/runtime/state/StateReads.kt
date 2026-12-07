@@ -240,11 +240,17 @@ class KernelStateReads(
         val model = registry.find(ref.type)?.erased() ?: return null
         val deadline = TimeSource.Monotonic.markNow() + minVersionWait
         var snapshot = reads.snapshots.load(ref)
+        // A snapshot beyond its log warns once on its first replay; later polls skip that same version as a base (#7647).
+        var beyondLogVersion: Int? = null
         while (true) {
             snapshot?.takeIf { it.version >= minVersion }?.let { return it.view(reads.kernel, model) }
-            val caughtUp = caughtUp(reads, model, ref, snapshot)
+            val base = snapshot?.takeIf { it.version != beyondLogVersion }
+            val caughtUp = caughtUp(reads, model, ref, base)
             if (caughtUp != null && caughtUp.version >= minVersion || deadline.hasPassedNow()) {
                 return caughtUp?.view(ref, reads.kernel, model, snapshot)
+            }
+            if (base != null && (caughtUp == null || caughtUp.version < base.version)) {
+                beyondLogVersion = base.version
             }
             delay(MIN_VERSION_POLL.coerceAtMost(-deadline.elapsedNow()))
             snapshot = reads.snapshots.load(ref)

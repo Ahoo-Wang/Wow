@@ -29,13 +29,19 @@ import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.node.BackendFactory
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.node.fastNodeOptions
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.spi.ledger.FailureLedger
+import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
@@ -199,6 +205,116 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         items.decided.assert().containsExactly("c-0", "c-r", "c-p", "c-r")
     }
 
+    @Test
+    fun `a parked retry moves the parked position past an unrecorded command before running the next (#7816)`():
+        Unit = runBlocking {
+        val innerLedger = stockBackends.backends(STOCK).ledger
+        val failResolve = AtomicBoolean(false)
+        val reparks = CopyOnWriteArrayList<ParkedAggregate>()
+        val ledger = object : FailureLedger by innerLedger {
+            override suspend fun repark(entry: ParkedAggregate, from: Int): Boolean {
+                reparks += entry
+                return innerLedger.repark(entry, from)
+            }
+
+            override suspend fun resolve(subscription: SubscriptionId, ref: AggregateRef, partition: Int): ParkedAggregate? {
+                if (failResolve.get()) {
+                    error("crashed before resolve")
+                }
+                return innerLedger.resolve(subscription, ref, partition)
+            }
+        }
+        val backends = BackendFactory { context -> stockBackends.backends(context).copyWith(ledger = ledger) }
+        val options = fastNodeOptions(maxAttempts = 1).let {
+            it.copyWith(subscription = it.subscription.copyWith(checkpointInterval = 1.hours))
+        }
+        val node = stockNode("stock-retry", backends = backends, options = options, models = listOf(items.model)).also {
+            items.node = it
+            it.start()
+        }
+        val intakeId = SubscriptionId(STOCK, CommandIntake.NAME)
+
+        // c-0 commits (reserved = 1). c-r fails transiently once and parks at offset 1.
+        reserve("c-0", 1, item)
+        items.failCommand = "c-r"
+        reserve("c-r", AVAILABLE, item)
+        eventually { innerLedger.parked(intakeId, ref) != null }
+        innerLedger.parked(intakeId, ref)!!.fromPosition.assert().isEqualTo(1L)
+
+        // c-s arrives while parked (offset 2), held back behind the parking.
+        restock("c-s")
+        eventually { handled(node) == 3L }
+        items.decided.assert().containsExactly("c-0", "c-r")
+
+        // Clear transient failure; c-r will be rejected (unrecorded) and c-s will commit.
+        // Simulate a crash before resolve completes; parked position must already have moved to offset 2 before c-s ran.
+        items.failCommand = null
+        val positionAtRestock = AtomicInteger(-1)
+        items.onDecide = { cmd ->
+            if (cmd.id == "c-s") {
+                positionAtRestock.set(innerLedger.parked(intakeId, ref)?.fromPosition?.toInt() ?: -1)
+            }
+        }
+        failResolve.set(true)
+        runCatching { node.context(STOCK).intake!!.retry(CommandIntake.NAME, ref) }.exceptionOrNull()
+            .assert().isNotNull()
+
+        // Before c-s ran, the retry moved the ledger's parked position past c-r (to offset 2), and c-s committed.
+        positionAtRestock.get().assert().isEqualTo(2)
+        innerLedger.parked(intakeId, ref)!!.fromPosition.assert().isEqualTo(2L)
+        reparks.any { it.fromPosition == 2L }.assert().isTrue()
+        requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
+
+        // After recovery, the next retry starts at offset 2 (c-s, deduplicated) and never decides c-r again on the newer state.
+        failResolve.set(false)
+        node.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
+        innerLedger.parked(intakeId, ref).assert().isNull()
+        requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
+        items.decided.assert().containsExactly("c-0", "c-r", "c-r", "c-s")
+    }
+
+    @Test
+    fun `a replay of a parking resolved elsewhere advances no ledger entry after an unrecorded command (#7816)`():
+        Unit = runBlocking {
+        val innerLedger = stockBackends.backends(STOCK).ledger
+        val reparks = AtomicInteger()
+        val ledger = object : FailureLedger by innerLedger {
+            override suspend fun repark(entry: ParkedAggregate, from: Int): Boolean {
+                reparks.incrementAndGet()
+                return innerLedger.repark(entry, from)
+            }
+        }
+        val backends = BackendFactory { context -> stockBackends.backends(context).copyWith(ledger = ledger) }
+        val options = fastNodeOptions(maxAttempts = 1).let {
+            it.copyWith(subscription = it.subscription.copyWith(checkpointInterval = 1.hours))
+        }
+        val node = stockNode(
+            "stock-replay",
+            backends = backends,
+            options = options,
+            models = listOf(items.model),
+        ).also {
+            items.node = it
+            it.start()
+        }
+        val intakeId = SubscriptionId(STOCK, CommandIntake.NAME)
+
+        reserve("c-0", 1, item)
+        items.failCommand = "c-r"
+        reserve("c-r", AVAILABLE, item)
+        eventually { innerLedger.parked(intakeId, ref) != null }
+        restock("c-s")
+        eventually { handled(node) == 3L }
+
+        // Resolved elsewhere, then replayed via retry(): c-r is rejected (unrecorded), c-s commits, no ledger write.
+        items.failCommand = null
+        innerLedger.resolveAnywhere(intakeId, ref)
+        node.context(STOCK).intake!!.retry(CommandIntake.NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
+        reparks.get().assert().isEqualTo(0)
+        innerLedger.parked(intakeId, ref).assert().isNull()
+        requestsOf(ref).assert().containsExactly("r-c-0", "r-c-s")
+    }
+
     private suspend fun restock(id: String, quantity: Int = 1) =
         sender.send(Command(id, "r-$id", ref, Restock(item, quantity)))
 
@@ -276,9 +392,19 @@ class IntakeUnrecordedHoldTest : CommandIntakeFixtures() {
         @Volatile
         var node: ServiceNode? = null
 
+        @Volatile
+        var failCommand: String? = null
+
+        @Volatile
+        var onDecide: (suspend (Command<*>) -> Unit)? = null
+
         private suspend fun decided(command: Command<*>) {
+            onDecide?.invoke(command)
             decided += command.id
             stored[command.id] = checkpoint(checkNotNull(node), command.ref)
+            if (command.id == failCommand) {
+                throw UnsupportedOperationException("transient failure for ${command.id}")
+            }
         }
 
         val model: AggregateModel<ItemState> = aggregate<ItemState>(STOCK, "item") {

@@ -204,7 +204,9 @@ class CommandGatewayExecutionTest : CommandGatewayFixtures() {
                     type: AggregateType,
                     tenantId: String,
                     requestId: String,
-                ): EventStreamRecord? = throw StorageUnavailableException("The log is unavailable.")
+                ): EventStreamRecord? = throw StorageUnavailableException(
+                    "The Elasticsearch index [shop-internal] has no active primary shard yet",
+                )
             },
         )
         val result = gateway(committed = committed).execute(
@@ -212,6 +214,8 @@ class CommandGatewayExecutionTest : CommandGatewayFixtures() {
         )
         result.status.assert().isEqualTo(CommandResult.Status.FAILED)
         result.error!!.code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+        result.error!!.message.assert().isEqualTo("The storage is unavailable.")
+        result.error!!.message.assert().doesNotContain("shop-internal")
         result.hop.assert().isEqualTo(Hop.accepted(CONTEXT))
         result.requestId.assert().isEqualTo("open-1")
         decided.assert().isEmpty()

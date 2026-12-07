@@ -487,7 +487,7 @@ internal class SubscriptionWorker(
         var replayed: ParkStates.Held? = null
         val result = synchronized(this) {
             if (abandoned) return RetryOutcome.NOT_HERE
-            parking.running(ref) ?: run {
+            parking.running(ref, hasLedgerEntry = entry != null) ?: run {
                 if (entry == null) {
                     val replay = before?.let { replaying(it) } ?: return RetryOutcome.NOT_PARKED
                     replayed = before

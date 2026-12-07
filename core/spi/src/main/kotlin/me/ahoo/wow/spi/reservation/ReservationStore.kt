@@ -217,8 +217,9 @@ class Reservation @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // The reserved key is domain data (an email, a user name): left out, named by its scope's namespace alone (#8125).
     override fun toString(): String =
-        "Reservation(scope=$scope, key=$key, owner=$owner, expiresAt=$expiresAt, holds=$holds, version=$version)"
+        "Reservation(scope=$scope, owner=$owner, expiresAt=$expiresAt, holds=$holds, version=$version)"
 
     private fun valueFields(): List<Any?> = listOf(scope, key, owner, expiresAt, holds, version)
 
@@ -290,7 +291,8 @@ class ReservationKey @InternalWowApi constructor(val namespace: String, val key:
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "ReservationKey(namespace=$namespace, key=$key, system=$system)"
+    // The reserved key is domain data (an email, a user name): named by its namespace alone, never its value (#8125).
+    override fun toString(): String = "ReservationKey(namespace=$namespace, system=$system)"
 
     private fun valueFields(): List<Any?> = listOf(namespace, key, system)
 

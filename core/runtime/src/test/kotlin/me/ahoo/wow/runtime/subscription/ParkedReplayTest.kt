@@ -69,6 +69,10 @@ class ParkedReplayTest {
     @Volatile
     private var beforePark: (suspend () -> Unit)? = null
 
+    /** Run once, right after the next park of `x` is written to the ledger: holds the window before restoreParked. */
+    @Volatile
+    private var afterPark: (suspend () -> Unit)? = null
+
     /** The parks of `x` written, the one [beforePark] races included. */
     private val xParks = AtomicInteger()
 
@@ -108,7 +112,14 @@ class ParkedReplayTest {
                     racing()
                 }
             }
-            return inner.park(entry).also { if (entry.ref == cart("x")) xParks.incrementAndGet() }
+            val changed = inner.park(entry).also { if (entry.ref == cart("x")) xParks.incrementAndGet() }
+            if (entry.ref == cart("x")) {
+                afterPark?.let { hold ->
+                    afterPark = null
+                    hold()
+                }
+            }
+            return changed
         }
 
         override suspend fun parked(subscription: SubscriptionId, ref: AggregateRef): ParkedAggregate? {
@@ -221,6 +232,62 @@ class ParkedReplayTest {
         runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
         handled.versionsOf("x").assert().containsExactly(1, 2, 3)
         inner.parked(ID, cart("x")).assert().isNull()
+    }
+
+    @Test
+    fun `a retry arriving after a failed replay writes its new parking but before restoreParked runs its own retry (#8119)`():
+        Unit = runBlocking {
+        val runtime = runtime()
+        parked(runtime)
+        val parkedInLedger = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
+        afterPark = {
+            parkedInLedger.complete(Unit)
+            proceed.await()
+        }
+        inner.resolveAnywhere(ID, cart("x"))
+        appender.append("x")
+
+        parkedInLedger.await()
+        // New parking is visible in the ledger, while the failed replay is still held before restoreParked.
+        inner.parked(ID, cart("x")).assert().isNotNull()
+        val retryReadLedger = CompletableDeferred<Unit>()
+        afterRead = { found -> if (found != null) retryReadLedger.complete(Unit) }
+        failing.set(false)
+        val retried = async { runtime.retry(NAME, cart("x")) }
+        retryReadLedger.await()
+        // Release the failed replay; the operator's retry must run its own retry and resolve rather than join and return PARKED.
+        proceed.complete(Unit)
+        retried.await().assert().isEqualTo(RetryOutcome.RESOLVED)
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3)
+        inner.parked(ID, cart("x")).assert().isNull()
+    }
+
+    @Test
+    fun `a retry arriving while a failed replay has not yet written its new parking joins it and answers PARKED (#8119)`():
+        Unit = runBlocking {
+        val runtime = runtime()
+        parked(runtime)
+        val beforeLedgerWrite = CompletableDeferred<Unit>()
+        val proceed = CompletableDeferred<Unit>()
+        beforePark = {
+            beforeLedgerWrite.complete(Unit)
+            proceed.await()
+        }
+        inner.resolveAnywhere(ID, cart("x"))
+        appender.append("x")
+
+        beforeLedgerWrite.await()
+        val retryReadNull = CompletableDeferred<Unit>()
+        afterRead = { found -> if (found == null) retryReadNull.complete(Unit) }
+        val retried = async { runtime.retry(NAME, cart("x")) }
+        retryReadNull.await()
+        proceed.complete(Unit)
+        // Before the ledger has the new parking, the retry joins the failing replay (never falsely NOT_PARKED).
+        retried.await().assert().isEqualTo(RetryOutcome.PARKED)
+        failing.set(false)
+        runtime.retry(NAME, cart("x")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        handled.versionsOf("x").assert().containsExactly(1, 2, 3)
     }
 
     @Test
