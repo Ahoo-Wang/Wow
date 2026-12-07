@@ -25,7 +25,6 @@ import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.read.StateMasks
 import me.ahoo.wow.spi.sink.Sink
-import org.springframework.beans.factory.NoUniqueBeanDefinitionException
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.context.annotation.Bean
@@ -47,9 +46,9 @@ import java.time.Duration
  * type.
  *
  * - **The readers**: a lazy `StateViewCache<V>` bean of each state view the peer contracts on the class path name
- *   ([StateViewCacheRegistrar]), from the service's [StateViewCaches], whose misses read through the application's
- *   [QueryApi]: its only one (on a default host, the node's), or its `@Primary` one; where Spring cannot pick one, the
- *   node's [NodeQueryApi] ([queriesOf]). Its caches are created at startup, through the starter's [CoCacheFactory]
+ *   ([StateViewCacheRegistrar]), from the service's [StateViewCaches], whose misses read through the node's
+ *   [NodeQueryApi] whenever a [NodeQueryApi] bean is present, falling back to the application's [QueryApi] bean only
+ *   when no [NodeQueryApi] exists ([queriesOf]). Its caches are created at startup, through the starter's [CoCacheFactory]
  *   when the application has it, so CoCache's settings (`cocache.defaults.cache.*`,
  *   `cocache.caches.[wow.<context>.<aggregate>].*`) apply to them. They are created at startup even under
  *   `spring.main.lazy-initialization` (`@Lazy(false)`), so the starter's check that every `cocache.caches.[name]`
@@ -101,20 +100,15 @@ class WowCoCacheAutoConfiguration {
     }
 
     /**
-     * The query API a miss is read through: the application's [QueryApi] as Spring picks the one bean of a type (its
-     * only one, or its `@Primary` one), with Spring's own caching of the pick; where Spring cannot pick one (several,
-     * none primary, or two primary), the node's only [NodeQueryApi]; without one, Spring's failure to pick, as it was.
-     * Spring caches no failure, so while it cannot pick, each call resolves again (a primary added later is then taken)
-     * and pays for the failure: once per miss, small beside the read.
+     * The query API a miss is read through: the node's [NodeQueryApi] whenever a [NodeQueryApi] bean is present (so
+     * the node's own aggregate types are always read through its read authorizer, tenancy, in-process budget and
+     * tracing, even if the application marks another [QueryApi] `@Primary`), falling back to the application's
+     * [QueryApi] bean only when no [NodeQueryApi] exists (#8036).
      */
     private fun queriesOf(
         queries: ObjectProvider<QueryApi>,
         nodeQueries: ObjectProvider<NodeQueryApi>,
-    ): QueryApi = try {
-        queries.getObject()
-    } catch (ambiguous: NoUniqueBeanDefinitionException) {
-        nodeQueries.takeIf { ambiguous.beanType == QueryApi::class.java }?.getIfUnique() ?: throw ambiguous
-    }
+    ): QueryApi = nodeQueries.ifAvailable ?: queries.getObject()
 
     /**
      * The application runs CoCache: it has CoCache's runtime. Read once the beans are registered, CoCache's
