@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.cloud
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import org.springframework.cloud.client.ServiceInstance
 import java.net.URI
+import java.net.URISyntaxException
 
 /**
  * The metadata a Wow node's instance carries in a Spring Cloud service registry: the [SERVICE] it is a
@@ -54,15 +55,22 @@ object WowInstanceMetadata {
 
     /**
      * The base URL of the internal port of [instance], `http://host:port`: the host its metadata names, else the
-     * instance's own, and the port its metadata names; null when its metadata names no port.
+     * instance's own, and the port its metadata names; null when its metadata names no valid port or host.
      */
     @JvmStatic
     fun internalUrlOf(instance: ServiceInstance): URI? {
         val metadata = instance.metadata.orEmpty()
         val port = metadata[INTERNAL_PORT]?.let(::portOf) ?: return null
-        val host = metadata[INTERNAL_HOST]?.takeIf { it.isNotBlank() } ?: instance.host
-        // The constructor brackets an IPv6 literal.
-        return URI("http", null, host.removePrefix("[").removeSuffix("]"), port, null, null, null)
+        val host = (metadata[INTERNAL_HOST]?.takeIf { it.isNotBlank() } ?: instance.host)
+            .trim().removePrefix("[").removeSuffix("]").takeIf { it.isNotEmpty() }
+            ?: return null
+        // The constructor brackets an IPv6 literal; a malformed or non-server host returns null.
+        return try {
+            URI("http", null, host, port, null, null, null)
+                .takeIf { it.userInfo == null && it.host != null }
+        } catch (_: URISyntaxException) {
+            null
+        }
     }
 
     private fun portOf(text: String): Int? = text.trim().toIntOrNull()?.takeIf { it in 1..MAX_PORT }

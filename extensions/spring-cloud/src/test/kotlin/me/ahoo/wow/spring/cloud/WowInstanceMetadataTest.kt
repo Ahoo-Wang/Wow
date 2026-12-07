@@ -40,9 +40,15 @@ class WowInstanceMetadataTest {
     fun `an instance's internal port should be at the host and port its metadata names`() {
         WowInstanceMetadata.internalUrlOf(instance("10.0.0.9", WowInstanceMetadata.of("bank-service", "10.0.0.5:9090")))
             .assert().isEqualTo(URI.create("http://10.0.0.5:9090"))
-        // An instance registered by hand may name the port alone: its own host then.
+        // An instance registered by hand may name the port alone (or a blank host): its own host then.
         WowInstanceMetadata.internalUrlOf(instance("10.0.0.9", mapOf(WowInstanceMetadata.INTERNAL_PORT to "9090")))
             .assert().isEqualTo(URI.create("http://10.0.0.9:9090"))
+        WowInstanceMetadata.internalUrlOf(
+            instance(
+                "10.0.0.9",
+                mapOf(WowInstanceMetadata.INTERNAL_PORT to "9090", WowInstanceMetadata.INTERNAL_HOST to "   "),
+            ),
+        ).assert().isEqualTo(URI.create("http://10.0.0.9:9090"))
         WowInstanceMetadata.internalUrlOf(instance("fd00::9", mapOf(WowInstanceMetadata.INTERNAL_PORT to "9090")))
             .assert().isEqualTo(URI.create("http://[fd00::9]:9090"))
         WowInstanceMetadata.internalUrlOf(
@@ -60,6 +66,26 @@ class WowInstanceMetadataTest {
             .assert().isNull()
         WowInstanceMetadata.internalUrlOf(instance("10.0.0.9", mapOf(WowInstanceMetadata.INTERNAL_PORT to "65536")))
             .assert().isNull()
+        WowInstanceMetadata.internalUrlOf(instance("", mapOf(WowInstanceMetadata.INTERNAL_PORT to "9090")))
+            .assert().isNull()
+        WowInstanceMetadata.internalUrlOf(
+            instance(
+                "10.0.0.9",
+                mapOf(WowInstanceMetadata.INTERNAL_PORT to "9090", WowInstanceMetadata.INTERNAL_HOST to "bad host")
+            ),
+        ).assert().isNull()
+        WowInstanceMetadata.internalUrlOf(
+            instance(
+                "10.0.0.9",
+                mapOf(WowInstanceMetadata.INTERNAL_PORT to "9090", WowInstanceMetadata.INTERNAL_HOST to "user@evil")
+            ),
+        ).assert().isNull()
+        WowInstanceMetadata.internalUrlOf(
+            instance(
+                "10.0.0.9",
+                mapOf(WowInstanceMetadata.INTERNAL_PORT to "9090", WowInstanceMetadata.INTERNAL_HOST to "bad_host")
+            ),
+        ).assert().isNull()
     }
 
     private fun instance(host: String, metadata: Map<String, String>) =

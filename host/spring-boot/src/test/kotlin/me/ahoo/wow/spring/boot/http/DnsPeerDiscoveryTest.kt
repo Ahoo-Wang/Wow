@@ -499,6 +499,41 @@ class DnsPeerDiscoveryTest {
         }
     }
 
+    @Test
+    fun `invalid SRV targets should be skipped without breaking healthy peers or losing cached targets`(): Unit =
+        runBlocking {
+            val clock = TestTimeSource()
+            var response: List<SrvRecord> = listOf(
+                SrvRecord(0, 0, 0, "."),
+                SrvRecord(0, 10, 0, "zero-port.svc."),
+                SrvRecord(0, 10, 65536, "high-port.svc."),
+                SrvRecord(0, 10, 9093, "bad host.svc."),
+                SrvRecord(0, 10, 9093, "user@evil.svc."),
+                SrvRecord(0, 10, 9093, "bad_host.svc."),
+                SrvRecord(0, 50, 9093, "pod-1.svc."),
+                SrvRecord(0, 20, 9093, "fd00::5."),
+            )
+            val targets = DnsPeerTargets(
+                DnsPeerDiscovery.DEFAULT_NAME_TEMPLATE,
+                SrvLookup { response },
+                namespace = "default",
+                clock = clock,
+            )
+            try {
+                val initial = targets.targetsOf("orders", "orders")
+                initial.assert().containsExactly(
+                    URI.create("http://pod-1.svc:9093"),
+                    URI.create("http://[fd00::5]:9093"),
+                )
+                // RFC 2782 "." ("service decidedly not available") keeps last-known-good targets without throwing.
+                clock += DnsPeerTargets.REFRESH
+                response = listOf(SrvRecord(0, 0, 0, "."))
+                targets.targetsOf("orders", "orders").assert().isEqualTo(initial)
+            } finally {
+                targets.close()
+            }
+        }
+
     private fun warningsOf(type: Class<*>, block: () -> Unit): List<String> {
         val logger = LoggerFactory.getLogger(type) as Logger
         val appender = ListAppender<ILoggingEvent>().apply { start() }

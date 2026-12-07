@@ -60,6 +60,14 @@ class SpringCloudPeerDiscoveryTest {
             instance("bank-2", mapOf(WowInstanceMetadata.SERVICE to "bank-service")),
             instance("bank-3", WowInstanceMetadata.of("teller-service", "10.0.0.7:9090")),
             instance("bank-4", mapOf(WowInstanceMetadata.INTERNAL_PORT to "9090")),
+            instance(
+                "bank-bad",
+                mapOf(
+                    WowInstanceMetadata.SERVICE to "bank-service",
+                    WowInstanceMetadata.INTERNAL_HOST to "bad host",
+                    WowInstanceMetadata.INTERNAL_PORT to "9090",
+                ),
+            ),
             node("bank-5", "10.0.0.8:9090"),
         )
         targets.targetsOf("bank-service", "bank").assert().containsExactly(
