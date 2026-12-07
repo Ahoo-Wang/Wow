@@ -435,7 +435,13 @@ class PartitionAppendQueueTest {
             p1Release.complete(Unit)
             val partialOutcomes = withTimeout(5.seconds) { multi.await() }
             partialOutcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            (partialOutcomes[1] as AppendOutcome.Unknown).cause.assert().isInstanceOf(IllegalStateException::class.java)
+            // Kotlin Channel.close() lets an already-suspended send() complete once the lane drains, so p1 is either
+            // Committed (already in lane.send before close) or Unknown (closed before lane.send); p2 never reaches
+            // enqueue() until after close() sets closed = true, so p2 is deterministically Unknown(IllegalStateException).
+            if (partialOutcomes[1] !is AppendOutcome.Committed) {
+                (partialOutcomes[1] as AppendOutcome.Unknown).cause.assert()
+                    .isInstanceOf(IllegalStateException::class.java)
+            }
             (partialOutcomes[2] as AppendOutcome.Unknown).cause.assert().isInstanceOf(IllegalStateException::class.java)
             p1Blocker.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
             p1Queued.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
