@@ -20,6 +20,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.FailureClass
@@ -198,9 +199,16 @@ internal class PartitionPause(
                 failing.clear()
             }
         }
-        logger.warn(failure) {
-            "Subscription $subscription pauses partition $partition of group $group on $reason; it retries until a " +
-                "handling succeeds, parking nothing."
+        if (failure is UnreadableScheduleRuleException) {
+            logger.warn {
+                "Subscription $subscription pauses partition $partition of group $group on $reason; it retries until a " +
+                    "handling succeeds, parking nothing."
+            }
+        } else {
+            logger.warn(failure) {
+                "Subscription $subscription pauses partition $partition of group $group on $reason; it retries until a " +
+                    "handling succeeds, parking nothing."
+            }
         }
         observer.observed(ObservedEvent.PartitionPaused(group, subscription, partition, reason))
         return true
@@ -227,7 +235,11 @@ internal class PartitionPause(
         return failing.size >= options.failingAggregates
     }
 
-    private fun describe(failure: Throwable): String = "${failure.javaClass.name}: ${failure.message}"
+    private fun describe(failure: Throwable): String = when (failure) {
+        is UnreadableScheduleRuleException ->
+            "${failure.javaClass.name}: schedule ${failure.key} ${failure.part} not readable"
+        else -> "${failure.javaClass.name}: ${failure.message}"
+    }
 
     private class Pause(val since: Long, val reason: String, val failure: String) {
         val resumed = CompletableDeferred<Unit>()

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.timer
 
+import ch.qos.logback.classic.Level
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
@@ -28,19 +29,34 @@ import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
+import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
+import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTimerStore
+import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
+import me.ahoo.wow.runtime.LoggedEvents
+import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.SystemicFailureOptions
+import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.spi.timer.Timers
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.JsonNodeFactory
 import tools.jackson.databind.node.ObjectNode
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** The `timers` subscription writes the timer store from the schedule events (decisions D166, D198). */
 class TimersSubscriptionTest {
@@ -175,8 +191,96 @@ class TimersSubscriptionTest {
         store.find(owner, "after")?.status.assert().isEqualTo(TimerStatus.PENDING)
     }
 
+    @Test
+    fun `an unreadable schedule rule throws UnreadableScheduleRuleException and logs the rule only at DEBUG`(): Unit =
+        runBlocking {
+            LoggedEvents.of<TimersSubscription>().use { logged ->
+                val badExpr = assertThrows<UnreadableScheduleRuleException> {
+                    handle(stream(1, put("remind", ScheduleRule.Cron(UNPARSED))))
+                }
+                badExpr.key.assert().isEqualTo("remind")
+                badExpr.part.assert().isEqualTo(UnreadableScheduleRuleException.Part.EXPRESSION)
+
+                val badZone = assertThrows<UnreadableScheduleRuleException> {
+                    handle(stream(2, put("monthly", ScheduleRule.Cron("0 0 9 * * *", UNKNOWN_ZONE))))
+                }
+                badZone.key.assert().isEqualTo("monthly")
+                badZone.part.assert().isEqualTo(UnreadableScheduleRuleException.Part.TIME_ZONE)
+
+                logged.events.filter { it.level.isGreaterOrEqual(Level.WARN) }.assert().isEmpty()
+                logged.events.count { it.level == Level.DEBUG && it.throwableProxy != null }.assert().isEqualTo(2)
+            }
+        }
+
+    @Test
+    fun `parking, reparking and pausing on unreadable schedule rules never log rule text at WARN or above`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 1)
+            val ledger = InMemoryFailureLedger()
+            val pausedEvents = CopyOnWriteArrayList<ObservedEvent.PartitionPaused>()
+            val observer = object : Observer {
+                override fun observed(event: ObservedEvent) {
+                    if (event is ObservedEvent.PartitionPaused) pausedEvents += event
+                }
+            }
+            val sub = TimersSubscription(SHOP, store, partitions = 1)
+            val subId = SubscriptionId(SHOP, SystemSubscriptions.TIMERS)
+            val runtime = SubscriptionRuntime(
+                "timers-group",
+                log,
+                InMemoryCheckpointStore(),
+                ledger,
+                listOf(sub.subscription),
+                testOptions(maxAttempts = 1).copyWith(
+                    systemic = SystemicFailureOptions(failingAggregates = 2),
+                ),
+                observer = observer,
+            )
+            try {
+                LoggedEvents.of("me.ahoo.wow.runtime").use { logged ->
+                    val s1 = stream(1, put("remind", ScheduleRule.Cron(UNPARSED, UNKNOWN_ZONE)))
+                    log.append(s1)
+                    runtime.start(setOf(0))
+                    eventually { ledger.parked(subId, order("o-1")) != null }
+
+                    val parked = checkNotNull(ledger.parked(subId, order("o-1")))
+                    parked.reason.assert().contains("schedule 'remind' expression not readable")
+                    listOf(UNPARSED, "32", UNKNOWN_ZONE, "Mars").forEach { secret ->
+                        parked.reason.contains(secret).assert().isFalse()
+                    }
+
+                    // Repark on retry: still no rule text at WARN/ERROR.
+                    runtime.retry(SystemSubscriptions.TIMERS, order("o-1")).assert().isEqualTo(RetryOutcome.PARKED)
+
+                    // Second aggregate failing triggers PartitionPause: still no rule text in WARN or ObservedEvent.
+                    val s2 = stream(1, put("monthly", ScheduleRule.Cron("0 0 9 * * *", UNKNOWN_ZONE)))
+                        .copyWith(ref = order("o-2"), commandId = "c-2", requestId = "r-2")
+                    log.append(s2)
+                    eventually { pausedEvents.isNotEmpty() }
+
+                    val warnOrAbove = logged.events.filter { it.level.isGreaterOrEqual(Level.WARN) }
+                    warnOrAbove.assert().isNotEmpty()
+                    warnOrAbove.forEach { event ->
+                        event.throwableProxy.assert().isNull()
+                        listOf(UNPARSED, "32", UNKNOWN_ZONE, "Mars").forEach { secret ->
+                            event.formattedMessage.contains(secret).assert().isFalse()
+                        }
+                    }
+                    pausedEvents.forEach { paused ->
+                        listOf(UNPARSED, "32", UNKNOWN_ZONE, "Mars").forEach { secret ->
+                            paused.reason.contains(secret).assert().isFalse()
+                        }
+                    }
+                }
+            } finally {
+                runtime.stop()
+            }
+        }
+
     private companion object {
         const val PARTITIONS = 4
+        const val UNPARSED = "0 0 0 32 * *"
+        const val UNKNOWN_ZONE = "Mars/Olympus"
     }
 }
 
