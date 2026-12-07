@@ -22,11 +22,13 @@
  */
 
 import { useCallback, useReducer, useRef, useState } from 'react';
-import type {
-  ViewEngine,
-  WritePayload,
-  WriteState,
+import {
+  isViewCommandError,
+  type ViewEngine,
+  type WritePayload,
+  type WriteState,
 } from '../../runtime/index.js';
+import { blockingCreateOf } from '../../runtime/ledgerFeed.js';
 import { usePendingWrites } from '../pendingWrites.js';
 import type { ViewListState } from '../useViewList.js';
 import { holdsHandle, mayReplace, settle, strandedHandle } from '../writes.js';
@@ -386,11 +388,27 @@ export function useCommandRunner(
         if (intent.action !== 'delete') refresh();
         return true;
       } catch (caught) {
+        // When `publishAsSystem` hits an earlier unowned `unknown` create
+        // under the same `(definitionId, title)`, adopt its ledger handle on
+        // this row so Retry / Abandon are exposed in place instead of leaving
+        // the user stuck on `view.write.unknown-pending` (#8179).
+        const blocking =
+          isViewCommandError(caught) &&
+          caught.issue.code === 'view.write.unknown-pending' &&
+          intent.action === 'create'
+            ? blockingCreateOf(
+                engine.pendingWrites(),
+                intent.input.definitionId,
+                intent.input.title,
+              )
+            : undefined;
         // A refusal never left, and it may not displace a handle; see
         // `mayReplace`. The intent still rides along either way: a refusal is
         // the user's command all the same, and `resubmit` is how a preference
         // write is put again.
-        const outcome = settle(caught, code, intent);
+        const outcome = blocking
+          ? { state: blocking, handle: { id: blocking.requestId } }
+          : settle(caught, code, intent);
         if (mayReplace(held(key), outcome)) record(key, { ...outcome, again });
         return false;
       } finally {

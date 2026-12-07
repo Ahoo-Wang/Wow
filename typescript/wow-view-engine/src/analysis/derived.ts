@@ -66,6 +66,9 @@ import {
  *   running total, a share, a moving average, a trend over money whose
  *   currency each record holds, a yen day beside a dollar day — adds what
  *   does not add (`currenciesAcross`).
+ * - `negative`: a running share over a metric with negative group values has
+ *   a net whole, so Pareto shares pass 100% or turn negative and do not hold
+ *   (#8122).
  * - `too-few`: fewer measured points than the line needs (two for a trend,
  *   the window for a moving average).
  * - `unsupported`: an earlier period's value (D88) the source does not
@@ -80,6 +83,7 @@ export type DerivedGap =
   | 'cut-short'
   | 'holes'
   | 'not-additive'
+  | 'negative'
   | 'too-few'
   | 'unsupported';
 
@@ -175,6 +179,22 @@ export function derivedGap(
     )
   )
     return 'not-additive';
+  // A Pareto running share ("the first N groups make up this much") holds only
+  // when every group part is non-negative; a negative part makes the whole a
+  // net amount whose running shares can exceed 100% or turn negative (#8122).
+  // When every group is on screen, `values` already holds any negative part;
+  // when rows are narrowed or cut short, a hidden negative part shows up in a
+  // server-computed share leaving [0, 1].
+  if (
+    derived.kind === 'cumulative-share' &&
+    (values.some(value => typeof value === 'number' && value < 0) ||
+      (server !== undefined &&
+        (narrowsGroups(config) || cutShort) &&
+        [...server.values()].some(
+          value => typeof value === 'number' && (value < 0 || value > 1 + 1e-9),
+        )))
+  )
+    return 'negative';
   const needs =
     derived.kind === 'moving-average' ? movingWindow(config, derived) : 2;
   return values.length < needs ? 'too-few' : undefined;

@@ -32,6 +32,7 @@ export const chartReadingZhCN = {
   'label.chart.gap.holes': '时间轴上有不确知的空缺，算出的线会不准。',
   'label.chart.gap.not-additive':
     '这条线要把数相加，可这些数加不起来：它们不是记录数或总和，或是不同币种的金额。',
+  'label.chart.gap.negative': '有些组是负数，整体是净值，累计占比不再成立。',
   'label.chart.gap.too-few': '点太少，算不出。',
   'label.chart.gap.unsupported':
     '数据源算不了上一期（或按周分组时的去年同期）。',
@@ -43,6 +44,10 @@ export const chartReadingZhCN = {
     '这条线要把各点加起来，这些却是不同币种的金额。',
   'label.chart.log-refused':
     '{axis}按线性刻度画：轴上有 0 或负数，对数刻度放不下。',
+  'label.chart.reference-outside':
+    '参考线「{name}」（{value}）没有画：超出了坐标轴范围（{min}～{max}）。',
+  'label.chart.reference-outside.unnamed':
+    '参考线（{value}）没有画：超出了坐标轴范围（{min}～{max}）。',
   'label.chart.crowded': '超过 {slots} 条，颜色会重复，建议改用热力图或表格。',
   'label.chart.other': '其他',
   'label.chart.series.of-field': '{field}：{value}',

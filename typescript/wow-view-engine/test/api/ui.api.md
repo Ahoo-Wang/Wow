@@ -1494,7 +1494,7 @@ type DerivedFormat = {
 };
 
 // @public
-type DerivedGap = 'split' | 'not-time' | 'not-sorted' | 'shares' | 'narrowed' | 'cut-short' | 'holes' | 'not-additive' | 'too-few' | 'unsupported';
+type DerivedGap = 'split' | 'not-time' | 'not-sorted' | 'shares' | 'narrowed' | 'cut-short' | 'holes' | 'not-additive' | 'negative' | 'too-few' | 'unsupported';
 
 // @public
 type DerivedKind = 'trend' | 'moving-average' | 'cumulative' | 'cumulative-share' | 'previous' | 'previous-year';
@@ -1841,6 +1841,7 @@ const enCatalogue: {
     'definition.view.kind-mismatch': string;
     'definition.view.analysis-open': string;
     'definition.view.owned-invalid': string;
+    'definition.field.invalid': string;
     'definition.field.undescribed': string;
     'definition.field.kind-unknown': string;
     'definition.field.unlabelled': string;
@@ -2505,6 +2506,7 @@ const enCatalogue: {
     'label.chart.gap.cut-short': string;
     'label.chart.gap.holes': string;
     'label.chart.gap.not-additive': string;
+    'label.chart.gap.negative': string;
     'label.chart.gap.too-few': string;
     'label.chart.gap.unsupported': string;
     'label.chart.gap.shares': string;
@@ -2512,6 +2514,8 @@ const enCatalogue: {
     'label.chart.gap.none-measured': string;
     'label.chart.gap.statistic-not-additive': string;
     'label.chart.log-refused': string;
+    'label.chart.reference-outside': string;
+    'label.chart.reference-outside.unnamed': string;
     'label.chart.crowded': string;
     'label.chart.other': string;
     'label.chart.series.of-field': string;
@@ -2728,6 +2732,7 @@ const enCatalogue: {
     'label.chart.reference-axis': string;
     'label.chart.reference-label': string;
     'label.chart.reference-value': string;
+    'label.chart.reference-share-hint': string;
     'label.chart.reference-kind': string;
     'label.chart.reference-kind.value': string;
     'label.chart.reference-kind.average': string;

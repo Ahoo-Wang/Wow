@@ -22,6 +22,11 @@ import {
 import type { ManagedViewRuntime } from '../src/runtime/viewRuntimeTypes.js';
 import type { ViewStore, WriteOptions } from '../src/store/ViewStore.js';
 import {
+  blockingCreateOf,
+  ledgerOf,
+  settledOutcomeOf,
+} from '../src/runtime/ledgerFeed.js';
+import {
   WriteLedger,
   type WriteLedgerHost,
 } from '../src/runtime/writeLedger.js';
@@ -80,6 +85,7 @@ function fakeRuntime(id = 'runtime-1'): FakeRuntime {
 interface Harness {
   ledger: WriteLedger;
   store: {
+    create: ReturnType<typeof vi.fn>;
     save: ReturnType<typeof vi.fn>;
     rename: ReturnType<typeof vi.fn>;
     get: ReturnType<typeof vi.fn>;
@@ -96,6 +102,7 @@ interface Harness {
 
 function harness(holders: ManagedViewRuntime[] = []): Harness {
   const store = {
+    create: vi.fn(async () => ({ ...mine, id: 'created-1', revision: '1' })),
     save: vi.fn(async () => ({ ...mine, revision: '2' })),
     rename: vi.fn(async () => ({ ...mine, title: 'Renamed', revision: '2' })),
     get: vi.fn(async () => ({ ...mine, revision: '9' })),
@@ -659,5 +666,100 @@ describe('WriteLedger with a disposed owner', () => {
     runtime.setWrite({ requestId: 'request-9' } as never);
     ledger.abandonWrite(failure.handle);
     expect(runtime.getSnapshot().write).toEqual({ requestId: 'request-9' });
+  });
+});
+
+describe('WriteLedger settled outcomes and blocking create lookup (#8179)', () => {
+  it('records landed, abandoned and resolved outcomes and bounds history to 256 entries', async () => {
+    const { ledger, store } = harness();
+    const feed = ledgerOf(ledger)!;
+
+    store.save.mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'down'));
+    const landed = await expectWriteError(
+      ledger.dispatch(savePayload(), undefined),
+    );
+    await ledger.retryWrite(landed.handle);
+    expect(settledOutcomeOf(feed.snapshot(), landed.handle.id)).toBe('landed');
+    expect(settledOutcomeOf(ledger.pendingWrites(), landed.handle.id)).toBe(
+      'landed',
+    );
+
+    store.save.mockRejectedValueOnce(new ViewStoreError('UNAVAILABLE', 'down'));
+    const abandoned = await expectWriteError(
+      ledger.dispatch(savePayload(), undefined),
+    );
+    ledger.abandonWrite(abandoned.handle);
+    expect(settledOutcomeOf(feed.snapshot(), abandoned.handle.id)).toBe(
+      'abandoned',
+    );
+
+    store.save.mockRejectedValueOnce(
+      new ViewStoreError('CONFLICT', 'moved', {
+        instance: { ...mine, revision: '2' },
+      }),
+    );
+    const resolved = await expectWriteError(
+      ledger.dispatch(savePayload(), undefined),
+    );
+    await ledger.resolveConflict(resolved.handle, 'reload');
+    expect(settledOutcomeOf(feed.snapshot(), resolved.handle.id)).toBe(
+      'resolved',
+    );
+
+    // Fill beyond the 256-entry cap and confirm oldest entries are evicted.
+    for (let i = 0; i < 260; i++) {
+      store.save.mockRejectedValueOnce(
+        new ViewStoreError('UNAVAILABLE', 'down'),
+      );
+      const next = await expectWriteError(
+        ledger.dispatch(savePayload(), undefined),
+      );
+      ledger.abandonWrite(next.handle);
+    }
+    expect(settledOutcomeOf(feed.snapshot(), landed.handle.id)).toBeUndefined();
+    expect(
+      settledOutcomeOf(feed.snapshot(), abandoned.handle.id),
+    ).toBeUndefined();
+  });
+
+  it('finds unowned unknown creates and ignores runtime-owned ones', async () => {
+    const runtime = fakeRuntime();
+    const { ledger, store } = harness([runtime]);
+    const feed = ledgerOf(ledger)!;
+    const input = {
+      definitionId: 'orders',
+      title: 'Shared',
+      scope: 'shared' as const,
+      config: recordConfig(),
+    };
+
+    store.create.mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'down'),
+    );
+    await expectWriteError(
+      ledger.dispatch({ action: 'create', input, intent: 'save-as' }, runtime),
+    );
+    expect(
+      blockingCreateOf(feed.snapshot(), 'orders', 'Shared'),
+    ).toBeUndefined();
+    expect(
+      blockingCreateOf(ledger.pendingWrites(), 'orders', 'Shared'),
+    ).toBeUndefined();
+
+    store.create.mockRejectedValueOnce(
+      new ViewStoreError('UNAVAILABLE', 'down'),
+    );
+    const unowned = await expectWriteError(
+      ledger.dispatch(
+        { action: 'create', input, intent: 'save-as' },
+        undefined,
+      ),
+    );
+    expect(blockingCreateOf(feed.snapshot(), 'orders', 'Shared')).toBe(
+      unowned.state,
+    );
+    expect(blockingCreateOf(ledger.pendingWrites(), 'orders', 'Shared')).toBe(
+      unowned.state,
+    );
   });
 });

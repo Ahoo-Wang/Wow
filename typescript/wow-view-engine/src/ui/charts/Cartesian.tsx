@@ -12,16 +12,29 @@
  */
 
 import { useCallback, useMemo, type ReactNode } from 'react';
-import { valueLabelsOn, type CartesianData } from '../../analysis/index.js';
+import {
+  valueLabelsOn,
+  type CartesianData,
+  type PlacedLine,
+} from '../../analysis/index.js';
 import { readInstant } from '../../filter/index.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import { pointAnchor } from '../kit/anchor.js';
-import { useViewMessages } from '../kit/MessagesProvider.js';
+import {
+  useViewMessages,
+  type MessageFormatters,
+} from '../kit/MessagesProvider.js';
+import { formatNumber } from '../kit/numbers.js';
 import { useSurfaceDisplay } from '../kit/ViewSurface.js';
+import { axisId, specTick } from './axis.js';
 import { brushedSpan, useCoarsePointer } from './cartesianBrush.js';
 import { cartesianFit } from './cartesianFit.js';
 import { optionOf } from './cartesianOption.js';
-import { cartesianPlan, withoutHidden } from './cartesianPlan.js';
+import {
+  cartesianPlan,
+  withoutHidden,
+  type CartesianPlan,
+} from './cartesianPlan.js';
 import { zooms, type ZoomWindow } from './cartesianZoom.js';
 import { ChartLegend } from './ChartLegend.js';
 import { EChart, type ChartClick } from './EChart.js';
@@ -162,8 +175,11 @@ export function Cartesian({
           axis: messages.label(`label.chart.axis.${side}`),
         }),
       ),
+      ...plan.linesOutside.map(line =>
+        referenceOutsideNote(messages, plan, line, locale),
+      ),
     ],
-    [messages, data, column, plan],
+    [messages, data, column, plan, locale],
   );
   const option = useCallback(
     (theme: ChartTheme) => faded(optionOf(plan, theme), lit),
@@ -364,4 +380,37 @@ function litCount(data: CartesianData, lit: Lit): number {
     }),
   );
   return count;
+}
+
+/**
+ * Why a constant reference line is not visible on the plot: its value stands
+ * outside the axis bounds drawn for that side (#8123).
+ */
+function referenceOutsideNote(
+  messages: MessageFormatters,
+  plan: CartesianPlan,
+  line: PlacedLine,
+  locale: string | undefined,
+): string {
+  const side = axisId(line.axis);
+  const { min, max } = plan.span(side);
+  const shares = plan.sharesOn(side);
+  const bound = (value: number) =>
+    shares
+      ? specTick(value, 'percent', locale)
+      : formatNumber(value, undefined, locale);
+  const value = formatNumber(line.value, undefined, locale);
+  const name = line.label?.trim();
+  return name
+    ? messages.label('label.chart.reference-outside', {
+        name,
+        value,
+        min: bound(min),
+        max: bound(max),
+      })
+    : messages.label('label.chart.reference-outside.unnamed', {
+        value,
+        min: bound(min),
+        max: bound(max),
+      });
 }

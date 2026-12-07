@@ -14,6 +14,9 @@
 import { listenerSet } from './listeners.js';
 import type { WriteState } from './write.js';
 
+/** How a pending write was settled in the ledger (#8179). */
+export type SettledWriteOutcome = 'landed' | 'abandoned' | 'resolved';
+
 /**
  * What the UI follows of one ledger's writes (#8104): who is told they
  * changed, and a snapshot nothing changes. `WriteLedger` keeps one over its
@@ -40,7 +43,14 @@ export class LedgerFeed {
   /** `writes` as of its last change, copied once; see `snapshot`. */
   private copy: ReadonlyMap<string, WriteState> | null = null;
 
-  constructor(private readonly writes: ReadonlyMap<string, WriteState>) {
+  constructor(
+    private readonly writes: ReadonlyMap<string, WriteState>,
+    private readonly settled: ReadonlyMap<
+      string,
+      SettledWriteOutcome
+    > = new Map(),
+    private readonly owners: ReadonlyMap<string, unknown> = new Map(),
+  ) {
     LEDGERS.set(writes, this);
   }
 
@@ -60,8 +70,26 @@ export class LedgerFeed {
    * what `useSyncExternalStore` and a memoizing compiler both compare.
    */
   snapshot(): ReadonlyMap<string, WriteState> {
-    this.copy ??= new Map(this.writes);
+    if (this.copy === null) {
+      const copy = new Map(this.writes);
+      SETTLED.set(copy, new Map(this.settled));
+      const unowned = new Set<string>();
+      for (const id of this.writes.keys())
+        if (!this.owners.has(id)) unowned.add(id);
+      UNOWNED.set(copy, unowned);
+      this.copy = copy;
+    }
     return this.copy;
+  }
+
+  /** How a previously pending `requestId` settled, if still remembered. */
+  settledOf(requestId: string): SettledWriteOutcome | undefined {
+    return this.settled.get(requestId);
+  }
+
+  /** Whether `requestId` has no owning runtime behind it. */
+  isUnowned(requestId: string): boolean {
+    return !this.owners.has(requestId);
   }
 
   /** `writes` changed: a new snapshot, and everyone listening told. */
@@ -76,6 +104,56 @@ export class LedgerFeed {
  * the ledger's life); see `ledgerOf`.
  */
 const LEDGERS = new WeakMap<ReadonlyMap<string, WriteState>, LedgerFeed>();
+
+/** Settled outcomes frozen alongside each ledger snapshot. */
+const SETTLED = new WeakMap<
+  ReadonlyMap<string, WriteState>,
+  ReadonlyMap<string, SettledWriteOutcome>
+>();
+
+/** Unowned request ids frozen alongside each ledger snapshot. */
+const UNOWNED = new WeakMap<
+  ReadonlyMap<string, WriteState>,
+  ReadonlySet<string>
+>();
+
+/**
+ * How `requestId` settled as of the ledger snapshot `writes` (or live ledger
+ * map), if the ledger remembers its settlement (#8179).
+ */
+export function settledOutcomeOf(
+  writes: ReadonlyMap<string, WriteState>,
+  requestId: string,
+): SettledWriteOutcome | undefined {
+  return (
+    SETTLED.get(writes)?.get(requestId) ??
+    LEDGERS.get(writes)?.settledOf(requestId)
+  );
+}
+
+/**
+ * The unowned `unknown` create in `writes` that blocks a no-runtime create of
+ * `(definitionId, title)` under `create:<definitionId>:<title>` (#8179).
+ */
+export function blockingCreateOf(
+  writes: ReadonlyMap<string, WriteState>,
+  definitionId: string,
+  title: string,
+): WriteState | undefined {
+  const unowned = UNOWNED.get(writes);
+  const feed = unowned ? undefined : LEDGERS.get(writes);
+  for (const [id, state] of writes) {
+    if (state.kind !== 'unknown' || state.payload.action !== 'create') continue;
+    if (unowned ? !unowned.has(id) : feed ? !feed.isUnowned(id) : false)
+      continue;
+    if (
+      state.payload.input.definitionId === definitionId &&
+      state.payload.input.title === title
+    )
+      return state;
+  }
+  return undefined;
+}
 
 /**
  * The ledger an engine keeps, for the UI to subscribe to what it holds

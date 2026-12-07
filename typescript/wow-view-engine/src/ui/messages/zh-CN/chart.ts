@@ -159,6 +159,7 @@ export const chartZhCN = {
   'label.chart.reference-axis': '参考线所在轴',
   'label.chart.reference-label': '标注',
   'label.chart.reference-value': '参考线数值',
+  'label.chart.reference-share-hint': '按比例填写（0.5 = 50%）。',
   'label.chart.reference-kind': '位置',
   'label.chart.reference-kind.value': '数值',
   'label.chart.reference-kind.average': '平均值',

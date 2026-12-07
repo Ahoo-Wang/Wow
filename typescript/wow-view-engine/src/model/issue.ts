@@ -49,3 +49,16 @@ export const LIST_PARAM_SEPARATOR = '\u001E';
 export function listParam(items: readonly string[]): string {
   return items.join(LIST_PARAM_SEPARATOR);
 }
+
+/**
+ * Marks an untitled panel's 1-based place in reading order inside a `panels`
+ * list parameter (`dashboard.system.non-system-panels`, #8150), so the UI
+ * formats it with `label.panel.untitled` ("Panel N" / "面板 N"), matching
+ * `panelName` on the board without colliding with a literal panel title.
+ */
+export const PANEL_PLACE_PREFIX = '\u001F';
+
+/** Encodes a 1-based reading-order place for an untitled panel in `params.panels`. */
+export function panelPlaceParam(index: number): string {
+  return `${PANEL_PLACE_PREFIX}${index}`;
+}

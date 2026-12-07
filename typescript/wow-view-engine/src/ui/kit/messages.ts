@@ -12,7 +12,7 @@
  */
 
 import type { Issue } from '../../model/index.js';
-import { LIST_PARAM_SEPARATOR } from '../../model/issue.js';
+import { LIST_PARAM_SEPARATOR, PANEL_PLACE_PREFIX } from '../../model/issue.js';
 import { formatNumber } from './numbers.js';
 import { en, type MessageKey } from '../messages/en.js';
 
@@ -63,7 +63,17 @@ const WORDED: Readonly<Record<string, string>> = {
 };
 
 /** One param item in the catalogue's words, where its name says how. */
-function worded(messages: ViewMessages, name: string, item: string): string {
+function worded(
+  messages: ViewMessages,
+  name: string,
+  item: string,
+  locale?: string,
+): string {
+  if (name === 'panels' && item.startsWith(PANEL_PLACE_PREFIX)) {
+    const index = Number(item.slice(PANEL_PLACE_PREFIX.length));
+    if (Number.isFinite(index))
+      return formatMessage(messages, 'label.panel.untitled', { index }, locale);
+  }
   const prefix = WORDED[name];
   if (prefix === undefined) return item;
   return messages[prefix ? `${prefix}.${item}` : item] ?? item;
@@ -100,9 +110,9 @@ export function formatMessage(
       ? listFormat(locale ?? messages['label.language']).format(
           value
             .split(LIST_PARAM_SEPARATOR)
-            .map(item => worded(messages, name, item)),
+            .map(item => worded(messages, name, item, locale)),
         )
-      : worded(messages, name, value);
+      : worded(messages, name, value, locale);
   });
 }
 

@@ -404,6 +404,45 @@ describe('the bounds of an axis of shares, from one place', () => {
     expect(axis.max).toBe(1);
     expect(axis.min).toBeLessThanOrEqual(-1 / 6);
   });
+
+  it('flags constant reference lines that fall outside the axis bounds (#8123)', () => {
+    const onShares = cartesianPlan(
+      signed(),
+      context(
+        percent({
+          referenceLines: [
+            { value: 0.5, axis: 'left', label: 'Half' },
+            { value: 2, axis: 'left', label: 'Too high' },
+            { value: -0.5, axis: 'left' },
+          ],
+        }),
+      ),
+    );
+    expect(onShares.linesOutside.map(line => line.value)).toEqual([2, -0.5]);
+
+    const onBounded = cartesianPlan(
+      signed(),
+      context({
+        ...split,
+        yAxis: { left: { min: 0, max: 10 } },
+        referenceLines: [
+          { value: 5, axis: 'left' },
+          { value: 15, axis: 'left', label: 'Ceiling' },
+          { value: -1, axis: 'left' },
+        ],
+      }),
+    );
+    expect(onBounded.linesOutside.map(line => line.value)).toEqual([15, -1]);
+
+    const onUnbounded = cartesianPlan(
+      signed(),
+      context({
+        ...split,
+        referenceLines: [{ value: 200, axis: 'left' }],
+      }),
+    );
+    expect(onUnbounded.linesOutside).toEqual([]);
+  });
 });
 
 describe('a running share past 100%', () => {
@@ -443,12 +482,27 @@ describe('a running share past 100%', () => {
     { buyer: 'C', paid: -10 },
   ];
 
-  it('stands on an axis of shares that reaches it', () => {
-    const data = shapeChart(pareto, rows, undefined, {
+  it('refuses a running share over negative parts via derivedGap (#8122) while sharesReach still guards a pre-shaped share axis', () => {
+    const shaped = shapeChart(pareto, rows, undefined, {
       timeZone: 'UTC',
       cutShort: false,
     }) as CartesianData;
-    expect(data.derived?.[0]?.values[1]).toBeCloseTo(80 / 70, 12);
+    expect(shaped.derived).toBeUndefined();
+    expect(shaped.gaps).toEqual([
+      { kind: 'cumulative-share', metric: 'paid', gap: 'negative' },
+    ]);
+
+    const data: CartesianData = {
+      ...shaped,
+      derived: [
+        {
+          key: 'cumulative-share:paid',
+          kind: 'cumulative-share',
+          metric: 'paid',
+          values: [50 / 70, 80 / 70, 1],
+        },
+      ],
+    };
     const ctx: CartesianContext = {
       spec: pareto.chart,
       label: (_alias, value) => String(value),

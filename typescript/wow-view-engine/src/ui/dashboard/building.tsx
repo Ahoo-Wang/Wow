@@ -29,6 +29,7 @@ import { mayCreate } from '../../runtime/permissions.js';
 import { toIssue } from '../../runtime/failure/issues.js';
 import type { DashboardController } from '../../react/index.js';
 import {
+  isViewCommandError,
   isViewWriteError,
   type DashboardRuntime,
   type ViewEngine,
@@ -161,7 +162,7 @@ export function useDashboardExtensions({
 } {
   const { active, switched, ask, clear, finalFocus, staleFor } =
     useBoardDialog(board);
-  const { saving, setSaving, holding, sent, heldLine } = useHeldCreate(
+  const { saving, setSaving, holding, sent, blocked, heldLine } = useHeldCreate(
     engine,
     messages,
     active,
@@ -304,8 +305,10 @@ export function useDashboardExtensions({
           can,
           state: saving,
           saveAs: async ({ title, scope }) => {
-            if (!promoted) return null;
-            return saveWith(setSaving, sent, {
+            if (!promoted || !owned) return null;
+            return saveWith(setSaving, sent, blocked, {
+              definitionId: owned.definitionId,
+              title,
               save: () =>
                 engine.saveOwnedView(board, promoted.id, { title, scope }),
               saved: () =>
@@ -340,7 +343,9 @@ export function useDashboardExtensions({
           state: saving,
           saveAs: async ({ title, scope }) => {
             if (!sharing) return null;
-            return saveWith(setSaving, sent, {
+            return saveWith(setSaving, sent, blocked, {
+              definitionId: sharing.view.definitionId,
+              title,
               save: () =>
                 engine.copyPanelView(board, sharing.panelId, { title, scope }),
               saved: () =>
@@ -373,11 +378,20 @@ export function useDashboardExtensions({
 async function saveWith<T>(
   setSaving: (saving: Saving) => void,
   sent: (saved: () => void) => (state: WriteState) => void,
+  blocked: (definitionId: string, title: string) => void,
   {
+    definitionId,
+    title,
     save,
     saved,
     stale,
-  }: { save(): Promise<T>; saved(): void; stale(): boolean },
+  }: {
+    definitionId: string;
+    title: string;
+    save(): Promise<T>;
+    saved(): void;
+    stale(): boolean;
+  },
 ): Promise<T | null> {
   setSaving({ pending: true, error: null });
   try {
@@ -389,6 +403,11 @@ async function saveWith<T>(
   } catch (error) {
     if (stale()) return null;
     if (isViewWriteError(error)) sent(saved)(error.state);
+    else if (
+      isViewCommandError(error) &&
+      error.issue.code === 'view.write.unknown-pending'
+    )
+      blocked(definitionId, title.trim());
     setSaving({ pending: false, error: toIssue(error, SAVE_FAILED) });
     return null;
   }

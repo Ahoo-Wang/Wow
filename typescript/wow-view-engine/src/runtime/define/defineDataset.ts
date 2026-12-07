@@ -12,9 +12,15 @@
  */
 
 import type { QueryModelDescriptor } from '@ahoo-wang/wow-client/dsl';
-import type { DataViewDefinition } from '../../model/index.js';
+import { isPlainObject, issue } from '../../filter/index.js';
+import type { DataViewDefinition, Issue } from '../../model/index.js';
 import { defineView, type DefineViewOptions } from './defineView.js';
 import type { FieldSpec } from './spec.js';
+
+/** A non-blank string, or `undefined` when absent, blank or not a string (#8099). */
+function nonBlank(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+}
 
 /** What a host says of a dataset beyond its descriptor. */
 export interface DefineDatasetSpec {
@@ -56,28 +62,66 @@ export function defineDataset(
   const derived = new Map<string, string>();
   for (const field of descriptor.fields)
     if (field.scope === undefined)
-      derived.set(field.path, field.title ?? field.description ?? field.path);
+      derived.set(
+        field.path,
+        nonBlank(field.title) ?? nonBlank(field.description) ?? field.path,
+      );
   const fields: Record<string, FieldSpec | string> = {};
-  for (const [path, override] of Object.entries(spec.fields ?? {})) {
-    const label = derived.get(path);
-    if (label === undefined) continue;
-    derived.delete(path);
-    if (override === false) continue;
-    fields[path] =
-      typeof override === 'string'
-        ? override
-        : { ...override, label: override.label ?? label };
+  const extraFindings: Issue[] = [];
+  if (spec.fields !== undefined && !isPlainObject(spec.fields)) {
+    extraFindings.push(
+      issue(
+        'definition.field.invalid',
+        ['fields'],
+        { field: 'fields' },
+        'warning',
+      ),
+    );
+  } else {
+    for (const [path, override] of Object.entries(spec.fields ?? {})) {
+      if (
+        override !== false &&
+        typeof override !== 'string' &&
+        !isPlainObject(override)
+      ) {
+        extraFindings.push(
+          issue(
+            'definition.field.invalid',
+            ['fields', path],
+            { field: path },
+            'warning',
+          ),
+        );
+        continue;
+      }
+      const label = derived.get(path);
+      if (label === undefined) continue;
+      derived.delete(path);
+      if (override === false) continue;
+      fields[path] =
+        typeof override === 'string'
+          ? (nonBlank(override) ?? label)
+          : { ...override, label: nonBlank(override.label) ?? label };
+    }
   }
   for (const [path, label] of derived) fields[path] = label;
-  return defineView(
+  const recordNoun = nonBlank(spec.recordNoun);
+  const definition = defineView(
     descriptor,
     {
       id: spec.id,
       source: spec.source,
-      title: spec.title,
-      ...(spec.recordNoun === undefined ? {} : { recordNoun: spec.recordNoun }),
+      title: nonBlank(spec.title) ?? spec.id,
+      ...(recordNoun === undefined ? {} : { recordNoun }),
       fields,
     },
     options,
   );
+  if (extraFindings.length > 0 && definition.described) {
+    definition.described = {
+      ...definition.described,
+      findings: [...extraFindings, ...definition.described.findings],
+    };
+  }
+  return definition;
 }

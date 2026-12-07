@@ -109,6 +109,8 @@ export const definitionMessages = {
   'definition.view.owned-invalid':
     'The analysis panel {panel} holds is incomplete or set up wrong.',
   // What building a definition from its descriptor found (`defineView`).
+  'definition.field.invalid':
+    'Field {field} is not in the expected shape and was skipped.',
   'definition.field.undescribed':
     '{field} is not a path the source’s descriptor lists.',
   'definition.field.kind-unknown':

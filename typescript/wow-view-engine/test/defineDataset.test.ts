@@ -232,4 +232,84 @@ describe('defineDataset', () => {
       ).findings.map(found => found.code),
     ).not.toContain('capability.field.temporal-mismatch');
   });
+
+  it('falls back to derived words for blank field labels, title and recordNoun (#8099)', () => {
+    const definition = defineDataset(dataset(), {
+      id: 'analytics.order_wide',
+      source: 'analytics.order_wide',
+      title: '   ',
+      recordNoun: '  ',
+      fields: {
+        city: '',
+        amount: '   ',
+        order_id: { label: '', sortable: false },
+        depts: { label: '   ', sortable: false },
+      },
+    });
+    expect(definition.title).toBe('analytics.order_wide');
+    expect(definition.recordNoun).toBeUndefined();
+    const field = (name: string) =>
+      definition.fields.find(entry => entry.name === name);
+    expect(field('city')?.label).toBe('City');
+    expect(field('amount')?.label).toBe('GMV');
+    expect(field('order_id')?.label).toBe('order_id');
+    expect(field('order_id')?.sortable).toBeUndefined();
+    expect(field('depts')?.label).toBe('depts');
+    expect(definition.described?.findings).toEqual([]);
+  });
+
+  it('skips null and malformed field entries safely and records an Issue at their path (#8099)', () => {
+    const definition = defineDataset(dataset(), {
+      id: 'analytics.order_wide',
+      source: 'analytics.order_wide',
+      title: 'Orders',
+      fields: {
+        city: null as never,
+        amount: 42 as never,
+        phone: true as never,
+      },
+    });
+    // The dataset still keeps its columns with their derived labels and does not throw.
+    const labels = Object.fromEntries(
+      definition.fields.map(field => [field.name, field.label]),
+    );
+    expect(labels.city).toBe('City');
+    expect(labels.amount).toBe('GMV');
+    expect(labels.phone).toBe('phone');
+    expect(definition.described?.findings).toEqual([
+      {
+        code: 'definition.field.invalid',
+        severity: 'warning',
+        path: ['fields', 'city'],
+        params: { field: 'city' },
+      },
+      {
+        code: 'definition.field.invalid',
+        severity: 'warning',
+        path: ['fields', 'amount'],
+        params: { field: 'amount' },
+      },
+      {
+        code: 'definition.field.invalid',
+        severity: 'warning',
+        path: ['fields', 'phone'],
+        params: { field: 'phone' },
+      },
+    ]);
+
+    // A non-object `fields` member also records an Issue without throwing.
+    const badFields = defineDataset(dataset(), {
+      id: 'analytics.order_wide',
+      source: 'analytics.order_wide',
+      title: 'Orders',
+      fields: null as never,
+    });
+    expect(badFields.fields.map(field => field.name)).toContain('city');
+    expect(badFields.described?.findings).toContainEqual({
+      code: 'definition.field.invalid',
+      severity: 'warning',
+      path: ['fields'],
+      params: { field: 'fields' },
+    });
+  });
 });
