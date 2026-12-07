@@ -72,6 +72,7 @@ export class ViewOpening {
     // A dashboard opens on its tab rather than on its first and then there:
     // only the tab on screen runs, so where it starts is what is asked.
     const tab = await this.parts.tabs.opensOn(instance, options.tab);
+    signal?.throwIfAborted();
     const runtime = this.attach(instance, options.scopeFilter ?? null);
     // A dashboard is judged against the instances it references, so it waits
     // for them before its first apply rather than opening into empty frames —

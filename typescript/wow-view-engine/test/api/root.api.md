@@ -2171,6 +2171,7 @@ export class MemoryViewStore implements ViewStore {
     create(input: Omit<ViewInstance, 'id' | 'revision'>, context: WriteOptions): Promise<ViewInstance>;
     // (undocumented)
     delete(id: string, revision: string, context: WriteOptions): Promise<void>;
+    dispose(): void;
     // (undocumented)
     get(id: string, options?: ReadOptions): Promise<ViewInstance>;
     // (undocumented)

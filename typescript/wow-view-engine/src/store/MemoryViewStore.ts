@@ -155,6 +155,7 @@ export class MemoryViewStore implements ViewStore {
   /** The same rule for preferences, whose outcome is no instance. */
   private readonly preferenceOutcomes = new Map<string, ViewPreferences>();
   private readonly snapshot?: MemorySnapshot;
+  private unsubscribe?: () => void;
   readonly permissions?: (definitionId: string) => ViewPermissions;
   /** See `MemoryViewStoreOptions.local`. */
   readonly local?: boolean;
@@ -182,7 +183,16 @@ export class MemoryViewStore implements ViewStore {
       instances: restored?.instances ?? options.instances ?? [],
       preferences: restored?.preferences ?? options.preferences ?? {},
     });
-    options.snapshot?.subscribe?.(() => this.reload());
+    this.unsubscribe = options.snapshot?.subscribe?.(() => this.reload());
+  }
+
+  /**
+   * Stops listening for cross-tab snapshot updates (`MemorySnapshot.subscribe`).
+   * Safe to call more than once.
+   */
+  dispose(): void {
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
   }
 
   /**

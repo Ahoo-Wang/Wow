@@ -24,6 +24,7 @@ import {
   emptyDashboardConfig,
   MemoryViewStore,
   ViewEngine,
+  type RecordViewRuntime,
   type ViewInstance,
   type ViewStore,
 } from '../src/index.js';
@@ -116,5 +117,107 @@ describe('an open called off', () => {
 
     await expect(opening).rejects.toMatchObject({ name: 'AbortError' });
     expect(engine.openRuntimes()).toEqual([]);
+  });
+
+  it('stops before attaching a board or loading its panels when aborted during tab preference lookup', async () => {
+    const board: ViewInstance = {
+      ...mine,
+      id: 'overview-1',
+      definitionId: 'overview',
+      config: {
+        ...emptyDashboardConfig(),
+        panels: [
+          {
+            id: 'orders',
+            kind: 'view',
+            instanceId: 'orders-1',
+            bindings: [],
+            layout: { x: 0, y: 0, w: 6, h: 4 },
+          },
+        ],
+      },
+    };
+    const store = new MemoryViewStore({ instances: [mine, board] });
+    const prefs = deferred<Awaited<ReturnType<ViewStore['getPreferences']>>>();
+    const port: ViewStore = store;
+    const get = vi.spyOn(port, 'get');
+    vi.spyOn(port, 'getPreferences').mockImplementation(() => prefs.promise);
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition(), overviewDefinition()], () =>
+        testSource(),
+      ),
+      store,
+      environment: testEnvironment().environment,
+    });
+    const controller = new AbortController();
+
+    const opening = engine.open('overview-1', { signal: controller.signal });
+    await nextTask();
+    controller.abort();
+    prefs.resolve({
+      revision: '1',
+      defaultInstanceId: null,
+      order: [],
+    });
+
+    await expect(opening).rejects.toMatchObject({ name: 'AbortError' });
+    expect(engine.openRuntimes()).toEqual([]);
+    // The child panel view was never requested after the abort during tab lookup.
+    expect(get.mock.calls.map(([id]) => id)).toEqual(['overview-1']);
+  });
+
+  it('removes its abort listener from a caller signal once fetchRecord settles', async () => {
+    const store = new MemoryViewStore({ instances: [mine] });
+    const source = testSource({
+      paged: vi.fn(async () => ({
+        total: 1,
+        exact: true,
+        list: [{ id: 'o-1', amount: 10 }],
+      })),
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([ordersDefinition()], () => source),
+      store,
+      environment: testEnvironment().environment,
+    });
+    const runtime = (await engine.open('orders-1')) as RecordViewRuntime;
+    const controller = new AbortController();
+    const add = vi.spyOn(controller.signal, 'addEventListener');
+    const remove = vi.spyOn(controller.signal, 'removeEventListener');
+
+    await expect(
+      runtime.fetchRecord('o-1', { signal: controller.signal }),
+    ).resolves.toMatchObject({ id: 'o-1' });
+    expect(add).toHaveBeenCalledWith('abort', expect.any(Function), {
+      once: true,
+    });
+    expect(remove).toHaveBeenCalledWith('abort', add.mock.calls[0][1]);
+
+    // Pre-aborted signal passes an already-aborted signal without adding a listener.
+    const preAborted = new AbortController();
+    preAborted.abort(new Error('stopped'));
+    const preAdd = vi.spyOn(preAborted.signal, 'addEventListener');
+    await runtime.fetchRecord('o-1', { signal: preAborted.signal });
+    expect(preAdd).not.toHaveBeenCalled();
+
+    // Aborting mid-request forwards abort to the source's signal.
+    const inFlight = deferred<{
+      total: number;
+      exact: boolean;
+      list: { id: string; amount: number }[];
+    }>();
+    let seenSignal: AbortSignal | undefined;
+    source.paged = vi.fn((_query, options) => {
+      seenSignal = options?.signal;
+      return inFlight.promise;
+    });
+    const mid = new AbortController();
+    const pending = runtime.fetchRecord('o-1', { signal: mid.signal });
+    mid.abort();
+    expect(seenSignal?.aborted).toBe(true);
+    inFlight.resolve({ total: 0, exact: true, list: [] });
+    await pending;
+
+    runtime.dispose();
   });
 });
