@@ -38,6 +38,7 @@ import me.ahoo.wow.runtime.command.IntakeIncarnation
 import me.ahoo.wow.runtime.health.NodeFatal
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
+import me.ahoo.wow.runtime.withBoundedLock
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.store.Store
 import java.util.concurrent.ConcurrentHashMap
@@ -368,18 +369,13 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
      * context's and topic's group in parallel, each on its own, so one that fails again leaves the others to go on; an
      * error that escapes one is the handler's of [stepping].
      */
-    private suspend fun stepOut(fatal: NodeFatal) {
+    internal suspend fun stepOut(fatal: NodeFatal) {
         val bound = options.cluster.reconcileTimeout
         // A start or a stop stuck on a store holds the lock: past the bound, the step-out goes on without it.
-        val locked = withTimeoutOrNull(bound) { lock.lock() } != null
-        try {
+        lock.withBoundedLock(bound) { locked ->
             // A stop under way hands off itself, and a start that failed holds nothing.
             if (!locked || state == ServiceNode.State.RUNNING) {
                 stepOut(fatal, bound)
-            }
-        } finally {
-            if (locked) {
-                lock.unlock()
             }
         }
     }

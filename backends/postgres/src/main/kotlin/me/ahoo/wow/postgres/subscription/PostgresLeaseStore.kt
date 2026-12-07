@@ -227,8 +227,27 @@ class PostgresLeaseStore(
      * unused and fails as closed ([borrow]). Both steps are best effort there, logged when they fail: neither throws
      * out of the close.
      */
-    override fun close(): Unit = runBlocking {
-        if (withTimeoutOrNull(closeTimeout) { pinning.lock() } == null) {
+    override fun close(): Unit = runBlocking { closeWithin() }
+
+    /**
+     * [close]'s suspending body: records `pinning`'s acquisition inside `withTimeoutOrNull` so a handover as
+     * [closeTimeout] runs out is unlocked cleanly rather than left held forever (#7620), and a handover on cancellation
+     * unlocks `pinning` before propagating.
+     */
+    internal suspend fun closeWithin() {
+        var locked = false
+        try {
+            withTimeoutOrNull(closeTimeout) {
+                pinning.lock()
+                locked = true
+            }
+        } catch (cancelled: CancellationException) {
+            if (locked) {
+                pinning.unlock()
+            }
+            throw cancelled
+        }
+        if (!locked) {
             closed = true
             log.warn(
                 "A lease operation was still running {} into the store's close: it is ended, and fails.",
@@ -241,7 +260,7 @@ class PostgresLeaseStore(
                 runCatching { connection.close() }
                     .onFailure { log.warn("Giving the lease store's aborted connection back failed.", it) }
             }
-            return@runBlocking
+            return
         }
         try {
             closed = true

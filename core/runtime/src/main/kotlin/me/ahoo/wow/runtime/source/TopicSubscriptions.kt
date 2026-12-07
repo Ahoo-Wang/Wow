@@ -50,6 +50,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.ThrottledPartition
 import me.ahoo.wow.runtime.subscription.retryForever
 import me.ahoo.wow.runtime.wait.SignalSender
+import me.ahoo.wow.runtime.withBoundedLock
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
@@ -470,14 +471,9 @@ class TopicSubscriptions internal constructor(
      */
     internal suspend fun stepOut(bound: Duration) {
         steppedOut = true
-        val locked = withTimeoutOrNull(bound) { lifecycle.lock() } != null
-        try {
+        lifecycle.withBoundedLock(bound) {
             withTimeoutOrNull(bound) { joining?.cancelAndJoin() }
             running?.ownership?.stepOut(bound)
-        } finally {
-            if (locked) {
-                lifecycle.unlock()
-            }
         }
     }
 
