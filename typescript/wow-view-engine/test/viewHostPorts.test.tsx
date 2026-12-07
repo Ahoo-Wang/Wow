@@ -239,9 +239,10 @@ describe('the router port: every way off through the route of its resource', () 
       '_blank',
       'noopener,noreferrer',
     );
-    // `//host` is another site too, not a path.
+    // `//host` is scheme-relative: refused by `isSafeContentUrl` (#8349).
     act(() => go.value?.({ kind: 'url', url: '//example.com/y' }));
-    expect(opened).toHaveBeenCalledTimes(2);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(at().pathname).toBe('/help');
     act(() =>
       go.value?.({
         kind: 'dashboard',

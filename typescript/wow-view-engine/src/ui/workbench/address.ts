@@ -29,6 +29,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { isSafeContentUrl } from '../../dashboard/index.js';
 import {
   isViewStoreError,
   parseSystemInstanceId,
@@ -112,8 +113,8 @@ function isOwnPath(url: string): boolean {
 
 /**
  * The router's handling of a way off: a route goes there with what the
- * page opens with, a path of the host's own goes there, another site opens
- * apart, and a target the host bound no route for goes nowhere.
+ * page opens with, a safe path of the host's own goes there, another safe
+ * site opens apart, and an unsafe URL or unbound target goes nowhere.
  */
 export function routerNavigate(
   router: () => ViewRouter,
@@ -121,6 +122,7 @@ export function routerNavigate(
   return to => {
     if (to.kind === 'route') router().go(to.path, { state: to.state });
     else if (to.kind === 'url') {
+      if (!isSafeContentUrl(to.url)) return;
       if (isOwnPath(to.url)) router().go(to.url);
       else window.open(to.url, '_blank', 'noopener,noreferrer');
     }

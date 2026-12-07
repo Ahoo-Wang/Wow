@@ -38,6 +38,7 @@ import {
   type ViewDestination,
 } from '../src/ui/index.js';
 import { resolveNavigation } from '../src/testing/index.js';
+import { routerNavigate } from '../src/ui/workbench/address.js';
 import {
   ordersDefinition,
   overviewDefinition,
@@ -552,5 +553,46 @@ describe('a binding that names no registered definition (R2-102)', () => {
         params: { id: 'order' },
       },
     ]);
+  });
+});
+
+describe('routerNavigate URL safety (#8349)', () => {
+  it('opens safe URLs and refuses unsafe URLs in defense in depth', () => {
+    const go = vi.fn();
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const navigate = routerNavigate(() => ({
+      location: { pathname: '/', search: '', state: null },
+      go,
+      replace: vi.fn(),
+    }));
+
+    try {
+      navigate({ kind: 'url', url: '/orders/1' });
+      expect(go).toHaveBeenCalledWith('/orders/1');
+      expect(open).not.toHaveBeenCalled();
+
+      navigate({ kind: 'url', url: 'https://example.com/report' });
+      expect(open).toHaveBeenCalledWith(
+        'https://example.com/report',
+        '_blank',
+        'noopener,noreferrer',
+      );
+
+      go.mockClear();
+      open.mockClear();
+      for (const unsafe of [
+        'javascript:alert(1)',
+        '//evil.example/steal',
+        'data:text/html,<script>',
+        '/orders\n1',
+        '  ',
+      ]) {
+        navigate({ kind: 'url', url: unsafe });
+      }
+      expect(go).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
   });
 });
