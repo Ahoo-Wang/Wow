@@ -93,6 +93,22 @@ class PeerSourcesTest {
     }
 
     @Test
+    fun `an unheld definition referencing a resolved event schema keeps that schema so no ref dangles (#7798)`() {
+        val manifest = service("ordering.OrderPaid").copyWith(
+            defs = mapOf(
+                "payment.Other" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("paid" to Manifest.refSchema("ordering.OrderPaid")),
+                ),
+                "ordering.OrderPaid" to mapOf("type" to "object"),
+            ),
+        )
+        val resolved = PeerSources.resolve(manifest, listOf(ordering))
+        resolved.defs.keys.assert().containsExactlyInAnyOrder("payment.Other", "ordering.OrderPaid")
+        resolved.danglingSchemaRefs.assert().isEmpty()
+    }
+
+    @Test
     fun `an event two aggregates list, one no contract lists, or events of two contexts are problems`() {
         assertThrows<ContractException> { PeerSources.resolve(service("ordering.Shared"), listOf(ordering)) }
             .problems.single().assert()

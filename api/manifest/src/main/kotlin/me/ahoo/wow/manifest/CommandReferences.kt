@@ -90,9 +90,7 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
                 )
             },
         )
-        val held = PeerContracts.referenced(manifest.schemaRefs, manifest.defs).keys
-        val holds = PeerContracts.referenced(named.schemaRefs, manifest.defs).keys
-        return named.copyWith(defs = manifest.defs.filterKeys { it !in held || it in holds })
+        return named.copyWith(defs = PeerContracts.pruneUnusedDefs(manifest, named))
     }
 
     /** [references] with each named where it has a name, distinct and sorted again; itself when none has. */

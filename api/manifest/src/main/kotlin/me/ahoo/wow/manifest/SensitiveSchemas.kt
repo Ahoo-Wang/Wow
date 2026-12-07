@@ -90,16 +90,16 @@ object SensitiveSchemas {
      * The keys that hold values and no schema, whatever they hold: an example, a default, a constant, and the names a
      * `dependentRequired` lists.
      */
-    private val VALUES = setOf("const", "enum", "default", "examples", "dependentRequired")
+    private val VALUES = setOf("const", "enum", "default", "examples", "example", "dependentRequired")
 
     /** The references no walk follows; a `$ref` that is not `#/$defs/<key>` is one too. */
     private val UNFOLLOWED = setOf("\$dynamicRef", "\$recursiveRef")
 
     /** The keywords that hold a reference: `$ref`, and those no walk follows (a Manifest's check counts each). */
-    internal val REFERENCES: Set<String> = setOf(REF) + UNFOLLOWED
+    val REFERENCES: Set<String> = setOf(REF) + UNFOLLOWED
 
     /** The keys whose object maps names, not keywords, to schemas. */
-    private val NAMED = setOf(
+    val NAMED: Set<String> = setOf(
         PROPERTIES,
         "patternProperties",
         "dependentSchemas",

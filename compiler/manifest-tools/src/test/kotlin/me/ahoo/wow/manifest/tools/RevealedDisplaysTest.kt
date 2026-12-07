@@ -63,8 +63,12 @@ class RevealedDisplaysTest {
         // In the state, in an event's body, and through a reference to a value type.
         RevealedDisplays.problems(contract(objectOf("phone" to level("display")), objectOf())).assert().isEmpty()
         RevealedDisplays.problems(contract(objectOf(), objectOf("phone" to level("display")))).assert().isEmpty()
-        val referring = objectOf("phones" to mapOf("type" to "array", "items" to Manifest.schemaRef("shop.Phone")))
+        val referring = objectOf("phones" to mapOf("type" to "array", "items" to Manifest.refSchema("shop.Phone")))
         RevealedDisplays.problems(contract(objectOf(), referring, extra = mapOf("shop.Phone" to level("display"))))
+            .assert().isEmpty()
+        // A property named like a value-holding keyword still counts as a real property schema.
+        val namedDefault = objectOf("default" to Manifest.refSchema("shop.Phone"))
+        RevealedDisplays.problems(contract(namedDefault, objectOf(), extra = mapOf("shop.Phone" to level("display"))))
             .assert().isEmpty()
         // Through the alternatives of a union, past the keywords of other values: lists, numbers, booleans.
         val union = objectOf(
@@ -91,8 +95,39 @@ class RevealedDisplaysTest {
         RevealedDisplays.problems(contract(objectOf("phone" to level("display")), objectOf(), stateless)).single()
             .assert().contains("its published events hold (its state is not published) no DISPLAY value")
         // A reference that cycles back is followed once.
-        val cyclic = objectOf("next" to Manifest.schemaRef("shop.Card"))
+        val cyclic = objectOf("next" to Manifest.refSchema("shop.Card"))
         RevealedDisplays.problems(contract(cyclic, objectOf())).assert().hasSize(1)
+        // A bare string, a reference inside a value keyword, or an x-wow-sensitive inside a value never counts (#7798).
+        val extra = mapOf("shop.Phone" to level("display"))
+        listOf(
+            objectOf("phones" to mapOf("type" to "array", "items" to Manifest.schemaRef("shop.Phone"))),
+            objectOf("kind" to mapOf("type" to "string", "const" to Manifest.schemaRef("shop.Phone"))),
+            objectOf("note" to mapOf("type" to "string", "examples" to listOf(Manifest.schemaRef("shop.Phone")))),
+            objectOf("fallback" to mapOf("type" to "object", "default" to Manifest.refSchema("shop.Phone"))),
+            objectOf("meta" to mapOf("type" to "object", "default" to level("display"))),
+        ).forEach { schema ->
+            RevealedDisplays.problems(contract(schema, objectOf(), extra = extra)).assert()
+                .describedAs(schema.toString())
+                .hasSize(1)
+        }
+        // Non-local refs and refs absent from $defs never match a DISPLAY value.
+        val nonLocal = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    name = "shop",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            name = "card",
+                            state = StateManifest("https://example.com/card.json"),
+                            events = listOf(EventManifest("CardIssued", schema = Manifest.schemaRef("shop.Missing"))),
+                        ),
+                    ),
+                    published = listOf(PublishedManifest("card", "wow.shop.card.state", revealsDisplay = true)),
+                ),
+            ),
+            defs = emptyMap(),
+        )
+        RevealedDisplays.problems(nonLocal).assert().hasSize(1)
     }
 
     @Test

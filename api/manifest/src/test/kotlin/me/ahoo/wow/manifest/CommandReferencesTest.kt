@@ -331,4 +331,40 @@ class CommandReferencesTest {
         resolved.defs.keys.assert().containsExactlyInAnyOrder("ordering.api.RunJob", "ordering.api.StopJob")
         resolved.danglingSchemaRefs.assert().isEmpty()
     }
+
+    @Test
+    fun `an unheld definition referencing a resolved command keeps the referenced definition so no ref dangles (#7798)`() {
+        val reserve = ref("inventory.api.ReserveStock")
+        val service = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "ordering",
+                    subscriptions = listOf(
+                        SubscriptionManifest(
+                            name = "OrderSaga.onCreated",
+                            kind = SubscriptionKind.SAGA,
+                            source = SubscriptionSource("ordering", listOf("order")),
+                            function = FunctionManifest(FunctionKind.SAGA, "ordering", "OrderSaga", "onCreated"),
+                            derives = listOf(reserve),
+                        ),
+                    ),
+                ),
+            ),
+            defs = mapOf(
+                "ordering.api.Other" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("target" to Manifest.refSchema("inventory.api.ReserveStock")),
+                ),
+                "inventory.api.ReserveStock" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("line" to Manifest.refSchema("inventory.api.Line")),
+                ),
+                "inventory.api.Line" to mapOf("type" to "object"),
+            ),
+        )
+        val resolved = resolve(service, listOf(inventory))
+        resolved.defs.keys.assert()
+            .containsExactlyInAnyOrder("ordering.api.Other", "inventory.api.ReserveStock", "inventory.api.Line")
+        resolved.danglingSchemaRefs.assert().isEmpty()
+    }
 }

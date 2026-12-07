@@ -91,6 +91,78 @@ describe('references', () => {
         }),
       ).toEqual([]);
     });
+
+    it('skips $ref objects inside value-holding keywords while still checking properties named like keywords (#7798)', () => {
+      const missingRef = { $ref: '#/components/schemas/Missing' };
+      expect(
+        findDanglingReferences({
+          paths: {
+            '/a': {
+              post: {
+                requestBody: {
+                  content: {
+                    'application/json': {
+                      schema: {
+                        type: 'object',
+                        default: missingRef,
+                        const: missingRef,
+                        enum: [missingRef],
+                        examples: [missingRef],
+                        example: missingRef,
+                        'x-wow-note': missingRef,
+                        properties: {
+                          $ref: { type: 'string' },
+                        },
+                      },
+                      example: missingRef,
+                      examples: {
+                        literal: { value: missingRef },
+                        danglingExample: {
+                          $ref: '#/components/examples/MissingExample',
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          components: {
+            examples: {},
+            schemas: {
+              Holder: {
+                type: 'object',
+                default: missingRef,
+                const: missingRef,
+                enum: [missingRef],
+                examples: [missingRef],
+                example: missingRef,
+                dependentRequired: { a: [missingRef] },
+                'x-wow-meta': missingRef,
+                properties: {
+                  default: missingRef,
+                  enum: { $ref: '#/components/schemas/MissingInEnumProp' },
+                },
+              },
+            },
+          },
+        }),
+      ).toEqual([
+        {
+          ref: '#/components/examples/MissingExample',
+          location:
+            '/paths/~1a/post/requestBody/content/application~1json/examples/danglingExample',
+        },
+        {
+          ref: '#/components/schemas/Missing',
+          location: '/components/schemas/Holder/properties/default',
+        },
+        {
+          ref: '#/components/schemas/MissingInEnumProp',
+          location: '/components/schemas/Holder/properties/enum',
+        },
+      ]);
+    });
   });
 
   describe('resolveLocalPointer', () => {

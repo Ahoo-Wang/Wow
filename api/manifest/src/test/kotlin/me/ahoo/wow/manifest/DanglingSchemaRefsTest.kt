@@ -83,19 +83,18 @@ class DanglingSchemaRefsTest {
     }
 
     @Test
-    fun `a reference keyword below a key that holds values still counts, failing closed`() {
-        // The OpenAPI document and the TypeScript generator read a $ref there as a reference too.
+    fun `a reference keyword below a key that holds values is a value, not a dangling reference (#7798)`() {
         listOf(
             "default" to ref,
             "const" to ref,
             "enum" to listOf("open", ref),
             "examples" to listOf(ref),
+            "example" to ref,
             "x-wow-alias" to listOf(ref),
             "dependentRequired" to mapOf("code" to listOf(ref)),
         ).filter { (key, value) ->
             val code = mapOf("type" to "string", key to value)
-            holding(mapOf("type" to "object", "properties" to mapOf("code" to code))).danglingSchemaRefs !=
-                listOf(missing)
+            holding(mapOf("type" to "object", "properties" to mapOf("code" to code))).danglingSchemaRefs.isNotEmpty()
         }.assert().isEmpty()
     }
 

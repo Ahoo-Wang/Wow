@@ -82,4 +82,77 @@ class SchemaComponentsTest {
                 mapOf(strict to "a.Box_java.lang.String_", nullable to "a.Box_java.lang.String__")
             )
     }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `value keywords keep literal ref objects verbatim while properties named like keywords still rewrite (#7798)`() {
+        val rawRef = Manifest.refSchema("a.Target")
+        val target = mapOf("type" to "object")
+        val payload = mapOf(
+            "type" to "object",
+            "default" to rawRef,
+            "const" to rawRef,
+            "enum" to listOf(rawRef),
+            "examples" to listOf(rawRef),
+            "example" to rawRef,
+            "x-wow-note" to rawRef,
+            "dependencies" to listOf("a"),
+            "properties" to mapOf(
+                "default" to rawRef,
+                "enum" to mapOf("type" to "object", "properties" to mapOf("nested" to rawRef)),
+            ),
+        )
+        val components = SchemaComponents(mapOf("a.Payload" to payload, "a.Target" to target), emptySet())
+        val rewritten = components.schemas.getValue("a.Payload") as Map<String, Any?>
+        rewritten["default"].assert().isEqualTo(rawRef)
+        rewritten["const"].assert().isEqualTo(rawRef)
+        rewritten["enum"].assert().isEqualTo(listOf(rawRef))
+        rewritten["examples"].assert().isEqualTo(listOf(rawRef))
+        rewritten["example"].assert().isEqualTo(rawRef)
+        rewritten["x-wow-note"].assert().isEqualTo(rawRef)
+        rewritten["dependencies"].assert().isEqualTo(listOf("a"))
+        val props = rewritten["properties"] as Map<String, Any?>
+        props["default"].assert().isEqualTo(ref("schemas", "a.Target"))
+        val enumProps = (props["enum"] as Map<String, Any?>)["properties"] as Map<String, Any?>
+        enumProps["nested"].assert().isEqualTo(ref("schemas", "a.Target"))
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `input tracking follows properties named enum or const and ignores readOnly or refs inside values (#7798)`() {
+        val rawRef = Manifest.refSchema("a.Target")
+        val target = mapOf(
+            "type" to "object",
+            "properties" to mapOf("computed" to mapOf("type" to "string", "readOnly" to true)),
+            "required" to listOf("computed"),
+        )
+        val payload = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "default" to rawRef,
+                "enum" to mapOf("type" to "object", "properties" to mapOf("nested" to rawRef)),
+                "const" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf("onlyRead" to mapOf("type" to "string", "readOnly" to true)),
+                    "required" to listOf("onlyRead"),
+                ),
+            ),
+        )
+        val valueOnly = mapOf(
+            "type" to "object",
+            "default" to mapOf("properties" to mapOf("fake" to mapOf("type" to "string", "readOnly" to true))),
+            "const" to rawRef,
+            "properties" to mapOf("name" to mapOf("type" to "string")),
+        )
+        val components = SchemaComponents(
+            defs = mapOf("a.Payload" to payload, "a.ValueOnly" to valueOnly, "a.Target" to target),
+            reserved = emptySet(),
+            inputRoots = setOf("a.Payload", "a.ValueOnly"),
+        )
+        components.inputs.keys.assert().containsExactlyInAnyOrder("a.Payload", "a.Target")
+        val payloadInput = components.schemas.getValue("a.PayloadInput") as Map<String, Any?>
+        val inputProps = payloadInput["properties"] as Map<String, Any?>
+        inputProps["default"].assert().isEqualTo(ref("schemas", "a.TargetInput"))
+        (inputProps["const"] as Map<String, Any?>).assert().doesNotContainKey("required")
+    }
 }

@@ -29,7 +29,7 @@ class PeerContractsTest {
             context,
             listOf(cart),
             defs = mapOf(
-                "sample.CartState" to mapOf("type" to "object", "\$defs" to mapOf("x" to "#/\$defs/sample.Item")),
+                "sample.CartState" to mapOf("type" to "object", "\$defs" to mapOf("x" to Manifest.refSchema("sample.Item"))),
                 "sample.Item" to mapOf("type" to "object"),
                 "sample.CreateCart" to mapOf("type" to "object"),
                 "sample.Import" to mapOf("type" to "object"),
@@ -118,6 +118,30 @@ class PeerContractsTest {
         // An object of undisclosed structure, and none of the definitions only the state refers to.
         contract.defs["sample.CartState"].assert().isEqualTo(mapOf("type" to "object"))
         contract.defs.keys.assert().containsExactly("sample.CartState", "sample.CreateCart")
+    }
+
+    @Test
+    fun `a withheld state or unreferenced definition named only in values stays out of the contract (#7798)`() {
+        val createCart = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "kind" to mapOf("type" to "string", "const" to Manifest.schemaRef("sample.CartState")),
+                "note" to mapOf("type" to "string", "examples" to listOf(Manifest.schemaRef("sample.Unreferenced"))),
+                "fallback" to mapOf("type" to "object", "default" to Manifest.refSchema("sample.CartState")),
+                "bare" to mapOf("type" to "array", "items" to Manifest.schemaRef("sample.Unreferenced")),
+                "default" to Manifest.refSchema("sample.Item"),
+            ),
+        )
+        val shop = fragment().contexts.single()
+        val stateless = fragment().let { fragment ->
+            fragment.copyWith(
+                contexts = listOf(shop.copyWith(published = shop.published.map { it.copyWith(includeState = false) })),
+                defs = fragment.defs + ("sample.CreateCart" to createCart),
+            )
+        }
+        val contract = PeerContracts.contractOf(listOf(stateless))
+        contract.defs["sample.CartState"].assert().isEqualTo(mapOf("type" to "object"))
+        contract.defs.keys.assert().containsExactly("sample.CartState", "sample.CreateCart", "sample.Item")
     }
 
     @Test
