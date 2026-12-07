@@ -32,6 +32,7 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.QueryGateway
 import me.ahoo.wow.query.admission.QueryBulkhead
+import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.admission.under
 import me.ahoo.wow.query.backend.PositionedRecord
 import me.ahoo.wow.query.backend.QueryBackend
@@ -40,10 +41,13 @@ import me.ahoo.wow.query.backend.QueryBindings
 import me.ahoo.wow.query.descriptor.QueryModelDescriptor
 import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.filter.QueryFilter
+import me.ahoo.wow.query.filter.QueryType
 import me.ahoo.wow.query.observe.QueryObserver
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryPolicy
+import me.ahoo.wow.query.policy.ReadAction
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.query.policy.authorizeOrThrow
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaCatalog
@@ -127,9 +131,20 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
             datasets: QueryDatasets,
             requireServable: (QueryDataset) -> Unit = {},
             create: (QueryDataset) -> DatasetQueryGateway,
+        ): DatasetQueryGateways = build(datasets, requireServable, ReadAuthorizer.ALLOW_ALL, create)
+
+        private fun build(
+            datasets: QueryDatasets,
+            requireServable: (QueryDataset) -> Unit,
+            authorizer: ReadAuthorizer,
+            create: (QueryDataset) -> DatasetQueryGateway,
         ): DatasetQueryGateways {
             val served = { dataset: QueryDataset ->
-                if (dataset.unavailable == null) create(dataset) else UnavailableDatasetQueryGateway(dataset)
+                if (dataset.unavailable == null) {
+                    create(dataset)
+                } else {
+                    UnavailableDatasetQueryGateway(dataset, authorizer)
+                }
             }
             datasets.all.forEach(requireServable)
             val gateways = DatasetQueryGateways(datasets.all.map(served))
@@ -171,7 +186,7 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
             entryPolicy: QueryEntryPolicy = QueryEntryPolicy.DEFAULT,
             bulkhead: (AggregateType) -> QueryBulkhead? = { null },
             authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
-        ): DatasetQueryGateways = of(datasets, requireServable = { bindings.served(it) }) { dataset ->
+        ): DatasetQueryGateways = build(datasets, requireServable = { bindings.served(it) }, authorizer) { dataset ->
             DefaultDatasetQueryGateway(
                 dataset = dataset,
                 backend = bindings.served(dataset).backend.under(bulkhead(dataset.name)),
@@ -188,38 +203,63 @@ class DatasetQueryGateways(gateways: Collection<DatasetQueryGateway>) {
 
 /**
  * The gateway of a dataset that cannot be queried now ([QueryDataset.unavailable]): every query and the descriptor
- * fail with a [QueryDatasetUnavailableException], before anything reads its table.
+ * check the caller's subject and [authorizer] first (so an unauthorized caller learns nothing of the dataset's state),
+ * then fail with a [QueryDatasetUnavailableException], before anything reads its table.
  */
 @ExperimentalWowApi
-internal class UnavailableDatasetQueryGateway(override val dataset: QueryDataset) : DatasetQueryGateway {
+internal class UnavailableDatasetQueryGateway(
+    override val dataset: QueryDataset,
+    private val authorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
+) : DatasetQueryGateway {
     override val aggregateType: AggregateType get() = dataset.name
     override val entryPolicy: QueryEntryPolicy get() = QueryEntryPolicy.DEFAULT
 
-    private fun unavailable(): Nothing = throw QueryDatasetUnavailableException(
-        dataset.name,
-        checkNotNull(dataset.unavailable)
-    )
+    private suspend fun authorize(operation: QueryType, caller: QueryCaller) {
+        QueryTargets.checkSubject(caller)
+        authorizer.authorizeOrThrow(caller) {
+            ReadAction(aggregateType, QueryModel.DATASET, operation, caller.entry, caller.vouched)
+        }
+    }
 
-    override suspend fun single(query: SingleQuery, caller: QueryCaller): ObjectNode? = unavailable()
+    private suspend fun unavailable(operation: QueryType, caller: QueryCaller): QueryDatasetUnavailableException {
+        authorize(operation, caller)
+        return QueryDatasetUnavailableException(dataset.name, checkNotNull(dataset.unavailable))
+    }
 
-    override fun list(query: ListQuery, caller: QueryCaller): Flow<ObjectNode> = flow { unavailable() }
+    override suspend fun single(query: SingleQuery, caller: QueryCaller): ObjectNode? =
+        throw unavailable(QueryType.SINGLE, caller)
+
+    override fun list(query: ListQuery, caller: QueryCaller): Flow<ObjectNode> = flow {
+        throw unavailable(QueryType.LIST, caller)
+    }
+
+    override suspend fun resumes(query: ListQuery, caller: QueryCaller): Boolean {
+        authorize(QueryType.LIST, caller)
+        return false
+    }
 
     override fun stream(
         query: ListQuery,
         caller: QueryCaller,
         after: String?,
         chunkSize: Int,
-    ): Flow<PositionedRecord> = flow { unavailable() }
+    ): Flow<PositionedRecord> = flow { throw unavailable(QueryType.LIST, caller) }
 
-    override suspend fun paged(query: PagedQuery, caller: QueryCaller): PagedList<ObjectNode> = unavailable()
+    override suspend fun paged(query: PagedQuery, caller: QueryCaller): PagedList<ObjectNode> =
+        throw unavailable(QueryType.PAGED, caller)
 
-    override suspend fun cursor(query: CursorQuery, caller: QueryCaller): CursorPage<ObjectNode> = unavailable()
+    override suspend fun cursor(query: CursorQuery, caller: QueryCaller): CursorPage<ObjectNode> =
+        throw unavailable(QueryType.CURSOR, caller)
 
-    override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult = unavailable()
+    override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult =
+        throw unavailable(QueryType.COUNT, caller)
 
-    override fun aggregate(query: AggregationQuery, caller: QueryCaller): Flow<ObjectNode> = flow { unavailable() }
+    override fun aggregate(query: AggregationQuery, caller: QueryCaller): Flow<ObjectNode> = flow {
+        throw unavailable(QueryType.AGGREGATION, caller)
+    }
 
-    override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor = unavailable()
+    override suspend fun describe(entry: QueryEntry, caller: QueryCaller, defaultListSize: Int?): QueryModelDescriptor =
+        throw unavailable(QueryType.DESCRIBE, caller)
 }
 
 /** The binding of [dataset]; a dataset these bindings do not serve fails with an [IllegalArgumentException]. */

@@ -16,18 +16,28 @@ package me.ahoo.wow.query.policy
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.dataset.QueryDataset
+import me.ahoo.wow.query.dataset.QueryDatasetLineage
+import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.engine.ReadFacade
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.filter.QueryType
+import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.policy.AccessFixtures.MANIFEST
@@ -37,7 +47,9 @@ import me.ahoo.wow.query.policy.AccessFixtures.record
 import me.ahoo.wow.query.policy.AccessFixtures.state
 import me.ahoo.wow.query.policy.AccessFixtures.stream
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.state.StateRead
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -230,4 +242,68 @@ class ReadAuthorizerTest {
         ReadAction.of(NOTE, QueryModel.SNAPSHOT, QueryType.STATE, QueryEntry.HTTP).toString().assert().contains("STATE")
         Caller.ANONYMOUS.app.assert().isNull()
     }
+
+    @Test
+    fun `an unavailable dataset authorizes the caller and checks reserved subjects before refusing as unavailable`(): Unit =
+        runBlocking {
+            fun unavailableDataset(name: AggregateType, reason: String) = QueryDataset.of(name) {
+                tenant("tenant_id")
+                field("tenant_id") { types(QueryValueType.STRING) }
+                lineage(QueryDatasetLineage.NONE)
+                storage(WowJson.mapper.createObjectNode().put("table", name.name))
+            }.withUnavailable(reason)
+
+            val unavailable = unavailableDataset(AggregateType("analytics", "orders"), "rebuilding")
+            val datasets = QueryDatasets(listOf(unavailable))
+            val engine = QueryEngine.Builder(MANIFEST)
+                .datasets(datasets, InMemoryDatasetStorage())
+                .accessPolicies(listOf(AccessFixtures.documents), AccessFixtures::aggregatesOf)
+                .readAuthorizers(listOf(readers))
+                .build()
+            val gateway = checkNotNull(engine.datasets[unavailable.name])
+            val list = ListQuery(MatchAllFilter, limit = 10)
+            val aggregation = AggregationQuery(metrics = listOf(AggregationMetric.Count("n")))
+            val strangerHttp = QueryCaller(stranger.caller, entry = QueryEntry.HTTP, vouched = true)
+            val operations: List<Pair<QueryType, suspend (QueryCaller) -> Unit>> = listOf(
+                QueryType.SINGLE to { gateway.single(SingleQuery(MatchAllFilter), it) },
+                QueryType.LIST to { gateway.list(list, it).toList() },
+                QueryType.LIST to { gateway.resumes(list, it) },
+                QueryType.LIST to { gateway.stream(list, it).toList() },
+                QueryType.PAGED to { gateway.paged(PagedQuery(MatchAllFilter), it) },
+                QueryType.CURSOR to { gateway.cursor(CursorQuery(MatchAllFilter), it) },
+                QueryType.COUNT to { gateway.count(CountQuery(MatchAllFilter), it) },
+                QueryType.AGGREGATION to { gateway.aggregate(aggregation, it).toList() },
+                QueryType.DESCRIBE to { gateway.describe(QueryEntry.HTTP, it) },
+            )
+            // Denied caller gets AUTH_FORBIDDEN (never 503 unavailable) for every operation, including resumes & describe.
+            operations.forEach { (_, run) ->
+                refused { run(strangerHttp) }.errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            }
+            asked.map { it.second }.assert().containsExactlyElementsOf(
+                operations.map { (op, _) ->
+                    ReadAction.of(unavailable.name, QueryModel.DATASET, op, QueryEntry.HTTP, vouched = true)
+                },
+            )
+            // Reserved non-service subject is refused before ReadAuthorizer is even asked.
+            val beforeReserved = asked.size
+            val spoofed = QueryCaller(Caller.of(subject = "service:fake"), entry = QueryEntry.HTTP)
+            refused { gateway.count(CountQuery(MatchAllFilter), spoofed) }
+                .errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            refused { gateway.resumes(list, spoofed) }
+                .errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            asked.size.assert().isEqualTo(beforeReserved)
+            // Authorized caller and trusted in-process caller see unavailable (and resumes == false).
+            val readerHttp = QueryCaller(reader.caller, entry = QueryEntry.HTTP)
+            gateway.resumes(list, readerHttp).assert().isFalse()
+            gateway.resumes(list, QueryCaller.IN_PROCESS).assert().isFalse()
+            operations.filterIndexed { index, _ -> index != 2 }.forEach { (_, run) ->
+                assertThrows<QueryDatasetUnavailableException> { runBlocking { run(readerHttp) } }
+                assertThrows<QueryDatasetUnavailableException> { runBlocking { run(QueryCaller.IN_PROCESS) } }
+            }
+            // Dynamically added unavailable dataset also enforces the authorizer.
+            val dynamic = unavailableDataset(AggregateType("analytics", "invoices"), "migrating")
+            datasets.put(dynamic)
+            refused { checkNotNull(engine.datasets[dynamic.name]).describe(QueryEntry.HTTP, strangerHttp) }
+                .errorCode.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        }
 }
