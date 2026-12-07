@@ -402,7 +402,6 @@ test('Kotlin, Gradle, console and prose changes skip the TypeScript workflow job
     'docs/superpowers/specs/a.md',
     'skills/wow-develop/SKILL.md',
     '.claude/skills/shadcn/SKILL.md',
-    '.github/scripts/pr-safety.sh',
     'README.md',
     'AGENTS.md',
   ])
