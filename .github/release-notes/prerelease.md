@@ -1,6 +1,6 @@
 <!--
 The notes of a 10.x pre-release (R.1, D217). package-deploy.yml creates the GitHub pre-release of the tag with this
-body when none exists, replacing VERSION; edit the "What is in it" section afterwards. Keep the three warnings.
+body when none exists, replacing VERSION and NPM_DIST_TAG; edit the "What is in it" section afterwards. Keep the three warnings.
 -->
 
 > [!WARNING]
@@ -18,7 +18,7 @@ body when none exists, replacing VERSION; edit the "What is in it" section after
   constrains every published module (`wow-api`, `wow-kernel`, `wow-runtime`, `wow-spring-boot`, `wow-postgres`,
   `wow-mongo`, `wow-kafka`, `wow-test`, `wow-tck`, …); the Gradle plugins are `id("me.ahoo.wow")`, `id("me.ahoo.wow.api")` and `id("me.ahoo.wow.service")` of `version "VERSION"`,
   resolved from Maven Central (add `mavenCentral()` to `pluginManagement.repositories`).
-- **npm**, under the `alpha` (or `beta`) dist-tag, never `latest`: `npm install @ahoo-wang/wow-client@VERSION`,
+- **npm**, under the `NPM_DIST_TAG` dist-tag, never `latest`: `npm install @ahoo-wang/wow-client@VERSION`,
   `@ahoo-wang/wow-generator`, `@ahoo-wang/wow-view-engine`, `@ahoo-wang/wow-view-store`, `@ahoo-wang/wow-react`; the
   package roots are Wow 10.
 - **Docker**, tag `VERSION` only, never `latest`, pushed by `image-deploy.yml`: `ahoowang/wow-ops-server`,

@@ -9,6 +9,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT } from './project-version.mjs';
 import {
+  fetchBreakingPullRequests,
+  fetchJson,
   fetchPages,
   isBreaking,
   isBreakingCommit,
@@ -332,14 +334,112 @@ test('an x.Y.0 release names every breaking pull request in its notes', () => {
   );
 });
 
-test('admission reads the breaking-change label and the release notes of the tag', () => {
+test('admission reads the breaking-change label via the uncapped REST issues endpoint and reads release notes with 5xx retry', () => {
   const script = readFileSync(
     join(ROOT, '.github/scripts/release-admission.mjs'),
     'utf8',
   );
-  assert.match(script, /label:breaking-change/);
-  assert.match(script, /releases\/tags\//);
+  assert.match(script, /labels=breaking-change/);
+  assert.doesNotMatch(script, /search\/issues/);
+  assert.match(
+    script,
+    /fetchJson\(`repos\/\$\{repo\}\/releases\/tags\/\$\{tag\}`\)/,
+  );
   assert.match(script, /firstParent: true/);
+});
+
+test('fetchBreakingPullRequests paginates the uncapped REST issues endpoint and keeps only merged PRs', async () => {
+  const seen = [];
+  const breaking = await fetchBreakingPullRequests(
+    'Ahoo-Wang/Wow',
+    '2026-03-14',
+    {
+      pages: async path => {
+        seen.push(path);
+        return [
+          [
+            // Regular issue with breaking-change label: ignored.
+            { number: 100 },
+            // Closed but unmerged PR: ignored.
+            { number: 101, pull_request: { merged_at: null } },
+            // Merged PR: included.
+            {
+              number: 102,
+              pull_request: { merged_at: '2026-03-15T10:00:00Z' },
+            },
+          ],
+          [
+            {
+              number: 103,
+              pull_request: { merged_at: '2026-03-16T12:00:00Z' },
+            },
+          ],
+        ];
+      },
+    },
+  );
+  assert.deepEqual(seen, [
+    'repos/Ahoo-Wang/Wow/issues?state=closed&labels=breaking-change&since=2026-03-14T00%3A00%3A00Z&per_page=100',
+  ]);
+  assert.deepEqual(
+    [...breaking].sort((a, b) => a - b),
+    [102, 103],
+  );
+
+  // Preserves an explicit ISO-8601 timestamp without appending a second T00:00:00Z.
+  const isoSeen = [];
+  await fetchBreakingPullRequests('Ahoo-Wang/Wow', '2026-03-14T08:00:00Z', {
+    pages: async path => {
+      isoSeen.push(path);
+      return [[]];
+    },
+  });
+  assert.deepEqual(isoSeen, [
+    'repos/Ahoo-Wang/Wow/issues?state=closed&labels=breaking-change&since=2026-03-14T08%3A00%3A00Z&per_page=100',
+  ]);
+});
+
+test('fetchJson retries transient HTTP 5xx and stops immediately on HTTP 404', async () => {
+  let attempts = 0;
+  const delays = [];
+  const payload = await fetchJson('repos/o/r/releases/tags/v10.0.0', {
+    exec: () => {
+      attempts++;
+      if (attempts === 1) {
+        const error = new Error('Command failed');
+        error.stderr = 'gh: Bad Gateway (HTTP 502)';
+        throw error;
+      }
+      return JSON.stringify({ body: '## Breaking\n- #102' });
+    },
+    sleep: async ms => {
+      delays.push(ms);
+    },
+    log: () => {},
+    baseDelayMs: 250,
+  });
+  assert.deepEqual(payload, { body: '## Breaking\n- #102' });
+  assert.equal(attempts, 2);
+  assert.deepEqual(delays, [250]);
+
+  let notFoundAttempts = 0;
+  await assert.rejects(
+    () =>
+      fetchJson('repos/o/r/releases/tags/v10.0.0', {
+        exec: () => {
+          notFoundAttempts++;
+          const error = new Error('Command failed');
+          error.stderr = 'gh: Not Found (HTTP 404)';
+          throw error;
+        },
+        sleep: async () => {
+          throw new Error('404 must not sleep');
+        },
+        log: () => {},
+      }),
+    /Command failed/,
+  );
+  assert.equal(notFoundAttempts, 1);
 });
 
 test('actions/runs/<id>/jobs uses a smaller page size to avoid GitHub 502 gateway timeouts (#8296)', () => {

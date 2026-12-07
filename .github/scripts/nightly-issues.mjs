@@ -268,15 +268,30 @@ async function reportRun({ client, repository, run, dryRun, log }) {
   return step;
 }
 
+/**
+ * Page size for `actions/runs/<id>/attempts/<n>/jobs`: `per_page=100` straddles
+ * GitHub's ~10s API gateway timeout on 66-job CI runs and intermittently fails
+ * with HTTP 502; `per_page=30` stays well within it (#8296).
+ */
+export const JOBS_PER_PAGE = 30;
+
 /** The URL of the next page in a `Link` header, or null. */
 export function nextPage(link) {
   return /<([^>]+)>;\s*rel="next"/.exec(link ?? '')?.[1] ?? null;
 }
 
 /** GitHub's REST API for one repository, through `fetch`. */
-export function githubClient({ repository, token, request = fetch }) {
+export function githubClient({
+  repository,
+  token,
+  request = fetch,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  maxAttempts = 4,
+  baseDelayMs = 1000,
+  log = message => console.warn(message),
+}) {
   const base = `https://api.github.com/repos/${repository}`;
-  const call = (method, path, body) =>
+  const send = (method, path, body) =>
     request(path.startsWith('https://') ? path : `${base}${path}`, {
       method,
       headers: {
@@ -288,6 +303,24 @@ export function githubClient({ repository, token, request = fetch }) {
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(20_000),
     });
+  const call = async (method, path, body) => {
+    for (let attempt = 1; ; attempt++) {
+      const response = await send(method, path, body);
+      if (
+        method !== 'GET' ||
+        response.status < 500 ||
+        response.status >= 600 ||
+        attempt >= maxAttempts
+      ) {
+        return response;
+      }
+      const delayMs = baseDelayMs * 2 ** (attempt - 1);
+      log(
+        `${method} ${path} failed with HTTP ${response.status} (attempt ${attempt}/${maxAttempts}); retrying in ${delayMs}ms`,
+      );
+      await sleep(delayMs);
+    }
+  };
   const ok = async (response, method, path) => {
     if (!response.ok)
       throw new Error(
@@ -316,7 +349,7 @@ export function githubClient({ repository, token, request = fetch }) {
       ),
     jobs: (id, attempt) =>
       pages(
-        `/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`,
+        `/actions/runs/${id}/attempts/${attempt}/jobs?per_page=${JOBS_PER_PAGE}`,
         page => page.jobs,
       ),
     issues: () => pages(`/issues?labels=${LABEL}&state=open&per_page=100`),

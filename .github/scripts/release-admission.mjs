@@ -82,14 +82,17 @@ const defaultExecPages = path =>
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
-/**
- * Reads all JSON pages of `path` via `gh api --paginate --slurp`, retrying
- * transient HTTP 5xx errors with exponential backoff up to `maxAttempts` (#8296).
- */
-export async function fetchPages(
+const defaultExecJson = path =>
+  execFileSync('gh', ['api', path], {
+    encoding: 'utf8',
+    maxBuffer: 20 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+async function retryOnServerError(
   path,
+  run,
   {
-    exec = defaultExecPages,
     sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
     maxAttempts = 4,
     baseDelayMs = 1000,
@@ -98,7 +101,7 @@ export async function fetchPages(
 ) {
   for (let attempt = 1; ; attempt++) {
     try {
-      return JSON.parse(exec(path));
+      return JSON.parse(run(path));
     } catch (error) {
       if (!isTransientServerError(error) || attempt >= maxAttempts) throw error;
       const delayMs = baseDelayMs * 2 ** (attempt - 1);
@@ -108,6 +111,50 @@ export async function fetchPages(
       await sleep(delayMs);
     }
   }
+}
+
+/**
+ * Reads all JSON pages of `path` via `gh api --paginate --slurp`, retrying
+ * transient HTTP 5xx errors with exponential backoff up to `maxAttempts` (#8296).
+ */
+export async function fetchPages(
+  path,
+  { exec = defaultExecPages, ...retry } = {},
+) {
+  return retryOnServerError(path, exec, retry);
+}
+
+/**
+ * Reads one JSON payload from `path` via `gh api`, retrying transient HTTP 5xx
+ * errors with exponential backoff up to `maxAttempts`.
+ */
+export async function fetchJson(
+  path,
+  { exec = defaultExecJson, ...retry } = {},
+) {
+  return retryOnServerError(path, exec, retry);
+}
+
+/**
+ * Returns the numbers of merged pull requests carrying `breaking-change` updated
+ * on or after `since` (YYYY-MM-DD or ISO-8601 timestamp). Uses the uncapped REST
+ * issues endpoint rather than the Search API (which caps at 1,000 results).
+ */
+export async function fetchBreakingPullRequests(
+  repo,
+  since,
+  { pages = fetchPages } = {},
+) {
+  const sinceIso = since.includes('T') ? since : `${since}T00:00:00Z`;
+  const path =
+    `repos/${repo}/issues?state=closed&labels=breaking-change` +
+    `&since=${encodeURIComponent(sinceIso)}&per_page=100`;
+  const all = (await pages(path)).flat();
+  return new Set(
+    all
+      .filter(item => Boolean(item.pull_request?.merged_at))
+      .map(item => item.number),
+  );
 }
 
 /** Remote branches a release commit may come from. */
@@ -416,31 +463,13 @@ if (
   if (previous) {
     // Merged pull requests labelled breaking-change since the previous
     // release; a squash commit names its pull request in its subject.
-    const since = execFileSync('git', ['log', '-1', '--format=%cs', previous], {
-      encoding: 'utf8',
-    }).trim();
-    const labelled = new Set(
-      JSON.parse(
-        execFileSync(
-          'gh',
-          [
-            'api',
-            '--method',
-            'GET',
-            'search/issues',
-            '-f',
-            `q=repo:${repo} is:pr is:merged label:breaking-change merged:>=${since}`,
-            '-f',
-            'per_page=100',
-            '--paginate',
-            '--slurp',
-          ],
-          { encoding: 'utf8', maxBuffer: 20 * 1024 * 1024 },
-        ),
-      )
-        .flatMap(page => page.items)
-        .map(item => item.number),
-    );
+    const previousCommitDate = execFileSync(
+      'git',
+      ['log', '-1', '--format=%cI', previous],
+      { encoding: 'utf8' },
+    ).trim();
+    const since = `${new Date(previousCommitDate).toISOString().slice(0, 10)}T00:00:00Z`;
+    const labelled = await fetchBreakingPullRequests(repo, since, { pages });
     const breaking = requireBreakingChangesInMinor(
       version,
       commitsSince(previous),
@@ -453,12 +482,7 @@ if (
       const tag = ref.slice('refs/tags/'.length);
       let notes;
       try {
-        notes = JSON.parse(
-          execFileSync('gh', ['api', `repos/${repo}/releases/tags/${tag}`], {
-            encoding: 'utf8',
-            stdio: ['ignore', 'pipe', 'pipe'],
-          }),
-        ).body;
+        notes = (await fetchJson(`repos/${repo}/releases/tags/${tag}`)).body;
       } catch (error) {
         if (!/\b404\b|Not Found/.test(`${error.stderr ?? error.message}`))
           throw error;
