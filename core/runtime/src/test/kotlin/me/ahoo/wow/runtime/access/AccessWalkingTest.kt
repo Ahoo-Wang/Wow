@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.access.AccessStamps
 import me.ahoo.wow.spi.access.AccessWalk
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -223,12 +224,38 @@ class AccessWalkingTest : AccessWalkingFixtures() {
             walking.covers(type, position).assert().isTrue()
             // Known to be below the head read before no walk was found.
             walking.covers(type, position).assert().isTrue()
+            // A stream beyond the read head when no walk is claimed is not covered yet.
+            walking.covers(type, position.copy(sequence = position.sequence + 1)).assert().isFalse()
             // Claimed by another node before this stream: the follower's to stamp.
             log.claim(type, AccessWalk(AccessSchema.of(model), mapOf(position.partition to 0L)), expected = null)
             walking(log).covers(type, position).assert().isFalse()
             // An aggregate without a stream has nothing to stamp.
             walking.stampCurrent(model, type.ref("tenant", "none"), Cause.CATCH_UP).assert().isNull()
         }
+
+    @Test
+    fun `an empty held store claims its walk completed immediately`(): Unit = runBlocking {
+        val log = InMemoryEventLog()
+        var recorded: AccessWalk? = null
+        val emptyHeld = object : EventLog by log, AccessWalks by log {
+            override suspend fun holds(type: AggregateType): Boolean = true
+
+            override suspend fun walk(type: AggregateType): AccessWalk? = recorded
+
+            override suspend fun claim(type: AggregateType, walk: AccessWalk, expected: String?): Boolean {
+                if (recorded?.schema != expected) return false
+                recorded = walk
+                return true
+            }
+        }
+        val walking = walkingOf(emptyHeld)
+        walking.maintain().assert().isFalse()
+        walking.pending(type).assert().isFalse()
+        recorded!!.let {
+            it.completed.assert().isTrue()
+            it.walked.assert().isEqualTo(0L)
+        }
+    }
 
     enum class Tier { GOLD }
 

@@ -41,10 +41,12 @@ internal class AccessWalkClaims(
     private val absent = AbsentTypes()
 
     /**
-     * The types whose walk of this node's schema is completed with nothing walked, that a run saw a member of another
-     * schema serve: the first run that sees none re-claims their walk ([refresh]).
+     * The types whose walk of this node's schema (completed or in-flight, walked or not) a run saw a member of another
+     * schema serve, mapped to that walk's heads: [pending] stays true from the crossing until the second walk completes,
+     * and the first run that sees none left and the crossed walk completed re-claims the walk over the new heads
+     * ([refresh], #7462).
      */
-    private val crossed = ConcurrentHashMap.newKeySet<AggregateType>()
+    private val crossed = ConcurrentHashMap<AggregateType, Map<Int, Long>>()
 
     /** The walk of each type, as this node last read or claimed it. */
     fun walks(): Map<AggregateType, AccessWalk> = walked.toMap()
@@ -58,9 +60,10 @@ internal class AccessWalkClaims(
 
     /**
      * Whether the walk of [type] of this node's access schema is still to complete ([ownWalk]): claimed and not
-     * completed, or not started while the log records another schema's.
+     * completed, not started while the log records another schema's, or crossed by another schema until the second walk
+     * completes.
      */
-    fun pending(type: AggregateType): Boolean = ownWalk(type)?.completed != true
+    fun pending(type: AggregateType): Boolean = ownWalk(type)?.completed != true || crossed.containsKey(type)
 
     /** Updates the cached walk of [type] after advancing or observing a walk claimed elsewhere. */
     fun recorded(type: AggregateType, walk: AccessWalk) {
@@ -91,11 +94,11 @@ internal class AccessWalkClaims(
     }
 
     /**
-     * Reads the walk of each type, claiming it for this node's schema as the class says. A walk of this node's schema
-     * completed with nothing walked, such as the one a store's creation records, is not final while a member of another
-     * schema serves the type: that node may append streams of its schema's attributes. Once a run has seen one, the
-     * first run that sees none re-claims the walk over the log's heads, so it reaches them. It rests on a node of this
-     * schema that saw the other and is still up once it is gone, which a rolling deployment gives.
+     * Reads the walk of each type, claiming it for this node's schema as the class says. Any walk of this node's schema
+     * (completed or in-flight, walked or not) is not final while a member of another schema serves the type: that node
+     * may append streams of its schema's attributes. Once a run has seen one, the type stays [pending] and the first
+     * run that sees none left once the crossed walk has completed re-claims the walk over the log's new heads. It rests
+     * on a node of this schema that saw the other and is still up once it is gone, which a rolling deployment gives.
      */
     suspend fun refresh() {
         var served: Set<String>? = null
@@ -106,32 +109,44 @@ internal class AccessWalkClaims(
             return groups.any { it.startsWith("${type.name}@") && it != membership.servedOf(type, schema) }
         }
         schemas.forEach { (type, schema) ->
-            val walk = walked[type]
+            var walk = walked[type]
+            if (walk == null || walk.schema != schema || !walk.completed) {
+                claim(type, schema)
+                walk = walked[type]
+            }
+            if (walk == null || walk.schema != schema) {
+                return@forEach
+            }
             when {
-                walk == null || walk.schema != schema || !walk.completed -> claim(type, schema)
-                walk.walked != 0L -> Unit
-                mixed(type, schema) -> crossed += type
-                crossed.remove(type) -> reclaim(type, schema)
+                mixed(type, schema) -> crossed.putIfAbsent(type, walk.heads)
+                walk.completed -> crossed[type]?.let { crossedHeads ->
+                    reclaim(type, schema, crossedHeads)
+                }
             }
         }
     }
 
     /**
-     * Claims the walk of [type] for [schema] again over the log's heads, while the log still records it completed with
-     * nothing walked; else takes the one recorded, which another node of [schema] claimed again already.
+     * Claims the walk of [type] for [schema] again over the log's heads, while the log still records [schema]'s walk
+     * completed at [crossedHeads]; else adopts the one recorded, which another node of [schema] claimed again already.
+     * Removes [type] from [crossed] only after the store call succeeds, so a transient failure stays [pending] and
+     * retries on the next run. If zero appends occurred between the first and second walks and a second node checks
+     * after the second walk already completed, it may claim at most one bounded extra walk before clearing [crossed].
      */
-    private suspend fun reclaim(type: AggregateType, schema: String) {
+    private suspend fun reclaim(type: AggregateType, schema: String, crossedHeads: Map<Int, Long>) {
         val walks = checkNotNull(walksOf(type))
         val recorded = walks.walk(type)
-        if (recorded != null && recorded.stampedNothing(schema)) {
+        if (recorded != null && recorded.matchesCrossed(schema, crossedHeads)) {
             record(type, walks, schema, expected = schema)
         } else {
             recorded?.let { walked[type] = it }
         }
+        crossed.remove(type, crossedHeads)
     }
 
-    /** Whether this walk is [schema]'s, completed with nothing walked, as a store's creation records it. */
-    private fun AccessWalk.stampedNothing(schema: String): Boolean = this.schema == schema && completed && walked == 0L
+    /** Whether this walk is [schema]'s, completed at [crossedHeads]. */
+    private fun AccessWalk.matchesCrossed(schema: String, crossedHeads: Map<Int, Long>): Boolean =
+        this.schema == schema && completed && heads == crossedHeads
 
     /** Reads the walk of [type], claiming it for [schema] as the class says. */
     private suspend fun claim(type: AggregateType, schema: String) {
