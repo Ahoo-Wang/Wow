@@ -239,8 +239,11 @@ describe('the router port: every way off through the route of its resource', () 
       '_blank',
       'noopener,noreferrer',
     );
-    // `//host` is scheme-relative: refused by `isSafeContentUrl` (#8349).
+    // `//host` and backslash scheme-relative variants are refused by `isSafeContentUrl` (#8349).
     act(() => go.value?.({ kind: 'url', url: '//example.com/y' }));
+    act(() => go.value?.({ kind: 'url', url: '/\\example.com/y' }));
+    act(() => go.value?.({ kind: 'url', url: '\\/example.com/y' }));
+    act(() => go.value?.({ kind: 'url', url: '\\\\example.com/y' }));
     expect(opened).toHaveBeenCalledTimes(1);
     expect(at().pathname).toBe('/help');
     act(() =>
