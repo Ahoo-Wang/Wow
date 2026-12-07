@@ -39,6 +39,11 @@ import me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder
  *
  * `@Sends(calls)` declares the call: the Manifest lists it, so a wait chain may follow the saga into
  * the ordering context, and the node does not start without the ordering's URL. The saga derives nothing (`Unit`).
+ *
+ * **Pricing simplification:** to keep this example focused on cross-context orchestration, the basket carries the
+ * client-supplied `unitPrice` into `SubmitOrder` without re-reading the catalog's authoritative prices. In
+ * production, resolve or verify authoritative prices from the catalog (such as `POST /eshop-catalog/quotes`) before
+ * creating the order.
  */
 @Saga
 class BasketCheckoutSaga {

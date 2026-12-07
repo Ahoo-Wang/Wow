@@ -60,6 +60,18 @@ class PaymentNode(vararg sources: Class<*>, topics: InMemoryTopics? = null) : Au
         caller = user?.let { Caller.of(subject = it) },
     )
 
+    fun chargebackAs(body: String, caller: Caller): Answer = server.http.post(
+        "/eshop-payment/payment/chargeback-notified",
+        body,
+        caller = caller,
+    )
+
+    fun refundAs(id: String, reason: String, caller: Caller): Answer = server.http.post(
+        "/eshop-payment/payment/$id/refund-payment",
+        """{"reason":"$reason"}""",
+        caller = caller,
+    )
+
     /** The payment [id]'s state; null before it is requested. */
     fun payment(id: String): PaymentStateView? =
         runBlocking { server.queries(Caller.ANONYMOUS).snapshots<PaymentStateView>().state(id)?.state }
@@ -130,6 +142,18 @@ class PaymentTransformationTest {
         unknown.status.assert().isEqualTo(NOT_FOUND)
         unknown.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
         unknown.result!!.transformedFrom!!.command.assert().isEqualTo(CHARGEBACK)
+    }
+
+    @Test
+    fun `a buyer should be refused chargeback callbacks and refunds`() {
+        payment.succeeded("order-buyer-guarded")
+        val alice = Caller.owner("alice")
+        val callback = """{"merchantReference":"order-buyer-guarded","disputeId":"dispute-10","reason":"Fraud"}"""
+
+        payment.chargebackAs(callback, alice).problem!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        payment.refundAs("order-buyer-guarded", "Free refund", alice).problem!!.code.assert()
+            .isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        payment.payment("order-buyer-guarded")!!.status.assert().isEqualTo(PaymentStatus.SUCCEEDED)
     }
 
     @Test

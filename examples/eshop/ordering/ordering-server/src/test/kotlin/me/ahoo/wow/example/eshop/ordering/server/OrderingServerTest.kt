@@ -28,6 +28,7 @@ import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.wire.DevelopmentHeaders
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation
 import me.ahoo.wow.example.eshop.ordering.api.order.ConfirmOrderStock
 import me.ahoo.wow.example.eshop.ordering.api.order.EshopOrderingContract
 import me.ahoo.wow.example.eshop.ordering.api.order.OrderItem
@@ -182,7 +183,7 @@ class OrderingServerTest {
     fun `only an employee should ship a paid order, not its buyer (UI-49)`() {
         val alice = buyer("alice-ships")
         submit("order-shipped", alice)
-        confirm("order-shipped", "mug", "cap", caller = alice)
+        confirm("order-shipped", "mug", "cap", caller = EMPLOYEE)
         runBlocking { orders(alice).wait(PayOrder("p-2", BigDecimal("29.00")), "order-shipped") }
         val refused = assertRejected { orders(alice).wait(ShipOrder, "order-shipped") }
         refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
@@ -190,6 +191,17 @@ class OrderingServerTest {
         order("order-shipped").status.assert().isEqualTo(OrderStatus.PAID)
         runBlocking { orders(EMPLOYEE).wait(ShipOrder, "order-shipped") }
         order("order-shipped").status.assert().isEqualTo(OrderStatus.SHIPPED)
+    }
+
+    @Test
+    fun `a buyer should not send stock validation commands directly`() {
+        val alice = buyer("alice-stock")
+        submit("order-guarded", alice)
+        val awaitRefused = assertRejected { orders(alice).wait(AwaitStockValidation, "order-guarded") }
+        awaitRefused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        val confirmRefused = assertRejected { orders(alice).wait(ConfirmOrderStock("mug"), "order-guarded") }
+        confirmRefused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        order("order-guarded").status.assert().isEqualTo(OrderStatus.AWAITING_VALIDATION)
     }
 
     /**

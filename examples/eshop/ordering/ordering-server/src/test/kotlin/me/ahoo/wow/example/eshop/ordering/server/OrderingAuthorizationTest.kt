@@ -27,6 +27,8 @@ import me.ahoo.wow.api.schedule.EnableJob
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.api.schedule.SetSchedule
+import me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation
+import me.ahoo.wow.example.eshop.ordering.api.order.ConfirmOrderStock
 import me.ahoo.wow.example.eshop.ordering.api.order.ShipOrder
 import me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder
 import me.ahoo.wow.kernel.CommandType
@@ -56,6 +58,10 @@ class OrderingAuthorizationTest {
     /** The commands, by a short name: the domain's, an aggregate's lifecycle and schedule, and the operational ones. */
     private val commands: Map<String, CommandType> = mapOf(
         "submit" to CommandType.of("eshop-ordering.order.SubmitOrder", SubmitOrder::class.java),
+        "await-stock-validation" to
+            CommandType.of("eshop-ordering.order.AwaitStockValidation", AwaitStockValidation::class.java),
+        "confirm-order-stock" to
+            CommandType.of("eshop-ordering.order.ConfirmOrderStock", ConfirmOrderStock::class.java),
         "ship" to CommandType.of("eshop-ordering.order.ShipOrder", ShipOrder::class.java),
         "delete" to CommandType.of(Lifecycle.DELETE_AGGREGATE, DeleteAggregate::class.java),
         "set-schedule" to CommandType.of(Schedules.SET_SCHEDULE, SetSchedule::class.java),
@@ -79,6 +85,8 @@ class OrderingAuthorizationTest {
         allowed().assert().isEqualTo(
             mapOf(
                 "submit" to setOf("buyer", "employee", "service", "anonymous"),
+                "await-stock-validation" to setOf("employee", "service", "anonymous"),
+                "confirm-order-stock" to setOf("employee", "service", "anonymous"),
                 "ship" to setOf("employee", "service", "anonymous"),
                 "delete" to setOf("buyer", "employee", "service", "anonymous"),
                 "set-schedule" to setOf("buyer", "employee", "service", "anonymous"),
