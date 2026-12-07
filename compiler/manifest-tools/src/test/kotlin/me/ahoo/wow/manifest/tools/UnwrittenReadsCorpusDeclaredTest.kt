@@ -45,16 +45,19 @@ class UnwrittenReadsCorpusDeclaredTest {
                 // subclass, as `main` checked a property's type before the subtypes it lists, of the value and of a list's
                 // elements. And a listing of the getter's own type: its object at the getter's own path.
                 Row(UcHoldsBaseListed::class.java, it, listOf("held.base.pin, $BASE", "held.base<UcSub>.pin, $SUB")),
+                Row(UcBaseListedImpl::class.java, it, listOf("base.pin, $BASE", "base<UcSub>.pin, $SUB")),
                 Row(
                     UcHoldsBasesListed::class.java,
                     it,
                     listOf("held.bases[].pin, $BASE", "held.bases[]<UcSub>.pin, $SUB")
                 ),
+                Row(UcBasesListedImpl::class.java, it, listOf("bases[].pin, $BASE", "bases[]<UcSub>.pin, $SUB")),
                 Row(
                     UcHoldsBaseMapListed::class.java,
                     it,
                     listOf("held.bases{}.pin, $BASE", "held.bases{}<UcSub>.pin, $SUB")
                 ),
+                Row(UcBaseMapListedImpl::class.java, it, listOf("bases{}.pin, $BASE", "bases{}<UcSub>.pin, $SUB")),
                 Row(UcHoldsSelfListed::class.java, it, listOf("held.knock.pin, $KNOCK")),
                 // The same of a polymorphic class, whose own object is a branch of its union.
                 Row(
@@ -100,8 +103,20 @@ class UnwrittenReadsCorpusDeclaredTest {
             )
         }
 
+        /** Step 4's rows of [KeptAtMain.UNTYPED_SUBTYPES]: concrete property listings with no type id are not walked. */
+        private val UNTYPED_SUBTYPES: List<Row> = Writer.entries.flatMap {
+            listOf(
+                Row(UcBaseListedImpl::class.java, it, emptyList(), listOf("base.pin, $BASE")),
+                Row(UcBasesListedImpl::class.java, it, emptyList(), listOf("bases[].pin, $BASE")),
+                Row(UcBaseMapListedImpl::class.java, it, emptyList(), listOf("bases{}.pin, $BASE")),
+            )
+        }
+
         /** Step 4's rows: where a mechanism keeps `main`'s answer, the model's answer there. */
-        private val STEP_4: Map<KeptAtMain, List<Row>> = mapOf(KeptAtMain.OWN_DECLARATIONS to OWN_DECLARATIONS)
+        private val STEP_4: Map<KeptAtMain, List<Row>> = mapOf(
+            KeptAtMain.OWN_DECLARATIONS to OWN_DECLARATIONS,
+            KeptAtMain.UNTYPED_SUBTYPES to UNTYPED_SUBTYPES,
+        )
 
         @JvmStatic
         fun rows(): List<Arguments> = UnwrittenReadsModelTest.table(emptyList(), SAME).map { Arguments.of(it) }

@@ -173,8 +173,9 @@ internal object UnwrittenReads {
         DECLARED_VALUES,
 
         /**
-         * Below a concrete class with no type id that lists subtypes (`@JsonSubTypes`), each listed subtype is walked
-         * as this check walked it before, though Jackson neither writes a type id nor reads the subtype.
+         * Below a concrete class with no type id that lists subtypes (`@JsonSubTypes`), or a property listing subtypes
+         * on a concrete type with no type id, each listed subtype is walked as this check walked it before, though
+         * Jackson neither writes a type id nor reads the subtype.
          */
         UNTYPED_SUBTYPES,
     }
@@ -326,8 +327,9 @@ internal object UnwrittenReads {
             // Below the class an abstract type is read as, what the type writes, where [KeptAtMain.OWN_DECLARATIONS]
             // keeps to it.
             val type = declared?.takeIf { KeptAtMain.OWN_DECLARATIONS in kept }
-            if (KeptAtMain.UNTYPED_SUBTYPES in kept && type == null) untypedSubtypesAt(owner, path)
-            placedAt(below, written, path, isPlatform(owner.type.rawClass), type == null)
+            val untyped = KeptAtMain.UNTYPED_SUBTYPES in kept && declared == null
+            if (untyped) untypedSubtypesAt(owner, path)
+            placedAt(below, written, path, isPlatform(owner.type.rawClass), type == null, untyped)
             // The type held from its first entry, a union's as a model's root's: a value of it below is walked no more.
             type?.let { held ->
                 declaredWrites.holding(held) {
@@ -350,6 +352,15 @@ internal object UnwrittenReads {
             declaredWrites.holding(owner.type) {
                 subtypes.forEach { listedAt(owner.type, it, path, fixed = false) }
             }
+        }
+
+        /** Whether [node], or the content of any containers/references it wraps, is a union. */
+        private fun isUnionContent(node: Node): Boolean = when (node) {
+            is Node.Union -> true
+            is Node.Array -> isUnionContent(node.element)
+            is Node.Map -> isUnionContent(node.value)
+            is Node.Reference -> isUnionContent(node.content)
+            else -> false
         }
 
         /**
@@ -375,12 +386,27 @@ internal object UnwrittenReads {
          * class an abstract type is read as, where what the type writes is walked instead, an unwrapped value's
          * properties in their place included).
          */
+        /**
+         * Subtypes a property of [written] lists itself (`@JsonSubTypes`) on a concrete type with no type id
+         * ([KeptAtMain.UNTYPED_SUBTYPES]), where the model built no union for it, read from Jackson's bean description
+         * without invoking the format visitor.
+         */
+        private fun untypedPropertySubtypesAt(written: Node.Object, name: String, path: String) {
+            val member = attempt { writing.introspectBeanDescription(written.type).findProperties() }
+                ?.firstOrNull { it.name == name }?.accessor ?: return
+            val listed = attempt { writing.annotationIntrospector.findSubtypes(writing.config, member) }.orEmpty()
+            if (listed.isEmpty()) return
+            val fixed = DeeperTypes.isFixed(member)
+            listed.forEach { listedAt(member.type, it.type, path, fixed) }
+        }
+
         private fun placedAt(
             below: WrittenModel,
             written: Node.Object,
             path: String,
             platform: Boolean,
-            ownValues: Boolean
+            ownValues: Boolean,
+            untyped: Boolean,
         ) {
             below.writtenOf(written).filter { it.kind == Node.Placed.Kind.PROPERTY }.forEach { placed ->
                 val inner = placed.owner
@@ -388,7 +414,13 @@ internal object UnwrittenReads {
                 if (KeptAtMain.UNWRAPPED_OBJECTS !in kept && inner !== written && unwrapped.add(inner)) {
                     found += unwrittenInPlace(inner, path)
                 }
-                if (ownValues) walk(below, property.node, if (platform) path else at(path, placed.name))
+                if (ownValues) {
+                    val valuePath = if (platform) path else at(path, placed.name)
+                    walk(below, property.node, valuePath)
+                    if (untyped && !platform && !isUnionContent(property.node)) {
+                        untypedPropertySubtypesAt(inner, property.name, valuePath)
+                    }
+                }
             }
         }
 

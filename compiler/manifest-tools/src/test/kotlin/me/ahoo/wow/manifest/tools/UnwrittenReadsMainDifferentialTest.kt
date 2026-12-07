@@ -70,6 +70,7 @@ class UnwrittenReadsMainDifferentialTest {
             "UnwrittenReadsCorpusAxesTest" to UnwrittenReadsCorpusAxesTest.rows(),
             "UnwrittenReadsCorpusBoundTest" to UnwrittenReadsCorpusBoundTest.rows(),
             "UnwrittenReadsCorpusDeclaredTest" to UnwrittenReadsCorpusDeclaredTest.rows(),
+            "UnwrittenReadsCorpusPlacesTest" to UnwrittenReadsCorpusPlacesTest.rows(),
         ).flatMap { (table, rows) -> rows.map { "$table.rows()" to it.get()[0] as Row } }
 
         /**
