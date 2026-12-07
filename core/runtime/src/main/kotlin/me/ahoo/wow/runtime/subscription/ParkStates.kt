@@ -139,7 +139,7 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
     fun park(ref: AggregateRef, ordinal: Long, entry: ParkedAggregate) {
         when (val state = states[ref]) {
             is State.Retrying -> if (state.heldInLaneFrom == null || ordinal < state.heldInLaneFrom) {
-                states[ref] = State.Retrying(state.result, ordinal)
+                states[ref] = State.Retrying(state.result, ordinal, state.joinable)
             }
             is State.Skipping -> if (state.parked == null || ordinal < state.parked.fromOrdinal) {
                 states[ref] = State.Skipping(State.Parked(ordinal, entry))
@@ -150,13 +150,22 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
     }
 
     /**
-     * The result of the operator's action running on [ref] that a retry asked for now answers with: the retry running,
-     * or false while a skip runs, since the skip discards what is parked. Null when neither runs.
+     * The result of the operator's action running on [ref] that a retry asked for now answers with: the retry running
+     * (unless it is a replay that has already failed and is persisting a new parking while [hasLedgerEntry] is true,
+     * #8119), or false while a skip runs, since the skip discards what is parked. Null when neither runs.
      */
-    fun running(ref: AggregateRef): Deferred<Boolean>? = when (val state = states[ref]) {
-        is State.Retrying -> state.result
+    fun running(ref: AggregateRef, hasLedgerEntry: Boolean = false): Deferred<Boolean>? = when (val state = states[ref]) {
+        is State.Retrying -> state.result.takeIf { state.joinable || !hasLedgerEntry }
         is State.Skipping -> SKIPPING
         else -> null
+    }
+
+    /**
+     * Marks [ref]'s active replay as no longer joinable once its new parking is visible in the ledger (#8119):
+     * a retry arriving after the ledger write starts its own run instead of awaiting the failed replay.
+     */
+    fun stopping(ref: AggregateRef) {
+        (states[ref] as State.Retrying).joinable = false
     }
 
     /**
@@ -223,7 +232,11 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
          * being skipped, while [heldInLaneFrom] preserves the parked ordinal so a live item already popped from the
          * lane before the retry was queued is still held back and cannot overtake it (#8231).
          */
-        class Retrying(val result: CompletableDeferred<Boolean>, val heldInLaneFrom: Long?) : State {
+        class Retrying(
+            val result: CompletableDeferred<Boolean>,
+            val heldInLaneFrom: Long?,
+            var joinable: Boolean = true,
+        ) : State {
             override val fromOrdinal: Long? get() = null
         }
 
