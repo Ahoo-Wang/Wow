@@ -163,13 +163,20 @@ internal object UnwrittenReads {
 
         /**
          * Below a value written as another object, or otherwise than its class is where nothing holds it
-         * ([WrittenNode.Declared], or a scalar of a class that is none), which the model describes nothing below, the
-         * walk goes as it went before: where its class writes it so (its `@JsonValue`, its class's converter), below
-         * what that object writes, as its serializer hands the visit on, each value as a declared type's; where its
-         * position does (a getter's converter or serializer of its own, a getter's content converter, a map's key),
-         * below its class where nothing holds it, as a property's declared type.
+         * ([WrittenNode.Declared], or a scalar of a class that is none, or a platform scalar with type arguments such
+         * as `Class<T>`), which the model describes nothing below, the walk goes as it went before: where its class
+         * writes it so (its `@JsonValue`, its class's converter), below what that object writes, as its serializer
+         * hands the visit on, each value as a declared type's; where its position does (a getter's converter or
+         * serializer of its own, a getter's content converter, a map's key), below its class where nothing holds it, as
+         * a property's declared type; for a platform scalar (`Class<T>`), its type arguments.
          */
         DECLARED_VALUES,
+
+        /**
+         * Below a concrete class with no type id that lists subtypes (`@JsonSubTypes`), each listed subtype is walked
+         * as this check walked it before, though Jackson neither writes a type id nor reads the subtype.
+         */
+        UNTYPED_SUBTYPES,
     }
 
     /** A value [writer] leaves out, at its payload's [label]: the path to it and what reads it. */
@@ -283,6 +290,9 @@ internal object UnwrittenReads {
                 node is Node.Declared -> declaredWrites.holding(node.type) {
                     declaredWrites.of(node.type).forEach { (name, value) -> declaredAt(value, at(path, name)) }
                 }
+                isPlatform(node.type.rawClass) -> node.type.bindings.typeParameters.forEach { argument ->
+                    modelAt(argument, path, fixed = false)
+                }
             }
         }
 
@@ -316,6 +326,7 @@ internal object UnwrittenReads {
             // Below the class an abstract type is read as, what the type writes, where [KeptAtMain.OWN_DECLARATIONS]
             // keeps to it.
             val type = declared?.takeIf { KeptAtMain.OWN_DECLARATIONS in kept }
+            if (KeptAtMain.UNTYPED_SUBTYPES in kept && type == null) untypedSubtypesAt(owner, path)
             placedAt(below, written, path, isPlatform(owner.type.rawClass), type == null)
             // The type held from its first entry, a union's as a model's root's: a value of it below is walked no more.
             type?.let { held ->
@@ -325,6 +336,19 @@ internal object UnwrittenReads {
             }
             if (KeptAtMain.BODY_ONLY_VALUES !in kept && writer == Writer.COMMAND_BODY) {
                 bodyOnlyAt(model, owner, declared, path)
+            }
+        }
+
+        /**
+         * Subtypes a concrete class with no type id lists itself (`@JsonSubTypes`), walked as this check walked them
+         * before ([KeptAtMain.UNTYPED_SUBTYPES]), bounded on the way down.
+         */
+        private fun untypedSubtypesAt(owner: Node.Object, path: String) {
+            if (isPlatform(owner.type.rawClass) || attempt { writing.findTypeSerializer(owner.type) } != null) return
+            val subtypes = PolymorphicTypes.subtypesOf(owner.type.rawClass)
+            if (subtypes.isEmpty()) return
+            declaredWrites.holding(owner.type) {
+                subtypes.forEach { listedAt(owner.type, it, path, fixed = false) }
             }
         }
 

@@ -332,27 +332,30 @@ internal object UnwrittenReadsModelMainRows {
             // A subtype only the property lists, on the value and on a list's elements.
             Row(UrHoldsListedNote::class.java, it, listOf("purse<UrNote>.knock.pin, $KNOCK")),
             Row(UrHoldsListedNotes::class.java, it, listOf("purses[]<UrNote>.knock.pin, $KNOCK")),
-            // Below a `@JsonValue` returning a bean, walked as the bean writes it, and a getter's converter or a map's
-            // key, walked as the declared type (`DECLARED_VALUES`, `STEP_4`).
+            // Below a `@JsonValue` returning a bean, walked as the bean writes it, a getter's converter or a map's
+            // key, walked as the declared type, and a class literal's type argument (`DECLARED_VALUES`, `STEP_4`).
             Row(UrValued::class.java, it, listOf("knock.pin, $KNOCK")),
             Row(UrHoldsValued::class.java, it, listOf("valued.knock.pin, $KNOCK")),
             Row(UrHoldsConverted::class.java, it, listOf("knock.pin, $KNOCK")),
             Row(UrKeyed::class.java, it, listOf("byKnock{key}.pin, $KNOCK")),
+            Row(UrClassOf::class.java, it, listOf("type.pin, $KNOCK")),
+            // Below a concrete class listing subtypes with no type id (`UNTYPED_SUBTYPES`, `STEP_4`).
+            Row(UrListedParent::class.java, it, listOf("<UrListedLeaf>.knock.pin, $KNOCK")),
+            Row(UrHoldsListedParent::class.java, it, listOf("held<UrListedLeaf>.knock.pin, $KNOCK")),
         )
     }
 
     /**
-     * The changed rows' fixtures as payloads themselves, where `main` answered differently at the root as well: a
-     * concrete class listing a subtype with no type id, an abstract class whose named subtype reads its write-only
-     * value, a sealed type between a union and its leaf, a concrete union with a named subtype, a listing that names
-     * its own supertype back, a class read as that overrides the declared type's write-only setter.
+     * The changed rows' fixtures as payloads themselves, where `main` answered differently at the root as well: an
+     * abstract class whose named subtype reads its write-only value, a sealed type between a union and its leaf, a
+     * concrete union with a named subtype, a listing that names its own supertype back, a class read as that overrides
+     * the declared type's write-only setter.
      */
     val ROOTS: List<Row> = listOf(
         Row(UrNamedParent::class.java, WOW_JSON, listOf("pin, a constructor parameter of UrNamedParent"), emptyList()),
         Row(UrPinBase::class.java, WOW_JSON, listOf("pin, a setter of UrPinBase"), listOf("pin, a setter of UrPinSub")),
     ) + Writer.entries.flatMap {
         listOf(
-            Row(UrListedParent::class.java, it, listOf("<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
             Row(UrOuter::class.java, it, listOf("<Mid><Leaf>.knock.pin, $KNOCK"), listOf("<Leaf>.knock.pin, $KNOCK")),
             Row(UrFirstBase::class.java, it, listOf("<UrFirstSub>.knock.pin, $KNOCK"), listOf("knock.pin, $KNOCK")),
             Row(UrLoopBase::class.java, it, listOf("THROWS IllegalArgumentException"), listOf("<UrLoopLeaf>.knock.pin, $KNOCK")),

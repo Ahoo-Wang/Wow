@@ -143,10 +143,8 @@ class UnwrittenReadsModelTest {
          *   declaration (`UrReadable`, `UrHoldsReadable`, `UrHoldsPlainAs`, and `UrContentAs` and `UrOptionalContentAs`,
          *   read so by the list's or the reference's `contentAs`): `main` judged a declaration Jackson neither reads nor
          *   writes;
-         * - a class literal (`UrClassOf`), written and read as the class's name, whose argument `main` walked;
-         * - a concrete class listing a subtype with no type id (`UrHoldsListedParent`), which Jackson writes as the
-         *   value's own class and reads as the declared class only, and an abstract class whose named subtype reads its
-         *   value through its own constructor (`UrHoldsNamedParent`): `main` judged classes Jackson does not read there;
+         * - an abstract class whose named subtype reads its value through its own constructor (`UrHoldsNamedParent`):
+         *   `main` judged a class Jackson does not read there;
          * - a type whose arguments grow only through a builder's property (`GtBuilt`) or a creator's parameter of an
          *   ignored type (`GtCreatesIgnoredType`), which `main` refused for that member: the model says unknown, and
          *   step 4 refuses it as unknown;
@@ -278,10 +276,6 @@ class UnwrittenReadsModelTest {
                 listOf("plain.pin, a constructor parameter of UrPlain"),
                 now = emptyList()
             ),
-            Row(UrClassOf::class.java, COMMAND_BODY, listOf("type.pin, $KNOCK"), emptyList()),
-            Row(UrClassOf::class.java, WOW_JSON, listOf("type.pin, $KNOCK"), emptyList()),
-            Row(UrHoldsListedParent::class.java, COMMAND_BODY, listOf("held<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
-            Row(UrHoldsListedParent::class.java, WOW_JSON, listOf("held<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
             Row(UrHoldsOuter::class.java, COMMAND_BODY, listOf("held<Mid><Leaf>.knock.pin, $KNOCK"), listOf("held<Leaf>.knock.pin, $KNOCK")),
             Row(UrHoldsOuter::class.java, WOW_JSON, listOf("held<Mid><Leaf>.knock.pin, $KNOCK"), listOf("held<Leaf>.knock.pin, $KNOCK")),
             Row(UrHoldsFirstBase::class.java, COMMAND_BODY, listOf("held<UrFirstSub>.knock.pin, $KNOCK"), listOf("held.knock.pin, $KNOCK")),
@@ -410,14 +404,22 @@ class UnwrittenReadsModelTest {
             KeptAtMain.OWN_SUBTYPES to listOf(
                 Row(UrPaid::class.java, WOW_JSON, emptyList(), listOf("card<UrVisa>.cvv, a constructor parameter of UrVisa")),
             ),
-            // A `@JsonValue` returning a bean, a getter's converter writing a `Knock` as a map, and a bean as a map's
-            // key, whose `Knock` reads a parameter no getter writes: nothing below any of them.
+            // A `@JsonValue` returning a bean, a getter's converter writing a `Knock` as a map, a bean as a map's
+            // key, and a class literal over a `Knock`, whose `Knock` reads a parameter no getter writes: nothing below.
             KeptAtMain.DECLARED_VALUES to Writer.entries.flatMap {
                 listOf(
                     Row(UrValued::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
                     Row(UrHoldsValued::class.java, it, listOf("valued.knock.pin, $KNOCK"), emptyList()),
                     Row(UrHoldsConverted::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
                     Row(UrKeyed::class.java, it, listOf("byKnock{key}.pin, $KNOCK"), emptyList()),
+                    Row(UrClassOf::class.java, it, listOf("type.pin, $KNOCK"), emptyList()),
+                )
+            },
+            // A concrete class with no type id listing a subtype whose class holds a `Knock`: not walked.
+            KeptAtMain.UNTYPED_SUBTYPES to Writer.entries.flatMap {
+                listOf(
+                    Row(UrListedParent::class.java, it, listOf("<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
+                    Row(UrHoldsListedParent::class.java, it, listOf("held<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
                 )
             },
         )
@@ -431,7 +433,11 @@ class UnwrittenReadsModelTest {
             Row(UrAbstractTargetImpl::class.java, WOW_JSON, emptyList()) to READER_REFUSED,
             Row(UrAsUnrelatedImpl::class.java, WOW_JSON, emptyList()) to READER_REFUSED,
         ) + Writer.entries.flatMap {
-            listOf(Row(GtThroughCreator::class.java, it, emptyList()) to GROWS, Row(GtBuilt::class.java, it, emptyList()) to GROWS)
+            listOf(
+                Row(GtThroughCreator::class.java, it, emptyList()) to GROWS,
+                Row(GtBuilt::class.java, it, emptyList()) to GROWS,
+                Row(GtCreatesIgnoredType::class.java, it, emptyList()) to GROWS,
+            )
         }
 
         private const val READER_REFUSED = "a reader Jackson refuses to build"
