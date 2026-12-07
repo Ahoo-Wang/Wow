@@ -88,7 +88,8 @@ class ElasticsearchSnapshotStoreTest : SnapshotStoreSpec() {
             ElasticsearchFixture.client.get({ it.index(tables).id(id) }, ObjectNode::class.java).await()
                 .source()!!.path("fill").stringValue().assert().isEqualTo("subscription")
             val later = JsonNodeFactory.instance.objectNode().put("revision", 2).put("rebuilding", true)
-                .put("backfilled", false).put("fill", "subscription").put("later", "a 10.1 field")
+                .put("backfilled", false).put("fill", "subscription").put("removed", false).put("generation", 1)
+                .put("later", "a 10.1 field")
             ElasticsearchFixture.client.index<ObjectNode> {
                 it.index(tables).id(id).document(later).refresh(Refresh.True)
             }.await()
