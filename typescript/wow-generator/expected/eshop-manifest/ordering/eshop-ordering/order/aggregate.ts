@@ -25,6 +25,8 @@ export const OrderAggregate = {
     },
   },
   Errors: {
+    /** 422: The order's total quantity exceeds the maximum supported count. */
+    QUANTITY_OVERFLOW: 'eshop-ordering.order.quantity-overflow',
     /** 422: A payment pays the order's total amount. */
     WRONG_AMOUNT: 'eshop-ordering.order.wrong-amount',
     /** 409: The order's status does not allow the command. */

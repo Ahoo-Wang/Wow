@@ -18,6 +18,8 @@ export const StockAggregate = {
     INSUFFICIENT: 'eshop-inventory.stock.insufficient',
     /** 409: Nothing is reserved for the order. */
     NO_RESERVATION: 'eshop-inventory.stock.no-reservation',
+    /** 422: The stock count would exceed the maximum supported count. */
+    QUANTITY_OVERFLOW: 'eshop-inventory.stock.quantity-overflow',
   },
 } as const;
 

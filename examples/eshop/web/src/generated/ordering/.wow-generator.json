@@ -2,10 +2,10 @@
   "version": 1,
   "files": {
     "eshop-ordering/client.ts": "ccf06272414d8d4464a26085051f092d0e7bcaaf33fac97149df6c892eeadee1",
-    "eshop-ordering/contract.ts": "b42c59286d68e2cd3fe8a2a3b43a060c69164b008c3c145f4802c7c96cc01f5a",
+    "eshop-ordering/contract.ts": "8b5df184f61e1c8f0f3e6adf1779e8b4191da38d4d9466a45a19cf452acb9ffe",
     "eshop-ordering/index.ts": "8a14e2f01080d3f22c5d835991ceafa7169ad1b40cc6a3d72f284531d8c15b25",
     "eshop-ordering/manifest.ts": "db11082ab2796ac99009feb304f989ccf2ec711c5b216dc1ddf6487c4bcf8306",
-    "eshop-ordering/order/aggregate.ts": "e65b52102a418e4f88c1f10e337d301fa52df1ea8a35053bc1a07aa35da585a7",
+    "eshop-ordering/order/aggregate.ts": "fe534eeaa375280871245abf65c5019cf490bea3fe4e6ee684d69f020a959775",
     "eshop-ordering/order/commandClient.ts": "4b4d20f61de6b96804041a9e4611b8b6144ca84c18b1526e77160f56bb8db49b",
     "eshop-ordering/order/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "eshop-ordering/order/queryClient.ts": "0ea5a4e8a619d12dfce0906c5f8226dcff3293122a7e09cfc513d71f22268ef8",

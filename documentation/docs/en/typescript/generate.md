@@ -137,7 +137,7 @@ export const EshopOrderingContract = {
 } as const;
 
 /** An error code of `eshop-ordering`, of the context or of one of its aggregates. */
-export type EshopOrderingErrorCode = 'eshop-ordering.order.wrong-amount' | 'eshop-ordering.order.wrong-status';
+export type EshopOrderingErrorCode = 'eshop-ordering.order.quantity-overflow' | 'eshop-ordering.order.wrong-amount' | 'eshop-ordering.order.wrong-status';
 
 /** The subscriptions of `eshop-ordering` a `handled` hop names. */
 export type EshopOrderingSubscription = 'OrderProcessSaga.onOrderAwaitingValidation' | 'OrderProcessSaga.onOrderSubmitted' | 'OrderProcessSaga.onReserveCommitted' | 'OrderSummaryProjection.onEvent' | 'ShipmentNotifier.onOrderShipped';
@@ -204,6 +204,8 @@ export const OrderAggregate = {
     },
   },
   Errors: {
+    /** 422: The order's total quantity exceeds the maximum supported count. */
+    QUANTITY_OVERFLOW: 'eshop-ordering.order.quantity-overflow',
     /** 422: A payment pays the order's total amount. */
     WRONG_AMOUNT: 'eshop-ordering.order.wrong-amount',
     /** 409: The order's status does not allow the command. */

@@ -26,7 +26,7 @@ export const EshopInventoryContract = {
 } as const;
 
 /** An error code of `eshop-inventory`, of the context or of one of its aggregates. */
-export type EshopInventoryErrorCode = 'eshop-inventory.stock.insufficient' | 'eshop-inventory.stock.no-reservation';
+export type EshopInventoryErrorCode = 'eshop-inventory.stock.insufficient' | 'eshop-inventory.stock.no-reservation' | 'eshop-inventory.stock.quantity-overflow';
 
 /** The subscriptions of `eshop-inventory` a `handled` hop names. */
 export type EshopInventorySubscription = 'SupplierDeliverySaga.onSchedule';

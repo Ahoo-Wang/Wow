@@ -57,7 +57,7 @@ A rule about the command alone, such as a positive quantity, a name that is not 
 @Summary("Add an item to the basket")
 data class AddBasketItem(
     val productId: String,
-    @field:PositiveOrZero val unitPrice: BigDecimal,
+    @field:Positive val unitPrice: BigDecimal,
     @field:Positive val quantity: Int,
 )
 ```
@@ -66,7 +66,7 @@ The gateway checks the constraints of every command it takes before the aggregat
 
 The constraints are part of the command's contract. They are the validation keywords of its schema in the Manifest and the OpenAPI document (`quantity` is `{"type": "integer", "format": "int32", "exclusiveMinimum": 0}`), so a generated client or Swagger UI sees them before it sends. Tightening one, such as raising a minimum, is a breaking change ([The Manifest and Compatibility](./manifest#the-compatibility-check)).
 
-A rule that needs the aggregate's state or the caller stays in the command function, as a rejection with an error code ([Rejections and Error Codes](./rejections)): the order's function below has nothing left to check.
+A rule that needs the aggregate's state, the caller, or a cross-field invariant stays in the command function, as a rejection with an error code ([Rejections and Error Codes](./rejections)), like the order's total-quantity guard below.
 
 Whether a command may create its aggregate is part of its class:
 
@@ -167,7 +167,19 @@ The root is a class annotated `@AggregateRoot`, built from its state. Its comman
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/Order.kt#submit -->
 
 ```kotlin
-fun onCommand(command: SubmitOrder): OrderSubmitted = OrderSubmitted(command.items)
+fun onCommand(command: SubmitOrder): OrderSubmitted {
+    var totalUnits = 0L
+    for (item in command.items) {
+        totalUnits += item.quantity
+        if (totalUnits > Int.MAX_VALUE) {
+            reject(
+                Rejections.QUANTITY_OVERFLOW,
+                "The order's total quantity exceeds the maximum supported count.",
+            )
+        }
+    }
+    return OrderSubmitted(command.items)
+}
 ```
 
 The compiler finds every non-private function annotated `@OnCommand`, or named `onCommand`. The first parameter is the command; the return value is the decision:

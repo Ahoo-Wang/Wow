@@ -49,18 +49,25 @@ A command states the shape it must have with Jakarta constraints, checked when i
 @Summary("Add an item to the basket")
 data class AddBasketItem(
     val productId: String,
-    @field:PositiveOrZero val unitPrice: BigDecimal,
+    @field:Positive val unitPrice: BigDecimal,
     @field:Positive val quantity: Int,
 )
 ```
 
-The basket context's `Basket` aggregate then takes the command, looks at its state, and decides the events. A basket's id is its owner's (`@AggregateRoot(idSource = AggregateIdSource.OWNER)`), so the kernel already keeps each buyer to its own basket, and adding an item has nothing left to check ([One aggregate per owner](../guide/ownership#one-aggregate-per-owner)):
+The basket context's `Basket` aggregate then takes the command, looks at its state, and decides the events. A basket's id is its owner's (`@AggregateRoot(idSource = AggregateIdSource.OWNER)`), so the kernel already keeps each buyer to its own basket, and adding an item only guards the total quantity against overflow ([One aggregate per owner](../guide/ownership#one-aggregate-per-owner)):
 
 <!-- sample: examples/eshop/basket/basket-domain/src/main/kotlin/me/ahoo/wow/example/eshop/basket/domain/basket/Basket.kt#add-item -->
 
 ```kotlin
-fun onCommand(command: AddBasketItem): BasketItemAdded =
-    BasketItemAdded(command.productId, command.unitPrice, command.quantity)
+fun onCommand(command: AddBasketItem): BasketItemAdded {
+    if (state.items.sumOf { it.quantity.toLong() } + command.quantity > Int.MAX_VALUE) {
+        reject(
+            Rejections.QUANTITY_OVERFLOW,
+            "Adding ${command.quantity} of ${command.productId} exceeds the maximum basket quantity.",
+        )
+    }
+    return BasketItemAdded(command.productId, command.unitPrice, command.quantity)
+}
 ```
 
 Checking out refuses an empty basket, and empties it into the event the saga below turns into an order:
@@ -96,12 +103,24 @@ suspend fun onBasketCheckedOut(event: StateTypedEvent<BasketState, BasketChecked
 
 The call names no order: the ordering context numbers the order it creates from its order numbers' generator. `context.call` gives the command a request id derived from the commit, so a retry of the saga sends the same command, and the ordering context answers it as a duplicate, with the same order and number, instead of creating a second order. `calls = [SubmitOrder::class]` declares the call in the contract, and the service refuses to start when no peer decides it ([Sagas](../guide/sagas)).
 
-In the ordering context, `SubmitOrder`'s constraints were checked on admission, so the `Order` aggregate records the order:
+In the ordering context, `SubmitOrder`'s constraints were checked on admission, so the `Order` aggregate checks the combined quantity across lines and records the order:
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/Order.kt#submit -->
 
 ```kotlin
-fun onCommand(command: SubmitOrder): OrderSubmitted = OrderSubmitted(command.items)
+fun onCommand(command: SubmitOrder): OrderSubmitted {
+    var totalUnits = 0L
+    for (item in command.items) {
+        totalUnits += item.quantity
+        if (totalUnits > Int.MAX_VALUE) {
+            reject(
+                Rejections.QUANTITY_OVERFLOW,
+                "The order's total quantity exceeds the maximum supported count.",
+            )
+        }
+    }
+    return OrderSubmitted(command.items)
+}
 ```
 
 From there the ordering context's own saga reserves the stock in the inventory context and asks the payment context for the payment, each step a command and the events it commits ([The order flow](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop#the-order-flow)).

@@ -4428,14 +4428,15 @@
         }
       },
       "eshop-inventory.command.422" : {
-        "description" : "A rejection by the domain, with the code it chose; the problem carries the command's result.",
+        "description" : "`eshop-inventory.stock.quantity-overflow`: The stock count would exceed the maximum supported count.\nA rejection by the domain, with the code it chose; the problem carries the command's result.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
               "$ref" : "#/components/schemas/wow.Problem"
             }
           }
-        }
+        },
+        "x-wow-error-codes" : [ "eshop-inventory.stock.quantity-overflow" ]
       },
       "eshop-inventory.command.429" : {
         "description" : "`wow.command.busy`: The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",

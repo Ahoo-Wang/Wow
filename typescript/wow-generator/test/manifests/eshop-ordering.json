@@ -398,6 +398,11 @@
       ],
       "errors": [
         {
+          "code": "eshop-ordering.order.quantity-overflow",
+          "status": 422,
+          "description": "The order's total quantity exceeds the maximum supported count."
+        },
+        {
           "code": "eshop-ordering.order.wrong-amount",
           "status": 422,
           "description": "A payment pays the order's total amount."
@@ -723,7 +728,7 @@
         "unitPrice": {
           "type": "number",
           "format": "decimal",
-          "minimum": 0
+          "exclusiveMinimum": 0
         }
       },
       "required": ["productId", "quantity", "unitPrice"],

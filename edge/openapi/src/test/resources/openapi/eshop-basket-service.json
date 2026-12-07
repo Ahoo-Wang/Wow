@@ -4354,7 +4354,7 @@
           "unitPrice" : {
             "type" : "number",
             "format" : "decimal",
-            "minimum" : 0
+            "exclusiveMinimum" : 0
           }
         },
         "required" : [ "productId", "quantity", "unitPrice" ],
@@ -4507,7 +4507,7 @@
                 "unitPrice" : {
                   "type" : "number",
                   "format" : "decimal",
-                  "minimum" : 0
+                  "exclusiveMinimum" : 0
                 }
               },
               "required" : [ "productId", "quantity", "unitPrice" ]
@@ -5153,7 +5153,7 @@
         }
       },
       "eshop-basket.command.422" : {
-        "description" : "`eshop-basket.basket.empty`: An empty basket cannot be checked out.\nA rejection by the domain, with the code it chose; the problem carries the command's result.",
+        "description" : "`eshop-basket.basket.empty`: An empty basket cannot be checked out.\n`eshop-basket.basket.quantity-overflow`: The basket's total quantity exceeds the maximum supported count.\nA rejection by the domain, with the code it chose; the problem carries the command's result.",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -5161,7 +5161,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "eshop-basket.basket.empty" ]
+        "x-wow-error-codes" : [ "eshop-basket.basket.empty", "eshop-basket.basket.quantity-overflow" ]
       },
       "eshop-basket.command.429" : {
         "description" : "`wow.command.busy`: The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later.",

@@ -52,6 +52,9 @@ object Rejections {
 
     @ErrorCode(description = "A payment pays the order's total amount.")
     const val WRONG_AMOUNT = "wrong-amount"
+
+    @ErrorCode(description = "The order's total quantity exceeds the maximum supported count.")
+    const val QUANTITY_OVERFLOW = "quantity-overflow"
 }
 ```
 

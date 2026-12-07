@@ -156,13 +156,28 @@ object Rejections {
 
     @ErrorCode(description = "A payment pays the order's total amount.")
     const val WRONG_AMOUNT = "wrong-amount"
+
+    @ErrorCode(description = "The order's total quantity exceeds the maximum supported count.")
+    const val QUANTITY_OVERFLOW = "quantity-overflow"
 }
 ```
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/Order.kt#submit -->
 
 ```kotlin
-fun onCommand(command: SubmitOrder): OrderSubmitted = OrderSubmitted(command.items)
+fun onCommand(command: SubmitOrder): OrderSubmitted {
+    var totalUnits = 0L
+    for (item in command.items) {
+        totalUnits += item.quantity
+        if (totalUnits > Int.MAX_VALUE) {
+            reject(
+                Rejections.QUANTITY_OVERFLOW,
+                "The order's total quantity exceeds the maximum supported count.",
+            )
+        }
+    }
+    return OrderSubmitted(command.items)
+}
 ```
 
 拒绝携带一个错误码和一条消息：9.x 的 `bindingErrors` 放进消息里，读取它们的客户端要随之改变。9.x 的 `CommandValidator`，或者对命令自身字段的 `require`，变成命令类上的 Jakarta 约束，就像上面 `SubmitOrder` 带 `@field:NotEmpty @field:Valid` 的条目：网关在准入时检查它，并回答 `wow.command.invalid`（400）及其违反项。需要状态的规则仍是拒绝。
