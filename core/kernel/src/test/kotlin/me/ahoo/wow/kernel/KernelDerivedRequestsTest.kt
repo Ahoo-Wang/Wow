@@ -262,15 +262,15 @@ class KernelDerivedRequestsTest {
         kernel.execute(orders, order(AddItem(10)))
 
         // The second attempt, on the item added meanwhile, would authorize 15 under the id of the authorization of 10.
-        val failure = runCatching { kernel.execute(orders, order(PayStanding())) }.exceptionOrNull()
+        val failure = runCatching { kernel.execute(orders, order(PayStanding(), "req-pay")) }.exceptionOrNull()
 
         failure.assert().isInstanceOf(Misuse.State::class.java)
         failure!!.message.assert().contains(
             "call #1",
-            "Authorize {\"amount\":15}",
-            "Authorize {\"amount\":10}",
+            "Authorize to pay.payment/p-1",
+            "differing at: amount",
             "attemptKey()",
-        )
+        ).doesNotContain("15", "10")
         payment().authorized.assert().isEqualTo(10)
     }
 
