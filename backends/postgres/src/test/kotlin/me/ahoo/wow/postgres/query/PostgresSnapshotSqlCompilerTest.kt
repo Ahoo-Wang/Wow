@@ -18,6 +18,8 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.AggregationElement
+import me.ahoo.wow.api.query.AggregationExpression
+import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
 import me.ahoo.wow.api.query.AggregationMetric
 import me.ahoo.wow.api.query.AggregationQuery
@@ -528,6 +530,53 @@ class PostgresSnapshotSqlCompilerTest {
             SqlParameter.Text("28800 seconds"),
             SqlParameter.Numeric(BigDecimal.valueOf(1.0)),
             SqlParameter.Int8(7),
+        )
+    }
+
+    @Test
+    fun `plain-field AVG divides to 34 fractional digits while spreads and percentiles compute in float8 (#8015)`() {
+        val query = AggregationQuery(
+            filter = MatchAllFilter,
+            metrics = listOf(
+                AggregationMetric.Numeric(
+                    AggregationFunction.AVG,
+                    AggregationExpression.Field(AMOUNT),
+                    "mean",
+                    EqualFilter(NAME, "A"),
+                ),
+                AggregationMetric.Numeric(
+                    AggregationFunction.AVG,
+                    AggregationExpression.Binary(
+                        me.ahoo.wow.api.query.AggregationExpressionOperator.MULTIPLY,
+                        AggregationExpression.Field(AMOUNT),
+                        AggregationExpression.Constant(2.0),
+                    ),
+                    "exprMean",
+                ),
+                AggregationMetric.Numeric(AggregationFunction.STDDEV, AggregationExpression.Field(QUANTITY), "sd"),
+                AggregationMetric.Numeric(AggregationFunction.VARIANCE, AggregationExpression.Field(QUANTITY), "var"),
+                AggregationMetric.Percentile(AggregationExpression.Field(QUANTITY), 50.0, "p50"),
+            ),
+        )
+        val statement = aggregations.compile(QueryAdmission.Trusted.aggregate(query, schema), GroupWindow.All)
+        val amount = PostgresSnapshotQueryExpressions.value(AMOUNT, PostgresQueryType.NUMERIC)
+        val quantity = PostgresSnapshotQueryExpressions.value(QUANTITY, PostgresQueryType.NUMERIC)
+        val name = PostgresSnapshotQueryExpressions.value(NAME, PostgresQueryType.TEXT)
+        statement.sql.assert()
+            .contains(
+                "trim_scale(sum($amount) FILTER (WHERE ($name = ?)) / " +
+                    "NULLIF(count($amount) FILTER (WHERE ($name = ?)) * 1.0000000000000000000000000000000000, 0)) AS m0",
+            )
+            .contains("avg((($amount)::float8 * ?::float8)) AS m1")
+            .contains("stddev_pop(($quantity)::float8) AS m2")
+            .contains("var_pop(($quantity)::float8) AS m3")
+            .contains("percentile_disc(?::float8) WITHIN GROUP (ORDER BY ($quantity)::float8) AS m4")
+        statement.sql.placeholders().assert().isEqualTo(statement.parameters.size)
+        statement.parameters.assert().containsExactly(
+            SqlParameter.Text("A"),
+            SqlParameter.Text("A"),
+            SqlParameter.Float8(2.0),
+            SqlParameter.Numeric(BigDecimal.valueOf(0.5)),
         )
     }
 

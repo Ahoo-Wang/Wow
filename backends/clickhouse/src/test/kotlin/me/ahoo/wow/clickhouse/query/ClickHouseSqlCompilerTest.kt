@@ -541,6 +541,77 @@ class ClickHouseSqlCompilerTest {
     }
 
     @Test
+    fun `Float32 metrics widen to Float64 and UInt256 HAVING compares in UInt256 (#8015)`() {
+        val columns = TABLE.columns.values.map { it.column } + listOf(
+            ClickHouseColumn("score", "Float32"),
+            ClickHouseColumn("big_unsigned", "UInt256"),
+        )
+        val table = ClickHouseTable(TABLE.database, TABLE.name, TABLE.engine, columns)
+        val dataset = me.ahoo.wow.query.dataset.QueryDataset.of(
+            me.ahoo.wow.api.aggregate.AggregateType("bi", "orders"),
+        ) {
+            tenant("tenant_id")
+            identity("id")
+            storage(me.ahoo.wow.spi.json.WowJson.mapper.createObjectNode().put("table", "bi.orders"))
+            listOf("id", "tenant_id", "city").forEach { name ->
+                field(name) {
+                    types(me.ahoo.wow.query.schema.QueryValueType.STRING)
+                    nullable(false)
+                }
+            }
+            field("score") {
+                types(me.ahoo.wow.query.schema.QueryValueType.DECIMAL)
+                nullable(false)
+            }
+            field("big_unsigned") {
+                types(me.ahoo.wow.query.schema.QueryValueType.INTEGER)
+                nullable(false)
+            }
+        }
+        val schema = ClickHouseQueryFixtures.schema(
+            ClickHouseQueryFixtures.adapter(dataset, table = { table }),
+            dataset,
+        )
+        fun compileHaving(metric: AggregationMetric, op: ComparisonOperator, value: Double): String {
+            val query = AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(CITY, "city")),
+                metrics = listOf(metric),
+                having = HavingExpression.Condition(metric.alias, op, value),
+            )
+            return ClickHouseAggregationCompiler(
+                QueryAdmission.Trusted.aggregate(query, schema),
+                table,
+                table.qualifiedName,
+            ).compile(GroupWindow.All).sql
+        }
+
+        val maxScore = AggregationMetric.Numeric(
+            AggregationFunction.MAX,
+            AggregationExpression.Field(QueryField("score")),
+            "maxScore",
+        )
+        compileHaving(maxScore, ComparisonOperator.EQ, 0.1).assert()
+            .contains("maxOrNull(toFloat64(`score`)) AS __m0")
+            .contains("`maxScore` = toFloat64(0.1)")
+
+        val maxUnsigned = AggregationMetric.Numeric(
+            AggregationFunction.MAX,
+            AggregationExpression.Field(QueryField("big_unsigned")),
+            "maxUnsigned",
+        )
+        val pow255 = BigDecimal.valueOf(2.0.pow(255)).toBigInteger().toString()
+        compileHaving(maxUnsigned, ComparisonOperator.GT, 2.0.pow(255)).assert()
+            .contains("`maxUnsigned` > toUInt256('$pow255')")
+        compileHaving(maxUnsigned, ComparisonOperator.GT, 10.0).assert().contains("`maxUnsigned` > toUInt256('10')")
+        compileHaving(maxUnsigned, ComparisonOperator.GT, -0.5).assert().contains("ifNull(isNotNull(`maxUnsigned`), 0)")
+        compileHaving(maxUnsigned, ComparisonOperator.LTE, -0.5).assert().contains("ifNull(0, 0)")
+        compileHaving(maxUnsigned, ComparisonOperator.LT, 2.0.pow(256)).assert()
+            .contains("ifNull(isNotNull(`maxUnsigned`), 0)")
+        compileHaving(maxUnsigned, ComparisonOperator.GTE, 2.0.pow(256)).assert().contains("ifNull(0, 0)")
+        compileHaving(maxUnsigned, ComparisonOperator.EQ, 1.5).assert().contains("ifNull(0, 0)")
+    }
+
+    @Test
     fun `the outer query should sort by aliases, NULLs as the core orders them, and limit only a first window`() {
         val query = AggregationQuery(
             groupBy = listOf(AggregationGroup.Terms(CITY, "city")),

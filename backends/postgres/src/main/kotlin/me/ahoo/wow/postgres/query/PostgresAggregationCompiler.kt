@@ -15,6 +15,7 @@ package me.ahoo.wow.postgres.query
 
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
+import me.ahoo.wow.api.query.AggregationExpression
 import me.ahoo.wow.api.query.AggregationExpressionOperator
 import me.ahoo.wow.api.query.AggregationFunction
 import me.ahoo.wow.api.query.AggregationGroup
@@ -177,8 +178,15 @@ internal class PostgresAggregationCompiler(
         metric: AggregationMetric,
     ): String = when (metric) {
         is AggregationMetric.Count -> "count(*)" + filter(compiler, metric.filter)
-        is AggregationMetric.Numeric -> function(metric.function) + "(" + compiler.numeric(metric.expression) + ")" +
-            filter(compiler, metric.filter)
+        is AggregationMetric.Numeric -> when (metric.function) {
+            AggregationFunction.AVG -> average(compiler, metric)
+            AggregationFunction.VARIANCE,
+            AggregationFunction.STDDEV,
+            -> function(metric.function) + "(" + compiler.computed(metric.expression) + ")" +
+                filter(compiler, metric.filter)
+            else -> function(metric.function) + "(" + compiler.numeric(metric.expression) + ")" +
+                filter(compiler, metric.filter)
+        }
         is AggregationMetric.DistinctCount -> {
             val expression = metric.expression
             val value = if (expression is me.ahoo.wow.api.query.AggregationExpression.Field) {
@@ -190,7 +198,7 @@ internal class PostgresAggregationCompiler(
         }
         is AggregationMetric.Percentile -> {
             val fraction = parameters.bind(SqlParameter.Numeric(BigDecimal.valueOf(metric.percentile / PERCENT)))
-            "percentile_disc($fraction::float8) WITHIN GROUP (ORDER BY ${compiler.numeric(metric.expression)})" +
+            "percentile_disc($fraction::float8) WITHIN GROUP (ORDER BY ${compiler.computed(metric.expression)})" +
                 filter(compiler, metric.filter)
         }
         is AggregationMetric.Any -> {
@@ -208,6 +216,21 @@ internal class PostgresAggregationCompiler(
                 "FILTER (WHERE $orderBy IS NOT NULL AND ${present(node)}" + and(compiler, metric.filter) + "))[1]"
         }
         is AggregationMetric.Derived -> throw QueryExecutionException("A derived metric is not a column of the groups.")
+    }
+
+    /**
+     * Plain-field `AVG` divides with at least 34 fractional digits (`Decimal128`'s width, matching the reference) so
+     * PostgreSQL's `select_div_scale` does not truncate repeating decimals at 16 digits (#8015). A non-field expression
+     * is computed in doubles (`float8`). Each `FILTER` clause binds its own parameters left to right.
+     */
+    private fun average(compiler: PostgresFilterCompiler, metric: AggregationMetric.Numeric): String {
+        if (metric.expression !is AggregationExpression.Field) {
+            return "avg(${compiler.computed(metric.expression)})${filter(compiler, metric.filter)}"
+        }
+        val value = compiler.numeric(metric.expression)
+        val sumFilter = filter(compiler, metric.filter)
+        val countFilter = filter(compiler, metric.filter)
+        return "trim_scale(sum($value)$sumFilter / NULLIF(count($value)$countFilter * $DECIMAL128_UNIT, 0))"
     }
 
     /** Whether the `jsonb` [node] holds a value: neither missing nor a JSON `null`. */
@@ -280,6 +303,7 @@ internal class PostgresAggregationCompiler(
 
     companion object {
         private const val PERCENT = 100.0
+        private const val DECIMAL128_UNIT = "1.0000000000000000000000000000000000"
 
         fun group(index: Int): String = "g$index"
 
