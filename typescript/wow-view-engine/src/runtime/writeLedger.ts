@@ -22,7 +22,7 @@ import {
 import { issue } from '../filter/index.js';
 import { listParam } from '../model/issue.js';
 import { storeCodeWord } from './failure/issues.js';
-import { LedgerFeed } from './ledgerFeed.js';
+import { LedgerFeed, type SettledWriteOutcome } from './ledgerFeed.js';
 import { newRequestId } from './requestId.js';
 import type { ViewStore, WriteOptions } from '../store/ViewStore.js';
 import type { ManagedViewRuntime, ViewRuntime } from './viewRuntimeTypes.js';
@@ -95,9 +95,19 @@ export interface WriteLedgerHost {
  * replay the original intent, so what the user asked for survives whatever
  * they edited while the request was in flight.
  */
+/** Maximum number of settled request outcomes kept in memory by one ledger. */
+const MAX_SETTLED = 256;
+
 export class WriteLedger {
   private readonly host: WriteLedgerHost;
   private readonly writes = new Map<string, WriteState>();
+  /**
+   * Bounded outcomes of previously pending writes, by `requestId`, so an
+   * entrance that still holds an id after another entrance settled it can tell
+   * a confirmed landing from an abandon without copying ledger state outside
+   * the ledger (#8179).
+   */
+  private readonly settled = new Map<string, SettledWriteOutcome>();
   /** Write targets with a request in flight; see `dispatch`. */
   private readonly inFlight = new Set<string>();
   private readonly owners = new Map<string, ManagedViewRuntime>();
@@ -114,7 +124,11 @@ export class WriteLedger {
   private readonly scopes = new Map<string, ViewScope>();
   private readonly nextRequestId: () => string;
   /** What the UI follows of `writes`; see `ledgerFeed.ts`. */
-  private readonly feed = new LedgerFeed(this.writes);
+  private readonly feed = new LedgerFeed(
+    this.writes,
+    this.settled,
+    this.owners,
+  );
 
   constructor(host: WriteLedgerHost) {
     this.host = host;
@@ -188,7 +202,7 @@ export class WriteLedger {
         );
       else this.host.noteInstance(state.remote as ViewInstance);
     }
-    this.settle(requestId);
+    this.settle(requestId, 'abandoned');
   }
 
   /**
@@ -211,7 +225,7 @@ export class WriteLedger {
       target: this.targets.get(requestId),
       scope: this.scopes.get(requestId),
     };
-    this.settle(requestId);
+    this.settle(requestId, 'resolved');
     if (choice === 'reload') return this.reload(state, runtime);
     return this.dispatch(
       withRevision(state.payload, state.remote),
@@ -267,7 +281,7 @@ export class WriteLedger {
       // Once the store has confirmed the write, its landing never answers for
       // the write (#8208): only `send` failures enter the store-error catch.
       applyWriteEffect(this.host, payload, result, runtime, target);
-      this.settle(requestId);
+      this.settle(requestId, 'landed');
       return result;
     } finally {
       this.inFlight.delete(key);
@@ -483,8 +497,11 @@ export class WriteLedger {
   }
 
   /** Closes the account for one write: nothing left to retry or abandon. */
-  private settle(requestId: string): void {
-    if (this.writes.delete(requestId)) this.feed.changed();
+  private settle(requestId: string, outcome: SettledWriteOutcome): void {
+    if (this.writes.delete(requestId)) {
+      this.recordSettled(requestId, outcome);
+      this.feed.changed();
+    }
     const owner = this.owners.get(requestId);
     // Only if the runtime is still reporting *this* write. It may have moved
     // on to a later one — a copy made out of a conflict is a write of its own,
@@ -495,6 +512,16 @@ export class WriteLedger {
     this.owners.delete(requestId);
     this.targets.delete(requestId);
     this.scopes.delete(requestId);
+  }
+
+  /** Records a settled outcome inside a bounded FIFO map. */
+  private recordSettled(requestId: string, outcome: SettledWriteOutcome): void {
+    if (this.settled.has(requestId)) this.settled.delete(requestId);
+    else if (this.settled.size >= MAX_SETTLED) {
+      const oldest = this.settled.keys().next().value;
+      if (oldest !== undefined) this.settled.delete(oldest);
+    }
+    this.settled.set(requestId, outcome);
   }
 }
 

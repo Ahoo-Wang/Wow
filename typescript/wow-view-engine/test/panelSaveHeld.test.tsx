@@ -31,7 +31,8 @@ import {
 } from '../src/index.js';
 import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
 import { ledgerOf } from '../src/runtime/ledgerFeed.js';
-import { DashboardWorkbench } from '../src/ui/index.js';
+import { useViewList, useViewManager } from '../src/react/index.js';
+import { DashboardWorkbench, ViewManager } from '../src/ui/index.js';
 import {
   analysisConfig,
   dashboardConfig,
@@ -366,6 +367,31 @@ describe('a panel’s save dialog whose unknown is settled elsewhere (#8104)', (
     expect(within(dialog).queryByRole('alert')).toBeNull();
   });
 
+  it('closes with saved feedback when another entrance retries and lands its unknown create (#8179)', async () => {
+    const { user, dialog, engine, runtime, store } = await opened(['lost']);
+    await submit(user, dialog);
+    await within(dialog).findByRole('button', { name: 'Try again' });
+    const [unknown] = unknowns(engine);
+
+    // Another entrance (such as a host's `engine.retryWrite`) lands the create.
+    await act(async () => {
+      await engine.retryWrite({ id: unknown!.requestId });
+    });
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(engine.pendingWrites().size).toBe(0);
+    expect(
+      screen.getByText('“Mine” was saved as a view; this panel shows it now'),
+    ).toBeTruthy();
+    const made = (await store.list('orders')).items.filter(
+      item => item.title === 'Mine' && item.id !== 'same-title',
+    );
+    expect(made).toHaveLength(1);
+    expect(runtime()?.getSnapshot().draft.panels[0]).toMatchObject({
+      instanceId: made[0]!.id,
+    });
+  });
+
   it('says a refusal another entrance’s retry left under its create, then lets it go, and abandons nothing', async () => {
     const { user, dialog, engine, answers, press } = await opened(['lost']);
     await submit(user, dialog);
@@ -444,7 +470,7 @@ describe('what a dialog it cannot refuse leaves in the ledger (#8104 left-over)'
     expect(leftOver(engine)).toBeDefined();
   });
 
-  it('then refuses the same title’s panel save and 发布为系统视图 with main’s sentence until a reload', async () => {
+  it('exposes retry and abandon in a panel save dialog that hits a left-over unknown (#8179)', async () => {
     const { user, dialog, engine, view } = await opened(['lost']);
     await submit(user, dialog);
     await within(dialog).findByRole('button', { name: 'Try again' });
@@ -463,22 +489,99 @@ describe('what a dialog it cannot refuse leaves in the ledger (#8104 left-over)'
       'The last create has not been confirmed yet. Retry it or abandon it before writing again.',
     );
     expect(
+      within(again).getByRole('button', { name: 'Try again' }),
+    ).toBeTruthy();
+    expect(within(again).getByRole('button', { name: 'Abandon' })).toBeTruthy();
+
+    // Still dismissible when not holding its own create; retry settles the
+    // left-over and unblocks the dialog.
+    await user.click(within(again).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+    expect(within(again).queryByRole('alert')).toBeNull();
+    expect(
       within(again).queryByRole('button', { name: 'Try again' }),
     ).toBeNull();
+    expect(
+      (
+        within(again).getByRole('button', {
+          name: 'Save view',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(false);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
 
+  it('lets a panel save dialog abandon a left-over unknown and then save (#8179)', async () => {
+    const { user, dialog, engine, runtime, view } = await opened(['lost']);
+    await submit(user, dialog);
+    await within(dialog).findByRole('button', { name: 'Try again' });
+    view.unmount();
+
+    render(
+      <DashboardWorkbench
+        engine={engine}
+        definitionId="overview"
+        instanceId="board"
+      />,
+    );
+    const again = await promote(user);
+    await submit(user, again);
+    await user.click(
+      await within(again).findByRole('button', { name: 'Abandon' }),
+    );
+    await user.click(within(again).getByRole('button', { name: 'Abandon' }));
+
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+    expect(within(again).queryByRole('alert')).toBeNull();
+
+    await submit(user, again);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(runtime()?.getSnapshot().draft.panels[0]).toMatchObject({
+      instanceId: expect.any(String),
+    });
+  });
+
+  it('exposes retry and abandon on a manager row when 发布为系统视图 hits a left-over unknown (#8179)', async () => {
+    const { user, dialog, engine, view } = await opened(['lost']);
+    await submit(user, dialog);
+    await within(dialog).findByRole('button', { name: 'Try again' });
+    view.unmount();
+
+    // The engine itself still refuses duplicate creates at the runtime boundary.
     const refusal = await engine
       .publishAsSystem('same-title')
       .catch((error: unknown) => error);
     expect(refusal).toMatchObject({
       issue: { code: 'view.write.unknown-pending' },
     });
-    // A reload is a new engine, whose ledger starts empty.
-    const reloaded = new ViewEngine({
-      resources: resourcesOf([ordersDefinition(), overviewDefinition()], () =>
-        testSource(),
-      ),
-      store: new MemoryViewStore({ instances: [sameTitle] }),
+
+    function OrdersManager() {
+      const list = useViewList(engine, 'orders');
+      const manager = useViewManager(engine, 'orders', { list });
+      return (
+        <ViewManager
+          manager={manager}
+          list={list}
+          open={true}
+          onOpenChange={() => {}}
+        />
+      );
+    }
+
+    render(<OrdersManager />);
+    const [title] = await screen.findAllByText('Mine');
+    const row = title!.closest<HTMLElement>('[data-slot="view-manager-row"]')!;
+    const publish = within(row).getByRole('button', {
+      name: 'Publish as a system view',
     });
-    expect(reloaded.pendingWrites().size).toBe(0);
+    await user.click(publish);
+
+    const retry = await within(row).findByRole('button', { name: 'Try again' });
+    expect(within(row).getByRole('button', { name: 'Abandon' })).toBeTruthy();
+
+    await user.click(retry);
+    await waitFor(() => expect(engine.pendingWrites().size).toBe(0));
+    expect(within(row).queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 });
