@@ -87,7 +87,6 @@ class CallClock internal constructor() {
     /** Adds the call [marks] holds, the caller's committer free now. */
     internal fun clocked(marks: StoreCallMarks) {
         marks.done()
-        clocked.increment()
         calling.add(marks.returned - marks.taken)
         completing.add(marks.done - marks.returned)
         if (marks.marked) {
@@ -109,6 +108,8 @@ class CallClock internal constructor() {
         lookedUp.add(marks.lookups.toLong())
         bindCommanding.add(marks.bindCommand)
         bindCommanded.add(marks.bindCommands.toLong())
+        // Published last: a reader observing [calls] sees every step and count of those calls already added.
+        clocked.increment()
     }
 
     private companion object {
