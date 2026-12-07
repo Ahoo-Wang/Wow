@@ -227,5 +227,44 @@ class BaselinesTest {
         }.message.assert().contains("baseline.json", "commands[AddItem].schema", "Cyclic \$ref", "non-cyclic")
         ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
         ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+
+        // A malformed schema in the current manifest (not the baseline) must never be bypassed by allowBreaking.
+        val malformedCurrent = BASELINE.copyWith(
+            service = ServiceInfo("shop-service", "10.1.0"),
+            defs = BASELINE.defs + ("shop.AddItem" to mapOf("type" to "object", "allOf" to "bad-current")),
+        )
+        ManifestJson.write(malformedCurrent, current)
+        assertThrows<MalformedSchemaException> {
+            ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
+        }.also { failure ->
+            failure.source.assert().isEqualTo(current.name)
+            failure.message.assert().contains(current.name, "allOf")
+        }
+    }
+
+    @Test
+    fun `Baseline read decodes Long line values and exposes file and reason on UnreadableBaselineException`(
+        @TempDir directory: File,
+    ) {
+        val file = File(directory, "baseline.json")
+        file.writeText("""{"format":1,"line":2147483648,"contexts":[]}""")
+        Baseline.read(file).line.assert().isEqualTo(2147483648L.toInt())
+
+        file.writeText("   ")
+        val unreadable = assertThrows<UnreadableBaselineException> { Baseline.read(file) }
+        unreadable.file.assert().isEqualTo(file)
+        unreadable.reason.assert().isEqualTo("the file is empty")
+        unreadable.cause.assert().isNull()
+
+        file.writeText("{bad")
+        val invalidJson = assertThrows<UnreadableBaselineException> { Baseline.read(file) }
+        invalidJson.file.assert().isEqualTo(file)
+        invalidJson.reason.assert().contains("invalid JSON")
+        invalidJson.cause.assert().isNotNull()
+
+        file.writeText("""{"format":"10.0","contexts":["not-an-object"]}""")
+        val invalidManifest = assertThrows<UnreadableBaselineException> { Baseline.read(file) }
+        invalidManifest.reason.assert().isNotEmpty()
+        invalidManifest.cause.assert().isNotNull()
     }
 }
