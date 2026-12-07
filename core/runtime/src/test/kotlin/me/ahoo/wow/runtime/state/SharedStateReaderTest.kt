@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.runtime.state
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
@@ -45,6 +49,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
@@ -332,14 +337,33 @@ class SharedStateReaderTest {
     fun `a view that does not decode whole should not be a base`(): Unit = runBlocking {
         val elsewhere = Executor(kernel)
         repeat(3) { add("item-$it", executor = elsewhere) }
-        // One that does not parse.
-        views.put(ref, SerializedState(2, """{"items":"""))
-        reader().read(stream(3)).items().assert().containsExactly("item-0", "item-1", "item-2")
-        // One that parses but does not write back the same.
-        views.put(ref, SerializedState(4, """{"items":["view"],"unknown":1}"""))
-        add("item-3", executor = elsewhere)
-        add("item-4", executor = elsewhere)
-        reader().read(stream(5)).items().assert().hasSize(5)
+        val secret = "secret-12a4"
+        val logger = LoggerFactory.getLogger(SharedStateReader::class.java) as Logger
+        val previousLevel = logger.level
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.level = Level.DEBUG
+        logger.addAppender(appender)
+        try {
+            // One that does not decode (wrong type with a value Jackson would quote).
+            views.put(ref, SerializedState(2, """{"items":"$secret"}"""))
+            reader().read(stream(3)).items().assert().containsExactly("item-0", "item-1", "item-2")
+            // One that parses but does not write back the same.
+            views.put(ref, SerializedState(4, """{"items":["view"],"unknown":"$secret"}"""))
+            add("item-3", executor = elsewhere)
+            add("item-4", executor = elsewhere)
+            reader().read(stream(5)).items().assert().hasSize(5)
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = previousLevel
+        }
+        val logged = appender.list.filter { it.formattedMessage.contains("does not decode") }
+        logged.any { it.formattedMessage.contains("does not decode (") && it.formattedMessage.contains("items") }
+            .assert().isTrue()
+        logged.any { it.formattedMessage.contains("does not decode whole (") }.assert().isTrue()
+        logged.forEach { event ->
+            event.formattedMessage.assert().doesNotContain(secret)
+            event.throwableProxy.assert().isNull()
+        }
     }
 
     @Test

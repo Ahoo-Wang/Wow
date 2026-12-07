@@ -67,5 +67,10 @@ class CallWiresTest {
     @Test
     fun `a value that is no call should be refused`() {
         assertThrows<IllegalArgumentException> { CallWires.decode(CallHeader.encode("[]".toByteArray())) }
+        val secret = "secret-12a4"
+        val error = assertThrows<IllegalArgumentException> {
+            CallWires.decode(CallHeader.encode("""{"format":"$secret"}""".toByteArray()))
+        }
+        error.message.assert().contains("Wow-Call is not a call").doesNotContain(secret)
     }
 }

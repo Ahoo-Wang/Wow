@@ -323,9 +323,9 @@ class ElasticsearchEventSink internal constructor(
             "($reported)"
         val (item, error) = failed.minBy { (item) -> rankOf(item.status()) }
         throw if (item.status() == ElasticsearchFailures.CONFLICT) {
-            StorageUnavailableException("Elasticsearch answered ${item.status()} for $failure: ${error.reason()}")
+            StorageUnavailableException("Elasticsearch answered ${item.status()} for $failure: ${error.type()}")
         } else {
-            ElasticsearchFailures.itemFailure(item.status(), failure, error.reason())
+            ElasticsearchFailures.itemFailure(item.status(), failure, error.type())
         }
     }
 

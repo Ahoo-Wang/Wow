@@ -15,6 +15,7 @@ package me.ahoo.wow.migrate
 
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.reservation.ReservationScope
 import tools.jackson.core.JacksonException
@@ -198,7 +199,9 @@ internal class FileImportedKeys(
                 val key = try {
                     WowJson.mapper.readValue(line, ImportedKey::class.java)
                 } catch (failure: JacksonException) {
-                    throw MigrationException("Line $number of $path is not an imported key: ${failure.message}")
+                    throw MigrationException(
+                        "Line $number of $path is not an imported key: ${FailureReasons.DEFAULT.reasonOf(failure)}",
+                    )
                 }
                 action(key)
                 line = next

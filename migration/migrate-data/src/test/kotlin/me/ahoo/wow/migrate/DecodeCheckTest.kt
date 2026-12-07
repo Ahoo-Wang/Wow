@@ -89,11 +89,10 @@ class DecodeCheckTest {
             "PROBLEM decode: the 9.x event cart_item_removed@0.0.1 of 9.x stream 0VY3GwaC4OmV00C-cart-null " +
                 "(example-service.cart/(0)/cart-null v4), read as example.cart.CartItemRemoved revision 1: ",
         )
-        // The Kotlin module refuses the null element a 9.x event stored, saying where it is.
-        reported.first().reason.assert().isEqualTo(
-            "Invalid `null` value encountered for property \"productIds\" (at " +
-                "me.ahoo.wow.migrate.example.CartItemRemoved[\"productIds\"]->java.util.LinkedHashSet[0])",
-        )
+        // The Kotlin module refuses the null element a 9.x event stored, naming the path and expected type, never values.
+        reported.first().reason.assert()
+            .contains("productIds[0]", "String")
+            .doesNotContain("null")
     }
 
     @Test
@@ -180,5 +179,28 @@ class DecodeCheckTest {
             it.unconverted.assert().isEqualTo(1)
         }
         reported.single().reason.assert().contains("both become amount")
+    }
+
+    @Test
+    fun `a decode failure names the path and expected type, never the event's value (#8115)`() {
+        data class PinEvent(val pin: Int)
+        val secret = "12a4-secret-pin"
+        val failure = runCatching {
+            WowJson.mapper.readValue("""{"pin":"$secret"}""", PinEvent::class.java)
+        }.exceptionOrNull()!!
+        reasonOf(failure).assert().contains("pin", "int").doesNotContain(secret)
+        val wrapped = IllegalStateException("wrapped $secret", failure)
+        reasonOf(wrapped).assert().contains("pin", "int").doesNotContain(secret)
+
+        val temp = java.nio.file.Files.createTempFile("imported-keys", ".ndjson")
+        try {
+            java.nio.file.Files.writeString(temp, """{"name":"k","key":"$secret","context":123}""" + "\n")
+            val ex = org.junit.jupiter.api.assertThrows<MigrationException> {
+                kotlinx.coroutines.runBlocking { FileImportedKeys(temp).forEach("k") {} }
+            }
+            ex.message.assert().contains("Line 1 of").doesNotContain(secret)
+        } finally {
+            java.nio.file.Files.deleteIfExists(temp)
+        }
     }
 }

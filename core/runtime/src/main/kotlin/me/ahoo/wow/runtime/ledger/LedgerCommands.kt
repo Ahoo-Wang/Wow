@@ -24,6 +24,7 @@ import me.ahoo.wow.api.ledger.RetryParked
 import me.ahoo.wow.api.ledger.SkipParked
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.runtime.node.ParkedView
@@ -67,7 +68,7 @@ internal class LedgerCommands(
         } catch (malformed: JacksonException) {
             return ErrorInfo(
                 FrameworkCodes.COMMAND_MALFORMED,
-                "The ${wire.type} ${wire.id} does not read: ${malformed.originalMessage}"
+                "The ${wire.type} ${wire.id} does not read: ${FailureReasons.DEFAULT.reasonOf(malformed)}",
             )
         }
         // The command topic it came through is the subscription's context's (Ledger.targetOf).

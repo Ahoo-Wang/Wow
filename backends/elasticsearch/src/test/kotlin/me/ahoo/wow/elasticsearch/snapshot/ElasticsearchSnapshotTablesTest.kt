@@ -171,4 +171,64 @@ class ElasticsearchSnapshotTablesTest {
             client.index(any<IndexRequest<ObjectNode>>())
         }
     }
+
+    @Test
+    fun `saveAll reports a bulk error by its Elasticsearch error type, never its free-form reason (#8115)`() {
+        val secret = "secret-12a4"
+        val preview = "failed to parse field [pin] of type [long]. Preview of field's value: '$secret'"
+        val ref = me.ahoo.wow.api.aggregate.AggregateType("shop", "order").ref("t", "o-1")
+        val docId = ElasticsearchNames.documentId(ref)
+        val mgetItem = mockk<co.elastic.clients.elasticsearch.core.mget.MultiGetResponseItem<ObjectNode>> {
+            every { isResult } returns true
+            every { result() } returns mockk {
+                every { found() } returns false
+            }
+        }
+        val mgetResponse = mockk<co.elastic.clients.elasticsearch.core.MgetResponse<ObjectNode>> {
+            every { docs() } returns listOf(mgetItem)
+        }
+        val bulkItem = co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem.of {
+            it.operationType(co.elastic.clients.elasticsearch.core.bulk.OperationType.Create)
+                .index(id)
+                .id(docId)
+                .status(400)
+                .error(
+                    co.elastic.clients.elasticsearch._types.ErrorCause.of { cause ->
+                        cause.type("mapper_parsing_exception").reason(preview)
+                    },
+                )
+        }
+        val bulkResponse = co.elastic.clients.elasticsearch.core.BulkResponse.of {
+            it.errors(true).took(1).items(listOf(bulkItem))
+        }
+        val client = mockk<ElasticsearchAsyncClient> {
+            every {
+                mget(any<co.elastic.clients.elasticsearch.core.MgetRequest>(), ObjectNode::class.java)
+            } returns CompletableFuture.completedFuture(mgetResponse)
+            every {
+                bulk(any<co.elastic.clients.elasticsearch.core.BulkRequest>())
+            } returns CompletableFuture.completedFuture(bulkResponse)
+        }
+        val snapshotStore = ElasticsearchSnapshotStore(
+            client = client,
+            context = "shop",
+            names = ElasticsearchNames(),
+            ddl = Ddl.NONE,
+            store = storeName,
+        )
+        val snapshot = me.ahoo.wow.spi.snapshot.SnapshotRecord(
+            ref = ref,
+            version = 1,
+            schemaFingerprint = "fp",
+            state = """{"pin":1}""",
+            firstEventTime = 1L,
+            lastEventTime = 1L,
+        )
+        val outcomes = runBlocking { snapshotStore.saveAll(listOf(snapshot)) }
+        val failed = outcomes.single() as me.ahoo.wow.spi.snapshot.SnapshotSaveOutcome.Failed
+        failed.cause.assert().isInstanceOf(me.ahoo.wow.spi.StorageRefusedException::class.java)
+        failed.cause.message.assert()
+            .contains("mapper_parsing_exception")
+            .doesNotContain(secret, "Preview of field's value")
+    }
 }

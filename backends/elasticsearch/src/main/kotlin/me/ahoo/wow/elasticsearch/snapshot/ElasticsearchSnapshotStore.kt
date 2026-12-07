@@ -320,7 +320,7 @@ class ElasticsearchSnapshotStore internal constructor(
                     outcomes[write.position] = SnapshotSaveOutcome.Failed(missingAlias(index))
                 }
                 else -> outcomes[write.position] = SnapshotSaveOutcome.Failed(
-                    ElasticsearchFailures.itemFailure(item.status(), "the document [${write.id}] of [$index]", error.reason()),
+                    ElasticsearchFailures.itemFailure(item.status(), "the document [${write.id}] of [$index]", error.type()),
                 )
             }
         }

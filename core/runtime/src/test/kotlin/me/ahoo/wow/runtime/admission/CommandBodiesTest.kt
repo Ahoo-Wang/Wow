@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.runtime.admission
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.api.schedule.CancelSchedule
@@ -21,6 +25,7 @@ import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.function.ThrowingSupplier
+import org.slf4j.LoggerFactory
 import tools.jackson.databind.json.JsonMapper
 import java.time.Duration
 
@@ -51,6 +56,13 @@ class CommandBodiesTest {
             first.initCause(IllegalArgumentException("b", first))
             throw first
         }
+    }
+
+    /** A command whose property, which its class reads into its field, fails to be written. */
+    class Unwritable {
+        @Suppress("unused")
+        val secret: String = ""
+            get() = error("secret-value-12a4 $field")
     }
 
     @Test
@@ -130,5 +142,31 @@ class CommandBodiesTest {
             order.label.assert().isEqualTo("order of p")
         }
         decoded(WowJson.mapper.writeValueAsString(expected)).assert().isEqualTo(expected)
+    }
+
+    @Test
+    fun `a decode failure logs path and expected type, never the body's values (#8115)`() {
+        data class ChangePin(val pin: Int)
+
+        val secret = "12a4-secret-pin"
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.runtime.admission") as Logger
+        val previousLevel = logger.level
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.level = Level.DEBUG
+        logger.addAppender(appender)
+        try {
+            bodies.decode(CommandBody.Bytes("""{"pin":"$secret"}""".toByteArray()), ChangePin::class.java)
+                .assert().isInstanceOf(Undecodable::class.java)
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = previousLevel
+        }
+        val logged = appender.list.single { it.formattedMessage.contains("The body is not a") }
+        logged.formattedMessage.assert().contains("pin", "int").doesNotContain(secret)
+        logged.throwableProxy.assert().isNull()
+
+        val problem = bodies.bodyProblem(CommandBody.Value(Unwritable()))
+        problem.assert().isNotNull()
+        problem!!.assert().contains("is not written as JSON").doesNotContain("secret-value-12a4")
     }
 }

@@ -397,7 +397,7 @@ internal class HttpCommandClient(
         } catch (invalid: JacksonException) {
             throw PeerProblem.of(
                 FrameworkCodes.COMMAND_UNKNOWN,
-                "The answer holds no result (${invalid.originalMessage}): whether the command committed is unknown.",
+                "The answer holds no result (${invalid.javaClass.name}): whether the command committed is unknown.",
                 invalid,
             ).exception(what)
         }
