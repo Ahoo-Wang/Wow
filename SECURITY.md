@@ -30,11 +30,16 @@ The maintainers will assess the report, coordinate a fix and release when needed
 
 ## Scope
 
-Reports about Wow source code and official release artifacts are in scope. The official release artifacts include the Maven modules and these npm packages:
+Reports about Wow source code and official release artifacts are in scope. The official release artifacts include:
 
-- [`@ahoo-wang/wow-client`](https://www.npmjs.com/package/@ahoo-wang/wow-client)
-- [`@ahoo-wang/wow-react`](https://www.npmjs.com/package/@ahoo-wang/wow-react)
-- [`@ahoo-wang/wow-generator`](https://www.npmjs.com/package/@ahoo-wang/wow-generator)
-- `@ahoo-wang/wow-view-engine`, once it is published to npm
+- the published Maven modules (`me.ahoo.wow:*`);
+- the published npm packages:
+  - [`@ahoo-wang/wow-client`](https://www.npmjs.com/package/@ahoo-wang/wow-client)
+  - [`@ahoo-wang/wow-react`](https://www.npmjs.com/package/@ahoo-wang/wow-react)
+  - [`@ahoo-wang/wow-generator`](https://www.npmjs.com/package/@ahoo-wang/wow-generator)
+  - [`@ahoo-wang/wow-view-engine`](https://www.npmjs.com/package/@ahoo-wang/wow-view-engine)
+  - [`@ahoo-wang/wow-view-store`](https://www.npmjs.com/package/@ahoo-wang/wow-view-store)
+- the official container images (`wow-ops-server`, `wow-view-store-server`, `wow-analytics-catalog-server`, and `wow-migrate-data`);
+- the official `wow-service` Helm chart (`deploy/helm/wow-service`).
 
 Vulnerabilities in third-party dependencies should also be reported to the affected upstream project; include the dependency and affected Wow usage when Wow requires a mitigation.
