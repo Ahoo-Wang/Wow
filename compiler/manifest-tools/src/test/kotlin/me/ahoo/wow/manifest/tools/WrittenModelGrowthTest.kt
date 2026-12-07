@@ -30,6 +30,7 @@ import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonDeserialize
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.ser.std.ToStringSerializer
+import kotlin.reflect.full.memberProperties
 
 /** A type id, and subclasses whose property writes the type by a serializer of its own: a value's, its elements'. */
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME)
@@ -205,17 +206,21 @@ class WrittenModelGrowthTest {
 
     @Test
     fun `a property whose serializer Jackson's stack ends in as it is made is unknown, the walk ended`() {
-        onSmallStack { WrittenModel.of(WgContextual::class.java) }.root.let { (it as WrittenNode.Unknown).reason }
+        onSmallStack(WgContextual::class.java, WmDeep::class.java) {
+            WrittenModel.of(WgContextual::class.java)
+        }.root.let { (it as WrittenNode.Unknown).reason }
             .assert().isEqualTo("the writer's stack ends as it builds a serializer of it")
     }
 
     @Test
     fun `a creator parameter of an ignored type, which the reader reads, grows its class`() {
-        val root = onSmallStack { WrittenModel.of(GtCreatesIgnoredType::class.java) }.root
+        val root = onSmallStack(GtCreatesIgnoredType::class.java, GtIgnoredKind::class.java) {
+            WrittenModel.of(GtCreatesIgnoredType::class.java)
+        }.root
         (root as WrittenNode.Unknown).reason.assert().isEqualTo("a type whose arguments grow at each level")
         // Jackson's reader keeps the parameter, and its stack ends as it builds a reader of each level of it.
         val reader = StateJson.mapper.rebuild().build()
-        onSmallStack {
+        onSmallStack(GtCreatesIgnoredType::class.java, GtIgnoredKind::class.java) {
             runCatching { reader.readValue("""{"value":"v"}""", GtCreatesIgnoredType::class.java) }.exceptionOrNull()
         }.assert().isInstanceOf(StackOverflowError::class.java)
     }
@@ -224,8 +229,14 @@ class WrittenModelGrowthTest {
 /**
  * [block] on a thread of a small stack, for a walk Jackson's stack ends in: Jackson holds each level it built until
  * then, and on the platform's stack (2 MB on macOS) one overflow held most of this module's test heap.
+ *
+ * Warms `kotlin-reflect`'s package scope and any [warm] class descriptors on the caller's full-sized stack first so a
+ * `StackOverflowError` on the small stack never interrupts `LockBasedStorageManager` while computing a lazy value and
+ * leaves it stuck in `COMPUTING` state for later tests in the same JVM (#8276).
  */
-internal fun <T> onSmallStack(block: () -> T): T {
+internal fun <T> onSmallStack(vararg warm: Class<*>, block: () -> T): T {
+    WrittenModelGrowthTest::class.memberProperties
+    warm.forEach { type -> runCatching { type.kotlin.memberProperties } }
     var answer: Result<T>? = null
     Thread(null, { answer = runCatching(block) }, "small-stack", SMALL_STACK).apply {
         start()
