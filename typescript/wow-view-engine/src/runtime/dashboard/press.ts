@@ -57,6 +57,7 @@ import {
   resolveDateTimeRange,
   type FieldKindRegistry,
 } from '../../filter/index.js';
+import { dayIn } from '../../filter/time.js';
 import { drillGroups, type DrilledGroup } from '../../analysis/index.js';
 import { drillSpan } from '../../analysis/drill.js';
 import {
@@ -195,8 +196,17 @@ export class PanelPresses {
       if (!filter || current.from?.[filter.name] !== panelId) return false;
       const value = this.valueOf(panelId, filter, binding.panelField, row);
       const held = current.values[filter.name];
+      // A panel field of days (`kind: 'date'`, `temporal.type === 'date'`)
+      // compiles its window with `dayIn` (whole days), so compare pressed
+      // membership at day grain to match what the wired panels send (#8060).
+      const panelField = child.definition.fields.find(
+        entry => entry.name === binding.panelField,
+      );
+      const asDays =
+        panelField?.kind === 'date' && panelField.temporal?.type === 'date';
       return (
-        value !== null && (dequal(held, value) || within(value, held, timeZone))
+        value !== null &&
+        (dequal(held, value) || within(value, held, timeZone, asDays))
       );
     });
   }
@@ -518,16 +528,28 @@ function within(
   inner: FilterValue,
   outer: FilterValue | undefined,
   timeZone: string,
+  asDays = false,
 ): boolean {
   const a = absoluteWindow(inner, timeZone);
   const b = absoluteWindow(outer, timeZone);
-  return a !== null && b !== null && a.from >= b.from && a.to <= b.to;
+  if (a === null || b === null) return false;
+  if (asDays)
+    return (
+      dayIn(a.iso.from, a.zone) >= dayIn(b.iso.from, b.zone) &&
+      dayIn(a.iso.to, a.zone) <= dayIn(b.iso.to, b.zone)
+    );
+  return a.from >= b.from && a.to <= b.to;
 }
 
 function absoluteWindow(
   value: FilterValue | undefined,
   timeZone: string,
-): { from: number; to: number } | null {
+): {
+  from: number;
+  to: number;
+  iso: { from: string; to: string };
+  zone: string;
+} | null {
   if (!isDateTimeFilterValue(value) || value.type !== 'absolute') return null;
   // An absolute window reads no clock, so the moment is never asked. A
   // held one has passed the board's validator, which refuses a zone no
@@ -536,7 +558,14 @@ function absoluteWindow(
   const from = Date.parse(range.from);
   // An open end is no window to lie inside.
   const to = range.to === undefined ? NaN : Date.parse(range.to);
-  return Number.isNaN(from) || Number.isNaN(to) ? null : { from, to };
+  if (Number.isNaN(from) || Number.isNaN(to) || range.to === undefined)
+    return null;
+  return {
+    from,
+    to,
+    iso: { from: range.from, to: range.to },
+    zone: value.timeZone ?? timeZone,
+  };
 }
 
 /**

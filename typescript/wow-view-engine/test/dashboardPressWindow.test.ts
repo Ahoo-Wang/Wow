@@ -278,3 +278,114 @@ describe('a group inside the window a press set, read in the runtime’s zone (#
     },
   );
 });
+
+describe('a held window on a panel field kept as days (#8060)', () => {
+  it('marks day buckets by calendar day to match what the wired panels send', async () => {
+    const base = ordersDefinition();
+    const def: DataViewDefinition = {
+      ...base,
+      fields: [
+        ...base.fields,
+        {
+          name: 'dueDate',
+          label: 'Due',
+          kind: 'date',
+          temporal: { type: 'date' },
+        },
+      ],
+      analysis: {
+        count: true,
+        fields: [
+          ...(base.analysis?.fields ?? []),
+          {
+            field: 'dueDate',
+            groups: [AggregationGroupType.DATE_HISTOGRAM],
+            functions: [],
+            dateUnits: [AggregationDateUnit.DAY],
+          },
+        ],
+      },
+    };
+    const dayTrend: ViewInstance = {
+      id: 'due-trend',
+      definitionId: 'orders',
+      title: 'Due trend',
+      scope: 'shared',
+      revision: '1',
+      config: analysisConfig({
+        groups: [
+          {
+            alias: 'dueDate',
+            field: 'dueDate',
+            type: AggregationGroupType.DATE_HISTOGRAM,
+            unit: DAY,
+          },
+        ],
+        chart: {
+          type: 'bar',
+          cartesian: { x: 'dueDate', series: [{ metric: 'orders' }] },
+        },
+      }),
+    };
+    const clock = testEnvironment();
+    const source = testSource({ aggregate: vi.fn(() => Promise.resolve([])) });
+    const store = new MemoryViewStore({ instances: [dayTrend] });
+    const engine = new ViewEngine({
+      resources: resourcesOf([def, overviewDefinition()], () => source),
+      store,
+      environment: { ...clock.environment, timeZone: TOKYO },
+    });
+    const saved = await store.create(
+      {
+        definitionId: 'overview',
+        title: 'Board',
+        scope: 'shared',
+        config: dashboardConfig({
+          fields: [{ name: 'due', label: 'Due', kind: 'datetime' }],
+          panels: [
+            {
+              id: 'due-trend',
+              kind: 'view',
+              instanceId: 'due-trend',
+              bindings: [{ dashboardField: 'due', panelField: 'dueDate' }],
+              layout: { x: 0, y: 0, w: 8, h: 4 },
+            },
+          ],
+        }),
+      },
+      { requestId: 'board-day' },
+    );
+    const runtime = await engine.open(saved.id);
+    await nextTask();
+    if (!(runtime instanceof DashboardViewRuntime))
+      throw new Error('expected a dashboard');
+
+    expect(
+      runtime.setFilters({
+        values: {
+          due: {
+            type: 'absolute',
+            from: '2026-01-01T08:00',
+            to: '2026-01-10T07:00',
+          },
+        },
+        from: { due: 'due-trend' },
+      }),
+    ).toEqual([]);
+    // Both edge days fall inside 2026-01-01..2026-01-10 even though the
+    // host-written window carries times of day inside those days.
+    expect(
+      runtime.pressed('due-trend', { dueDate: Date.UTC(2025, 11, 31, 15) }),
+    ).toBe(true);
+    expect(
+      runtime.pressed('due-trend', { dueDate: Date.UTC(2026, 0, 9, 15) }),
+    ).toBe(true);
+    expect(
+      runtime.pressed('due-trend', { dueDate: Date.UTC(2025, 11, 30, 15) }),
+    ).toBe(false);
+    expect(
+      runtime.pressed('due-trend', { dueDate: Date.UTC(2026, 0, 10, 15) }),
+    ).toBe(false);
+    runtime.dispose();
+  });
+});
