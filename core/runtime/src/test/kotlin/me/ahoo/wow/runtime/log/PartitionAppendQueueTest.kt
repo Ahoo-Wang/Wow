@@ -303,6 +303,8 @@ class PartitionAppendQueueTest {
         val failure = IllegalStateException("Partition 1 failed.")
         val inner = InMemoryEventLog(PARTITIONS)
         val failingPartition = object : EventLog by inner {
+            override val appendsAcrossPartitions: Boolean = false
+
             override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
                 if (streams.any { Partitioner.partitionOf(it.stream.ref, PARTITIONS) == 1 }) {
                     throw failure
@@ -348,6 +350,8 @@ class PartitionAppendQueueTest {
             var p1Failure: Throwable = IllegalStateException("p1 failed")
             val inner = InMemoryEventLog(PARTITIONS)
             val customLog = object : EventLog by inner {
+                override val appendsAcrossPartitions: Boolean = false
+
                 override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
                     if (streams.any { partitionOf(it.stream) == 1 }) throw p1Failure
                     if (p0Mode == "unknown" && streams.any { partitionOf(it.stream) == 0 }) {
@@ -406,6 +410,8 @@ class PartitionAppendQueueTest {
             val p0Committed = CompletableDeferred<Unit>()
             val partialInner = InMemoryEventLog(PARTITIONS)
             val partialLog = object : EventLog by partialInner {
+                override val appendsAcrossPartitions: Boolean = false
+
                 override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
                     if (streams.any { partitionOf(it.stream) == 1 }) {
                         p1Entered.complete(Unit)
