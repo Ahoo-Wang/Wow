@@ -180,9 +180,10 @@ internal class Appends(
         val existing = try {
             log.findByRequestId(stream.ref, stream.requestId)
         } catch (
-            @Suppress("TooGenericExceptionCaught") // Whatever stops the lookup, the conflict stands.
-            failure: Exception,
+            @Suppress("TooGenericExceptionCaught") // Whatever non-fatal failure stops the lookup, the conflict stands.
+            failure: Throwable,
         ) {
+            if (isFatal(failure)) throw failure
             logger.debug(failure) { "The request of ${stream.ref}@${stream.version} could not be looked up again." }
             null
         }

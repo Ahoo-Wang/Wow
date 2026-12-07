@@ -19,13 +19,17 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -119,6 +123,9 @@ class KernelFailedRetryTest {
         /** What an append answers instead of appending (or throws); null appends. */
         var appending: (() -> AppendOutcome)? = null
 
+        /** What [read] throws instead of reading; null delegates. */
+        var readFailure: Throwable? = null
+
         fun reset() {
             lookups = 0
         }
@@ -129,6 +136,9 @@ class KernelFailedRetryTest {
             lookupFailure?.let { throw it }
             return delegate.findByRequestId(ref, requestId)
         }
+
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int) =
+            readFailure?.let { throw it } ?: delegate.read(ref, fromVersion, toVersion)
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
             appending?.invoke() ?: delegate.append(stream, transport)
@@ -278,18 +288,33 @@ class KernelFailedRetryTest {
     }
 
     @Test
-    fun `a failed retry whose lookup fails throws the lookup's failure, its own failure suppressed in it`(): Unit =
+    fun `a failed retry whose lookup fails answers unknown, its own failure suppressed in the cause`(): Unit =
         runTest {
             val kernel = kernel()
             retried(kernel)
             val lookup = IOException("The store does not answer.")
             deciding = { throw DecideFailure("decided on a later state") }
             log.lookupFailure = lookup
-            val failure = kernel.failure(command(Add(1), requestId = "retry"))
-            failure.assert().isInstanceOf(IOException::class.java)
-            failure?.message.assert().isEqualTo("The store does not answer.")
+            val outcome = kernel.execute(model, command(Add(1), requestId = "retry")) as CommandOutcome.Unknown
+            outcome.cause.assert().isSameAs(lookup)
             // The decision's failure, as it reached the lookup (a debug run's recovered copy of it).
             lookup.suppressed.map { "${it.javaClass.simpleName}: ${it.message}" }
+                .assert().containsExactly("DecideFailure: decided on a later state")
+            log.lookups.assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `a failed retry whose lookup meets StorageUnavailableException throws it with its own failure suppressed`(): Unit =
+        runTest {
+            val kernel = kernel()
+            retried(kernel)
+            val unavailable = StorageUnavailableException("The store is unavailable.")
+            deciding = { throw DecideFailure("decided on a later state") }
+            log.lookupFailure = unavailable
+            val failure = kernel.failure(command(Add(1), requestId = "retry"))
+            failure.assert().isInstanceOf(StorageUnavailableException::class.java)
+            failure?.message.assert().isEqualTo("The store is unavailable.")
+            unavailable.suppressed.map { "${it.javaClass.simpleName}: ${it.message}" }
                 .assert().containsExactly("DecideFailure: decided on a later state")
             log.lookups.assert().isEqualTo(1)
         }
@@ -351,20 +376,79 @@ class KernelFailedRetryTest {
     }
 
     @Test
-    fun `a lookup that meets an error short of fatal after a failed retry throws it, the failure suppressed in it`(): Unit =
+    fun `a lookup that meets an error short of fatal after a failed retry answers unknown, the failure suppressed in it`(): Unit =
         runTest {
             val kernel = kernel()
             retried(kernel)
             val lookup = LinkageError("A class the lookup needs is missing.")
             deciding = { throw DecideFailure("decided on a later state") }
             log.lookupFailure = lookup
-            val failure = kernel.failure(command(Add(1), requestId = "retry"))
-            failure.assert().isInstanceOf(LinkageError::class.java)
-            failure?.message.assert().isEqualTo("A class the lookup needs is missing.")
+            val outcome = kernel.execute(model, command(Add(1), requestId = "retry")) as CommandOutcome.Unknown
+            outcome.cause.assert().isSameAs(lookup)
             lookup.suppressed.map { "${it.javaClass.simpleName}: ${it.message}" }
                 .assert().containsExactly("DecideFailure: decided on a later state")
             log.lookups.assert().isEqualTo(1)
         }
+
+    @Test
+    fun `a lookup that fails at every lookup site answers unknown instead of throwing`(): Unit = runTest {
+        // #8159: beforeWaiting, beforeDeciding (both recent confirmation and impure lookup), standing (refusal),
+        // and settleConflict (non-fatal Error) never answer "committed nothing" when the lookup fails.
+        val kernel = kernel()
+        retried(kernel)
+        val lookup = IOException("corrupt index record")
+        log.lookupFailure = lookup
+
+        // 1. beforeWaiting (recentRequests = 0).
+        val beforeWaiting = kernel(recentRequests = 0).execute(model, command(Add(1), requestId = "retry"))
+        (beforeWaiting as CommandOutcome.Unknown).cause.assert().isSameAs(lookup)
+
+        // 2. beforeDeciding (impure command triggers lookup on cached state miss).
+        val impure = kernel.execute(model, command(Check("x"), requestId = "retry"))
+        (impure as CommandOutcome.Unknown).cause.assert().isSameAs(lookup)
+
+        // 3. standing (admission refusal on cached state triggers lookup).
+        val standing = kernel.execute(model, command(Open("bob"), requestId = "retry"))
+        (standing as CommandOutcome.Unknown).cause.assert().isSameAs(lookup)
+
+        // 4. beforeDeciding recent-request confirmation read fails: non-unavailable -> Unknown; unavailable & cancel throw.
+        val recentRequestId = "recent-hit"
+        log.lookupFailure = null
+        kernel.execute(model, command(Add(1), requestId = recentRequestId)) as CommandOutcome.Committed
+        val readBoom = IOException("corrupt event payload")
+        log.readFailure = readBoom
+        val confirmed = kernel.execute(model, command(Add(1), requestId = recentRequestId))
+        (confirmed as CommandOutcome.Unknown).cause.assert().isSameAs(readBoom)
+
+        log.readFailure = StorageUnavailableException("read unavailable")
+        kernel.failure(command(Add(1), requestId = recentRequestId))
+            .assert().isInstanceOf(StorageUnavailableException::class.java)
+
+        log.readFailure = CancellationException("read cancelled")
+        kernel.failure(command(Add(1), requestId = recentRequestId))
+            .assert().isInstanceOf(CancellationException::class.java)
+        log.readFailure = null
+
+        // 5. Appends.settleConflict meeting a non-fatal Error leaves the conflict standing (retries and commits),
+        // while a fatal error is rethrown immediately.
+        log.lookupFailure = LinkageError("missing class during conflict lookup")
+        log.appending = {
+            log.appending = null
+            AppendOutcome.Conflict(1)
+        }
+        // First attempt hits Conflict -> settleConflict catches LinkageError -> returns Conflict -> second attempt appends.
+        val afterConflict = kernel.execute(model, command(Add(1), requestId = "after-conflict"))
+        afterConflict.assert().isInstanceOf(CommandOutcome.Committed::class.java)
+
+        log.lookupFailure = OutOfMemoryError("fatal conflict lookup")
+        log.appending = {
+            log.appending = null
+            AppendOutcome.Conflict(1)
+        }
+        kernel.failure(command(Add(1), requestId = "fatal-conflict"))
+            .assert().isInstanceOf(OutOfMemoryError::class.java)
+        log.lookupFailure = null
+    }
 
     @Test
     fun `a lookup that meets a fatal error after a failed retry throws it as it is`(): Unit = runTest {
@@ -378,5 +462,100 @@ class KernelFailedRetryTest {
         failure?.message.assert().isEqualTo("not really")
         fatal.suppressed.toList().assert().isEmpty()
         log.lookups.assert().isEqualTo(1)
+    }
+
+    private fun governedFixture(failWhen: (Counter) -> Throwable?): Triple<AggregateModel<Counter>, Kernel, (Any, String) -> Command<*>> {
+        val tier = AccessAttribute.single<Counter, String>("tier", String::class.java)
+        val governed = aggregate<Counter>("test", "governed") {
+            initial { Counter(it.id) }
+            decide<Open>(Creation.REQUIRED) { _, body -> Decision.events(Opened(body.by)) }
+            decide<Add> { _, body -> Decision.events(Added(body.amount)) }
+            evolve<Opened> { }
+            evolve<Added> { total += it.amount }
+            access(tier) { state ->
+                failWhen(state)?.let { throw it }
+                "open"
+            }
+        }
+        val policy = accessPolicy(Counter::class.java) {
+            read { tier eq "open" }
+            write { tier eq "open" }
+        }
+        val governedRef = governed.type.ref("tenant", "g-1")
+        val caller = Caller.of(tenantId = "tenant", subject = "alice")
+        val cmd: (Any, String) -> Command<*> = { body, requestId ->
+            Command("g-cmd-${++sequence}", requestId, governedRef, body, caller = caller)
+        }
+        val governedKernel = Kernel(
+            log,
+            states = states,
+            policies = WritePolicies.of(listOf(policy), listOf(governed)),
+            options = KernelOptions(recentRequests = 2),
+        )
+        return Triple(governed, governedKernel, cmd)
+    }
+
+    @Test
+    fun `a retry whose admission attribute evaluation throws is answered as the duplicate on single and batch paths`():
+        Unit = runTest {
+        // #8163: an access attribute getter throwing during admission on a newer state must still look up the request
+        // id on both execute() and executeBatch() rather than answering "committed nothing" or aborting earlier batch
+        // members.
+        var failAtTotal = Int.MAX_VALUE
+        val (governed, governedKernel, cmd) = governedFixture { state ->
+            if (state.total >= failAtTotal) DecideFailure("attribute evaluation failed") else null
+        }
+        governedKernel.execute(governed, cmd(Open("alice"), "g-open"))
+        val first = governedKernel.execute(governed, cmd(Add(1), "retry-g")) as CommandOutcome.Committed
+        repeat(3) { governedKernel.execute(governed, cmd(Add(1), "g-pad-$it")) }
+        failAtTotal = 4
+        log.reset()
+
+        // Single path: committed request -> duplicate; uncommitted -> rethrows admission failure after 1 lookup.
+        governedKernel.execute(governed, cmd(Add(1), "retry-g"))
+            .assert().isEqualTo(CommandOutcome.AlreadyCommitted(first.stream))
+        log.lookups.assert().isEqualTo(1)
+        log.reset()
+        runCatching { governedKernel.execute(governed, cmd(Add(1), "never-g")) }.exceptionOrNull()
+            .assert().isInstanceOf(DecideFailure::class.java)
+        log.lookups.assert().isEqualTo(1)
+
+        // Batch path (first member throws): runs alone -> duplicate; second is Again.
+        log.reset()
+        val firstFailed = governedKernel.executeBatch(
+            governed,
+            listOf(QueuedCommand(cmd(Add(1), "retry-g")), QueuedCommand(cmd(Add(1), "g-next"))),
+        )
+        (firstFailed[0] as BatchOutcome.Done).outcome.assert().isEqualTo(CommandOutcome.AlreadyCommitted(first.stream))
+        firstFailed[1].assert().isEqualTo(BatchOutcome.Again)
+        log.lookups.assert().isEqualTo(1)
+
+        // Batch path (second member throws): first commits cleanly, second returns Again without aborting first.
+        failAtTotal = Int.MAX_VALUE
+        val secondFailed = governedKernel.executeBatch(
+            governed,
+            listOf(QueuedCommand(cmd(Add(1), "ok-5")), QueuedCommand(cmd(Add(1), "retry-g"))),
+            appending = { _, _ -> failAtTotal = 5 },
+        )
+        val firstOutcome = (secondFailed[0] as BatchOutcome.Done).outcome as CommandOutcome.Committed
+        firstOutcome.stream.version.assert().isEqualTo(6)
+        secondFailed[1].assert().isEqualTo(BatchOutcome.Again)
+    }
+
+    @Test
+    fun `batch admission rethrows CancellationException and fatal errors immediately`(): Unit = runTest {
+        var admissionFailure: Throwable? = null
+        val (governed, governedKernel, cmd) = governedFixture { admissionFailure }
+        governedKernel.execute(governed, cmd(Open("alice"), "g-open-2"))
+
+        admissionFailure = CancellationException("admission cancelled")
+        runCatching {
+            governedKernel.executeBatch(governed, listOf(QueuedCommand(cmd(Add(1), "cancel-g"))))
+        }.exceptionOrNull().assert().isInstanceOf(CancellationException::class.java)
+
+        admissionFailure = OutOfMemoryError("fatal admission")
+        runCatching {
+            governedKernel.executeBatch(governed, listOf(QueuedCommand(cmd(Add(1), "fatal-g"))))
+        }.exceptionOrNull().assert().isInstanceOf(OutOfMemoryError::class.java)
     }
 }

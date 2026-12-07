@@ -47,6 +47,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.LeaseStore
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.TimeSource
 
 /**
  * Keeps the snapshot targets of one bounded context in step with the log and the code, on every node,
@@ -128,6 +129,7 @@ class SnapshotMaintenance(
     private val gate: ReplayGate = ReplayGate.OPEN,
     /** Where the rebuilds park the snapshots they cannot rewrite; none: a failure of one stops the run. */
     val skips: MaintenanceSkips? = null,
+    private val time: TimeSource = TimeSource.Monotonic,
 ) : SnapshotStatus {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
 
@@ -152,6 +154,7 @@ class SnapshotMaintenance(
         leases,
         options.memberTtl,
         address,
+        time,
     )
 
     /** The snapshots the rebuilds write, each from an aggregate's whole log. */

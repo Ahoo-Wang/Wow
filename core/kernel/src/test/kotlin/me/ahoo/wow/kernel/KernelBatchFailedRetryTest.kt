@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -184,7 +185,7 @@ class KernelBatchFailedRetryTest {
     }
 
     @Test
-    fun `a failed batch whose lookup fails sends no more lookups, and fails every member with that failure`() =
+    fun `a failed batch whose lookup fails sends no more lookups, and answers every member unknown`() =
         runTest {
             retried()
             val failure = IOException("unreachable")
@@ -193,7 +194,7 @@ class KernelBatchFailedRetryTest {
             log.lookupFailure = lookup
             val outcomes = batch(queued(Add(1), "retry"), queued(Add(2)), queued(Add(3)), queued(Add(4)))
             outcomes.size.assert().isEqualTo(4)
-            outcomes.forEach { (it as BatchOutcome.Failed).failure.assert().isSameAs(lookup) }
+            outcomes.forEach { (it.outcome() as CommandOutcome.Unknown).cause.assert().isSameAs(lookup) }
             log.lookups.assert().isEqualTo(1)
             lookup.suppressed.toList().assert().containsExactly(failure)
             states.states[ref].assert().isNull()
@@ -211,31 +212,53 @@ class KernelBatchFailedRetryTest {
     }
 
     @Test
-    fun `streams the store cannot take whose lookup fails send one lookup, and every member fails with it`() =
+    fun `streams the store cannot take whose lookup fails send one lookup, and every member is answered unknown without another's cause`() =
         runTest {
             // A group answers every stream of the type unwritable: one lookup's failure bounds the batch, not one each.
+            // Unwritable members carry their own causes, so no member's cause is attached to the shared lookup failure (#8159).
             retried("retry-1", "retry-2", "retry-3")
-            val cause = IOException("The collection does not exist.")
+            val causes = listOf(
+                IOException("cause-1"),
+                IOException("cause-2"),
+                IOException("cause-3"),
+            )
             val lookup = IOException("The store does not answer.")
-            log.appending = { streams -> streams.map { AppendOutcome.Unwritable.of(cause) } }
+            log.appending = { streams -> streams.indices.map { AppendOutcome.Unwritable.of(causes[it]) } }
             log.lookupFailure = lookup
             val outcomes = batch(queued(Add(1), "retry-1"), queued(Add(2), "retry-2"), queued(Add(3), "retry-3"))
             outcomes.size.assert().isEqualTo(3)
-            outcomes.forEach { (it as BatchOutcome.Failed).failure.assert().isSameAs(lookup) }
+            outcomes.forEach { (it.outcome() as CommandOutcome.Unknown).cause.assert().isSameAs(lookup) }
+            lookup.suppressed.toList().assert().isEmpty()
             log.lookups.assert().isEqualTo(1)
             undone.assert().containsExactly(1, 2, 3)
         }
 
     @Test
-    fun `a lookup that meets an error short of fatal fails every member with it, each compensated`() = runTest {
+    fun `a failed batch whose lookup meets StorageUnavailableException fails every member with it without extra lookups`() =
+        runTest {
+            retried("retry-1", "retry-2")
+            val causes = listOf(IOException("cause-1"), IOException("cause-2"))
+            val unavailable = StorageUnavailableException("The store is unavailable.")
+            log.appending = { streams -> streams.indices.map { AppendOutcome.Unwritable.of(causes[it]) } }
+            log.lookupFailure = unavailable
+            val outcomes = batch(queued(Add(1), "retry-1"), queued(Add(2), "retry-2"))
+            outcomes.size.assert().isEqualTo(2)
+            outcomes.forEach { (it as BatchOutcome.Failed).failure.assert().isSameAs(unavailable) }
+            unavailable.suppressed.toList().assert().isEmpty()
+            log.lookups.assert().isEqualTo(1)
+            undone.assert().containsExactly(1, 2)
+        }
+
+    @Test
+    fun `a lookup that meets an error short of fatal answers every member unknown, each compensated`() = runTest {
         retried()
         val failure = IOException("unreachable")
         val lookup = LinkageError("A class the lookup needs is missing.")
         log.appending = { throw failure }
         log.lookupFailure = lookup
         val outcomes = batch(queued(Add(1), "retry"), queued(Add(2)))
-        (outcomes[0] as BatchOutcome.Failed).failure.assert().isSameAs(lookup)
-        (outcomes[1] as BatchOutcome.Failed).failure.assert().isSameAs(lookup)
+        (outcomes[0].outcome() as CommandOutcome.Unknown).cause.assert().isSameAs(lookup)
+        (outcomes[1].outcome() as CommandOutcome.Unknown).cause.assert().isSameAs(lookup)
         lookup.suppressed.toList().assert().containsExactly(failure)
         log.lookups.assert().isEqualTo(1)
         undone.assert().containsExactly(1, 2)

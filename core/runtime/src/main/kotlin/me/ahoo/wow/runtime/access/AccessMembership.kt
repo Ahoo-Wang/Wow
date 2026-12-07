@@ -23,6 +23,8 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.spi.subscription.LeaseStore
 import kotlin.time.Duration
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * This node's membership in the access walks of its context: [node], reachable at [address], is a member of the lease
@@ -39,6 +41,7 @@ internal class AccessMembership(
     private val leases: LeaseStore,
     private val ttl: Duration,
     private val address: () -> String,
+    private val time: TimeSource = TimeSource.Monotonic,
 ) {
     /** The membership of the nodes of the context, each serving its schema of each type ([servedOf]). */
     private val members = "$group#access"
@@ -47,14 +50,22 @@ internal class AccessMembership(
     @Volatile
     private var kept: Job? = null
 
+    /** When the last heartbeat call started: the next runs a third of [ttl] after that mark (#8140). */
+    @Volatile
+    private var heartbeated: TimeMark? = null
+
     /**
-     * Heartbeats this node's membership every third of [ttl] in [scope], [name] the loop, until [leave]; called once a
-     * node, as it is ready to join. A heartbeat that fails is logged and the next one comes a third of [ttl] later, so
-     * one failure in a row costs no membership.
+     * Heartbeats this node's membership every third of [ttl] counted from the previous call's start in [scope],
+     * [name] the loop, until [leave]; called once a node, as it is ready to join. A heartbeat that fails is logged and
+     * the next one comes a third of [ttl] after it started, so one failure in a row costs no membership.
      */
     fun keep(scope: CoroutineScope, name: String) {
+        val interval = ttl / HEARTBEATS_PER_TTL
         kept = scope.launchLoop(name) {
-            delay(ttl / HEARTBEATS_PER_TTL)
+            val wait = (interval - (heartbeated?.elapsedNow() ?: Duration.ZERO)).coerceAtLeast(Duration.ZERO)
+            if (wait.isPositive()) {
+                delay(wait)
+            }
             try {
                 heartbeat()
             } catch (cancelled: CancellationException) {
@@ -77,7 +88,12 @@ internal class AccessMembership(
     /** Keeps this node a member of the context's walks, serving its schema of each type. */
     suspend fun heartbeat() {
         if (schemas.isNotEmpty()) {
-            leases.heartbeat(members, node, address(), ttl, served)
+            val asked = time.markNow()
+            try {
+                leases.heartbeat(members, node, address(), ttl, served)
+            } finally {
+                heartbeated = asked
+            }
         }
     }
 

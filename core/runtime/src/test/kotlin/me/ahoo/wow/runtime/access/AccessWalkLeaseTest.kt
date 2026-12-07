@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseStore
+import me.ahoo.wow.spi.subscription.Member
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
@@ -206,5 +207,71 @@ class AccessWalkLeaseTest : AccessWalkingFixtures() {
             walking.maintain().assert().isFalse()
             calls.assert().containsExactly("n-1 stamped d-1", "n-1 recorded 1")
             log.walk(type)!!.completed.assert().isFalse()
+        }
+
+    @Test
+    fun `a slow acquire past two thirds of the lease TTL still renews before expiry`() = runTest(timeout = 1.minutes) {
+        // #8140: LeaseStore computes expiry at acquire's start; a 180 ms acquire on a 240 ms TTL (> 2/3 TTL) leaves
+        // only 60 ms. Without counting from acquire's start, WalkLease would not renew until 180 + 80 = 260 ms, past
+        // the 240 ms expiry, letting n-2 steal the walk at 250 ms.
+        val log = InMemoryEventLog()
+        unstamped(log, listOf("d-1", "d-2"), "sales")
+        val backing = InMemoryLeaseStore(clockOf { testScheduler.currentTime })
+        val slowAcquire = object : LeaseStore by backing {
+            override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+                val acquired = backing.acquire(group, partition, owner, ttl) ?: return null
+                if (owner == "n-1") delay(180.milliseconds)
+                return acquired
+            }
+        }
+        val calls = CopyOnWriteArrayList<String>()
+        val one = launch { node("n-1", log, slowAcquire, calls).maintain() }
+        delay(250.milliseconds)
+        val two = launch { node("n-2", log, slowAcquire, calls).maintain() }
+        one.join()
+        two.join()
+        calls.filter { it.startsWith("n-2") }.assert().isEmpty()
+        calls.assert().contains("n-1 stamped d-1", "n-1 recorded 1")
+    }
+
+    @Test
+    fun `a slow access membership heartbeat past two thirds of TTL still heartbeats before expiry`() =
+        runTest(timeout = 1.minutes) {
+            // #8140: a 200 ms heartbeat on a 240 ms memberTtl leaves 40 ms; next heartbeat must start before 240 ms.
+            val log = InMemoryEventLog()
+            val backing = InMemoryLeaseStore(clockOf { testScheduler.currentTime })
+            var first = true
+            val slowHeartbeat = object : LeaseStore by backing {
+                override suspend fun heartbeat(
+                    service: String,
+                    node: String,
+                    address: String,
+                    ttl: Duration,
+                    groups: Set<String>,
+                ): Member {
+                    val member = backing.heartbeat(service, node, address, ttl, groups)
+                    if (first) {
+                        first = false
+                        delay(200.milliseconds)
+                    }
+                    return member
+                }
+            }
+            val walking = AccessWalking(
+                "office",
+                "service/office",
+                "n-1",
+                listOf(model),
+                Kernel(log),
+                { log },
+                slowHeartbeat,
+                AccessStampOptions(interval = 200.milliseconds, memberTtl = 240.milliseconds),
+                time = testScheduler.timeSource,
+            )
+            walking.enter(backgroundScope)
+            // At 250 ms (past the initial 240 ms expiry), the member must still be live.
+            delay(50.milliseconds)
+            slowHeartbeat.members("service/office#access").map { it.node }.assert().containsExactly("n-1")
+            walking.stop()
         }
 }

@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.command
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -50,6 +51,7 @@ import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * #7909 on the command topic, executed by the intake directly: a record a producer wrote with a malformed schedule
@@ -142,6 +144,31 @@ class MalformedScheduleHeadersTest {
         val next = Command("c-tick-next", "r-tick-next", ref, TickJob())
         intake.execute(ClusterCodec.wire(jobs, next).copyWith(headers = tickSlot.headers()), null)
         log.findByRequestId(ref, "r-tick-next")!!.version.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `a scheduled command with due near Long MIN_VALUE executes immediately without stalling for maxScheduleWait`():
+        Unit = runBlocking {
+        // #8091: (Long.MIN_VALUE - NOW) overflows to a large positive Long; compare due <= now before subtracting.
+        val longWaitIntake = CommandIntake(
+            SHOP,
+            listOf(cart, jobs),
+            coordinator,
+            sourceTopics,
+            admissionOf(),
+            maxScheduleWait = 30.seconds,
+            clock = clockOf { NOW },
+        )
+        val ref = CART.ref(TENANT, "overflow")
+        listOf(Long.MIN_VALUE, Long.MIN_VALUE + NOW - 1).forEachIndexed { index, due ->
+            val past = ScheduleContext("timer-1", "release", index + 1L, due)
+            val command = Command("c-min-$index", "r-min-$index", ref, AddItems(listOf("apple")))
+            val wire = ClusterCodec.wire(cart, command).copyWith(headers = past.headers())
+            withTimeout(1.seconds) {
+                longWaitIntake.execute(wire, null)
+            }
+            log.findByRequestId(ref, "r-min-$index")!!.version.assert().isEqualTo(index + 1)
+        }
     }
 
     private companion object {

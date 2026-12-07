@@ -45,6 +45,7 @@ import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A node's state revision membership means that it is alive and working (#7430): it is heartbeated on a timer of its
@@ -105,7 +106,7 @@ class SnapshotMembershipTest {
 
     private suspend fun LeaseStore.membersOf(revision: Int) = members("$GROUP#snapshot/${type.name}@$revision")
 
-    private fun maintenance(revision: Int, store: SnapshotStore, node: String, leases: LeaseStore) =
+    private fun TestScope.maintenance(revision: Int, store: SnapshotStore, node: String, leases: LeaseStore) =
         SnapshotMaintenance(
             CONTEXT,
             GROUP,
@@ -119,6 +120,7 @@ class SnapshotMembershipTest {
             listOf(LogProgress(GROUP, log, InMemoryCheckpointStore(), InMemoryFailureLedger())),
             // The default TTLs and interval.
             SnapshotOptions(),
+            time = testScheduler.timeSource,
         )
 
     /** Commits [ids] at revision 1 and stores their snapshots at revision 1. */
@@ -255,6 +257,39 @@ class SnapshotMembershipTest {
             delay(SnapshotOptions.DEFAULT_TTL / 2)
             leases.heartbeats.get().assert().isEqualTo(3)
             leases.membersOf(2).assert().isEmpty()
+        }
+
+    @Test
+    fun `a slow snapshot membership heartbeat past two thirds of TTL still heartbeats before expiry`() =
+        runTest(timeout = 1.minutes) {
+            // #8140: a 22 s heartbeat on a 30 s TTL leaves 8 s; next heartbeat must start from the previous call's
+            // start (immediate at t=22 s), not 10 s after return (t=32 s, past the 30 s expiry).
+            val backing = leases()
+            var slowOnce = true
+            val slowLeases = object : LeaseStore by backing {
+                override suspend fun heartbeat(
+                    service: String,
+                    node: String,
+                    address: String,
+                    ttl: Duration,
+                    groups: Set<String>,
+                ): Member {
+                    val member = backing.heartbeat(service, node, address, ttl, groups)
+                    if (slowOnce) {
+                        slowOnce = false
+                        delay(22.seconds)
+                    }
+                    return member
+                }
+            }
+            val store = HookedStore()
+            storedAt1(store, listOf("f0"))
+            val raised = maintenance(2, store, "node-2", slowLeases)
+            raised.enter(backgroundScope)
+            // Advance past the initial 30 s expiry (already at t=22 s after enter returned; +9 s reaches t=31 s).
+            delay(9.seconds)
+            slowLeases.membersOf(2).map { it.node }.assert().containsExactly("node-2")
+            raised.stop()
         }
 
     private companion object {

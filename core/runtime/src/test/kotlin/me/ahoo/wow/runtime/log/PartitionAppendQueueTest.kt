@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.log
 
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -291,6 +292,161 @@ class PartitionAppendQueueTest {
         }
         queue.close()
     }
+
+    @Test
+    fun `appendAll answers Unknown for a failing unit when another unit committed`(): Unit = runBlocking {
+        // #8109: two aggregates on different partitions; one unit commits while the other unit's batch throws.
+        val refsByPartition = (0 until 64).map { type.ref("tenant", "split-$it") }
+            .groupBy { Partitioner.partitionOf(it, PARTITIONS) }
+        val first = refsByPartition.getValue(0).first()
+        val second = refsByPartition.getValue(1).first()
+        val failure = IllegalStateException("Partition 1 failed.")
+        val inner = InMemoryEventLog(PARTITIONS)
+        val failingPartition = object : EventLog by inner {
+            override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+                if (streams.any { Partitioner.partitionOf(it.stream.ref, PARTITIONS) == 1 }) {
+                    throw failure
+                }
+                return inner.appendAll(streams)
+            }
+        }
+        val queue = PartitionAppendQueue(failingPartition, AppendQueueOptions())
+        try {
+            // First unit commits, second unit's batch throws: returns [Committed, Unknown] instead of throwing.
+            val outcomes = queue.appendAll(listOf(Append.of(stream(first, 1)), Append.of(stream(second, 1))))
+            outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            (outcomes[1] as AppendOutcome.Unknown).cause.assert()
+                .isInstanceOf(IllegalStateException::class.java)
+                .hasMessage(failure.message)
+
+            // Order reversed (failing unit first, committing unit second): still returns [Unknown, Committed].
+            val reversed = queue.appendAll(listOf(Append.of(stream(second, 1)), Append.of(stream(first, 2))))
+            (reversed[0] as AppendOutcome.Unknown).cause.assert()
+                .isInstanceOf(IllegalStateException::class.java)
+                .hasMessage(failure.message)
+            reversed[1].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+
+            // When no unit may have committed (first conflicts, second throws), the store failure is thrown.
+            assertThrows<IllegalStateException> {
+                runBlocking {
+                    queue.appendAll(listOf(Append.of(stream(first, 1)), Append.of(stream(second, 1))))
+                }
+            }.message.assert().isEqualTo(failure.message)
+        } finally {
+            queue.close()
+        }
+    }
+
+    @Test
+    fun `appendAll handles unknown unit, backend cancellation, caller cancellation, and fatal error`(): Unit =
+        runBlocking {
+            // #8109 edge paths: Unknown+throw, backend CancellationException, caller cancel while awaiting, fatal rethrow.
+            val p0 = refIn(0)
+            val p1 = refIn(1)
+
+            var p0Mode = "unknown"
+            var p1Failure: Throwable = IllegalStateException("p1 failed")
+            val inner = InMemoryEventLog(PARTITIONS)
+            val customLog = object : EventLog by inner {
+                override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+                    if (streams.any { partitionOf(it.stream) == 1 }) throw p1Failure
+                    if (p0Mode == "unknown" && streams.any { partitionOf(it.stream) == 0 }) {
+                        return streams.map { AppendOutcome.Unknown(IllegalStateException("p0 unknown")) }
+                    }
+                    return inner.appendAll(streams)
+                }
+            }
+            val queue = PartitionAppendQueue(customLog, AppendQueueOptions())
+            try {
+                val unknownAndThrow = queue.appendAll(listOf(Append.of(stream(p0, 1)), Append.of(stream(p1, 1))))
+                (unknownAndThrow[0] as AppendOutcome.Unknown).cause.message.assert().isEqualTo("p0 unknown")
+                (unknownAndThrow[1] as AppendOutcome.Unknown).cause.message.assert().isEqualTo("p1 failed")
+
+                p0Mode = "commit"
+                p1Failure = CancellationException("backend cancelled p1")
+                val backendCancel = queue.appendAll(listOf(Append.of(stream(p0, 1)), Append.of(stream(p1, 1))))
+                backendCancel[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+                (backendCancel[1] as AppendOutcome.Unknown).cause.assert()
+                    .isInstanceOf(CancellationException::class.java)
+
+                // Fatal error from a unit is rethrown immediately rather than masked as Unknown.
+                p1Failure = OutOfMemoryError("synthetic fatal")
+                assertThrows<OutOfMemoryError> {
+                    runBlocking {
+                        queue.appendAll(listOf(Append.of(stream(p0, 2)), Append.of(stream(p1, 1))))
+                    }
+                }.message.assert().isEqualTo("synthetic fatal")
+            } finally {
+                queue.close()
+            }
+
+            // Caller cancels while awaiting a multi-unit appendAll -> withdraws queued units and throws cancellation.
+            val gatedCancel = GatedLog(InMemoryEventLog(PARTITIONS))
+            val cancelQueue = PartitionAppendQueue(gatedCancel, AppendQueueOptions())
+            val caller = launch(Dispatchers.Default) {
+                cancelQueue.appendAll(listOf(Append.of(stream(p0, 1)), Append.of(stream(p1, 1))))
+            }
+            withTimeout(5.seconds) { gatedCancel.entered.await() }
+            caller.cancelAndJoin()
+            caller.isCancelled.assert().isTrue()
+            gatedCancel.release.complete(Unit)
+            cancelQueue.close()
+        }
+
+    @Test
+    fun `appendAll answers Committed and Unknown when queue closes after an earlier unit was taken`(): Unit =
+        runBlocking {
+            // #8109: queue closes after unit 0 was already taken & committed while unit 1 blocks on a full lane.
+            val p0 = refIn(0)
+            val p1 = refIn(1)
+            val p1Other = refIn(1, from = 1_000)
+            val p2 = refIn(2)
+            val p1Entered = CompletableDeferred<Unit>()
+            val p1Release = CompletableDeferred<Unit>()
+            val p0Committed = CompletableDeferred<Unit>()
+            val partialInner = InMemoryEventLog(PARTITIONS)
+            val partialLog = object : EventLog by partialInner {
+                override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
+                    if (streams.any { partitionOf(it.stream) == 1 }) {
+                        p1Entered.complete(Unit)
+                        p1Release.await()
+                    }
+                    val result = partialInner.appendAll(streams)
+                    if (streams.any { partitionOf(it.stream) == 0 }) {
+                        p0Committed.complete(Unit)
+                    }
+                    return result
+                }
+            }
+            val partialQueue = PartitionAppendQueue(partialLog, AppendQueueOptions(maxBatch = 1), capacity = 1)
+            val p1Blocker = async(Dispatchers.Default) { partialQueue.append(stream(p1Other, 1)) }
+            withTimeout(5.seconds) { p1Entered.await() }
+            val p1Queued = enqueued { partialQueue.append(stream(p1Other, 2)) }
+            val multi = async(Dispatchers.Default) {
+                partialQueue.appendAll(
+                    listOf(Append.of(stream(p0, 1)), Append.of(stream(p1, 1)), Append.of(stream(p2, 1))),
+                )
+            }
+            withTimeout(5.seconds) { p0Committed.await() }
+            // Wait until multi's p1 send is suspended on the full partition-1 lane (p1Queued + p1 = 2 waiting).
+            eventually(5.seconds) { partialQueue.queued == 2 }
+            // Undispatched so close() closes all lane channels synchronously before p1Release unblocks the lane.
+            val closing = launch(Dispatchers.Default, CoroutineStart.UNDISPATCHED) { partialQueue.close() }
+            p1Release.complete(Unit)
+            val partialOutcomes = withTimeout(5.seconds) { multi.await() }
+            partialOutcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            // Kotlin Channel.close() lets an already-suspended send() complete once the lane drains, so p1 is either
+            // Committed (already in lane.send before close) or Unknown (closed before lane.send); p2 never reaches
+            // enqueue() until after close() sets closed = true, so p2 is deterministically Unknown(IllegalStateException).
+            if (partialOutcomes[1] !is AppendOutcome.Committed) {
+                (partialOutcomes[1] as AppendOutcome.Unknown).cause.assert()
+                    .isInstanceOf(IllegalStateException::class.java)
+            }
+            (partialOutcomes[2] as AppendOutcome.Unknown).cause.assert().isInstanceOf(IllegalStateException::class.java)
+            p1Blocker.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            p1Queued.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            closing.join()
+        }
 
     @Test
     fun `one aggregate's streams of one call go into one batch, in order, and commit as a prefix`(): Unit =

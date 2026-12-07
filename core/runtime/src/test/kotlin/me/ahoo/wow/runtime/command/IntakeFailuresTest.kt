@@ -66,4 +66,14 @@ class IntakeFailuresTest {
         failureOf(command.id, command.ref, failed(ResultCodes.FAILED)).message.assert()
             .isEqualTo("The command c-1 on ${command.ref} failed: ${ResultCodes.FAILED} ${ResultCodes.FAILED} happened")
     }
+
+    @Test
+    fun `an unknown outcome from a deterministic lookup failure is recoverable so delivery parks instead of looping`() {
+        // #8159: a deterministic decode/lookup error answered CommandOutcome.Unknown classifies as RECOVERABLE
+        // (bounded retries then parks), never infinite backpressure retries.
+        val deterministic = failed(ResultCodes.UNKNOWN, IllegalStateException("corrupt stored record"))
+        classOf(deterministic).assert().isEqualTo(FailureClass.RECOVERABLE)
+        val unavailable = failed(ResultCodes.UNKNOWN, StorageUnavailableException("the log is down"))
+        classOf(unavailable).assert().isEqualTo(FailureClass.SYSTEMIC)
+    }
 }
