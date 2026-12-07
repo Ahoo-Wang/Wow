@@ -26,6 +26,7 @@ import tools.jackson.core.JacksonException
 import tools.jackson.databind.EnumNamingStrategies
 import tools.jackson.databind.annotation.EnumNaming
 import tools.jackson.databind.cfg.EnumFeature
+import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.module.kotlin.readValue
 import java.time.Month
 
@@ -208,5 +209,31 @@ class EnumNumbersTest {
         defaulting.readValue<Box>("""{"size":"PURPLE"}""").size.assert().isEqualTo(Size.UNKNOWN)
         // A number is no unknown value: it is refused still.
         assertThrows<JacksonException> { defaulting.readValue<Box>("""{"size":1}""") }
+    }
+
+    @Test
+    fun `a Wow enum should refuse non-string tokens as type mismatch in both strict and tolerant readers`() {
+        refusal("""{"wire":{}}""").run {
+            path.assert().isEqualTo("wire")
+            reason.assert().isEqualTo(Reason.WRONG_KIND)
+            message.assert().isEqualTo("Expected a string, given an object.")
+        }
+        refusal("""{"wire":[]}""").run {
+            path.assert().isEqualTo("wire")
+            reason.assert().isEqualTo(Reason.WRONG_KIND)
+            message.assert().isEqualTo("Expected a string, given an array.")
+        }
+        refusal("""{"wire":true}""").run {
+            path.assert().isEqualTo("wire")
+            reason.assert().isEqualTo(Reason.WRONG_KIND)
+            message.assert().isEqualTo("Expected a string, given a boolean.")
+        }
+        listOf("{}", "[]", "1", "true").forEach { raw ->
+            assertThrows<MismatchedInputException>(raw) { WowJson.mapper.readValue<CommandResult.Status>(raw) }
+            assertThrows<MismatchedInputException>(raw) { WowJson.reader.readValue<CommandResult.Status>(raw) }
+        }
+        // Tolerant rolling-upgrade reader still maps unknown string wire names to UNKNOWN.
+        WowJson.reader.readValue<CommandResult.Status>("\"future-status\"")
+            .assert().isEqualTo(CommandResult.Status.UNKNOWN)
     }
 }

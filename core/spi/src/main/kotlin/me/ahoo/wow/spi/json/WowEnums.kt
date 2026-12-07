@@ -45,6 +45,7 @@ import me.ahoo.wow.api.wire.WireNames
 import me.ahoo.wow.spi.transport.EnvelopeKind
 import tools.jackson.core.JsonGenerator
 import tools.jackson.core.JsonParser
+import tools.jackson.core.JsonToken
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JacksonModule
 import tools.jackson.databind.KeyDeserializer
@@ -132,11 +133,14 @@ object WowEnums {
         }
     }
 
-    /** Reads a value by its wire name ([Names]), else fails. */
+    /** Reads a value by its wire name ([Names]), refusing non-string tokens as a type mismatch. */
     private class Reader<E : Enum<E>>(private val names: Names<E>) : ValueDeserializer<E>() {
         @Suppress("UNCHECKED_CAST")
         override fun deserialize(p: JsonParser, ctxt: DeserializationContext): E {
-            val text = p.valueAsString
+            if (p.currentToken() != JsonToken.VALUE_STRING) {
+                return ctxt.handleUnexpectedToken(names.type, p) as E
+            }
+            val text = p.string
             return names.of(text) ?: ctxt.handleWeirdStringValue(names.type, text, names.expected) as E
         }
     }
