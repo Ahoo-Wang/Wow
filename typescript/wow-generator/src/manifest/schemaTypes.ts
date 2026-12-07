@@ -563,17 +563,37 @@ function nullableAlternative(schema: JsonSchema): unknown {
 /** Whether a property's schema is read-only: computed, written by the service and never read back. */
 /**
  * The words of a schema: its `title` and its `description`, each when it is
- * a string.
+ * a string. For a nullable alternative (`anyOf` or `oneOf` of `{ type: 'null' }`
+ * and one non-null branch, such as an inline nullable enum), any `title` or
+ * `description` the outer schema lacks is taken from the non-null branch (#8185).
  */
 export function wordsOf(schema: unknown): {
   title?: string;
   description?: string;
 } {
   if (!isObject(schema)) return {};
-  const { title, description } = schema;
+  const alternatives = schema.anyOf ?? schema.oneOf;
+  const branch =
+    Array.isArray(alternatives) &&
+    alternatives.some(alt => isObject(alt) && alt.type === 'null')
+      ? nullableAlternative(schema)
+      : undefined;
+  const inner = isObject(branch) ? branch : undefined;
+  const title =
+    typeof schema.title === 'string'
+      ? schema.title
+      : typeof inner?.title === 'string'
+        ? inner.title
+        : undefined;
+  const description =
+    typeof schema.description === 'string'
+      ? schema.description
+      : typeof inner?.description === 'string'
+        ? inner.description
+        : undefined;
   return {
-    ...(typeof title === 'string' ? { title } : {}),
-    ...(typeof description === 'string' ? { description } : {}),
+    ...(title !== undefined ? { title } : {}),
+    ...(description !== undefined ? { description } : {}),
   };
 }
 

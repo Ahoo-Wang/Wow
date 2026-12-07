@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { analyzeManifest } from '../../src/manifest/analyze';
 import type { JsonSchema, ManifestDocument } from '../../src/manifest/document';
-import { SchemaTypes } from '../../src/manifest/schemaTypes';
+import { SchemaTypes, wordsOf } from '../../src/manifest/schemaTypes';
 import { PACKAGE_ROOT } from '../support/generation';
 
 const ref = (key: string) => ({ $ref: `#/$defs/${key}` });
@@ -270,5 +270,55 @@ describe('the type of a schema', () => {
       "{ kind: 'k' }",
     );
     expect(types.type({ ...ref('a.Gone') }, 'x')).toBe('unknown');
+  });
+
+  it('carries title and description from the non-null branch of a nullable inline enum (#8185)', () => {
+    const inlineEnum: JsonSchema = {
+      type: 'string',
+      enum: ['LAST_DAY_OF_MONTH', 'SKIP_PERIOD'],
+      title: 'Short month handling',
+      description:
+        'LAST_DAY_OF_MONTH (last day): run on the last day of the month.\nSKIP_PERIOD (skip): do not run this month.',
+    };
+    const nullableSchema: JsonSchema = {
+      anyOf: [{ type: 'null' }, inlineEnum],
+    };
+    expect(wordsOf(nullableSchema)).toEqual({
+      title: 'Short month handling',
+      description:
+        'LAST_DAY_OF_MONTH (last day): run on the last day of the month.\nSKIP_PERIOD (skip): do not run this month.',
+    });
+    // Outer title or description wins item by item over the non-null branch.
+    expect(
+      wordsOf({
+        title: 'Custom title',
+        oneOf: [inlineEnum, { type: 'null' }],
+      }),
+    ).toEqual({
+      title: 'Custom title',
+      description:
+        'LAST_DAY_OF_MONTH (last day): run on the last day of the month.\nSKIP_PERIOD (skip): do not run this month.',
+    });
+    // Non-nullable unions do not borrow words from a branch.
+    expect(wordsOf({ anyOf: [inlineEnum] })).toEqual({});
+    expect(wordsOf({ anyOf: [inlineEnum, { type: 'string' }] })).toEqual({});
+
+    const properties = new SchemaTypes({}).properties(
+      {
+        type: 'object',
+        properties: { shortMonthHandling: nullableSchema },
+      },
+      'Schedule',
+    );
+    expect(properties).toEqual([
+      {
+        name: 'shortMonthHandling',
+        type: "null | ('LAST_DAY_OF_MONTH' | 'SKIP_PERIOD')",
+        optional: true,
+        title: 'Short month handling',
+        description:
+          'LAST_DAY_OF_MONTH (last day): run on the last day of the month.\nSKIP_PERIOD (skip): do not run this month.',
+      },
+    ]);
   });
 });
