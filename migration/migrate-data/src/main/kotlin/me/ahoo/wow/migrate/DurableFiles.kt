@@ -38,6 +38,7 @@ import java.util.UUID
  */
 internal class DurableFiles(
     private val opensDirectories: Boolean = OPENS_DIRECTORIES,
+    private val openWrite: (Path) -> FileChannel = { FileChannel.open(it, StandardOpenOption.WRITE) },
     private val force: (Path, FileChannel) -> Unit = { _, channel -> channel.force(true) },
 ) {
     /**
@@ -48,8 +49,15 @@ internal class DurableFiles(
     fun replacing(file: Path): Replacement =
         replacement(file, Files.createTempFile(file.parent, "${file.fileName}.", ".tmp"))
 
-    private fun replacement(file: Path, temporary: Path): Replacement =
-        Replacement(file, temporary, FileChannel.open(temporary, StandardOpenOption.WRITE))
+    private fun replacement(file: Path, temporary: Path): Replacement {
+        val channel = try {
+            openWrite(temporary)
+        } catch (@Suppress("TooGenericExceptionCaught") failed: Throwable) {
+            runCatching { Files.deleteIfExists(temporary) }.onFailure(failed::addSuppressed)
+            throw failed
+        }
+        return Replacement(file, temporary, channel)
+    }
 
     /**
      * The new content of [file], written to [temporary] through [writer]; [commit] puts it in the file's place, and
@@ -72,8 +80,11 @@ internal class DurableFiles(
         }
 
         override fun close() {
-            channel.close()
-            Files.deleteIfExists(temporary)
+            try {
+                channel.close()
+            } finally {
+                Files.deleteIfExists(temporary)
+            }
         }
     }
 

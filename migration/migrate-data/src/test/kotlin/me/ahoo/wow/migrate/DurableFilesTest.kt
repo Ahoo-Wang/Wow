@@ -190,6 +190,26 @@ internal class DurableFilesTest {
             .isEqualTo("rw-------")
     }
 
+    @Test
+    fun `a channel that fails to open leaves no temporary file behind in replacing or write`() {
+        val checkpoint = directory.resolve("checkpoint.json")
+        Files.writeString(checkpoint, "{\"before\":true}")
+        val files = DurableFiles(openWrite = { throw IOException("Too many open files") })
+
+        assertThrows<IOException> {
+            files.replacing(checkpoint)
+        }.message.assert().isEqualTo("Too many open files")
+        leftovers().assert().isEmpty()
+        Files.readString(checkpoint).assert().isEqualTo("{\"before\":true}")
+
+        val draft = directory.resolve("migration-map.json")
+        assertThrows<IOException> {
+            files.write(draft, "{\"drafted\":true}")
+        }.message.assert().isEqualTo("Too many open files")
+        leftovers().assert().isEmpty()
+        Files.exists(draft).assert().isFalse()
+    }
+
     private fun leftovers(): List<String> =
         directory.listDirectoryEntries().map { it.name }.filter { it.endsWith(".tmp") }
 
