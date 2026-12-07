@@ -13,8 +13,18 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.classmate.ResolvedType
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
+import com.github.victools.jsonschema.generator.CustomDefinition
+import com.github.victools.jsonschema.generator.CustomDefinitionProviderV2
+import com.github.victools.jsonschema.generator.MemberScope
+import com.github.victools.jsonschema.generator.SchemaGenerationContext
+import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
+import com.github.victools.jsonschema.generator.SchemaKeyword
+import me.ahoo.wow.spi.json.StateJson
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.Modifier
 
 /**
@@ -93,6 +103,196 @@ internal object PolymorphicTypes {
         typeIdOf(type) == null || listsSubtypes(type) || isFinal(type) -> null
         // A type of a type id that lists no subtypes, is not final and has no problem is a sealed one with leaves.
         else -> leavesOf(type).takeIf { problemOf(type) == null }
+    }
+
+    /**
+     * Registers polymorphic schema generation on [builder], ahead of the Jackson module's own resolution:
+     * - a polymorphic property is its type's own target (including classes in [declared], so `wow { schemaOverrides }`
+     *   stands for the class rather than letting the Jackson module expand subtypes per property, #7873);
+     * - a sealed type's alternatives come from [sealedAlternatives], and an open class that lists itself among its
+     *   `@JsonSubTypes` is described with its own object definition and discriminator without recursing (#7872);
+     * - every polymorphic definition carries `x-wow-class` from [classOf].
+     */
+    fun applyTo(
+        builder: SchemaGeneratorConfigBuilder,
+        declared: Set<String>,
+        classOf: (ResolvedType) -> String,
+    ) {
+        val provider = Definitions(declared, classOf)
+        builder.forFields().withTargetTypeOverridesResolver(provider::declared)
+        builder.forMethods().withTargetTypeOverridesResolver(provider::declared)
+        builder.forTypesInGeneral().withSubtypeResolver { type, _ -> provider.subtypes(type) }
+        builder.forTypesInGeneral().withCustomDefinitionProvider(provider)
+    }
+
+    private class Definitions(
+        private val declared: Set<String>,
+        private val classOf: (ResolvedType) -> String,
+    ) : CustomDefinitionProviderV2 {
+        private val selfAsObject = mutableSetOf<Class<*>>()
+
+        private fun isPolymorphicTarget(type: Class<*>): Boolean =
+            listsSubtypes(type) || sealedAlternatives(type) != null
+
+        private fun isPolymorphic(type: Class<*>): Boolean = type.name !in declared && isPolymorphicTarget(type)
+
+        fun declared(member: MemberScope<*, *>): List<ResolvedType>? =
+            listOf(member.type).takeIf { isPolymorphicTarget(member.type.erasedType) }
+
+        fun subtypes(type: ResolvedType): List<ResolvedType>? =
+            if (type.erasedType in selfAsObject) emptyList() else null
+
+        override fun provideCustomSchemaDefinition(type: ResolvedType, context: SchemaGenerationContext): CustomDefinition? {
+            val raw = type.erasedType
+            if (!isPolymorphic(raw)) {
+                return null
+            }
+            val alternatives = sealedAlternatives(raw)
+            val selfListed = if (alternatives == null) selfListedEntries(raw) else null
+            val definition = when {
+                alternatives != null -> alternativesNode(alternatives.size, context) {
+                    alternatives.forEach { add(context.createDefinitionReference(subtypeOf(type, it, context))) }
+                }
+
+                selfListed != null -> selfListedDefinition(type, selfListed, context)
+                else -> context.createStandardDefinition(type, this)
+            }
+            definition.put(WireTypes.CLASS_KEYWORD, classOf(type))
+            return CustomDefinition(
+                definition,
+                CustomDefinition.DefinitionType.STANDARD,
+                CustomDefinition.AttributeInclusion.NO,
+            )
+        }
+
+        private fun alternativesNode(
+            size: Int,
+            context: SchemaGenerationContext,
+            populate: ArrayNode.() -> Unit,
+        ): ObjectNode = context.generatorConfig.createObjectNode().apply {
+            putArray(if (size == 1) "allOf" else "anyOf").populate()
+        }
+
+        private fun selfListedDefinition(
+            type: ResolvedType,
+            entries: List<JsonSubTypes.Type>,
+            context: SchemaGenerationContext,
+        ): ObjectNode = alternativesNode(entries.size, context) {
+            val raw = type.erasedType
+            val className = classOf(type)
+            entries.forEach { entry ->
+                val subtype = entry.value.java
+                add(
+                    if (subtype == raw) {
+                        wrapSelfAlternative(raw, entry.name, selfObject(type, context), className, context)
+                    } else {
+                        context.createDefinitionReference(subtypeOf(type, subtype, context))
+                    },
+                )
+            }
+        }
+
+        private fun selfObject(type: ResolvedType, context: SchemaGenerationContext): ObjectNode {
+            val raw = type.erasedType
+            val added = selfAsObject.add(raw)
+            return try {
+                context.createStandardDefinitionReference(type, this)
+            } finally {
+                if (added) selfAsObject.remove(raw)
+            }
+        }
+
+        private fun subtypeOf(type: ResolvedType, subclass: Class<*>, context: SchemaGenerationContext): ResolvedType =
+            try {
+                context.typeContext.resolveSubtype(type, subclass)
+            } catch (_: IllegalArgumentException) {
+                context.typeContext.resolve(subclass)
+            }
+    }
+
+    /**
+     * The `@JsonSubTypes` entries of [type] when [type] lists itself among them, in declaration order; null otherwise.
+     */
+    private fun selfListedEntries(type: Class<*>): List<JsonSubTypes.Type>? =
+        type.getAnnotation(JsonSubTypes::class.java)?.value?.toList()
+            ?.takeIf { entries -> entries.any { it.value.java == type } }
+
+    /**
+     * Wraps [selfSchema] (the standard object definition of [type]) with the `@JsonTypeInfo` discriminator Jackson
+     * writes for [type] itself, matching the Jackson schema module's wrapping of any other listed subtype (#7872).
+     */
+    private fun wrapSelfAlternative(
+        type: Class<*>,
+        explicitName: String,
+        selfSchema: ObjectNode,
+        className: String,
+        context: SchemaGenerationContext,
+    ): ObjectNode {
+        val typeId = typeIdOf(type) ?: return selfSchema
+        val identifier = typeIdentifierOf(type, typeId, explicitName)
+        val wrapped = when (typeId.include) {
+            JsonTypeInfo.As.WRAPPER_ARRAY -> wrapWrapperArray(identifier, selfSchema, context)
+            JsonTypeInfo.As.WRAPPER_OBJECT -> wrapWrapperObject(identifier, selfSchema, context)
+            else -> wrapProperty(type, typeId, identifier, selfSchema, context)
+        }
+        wrapped.put(WireTypes.CLASS_KEYWORD, className)
+        return wrapped
+    }
+
+    private fun typeIdentifierOf(type: Class<*>, typeId: JsonTypeInfo, explicitName: String): String =
+        if (typeId.use == JsonTypeInfo.Id.CLASS) {
+            type.name
+        } else {
+            explicitName.ifEmpty {
+                val serialization = StateJson.mapper._serializationContext()
+                serialization.annotationIntrospector
+                    .findTypeName(serialization.config, serialization.introspectClassAnnotations(type))
+                    .orEmpty()
+                    .ifEmpty { type.name.substringAfterLast('.') }
+            }
+        }
+
+    private fun wrapWrapperArray(
+        identifier: String,
+        selfSchema: ObjectNode,
+        context: SchemaGenerationContext,
+    ): ObjectNode = context.generatorConfig.createObjectNode().apply {
+        put(context.getKeyword(SchemaKeyword.TAG_TYPE), context.getKeyword(SchemaKeyword.TAG_TYPE_ARRAY))
+        val prefixItems = withArray(context.getKeyword(SchemaKeyword.TAG_PREFIX_ITEMS))
+        prefixItems.addObject()
+            .put(context.getKeyword(SchemaKeyword.TAG_TYPE), context.getKeyword(SchemaKeyword.TAG_TYPE_STRING))
+            .put(context.getKeyword(SchemaKeyword.TAG_CONST), identifier)
+        prefixItems.add(selfSchema)
+    }
+
+    private fun wrapWrapperObject(
+        identifier: String,
+        selfSchema: ObjectNode,
+        context: SchemaGenerationContext,
+    ): ObjectNode = context.generatorConfig.createObjectNode().apply {
+        put(context.getKeyword(SchemaKeyword.TAG_TYPE), context.getKeyword(SchemaKeyword.TAG_TYPE_OBJECT))
+        putObject(context.getKeyword(SchemaKeyword.TAG_PROPERTIES)).set(identifier, selfSchema)
+        withArray(context.getKeyword(SchemaKeyword.TAG_REQUIRED)).add(identifier)
+    }
+
+    private fun wrapProperty(
+        type: Class<*>,
+        typeId: JsonTypeInfo,
+        identifier: String,
+        selfSchema: ObjectNode,
+        context: SchemaGenerationContext,
+    ): ObjectNode = context.generatorConfig.createObjectNode().apply {
+        val property = typeId.property.ifEmpty { typeId.use.defaultPropertyName }
+        val parts = withArray(context.getKeyword(SchemaKeyword.TAG_ALLOF))
+        parts.add(selfSchema)
+        val discriminator = parts.addObject()
+        discriminator.put(context.getKeyword(SchemaKeyword.TAG_TYPE), context.getKeyword(SchemaKeyword.TAG_TYPE_OBJECT))
+        discriminator.putObject(context.getKeyword(SchemaKeyword.TAG_PROPERTIES))
+            .putObject(property)
+            .put(context.getKeyword(SchemaKeyword.TAG_CONST), identifier)
+        if (type != typeId.defaultImpl.java) {
+            discriminator.withArray(context.getKeyword(SchemaKeyword.TAG_REQUIRED)).add(property)
+        }
     }
 
     /**
