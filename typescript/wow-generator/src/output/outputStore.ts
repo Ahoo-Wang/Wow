@@ -32,10 +32,11 @@ export const MANIFEST_VERSION = 1;
  * files an earlier run wrote it may remove, and writing them.
  *
  * The manifest (`.wow-generator.json`) records every file a run wrote and
- * the hash it wrote. A file of the last run that this run does not write is
- * stale; it is removed only if its bytes are still the ones recorded, so a
- * hand-edited file is never lost. A file the manifest does not name is never
- * touched.
+ * the hash it wrote. Files emitted by this run replace whatever sits at the
+ * same path. A file of the last run that this run does not write is stale; it
+ * is removed only if its bytes are still the ones recorded, so a hand-edited
+ * stale file is preserved. Unrelated files at paths this run does not emit
+ * are never touched.
  *
  * One store per run: {@link open} reads the manifest, {@link claim} hands
  * out the files the run writes, {@link commit} writes them, removes the stale

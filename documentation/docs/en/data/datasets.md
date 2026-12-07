@@ -42,7 +42,7 @@ A definition names the sources under aliases, the joins that bring them in, the 
         "kind": "LEFT",
         "on": [
           { "left": "o.tenant_id", "right": "c.tenant" },
-          { "left": "o.state.customerId", "right": "c.id" }
+          { "left": "o.owner_id", "right": "c.id" }
         ]
       }
     ],
@@ -60,7 +60,7 @@ A definition names the sources under aliases, the joins that bring them in, the 
 
 posted as `DraftDataset` to `POST /analytics-catalog/dataset/draft-dataset`; the dataset's id is `<context>.<name>`.
 
-- **Joins** are keyed on the tenant, so no row joins another tenant's, unless the joined source is a shared dimension an approver reviewed: that join is what every tenant shares. `kind` is `INNER` by default; a `LEFT` join's missing side is `null`.
+- **Joins** are keyed on the tenant, so no row joins another tenant's, unless the joined source is a shared dimension an approver reviewed: that join is what every tenant shares. Each join key pairs whole columns (`<alias>.<column>`), never a sub-path inside a JSON column: to join on a state property, read a flat column of `_state_flat` or a top-level column such as `owner_id`. `kind` is `INNER` by default; a `LEFT` join's missing side is `null`.
 - **Columns** take a source's value, `<alias>.<column>`, or a value inside a JSON column, `<alias>.<column>.<path>`, or an `expression`. For a Wow table, a sub-path inside a document column binds only when the aggregate's schema declares it in `wow_catalog.declared_paths` (with `{key}` matching a typed map's key): any undeclared path — a runtime subclass's property, an open object's nested key, or a newer node's field not yet in the adopted schema — is refused, because what the schema does not describe is not known to be safe. An expression is a small language of its own: references, literals, arithmetic and comparisons, `and`, `or`, `not`, `in`, `between`, `is null`, and calls of a fixed set of ClickHouse functions, conversions, dates, text, conditions and arithmetic of one row's values. Nothing that reads other rows, other tables or the server can be called. `filters` are expressions too, read as a query's filters read.
 - **Protection** follows lineage: a column computed from a sensitive value is protected as that value is, and a column may declare a protection of its own (`sensitivity`); one that lowers its lineage's needs an approver to publish.
 - `identity` names the column that identifies a row, and `eventTime` the column a relative-time filter reads by default. Neither may be a protected column, one its lineage protects (unless its `sensitivity` lowers that to none, which takes an approver) or one that declares a protection of its own (a `sensitivity` with a level): a definition that names such a column is refused when it is drafted or revised, as a service's dataset file is ([Publish Datasets from a Service](../guide/datasets#protection)).

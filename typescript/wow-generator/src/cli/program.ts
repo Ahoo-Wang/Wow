@@ -24,7 +24,7 @@ export const EXIT_CODE_HELP = `
 Exit codes:
   ${EXIT_CODES.success}    generated; or --help, help or --version printed
   ${EXIT_CODES.internal}    internal error; rerun with --verbose for the stack trace
-  ${EXIT_CODES.input}    input or usage: unreadable, unfetchable or not OpenAPI 3.x; an invalid option
+  ${EXIT_CODES.input}    input or usage: unreadable, unfetchable, unsupported Manifest format/requires or not OpenAPI 3.x; an invalid option
   ${EXIT_CODES.configuration}    configuration: cannot be read, parsed or validated
   ${EXIT_CODES.specification}    specification: cannot be generated, or --strict and the run had warnings
   ${EXIT_CODES.output}    output: the manifest, a path outside the output, or a failed write
@@ -87,7 +87,7 @@ export function setupCLI(target: Command = program): Command {
     )
     .option(
       '--schema-docs <mode>',
-      'What model doc comments carry: "summary" (title, description, constraints) or "full" (also the JSON schema)',
+      'What OpenAPI model doc comments carry: "summary" (title, description, constraints) or "full" (also the JSON schema); ignored for a Manifest',
       'summary',
     )
     .option('--strict', 'Exit with code 4 when the run logs a warning')

@@ -14,7 +14,8 @@
 import type { Logger } from './logger';
 
 /**
- * How much of each schema a generated model's doc comment carries.
+ * How much of each OpenAPI schema a generated model's doc comment carries
+ * (ignored for a Wow Manifest).
  *
  * - `summary`: title, description, schema key, the required properties of an
  *   object, format, default, example and constraints.
@@ -26,7 +27,7 @@ export type SchemaDocs = 'summary' | 'full';
  * Options of a `CodeGenerator` run.
  */
 export interface GeneratorOptions {
-  /** Path or http(s) URL of the OpenAPI 3 document. */
+  /** Path or http(s) URL of the Wow Manifest or OpenAPI 3 document. */
   readonly inputPath: string;
   /** Directory the generated files are written to. */
   readonly outputDir: string;
@@ -41,7 +42,7 @@ export interface GeneratorOptions {
   readonly headers?: Record<string, string>;
   /** Milliseconds before fetching an http(s) document is abandoned. Defaults to 30000. */
   readonly timeoutMs?: number;
-  /** How much of each schema the model doc comments carry. Defaults to `summary`. */
+  /** How much of each OpenAPI schema the model doc comments carry (ignored for a Manifest). Defaults to `summary`. */
   readonly schemaDocs?: SchemaDocs;
 }
 

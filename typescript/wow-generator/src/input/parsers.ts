@@ -61,7 +61,7 @@ export async function loadDocument(
   } catch (error) {
     throw new GeneratorError(
       'input',
-      `Cannot read the OpenAPI document ${inputPath}: ${errorMessage(error)}`,
+      `Cannot read the document ${inputPath}: ${errorMessage(error)}`,
       { cause: error },
     );
   }
@@ -70,7 +70,7 @@ export async function loadDocument(
   } catch (error) {
     throw new GeneratorError(
       'input',
-      `Cannot parse the OpenAPI document ${inputPath}: ${errorMessage(error)}`,
+      `Cannot parse the document ${inputPath}: ${errorMessage(error)}`,
       { cause: error },
     );
   }

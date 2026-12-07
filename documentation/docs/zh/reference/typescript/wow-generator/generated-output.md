@@ -28,7 +28,7 @@ description: '生成产物与重新生成 — @ahoo-wang/wow-generator'
 | `client.ts` | `<Context>Client`：上下文的 `CommandClient`（`commands`），它像聚合的命令客户端一样把每条命令的精确数字不加引号写出，以及每个聚合的命令、快照、事件和状态客户端；有服务路由时还有它们（`routes`） |
 | `routes.ts` | `<Context>Routes`：每个服务路由一个方法，基于 `@ahoo-wang/wow-client/routes` 的 `ServiceRoutes`；只在 Manifest 列出服务路由时写出 |
 | `textNumbers.ts` | 递归类型在哪里持有精确数字，标记一次；只在有这种类型时写出 |
-| `types.ts` | Manifest 的 schema 中的命令、事件和状态，各以其类的简单名命名；两个类共用的名字，或生成模块已经绑定的名字，以类的包名限定。计算属性（schema 中的 `readOnly`）是 `readonly`。调用方发送的类型（命令或生命周期命令的命令体、服务路由的请求或参数）若在任何深度含有计算属性，会再声明为 `<Name>Input`，Manifest 已用这个名字时加上编号：它是方法接收的类型，其中该属性可选。一个 schema 的类型是它所有关键字同时所说的：类自己的属性与每个 `@JsonUnwrapped` 成员的 `allOf` 部分（`{ sku: string } & { home_street: string }`），引用与写在它旁边的关键字（递归子类型的判别属性），`WRAPPER_ARRAY` 类型的数组（`prefixItems`）是类型 id 与值的元组（`['Payment$Card', { amountMinor: string }, ...unknown[]]`，其后还可有任意值的元素，如 schema 所允许）。数组的元素共用一个精确数字标记，所以各位置对同一个数字读法不同（一个 `int64`、一个 `int32`）的元组会让生成失败（退出码 4），与没有判别字段区分的联合类型分支一样 |
+| `types.ts` | Manifest 的 schema 中的命令、事件和状态，各以其类的简单名命名；两个类共用的名字，或生成模块已经绑定的名字，以类的包名限定。因此向 Manifest 添加内容可能使已有生成类型改名或移动：另一个包中新增同名类会同时限定两者（使 `Money` 变为 `CatalogApiMoney`），新增聚合会占用其保留的生成名并可能迫使已有类型加上包名限定，新增排序在前的上下文会把共用类型的声明移入该较前上下文的 `types.ts`（并移出另一上下文的 barrel）。计算属性（schema 中的 `readOnly`）是 `readonly`。调用方发送的类型（领域命令的命令体、服务路由的请求或参数；生命周期命令体使用 `@ahoo-wang/wow-client` 内置类型）若在任何深度含有计算属性，会再声明为 `<Name>Input`，Manifest 已用这个名字时加上编号：它是方法接收的类型，其中该属性可选。一个 schema 的类型是它所有关键字同时所说的：类自己的属性与每个 `@JsonUnwrapped` 成员的 `allOf` 部分（`{ sku: string } & { home_street: string }`），引用与写在它旁边的关键字（递归子类型的判别属性），`WRAPPER_ARRAY` 类型的数组（`prefixItems`）是类型 id 与值的元组（`['Payment$Card', { amountMinor: string }, ...unknown[]]`，其后还可有任意值的元素，如 schema 所允许）。数组的元素共用一个精确数字标记，所以各位置对同一个数字读法不同（一个 `int64`、一个 `int32`）的元组会让生成失败（退出码 4），与没有判别字段区分的联合类型分支一样 |
 | `<aggregate>/aggregate.ts` | `<Aggregate>Aggregate`，聚合的描述符；`<Aggregate>StateField`，查询能指明的 `state.*` 字段，即 Kotlin 契约列出的那些，包括数组和可空对象之内的字段；`<Aggregate>Access`，它的访问属性；`<Aggregate>Event`，它的事件的联合类型；以 `@Alias` 改名的事件也以每个旧名字列出（单独的名字属于本聚合，完整的名字照原样），其事件体和精确数字与改名后的事件相同 |
 | `<aggregate>/commandClient.ts` | `<Aggregate>CommandClient`：每条命令一个方法，每个方法有一个答出每一跳的 `…Stream` 孪生方法，以及聚合列出的生命周期命令；经由它的 `commands`（基于上下文 `manifest.ts` 的 `CommandClient`）发送 |
 | `<aggregate>/queryClient.ts` | `<Aggregate>SnapshotQueryClient`、`<Aggregate>EventQueryClient` 和 `<Aggregate>StateClient` |
@@ -52,7 +52,7 @@ description: '生成产物与重新生成 — @ahoo-wang/wow-generator'
 
 两个同级模块都导出的名字（例如两个包里同名的模型）不会进入它们共同的 `index.ts`，并给出警告；请从它自己的模块导入。
 
-模型的文档注释默认只含摘要：标题、描述、schema 键、format、默认值、示例和约束。对象模型还会列出其 schema 要求的属性（`- required: a, b`，没有时为 `- required: (none)`），因为生成的属性都不带 `?`，只有一个例外：`readOnly` 且 schema 不要求的属性声明为可选，因为文档表明读者可能找不到它（请求可以省略其计算属性的类型的输入）。以 `anyOf: [{type: null}, X]` 表示的可空值按 `X` 生成注释，因此可空整数也保留 `format`。`--schema-docs full`（选项 `schemaDocs: 'full'`）还会嵌入完整的 JSON schema。从 Manifest 生成时，类型及其每个属性的注释以 schema 的 `title` 和 `description` 开头：即服务的源码在类和属性上声明的 `@Summary` 与 `@Description`，属性自己的写在对其类型的引用旁边。
+OpenAPI 文档生成的模型文档注释默认只含摘要：标题、描述、schema 键、format、默认值、示例和约束。对象模型还会列出其 schema 要求的属性（`- required: a, b`，没有时为 `- required: (none)`），因为生成的属性都不带 `?`，只有一个例外：`readOnly` 且 schema 不要求的属性声明为可选，因为文档表明读者可能找不到它（请求可以省略其计算属性的类型的输入）。以 `anyOf: [{type: null}, X]` 表示的可空值按 `X` 生成注释，因此可空整数也保留 `format`。`--schema-docs full`（选项 `schemaDocs: 'full'`）还会嵌入完整的 JSON schema；该选项仅适用于 OpenAPI 文档，对 Manifest 输入会被忽略。从 Manifest 生成时，类型及其每个属性的注释以 schema 的 `title` 和 `description` 开头：即服务的源码在类和属性上声明的 `@Summary` 与 `@Description`，属性自己的写在对其类型的引用旁边。
 
 ## API 客户端的方法
 

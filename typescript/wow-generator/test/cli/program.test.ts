@@ -97,7 +97,7 @@ describe('CLI setup', () => {
     );
     expect(result.option).toHaveBeenCalledWith(
       '--schema-docs <mode>',
-      'What model doc comments carry: "summary" (title, description, constraints) or "full" (also the JSON schema)',
+      'What OpenAPI model doc comments carry: "summary" (title, description, constraints) or "full" (also the JSON schema); ignored for a Manifest',
       'summary',
     );
     expect(result.option).toHaveBeenCalledWith(

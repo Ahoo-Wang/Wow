@@ -18,7 +18,7 @@
 
 1. **产物确定**：同一份文档、同一份配置，不论在哪台机器、哪个目录、哪种 locale 生成，字节都相同。
 2. **产物能编译**：写出的每个文件，名字都有声明或导入，没有重复声明；`finalize/verification.ts` 在落盘前检查。
-3. **只动自己写的文件**：清单 `.wow-generator.json` 记下写过的文件和哈希，旧文件只在没被手改过时才删；中断的运行不改清单。
+3. **只删未手改的陈旧文件**：清单 `.wow-generator.json` 记下写过的文件和哈希；本次运行生成的文件会覆盖同路径的已有文件，旧文件只在没被手改过时才删，既不在本次生成路径也不在清单中的文件从不碰；中断的运行不改清单。
 4. **Wow 约定只作用于 Wow 文档**：聚合、命令、事件、状态、查询字段、`tenantId`/`ownerId` 这些规则只从 Wow 的元数据推出，全部在 `wow/conventions.ts`。
 5. **失败说得清**：用户能处理的失败是 `GeneratorError`，按类别映射到退出码；生成器自己的缺陷才落到 `internal`。
 
@@ -150,7 +150,7 @@ sequenceDiagram
 首发前第二轮审查（2026-09-25，`b17f36a3c`；P1-13，决定 3b、3c、3d）定下生成代码的三处形状，发布后再改都是破坏性改动：
 
 - **命令类型名不重复 `Command`**（3b）。命令的请求体类型声明为 `<请求体>Command = CommandBody<…>`；请求体本身已以 `Command` 结尾时不声明别名，方法直接用 `CommandBody<MountedCommand>`，调用方用模型本身。不叫 `MountedCommand` 的原因：别名和它包装的模型同名，`commandClient.ts` 里的导入与声明冲突，聚合的 `index.ts` 同时再导出两者也冲突。命令别名与聚合所在包的模型、或另一个命令的请求体同名（命令 `Foo` 与 `FooCommand`）时，分析层（`assertCommandTypeNamesFree`）以 `specification`（退出码 4）报错，写明命令、两个 schema，请用户改名其一；同一个请求体的两个命令共用一个别名。
-- **文件名一律 camelCase**（3c）。API 客户端文件以类名首字母小写命名（`cartApiClient.ts`），与 `commandClient.ts`、`boundedContext.ts` 一致。客户端名已按不区分大小写去重，所以不会有两个客户端落在同一个文件上。在不区分大小写的文件系统上，旧文件 `CartApiClient.ts` 与新文件是同一个文件：`OutputStore` 按项目里文件的精确路径移出旧文件（ts-morph 会记住按路径查询时的大小写），并在写盘前先删只改了大小写的陈旧文件，磁盘上留下的是新名字。
+- **文件名一律 camelCase**（3c）。API 客户端文件以类名首字母小写命名（`cartApiClient.ts`），与 `commandClient.ts`、`contract.ts` 一致。客户端名已按不区分大小写去重，所以不会有两个客户端落在同一个文件上。在不区分大小写的文件系统上，旧文件 `CartApiClient.ts` 与新文件是同一个文件：`OutputStore` 按项目里文件的精确路径移出旧文件（ts-morph 会记住按路径查询时的大小写），并在写盘前先删只改了大小写的陈旧文件，磁盘上留下的是新名字。
 - **路径变量按路径中的顺序作为位置参数**（3d）。命令方法与 API 客户端方法的路径参数按它们在路由里出现的顺序排列（`openapi/operations.ts` 的 `inPathOrder`），不再按文档列出的顺序（可能是字母序，Wow 示例服务的文档就是）；路由新增一个变量时，已有的实参位置不会错开。query、header 参数仍按文档顺序。
 
 ## 4. 测试
@@ -187,10 +187,10 @@ V10 的服务契约是 Manifest（D17、D73～D76），不是 OpenAPI。生成�
 
 - **输入不加选项。** `input/` 只加载与解析（`loadDocument`），流水线按形状分辨：有数字 `format`、`contexts` 数组且没有 `openapi`、`swagger` 的是 Manifest，其余照旧按 OpenAPI 校验。CLI、`GeneratorOptions` 与公开面都不变；配置文件里 API 客户端的设置只对 OpenAPI 有意义，Manifest 路径不读。格式不是 1 是 `input`（2），缺名字、缺状态 schema、`$defs` 不是对象等是 `specification`（4），一次列出全部问题。
 - **流水线。** 配置 → 文档 → `analyzeManifest`（纯数据的 `ManifestModel` 与警告）→ `emitManifestGeneration`（每个文件一次写入）→ index 文件 → 收尾 → 落盘；后三段与 OpenAPI 路径共用，所以清单、陈旧文件、确定性与编译校验的保证都不变。
-- **布局。** 每个上下文一个目录：`types.ts`（它的聚合能达到的 `$defs`；两个上下文都达到的 schema 声明在第一个，另一个导入）、`boundedContext.ts`（上下文常量、领域错误码与状态、订阅名、`<ctx>Wait` 跳构建器）；每个聚合一个子目录：`aggregate.ts`（聚合常量、`state.*` 字段路径、事件联合）、`commandClient.ts`（路由常量、每个命令一个方法与它的 `…Stream`、聚合列出的生命周期命令）、`queryClient.ts`（列出快照模型时的快照查询客户端、事件查询客户端、状态客户端）。
+- **布局。** 每个上下文一个目录：`types.ts`（它的聚合能达到的 `$defs`；两个上下文都达到的 schema 声明在第一个，另一个导入）、`contract.ts`（上下文常量、领域错误码与状态、订阅名、`<ctx>Wait` 跳构建器）、`manifest.ts`（路由清单）、`client.ts`（上下文客户端），以及有服务路由时的 `routes.ts`；每个聚合一个子目录：`aggregate.ts`（聚合常量、`state.*` 字段路径、事件联合）、`commandClient.ts`（路由常量、每个命令一个方法与它的 `…Stream`、聚合列出的生命周期命令）、`queryClient.ts`（列出快照模型时的快照查询客户端、事件查询客户端、状态客户端）。
 - **类型。** `$defs` 的键是类的二进制名，类型名取简单类名（`Outer$Inner` → `OuterInner`），冲突时逐级加包名限定（`one.Item`、`two.Item` → `OneItem`、`TwoItem`），包名用尽仍冲突才加序号。带类型参数的键（Kotlin 的 `Map<String, Any?>` 写成 `java.util.Map(java.lang.String,java.lang.Object)`，`List<Item>` 同理）不声明类型，在引用处原地写出（`Record<string, unknown>`、`Item[]`、`null | Record<string, unknown>`）：按最后一个类型参数取名会得到 `Object`、`String`，在 `types.ts` 里遮住同名的全局；它引用的类型照常导入（7.3a 后续，2026-10-14）。schema 到类型：`$ref`、`const`、`enum`、`oneOf`/`anyOf`（联合）、`allOf`（交叉）、`type` 数组（可空）、`items`、`prefixItems`（元组，其后是 `items` 的元素；没有 `items` 时是任意值，`items: false` 时没有）、`properties`（不在 `required` 里的可选）、`additionalProperties`（只有它时是 `Record`；与属性并存时索引签名是 `unknown`，类型化的索引签名必须容下每个属性的类型）。一个 schema 的关键字同时成立，类型是它们的交叉：引用、引用旁边写的关键字（递归子类型的判别属性）、组合（带 `@JsonUnwrapped` 成员的类自己的 `properties` 与 `allOf` 部分）；组合旁边只有 `type: object` 时不再写出（#7512）。写入方能写的每个关键字，生成器或读取，或说明为什么不读（`test/manifest/writerKeywords.test.ts`）。`$defs` 里找不到的引用是 `unknown` 并给一条警告。
 - **命令方法的形状。** 只有带 `{id}` 路由的命令收 `id` 作第一个参数；两条路由都有的（创建、挂载命令）把 `id` 放进可选的选项，给了走带 `{id}` 的路由；只有不带 `{id}` 路由的不收 `id`。命令 schema 不要求任何属性时正文可省（`= {}`）。与生命周期方法同名的领域命令加 `Command` 后缀。
-- **描述与生命周期正文（roadmap 5a.1c）。** Manifest 的 schema 带 `required`（Kotlin 非空且无默认值的属性，以及类体里非空的状态属性），所以生成的状态属性按实际可空性生成。命令的 `description` 写在方法 JSDoc 的第一行，schema 的 `description` 写在类型注释里。生命周期命令的正文在 `$defs` 里以命令全名为键（`wow.lifecycle.TransferOwner`）：有正文的生命周期命令（`TransferOwner`、`TransferSpace`、`ApplyTags`）在 `$defs` 有该键时从它生成类型、声明在 `types.ts`，没有时仍用 `wow-client` 手写的类型；任何生命周期命令的 schema 有 `description` 时写在它方法的注释里。
+- **描述与生命周期正文（roadmap 5a.1c）。** Manifest 的 schema 带 `required`（Kotlin 非空且无默认值的属性，以及类体里非空的状态属性），所以生成的状态属性按实际可空性生成。命令的 `description` 写在方法 JSDoc 的第一行，schema 的 `description` 写在类型注释里。生命周期命令的正文始终使用 `@ahoo-wang/wow-client` 内置的类型（`LIFECYCLE_BODIES`），不从 `$defs` 生成类型或 `<Name>Input`；生命周期命令的 schema 有 `description` 时写在它方法的注释里。
 - **把关。** `test/manifests/` 提交了 eShop 五个服务 `GET /wow/manifest` 的应答；`test/goldens/manifestDocuments.test.ts` 把它们生成到 `expected/eshop-manifest/` 逐字节比对、在 `bundler` 与 `NodeNext` 下类型检查，并对桩 `fetch` 运行产物核对线协议；`test/probes/manifestTypes.test.ts`、`manifestAggregates.test.ts`、`manifestCommands.test.ts` 覆盖 eShop 没有的形状（各种 schema、名字冲突、跨上下文共用、缺失引用、拒绝的输入；聚合的访问属性与事件；命令的所有者、id 与生命周期命令）。
 
 ---

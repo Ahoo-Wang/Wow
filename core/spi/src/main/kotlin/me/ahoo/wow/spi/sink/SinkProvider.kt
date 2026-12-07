@@ -30,6 +30,10 @@ import me.ahoo.wow.spi.store.StoreResources
  *
  * A provider is stateless: [open] gives each configured sink its own [StreamSinks], over the settings
  * [SinkConfig.settings] holds and the application's [SinkConfig.resources] (the service's Manifest among them).
+ *
+ * Every [Sink] a provider opens receives raw committed [me.ahoo.wow.spi.state.StateEventRecord]s (`@Sensitive` and
+ * write-only values unmasked), as a store of the owner's; a third-party sink writing to an outside destination
+ * publishes raw values unless it masks or strips them itself.
  */
 @WowSpi
 interface SinkProvider {

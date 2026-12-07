@@ -44,12 +44,16 @@ enum class SensitivityLevel {
 /**
  * Declares a sensitive field of a query model: its [level] and how query results [mask] it.
  *
- * It decides what a read returns: a query, a state read, an event query, a trace, an entry of the state view cache.
- * A published stream carries both levels masked, unless its owner declares that it reveals its
+ * It decides what a read from Wow's stores returns: a query, a state read, an event query, a trace, an entry of the
+ * state view cache. A service route's answer stays unmasked and is written as the handler returns it: what a handler
+ * reads through `call.queries` is already masked, and a handler that returns data it built itself is responsible for
+ * it. A published stream carries both levels masked, unless its owner declares that it reveals its
  * [SensitivityLevel.DISPLAY] values (`@AggregateRoot(revealsDisplay = true)`) and the service shares them
  * (`wow.query.sensitivity.display-shared`): a topic's ACL is then what protects those. It does not change what Wow
- * stores, and it is not encryption at rest: the log, the snapshots and what the sinks store (ClickHouse's tables,
- * Elasticsearch's event index) hold the value as written, so a store's grants are what protect it there.
+ * stores or forwards, and it is not encryption at rest: the log, the snapshots, every `SinkProvider`'s sinks
+ * (ClickHouse's tables, Elasticsearch's event index, and any third-party sink, each receiving raw records as a store of
+ * the owner's), the command topic, peer calls and the timer store (which carry command bodies whole) hold the value as
+ * written, so each store's grants, topic ACL or internal-port boundary is what protects it there.
  *
  * Sensitivity is declared only on the domain field, never in a declaration file or by a string path, so renaming the
  * field cannot silently drop the protection. The field must be a JVM `String` that serializes as a JSON string. A value
