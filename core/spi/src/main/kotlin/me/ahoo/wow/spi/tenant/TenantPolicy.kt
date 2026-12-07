@@ -83,10 +83,10 @@ fun interface TenantPolicy {
     val reservedTargets: Set<TargetScope> get() = emptySet()
 
     /**
-     * The target [target] that [caller] names, as admission keeps it (#7498, #7564), in order:
+     * The target [target] that [caller] names, as admission keeps it (#7498, #7564, #8167), in order:
      * - one named exactly as this service reserves it ([reservedTargets]) stays a target whatever the caller's own scope
-     *   is, since a resolver may make the reserved owner the caller's own (the view store's does) and the command still
-     *   records that its operator acted elsewhere;
+     *   is, so a reserved target that names a tenant is still refused by a type fixed to another tenant; when the
+     *   resolved place is the caller's own tenant and scope, admission still records `actedElsewhere = false`;
      * - else one that acts in exactly the caller's own tenant and scope is none ([TargetScope.elsewhereFor]): the
      *   caller's own place, written in full or not, is the caller's own request;
      * - else one this service reserves in its other form ([reserves]) is kept as the reserved one names it: with its

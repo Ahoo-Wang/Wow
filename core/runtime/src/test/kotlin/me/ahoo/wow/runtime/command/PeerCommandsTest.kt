@@ -580,7 +580,7 @@ class PeerCommandsTest {
             // the tenant the caller acts for, and relays the target as named, which the peer's admission keeps or drops.
             wire.target.assert().isEqualTo(team)
             wire.actingTenant.assert().isEqualTo(TENANT)
-            wire.operator!!.actedElsewhere.assert().isTrue()
+            wire.operator!!.actedElsewhere.assert().isFalse()
             // The peer reserves none: the caller's own request there, its operator not acting elsewhere
             // (RelayedCallerAdmissionTest holds a peer that reserves it).
             eventually { stock.reservations.isNotEmpty() }

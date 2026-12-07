@@ -79,15 +79,14 @@ object ReservedRows {
     )
 
     /**
-     * `viewer`, whose own owner is the reserved `(shared)`, naming it: a reserved target stays a target though it is
-     * the caller's own tenant and scope (#7498), on a service route and through the relay too, recorded acting
-     * elsewhere.
+     * `viewer`, whose own owner is the reserved `(shared)`, naming it: the resolved place is the caller's own tenant
+     * and scope, so both written forms record `actedElsewhere = false` (#8167).
      */
     val OWN_SCOPE = EntryCase(
         "reserved-own-scope",
         caller = "viewer",
         scope = "owner=\"(shared)\"",
-        expected = Admitted("acme", owner = "(shared)", space = null, "viewer", "acme", actedElsewhere = true),
+        expected = Admitted("acme", owner = "(shared)", space = null, "viewer", "acme", actedElsewhere = false),
     )
 
     /** The same, for a type fixed to warehouse: the reserved target names no tenant, so the cart is in warehouse. */
@@ -96,7 +95,7 @@ object ReservedRows {
         caller = "viewer",
         scope = "owner=\"(shared)\"",
         fixedTenant = "warehouse",
-        expected = Admitted("warehouse", owner = "(shared)", space = null, "viewer", "acme", actedElsewhere = true),
+        expected = Admitted("warehouse", owner = "(shared)", space = null, "viewer", "acme", actedElsewhere = false),
     )
 
     /**
@@ -123,15 +122,16 @@ object ReservedRows {
     )
 
     /**
-     * `teamer`, whose own owner is the reserved `(team)` of acme, naming it exactly as reserved, its tenant written: a
-     * reserved target stays a target though it is the caller's own tenant and scope, recorded acting elsewhere, on every
-     * path (#7564). On `main` the Kotlin clients dropped acme and sent [OWN_TEAM_ALONE]'s form, the caller's own place.
+     * `teamer`, whose own owner is the reserved `(team)` of acme, naming it exactly as reserved, its tenant written:
+     * the resolved place is the caller's own tenant and scope, so both written forms record `actedElsewhere = false`
+     * (#8167), while the reserved target's named tenant is still checked against a fixed-tenant type
+     * ([OWN_TEAM_EXACT_FIXED]).
      */
     val OWN_TEAM_EXACT = EntryCase(
         "reserved-own-team-exact",
         caller = "teamer",
         scope = "tenant=\"acme\", owner=\"(team)\"",
-        expected = Admitted("acme", owner = "(team)", space = null, "teamer", "acme", actedElsewhere = true),
+        expected = Admitted("acme", owner = "(team)", space = null, "teamer", "acme", actedElsewhere = false),
     )
 
     /** The same, for a type fixed to warehouse: the target names acme, which the fixed type refuses. */

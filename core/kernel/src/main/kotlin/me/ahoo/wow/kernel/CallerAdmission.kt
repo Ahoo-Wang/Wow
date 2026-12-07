@@ -41,7 +41,10 @@ class CallerAdmission private constructor(
     val tenantId: String,
     /** The target's scope when there is one, else the caller's. */
     val scope: Scope,
-    /** The caller's operator, acting elsewhere when there is a target; null for an anonymous caller. */
+    /**
+     * The caller's operator, acting elsewhere when [target] acts outside the caller's own tenant and scope
+     * ([TargetScope.elsewhereFor]); null for an anonymous caller.
+     */
     val operator: Operator?,
     /** The caller's request facts: its application as [RequestFacts.APP_ID] when it has one. */
     val facts: Map<String, String>,
@@ -91,7 +94,7 @@ class CallerAdmission private constructor(
         ): CallerAdmission = CallerAdmission(
             tenantId = tenantId,
             scope = target?.scope ?: caller.scope,
-            operator = caller.toOperator(actedElsewhere = target != null),
+            operator = caller.toOperator(actedElsewhere = target?.elsewhereFor(caller) != null),
             facts = factsOf(caller),
             target = target,
         )

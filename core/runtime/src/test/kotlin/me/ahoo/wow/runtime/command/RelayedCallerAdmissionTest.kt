@@ -289,8 +289,8 @@ class RelayedCallerAdmissionTest {
 
     /**
      * A target of the caller's own tenant and scope that both nodes reserve stays one at the serving node: the command
-     * acts there, its operator acting elsewhere, and the caller recorded moved there. [PeerCommandsTest] holds the
-     * serving node that reserves none, which drops it.
+     * acts in its own scope, its operator not acting elsewhere (#8167), and the caller recorded there. [PeerCommandsTest]
+     * holds the serving node that reserves none, which drops it.
      */
     @Test
     fun `a reserved target of the caller's own tenant and scope should stay one where the serving node reserves it`(): Unit =
@@ -302,7 +302,7 @@ class RelayedCallerAdmissionTest {
             landed.status.assert().describedAs(landed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
             val reservation = stock.reservations.single()
             reservation.scope.assert().isEqualTo(Scope("(team)"))
-            reservation.operator!!.actedElsewhere.assert().isTrue()
+            reservation.operator!!.actedElsewhere.assert().isFalse()
             reservation.caller.assert().isEqualTo(inTeam)
         }
 

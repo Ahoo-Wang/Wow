@@ -212,12 +212,17 @@ class CallerAdmissionTest {
         }
         (CallerAdmission.admit(cart, Caller.ANONYMOUS, shared, null, reserved) as CallerAdmission).scope.assert()
             .isEqualTo(Scope("(shared)"))
-        // Whatever the caller's own scope: a resolver that makes the reserved owner the caller's own (the view store's)
-        // still sends a target, recorded as acting elsewhere (#7498).
+        // A reserved target that resolves to the caller's own tenant and scope keeps the target for fixed-tenant checks
+        // while unifying actedElsewhere = false across both written forms (#8167).
         val asShared = Caller.of(tenantId = "acme", scope = Scope("(shared)"), subject = "alice")
         (CallerAdmission.admit(cart, asShared, shared, null, reserved) as CallerAdmission).run {
             target.assert().isSameAs(shared)
-            operator!!.actedElsewhere.assert().isTrue()
+            operator!!.actedElsewhere.assert().isFalse()
+        }
+        val sharedWithTenant = TargetScope.of("acme", Scope("(shared)"))
+        (CallerAdmission.admit(cart, asShared, sharedWithTenant, null, reserved) as CallerAdmission).run {
+            target.assert().isNull()
+            operator!!.actedElsewhere.assert().isFalse()
         }
         // No other target: a reserved one grants that one alone.
         refused(CallerAdmission.admit(cart, alice, TargetScope.of(scope = Scope("bob")), null, reserved)).assert()
@@ -240,11 +245,11 @@ class CallerAdmissionTest {
         refused(CallerAdmission.admit(cart, asTeam, team, null, fixed)).assert().isEqualTo(
             FrameworkCodes.COMMAND_MALFORMED to "The tenant of shop.cart is fixed to shared; the request names acme.",
         )
-        // One that names no tenant is in the fixed one, as a request naming none.
+        // One that names no tenant is in the fixed one, and records actedElsewhere = false in both forms (#8167).
         val asShared = Caller.of(tenantId = "acme", scope = Scope("(shared)"), subject = "alice")
         (CallerAdmission.admit(cart, asShared, shared, null, fixed) as CallerAdmission).run {
             tenantId.assert().isEqualTo("shared")
-            operator!!.actedElsewhere.assert().isTrue()
+            operator!!.actedElsewhere.assert().isFalse()
         }
     }
 
