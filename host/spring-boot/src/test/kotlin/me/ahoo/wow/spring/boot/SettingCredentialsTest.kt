@@ -66,15 +66,21 @@ class SettingCredentialsTest {
     }
 
     @Test
-    fun `a wow setting of a type that holds no credential should show its value and the reason`(
+    fun `a failed conversion of a duration key should hide its raw text at ERROR and DEBUG`(
         output: CapturedOutput,
     ) {
-        assertThrows<Exception> { startHost("wow.peer.connect-timeout" to "soon") }
-        output.out.assert().contains(
+        assertThrows<Exception> {
+            startHost("wow.peer.connect-timeout" to UNPARSED, DEBUG to "debug")
+        }
+        output.all.assert().contains(
+            FAILED,
+            "Application failed to start due to an exception",
+            "Failed to bind properties under 'wow.peer.connect-timeout' to java.time.Duration",
             "Property: wow.peer.connect-timeout",
-            "Value: \"soon\"",
-            "'soon' is not a valid duration",
-        ).doesNotContain("the value is not shown")
+            "Origin: ",
+            "failed to convert java.lang.String to java.time.Duration (caused by java.lang.IllegalArgumentException)",
+            "the value is not shown",
+        ).doesNotContain("Value:", SECRET)
     }
 
     companion object {

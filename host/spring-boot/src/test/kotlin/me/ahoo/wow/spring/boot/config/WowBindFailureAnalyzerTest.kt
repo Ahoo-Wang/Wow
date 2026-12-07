@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.config
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.config.WowConfigurationException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
@@ -54,9 +55,44 @@ class WowBindFailureAnalyzerTest {
     fun `it should be asked before Spring Boot's analyzer, whichever comes first on the class path`() {
         val spring = Class.forName("org.springframework.boot.diagnostics.analyzer.BindFailureAnalyzer")
             .getDeclaredConstructor().apply { isAccessible = true }.newInstance() as FailureAnalyzer
-        val analyzers = mutableListOf(spring, WowBindFailureAnalyzer())
+        val analyzers = mutableListOf(spring, WowBindFailureAnalyzer(), WowConfigurationFailureAnalyzer())
         AnnotationAwareOrderComparator.sort(analyzers)
-        analyzers.first().assert().isInstanceOf(WowBindFailureAnalyzer::class.java)
+        analyzers.map<FailureAnalyzer, Class<*>> { it.javaClass }.assert().containsExactly(
+            WowConfigurationFailureAnalyzer::class.java,
+            WowBindFailureAnalyzer::class.java,
+            spring.javaClass,
+        )
+    }
+
+    /**
+     * A [WowConfigurationException] thrown during a `wow.*` bind is answered by [WowConfigurationFailureAnalyzer]
+     * with its own key, value and fix, not by [WowBindFailureAnalyzer] (#8080).
+     */
+    @Test
+    fun `a WowConfigurationException thrown inside a bind should be left to WowConfigurationFailureAnalyzer`() {
+        val configurationFailure = WowConfigurationException(
+            "wow.x",
+            "bad",
+            "wow.x is invalid.",
+            "Set wow.x to a valid value.",
+        )
+        val handler = object : BindHandler {
+            override fun onSuccess(
+                name: ConfigurationPropertyName,
+                target: Bindable<*>,
+                context: BindContext,
+                result: Any,
+            ): Any = throw configurationFailure
+        }
+        val refused = assertThrows<BindException> {
+            Binder(MapConfigurationPropertySource(mapOf("wow.x" to "bad")))
+                .bind("wow.x", Bindable.of(String::class.java), handler)
+        }
+        WowBindFailureAnalyzer().analyze(refused).assert().isNull()
+        val analysis = WowConfigurationFailureAnalyzer().analyze(refused)!!
+        analysis.description.assert().contains("wow.x is invalid.", "Property: wow.x", "Value: bad")
+        analysis.action.assert().isEqualTo("Set wow.x to a valid value.")
+        analysis.cause.assert().isSameAs(configurationFailure)
     }
 
     @Test
@@ -67,6 +103,38 @@ class WowBindFailureAnalyzerTest {
         val hidden = WowBindFailureAnalyzer().analyze(refused("wow.x"))!!
         messagesOf(hidden.cause).forEach { it.assert().doesNotContain("s3cret") }
         WowBindFailureAnalyzer().analyze(refused("wow"))!!.description.assert().contains("Property: wow\n")
+    }
+
+    /**
+     * A value that failed to convert has arbitrary shape — a credential pasted under a duration, number or enum key
+     * must not reach the analysis or the cause Spring Boot logs at DEBUG (#8210).
+     */
+    @ParameterizedTest(name = "{0} -> {1}")
+    @MethodSource("conversionTargets")
+    fun `a failed conversion should show no raw value whichever the target type is`(
+        key: String,
+        target: Class<*>,
+    ) {
+        val raw = "http://admin:s3cret@[bad/"
+        val refused = assertThrows<BindException> {
+            Binder(MapConfigurationPropertySource(mapOf(key to raw))).bind(key, Bindable.of(target))
+        }
+        val analysis = WowBindFailureAnalyzer().analyze(refused)!!
+        analysis.description.assert()
+            .contains(
+                "Property: $key",
+                "Origin: ",
+                "failed to convert java.lang.String to ${target.name}",
+                "the value is not shown",
+            )
+            .doesNotContain("Value:", "s3cret")
+        messagesOf(analysis.cause).forEach { it.assert().doesNotContain("s3cret") }
+        if (target.isEnum) {
+            analysis.action.assert().contains(
+                "The following values are valid:",
+                target.enumConstants.first().toString(),
+            )
+        }
     }
 
     /**
@@ -91,6 +159,39 @@ class WowBindFailureAnalyzerTest {
         analysis.description.assert().contains("Property: wow.x", "java.lang.IllegalStateException")
             .doesNotContain("s3cret")
         messagesOf(analysis.cause).forEach { it.assert().doesNotContain("s3cret") }
+    }
+
+    @Test
+    fun `a bind failure without a bound property or nested cause should still analyze without leaking values`() {
+        val failingStart = object : BindHandler {
+            override fun <T : Any> onStart(
+                name: ConfigurationPropertyName,
+                target: Bindable<T>,
+                context: BindContext,
+            ): Bindable<T> = throw IllegalStateException("refused with s3cret")
+        }
+        val withoutProperty = assertThrows<BindException> {
+            Binder(MapConfigurationPropertySource(mapOf("wow.x.port" to "9")))
+                .bind("wow.x", Bindable.of(Validated::class.java), failingStart)
+        }
+        withoutProperty.property.assert().isNull()
+        val propertyless = WowBindFailureAnalyzer().analyze(withoutProperty)!!
+        propertyless.description.assert()
+            .contains("java.lang.IllegalStateException", "the value is not shown")
+            .doesNotContain("Property:", "s3cret")
+        messagesOf(propertyless.cause).forEach { it.assert().doesNotContain("s3cret") }
+
+        val ctor = BindException::class.java.declaredConstructors.single().apply { isAccessible = true }
+        val withoutCause = ctor.newInstance(
+            ConfigurationPropertyName.of("wow.x"),
+            Bindable.of(Int::class.java),
+            null,
+            null,
+        ) as BindException
+        val causeless = WowBindFailureAnalyzer().analyze(withoutCause)!!
+        causeless.description.assert()
+            .contains(BindException::class.java.name, "the value is not shown")
+            .doesNotContain("Property:")
     }
 
     /** A bean a validator refuses: Spring Boot's analysis prints each rejected value; Wow's, those of a shown type. */
@@ -136,6 +237,13 @@ class WowBindFailureAnalyzerTest {
     }
 
     companion object {
+        @JvmStatic
+        fun conversionTargets(): List<Arguments> = listOf(
+            Arguments.of("wow.wait.default-timeout", Duration::class.java),
+            Arguments.of("wow.memory.topic-retention", Int::class.javaObjectType),
+            Arguments.of("wow.cosec.mode", ChronoUnit::class.java),
+        )
+
         @JvmStatic
         fun types(): List<Arguments> = listOf(
             Arguments.of(Int::class.javaPrimitiveType, true),
