@@ -79,6 +79,9 @@ internal class MongoNineXEventTarget(private val database: MongoDatabase) : Nine
             ).insertMany(streams.map { documentOf(it, types) }, InsertManyOptions().ordered(false))
             emptySet()
         } catch (failure: MongoBulkWriteException) {
+            if (failure.writeConcernError != null) {
+                throw failure
+            }
             val duplicates = failure.writeErrors.filter { ErrorCategory.fromErrorCode(it.code) == ErrorCategory.DUPLICATE_KEY }
             if (duplicates.size != failure.writeErrors.size) {
                 throw failure

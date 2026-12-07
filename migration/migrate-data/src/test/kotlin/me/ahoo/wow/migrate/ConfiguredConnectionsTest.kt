@@ -13,12 +13,21 @@
 
 package me.ahoo.wow.migrate
 
+import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoDatabase
 import com.zaxxer.hikari.HikariDataSource
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
+import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.net.URLClassLoader
+import java.nio.file.Path
+import kotlin.io.path.createTempDirectory
 
 /**
  * The connections a configuration names, built without connecting: a PostgreSQL target behind a pool of its
@@ -95,5 +104,149 @@ class ConfiguredConnectionsTest {
     fun `an unused pool is never opened`() {
         val connections = ConfiguredConnections(config())
         connections.close()
+    }
+
+    @Test
+    fun `partial init failure when opening targetClient closes already-opened sourceClient`() {
+        val sourceClient = mockk<MongoClient>(relaxed = true)
+        val boom = IllegalArgumentException("bad target uri")
+        val mongoTargetConfig = config().copy(
+            target = TargetConfig(TargetConfig.MONGO, uri = "mongodb://bad-target", database = "wow"),
+        )
+        val thrown = assertThrows<IllegalArgumentException> {
+            ConfiguredConnections(
+                mongoTargetConfig,
+                mongoClient = { uri ->
+                    if (uri == "mongodb://bad-target") throw boom else sourceClient
+                },
+            )
+        }
+        thrown.assert().isSameAs(boom)
+        verify(exactly = 1) { sourceClient.close() }
+    }
+
+    @Test
+    fun `partial init failure when opening compensationClient closes targetClient and sourceClient in reverse`() {
+        val closed = mutableListOf<String>()
+        val sourceClient = mockk<MongoClient>(relaxed = true) {
+            every { close() } answers { closed += "source" }
+        }
+        val targetClient = mockk<MongoClient>(relaxed = true) {
+            every { close() } answers { closed += "target" }
+        }
+        val boom = IllegalArgumentException("bad compensation uri")
+        val cfg = config().copy(
+            target = TargetConfig(TargetConfig.MONGO, uri = "mongodb://target", database = "wow"),
+            compensation = CompensationConfig("comp_db", "svc", uri = "mongodb://bad-comp"),
+        )
+        val thrown = assertThrows<IllegalArgumentException> {
+            ConfiguredConnections(
+                cfg,
+                mongoClient = { uri ->
+                    when (uri) {
+                        "mongodb://target" -> targetClient
+                        "mongodb://bad-comp" -> throw boom
+                        else -> sourceClient
+                    }
+                },
+            )
+        }
+        thrown.assert().isSameAs(boom)
+        closed.assert().containsExactly("target", "source")
+    }
+
+    @Test
+    fun `close closes AutoCloseable leaseStore before dataSource and still closes every client when one fails`(): Unit =
+        runBlocking {
+            val events = mutableListOf<String>()
+            val sourceFailure = IllegalStateException("source close failed")
+            val compFailure = IllegalStateException("compensation close failed")
+            val sourceClient = mockk<MongoClient>(relaxed = true) {
+                every { getDatabase(any()) } returns mockk(relaxed = true)
+                every { close() } answers {
+                    events += "source"
+                    throw sourceFailure
+                }
+            }
+            val compClient = mockk<MongoClient>(relaxed = true) {
+                every { getDatabase(any()) } returns mockk(relaxed = true)
+                every { close() } answers {
+                    events += "compensation"
+                    throw compFailure
+                }
+            }
+            var pool: HikariDataSource? = null
+            val closeableLease = object : LeaseStore by mockk(relaxed = true), AutoCloseable {
+                override fun close() {
+                    events += "leaseStore(poolClosed=${pool?.isClosed})"
+                }
+            }
+            val cfg = config().copy(
+                compensation = CompensationConfig("comp_db", "svc", uri = "mongodb://comp"),
+            )
+            val connections = ConfiguredConnections(
+                cfg,
+                mongoClient = { uri -> if (uri == "mongodb://comp") compClient else sourceClient },
+                openPostgresLeaseStore = { ds ->
+                    pool = ds as HikariDataSource
+                    closeableLease
+                },
+            )
+            connections.leaseStore()
+            val thrown = assertThrows<IllegalStateException> { connections.close() }
+            thrown.assert().isSameAs(compFailure)
+            thrown.suppressed.map { it }.assert().containsExactly(sourceFailure)
+            pool!!.isClosed.assert().isTrue()
+            events.assert().containsExactly("leaseStore(poolClosed=false)", "compensation", "source")
+        }
+
+    @Test
+    fun `close isolates failures across targetClient and sourceClient for mongo targets`() {
+        val events = mutableListOf<String>()
+        val targetFailure = IllegalStateException("target close failed")
+        val sourceClient = mockk<MongoClient>(relaxed = true) {
+            every { getDatabase(any()) } returns mockk(relaxed = true)
+            every { close() } answers { events += "source" }
+        }
+        val targetClient = mockk<MongoClient>(relaxed = true) {
+            every { close() } answers {
+                events += "target"
+                throw targetFailure
+            }
+        }
+        val cfg = config().copy(
+            target = TargetConfig(TargetConfig.MONGO, uri = "mongodb://target", database = "wow"),
+        )
+        val connections = ConfiguredConnections(
+            cfg,
+            mongoClient = { uri -> if (uri == "mongodb://target") targetClient else sourceClient },
+        )
+        val thrown = assertThrows<IllegalStateException> { connections.close() }
+        thrown.assert().isSameAs(targetFailure)
+        events.assert().containsExactly("target", "source")
+    }
+
+    @Test
+    fun `classpathManifests closes every created URLClassLoader`() {
+        val dir = createTempDirectory("migrate-cp-close")
+        val closed = mutableListOf<String>()
+        try {
+            val manifest = classpathManifests(
+                listOf(dir.toString()),
+                Thread.currentThread().contextClassLoader,
+                loaderOf = { entries, parent ->
+                    object : URLClassLoader(arrayOf(Path.of(entries.single()).toUri().toURL()), parent) {
+                        override fun close() {
+                            closed += entries.single()
+                            super.close()
+                        }
+                    }
+                },
+            )
+            manifest.contexts.assert().isEmpty()
+            closed.assert().containsExactly(dir.toString())
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
     }
 }
