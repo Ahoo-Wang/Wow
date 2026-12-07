@@ -165,9 +165,9 @@ fun wowRoutes(
             datasetRoutes(queryHandler, parameters)
         }
         aggregateRoutes(manifest) { context, aggregate ->
-            commandRoutes(context, aggregate, commands, problems, publicPort = true, parameters)
             val type = AggregateType(context, aggregate.name)
             val state = "/$context/${aggregate.name}/${CommandRoutes.ID}/${WowPaths.STATE}"
+            // State reads and traces mount before command routes so no command route can shadow them (#7929).
             // A state read and a trace check their own parameters (version, at, minVersion; from, to, limit).
             listOf(state, "$state/${WowPaths.TRACE}").forEach(parameters::own)
             GET(state) { request -> problems.answering { states.handle(request, type) } }
@@ -179,6 +179,7 @@ fun wowRoutes(
                 GET(own) { request -> problems.answering { states.handle(request, type) } }
                 GET("$own/${WowPaths.TRACE}") { request -> problems.answering { states.trace(request, type) } }
             }
+            commandRoutes(context, aggregate, commands, problems, publicPort = true, parameters)
             queryRoutes(type, aggregate, queries, queryHandler, parameters)
         }
         manifest.contexts.forEach { context -> contextRoutes(context, commands, problems, parameters) }

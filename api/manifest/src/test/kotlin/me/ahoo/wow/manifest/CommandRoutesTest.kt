@@ -109,9 +109,11 @@ class CommandRoutesTest {
     fun `the framework's segments should be reserved`() {
         CommandRoutes.isReserved("query").assert().isTrue()
         CommandRoutes.isReserved("state").assert().isTrue()
+        CommandRoutes.isReserved("trace").assert().isTrue()
         CommandRoutes.isReserved("wow.lifecycle.restore-aggregate").assert().isTrue()
         CommandRoutes.isReserved("wow.anything").assert().isTrue()
         CommandRoutes.isReserved("query-orders").assert().isFalse()
+        CommandRoutes.isReserved("trace-order").assert().isFalse()
         CommandRoutes.isReserved("wow").assert().isFalse()
         CommandRoutes.RESERVED_CONTEXT.assert().isEqualTo("wow")
     }

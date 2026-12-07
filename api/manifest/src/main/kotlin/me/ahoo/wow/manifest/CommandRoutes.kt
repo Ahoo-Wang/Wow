@@ -47,8 +47,8 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
  *
  * So that a command route never shadows a route of the framework, [ManifestMerger] refuses the context
  * [RESERVED_CONTEXT] (the framework's own endpoints, `/wow/...`), and a route whose last segment is one of
- * [RESERVED_SEGMENTS] (`POST /{context}/{aggregate}/{model}/query`, `GET .../{id}/state`) or starts with
- * [SYSTEM_SEGMENT_PREFIX] (the lifecycle routes, and any later system command).
+ * [RESERVED_SEGMENTS] (`POST /{context}/{aggregate}/{model}/query`, `GET .../{id}/state`, `GET .../{id}/state/trace`)
+ * or starts with [SYSTEM_SEGMENT_PREFIX] (the lifecycle routes, and any later system command).
  */
 object CommandRoutes {
     const val POST: String = "POST"
@@ -68,7 +68,7 @@ object CommandRoutes {
     const val TRACE: String = "trace"
 
     /** Last path segments of the framework's routes beside the command routes. */
-    val RESERVED_SEGMENTS: Set<String> = setOf("query", STATE)
+    val RESERVED_SEGMENTS: Set<String> = setOf("query", STATE, TRACE)
 
     /** The prefix of the system commands' names and segments, `wow.lifecycle.` among them. */
     const val SYSTEM_SEGMENT_PREFIX: String = "wow."
