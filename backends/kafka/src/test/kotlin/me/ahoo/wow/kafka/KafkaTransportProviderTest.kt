@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.kafka
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -146,6 +150,55 @@ class KafkaTransportProviderTest {
         durability.checkQuietly { mapOf("t" to TopicDurability(1, 1)) }.size.assert().isEqualTo(1)
         KafkaTransportProvider.durability(config(development = true))
             .checkQuietly { error("not asked") }.assert().isEmpty()
+        assertThrows<CancellationException> {
+            runBlocking { durability.checkQuietly { throw CancellationException("shutdown") } }
+        }.message.assert().isEqualTo("shutdown")
+    }
+
+    @Test
+    fun `open closes already-created producer and admin when later setup fails`() {
+        val producer = mockk<KafkaTopicProducer>(relaxed = true)
+        val adminBoom = KafkaException("admin failed")
+        assertThrows<KafkaException> {
+            provider.open(
+                config = config("bootstrap-servers" to "localhost:9092"),
+                producerOf = { producer },
+                adminOf = { _, _, _ -> throw adminBoom },
+                sourceOf = { _, _, _, _ -> error("unreachable") },
+            )
+        }.assert().isSameAs(adminBoom)
+        verify(exactly = 1) { producer.close() }
+
+        val closed = mutableListOf<String>()
+        val producer2 = mockk<KafkaTopicProducer>(relaxed = true) { every { close() } answers { closed += "producer" } }
+        val admin2 = mockk<KafkaTopicAdmin>(relaxed = true) { every { close() } answers { closed += "admin" } }
+        val sourceBoom = IllegalStateException("source failed")
+        assertThrows<IllegalStateException> {
+            provider.open(
+                config = config("bootstrap-servers" to "localhost:9092"),
+                producerOf = { producer2 },
+                adminOf = { _, _, _ -> admin2 },
+                sourceOf = { _, _, _, _ -> throw sourceBoom },
+            )
+        }.assert().isSameAs(sourceBoom)
+        closed.assert().containsExactly("admin", "producer")
+
+        val producer3 = mockk<KafkaTopicProducer>(relaxed = true)
+        val admin3 = mockk<KafkaTopicAdmin>(relaxed = true)
+        val source3 = mockk<KafkaPartitionedSource>(relaxed = true)
+        val transport = provider.open(
+            config = config("bootstrap-servers" to "localhost:9092"),
+            producerOf = { producer3 },
+            adminOf = { _, _, _ -> admin3 },
+            sourceOf = { _, _, _, _ -> source3 },
+        )
+        transport.producer.assert().isSameAs(producer3)
+        transport.admin.assert().isSameAs(admin3)
+        transport.source.assert().isSameAs(source3)
+        transport.close()
+        verify(exactly = 1) { producer3.close() }
+        verify(exactly = 1) { source3.close() }
+        verify(exactly = 1) { admin3.close() }
     }
 
     @Test

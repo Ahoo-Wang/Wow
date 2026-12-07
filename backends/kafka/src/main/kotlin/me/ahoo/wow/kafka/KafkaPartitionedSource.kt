@@ -40,6 +40,7 @@ import org.apache.kafka.common.errors.WakeupException
 import org.apache.kafka.common.utils.Utils
 import java.util.TreeSet
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.toJavaDuration
 
@@ -171,8 +172,7 @@ class KafkaPartitionedSource(
         require(from >= 0) { "An offset is never negative." }
         check(!closed) { CLOSED }
         val target = TopicPartition(topic, partition)
-        val consumer = withContext(dispatcher) { consumers(named("read.$topic-$partition")) }
-        try {
+        withConsumer(topic, partition) { consumer ->
             var next = withContext(dispatcher) {
                 consumer.assign(listOf(target))
                 place(consumer, target, from)
@@ -193,7 +193,7 @@ class KafkaPartitionedSource(
                 }
                 for (record in records) {
                     if (record.offset() >= until) {
-                        return@flow
+                        return@withConsumer
                     }
                     if (record.offset() >= next) {
                         // Another topic of the same name: ended after what came before, as the shared tail ends it.
@@ -203,10 +203,6 @@ class KafkaPartitionedSource(
                     }
                 }
             }
-        } catch (failure: KafkaException) {
-            throw KafkaFailures.translate(failure)
-        } finally {
-            withContext(NonCancellable + dispatcher) { closeAtOnce(consumer) }
         }
     }
 
@@ -216,19 +212,38 @@ class KafkaPartitionedSource(
         }
         check(!closed) { CLOSED }
         val target = TopicPartition(topic, partition)
-        val consumer = withContext(dispatcher) { consumers(named("read.$topic-$partition")) }
-        try {
+        return withConsumer(topic, partition) { consumer ->
             val wanted = withContext(dispatcher) {
                 consumer.assign(listOf(target))
                 val start = consumer.beginningOffsets(listOf(target)).values.single()
                 val end = consumer.endOffsets(listOf(target)).values.single()
                 offsets.filterTo(TreeSet()) { it in start until end }
             }
-            return readAt(consumer, target, wanted)
+            readAt(consumer, target, wanted)
+        }
+    }
+
+    /**
+     * Opens a dedicated consumer for [topic]/[partition] inside the translated try/finally lifecycle, recording it
+     * before [withContext] returns so cancellation during resume still closes it.
+     */
+    private suspend fun <T> withConsumer(
+        topic: String,
+        partition: Int,
+        block: suspend (Consumer<String, ByteArray>) -> T,
+    ): T {
+        val opened = AtomicReference<Consumer<String, ByteArray>?>(null)
+        return try {
+            val consumer = withContext(dispatcher) {
+                consumers(named("read.$topic-$partition")).also(opened::set)
+            }
+            block(consumer)
         } catch (failure: KafkaException) {
             throw KafkaFailures.translate(failure)
         } finally {
-            withContext(NonCancellable + dispatcher) { closeAtOnce(consumer) }
+            opened.get()?.let { consumer ->
+                withContext(NonCancellable + dispatcher) { closeAtOnce(consumer) }
+            }
         }
     }
 

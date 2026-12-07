@@ -13,13 +13,16 @@
 
 package me.ahoo.wow.kafka
 
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.config.shownAddress
+import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.transport.TopicTransport
 import me.ahoo.wow.spi.transport.TopicTransportOptions
 import me.ahoo.wow.spi.transport.TransportConfig
@@ -71,21 +74,31 @@ class KafkaTransportProvider : TransportProvider {
      * whose bootstrap names do not resolve cannot build them, and does not start: that is reported as what it is
      * ([unresolved]), the bootstrap hosts and the setting they come from, not as a client that failed to construct.
      */
-    override fun open(config: TransportConfig): TopicTransport {
+    override fun open(config: TransportConfig): TopicTransport = open(
+        config = config,
+        producerOf = KafkaTopicProducer::create,
+        adminOf = KafkaTopicAdmin::create,
+        sourceOf = KafkaPartitionedSource::create,
+    )
+
+    internal fun open(
+        config: TransportConfig,
+        producerOf: (KafkaOptions) -> KafkaTopicProducer,
+        adminOf: (KafkaOptions, Short?, Map<String, String>) -> KafkaTopicAdmin,
+        sourceOf: (KafkaOptions, OffsetGapPolicy, Observer, suspend (String) -> String?) -> KafkaPartitionedSource,
+    ): TopicTransport {
         val options = options(config)
         val replicationFactor = replicationFactor(config)
         val creationConfigs = creationConfigs(config)
         val durability = durability(config)
-        val producer = built(config, options) { KafkaTopicProducer.create(options) }
-        val admin = built(config, options) {
-            KafkaTopicAdmin.create(options, replicationFactor, creationConfigs)
+        val producer = built(config, options) { producerOf(options) }
+        val admin = Closing.onFailure(listOf(producer)) {
+            built(config, options) { adminOf(options, replicationFactor, creationConfigs) }
         }
-        return KafkaTopicTransport(
-            producer,
-            KafkaPartitionedSource.create(options, config.settings.option(OFFSET_GAP), config.observer, admin::topicId),
-            admin,
-            durability,
-        )
+        val source = Closing.onFailure(listOf(producer, admin)) {
+            sourceOf(options, config.settings.option(OFFSET_GAP), config.observer, admin::topicId)
+        }
+        return KafkaTopicTransport(producer, source, admin, durability)
     }
 
     /** [client], or, when its bootstrap servers do not resolve or are malformed, the failure that says so. */
@@ -169,9 +182,11 @@ class KafkaTransportProvider : TransportProvider {
             }
             return try {
                 warnings(withTimeout(timeout) { read() })
-            } catch (cancelled: CancellationException) {
-                logger.info("The durability of the command topics could not be read in {}.", timeout, cancelled)
+            } catch (timedOut: TimeoutCancellationException) {
+                logger.info("The durability of the command topics could not be read in {}.", timeout, timedOut)
                 emptyList()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (failure: Exception) {
                 logger.info("The durability of the command topics could not be read.", failure)
                 emptyList()
