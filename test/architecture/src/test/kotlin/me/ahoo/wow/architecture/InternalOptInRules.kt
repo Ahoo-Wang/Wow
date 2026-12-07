@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.architecture
 
+import me.ahoo.wow.architecture.ArchitectureRules.ANALYTICS_CATALOG_DOMAIN
 import me.ahoo.wow.architecture.ArchitectureRules.EXAMPLES
 import me.ahoo.wow.architecture.ArchitectureRules.OPS_DOMAIN
 import me.ahoo.wow.architecture.ArchitectureRules.PLATFORM_SERVERS
@@ -38,7 +39,8 @@ object InternalOptInRules {
      * opt-in).
      */
     val USER_PROJECTS: List<WowProject> =
-        EXAMPLES + listOf(OPS_DOMAIN, VIEW_STORE_DOMAIN) + PLATFORM_SERVERS + TOOLS.filter { it.name in APPLICATION_TOOLS }
+        EXAMPLES + listOf(OPS_DOMAIN, VIEW_STORE_DOMAIN, ANALYTICS_CATALOG_DOMAIN) + PLATFORM_SERVERS +
+            TOOLS.filter { it.name in APPLICATION_TOOLS }
 
     private val INTERNAL_OPT_IN = Regex("""\bInternalWowApi\b""")
 
