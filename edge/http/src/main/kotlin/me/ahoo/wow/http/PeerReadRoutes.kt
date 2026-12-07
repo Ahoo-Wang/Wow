@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.reactor.mono
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
@@ -52,6 +53,8 @@ import me.ahoo.wow.runtime.state.StateReads
 import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
+import org.springframework.web.reactive.function.server.CoRouterFunctionDsl
+import org.springframework.web.reactive.function.server.HandlerFilterFunction
 import org.springframework.web.reactive.function.server.RouterFunction
 import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
@@ -118,6 +121,7 @@ fun peerReadRoutes(
     val states =
         StateHandler(reads, authenticator, headers, statuses, targets, ownerships::ownershipOf, queries, masks)
     val document = HttpJson.write(ManifestTree.write(manifest))
+    val parameters = RouteParameters()
     return coRouter {
         GET(WowPaths.MANIFEST) { request ->
             roots.reading(request, model = null) {
@@ -127,44 +131,85 @@ fun peerReadRoutes(
         manifest.contexts.forEach { context ->
             context.aggregates.forEach { aggregate ->
                 val type = AggregateType(context.name, aggregate.name)
-                GET("/${context.name}/${aggregate.name}/${CommandRoutes.ID}/${WowPaths.STATE}") { request ->
+                val statePath = "/${context.name}/${aggregate.name}/${CommandRoutes.ID}/${WowPaths.STATE}"
+                parameters.own(statePath)
+                GET(statePath) { request ->
                     roots.reading(request, "$type.${WowPaths.STATE}") { states.handle(request, type) }
                 }
-                // Every query model of the Manifest: one this node does not serve is a 404, never a command route's.
-                aggregate.queries.forEach { query ->
-                    val target = QueryTarget(type, query.model)
-                    val model = "$type.${query.model}"
-                    val served = queries.gateway(type, query.model) != null
-                    query.routes.forEach { route ->
-                        val httpMethod = HttpMethod.valueOf(route.method.uppercase(Locale.ROOT))
-                        if (httpMethod == HttpMethod.GET) {
-                            GET(route.path) { request ->
-                                roots.reading(request, model) {
-                                    if (served) queryHandler.describe(request, target) else notServed(model)
-                                }
-                            }
-                        } else {
-                            (method(httpMethod) and path(route.path)).invoke { request ->
-                                roots.reading(request, model) {
-                                    if (served) queryHandler.query(request, target) else notServed(model)
-                                }
-                            }
-                        }
+                peerQueryRoutes(type, aggregate.queries, queries, roots, queryHandler, parameters)
+            }
+        }
+        if (queries.datasets !== DatasetQueryGateways.NONE) {
+            peerDatasetRoutes(roots, queryHandler, parameters)
+        }
+    }.filter(peerReadFilter(statuses, parameters))
+}
+
+/** Query model routes of one aggregate on the internal port, each refusing query parameters (#7789, #7930). */
+private fun CoRouterFunctionDsl.peerQueryRoutes(
+    type: AggregateType,
+    models: List<me.ahoo.wow.manifest.QueryManifest>,
+    queries: HttpQueries,
+    roots: PeerRoots,
+    queryHandler: QueryHandler,
+    parameters: RouteParameters,
+) {
+    models.forEach { query ->
+        val target = QueryTarget(type, query.model)
+        val model = "$type.${query.model}"
+        val served = queries.gateway(type, query.model) != null
+        query.routes.forEach { route ->
+            parameters.read(route.path)
+            val httpMethod = HttpMethod.valueOf(route.method.uppercase(Locale.ROOT))
+            (method(httpMethod) and path(route.path)).invoke { request ->
+                roots.reading(request, model) {
+                    when {
+                        !served -> notServed(model)
+                        httpMethod == HttpMethod.GET -> queryHandler.describe(request, target)
+                        else -> queryHandler.query(request, target)
                     }
                 }
             }
         }
-        if (queries.datasets !== DatasetQueryGateways.NONE) {
-            val path = "${WowPaths.DATASETS}/{$DATASET_CONTEXT}/{$DATASET_NAME}/${QueryRoutes.SEGMENT}"
-            POST(path) { request ->
-                val name = datasetName(request)
-                roots.reading(request, name.toString()) { queryHandler.queryDataset(request, name) }
-            }
-            GET(path) { request ->
-                val name = datasetName(request)
-                roots.reading(request, name.toString()) { queryHandler.describeDataset(request, name) }
-            }
+    }
+}
+
+/** Dataset query and descriptor routes on the internal port, refusing blank segments after auth (#7789). */
+private fun CoRouterFunctionDsl.peerDatasetRoutes(
+    roots: PeerRoots,
+    queryHandler: QueryHandler,
+    parameters: RouteParameters,
+) {
+    val path = "${WowPaths.DATASETS}/{$DATASET_CONTEXT}/{$DATASET_NAME}/${QueryRoutes.SEGMENT}"
+    parameters.read(path)
+    POST(path) { request ->
+        val name = datasetNameOrNull(request)
+        roots.reading(request, name?.toString()) {
+            name?.let { queryHandler.queryDataset(request, it) } ?: queryHandler.noDataset(request)
         }
+    }
+    GET(path) { request ->
+        val name = datasetNameOrNull(request)
+        roots.reading(request, name?.toString()) {
+            name?.let { queryHandler.describeDataset(request, it) } ?: queryHandler.noDataset(request)
+        }
+    }
+}
+
+/** Refuses matrix parameters and unexpected query parameters on peer-read routes, matching the public port (#7789). */
+private fun peerReadFilter(
+    statuses: ErrorStatuses,
+    parameters: RouteParameters,
+): HandlerFilterFunction<ServerResponse, ServerResponse> {
+    val matrix = MatrixParameters(statuses)
+    val routeQuery = RouteQuery(statuses)
+    return HandlerFilterFunction { request, next ->
+        val refusal = matrix.refusal(request) ?: when (parameters.ruleOf(request)) {
+            RouteParameters.Rule.READ -> routeQuery.parameterRefusal(request, FrameworkCodes.QUERY_INVALID)
+            RouteParameters.Rule.NONE -> routeQuery.parameterRefusal(request, FrameworkCodes.REQUEST_MALFORMED)
+            else -> null
+        }
+        refusal?.let { problem -> mono { problem.respond() } } ?: next.handle(request)
     }
 }
 
@@ -191,8 +236,12 @@ private fun rootAuthenticator(statuses: ErrorStatuses, platformRoles: PlatformRo
 private suspend fun notServed(model: String): ServerResponse =
     Problem.ofStatus(HttpStatus.NOT_FOUND, "No query of $model is served on this node.").respond()
 
-private fun datasetName(request: ServerRequest): AggregateType =
+/** The dataset name of [request]'s path, or null when its segments cannot name one (#7789). */
+private fun datasetNameOrNull(request: ServerRequest): AggregateType? = try {
     AggregateType(request.pathVariable(DATASET_CONTEXT), request.pathVariable(DATASET_NAME))
+} catch (_: IllegalArgumentException) {
+    null
+}
 
 /** Admits the peer reads: a service's, with `Wow-Call`, of a model it may read; the read runs as the root's caller. */
 internal class PeerRoots(
