@@ -256,4 +256,31 @@ describe('CommandClient', () => {
     expect(answered.chainEnded).toBe(true);
     expect(answered.pending).toHaveLength(1);
   });
+
+  it.each<[string, unknown]>([
+    ['gateway envelope with succeeded status', { status: 'succeeded' }],
+    ['gateway envelope with unknown status', { status: 'ok', data: {} }],
+    ['gateway envelope with rejected status', { status: 'rejected' }],
+    ['null JSON body', null],
+  ])(
+    'rejects a 2xx %s that is not shaped like a CommandResult as wow.command.unknown',
+    async (_label, payload) => {
+      stubFetch(() => jsonResponse(payload));
+      const commands = new CommandClient(client(), { manifest: TEST_MANIFEST });
+      const failure = await commands
+        .wait({
+          command: 'c.a.X',
+          aggregateId: '1',
+          requestId: 'req-non-result',
+        })
+        .catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(WowProblemError);
+      expect(failure).toMatchObject({
+        code: FrameworkErrorCodes.COMMAND_UNKNOWN,
+        status: 503,
+        retry: 'same-request',
+      });
+      expect(requestIdOf(failure)).toBe('req-non-result');
+    },
+  );
 });

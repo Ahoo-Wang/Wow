@@ -237,11 +237,15 @@ export function resumableQueryRows<T>(
       void from.response.body?.cancel(error).catch(() => undefined);
       throw error;
     }
-    return eventsOf(
-      from,
-      isRow,
-      event => isRow(event) || event === END_EVENT || event === ERROR_EVENT,
-    );
+    try {
+      return eventsOf(
+        from,
+        isRow,
+        event => isRow(event) || event === END_EVENT || event === ERROR_EVENT,
+      );
+    } catch (error) {
+      throw streamLost('The query stream has no readable body.', error);
+    }
   };
   let reader = events(answer);
   /**

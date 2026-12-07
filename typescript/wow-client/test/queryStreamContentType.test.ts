@@ -378,4 +378,26 @@ describe('streamed list query answered 2xx with non-event-stream (#8146)', () =>
     expect(rows).toEqual([{ id: 'p1' }]);
     expect(requests).toHaveLength(1);
   });
+
+  it('rejects a 2xx text/event-stream with no body as wow.peer.unavailable', async () => {
+    stubFetch(
+      () =>
+        new Response(null, {
+          status: 204,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+    );
+    const failure = await new SnapshotQueryClient(PRODUCT, client())
+      .stream(query)
+      .then(
+        () => undefined,
+        error => error,
+      );
+    expect(failure).toBeInstanceOf(WowProblemError);
+    expect(failure).toMatchObject({
+      code: 'wow.peer.unavailable',
+      status: 503,
+      retry: 'new-request',
+    });
+  });
 });
