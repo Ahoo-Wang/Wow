@@ -122,56 +122,64 @@ class MongoReservationStore(
         requireOwnType(scope, owner)
         return dispatcher.mongo {
             val reservations = reservationsOf(scope.type)
-            val now = clock.millis()
-            val expiresAt = now + ttl.inWholeMilliseconds
-            val takeable = Filters.and(
-                keyFilter(scope, key),
-                Filters.or(ownerFilter(owner), Filters.lte(EXPIRES_AT, now))
-            )
-            val sameOwner = Document(
-                "\$and",
-                listOf(
-                    Document("\$eq", listOf("$$OWNER_TENANT_ID", literal(owner.tenantId))),
-                    Document("\$eq", listOf("$$OWNER_ID", literal(owner.id))),
-                ),
-            )
-            val confirmedBySame = Document("\$and", listOf(sameOwner, Document("\$eq", listOf("$$EXPIRES_AT", null))))
-            val liveBySame = Document("\$and", listOf(sameOwner, Document("\$gt", listOf("$$EXPIRES_AT", now))))
-            val onlyHold = listOf(literal(hold))
-            val take = listOf(
-                Document(
-                    "\$set",
-                    Document(OWNER, ownerDocument(owner))
-                        .append(
-                            EXPIRES_AT,
-                            cond(
-                                confirmedBySame,
-                                null,
-                                cond(liveBySame, Document("\$max", listOf("$$EXPIRES_AT", expiresAt)), expiresAt),
-                            ),
-                        )
-                        .append(
-                            HOLDS,
-                            cond(
-                                confirmedBySame,
-                                "$$HOLDS",
-                                cond(liveBySame, Document("\$setUnion", listOf("$$HOLDS", onlyHold)), onlyHold),
-                            ),
-                        ),
-                ),
-            )
             val options = FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER)
-            var taken: Reservation? = null
-            var attempts = 0
-            // Refused without upsert because an abandon or a release freed the key in between: take it now.
-            do {
-                taken = conditionalUpsert { upsert ->
+            // Refused without upsert because an abandon, release or expiry freed the key in between: take it now.
+            repeat(WRITE_ATTEMPTS) {
+                val now = clock.millis()
+                val takeable = Filters.and(
+                    keyFilter(scope, key),
+                    Filters.or(ownerFilter(owner), Filters.lte(EXPIRES_AT, now)),
+                )
+                val take = takePipeline(owner, hold, now, now + ttl.inWholeMilliseconds)
+                val taken = conditionalUpsert { upsert ->
                     reservations.findOneAndUpdate(takeable, take, options.upsert(upsert))
                         ?.let { reservationOf(scope, key, it) }
                 }
-            } while (taken == null && ++attempts < WRITE_ATTEMPTS && reservations.find(keyFilter(scope, key)).first() == null)
-            taken
+                if (taken != null) {
+                    return@mongo taken
+                }
+                val holder = reservations.find(keyFilter(scope, key)).first()?.let { reservationOf(scope, key, it) }
+                if (holder != null && holder.owner != owner && holder.isLive(now)) {
+                    return@mongo null
+                }
+            }
+            error("Reserving $key in $scope for $owner kept racing other writers.")
         }
+    }
+
+    private fun takePipeline(owner: AggregateRef, hold: String, now: Long, expiresAt: Long): List<Document> {
+        val sameOwner = Document(
+            "\$and",
+            listOf(
+                Document("\$eq", listOf("$$OWNER_TENANT_ID", literal(owner.tenantId))),
+                Document("\$eq", listOf("$$OWNER_ID", literal(owner.id))),
+            ),
+        )
+        val confirmedBySame = Document("\$and", listOf(sameOwner, Document("\$eq", listOf("$$EXPIRES_AT", null))))
+        val liveBySame = Document("\$and", listOf(sameOwner, Document("\$gt", listOf("$$EXPIRES_AT", now))))
+        val onlyHold = listOf(literal(hold))
+        return listOf(
+            Document(
+                "\$set",
+                Document(OWNER, ownerDocument(owner))
+                    .append(
+                        EXPIRES_AT,
+                        cond(
+                            confirmedBySame,
+                            null,
+                            cond(liveBySame, Document("\$max", listOf("$$EXPIRES_AT", expiresAt)), expiresAt),
+                        ),
+                    )
+                    .append(
+                        HOLDS,
+                        cond(
+                            confirmedBySame,
+                            "$$HOLDS",
+                            cond(liveBySame, Document("\$setUnion", listOf("$$HOLDS", onlyHold)), onlyHold),
+                        ),
+                    ),
+            ),
+        )
     }
 
     override suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, hold: String): Boolean =

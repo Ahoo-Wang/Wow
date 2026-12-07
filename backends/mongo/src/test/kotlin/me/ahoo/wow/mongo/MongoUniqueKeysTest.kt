@@ -32,6 +32,7 @@ import org.bson.BsonInt32
 import org.bson.BsonString
 import org.bson.Document
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -160,15 +161,23 @@ class MongoUniqueKeysTest {
     @Test
     fun `an account that may not list the indexes is refused, naming the grant`() {
         val collection = mockk<MongoCollection<Document>>()
-        every { collection.namespace } returns MongoNamespace("db", "things")
-        every { collection.listIndexes() } throws MongoCommandException(
+        val denied = MongoCommandException(
             BsonDocument("ok", BsonInt32(0)).append("code", BsonInt32(MongoFailures.UNAUTHORIZED))
-                .append("errmsg", BsonString("not authorized")),
+                .append("errmsg", BsonString("not authorized lsid: { id: 1 } maxTimeMS: 5000")),
             ServerAddress(),
         )
-        assertThrownBy<IllegalStateException> { MongoUniqueKeys(listOf(key), Ddl.NONE).beforeWrite(collection) }
-            .hasMessageContaining("This store's account may not list the indexes of the collection things")
-            .hasMessageContaining("Grant the store's account listIndexes on things.")
+        every { collection.namespace } returns MongoNamespace("db", "things")
+        every { collection.listIndexes() } throws denied
+        val thrown = assertThrows<IllegalStateException> {
+            MongoUniqueKeys(listOf(key), Ddl.NONE).beforeWrite(collection)
+        }
+        thrown.message.assert()
+            .contains("This store's account may not list the indexes of the collection things")
+            .contains("code 13, Unauthorized")
+            .contains("Grant the store's account listIndexes on things.")
+            .doesNotContain(denied.message)
+            .doesNotContain("lsid")
+            .doesNotContain("maxTimeMS")
     }
 
     private companion object {

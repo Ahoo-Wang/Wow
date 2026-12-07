@@ -246,21 +246,21 @@ internal class MongoLogAccess(
 
         /** The refusal of an update of the walks of [types] the store's account is not granted. */
         fun refusal(types: List<AggregateType>, cause: MongoException): IllegalStateException = IllegalStateException(
-            "This store's account may not update the registry $REGISTRY (${cause.message}), where the access walks " +
-                "of $types record their claim and their progress: they could never complete, and the streams they " +
-                "have to stamp would keep the access attributes they were written with. Grant the store's account " +
-                "update on $REGISTRY.",
+            "This store's account may not update the registry $REGISTRY (${MongoFailures.summaryOf(cause)}), where " +
+                "the access walks of $types record their claim and their progress: they could never complete, and " +
+                "the streams they have to stamp would keep the access attributes they were written with. Grant the " +
+                "store's account update on $REGISTRY.",
             cause,
         )
 
         /** The refusal of the stamps of [type]'s streams in [collection], which the store's account may not update. */
         fun logRefusal(type: AggregateType, collection: String, cause: MongoException): IllegalStateException =
             IllegalStateException(
-                "This store's account may not update the log collection $collection (${cause.message}), where the " +
-                    "access walk of $type and the subscription wow.access stamp its streams with their aggregates' " +
-                    "access attributes: the streams written before a change of them would keep the attributes they " +
-                    "were written with. Grant the store's account update on $collection, as on every log collection " +
-                    "of the context.",
+                "This store's account may not update the log collection $collection " +
+                    "(${MongoFailures.summaryOf(cause)}), where the access walk of $type and the subscription " +
+                    "wow.access stamp its streams with their aggregates' access attributes: the streams written " +
+                    "before a change of them would keep the attributes they were written with. Grant the store's " +
+                    "account update on $collection, as on every log collection of the context.",
                 cause,
             )
 

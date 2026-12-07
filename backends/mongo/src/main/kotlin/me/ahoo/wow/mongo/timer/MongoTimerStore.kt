@@ -221,8 +221,8 @@ class MongoTimerStore(
             if (MongoFailures.isTransient(failure)) throw failure
             throw IllegalStateException(
                 "The registry $REGISTRY has no record of the timer collection ${collection.name}, and this store " +
-                    "could not write it (${failure.message}): its timers would never be due. Let the store's " +
-                    "account insert into $REGISTRY, or insert {_id: \"${collection.name}\", context: " +
+                    "could not write it (${MongoFailures.summaryOf(failure)}): its timers would never be due. Let " +
+                    "the store's account insert into $REGISTRY, or insert {_id: \"${collection.name}\", context: " +
                     "\"$context\", aggregate: \"$aggregate\"} into it.",
                 failure,
             )

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres
 
+import me.ahoo.wow.spi.StorageUnavailableException
 import java.sql.Connection
 import java.sql.SQLException
 import kotlin.time.Duration
@@ -205,12 +206,15 @@ internal object PostgresSchema {
                 if (failure.sqlState != LOCK_NOT_AVAILABLE && failure.sqlState != DEADLOCK_DETECTED) throw failure
                 failure
             }
-            check(attempts < wait.attempts) {
-                "The schema step of $table could not take its lock in ${wait.attempts} attempts of " +
-                    "${wait.timeout} over ${started.elapsedNow().inWholeSeconds}s: ${holders(connection, table)}. " +
-                    "A session idle in transaction is often a crashed node's: it ends when its backend is reaped " +
-                    "(idle_in_transaction_session_timeout, TCP keepalives), or terminate it with pg_terminate_backend. " +
-                    "Last: ${timedOut.message}"
+            if (attempts >= wait.attempts) {
+                throw StorageUnavailableException(
+                    "The schema step of $table could not take its lock in ${wait.attempts} attempts of " +
+                        "${wait.timeout} over ${started.elapsedNow().inWholeSeconds}s: ${holders(connection, table)}. " +
+                        "A session idle in transaction is often a crashed node's: it ends when its backend is reaped " +
+                        "(idle_in_transaction_session_timeout, TCP keepalives), or terminate it with " +
+                        "pg_terminate_backend. Last: ${timedOut.message}",
+                    timedOut,
+                )
             }
             Thread.sleep(backoff.inWholeMilliseconds)
             backoff *= 2

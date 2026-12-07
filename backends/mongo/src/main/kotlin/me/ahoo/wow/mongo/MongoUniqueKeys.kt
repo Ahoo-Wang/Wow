@@ -94,9 +94,10 @@ internal class MongoUniqueKeys(indexes: List<MongoIndexDefinition>, private val 
         } catch (refused: MongoCommandException) {
             if (refused.code != MongoFailures.UNAUTHORIZED) throw refused
             throw IllegalStateException(
-                "This store's account may not list the indexes of the collection $name (${refused.message}): under " +
-                    "ddl none the store lists a collection's indexes before its first write, to refuse one without " +
-                    "the unique keys its writes stand on. Grant the store's account listIndexes on $name.",
+                "This store's account may not list the indexes of the collection $name " +
+                    "(${MongoFailures.summaryOf(refused)}): under ddl none the store lists a collection's indexes " +
+                    "before its first write, to refuse one without the unique keys its writes stand on. Grant the " +
+                    "store's account listIndexes on $name.",
                 refused,
             )
         }

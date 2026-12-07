@@ -31,6 +31,9 @@ class KafkaOptionsTest {
         options.toString().assert()
             .contains("k:9092", "sasl.jaas.config")
             .doesNotContain(secret)
+        KafkaOptions("user:$secret@k:9092").toString().assert()
+            .contains("(not shown)")
+            .doesNotContain(secret)
     }
 
     private fun valueSemantics(value: Any, same: Any, other: Any) {

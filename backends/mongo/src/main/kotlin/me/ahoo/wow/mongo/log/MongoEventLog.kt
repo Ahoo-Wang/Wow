@@ -629,6 +629,9 @@ class MongoEventLog(
         /** The index of `_id`, an entry's position: the one a duplicate position names. */
         const val POSITION_INDEX = "index: _id_ "
 
+        /** The index of the request key: the one a duplicate request names. */
+        const val REQUEST_INDEX = "index: $REQUEST_KEY "
+
         /** The bits of a position's sequence in its `_id`, below its partition's (12 bits, at most 4,096 partitions). */
         const val SEQUENCE_BITS: Int = 51
 

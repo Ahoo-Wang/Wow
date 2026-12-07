@@ -313,7 +313,7 @@ internal class MongoLogCollections(
             if (MongoFailures.isTransient(failure)) throw failure
             throw IllegalStateException(
                 "The registry ${MongoEventLog.REGISTRY} has no record of $what, and this store could not write it " +
-                    "(${failure.message}): $consequence. Let the store's account insert into " +
+                    "(${MongoFailures.summaryOf(failure)}): $consequence. Let the store's account insert into " +
                     "${MongoEventLog.REGISTRY}, or insert $written into it.",
                 failure,
             )
@@ -327,11 +327,13 @@ internal class MongoLogCollections(
      */
     fun insertRefusal(name: String): String? = try {
         sealRefusal(listOf(name))
+    } catch (failure: MongoException) {
+        "The check of the unique keys of $name failed (${MongoFailures.summaryOf(failure)})."
     } catch (
         @Suppress("TooGenericExceptionCaught") // Whatever failed the check, the collection is not written.
         failure: RuntimeException,
     ) {
-        "The check of the unique keys of $name failed (${failure.message})."
+        "The check of the unique keys of $name failed (${failure.javaClass.simpleName})."
     }
 
     /** Whether a placeholder may be inserted into the collection named [name] ([insertRefusal]). */

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo
 
+import com.mongodb.MongoCommandException
 import com.mongodb.MongoConnectionPoolClearedException
 import com.mongodb.MongoException
 import com.mongodb.MongoExecutionTimeoutException
@@ -57,6 +58,20 @@ internal object MongoFailures {
         MongoException.TRANSIENT_TRANSACTION_ERROR_LABEL,
         "RetryableWriteError",
     )
+
+    /**
+     * A short, call-independent summary of [failure]: its code and code name when known, never the driver's whole
+     * message, which may quote the command document, its session id (`lsid`) and `maxTimeMS` (#8182).
+     */
+    fun summaryOf(failure: MongoException): String {
+        val codeName = (failure as? MongoCommandException)?.errorCodeName?.takeIf { it.isNotEmpty() }
+            ?: if (failure.code == UNAUTHORIZED) "Unauthorized" else null
+        return when {
+            failure.code >= 0 && codeName != null -> "code ${failure.code}, $codeName"
+            failure.code >= 0 -> "code ${failure.code}"
+            else -> failure.javaClass.simpleName
+        }
+    }
 
     /** Whether [failure] is a transient failure of the server or the connection. */
     fun isTransient(failure: MongoException): Boolean =

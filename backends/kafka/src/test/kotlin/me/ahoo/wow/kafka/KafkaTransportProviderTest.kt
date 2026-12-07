@@ -196,6 +196,53 @@ class KafkaTransportProviderTest {
     }
 
     @Test
+    fun `a malformed bootstrap entry with user info is refused naming the setting without repeating the entry`() {
+        val entry = "user:s3cret@broker:9092"
+        val failure = assertThrows<WowConfigurationException> {
+            provider.open(config("bootstrap-servers" to entry))
+        }
+        failure.key.assert().isEqualTo("wow.kafka.bootstrap-servers")
+        failure.value.assert().isNull()
+        failure.message.assert()
+            .contains("wow.kafka.bootstrap-servers")
+            .doesNotContain("s3cret")
+            .doesNotContain(entry)
+        failure.cause.assert().isNull()
+    }
+
+    @Test
+    fun `a malformed bootstrap entry without credentials is refused naming the setting and keeping no cause`() {
+        val entry = "broker:notaport"
+        val failure = assertThrows<WowConfigurationException> {
+            provider.open(config("bootstrap-servers" to entry))
+        }
+        failure.key.assert().isEqualTo("wow.kafka.bootstrap-servers")
+        failure.value.assert().isEqualTo(entry)
+        failure.message.assert()
+            .contains("wow.kafka.bootstrap-servers")
+            .doesNotContain(entry)
+        failure.cause.assert().isNull()
+    }
+
+    @Test
+    fun `only a ConfigException about bootstrap servers is refused as malformed bootstrap`() {
+        val config = config("bootstrap-servers" to "localhost:9092")
+        val options = KafkaTransportProvider.options(config)
+        KafkaTransportProvider.invalidBootstrap(config, options, KafkaException("Failed to construct kafka producer"))
+            .assert().isNull()
+        KafkaTransportProvider.invalidBootstrap(
+            config,
+            options,
+            KafkaException(ConfigException("Invalid value for configuration linger.ms")),
+        ).assert().isNull()
+        KafkaTransportProvider.invalidBootstrap(
+            config,
+            options,
+            KafkaException(ConfigException("No resolvable bootstrap urls given in bootstrap.servers")),
+        ).assert().isNull()
+    }
+
+    @Test
     fun `the provider is found on the classpath`() {
         java.util.ServiceLoader.load(me.ahoo.wow.spi.transport.TransportProvider::class.java).map { it.type }
             .assert().contains("kafka")

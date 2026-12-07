@@ -27,7 +27,6 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_UNKNOWN
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.PARTITION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_ID
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_KEY
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
 import me.ahoo.wow.spi.log.Append
@@ -443,7 +442,7 @@ internal class MongoLogGroupAppender(
             error.category != ErrorCategory.DUPLICATE_KEY -> AppendOutcome.Unknown(
                 MongoException(error.code, error.message)
             )
-            error.message.contains(REQUEST_KEY) ->
+            isRequestKey(error.message) ->
                 lookups.requestIn(collection, stream.ref, stream.requestId, deadline)
                     ?.let { AppendOutcome.AlreadyCommitted(it) }
                     ?: AppendOutcome.Unknown(MongoException(error.code, error.message))

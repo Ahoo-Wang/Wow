@@ -19,10 +19,12 @@ import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
+import me.ahoo.wow.spi.config.shownAddress
 import me.ahoo.wow.spi.transport.TopicTransport
 import me.ahoo.wow.spi.transport.TopicTransportOptions
 import me.ahoo.wow.spi.transport.TransportConfig
 import me.ahoo.wow.spi.transport.TransportProvider
+import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.config.ConfigException
 import org.slf4j.LoggerFactory
@@ -81,11 +83,11 @@ class KafkaTransportProvider : TransportProvider {
         )
     }
 
-    /** [client], or, when none of the bootstrap names resolves, the failure that says so ([unresolved]). */
+    /** [client], or, when its bootstrap servers do not resolve or are malformed, the failure that says so. */
     private inline fun <T> built(config: TransportConfig, options: KafkaOptions, client: () -> T): T = try {
         client()
     } catch (failure: KafkaException) {
-        throw unresolved(config, options, failure) ?: failure
+        throw unresolved(config, options, failure) ?: invalidBootstrap(config, options, failure) ?: failure
     }
 
     private class KafkaTopicTransport(
@@ -278,6 +280,31 @@ class KafkaTransportProvider : TransportProvider {
 
         /** The start of Kafka's message when none of the bootstrap names resolves. */
         private const val UNRESOLVABLE = "No resolvable bootstrap urls"
+
+        /**
+         * The failure of a node whose `bootstrap.servers` Kafka refused as malformed (`ConfigException` naming
+         * `bootstrap.servers`, other than [UNRESOLVABLE]), from [failure]; null for any other failure. It names the
+         * setting without repeating an entry that may hold user info or a credential, and keeps no cause whose message
+         * would repeat it (#8070).
+         */
+        internal fun invalidBootstrap(
+            config: TransportConfig,
+            options: KafkaOptions,
+            failure: Throwable,
+        ): WowConfigurationException? {
+            causesOf(failure).firstOrNull {
+                it is ConfigException &&
+                    CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG in it.message.orEmpty() &&
+                    !it.message.orEmpty().startsWith(UNRESOLVABLE)
+            } ?: return null
+            val key = "${config.key}.${BOOTSTRAP_SERVERS.key}"
+            return WowConfigurationException(
+                key,
+                shownAddress(options.bootstrapServers),
+                "The Kafka bootstrap servers setting $key is not valid.",
+                "Set it to the Kafka brokers as host:port separated by commas, with no scheme or user info.",
+            )
+        }
 
         /** The clients' options of [config]. */
         @InternalWowApi
