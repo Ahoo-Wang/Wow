@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.viewstore.domain.view
 
+import me.ahoo.wow.api.annotation.AfterCommand
 import me.ahoo.wow.api.annotation.AggregateRoot
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.OnCommand
@@ -141,6 +142,12 @@ class View(private val state: ViewState) {
             )
         }
         return ViewClaimed(toOwnerId)
+    }
+
+    /** Refuses deleting a view from another application, or without one, before the delete commits. */
+    @AfterCommand
+    fun afterDelete(command: Command<DeleteAggregate>) {
+        ViewApps.rejectOtherApp(command, state.appId)
     }
 
     @Suppress("NOTHING_TO_INLINE") // Inline like error(): the rejecting line is the caller's.
