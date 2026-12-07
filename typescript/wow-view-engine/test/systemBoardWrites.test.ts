@@ -28,7 +28,7 @@ import {
   type ViewInstance,
   type ViewPermissions,
 } from '../src/index.js';
-import { en, formatIssue } from '../src/ui/index.js';
+import { en, formatIssue, zhCN } from '../src/ui/index.js';
 import type { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
 import { requireSystemPanels } from '../src/runtime/publish.js';
 import {
@@ -155,7 +155,11 @@ describe('放进仪表盘 into a stored system board asks the system-board rule 
 
   it.each([
     ['declared, by that view’s title', 'system:orders:all', 'All orders'],
-    ['no longer declared, by its id', 'system:orders:gone', 'p1'],
+    [
+      'no longer declared, by its reading-order place',
+      'system:orders:gone',
+      'Panel 1',
+    ],
   ])(
     'names an untitled panel showing a code-declared view %s',
     async (_name, shown, name) => {
@@ -357,8 +361,56 @@ describe('the system-board rule names each panel by its own view (#8071)', () =>
         click: { kind: 'view', instanceId: 'team-orders' },
       }),
     ],
-  ])('names an untitled panel that %s by its id', async (_name, panel) => {
-    expect(await named([panel])).toBe(`${NON_SYSTEM}p1`);
+  ])(
+    'names an untitled panel that %s by its reading-order place (#8150)',
+    async (_name, panel) => {
+      expect(await named([panel])).toBe(`${NON_SYSTEM}Panel 1`);
+    },
+  );
+
+  it('counts untitled panels in reading order across all panels, matching panelName in EN and ZH (#8150)', async () => {
+    const panels = [
+      // Listed first in config, sits second in reading order (y = 4).
+      viewPanel('p-bottom', 'system:orders:gone', {
+        layout: { x: 0, y: 4, w: 12, h: 4 },
+        click: { kind: 'view', instanceId: 'team-orders' },
+      }),
+      // Listed second in config, sits first in reading order (y = 0).
+      {
+        id: 'heading-top',
+        kind: 'heading',
+        content: 'Overview',
+        layout: { x: 0, y: 0, w: 24, h: 2 },
+      },
+      // Sits third in reading order (y = 4, x = 12).
+      viewPanel('p-right', 'team-orders', {
+        title: 'Totals',
+        layout: { x: 12, y: 4, w: 12, h: 4 },
+      }),
+    ];
+    const refusal = await failureOf(
+      requireSystemPanels(
+        dashboardConfig({ panels: panels as never }),
+        references,
+        'system',
+      ),
+    );
+    const issue = (refusal as { issue: Issue }).issue;
+    expect(formatIssue(en, issue)).toBe(`${NON_SYSTEM}Panel 2 and Totals`);
+    expect(formatIssue(zhCN, issue)).toBe(
+      '这些面板引用了非系统视图，先把它们发布为系统视图：面板 2和Totals',
+    );
+  });
+
+  it('handles a stored board with a missing layout without throwing (#8150)', async () => {
+    const malformed = {
+      id: 'p-no-layout',
+      kind: 'view',
+      instanceId: 'system:orders:gone',
+      bindings: [],
+      click: { kind: 'view', instanceId: 'team-orders' },
+    };
+    expect(await named([malformed])).toBe(`${NON_SYSTEM}Panel 1`);
   });
 
   it.each([

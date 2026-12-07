@@ -23,6 +23,7 @@ import {
   isSystemInstanceId,
   isSystemScope,
   listParam,
+  panelPlaceParam,
   parseSystemInstanceId,
   type ViewConfig,
   type ViewInstance,
@@ -99,9 +100,17 @@ export async function requireSystemPanels(
 ): Promise<void> {
   if (!isSystemScope(scope) || config.kind !== 'dashboard') return;
   const refused: string[] = [];
-  // A board published as it was stored reaches here past `requireReadable`
-  // alone (#7897), so a click that is no object names no saved view.
-  for (const panel of config.panels) {
+  // Order panels as the board draws them (reading order: top-to-bottom,
+  // left-to-right, stable) while tolerating stored/malformed panels without a
+  // valid layout (#7897, #8150). Untitled panels are named by their 1-based
+  // place in this order, matching `panelName` on the board instead of `panel.id`.
+  const ordered = [...config.panels].sort((a, b) => {
+    const la = panelCoords(a);
+    const lb = panelCoords(b);
+    return la.y - lb.y || la.x - lb.x;
+  });
+  for (let index = 0; index < ordered.length; index += 1) {
+    const panel = ordered[index];
     if (!isViewPanel(panel)) continue;
     const click: unknown = panel.click;
     // Each slot keeps its place, so the view a panel shows is read as its
@@ -119,8 +128,12 @@ export async function requireSystemPanels(
     if (named.every(found => found !== undefined && isSystemScope(found.scope)))
       continue;
     // An empty or malformed title is no name: the panel is then named by
-    // its view, else by its id.
-    refused.push(textOf(panel.title) ?? textOf(read[0]?.title) ?? panel.id);
+    // its view, else by its 1-based place in reading order (#8150).
+    refused.push(
+      textOf(panel.title) ??
+        textOf(read[0]?.title) ??
+        panelPlaceParam(index + 1),
+    );
   }
   if (refused.length > 0)
     throw new ViewCommandError(
@@ -136,6 +149,20 @@ const isNamedId = (id: unknown): id is string =>
 
 const textOf = (value: unknown): string | undefined =>
   typeof value === 'string' && value !== '' ? value : undefined;
+
+const panelCoords = (panel: unknown): { x: number; y: number } => {
+  const layout =
+    isPlainObject(panel) && isPlainObject(panel.layout) ? panel.layout : null;
+  const x =
+    typeof layout?.x === 'number' && Number.isFinite(layout.x)
+      ? layout.x
+      : Infinity;
+  const y =
+    typeof layout?.y === 'number' && Number.isFinite(layout.y)
+      ? layout.y
+      : Infinity;
+  return { x, y };
+};
 
 /**
  * A saved view a panel names. An id in the code-declared namespace is a
