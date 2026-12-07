@@ -442,7 +442,7 @@ class CommandGateway @InternalWowApi constructor(
             if (!detached.isActive && admission !is Admission.Refused) gate.closing(facts) else admission
         } catch (unavailable: StorageUnavailableException) {
             logger.warn(unavailable) { "Request ${facts.requestId} was not admitted: a store is unavailable." }
-            facts.refuse(FrameworkCodes.STORAGE_UNAVAILABLE, unavailable.message!!, CommandResult.Status.FAILED)
+            facts.refuse(FrameworkCodes.STORAGE_UNAVAILABLE, STORAGE_UNAVAILABLE, CommandResult.Status.FAILED)
         }
     }
 
@@ -613,6 +613,9 @@ class CommandGateway @InternalWowApi constructor(
         /** The aggregate id a refusal's ref names when admission had decided none. */
         @InternalWowApi
         const val UNADDRESSED: String = AggregateRef.UNASSIGNED
+
+        /** Fixed detail when a store is unavailable at admission, keeping backend specifics in the log. */
+        private const val STORAGE_UNAVAILABLE: String = "The storage is unavailable."
 
         private val logger = KotlinLogging.logger {}
 
