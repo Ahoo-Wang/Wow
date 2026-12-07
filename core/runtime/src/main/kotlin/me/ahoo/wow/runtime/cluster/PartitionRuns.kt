@@ -86,11 +86,8 @@ internal class PartitionRuns(
     }
 
     private suspend fun start(partition: Int, reads: Job?) = withContext(NonCancellable) {
-        val admission = acquisitions?.let { it.admit() ?: return@withContext } ?: AcquisitionGate.Admission.FREE
         val asked = timeSource.markNow()
-        val what = "an acquisition of partition $partition of $group"
-        val acquire: suspend () -> Lease? = { leases.acquire(group.name, partition, node, options.leaseTtl) }
-        (acquisitions?.recorded(what, admission, acquire) ?: acquire()) ?: return@withContext
+        acquireLease(partition) ?: return@withContext
         // Tracked from now on, so the renewals keep the lease while the partition starts; it takes no command yet.
         val gate = PartitionGate(asked, unrenewedLimit)
         gate.current = !gate.overdue
@@ -128,6 +125,14 @@ internal class PartitionRuns(
         } else {
             logger.info { "$node acquired partition $partition of $group." }
         }
+    }
+
+    /** Asks [leases] for [partition] once, through [acquisitions] when present. */
+    private suspend fun acquireLease(partition: Int): Lease? {
+        val acquire: suspend () -> Lease? = { leases.acquire(group.name, partition, node, options.leaseTtl) }
+        val gate = acquisitions ?: return acquire()
+        val admission = gate.admit() ?: return null
+        return gate.recorded("an acquisition of partition $partition of $group", admission, acquire)
     }
 
     /** Closes [gate] for good when the ownership is fenced: it takes no command, and its lease is not renewed. */
