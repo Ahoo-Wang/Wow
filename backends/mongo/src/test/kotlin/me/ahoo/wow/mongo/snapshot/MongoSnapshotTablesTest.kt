@@ -91,13 +91,17 @@ class MongoSnapshotTablesTest {
         every { first() } returnsMany records
     }
 
-    private fun listed(names: List<String>): ListIndexesIterable<Document> = mockk {
-        every { iterator() } answers {
+    private fun listed(names: List<String>): ListIndexesIterable<Document> {
+        fun cursor(): MongoCursor<Document> {
             val each = names.map { Document("name", it) }.iterator()
-            mockk<MongoCursor<Document>> {
+            return mockk {
                 every { hasNext() } answers { each.hasNext() }
                 every { next() } answers { each.next() }
             }
+        }
+        return mockk {
+            every { iterator() } answers { cursor() }
+            every { (this@mockk as Iterable<Document>).iterator() } answers { cursor() }
         }
     }
 
