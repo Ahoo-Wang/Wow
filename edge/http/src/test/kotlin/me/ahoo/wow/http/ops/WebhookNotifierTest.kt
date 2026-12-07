@@ -177,8 +177,6 @@ class WebhookNotifierTest {
                 "WebhookNotifier(WECOM, https://qyapi.weixin.qq.com)",
             URI.create("http://user:$secret@[::1]:8080/hook?token=$secret") to
                 "WebhookNotifier(GENERIC, http://[::1]:8080)",
-            URI.create("http://user:$secret@bad_host/services/$secret") to
-                "WebhookNotifier(GENERIC, http)",
         ).forEach { (target, expected) ->
             val format = if ("WECOM" in expected) WebhookNotifier.Format.WECOM else WebhookNotifier.Format.GENERIC
             WebhookNotifier(target, format = format).toString().assert()
@@ -189,8 +187,62 @@ class WebhookNotifierTest {
 
     @Test
     fun `a webhook is an http URL with a positive timeout`() {
+        val secret = "s3cret"
         assertThrownBy<IllegalArgumentException> { WebhookNotifier(URI.create("ftp://127.0.0.1/hook")) }
+        assertThrownBy<IllegalArgumentException> { WebhookNotifier(URI.create("http:///hook")) }
+        assertThrownBy<IllegalArgumentException> { WebhookNotifier(URI.create("http://:8080/hook")) }
+        assertThrownBy<IllegalArgumentException> { WebhookNotifier(URI.create("http://user@/hook")) }
+        assertThrownBy<IllegalArgumentException> {
+            WebhookNotifier(URI.create("http://user:$secret@bad_host/services/$secret"))
+        }.message().doesNotContain(secret)
         assertThrownBy<IllegalArgumentException> { WebhookNotifier(uri, timeout = 0.seconds) }
+    }
+
+    @Test
+    fun `a webhook replaces Content-Type when configured, bounds large responses, and closes only an owned client`():
+        Unit = runBlocking {
+        val customContentType = "application/json; charset=utf-8"
+        WebhookNotifier(uri, headers = mapOf("Content-Type" to customContentType)).use { notifier ->
+            notifier.notify(parked)
+        }
+        received.single().first.getValue("Content-type").assert().isEqualTo(customContentType)
+
+        // A huge response body is bounded and never buffers unboundedly.
+        val huge = "x".repeat(256 * 1024)
+        answer.set(huge)
+        status.set(200)
+        WebhookNotifier(uri).use { notifier -> notifier.notify(parked) }
+        status.set(500)
+        val failure = assertThrownBy<IllegalStateException> {
+            runBlocking { WebhookNotifier(uri).use { it.notify(parked) } }
+        }
+        failure.message().startsWith("The webhook answered 500: ${"x".repeat(200)}")
+
+        // Closing closes an owned client, while leaving a caller-provided client open.
+        status.set(200)
+        answer.set("ok")
+        val owned = WebhookNotifier(uri)
+        owned.close()
+        assertThrownBy<Exception> { runBlocking { owned.notify(parked) } }
+
+        val shared = java.net.http.HttpClient.newHttpClient()
+        try {
+            val borrowed = WebhookNotifier(uri, client = shared)
+            borrowed.close()
+            WebhookNotifier(uri, client = shared).notify(parked)
+        } finally {
+            shared.close()
+        }
+
+        // A server that drops the connection mid-body surfaces the stream error cleanly.
+        server.createContext("/truncated") { exchange ->
+            exchange.sendResponseHeaders(200, 1024)
+            exchange.responseBody.close()
+        }
+        val truncated = URI.create("http://127.0.0.1:${server.address.port}/truncated")
+        assertThrownBy<java.io.IOException> {
+            runBlocking { WebhookNotifier(truncated).use { it.notify(parked) } }
+        }
     }
 
     private companion object {

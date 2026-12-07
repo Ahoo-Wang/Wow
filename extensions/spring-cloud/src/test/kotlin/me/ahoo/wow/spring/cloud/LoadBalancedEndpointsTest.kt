@@ -84,6 +84,15 @@ class LoadBalancedEndpointsTest {
             endpoints.resolve("bank", Port.INTERNAL).assert().isNull()
             chosen += DefaultServiceInstance("bank-3", "bank-service", "10.0.1.3", 8080, false)
             endpoints.resolve("bank", Port.INTERNAL).assert().isNull()
+            chosen += DefaultServiceInstance(
+                "bank-bad",
+                "bank-service",
+                "10.0.1.4",
+                8080,
+                false,
+                mapOf(WowInstanceMetadata.INTERNAL_HOST to "bad host", WowInstanceMetadata.INTERNAL_PORT to "9090"),
+            )
+            endpoints.resolve("bank", Port.INTERNAL).assert().isNull()
             chosen += DefaultServiceInstance("bank-3", "bank-service", "10.0.1.3", 8080, false)
             endpoints.resolve("bank", Port.PUBLIC).assert().isEqualTo(URI.create("http://10.0.1.3:8080"))
         }

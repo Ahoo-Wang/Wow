@@ -20,6 +20,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -29,7 +30,6 @@ import me.ahoo.wow.client.EndpointResolver
 import me.ahoo.wow.client.PeerList
 import me.ahoo.wow.client.PeerMode
 import me.ahoo.wow.client.Port
-import me.ahoo.wow.runtime.cluster.NodeAddress
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.config.configNotNull
@@ -41,6 +41,7 @@ import me.ahoo.wow.spring.boot.transport.PortProviders
 import me.ahoo.wow.spring.boot.transport.ProviderSettingsSource
 import java.io.IOException
 import java.net.URI
+import java.net.URISyntaxException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -310,7 +311,7 @@ internal class DnsPeerTargets(
             } else {
                 peer.answered()
                 val targets = found.sortedWith(compareBy<SrvRecord> { it.priority }.thenByDescending { it.weight })
-                    .map { URI.create("http://${NodeAddress.of(it.target.trimEnd('.'), it.port)}") }
+                    .mapNotNull(::uriOf)
                 if (targets.isNotEmpty()) {
                     // A new generation for every lookup that found the nodes: the client brings back a node it bypassed.
                     peer.targets = PeerList(targets, ++peer.generation)
@@ -343,6 +344,22 @@ internal class DnsPeerTargets(
         }
     }
 
+    override fun close() {
+        lookups.cancel()
+    }
+
+    /** The HTTP base URI of [record], or null when its target is empty (RFC 2782 `.`), invalid, or its port out of range. */
+    private fun uriOf(record: SrvRecord): URI? {
+        val host = record.target.trimEnd('.').removePrefix("[").removeSuffix("]")
+        if (host.isEmpty() || record.port !in 1..MAX_PORT) return null
+        return try {
+            URI("http", null, host, record.port, null, null, null)
+                .takeIf { it.userInfo == null && it.host != null }
+        } catch (_: URISyntaxException) {
+            null
+        }
+    }
+
     override fun unreachable(service: String, context: String) {
         val peer = peers[service] ?: return
         // A lookup under way is waited for, not started again: forcing one would cost the next request its bound.
@@ -372,6 +389,7 @@ internal class DnsPeerTargets(
         private val logger = KotlinLogging.logger {}
         private const val SERVICE = "{service}"
         private const val NAMESPACE = "{namespace}"
+        private const val MAX_PORT = 65535
 
         /**
          * How long a peer's records are kept before they are looked up again: a peer list's, which bounds how long a
