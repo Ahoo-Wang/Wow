@@ -10,6 +10,8 @@ outline: deep
 
 ## 连接服务 {#connect-a-service}
 
+服务端需要 PostgreSQL 12 或更高版本（Wow 针对 PostgreSQL 17 测试）：查询侧依赖 SQL/JSON 路径函数（`jsonb_path_query_first`）、带时区的 `date_trunc`、窗口函数以及 `percentile_disc`。
+
 把 `wow-postgres` 和 HikariCP 放到类路径上，并设置 `spring.datasource.url` 以及 `spring.datasource.username`、`spring.datasource.password`：宿主用它们建一个带连接池的 `DataSource`，并选择 PostgreSQL。HikariCP 自己的设置放在 `spring.datasource.hikari.*` 下，例如 `maximum-pool-size`。连接池在第一次取连接时才打开。没有设置 URL 时，宿主不连接任何数据库。
 
 自己定义了 `DataSource` Bean 的应用保留它；引入了 Spring Boot JDBC 模块（`spring-boot-starter-jdbc`）的应用，使用 Spring Boot 用同样的属性建的那个。eShop 的服务只在它们的 `postgres` profile 中设置这些属性：

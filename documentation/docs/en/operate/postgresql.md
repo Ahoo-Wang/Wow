@@ -10,6 +10,8 @@ On PostgreSQL, one database holds everything a service stores: its log, its snap
 
 ## Connect a service
 
+The server must be PostgreSQL 12 or later (Wow is tested against PostgreSQL 17): the query side relies on SQL/JSON path functions (`jsonb_path_query_first`), time-zone `date_trunc`, window functions and `percentile_disc`.
+
 Put `wow-postgres` and HikariCP on the class path and set `spring.datasource.url`, with `spring.datasource.username` and `spring.datasource.password`: the host makes a pooled `DataSource` of them and chooses PostgreSQL. HikariCP's own settings go under `spring.datasource.hikari.*`, such as `maximum-pool-size`. The pool opens at the first connection. Without the URL the host connects to no database.
 
 An application that defines a `DataSource` bean of its own keeps it, and one with Spring Boot's JDBC module (`spring-boot-starter-jdbc`) gets the one Spring Boot makes of the same properties. The eShop's services set only the properties, in their `postgres` profile:
