@@ -42,9 +42,14 @@ enum class StateRead(val queryType: QueryType) {
 
 /**
  * A state read that finds nothing the caller may see: no such state, or one the
- * caller may not see. Every case is answered alike, as `wow.aggregate.not-found`, so a caller cannot tell a state it
- * may not see from one that does not exist; only the audit of the read learns the [reason] (its error code reads
- * `wow.aggregate.not-found:<reason>`).
+ * caller may not see. Every case is answered `wow.aggregate.not-found` with no state content disclosed; only the audit
+ * of the read learns the [reason] (its error code reads `wow.aggregate.not-found:<reason>`).
+ *
+ * This is a no-content-disclosure rule, not timing or capacity side-channel resistance: a caller may still distinguish
+ * a hidden aggregate from a missing one by response time (for example, `?minVersion=` answers a hidden aggregate at
+ * once while a missing aggregate waits, and bounded catch-up duration varies with lag) or by capacity and replay
+ * statuses (`429 wow.query.busy` on a full bulkhead, or `400 replay-too-long` when an aggregate has no snapshot and
+ * its log exceeds `wow.query.state.max-replay`).
  */
 @InternalWowApi
 class StateNotFoundException(val ref: AggregateRef, val reason: Reason, detail: String = "No state of $ref.") :
