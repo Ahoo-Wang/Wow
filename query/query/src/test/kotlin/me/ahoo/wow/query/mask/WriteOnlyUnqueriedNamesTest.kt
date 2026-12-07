@@ -17,16 +17,12 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.spi.json.WowJson
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 
 /**
- * A typed map beside a property whose name no query path takes (#7711, review point 4 at `0e48070398`): the reader
- * keeps no such name of an open object (`ManifestSchemaReader.obj` keeps it among a closed object's names alone), so
- * `DeclaredOnly` applies the map's values to it as to an entry: a readable value of the same name is removed, and a
- * stored value of another kind fails the read. No write-only value is answered. Holding the name needs a field carried
- * from the declaration through `materialize` to `QueryValueSchema`, not one condition on `DeclaredOnly`'s names, so it
- * is reported, not fixed here; the row shows what is wanted.
+ * A typed map beside a property whose name no query path takes (#7746, resolved via `QueryValueSchema.unqueried` in
+ * #7827): `DeclaredOnly` walks the unqueried property by its own schema instead of the map's value shape, so readable
+ * values are preserved and a mismatched container does not fail the read as an undeclared write-only container.
  */
 class WriteOnlyUnqueriedNamesTest {
     private val pin = mapOf("type" to "string", "writeOnly" to true)
@@ -39,26 +35,35 @@ class WriteOnlyUnqueriedNamesTest {
         mapOf(
             "byName" to mapOf(
                 "type" to "object",
-                "properties" to mapOf("a b" to mapOf("\$ref" to Manifest.schemaRef("Note"))),
+                "properties" to mapOf(
+                    "a b" to mapOf("\$ref" to Manifest.schemaRef("Note")),
+                    "tags list" to mapOf("type" to "array", "items" to string),
+                ),
                 "additionalProperties" to mapOf("\$ref" to Manifest.schemaRef("Card")),
             ),
         ),
         extra = mapOf("Card" to cls("Card", "number" to pin), "Note" to cls("Note", "number" to string)),
     )
 
-    private fun read(stored: String): String = runCatching {
-        PayloadMasks(manifest).state(ManifestFixtures.ORDER, WowJson.mapper.readTree(stored)).toString()
-    }.getOrElse { it.javaClass.simpleName + ": " + it.message }
+    private fun readAndWritten(stored: String): List<String> {
+        val masks = PayloadMasks(manifest)
+        val tree = WowJson.mapper.readTree(stored)
+        val read = masks.state(ManifestFixtures.ORDER, tree.deepCopy()).toString()
+        val written = checkNotNull(masks.stateMaskOf(ManifestFixtures.ORDER, revealsDisplay = false))
+            .invoke(tree.deepCopy()).toString()
+        return listOf(read, written)
+    }
 
     @Test
-    @Disabled("#7711 review point 4: a name no query path takes is not kept beside a typed map; reported, not fixed")
-    fun `a property no query path names beside a typed map keeps its own readable values`() {
-        listOf(
-            read("""{"byName":{"a b":{"number":"R1"},"k":{"number":"W1"}}}"""),
-            read("""{"byName":{"a b":["R2"]}}"""),
-        ).assert().containsExactly(
-            """{"byName":{"a b":{"number":"R1"},"k":{}}}""",
-            """{"byName":{"a b":["R2"]}}""",
-        )
+    fun `a property no query path names beside a typed map keeps its own readable values and shape (#7746)`() {
+        // Readable Note.number at "a b" is kept while Card.number on map entry "k" is removed, on both read and write.
+        readAndWritten("""{"byName":{"a b":{"number":"R1"},"k":{"number":"W1"}}}""")
+            .assert().containsOnly("""{"byName":{"a b":{"number":"R1"},"k":{}}}""")
+        // An array at "tags list" keeps its elements instead of failing as Card's undeclared container.
+        readAndWritten("""{"byName":{"tags list":["R2"],"k":{"number":"W1"}}}""")
+            .assert().containsOnly("""{"byName":{"tags list":["R2"],"k":{}}}""")
+        // An array stored at object-typed "a b" is pruned by Note's kind check (#7827), never failing the read.
+        readAndWritten("""{"byName":{"a b":["R2"]}}""")
+            .assert().containsOnly("""{"byName":{}}""")
     }
 }
