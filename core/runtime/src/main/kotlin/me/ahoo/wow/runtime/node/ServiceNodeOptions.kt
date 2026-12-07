@@ -22,6 +22,7 @@ import me.ahoo.wow.runtime.ExecutorOptions
 import me.ahoo.wow.runtime.StateCacheOptions
 import me.ahoo.wow.runtime.access.AccessStampOptions
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.runtime.admission.CommandPermits
 import me.ahoo.wow.runtime.admission.CommandTransformer
 import me.ahoo.wow.runtime.admission.CommandValidator
 import me.ahoo.wow.runtime.cluster.ClusterOptions
@@ -210,6 +211,11 @@ data class AdmissionPlugins(
      * tenant; none by default.
      */
     val platformRoles: PlatformRoles = PlatformRoles.NONE,
+    /**
+     * The commands other services may send as themselves (`wow.callers.<service>.commands`, #7741): enforced by the
+     * command intake alongside the internal port; [CommandPermits.ALLOW_ALL] by default.
+     */
+    val callPermits: CommandPermits = CommandPermits.ALLOW_ALL,
 )
 
 /**

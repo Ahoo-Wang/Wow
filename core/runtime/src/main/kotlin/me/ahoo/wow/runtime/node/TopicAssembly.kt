@@ -187,7 +187,7 @@ internal class TopicAssembly(private val wiring: NodeWiring, private val manifes
             it.models,
             it.coordinator,
             topics!!,
-            it.admission,
+            it.admission.withCallPermits(service, wiring.admission.callPermits),
             ledger,
             inFlight,
             ledgerOnly = ledgerOnly,

@@ -18,6 +18,7 @@ import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.PlatformRoles
 import me.ahoo.wow.api.caller.ReservedTargets
+import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.ops.WebhookNotifier
 import me.ahoo.wow.kernel.ContextQueries
 import me.ahoo.wow.kernel.Dependencies
@@ -56,6 +57,7 @@ import me.ahoo.wow.spi.transport.TransportProvider
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowAutoConfiguration.Companion.WOW_AGGREGATE_ID_GENERATOR
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.http.NodeInternalPort
 import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.aggregateIdGenerators
 import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.idGeneratorLookup
 import me.ahoo.wow.spring.boot.node.NodeAdmission.Companion.tenants
@@ -135,6 +137,7 @@ internal class NodeService {
         customizer: ObjectProvider<NodeOptionsCustomizer>,
         reserved: ObjectProvider<ReservedTargets>,
         platformRoles: ObjectProvider<PlatformRoles>,
+        callPermits: ObjectProvider<CallPermits>,
     ): ServiceNode {
         checkShutdownTimeout(environment)
         CoSecAuthorizerSwitch.check(properties, environment, beanFactory)
@@ -188,6 +191,8 @@ internal class NodeService {
                 policies = writePolicies(properties, models, access),
                 // The edge's too: a relayed caller's request is refused at the intake as at the port (#7786).
                 platformRoles = platformRolesOf(platformRoles),
+                // The internal port's wow.callers permits too: a peer service sending as itself meets them (#7741).
+                callPermits = callPermits.getIfAvailable { NodeInternalPort.callPermits(properties) }::refusal,
             ),
             subscriptions = bindings(
                 models.providers,
