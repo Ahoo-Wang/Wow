@@ -25,7 +25,7 @@ import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_UNKNOWN
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.ID
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.MAX_SEALED
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.POSITION_INDEX
-import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_KEY
+import me.ahoo.wow.mongo.log.MongoEventLog.Companion.REQUEST_INDEX
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.SEQUENCE
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.VERSION
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.positionId
@@ -226,7 +226,7 @@ internal class MongoLogAppender(
         stream: EventStreamRecord,
         deadline: AppendDeadline,
     ): AppendOutcome = try {
-        if (failure.message.orEmpty().contains(REQUEST_KEY)) {
+        if (isRequestKey(failure.message.orEmpty())) {
             lookups.requestIn(collection, stream.ref, stream.requestId, deadline)
                 ?.let { AppendOutcome.AlreadyCommitted(it) } ?: AppendOutcome.Unknown(failure)
         } else {
@@ -309,7 +309,15 @@ internal class MongoLogAppender(
 }
 
 /** Whether a duplicate key [message] is the position's: another writer's entry, or a placeholder, took it. */
-internal fun isPositionTaken(message: String): Boolean = message.contains(POSITION_INDEX)
+internal fun isPositionTaken(message: String): Boolean =
+    message.substringBefore(DUP_KEY).contains(POSITION_INDEX)
+
+/** Whether a duplicate key [message] is the request key's: another stream of the same request took it. */
+internal fun isRequestKey(message: String): Boolean =
+    message.substringBefore(DUP_KEY).contains(REQUEST_INDEX)
+
+/** Marks the start of the quoted duplicate key values in a MongoDB `E11000` message, after the index name. */
+private const val DUP_KEY = "dup key:"
 
 /** How long a warning of a collection that refused a stream's insert for want of a grant holds: a minute. */
 private val UNGRANTED_REPEAT = 1.minutes
