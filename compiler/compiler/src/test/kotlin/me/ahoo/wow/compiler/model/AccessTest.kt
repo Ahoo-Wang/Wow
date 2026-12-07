@@ -459,4 +459,38 @@ class AccessTest {
                 "aggregate's state takes",
         )
     }
+
+    @Test
+    fun `a value class from another module whose wrapped property is internal, such as UInt, is a compile error (#7861)`() {
+        listOf("UInt" to "1u", "ULong" to "1uL").forEach { (type, value) ->
+            failing("@Access val count: $type get() = $value").assert()
+                .contains("@Access property count returns $type, not")
+        }
+        val library = compileLibrary(
+            SourceFile.kotlin(
+                "HiddenIds.kt",
+                """
+                package sample.ids
+
+                @JvmInline value class HiddenId internal constructor(internal val value: String) {
+                    companion object {
+                        fun of(value: String): HiddenId = HiddenId(value)
+                    }
+                }
+                """.trimIndent(),
+            ),
+        )
+        val (_, result) = compileModelAgainst(
+            "generate",
+            listOf(library),
+            document("@Access val hidden: sample.ids.HiddenId get() = sample.ids.HiddenId.of(department)"),
+        )
+        result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+        result.messages.assert().contains("@Access property hidden returns HiddenId, not")
+        failing(
+            "@Access val mode: Mode get() = Mode.A",
+            extra = "open class BaseState { protected enum class Mode { A } }",
+            supertypes = " : BaseState()",
+        ).assert().contains("@Access property mode returns Mode, not")
+    }
 }
