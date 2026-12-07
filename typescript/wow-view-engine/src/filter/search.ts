@@ -169,10 +169,13 @@ export function shedsWrapper(before: FilterTree, after: FilterTree): boolean {
  * both stay as they are. The one rule every way a filter is put in force
  * goes through (`DataViewRuntime.apply`, which writes both in one change).
  *
- * Both filters are read as they ask (`withoutBlankLeaves`), as `isDirty`
- * reads them: a blank condition beside the group — a search left blank by
- * a config saved before the search was taken out — is no sibling, and a
- * filter that differs from the saved one only by it is the saved one.
+ * `before` is read by position so a blank leaf left beside the group — an
+ * applied condition cleared by the applied bar's ✕ before its blank row is
+ * removed (#8081) — still counts as a sibling. Comparisons against `saved`
+ * (the saved-filter guard and the re-wrap) still read both filters as they
+ * ask (`withoutBlankLeaves`), as `isDirty` does, so a config saved with a
+ * blank condition beside the group stays wrapped and clean when that blank
+ * condition goes.
  *
  * Both trees shed together or neither does, so what compares them path by
  * path (the pending count, an applied condition's ✕) still finds every
@@ -224,7 +227,7 @@ export function shedOnApply<C extends { filter: FilterTree }>(
       inForce: { ...after, filter: wrapped(after.filter) },
       draft: { ...draft, filter: wrapped(draft.filter) },
     };
-  if (!shedsWrapper(asked(before.filter), after.filter)) return null;
+  if (!shedsWrapper(before.filter, after.filter)) return null;
   if (kept && same(after.filter, kept)) return null;
   const drafted = unwrapLoneGroup(draft.filter);
   return drafted === draft.filter

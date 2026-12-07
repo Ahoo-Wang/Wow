@@ -296,16 +296,13 @@ describe('shedOnApply', () => {
     ).toBeNull();
   });
 
-  it('reads a blank sibling as none: nothing beside the group asked anything', () => {
-    expect(
-      shedOnApply(
-        of(group('and', EITHER, search(''))),
-        after,
-        after,
-        null,
-        VIEW,
-      ),
-    ).toBeNull();
+  it('counts a blank sibling in before by position, while still keeping a saved config with one (#8081)', () => {
+    const withBlank = of(group('and', EITHER, search('')));
+    expect(shedOnApply(withBlank, after, after, null, VIEW)).toEqual({
+      inForce: of(EITHER),
+      draft: of(EITHER),
+    });
+    expect(shedOnApply(withBlank, after, after, withBlank, VIEW)).toBeNull();
   });
 
   it('compiles the shed tree as it compiled the wrapped one', () => {
@@ -715,5 +712,40 @@ describe('a config saved by main with a blank root search beside an or', () => {
     act(() => box.current!.submit());
     act(() => box.current!.clear());
     expectOne(runtime, group('and', EITHER), false);
+  });
+});
+
+describe('removing a condition in two steps (#8081)', () => {
+  it('sheds the wrapper and stays clean when the applied bar ✕ blanks a row before the editor removes it', async () => {
+    const { runtime } = await opened(EITHER);
+    act(() => runtime.edit({ filter: group('and', EITHER, PAID) }));
+    act(() => runtime.apply());
+    const editor = renderHook(() => useFilterEditor(runtime)).result;
+    // Step 1: the applied bar's ✕ blanks the leaf and keeps its row in force.
+    act(() => editor.current.unset([[1]]));
+    // Step 2: the reader removes the blank row in the editor and applies.
+    act(() => editor.current.remove([1]));
+    act(() => editor.current.submit());
+    expectOne(runtime, EITHER, false);
+    // Both shapes compile to the same filter and match the same records.
+    const context = {
+      now: testEnvironment().environment.now(),
+      timeZone: 'UTC',
+    };
+    expect(
+      compileFilter(
+        definition().fields,
+        EITHER,
+        builtinFieldKindRegistry,
+        context,
+      ),
+    ).toEqual(
+      compileFilter(
+        definition().fields,
+        group('and', EITHER),
+        builtinFieldKindRegistry,
+        context,
+      ),
+    );
   });
 });
