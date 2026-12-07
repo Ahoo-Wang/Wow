@@ -25,6 +25,7 @@ import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresTimeouts
 import me.ahoo.wow.postgres.autoCommitted
 import me.ahoo.wow.postgres.jdbc
+import me.ahoo.wow.postgres.suppressCleanup
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.subscription.ExpiredMembers
@@ -321,15 +322,21 @@ class PostgresLeaseStore(
      * while the pool lent it either finds it pinned and aborts it, or is seen here: then the connection goes back to
      * the pool unused, and the operation fails as closed, its statement never prepared.
      */
-    private fun borrow(): Connection = dataSource.connection.also { connection ->
-        if (!connection.autoCommit) {
-            connection.autoCommit = true
-        }
-        pinned = connection
-        if (closed) {
-            pinned = null
-            connection.close()
-            throw IllegalStateException(CLOSED)
+    private fun borrow(): Connection {
+        val connection = dataSource.connection
+        try {
+            if (!connection.autoCommit) {
+                connection.autoCommit = true
+            }
+            pinned = connection
+            if (closed) {
+                pinned = null
+                throw IllegalStateException(CLOSED)
+            }
+            return connection
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            suppressCleanup(failure) { connection.close() }
+            throw failure
         }
     }
 

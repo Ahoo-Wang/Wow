@@ -23,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.store.StoreConfig
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -171,5 +172,37 @@ class PostgresLeaseLifecycleTest {
     fun `a store whose leases never ran should close without borrowing a connection`() {
         PostgresStore(StoreConfig.of("lease", "postgres"), source).apply { leases }.close()
         borrowed.assert().isEmpty()
+    }
+
+    @Test
+    fun `borrow closes connection when enabling autoCommit fails and attaches close failure as suppressed`(): Unit =
+        runBlocking {
+            val primary = SQLException("broken connection", "08006")
+            val closeError = SQLException("close failed", "08003")
+            val broken = mockk<Connection>(relaxed = true) {
+                every { autoCommit } returns false
+                every { autoCommit = true } throws primary
+                every { close() } throws closeError
+            }
+            val source = mockk<DataSource> { every { connection } returns broken }
+            val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
+
+            val failure = assertThrows<StorageUnavailableException> { leases.owners("service") }
+            causesOf(failure).firstOrNull { it === primary }.assert().isSameAs(primary)
+            primary.suppressed.toList().assert().containsExactly(closeError)
+            verify(exactly = 1) { broken.close() }
+            leases.close()
+        }
+
+    @Test
+    fun `borrow enables autoCommit on a connection from an auto-commit-false pool`(): Unit = runBlocking {
+        val manual = connection().also { every { it.autoCommit } returns false }
+        val source = mockk<DataSource> { every { connection } returns manual }
+        val leases = PostgresLeaseStore(source, dispatcher = Dispatchers.IO)
+
+        leases.owners("service").assert().isEmpty()
+        verify(exactly = 1) { manual.autoCommit = true }
+        leases.close()
+        verify(exactly = 1) { manual.close() }
     }
 }

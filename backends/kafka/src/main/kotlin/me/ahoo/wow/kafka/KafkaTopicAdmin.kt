@@ -15,7 +15,7 @@ package me.ahoo.wow.kafka
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.transport.TopicAdmin
@@ -73,7 +73,7 @@ class KafkaTopicAdmin(
         if (topics.isEmpty()) {
             return emptyMap()
         }
-        return withContext(dispatcher) {
+        return runInterruptible(dispatcher) {
             admin.describeTopics(topics).topicNameValues().mapNotNull { (topic, description) ->
                 try {
                     topic to description.get().partitions().size
@@ -91,7 +91,7 @@ class KafkaTopicAdmin(
      * The id the broker gave [topic] when it was created (KIP-516), another once the topic is deleted and created again;
      * null from a broker that keeps none (the zero id). A topic the broker does not know fails, as a read of it does.
      */
-    suspend fun topicId(topic: String): String? = withContext(dispatcher) {
+    suspend fun topicId(topic: String): String? = runInterruptible(dispatcher) {
         try {
             admin.describeTopics(setOf(topic)).topicNameValues().getValue(topic).get().topicId()
                 .takeUnless { it == Uuid.ZERO_UUID }?.toString()
@@ -107,7 +107,7 @@ class KafkaTopicAdmin(
         val requested = topics.map { (topic, partitions) ->
             NewTopic(topic, Optional.of(partitions), Optional.ofNullable(replicationFactor)).configs(configs)
         }
-        withContext(dispatcher) {
+        runInterruptible(dispatcher) {
             admin.createTopics(requested).values().values.forEach { created ->
                 try {
                     created.get()
@@ -129,7 +129,7 @@ class KafkaTopicAdmin(
         if (topics.isEmpty()) {
             return emptyMap()
         }
-        return withContext(dispatcher) {
+        return runInterruptible(dispatcher) {
             val replicas = admin.describeTopics(topics).topicNameValues().mapNotNull { (topic, description) ->
                 try {
                     topic to description.get().partitions().minOf { it.replicas().size }
