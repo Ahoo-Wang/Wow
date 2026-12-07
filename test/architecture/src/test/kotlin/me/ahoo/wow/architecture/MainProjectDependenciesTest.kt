@@ -36,6 +36,19 @@ class MainProjectDependenciesTest {
         }
 
     @Test
+    fun `main project dependency rules should stay strictly narrower than the module graph rules`() {
+        ArchitectureRules.ALLOWED_MAIN_PROJECT_DEPENDENCIES.forEach { (module, mainAllowed) ->
+            val allAllowed = ArchitectureRules.ALLOWED_PROJECT_DEPENDENCIES.getValue(module)
+            mainAllowed.minus(allAllowed).assert()
+                .describedAs("${module.name}'s main rule allows dependencies outside $allAllowed")
+                .isEmpty()
+            allAllowed.minus(mainAllowed).assert()
+                .describedAs("${module.name} has no test-only dependencies to narrow")
+                .isNotEmpty()
+        }
+    }
+
+    @Test
     fun `main project dependencies should leave out the test configurations`(@TempDir root: File) {
         File(root, ArchitectureRules.HTTP.dir).apply { mkdirs() }.resolve("build.gradle.kts").writeText(
             """
@@ -43,6 +56,9 @@ class MainProjectDependenciesTest {
                 api(project(":runtime"))
                 implementation(project(":openapi"))
                 testImplementation(project(":client"))
+                testRuntimeOnly(project(":elasticsearch"))
+                testImplementation(testFixtures(project(":spring-boot")))
+                kspTest(project(":compiler"))
                 integrationTestImplementation(project(":manifest"))
             }
             """.trimIndent(),

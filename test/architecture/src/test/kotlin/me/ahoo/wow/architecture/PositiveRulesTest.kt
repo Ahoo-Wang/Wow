@@ -60,6 +60,31 @@ class PositiveRulesTest {
     }
 
     @Test
+    fun `wow-client allow-list should forbid kernel, query and runtime imports`(@TempDir root: File) {
+        File(root, "${ArchitectureRules.CLIENT.dir}/src/main/kotlin/Client.kt").apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                package me.ahoo.wow.client
+
+                import me.ahoo.wow.api.aggregate.AggregateRef
+                import me.ahoo.wow.manifest.Manifest
+                import me.ahoo.wow.spi.json.WowJson
+                import me.ahoo.wow.kernel.AggregateEngine
+                import me.ahoo.wow.query.QueryEngine
+                import me.ahoo.wow.runtime.node.ServiceNode
+                """.trimIndent(),
+            )
+        }
+        val client = PositiveRules.CORE_IMPORTS.single { it.modules == listOf(ArchitectureRules.CLIENT.dir) }
+        client.violations(root).assert().containsExactly(
+            "edge/client/src/main/kotlin/Client.kt:6: me.ahoo.wow.kernel.AggregateEngine",
+            "edge/client/src/main/kotlin/Client.kt:7: me.ahoo.wow.query.QueryEngine",
+            "edge/client/src/main/kotlin/Client.kt:8: me.ahoo.wow.runtime.node.ServiceNode",
+        )
+    }
+
+    @Test
     fun `no module but the 9x import should name a 9x type`() {
         PositiveRules.nineXNameViolations(repositoryRoot).assert().isEmpty()
         // The detectors are still there, and still the only sources that name 9.x packages.

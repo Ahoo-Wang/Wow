@@ -410,6 +410,21 @@ object ArchitectureRules {
      */
     val ALLOWED_MAIN_PROJECT_DEPENDENCIES: Map<WowProject, Set<String>> = mapOf(
         HTTP to setOf("runtime", "query", "openapi"),
+        // The eShop's domains are snapshot-test fixtures alone: OpenAPI generation depends only on the Manifest.
+        OPENAPI to setOf("manifest"),
+        // The HTTP edge is for tests alone, which follow a trace from an HTTP request.
+        OBSERVABILITY to setOf("runtime", "query"),
+        // The host discovers postgres, kafka, clickhouse and elasticsearch providers via ServiceLoader and gets the
+        // query plane through http; those backends are on its test/integrationTest classpaths alone.
+        SPRING_BOOT to setOf("runtime", "http", "client", "openapi", "mongo", "cosec", "observability"),
+        // The host is for tests alone, which generate configuration metadata and verify the host accepts its keys.
+        COSID to setOf("spi"),
+        // The host is for tests alone, which generate configuration metadata and verify the host accepts its keys.
+        COCACHE to setOf("cocache-api", "manifest", "runtime"),
+        // The compiler is for kspTest alone, which compiles a sample tree aggregate.
+        MODELS to setOf("api"),
+        // The kernel and reactor are for tests alone, which compile generated models.
+        COMPILER to setOf("api", "manifest"),
         // The TestKit fixture's class paths alone: no Wow module reaches the plugin's own class path.
         GRADLE_PLUGIN to setOf("kernel", "compiler", "manifest-tools", "wow-dependencies"),
         // The test kit's published POM names no example: the quickstart is its tests' alone.
