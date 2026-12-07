@@ -25,6 +25,9 @@ import me.ahoo.wow.api.result.CommandResult
  * [client], the node's client of the call's [caller], sending each request in [target] for what the request leaves
  * out: its tenant, else the target's, and its scope, else the target's. So a request that names no target acts
  * where the call acts, and one that names only a tenant keeps the call's scope, as a request keeps its sender's own.
+ * A request that names only its caller's own tenant (#7564) acts in the call's scope with the tenant the call's target
+ * holds beside it, if it is that tenant, else with none written, so in the caller's own tenant either way, as on
+ * `main`, even in a call of another tenant.
  *
  * The target is [caller]'s alone: admission let that caller name it, for this call, and no other caller. A client of
  * the same caller ([of]) is this one, and a client of another is the node's client of it, in its own tenant and
@@ -61,7 +64,14 @@ class RouteCallCommands private constructor(
 
     private fun inTarget(request: CommandRequest<*>): CommandRequest<*> {
         val own = request.targetScope
-        val tenantId = own?.tenantId ?: target.tenantId
+        // A request naming its caller's own tenant alone (#7564): its tenant is written beside the call's scope only
+        // where the call's target holds that tenant there, so it is answered as the call's own target is.
+        val ownTenantAlone = own != null && own.scope == null && own.tenantId == caller.tenantId
+        val tenantId = if (ownTenantAlone) {
+            target.tenantId?.takeIf { it == caller.tenantId }
+        } else {
+            own?.tenantId ?: target.tenantId
+        }
         val scope = own?.scope ?: target.scope
         return request.toBuilder().targetScope(TargetScope.of(tenantId, scope)).build()
     }

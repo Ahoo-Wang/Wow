@@ -38,8 +38,9 @@ private val DEFAULT_BACKPRESSURE = BackpressureOptions()
 @InternalWowApi
 class SubscriptionProperties {
     /**
-     * The entries one subscription may hold in one partition between its checkpoint and the last entry it took:
-     * it bounds both memory and what a crash replays.
+     * The live entries one subscription may hold in one partition between its checkpoint and the last entry it took,
+     * bounding what a crash replays, and the separate cap on concurrent automatic or requested parked retries in that
+     * partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history).
      */
     var maxInFlight: Int = DEFAULT_SUBSCRIPTION.maxInFlight
 

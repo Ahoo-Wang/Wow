@@ -22,6 +22,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -39,6 +41,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
@@ -462,6 +465,68 @@ class KernelReservationTest {
         trail.assert().containsExactly("after")
         states.take(model.type.ref("t", "u-1"))!!.version.assert().isEqualTo(1)
     }
+
+    @Test
+    fun `an unknown append with an empty slot keeps its key pending, uncompensated, for a retry of its request`() =
+        runTest {
+            // #8079: a refusal a retry may have hidden an applied attempt behind (a grant missing, code 13) is unknown.
+            val refusing = object : EventLog by log {
+                override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome =
+                    AppendOutcome.Unknown(IllegalStateException("not authorized to insert"))
+            }
+            val user = model.type.ref("t", "u-1")
+            Kernel(refusing, reservations = reservations).execute(model, Command("c-1", "r-1", user, Register("ahoo")))
+                .assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+            // Not compensated: the hold stays pending until its time to live ends, and holds the key against others.
+            find("ahoo")!!.let {
+                it.owner.assert().isEqualTo(user)
+                it.confirmed.assert().isFalse()
+                it.expiresAt.assert().isNotNull()
+                it.holds.assert().hasSize(1)
+            }
+            (register("u-2", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
+            // The same request again, once the log takes it, reserves the key again as its owner and commits.
+            kernel.execute(model, Command("c-1", "r-1", user, Register("ahoo")))
+                .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            find("ahoo")!!.confirmed.assert().isTrue()
+        }
+
+    @Test
+    fun `an unknown append whose stream the log takes later answers its duplicate on a retry, the key kept`() =
+        runTest {
+            // #8152: a stream on MongoDB's primary, not yet in a majority, meets its own retry's duplicate key: the
+            // append is unknown, and the slot, read from the majority, is empty until the majority has it.
+            var hidden = true
+            sequence = 1 // The other users' commands take requests of their own, never `r-1`.
+            val primaryOnly = object : EventLog by log {
+                override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+                    if (!hidden) return log.append(stream, transport)
+                    if (log.findByRequestId(stream.ref, stream.requestId) == null) log.append(stream, transport)
+                    return AppendOutcome.Unknown(IllegalStateException("its own stream holds the version key"))
+                }
+
+                override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
+                    if (hidden) emptyFlow() else log.readEntries(ref, fromVersion, toVersion)
+                override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+                    if (hidden) emptyFlow() else log.read(ref, fromVersion, toVersion)
+
+                override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+                    if (hidden) null else log.findByRequestId(ref, requestId)
+            }
+            val command = Command("c-1", "r-1", model.type.ref("t", "u-1"), Register("ahoo"))
+            val onPrimary = Kernel(primaryOnly, reservations = reservations)
+            // Unknown, nothing compensated (the key still refuses others), and so again for a retry while hidden.
+            repeat(2) { n ->
+                onPrimary.execute(model, command).assert().isInstanceOf(CommandOutcome.Unknown::class.java)
+                find("ahoo")!!.holds.assert().hasSize(n + 1)
+                (register("v$n", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
+            }
+            hidden = false // The majority has it: the same request answers its committed stream, the key its owner's.
+            val retried = kernel.execute(model, command) as CommandOutcome.AlreadyCommitted
+            retried.stream.requestId.assert().isEqualTo("r-1")
+            find("ahoo")!!.owner.assert().isEqualTo(command.ref)
+            (register("u-4", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
+        }
 
     /** A store whose [reserve] fails with [thrown], as a backend's does. */
     private fun failingWith(thrown: Exception) = object : ReservationStore by InMemoryReservationStore() {

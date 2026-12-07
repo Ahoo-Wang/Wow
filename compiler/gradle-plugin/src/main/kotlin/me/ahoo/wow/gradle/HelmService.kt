@@ -21,6 +21,8 @@ import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -71,6 +73,9 @@ internal abstract class HelmService : BuildService<HelmService.Params> {
 
         /** The archives' digests by platform: [HelmRelease.DIGESTS]. */
         val digests: MapProperty<String, String>
+
+        /** How long the local version probe waits for the binary to exit and close its output; absent, 60 seconds. */
+        val versionTimeout: Property<Duration>
     }
 
     private var found: File? = null
@@ -96,14 +101,67 @@ internal abstract class HelmService : BuildService<HelmService.Params> {
     }
 
     private fun versionOf(file: File): String {
+        val timeout = parameters.versionTimeout.getOrElse(Duration.ofSeconds(VERSION_TIMEOUT_SECONDS))
         val command = listOf(file.path, "version", "--template", "{{.Version}}")
         val process = ProcessBuilder(command).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }.trim()
-        if (!process.waitFor(VERSION_TIMEOUT_SECONDS, TimeUnit.SECONDS) || process.exitValue() != 0) {
-            process.destroyForcibly()
-            throw GradleException("$EXECUTABLE_PROPERTY is ${file.path}, which did not answer \"version\": $output")
+        val captured = ByteArrayOutputStream()
+        val reader = Thread.ofPlatform().daemon(true).name("wow-helm-version").start {
+            drain(process.inputStream, captured)
         }
-        return output
+        val deadline = System.nanoTime() + timeout.toNanos()
+        try {
+            val exited = process.waitFor(timeout.toNanos(), TimeUnit.NANOSECONDS)
+            val remaining = Duration.ofNanos(Math.max(0L, deadline - System.nanoTime()))
+            val drained = exited && reader.join(remaining)
+            if (!drained) {
+                destroyTree(process)
+                closeQuietly(process.inputStream)
+                reader.join(Duration.ofSeconds(DRAIN_GRACE_SECONDS))
+            }
+            val output = captured.toString(Charsets.UTF_8).trim()
+            if (!drained || process.exitValue() != 0) {
+                throw GradleException("$EXECUTABLE_PROPERTY is ${file.path}, which did not answer \"version\": $output")
+            }
+            return output
+        } catch (interrupted: InterruptedException) {
+            destroyTree(process)
+            Thread.currentThread().interrupt()
+            throw interrupted
+        } finally {
+            closeQuietly(process.inputStream)
+            closeQuietly(process.outputStream)
+            closeQuietly(process.errorStream)
+        }
+    }
+
+    /** Drains [input] to EOF, keeping at most [BUFFER] bytes in [captured] so large output neither blocks nor OOMs. */
+    private fun drain(input: InputStream, captured: ByteArrayOutputStream) {
+        val chunk = ByteArray(BUFFER)
+        try {
+            while (true) {
+                val read = input.read(chunk)
+                if (read < 0) break
+                val room = BUFFER - captured.size()
+                if (room > 0) captured.write(chunk, 0, minOf(read, room))
+            }
+        } catch (_: IOException) {
+            // Stream closed while tearing down a timed-out or interrupted probe.
+        }
+    }
+
+    /** Forcibly terminates [process] and any surviving descendants snapshotted before parent termination. */
+    private fun destroyTree(process: Process) {
+        val descendants = process.descendants().toList()
+        process.destroyForcibly()
+        descendants.forEach { it.destroyForcibly() }
+    }
+
+    private fun closeQuietly(closeable: Closeable) {
+        try {
+            closeable.close()
+        } catch (_: IOException) {
+            // Stream already closed or broken pipe during process teardown.
+        }
     }
 
     private fun cached(): File {
@@ -261,6 +319,7 @@ internal abstract class HelmService : BuildService<HelmService.Params> {
         private const val CONNECT_TIMEOUT_SECONDS = 30L
         private const val DOWNLOAD_TIMEOUT_SECONDS = 600L
         private const val VERSION_TIMEOUT_SECONDS = 60L
+        private const val DRAIN_GRACE_SECONDS = 1L
         private const val BLOCK = 512
         private const val BUFFER = 64 * 1024
         private const val NAME_LENGTH = 100

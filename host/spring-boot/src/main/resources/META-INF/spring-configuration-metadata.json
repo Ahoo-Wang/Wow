@@ -378,6 +378,12 @@
     "description" : "The ClickHouse server's HTTP endpoint, such as http://localhost:8123: the Sink and the datasets open a client of it and its credentials, unless the application has a ClickHouse Client bean, which they use.",
     "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider"
   }, {
+    "name" : "wow.clickhouse.operation-timeout",
+    "type" : "java.time.Duration",
+    "description" : "How long each call of a ClickHouse client Wow builds may wait to connect, borrow a connection or read a reply (socket_timeout, connection_timeout and connection_request_timeout): a server that stops answering fails its callers instead of blocking them forever.",
+    "sourceType" : "me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider",
+    "defaultValue" : "PT30S"
+  }, {
     "name" : "wow.clickhouse.password",
     "type" : "java.lang.String",
     "description" : "The password to sign in with.",
@@ -486,7 +492,7 @@
   }, {
     "name" : "wow.cluster.reconcile-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long one reconcile may go without finishing a step for a partition before the node takes itself as stuck: it leaves the members and gives up its leases until the reconcile moves again, so the other nodes take the partitions it cannot run. Longer than `drain-timeout` and than `lease-ttl`, or the node does not start. One still running after `wow.health.liveness.stall-timeout` fails the node's liveness.",
+    "description" : "How long one reconcile may go without finishing a step for a partition before the node takes itself as stuck: it leaves the members and gives up its leases until the reconcile moves again, so the other nodes take the partitions it cannot run. Longer than `drain-timeout` and than `lease-ttl`, or the node does not start. One finishing no step for `wow.health.liveness.stall-timeout` fails the node's liveness.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ClusterProperties",
     "defaultValue" : "PT1M"
   }, {
@@ -606,7 +612,7 @@
   }, {
     "name" : "wow.health.liveness.stall-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long the node's dispatcher or its backends' driver threads may not tick, one reconcile not end (in a start, finish no step), or commands in flight not finish while every log answers, before the node is not live; longer than `wow.cluster.reconcile-timeout`, so a stuck node leaves the members before it restarts.",
+    "description" : "How long the node's dispatcher or its backends' driver threads may not tick, one reconcile finish no step for a partition, or commands in flight not finish while every log answers, before the node is not live; longer than `wow.cluster.reconcile-timeout`, so a stuck node leaves the members before it restarts.",
     "sourceType" : "me.ahoo.wow.spring.boot.observability.HealthLivenessProperties",
     "defaultValue" : "PT3M"
   }, {
@@ -1418,7 +1424,7 @@
   }, {
     "name" : "wow.subscription.max-in-flight",
     "type" : "java.lang.Integer",
-    "description" : "The entries one subscription may hold in one partition between its checkpoint and the last entry it took: it bounds both memory and what a crash replays.",
+    "description" : "The live entries one subscription may hold in one partition between its checkpoint and the last entry it took, bounding what a crash replays, and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history).",
     "sourceType" : "me.ahoo.wow.spring.boot.node.SubscriptionProperties",
     "defaultValue" : 1024
   }, {

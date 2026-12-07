@@ -187,6 +187,14 @@ class QueryAliasShapesTest {
         "another body field's path" to events(Retitled::class.java, refused = true),
         "two aggregates' events under two names" to
             Shape(EVENTS, listOf(Shipped::class.java, Billed::class.java), false, aggregatePerRoot = true),
+        "a state alias across two events under two names" to
+            events(StateShipped::class.java, StateBilled::class.java, refused = false),
+        "a state alias in one event at two properties" to events(StateRelocate::class.java, refused = false),
+        "a state alias in an event's map" to events(StateBooked::class.java, refused = false),
+        "an events alias in a state at two places and a map" to state(EventAliasedState::class.java, false),
+        "both aliases on a class in state" to state(BothAliasedState::class.java, false),
+        "both aliases on a class across two events under two names" to
+            events(BothShipped::class.java, BothBilled::class.java, refused = true),
     )
 
     private val mapper = jacksonObjectMapper()

@@ -116,7 +116,7 @@ internal class HttpCommandClient(
             emit(resultOf(peer, transport.exchange(peer.http, Exchange.COMMAND)))
             return@flow
         }
-        when (val answer = transport.stream(peer.http, Exchange.COMMAND)) {
+        when (val answer = transport.stream(peer.http, Exchange.COMMAND, allowWhole = true)) {
             is Answer.Ok -> {
                 // The stream's `end` event, after its last result, and its reason: `complete` says it is whole.
                 var ended = false
@@ -206,7 +206,7 @@ internal class HttpCommandClient(
         val type = aggregateTypeOf(request)
         val targetTenant = targetTenantOf(request, caller.tenantId)
         val targeted = targetTenant != null || request.targetScope?.scope != null
-        // The target as the client names it on either port: its tenant unless it is the caller's own.
+        // The target as the client names it on either port: its tenant, unless the caller's own with no scope.
         val target = if (targeted) TargetScope(targetTenant, request.targetScope?.scope) else null
         val root = (transport.mode as? ClientMode.Service)?.let { rootOf(target, it.service) }
         val id = request.aggregateId

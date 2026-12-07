@@ -92,7 +92,9 @@ import kotlin.time.Duration
  * retry may get past, or the connection drops, it is asked again with `Last-Event-ID`, the last row's position, for
  * what is left of its limit (the peer reads up to the limit again after the position), so it never answers more rows
  * than the limit. It waits between resumes as the transport's [RetryPolicy] says (at once after a hold expired, else the
- * peer's `Retry-After` or the backoff), and fails after the policy's attempts in a row without a row read.
+ * peer's `Retry-After` or the backoff), and fails after the policy's attempts in a row without a row read. A 2xx
+ * response whose `Content-Type` is not `text/event-stream` is not that list's stream: its body is discarded and the
+ * stream fails at once with a non-retryable `wow.query.failed` (502) problem (#8146).
  *
  * A query is sent again when its problem says a retry may get past it (its `retry` member); any other problem, and
  * one the retries do not get past, is a [me.ahoo.wow.api.problem.WowProblemException], as is a failure of the

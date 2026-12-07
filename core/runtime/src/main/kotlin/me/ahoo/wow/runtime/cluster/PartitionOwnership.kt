@@ -54,8 +54,8 @@ import kotlin.time.TimeSource
  *   [ClusterOptions.reconcileTimeout] (a long one that keeps finishing steps is not stuck). The node leaves the
  *   members, its partitions stop taking commands at once, and each lease is left to expire once its commands in flight
  *   end or the drain timeout passes, so there is never a holder here and an acquirer elsewhere at once; its
- *   subscriptions run on, their effects repeating beside the new owner's, until the reconcile moves again. One still
- *   running after `wow.health.liveness.stall-timeout` fails the node's liveness, so its orchestrator restarts it.
+ *   subscriptions run on, their effects repeating beside the new owner's, until the reconcile moves again. One
+ *   finishing no step for `wow.health.liveness.stall-timeout` fails the node's liveness, so its orchestrator restarts it.
  * - **Reconciling**: every [ClusterOptions.reconcileInterval], and at once when it notices the members changed, the
  *   node computes its target, the partitions HRW ([Hrw]) gives it among the live members, hands off the partitions it
  *   holds outside it and acquires those inside it. Members that briefly disagree are arbitrated by the leases and

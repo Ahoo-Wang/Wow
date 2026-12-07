@@ -16,6 +16,7 @@ package me.ahoo.wow.spi.tenant
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.config.configCheck
@@ -41,8 +42,8 @@ fun interface TenantPolicy {
      * [named], if it names one:
      *
      * - a tenant the same as [acting] is not named: a handler's `CommandRequest.to(event.ref, …)` acting in the event's
-     *   tenant names none, as Wow's clients drop it ([me.ahoo.wow.api.client.targetTenantOf]). With no [acting] tenant
-     *   known (null), whatever [named] says is named;
+     *   tenant names none, which is the derived command's rule (an execution's acting tenant), not a client's. With no
+     *   [acting] tenant known (null), whatever [named] says is named;
      * - the type's fixed tenant when it has one: a named tenant that is another is a [TenantConflictException], refused,
      *   never ignored nor rewritten;
      * - else the named tenant, else [acting]. Whether its sender may name another tenant than its own is checked apart.
@@ -73,22 +74,43 @@ fun interface TenantPolicy {
      * The targets this service reserves (#7333, [me.ahoo.wow.api.caller.ReservedTargets], which the host unites here):
      * those any caller its resolver gives may name in `Wow-Scope` beyond its own scope, such as the view store's owner
      * `(shared)` of the caller's tenant and owner `(system)` of the tenant `(platform)`. Admission (`CallerAdmission`)
-     * and the read side (`QueryTargets`) take a request naming one, exactly, as they take a cross-scope caller's. Naming one is all it grants: who may write there is the authorizer's, and
-     * who is let in at all the resolver's, so in development the anonymous caller reads there and its writes are
-     * refused, and behind CoSec there is no anonymous caller. It gives no reach: [reaches] and [confinedTo] read
-     * [Caller.crossScope] alone, so naming one reaches no other tenant and no other target. None by default.
+     * and the read side (`QueryTargets`) take a request naming one ([reserves]) as they take a cross-scope caller's.
+     * Naming one is all it grants: who may write there is the authorizer's, and who is let in at all the resolver's, so
+     * in development the anonymous caller reads there and its writes are refused, and behind CoSec there is no
+     * anonymous caller. It gives no reach: [reaches] and [confinedTo] read [Caller.crossScope] alone, so naming one
+     * reaches no other tenant and no other target. None by default.
      */
     val reservedTargets: Set<TargetScope> get() = emptySet()
 
     /**
-     * The target [target] that [caller] names, as admission keeps it (#7498): one this service reserves
-     * ([reservedTargets]) stays a target whatever the caller's own scope is, since a resolver may make the reserved
-     * owner the caller's own (the view store's does) and the command still records that its operator acted elsewhere;
-     * any other that acts in exactly the caller's own tenant and scope is none ([TargetScope.elsewhereFor]). The one
-     * rule of the write side's admission (`CallerAdmission`) and the read side's (`QueryTargets`).
+     * The target [target] that [caller] names, as admission keeps it (#7498, #7564), in order:
+     * - one named exactly as this service reserves it ([reservedTargets]) stays a target whatever the caller's own scope
+     *   is, since a resolver may make the reserved owner the caller's own (the view store's does) and the command still
+     *   records that its operator acted elsewhere;
+     * - else one that acts in exactly the caller's own tenant and scope is none ([TargetScope.elsewhereFor]): the
+     *   caller's own place, written in full or not, is the caller's own request;
+     * - else one this service reserves in its other form ([reserves]) is kept as the reserved one names it: with its
+     *   tenant, the caller's own, when it was named without it;
+     * - else it is kept as named.
+     *
+     * The one rule of the write side's admission (`CallerAdmission`) and the read side's (`QueryTargets`).
      */
-    fun targetOf(caller: Caller, target: TargetScope?): TargetScope? =
-        target?.let { if (it in reservedTargets) it else it.elsewhereFor(caller) }
+    fun targetOf(caller: Caller, target: TargetScope?): TargetScope? = target?.let {
+        when {
+            it in reservedTargets -> it
+            it.elsewhereFor(caller) == null -> null
+            it.tenantId == null && reserves(caller, it) -> TargetScope.of(caller.tenantId, it.scope)
+            else -> it
+        }
+    }
+
+    /**
+     * Whether [target], which [caller] names, is one this service reserves ([reservedTargets]), by the one rule that
+     * matches a reserved target ([ReservedTargets.reserves], #7564): whether or not its tenant, the caller's own,
+     * travelled with it.
+     */
+    fun reserves(caller: Caller, target: TargetScope): Boolean =
+        reservedTargets.isNotEmpty() && ReservedTargets(reservedTargets).reserves(caller, target)
 
     /** This policy with [targets] reserved too ([reservedTargets]); itself when there are none. */
     fun withReserved(targets: Collection<TargetScope>): TenantPolicy {
@@ -96,11 +118,13 @@ fun interface TenantPolicy {
             return this
         }
         val base = this
-        val reserved = base.reservedTargets + targets
+        val reserved = ReservedTargets(base.reservedTargets + targets)
         return object : TenantPolicy {
             override fun fixedTenant(type: AggregateType): String? = base.fixedTenant(type)
 
-            override val reservedTargets: Set<TargetScope> = reserved
+            override val reservedTargets: Set<TargetScope> = reserved.targets
+
+            override fun reserves(caller: Caller, target: TargetScope): Boolean = reserved.reserves(caller, target)
         }
     }
 

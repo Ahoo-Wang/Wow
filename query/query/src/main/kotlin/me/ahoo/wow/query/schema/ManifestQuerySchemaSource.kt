@@ -59,7 +59,7 @@ class ManifestQuerySchemaSource(
      */
     fun declare(type: AggregateType): List<QuerySchemaDeclaration> {
         val aggregate = manifest.aggregate(type) ?: return emptyList()
-        val reader = ManifestSchemaReader(manifest.defs, type.context, strategies)
+        val reader = ManifestSchemaReader(manifest.defs, type.context, strategies, ManifestQueryFacts.SNAPSHOT)
         val state = reader.declaration(mapOf(REF to aggregate.state.schema), QueryField(SnapshotFields.STATE))
         // The system field states the payload's nullability and presence; the state schema states its structure.
         val structure = state.copy(nullable = DeclarationValue.Unset, required = DeclarationValue.Unset)

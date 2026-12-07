@@ -18,8 +18,10 @@ import com.tschuchort.compiletesting.SourceFile
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.RouteManifest
+import me.ahoo.wow.manifest.copyWith
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.Test
 import tools.jackson.module.kotlin.jacksonObjectMapper
@@ -202,5 +204,49 @@ class MountedCommandTest {
             )
         }
         commands.getValue("Close").routes.assert().containsExactly(RouteManifest("POST", "/shop/note/{id}/close"))
+    }
+
+    @Test
+    fun `a mounted command transforming to another module's command is in unresolvedSchemaRefs so completion leaves none dangling`() {
+        val crossModule = SourceFile.kotlin(
+            "CrossModule.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.CreateAggregate
+            import me.ahoo.wow.api.annotation.MountedCommand
+
+            @CreateAggregate
+            data class Register(val username: String)
+            data class Registered(val username: String)
+
+            // Decided by another module, not by any aggregate in this compilation unit.
+            data class ExternalReserve(val sku: String)
+
+            @MountedCommand(aggregate = "customer", transformsTo = [Register::class, ExternalReserve::class])
+            data class ImportCustomer(val username: String, val sku: String)
+
+            @AggregateRoot
+            class Customer(val id: String) {
+                fun onCommand(command: Register): Registered = Registered(command.username)
+                fun onSourcing(event: Registered) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (compilation, result) = compileModel("generate", options, crossModule)
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        val file = compilation.workingDir.walkTopDown().first { it.isFile && it.name == "shop-domain.json" }
+        val fragment = ManifestTree.read(jacksonObjectMapper().readValue(file, Map::class.java), ManifestTree.REFUSE)
+        val externalRef = Manifest.schemaRef("sample.ExternalReserve")
+        val mounted = fragment.contexts.single().aggregates.single().commands.first { it.name == "ImportCustomer" }
+        mounted.transformsTo.assert().containsExactly(externalRef, "shop.customer.Register")
+        fragment.schemaRefs.assert().contains(externalRef)
+        fragment.unresolvedSchemaRefs.assert().contains(externalRef)
+        // Completing every unresolvedSchemaRef into defs leaves no reference dangling.
+        val completed = fragment.copyWith(
+            defs = fragment.unresolvedSchemaRefs.associate { Manifest.schemaKey(it) to mapOf("type" to "object") },
+        )
+        completed.danglingSchemaRefs.assert().isEmpty()
     }
 }

@@ -53,7 +53,7 @@ import {
   resumableQueryRows,
   type Positioned,
   type StreamResumeOptions,
-} from './streams.js';
+} from './queryStreams.js';
 
 /** How a list is streamed: the request's options, and how it resumes. */
 export interface StreamOptions extends RequestOptions {
@@ -123,7 +123,10 @@ export class QueryModelClient<R, FIELDS extends string = string> {
    * record read, resumed or not, and the stream is complete at the record
    * that reaches it, whatever follows (an end event, a cut-off, a lost
    * connection), as the Kotlin client's is; one cut off before it resumes, or
-   * fails past its resumes, as any other.
+   * fails past its resumes, as any other. A 2xx answer whose content type is
+   * not `text/event-stream` is discarded and fails at once with a non-retryable
+   * `wow.query.failed` (502) {@link WowProblemError}, as the Kotlin client's
+   * does: the stream's content type has to reach the client.
    */
   stream<const INCLUDE extends FIELDS>(
     query: Including<ListQuery<FIELDS>, INCLUDE>,

@@ -14,12 +14,15 @@
 package me.ahoo.wow.runtime.source
 
 import kotlinx.coroutines.runBlocking
+import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.runtime.cluster.fastOptions
+import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.subscription.Handled
 import me.ahoo.wow.runtime.subscription.RecordingCheckpoints
+import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
@@ -77,6 +80,8 @@ abstract class TopicSubscriptionsFixtures {
         subscription: Subscription = board,
         starts: Map<SubscriptionId, SubscriptionStart> = emptyMap(),
         source: PartitionedSource = topics,
+        classification: FailureClassification = RuntimeFailures.DEFAULT,
+        fatals: NodeFatals = NodeFatals.NONE,
     ): TopicSubscriptions = TopicSubscriptions(
         service = SERVICE,
         topic = ORDER_TOPIC,
@@ -90,6 +95,8 @@ abstract class TopicSubscriptionsFixtures {
         options = testOptions().copyWith(starts = starts),
         cluster = fastOptions(),
         observer = observer,
+        classification = classification,
+        fatals = fatals,
     ).also {
         started += it
         it.start()

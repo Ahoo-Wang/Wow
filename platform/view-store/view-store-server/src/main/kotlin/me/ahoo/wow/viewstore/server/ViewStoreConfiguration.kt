@@ -74,7 +74,7 @@ class ViewStoreConfiguration {
      */
     @Bean
     @OptIn(ExperimentalWowApi::class)
-    fun viewStoreReservedTargets(): ReservedTargets = ReservedTargets.of(ViewStoreRoles.RESERVED)
+    fun viewStoreReservedTargets(): ReservedTargets = ViewStoreRoles.RESERVED_TARGETS
 
     /** The system writer, a declared platform role: the edge refuses a caller of another tenant that holds it. */
     @Bean

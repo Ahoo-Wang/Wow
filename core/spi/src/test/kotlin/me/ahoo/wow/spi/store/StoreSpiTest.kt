@@ -50,7 +50,12 @@ class StoreSpiTest {
         config.polling.assert().isEqualTo(TailPolling.DEFAULT)
         config.service.assert().isEqualTo("orders-service")
         config.resources.assert().isSameAs(StoreResources.NONE)
-        config.toString().assert().contains("orders", "acme", "VALIDATE", "region")
+        config.toString().assert()
+            .contains("orders", "acme", "VALIDATE", "region")
+            .doesNotContain("eu-1")
+        StoreConfig.of("ch", "clickhouse", options = mapOf("password" to "s3cret")).toString().assert()
+            .contains("password")
+            .doesNotContain("s3cret")
         assertThrows<IllegalArgumentException> { StoreConfig.of(" ", "acme") }
         assertThrows<IllegalArgumentException> { StoreConfig.of("orders", "") }
     }

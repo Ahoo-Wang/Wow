@@ -28,6 +28,8 @@ import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.wait.CommandRelay
 import me.ahoo.wow.spi.SystemCommandGroups
 import me.ahoo.wow.spi.wait.WaitContext
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
 /**
  * The commands of peer contexts that the [CommandGateway] admits: the aggregates of a
  * context another service serves, known from the contract its api jar carries ([contracts]). Such a
@@ -44,6 +46,8 @@ class PeerCommands(
     private val sender: CommandSender? = null,
     private val classLoader: ClassLoader = PeerCommands::class.java.classLoader,
 ) {
+    private val classes = ConcurrentHashMap<String, Optional<Class<*>>>()
+
     /** Whether a command of a peer context can be sent: the node has a command transport. */
     val transport: Boolean get() = sender != null
 
@@ -118,8 +122,15 @@ class PeerCommands(
     /** The class of the system command [name] a contract lists; null for one it lists not. */
     private fun systemClassOf(name: String): Class<*>? = SYSTEM_COMMANDS.classOf(name)
 
-    private fun classOf(schema: String): Class<*>? = try {
-        Class.forName(Manifest.schemaKey(schema), false, classLoader)
+    private fun classOf(schema: String): Class<*>? {
+        val binary = Manifest.schemaKey(schema)
+        return classes.computeIfAbsent(binary) {
+            Optional.ofNullable(loadClass(binary))
+        }.orElse(null)
+    }
+
+    private fun loadClass(binary: String): Class<*>? = try {
+        Class.forName(binary, false, classLoader)
     } catch (_: ClassNotFoundException) {
         null
     } catch (_: LinkageError) {

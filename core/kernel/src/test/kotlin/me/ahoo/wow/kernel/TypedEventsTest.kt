@@ -66,7 +66,7 @@ class TypedEventsTest {
         first.hashCode().assert().isEqualTo(StateTypedEvent.of<String, Placed>(stream, 0).hashCode())
         first.assert().isNotEqualTo(StateTypedEvent.of<String, Placed>(stream, 2))
         first.assert().isNotEqualTo(stream)
-        first.toString().assert().startsWith("StateTypedEvent(eventIndex=0, event=Placed(item=mug)")
+        first.toString().assert().startsWith("StateTypedEvent(eventIndex=0, event=${Placed::class.java.name}, ")
         // A copy of a view is a whole stream again.
         first.copyWith(version = 5).version.assert().isEqualTo(5)
         assertThrownBy<IllegalArgumentException> { StateTypedEvent.of<String, Placed>(stream, 3) }

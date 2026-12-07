@@ -153,7 +153,7 @@ internal object TagValues {
         }
         if (read.size > 1) {
             throw TagValueException(
-                "holds ${read.size} values, $values, which the single attribute ${attribute.name} cannot"
+                "holds ${read.size} values, which the single attribute ${attribute.name} cannot"
             )
         }
         return read.singleOrNull()
@@ -208,10 +208,14 @@ internal object TagValues {
 
     private fun valueOf(attribute: AccessAttributeManifest, value: String): Any = when (attribute.type) {
         AccessAttributeManifest.Type.INTEGER ->
-            integerOf(value) ?: throw TagValueException("holds $value, which the integer attribute ${attribute.name} cannot")
+            integerOf(value) ?: throw TagValueException(
+                "holds a value that is not an integer, which the integer attribute ${attribute.name} cannot",
+            )
 
         AccessAttributeManifest.Type.BOOLEAN ->
-            booleanOf(value) ?: throw TagValueException("holds $value, which the boolean attribute ${attribute.name} cannot")
+            booleanOf(value) ?: throw TagValueException(
+                "holds a value that is not true or false, which the boolean attribute ${attribute.name} cannot",
+            )
 
         else -> value
     }

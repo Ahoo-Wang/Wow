@@ -25,6 +25,7 @@ import me.ahoo.wow.compiler.model.symbol.Descriptions
 import me.ahoo.wow.compiler.model.symbol.ModelNames.ANY_TYPES
 import me.ahoo.wow.compiler.model.symbol.ModelNames.BLOCKING
 import me.ahoo.wow.compiler.model.symbol.ModelNames.EVENT_STREAM
+import me.ahoo.wow.compiler.model.symbol.ModelNames.FRAMEWORK_PACKAGES
 import me.ahoo.wow.compiler.model.symbol.ModelNames.SYSTEM_EVENTS
 import me.ahoo.wow.compiler.model.symbol.annotatedIn
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
@@ -156,6 +157,12 @@ internal object SourcingResolver {
         if (event == null || event.qualifiedName?.asString() in ANY_TYPES) {
             problems += "sourcing function $name takes ${eventType.render()}: a sourcing function takes the class of " +
                 "its event"
+            return null
+        }
+        val rendered = eventType.render()
+        if (rendered !in SYSTEM_EVENTS && FRAMEWORK_PACKAGES.any { rendered.startsWith(it) }) {
+            problems += "sourcing function $name takes $rendered: a sourcing function takes an event of " +
+                "the aggregate, or a lifecycle or schedule system event"
             return null
         }
         if (Modifier.SEALED in event.modifiers) {

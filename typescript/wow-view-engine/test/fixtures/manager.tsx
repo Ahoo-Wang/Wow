@@ -238,3 +238,16 @@ export async function standalone(
   render(<Standalone engine={engine} openDirtyId={openDirtyId} />);
   await waitFor(() => expect(rows()).toHaveLength(4));
 }
+
+/**
+ * Types a new title into the rename field that is open on 'Mine' and
+ * presses ✓. A new one: an unchanged title is no rename and writes nothing.
+ */
+export function renameTo(title: string) {
+  fireEvent.change(within(row('Mine')).getByLabelText(/^Rename /), {
+    target: { value: title },
+  });
+  fireEvent.click(
+    within(row(title)).getByRole('button', { name: 'Save the title' }),
+  );
+}

@@ -28,6 +28,8 @@ import me.ahoo.wow.spi.state.StateEventPayload
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.json.JsonMapper
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * DX-1c: another context's published events decoded into its api classes at the contract's revision, under their
@@ -201,9 +203,77 @@ class PeerEventsTest {
         event.assert().isEqualTo(PublishedEvent.of("a.b.C", 1, "{}"))
         event.hashCode().assert().isEqualTo(PublishedEvent.of("a.b.C", 1, "{}").hashCode())
         event.assert().isNotEqualTo(PublishedEvent.of("a.b.C", 2, "{}"))
-        event.toString().assert().isEqualTo("PublishedEvent(name=a.b.C, revision=1, body={})")
+        event.toString().assert().isEqualTo("PublishedEvent(name=a.b.C, revision=1)")
         assertThrownBy<IllegalArgumentException> { PublishedEvent.of(" ", 1, "{}") }
         assertThrownBy<IllegalArgumentException> { PublishedEvent.of("a.b.C", 0, "{}") }
+    }
+
+    @Test
+    fun `a missing event class is looked up once across decode and requireRevisions`() {
+        val loader = CountingClassLoader(PeerEventsTest::class.java.classLoader)
+        val cached = PeerEvents(listOf(payment), loader)
+        val missing = payload("payment.payment.Refunded", 1, "{}")
+        repeat(3) {
+            cached.decode(PAYMENT, listOf(missing), codec).single().assert()
+                .isEqualTo(PublishedEvent.of("payment.payment.Refunded", 1, "{}"))
+        }
+        repeat(2) {
+            cached.requireRevisions(PAYMENT, listOf(payload("payment.payment.Refunded", 2, "{}")), Any::class.java)
+        }
+        loader.count("sample.NotOnTheClassPath").assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `an event class that fails to link is cached as absent and looked up once`() {
+        val brokenName = "sample.BrokenEventLinkage"
+        val brokenContext = ContextManifest(
+            "payment",
+            aggregates = listOf(
+                AggregateManifest(
+                    name = "payment",
+                    state = StateManifest(Manifest.schemaRef("sample.PaymentState")),
+                    events = listOf(EventManifest("Broken", schema = Manifest.schemaRef(brokenName))),
+                ),
+            ),
+        )
+        val loader = CountingClassLoader(PeerEventsTest::class.java.classLoader, broken = setOf(brokenName))
+        val cached = PeerEvents(listOf(brokenContext), loader)
+        val event = payload("payment.payment.Broken", 1, "{}")
+        repeat(2) {
+            cached.decode(PAYMENT, listOf(event), codec).single().assert()
+                .isEqualTo(PublishedEvent.of("payment.payment.Broken", 1, "{}"))
+        }
+        cached.requireRevisions(PAYMENT, listOf(payload("payment.payment.Broken", 2, "{}")), Any::class.java)
+        loader.count(brokenName).assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a present event class is looked up once across decode and requireRevisions`() {
+        val loader = CountingClassLoader(PeerEventsTest::class.java.classLoader)
+        val cached = PeerEvents(listOf(payment), loader)
+        repeat(2) {
+            cached.decode(PAYMENT, listOf(payload("payment.payment.Paid", 2, """{"amount":3}""")), codec)
+                .single().assert().isEqualTo(Paid(3))
+        }
+        cached.requireRevisions(PAYMENT, listOf(payload("payment.payment.Paid", 2, "{}")), Paid::class.java)
+        loader.count(Paid::class.java.name).assert().isEqualTo(1)
+    }
+
+    private class CountingClassLoader(
+        parent: ClassLoader,
+        private val broken: Set<String> = emptySet(),
+    ) : ClassLoader(parent) {
+        private val counts = ConcurrentHashMap<String, AtomicInteger>()
+
+        fun count(binary: String): Int = counts[binary]?.get() ?: 0
+
+        override fun loadClass(name: String, resolve: Boolean): Class<*> {
+            counts.computeIfAbsent(name) { AtomicInteger() }.incrementAndGet()
+            if (name in broken) {
+                throw NoClassDefFoundError(name)
+            }
+            return super.loadClass(name, resolve)
+        }
     }
 
     private companion object {

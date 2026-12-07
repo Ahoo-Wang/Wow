@@ -12,11 +12,48 @@
  */
 
 import { GeneratorError } from '../api/errors';
-import { camelCase, isIdentifier } from '../naming/naming';
+import {
+  camelCase,
+  isIdentifier,
+  LANGUAGE_CALLED_MEMBERS,
+} from '../naming/naming';
 import type { Operation } from '@ahoo-wang/fetcher-openapi';
 
 /** Operation extension naming the method an operation generates. */
 export const OPERATION_METHOD_NAME_KEY = 'x-fetcher-method';
+
+/**
+ * The names no method of a generated API client takes, whichever source
+ * names it: the members every client holds, and those the language calls on
+ * the client without its caller naming them, whether the language or the
+ * decorators call them.
+ *
+ * - `constructor` and `apiMetadata`: the constructor `addApiMetadataCtor`
+ *   writes, and the property it declares, which the decorators read on every
+ *   call;
+ * - `beforeExecute`, `afterExecute`: hooks the decorators call on the client
+ *   before and after every request, so a method of that name would run on
+ *   every call of every other one;
+ * - `requestExecutors`: where `@ahoo-wang/fetcher-decorator` 5.x, the floor
+ *   of the peer range, keeps each method's executor: every call reads it on
+ *   the client and caches a `Map` there, so a method of that name would make
+ *   every other one throw. 6.x and 8.x read it nowhere;
+ * - {@link LANGUAGE_CALLED_MEMBERS} (`then`, `toString`, `valueOf`, `toJSON`,
+ *   `toLocaleString`): `await client` or converting the client to a string or
+ *   to JSON would call the API.
+ *
+ * A name is the user's to choose (`apiClients[tag].methodNames`), so one of
+ * these is refused rather than suffixed: the API client's counterpart of the
+ * Manifest clients' reserved members.
+ */
+export const API_CLIENT_MEMBERS: readonly string[] = [
+  'constructor',
+  'apiMetadata',
+  'beforeExecute',
+  'afterExecute',
+  'requestExecutors',
+  ...LANGUAGE_CALLED_MEMBERS,
+];
 
 /**
  * Names the method an operation generates.
@@ -32,8 +69,9 @@ export const OPERATION_METHOD_NAME_KEY = 'x-fetcher-method';
  *    `example.cart.add_cart_item` → `addCartItem`; a name starting with a
  *    digit is prefixed with `_`.
  *
- * Two operations of one client that arrive at the same name are an error the
- * caller reports; the first two sources resolve it.
+ * Two operations of one client that arrive at the same name, or one that
+ * arrives at a name of {@link API_CLIENT_MEMBERS}, are an error the caller
+ * reports; the first source resolves it.
  *
  * @param operation - The OpenAPI operation
  * @param configured - The name configured for its operationId, if any
@@ -64,7 +102,8 @@ export function resolveMethodName(
 
 /**
  * Tells whether a name can name a method. Unlike a variable, a method may be
- * named by a reserved word: `delete()` is fine.
+ * named by a reserved word: `delete()` is fine. The names of
+ * {@link API_CLIENT_MEMBERS} are valid here and refused by the caller.
  */
 function isMethodName(name: string): boolean {
   return isIdentifier(name) || /^[a-z]+$/.test(name);

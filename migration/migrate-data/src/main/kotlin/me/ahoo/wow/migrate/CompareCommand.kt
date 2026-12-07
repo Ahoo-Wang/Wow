@@ -111,7 +111,7 @@ internal class CompareCommand(
             snapshots = connections.snapshots,
             events = connections.source,
             plan = plan,
-            models = models(config),
+            models = blocking { models(config) },
             logOf = connections::logOf,
             checkpoints = checkpoints,
             options = compareOptions(config, sample, restart),

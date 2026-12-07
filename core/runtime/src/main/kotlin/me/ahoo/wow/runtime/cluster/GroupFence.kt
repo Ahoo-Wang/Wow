@@ -115,7 +115,7 @@ internal class GroupFence(
             "$node has finished no step of its reconcile of $group for $stalled; it leaves the members and gives up " +
                 "its leases: its partitions take no command from now on, and each lease expires within " +
                 "${options.leaseTtl} once its commands in flight end, for the others to take. Its subscriptions keep " +
-                "running until the reconcile moves again; one still running after wow.health.liveness.stall-timeout " +
+                "running until the reconcile moves again; one finishing no step for wow.health.liveness.stall-timeout " +
                 "fails the node's liveness, so its orchestrator restarts it."
         }
         observer.observed(ObservedEvent.OwnershipFenced(group.name, stalled.inWholeMilliseconds))

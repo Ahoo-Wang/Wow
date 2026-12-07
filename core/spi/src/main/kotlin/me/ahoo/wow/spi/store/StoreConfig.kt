@@ -54,7 +54,7 @@ class StoreConfig @InternalWowApi constructor(
     /** Its settings, under [key]: what its provider reads its options from ([ProviderSettings]). */
     val settings: ProviderSettings = ProviderSettings(key, options)
 
-    override fun toString(): String = "StoreConfig(name=$name, type=$type, ddl=$ddl, options=${settings.values})"
+    override fun toString(): String = "StoreConfig(name=$name, type=$type, ddl=$ddl, options=${settings.values.keys})"
 
     companion object {
         /** A configuration of the given fields; parameters added later come last, with a default. */

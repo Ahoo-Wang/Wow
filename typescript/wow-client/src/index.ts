@@ -93,11 +93,8 @@ export {
   type StateReadResult,
   type StateTraceOptions,
 } from './state.js';
-export {
-  type CommandResultStream,
-  type Positioned,
-  type StreamResumeOptions,
-} from './streams.js';
+export { type CommandResultStream } from './streams.js';
+export { type Positioned, type StreamResumeOptions } from './queryStreams.js';
 export {
   formatHop,
   formatWaitPlan,

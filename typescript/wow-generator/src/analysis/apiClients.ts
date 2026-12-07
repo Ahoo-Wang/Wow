@@ -37,7 +37,7 @@ import {
   isTextContentType,
 } from '../openapi/responses';
 import { isArray, resolveOptionalFields } from '../openapi/schemas';
-import { resolveMethodName } from './clientNames';
+import { API_CLIENT_MEMBERS, resolveMethodName } from './clientNames';
 import type {
   ApiClientModel,
   ApiMethodModel,
@@ -173,10 +173,23 @@ class ApiClientAnalysis {
     methods: Map<string, string>,
   ): string {
     const operationId = endpoint.operation.operationId!;
+    // Own keys only: an operationId `toString` names no entry of methodNames.
+    const clients = this.config.apiClients ?? {};
+    const methodNames =
+      (Object.hasOwn(clients, tag.name) && clients[tag.name]?.methodNames) ||
+      {};
     const methodName = resolveMethodName(
       endpoint.operation,
-      this.config.apiClients?.[tag.name]?.methodNames?.[operationId],
+      Object.hasOwn(methodNames, operationId)
+        ? methodNames[operationId]
+        : undefined,
     )!;
+    if (API_CLIENT_MEMBERS.includes(methodName)) {
+      throw new GeneratorError(
+        'specification',
+        `Operation ${JSON.stringify(operationId)} of tag ${JSON.stringify(tag.name)} generates the method ${className}.${methodName}(), a name no API client's method may take. Name it with apiClients[${JSON.stringify(tag.name)}].methodNames[${JSON.stringify(operationId)}] in the generator configuration.`,
+      );
+    }
     const taken = methods.get(methodName);
     if (taken !== undefined) {
       throw new GeneratorError(

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.mongo.log
 
+import com.mongodb.MongoException
 import com.mongodb.MongoSocketReadTimeoutException
 import com.mongodb.ReadConcern
 import com.mongodb.ReadPreference
@@ -26,6 +27,7 @@ import com.mongodb.client.model.FindOneAndUpdateOptions
 import com.mongodb.client.model.InsertManyOptions
 import com.mongodb.client.result.InsertManyResult
 import com.mongodb.client.result.InsertOneResult
+import me.ahoo.wow.mongo.MongoFailures
 import org.bson.Document
 import org.bson.conversions.Bson
 import java.io.IOException
@@ -36,7 +38,10 @@ import java.util.concurrent.TimeUnit
  * insert to call or not: a fault injected where a stream or a placeholder is written. [find] is called before each
  * read of a log collection by a filter, [reserve] before each reservation of a block in the partition counters, and
  * [record] before each insert of a record into the log's or the timers' registry: each throws to fail it. [slowed]
- * gives the filter such a read sends, to which a test adds a wait on the server (a `$where` that sleeps).
+ * gives the filter such a read sends, to which a test adds a wait on the server (a `$where` that sleeps). [majority]
+ * gives the filter a majority read of a log collection sends (`readConcern: majority`, its `committed` handle): a
+ * test narrows it to hide a document the primary holds, as a majority that does not hold it yet would. [real] is the
+ * client faulted: the fixture's, or one that counts its commands.
  */
 internal fun faulty(
     many: (List<Document>, (List<Document>) -> Unit) -> Unit = { documents, insert -> insert(documents) },
@@ -44,10 +49,11 @@ internal fun faulty(
     slowed: (Bson) -> Bson = { it },
     reserve: () -> Unit = {},
     record: (Document) -> Unit = {},
+    majority: (Bson) -> Bson = { it },
+    real: MongoClient = MongoLogFixture.client,
     insert: (Document, () -> Unit) -> Unit = { _, write -> write() },
 ): MongoClient {
-    val real = MongoLogFixture.client
-    val faults = Faults(insert, many, find, slowed, reserve, record)
+    val faults = Faults(insert, many, find, slowed, reserve, record, majority)
     return object : MongoClient by real {
         override fun getDatabase(databaseName: String): MongoDatabase =
             FaultyDatabase(real.getDatabase(databaseName), faults)
@@ -61,6 +67,7 @@ private class Faults(
     val slowed: (Bson) -> Bson,
     val reserve: () -> Unit,
     val record: (Document) -> Unit,
+    val majority: (Bson) -> Bson,
 )
 
 /**
@@ -88,15 +95,23 @@ private class FaultyDatabase(private val real: MongoDatabase, private val faults
     }
 }
 
+/** A log collection; [majority] when its reads are `readConcern: majority`, whose filters [Faults.majority] narrows. */
 private class Faulty(
     private val real: MongoCollection<Document>,
     private val faults: Faults,
+    private val majority: Boolean = false,
 ) : MongoCollection<Document> by real {
-    override fun withWriteConcern(writeConcern: WriteConcern) = Faulty(real.withWriteConcern(writeConcern), faults)
+    override fun withWriteConcern(writeConcern: WriteConcern) =
+        Faulty(real.withWriteConcern(writeConcern), faults, majority)
 
-    override fun withReadConcern(readConcern: ReadConcern) = Faulty(real.withReadConcern(readConcern), faults)
+    override fun withReadConcern(readConcern: ReadConcern) =
+        Faulty(real.withReadConcern(readConcern), faults, readConcern == ReadConcern.MAJORITY)
 
-    override fun withTimeout(timeout: Long, timeUnit: TimeUnit) = Faulty(real.withTimeout(timeout, timeUnit), faults)
+    override fun withReadPreference(readPreference: ReadPreference) =
+        Faulty(real.withReadPreference(readPreference), faults, majority)
+
+    override fun withTimeout(timeout: Long, timeUnit: TimeUnit) =
+        Faulty(real.withTimeout(timeout, timeUnit), faults, majority)
 
     override fun insertMany(documents: List<Document>, options: InsertManyOptions): InsertManyResult {
         var result: InsertManyResult? = null
@@ -112,7 +127,7 @@ private class Faulty(
 
     override fun find(filter: Bson): FindIterable<Document> {
         faults.find(filter)
-        return real.find(faults.slowed(filter))
+        return real.find(faults.slowed(if (majority) faults.majority(filter) else filter))
     }
 }
 
@@ -158,3 +173,13 @@ private class FaultyRegistry(
 }
 
 private val REGISTRIES = setOf("wow_log_aggregate", "wow_timer_aggregate")
+
+/**
+ * A server's refusal of an attempt it says wrote nothing (labelled `NoWritesPerformed`): an append throws it, where a
+ * refusal that may hide an applied attempt is unknown (#8079).
+ */
+internal fun wroteNothing(): MongoException =
+    MongoException(QUOTA_EXCEEDED, "refused").apply { addLabel(MongoFailures.NO_WRITES_PERFORMED) }
+
+/** A server error the driver does not take as a write of unknown outcome. */
+private const val QUOTA_EXCEEDED = 12_501

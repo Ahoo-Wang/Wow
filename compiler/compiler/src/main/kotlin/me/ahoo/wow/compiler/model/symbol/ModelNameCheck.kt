@@ -17,6 +17,7 @@ import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.compiler.model.aggregate.AliasCheck
 import me.ahoo.wow.compiler.model.aggregate.CommandBinding
 import me.ahoo.wow.compiler.model.aggregate.SourcingBinding
+import me.ahoo.wow.compiler.model.symbol.ModelNames.SYSTEM_EVENTS
 
 /**
  * Holds the names the compiler writes into the Manifest to the one rule of a name ([NameRules]): an
@@ -48,7 +49,7 @@ internal object ModelNameCheck {
     /** The problems of the names of an aggregate's [commands] and of the events of its [sourcing] functions. */
     fun problems(commands: List<CommandBinding>, sourcing: List<SourcingBinding>): List<String> =
         commands.mapNotNull { typeProblem("command", it.commandName, it.type) } +
-            sourcing.mapNotNull { typeProblem("event", it.eventName, it.type) }
+            sourcing.filterNot { it.event in SYSTEM_EVENTS }.mapNotNull { typeProblem("event", it.eventName, it.type) }
 
     /** The problem of the name of the [kind] (`command`, `event`) of the binary name [type], `@Name`d [declared]. */
     private fun typeProblem(kind: String, declared: String?, type: String): String? {

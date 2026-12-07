@@ -17,6 +17,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.decide.RejectedException
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.FailureDescription
 import me.ahoo.wow.spi.subscription.FailureDescription.Companion.code
@@ -52,7 +53,8 @@ import java.util.ServiceLoader
  *   rejection, a decide function's [RejectedException], a [HandlingRejectedException]), which the caller already reads,
  *   and so nothing it should not see;
  * - else the description the first of [describers] gives ([FailureDescriber], built from the failure's structured
- *   fields);
+ *   fields); a describer that throws anything but a fatal error, an [Error] or its own cancellation included,
+ *   describes nothing and is logged ([ExtensionFailures]);
  * - else nothing: the class name alone.
  *
  * The class name comes first, so the type an operator groups the entries by is the text before the first `: `, as the
@@ -60,6 +62,8 @@ import java.util.ServiceLoader
  */
 @InternalWowApi
 class FailureReasons(private val describers: List<FailureDescriber>) {
+    private val extensions = ExtensionFailures("failure describer")
+
     /** The reason [failure] parks an aggregate with. */
     fun reasonOf(failure: Throwable): String {
         val links = generateSequence(failure) { it.cause }.take(1 + MAX_CAUSES).distinct().toList()
@@ -79,13 +83,9 @@ class FailureReasons(private val describers: List<FailureDescriber>) {
     private fun known(failure: Throwable): String? =
         if (isForCallers(failure)) failure.message?.takeIf { it.isNotBlank() } else descriptionOf(failure)?.text
 
-    @Suppress("TooGenericExceptionCaught") // A describer that fails describes nothing: the class name is the reason.
+    /** The first description of [failure] a describer gives; one that throws describes nothing (#7537). */
     private fun descriptionOf(failure: Throwable): FailureDescription? = describers.firstNotNullOfOrNull { describer ->
-        try {
-            describer.describe(failure)
-        } catch (_: RuntimeException) {
-            null
-        }
+        extensions.consulted(describer) { it.describe(failure) }
     }
 
     @InternalWowApi
@@ -138,13 +138,15 @@ internal enum class KernelPhrase {
     NOT_READABLE,
     TIMED_OUT_AFTER,
     MS,
+    SCHEDULE,
 }
 
 /**
  * The kernel's own failures, described from their fields: an event the kernel cannot read ([UnreadableEventException],
- * by its name and revision; what it could not read is its cause's), and an attempt past its timeout
- * ([HandlerTimeoutException]). A name a description does not take (too long, or holding a character a name does not)
- * is left out, the rest kept.
+ * by its name and revision; what it could not read is its cause's), an attempt past its timeout
+ * ([HandlerTimeoutException]), and a stored schedule's rule this node cannot step through
+ * ([UnreadableScheduleRuleException], by its key and the part that fails, never the rule's text). A name a
+ * description does not take (too long, or holding a character a name does not) is left out, the rest kept.
  */
 internal object KernelDescriptions : FailureDescriber {
     override fun describe(failure: Throwable): FailureDescription? = when (failure) {
@@ -161,6 +163,13 @@ internal object KernelDescriptions : FailureDescriber {
             code(failure.timeout.inWholeMilliseconds),
             phrase(KernelPhrase.MS),
         )
+
+        is UnreadableScheduleRuleException -> listOfNotNull(
+            phrase(KernelPhrase.SCHEDULE),
+            runCatching { name(failure.key) }.getOrNull(),
+            phrase(failure.part),
+            phrase(KernelPhrase.NOT_READABLE),
+        ).let { FailureDescription.of(*it.toTypedArray()) }
 
         else -> null
     }

@@ -15,7 +15,9 @@ package me.ahoo.wow.viewstore.server
 
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
+import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.viewstore.api.ViewStoreContext
@@ -51,13 +53,21 @@ object ViewStoreRoles {
     /** The view store's reserved targets, which any caller names ([ReservedScopeCallers], #7333). */
     val RESERVED: Set<TargetScope> = setOf(SHARED, SYSTEM)
 
+    /** [RESERVED] as the service declares them to the host, and as the one rule matches them ([reservedTarget]). */
+    @OptIn(ExperimentalWowApi::class)
+    internal val RESERVED_TARGETS: ReservedTargets = ReservedTargets.of(RESERVED)
+
     /**
-     * The reserved scope [value] names, when it names only one: the owner `(shared)` alone, or the tenant
-     * `(platform)` with the owner `(system)`. Null for no header, one that does not parse (admission answers it)
-     * and any other.
+     * The reserved scope [value] names for [caller], when it names one, by the rule admission decides it with
+     * ([ReservedTargets.reserves], #7564): the owner `(shared)` or, for a caller of the tenant `(platform)`, the owner
+     * `(system)`, whether or not the header writes the tenant that is the caller's own; the tenant `(platform)` with
+     * the owner `(system)` from any caller. Null for no header, one that does not parse (admission answers it) and
+     * any other. The caller's own place, which admission takes for no target, is its own scope already: making it the
+     * caller's own changes nothing, so the resolver and admission agree on it without asking it apart.
      */
-    internal fun reservedTarget(value: String?): TargetScope? {
+    @OptIn(ExperimentalWowApi::class)
+    internal fun reservedTarget(value: String?, caller: Caller): TargetScope? {
         val target = value?.let { runCatching { ScopeHeader.parse(it) }.getOrNull() } ?: return null
-        return target.takeIf { it in RESERVED }
+        return target.takeIf { RESERVED_TARGETS.reserves(caller, it) }
     }
 }

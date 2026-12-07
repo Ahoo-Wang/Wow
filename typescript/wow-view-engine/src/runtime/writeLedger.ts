@@ -15,12 +15,14 @@ import {
   isViewStoreError,
   type Issue,
   type ViewInstance,
+  type ViewScope,
   type ViewStoreError,
   type ViewPreferences,
 } from '../model/index.js';
 import { issue } from '../filter/index.js';
 import { listParam } from '../model/issue.js';
 import { storeCodeWord } from './failure/issues.js';
+import { LedgerFeed } from './ledgerFeed.js';
 import { newRequestId } from './requestId.js';
 import type { ViewStore, WriteOptions } from '../store/ViewStore.js';
 import type { ManagedViewRuntime, ViewRuntime } from './viewRuntimeTypes.js';
@@ -104,7 +106,15 @@ export class WriteLedger {
    * `requestId`, so a retry and an overwrite complete the same operation.
    */
   private readonly targets = new Map<string, ManagedViewRuntime>();
+  /**
+   * The scope of the instance a save writes, by `requestId`, so an
+   * overwrite asks the system-board rule at the scope the first attempt
+   * did.
+   */
+  private readonly scopes = new Map<string, ViewScope>();
   private readonly nextRequestId: () => string;
+  /** What the UI follows of `writes`; see `ledgerFeed.ts`. */
+  private readonly feed = new LedgerFeed(this.writes);
 
   constructor(host: WriteLedgerHost) {
     this.host = host;
@@ -120,36 +130,42 @@ export class WriteLedger {
    * A new logical write: a fresh `requestId`, then the one path out.
    * `target` is a runtime the write's effect acts on that is not the one it
    * goes out through — the board a panel's view is saved from, whose own
-   * writes this one must not wait behind (`applyWriteEffect`).
+   * writes this one must not wait behind (`applyWriteEffect`). `scope` is
+   * the scope of the instance a save writes, which its caller has read: a
+   * save may go out through no runtime at all (放进仪表盘).
    */
   async dispatch(
     payload: WritePayload,
     runtime: ManagedViewRuntime | undefined,
-    target?: ManagedViewRuntime,
+    { target, scope }: DispatchOptions = {},
   ): Promise<WriteResult> {
     // Every write of a config into the system scope — a first save, a
-    // 另存为, a publish, a save in place of a system board — passes here, so
-    // a system board's rule is asked once (D81).
-    const into =
-      payload.action === 'create'
-        ? payload.input
-        : payload.action === 'save'
-          ? { config: payload.config, scope: runtime?.getSnapshot().scope }
-          : null;
-    if (into?.scope)
+    // 另存为, a publish, a save in place of a system board, a panel added
+    // to one, an overwrite of any of them — passes here, so a system
+    // board's rule is asked once (D81). A save is asked at the scope of the
+    // instance it writes, never at a runtime's; one sent without it is
+    // asked as a system board's, so the rule is never skipped for want of
+    // a scope.
+    const saving =
+      payload.action === 'save'
+        ? { config: payload.config, scope: scope ?? 'system' }
+        : null;
+    const into = payload.action === 'create' ? payload.input : saving;
+    if (into)
       await requireSystemPanels(into.config, this.host.referenceOf, into.scope);
-    return this.replay(payload, this.nextRequestId(), runtime, target);
+    return this.replay(payload, this.nextRequestId(), runtime, {
+      target,
+      scope: saving?.scope,
+    });
   }
 
   /** Replays the original intent under its original `requestId`. */
   async retryWrite(target: WriteTarget): Promise<WriteResult> {
     const { requestId, state } = this.requireWrite(target);
-    return this.replay(
-      state.payload,
-      requestId,
-      this.owners.get(requestId),
-      this.targets.get(requestId),
-    );
+    return this.replay(state.payload, requestId, this.owners.get(requestId), {
+      target: this.targets.get(requestId),
+      scope: this.scopes.get(requestId),
+    });
   }
 
   /**
@@ -191,13 +207,16 @@ export class WriteLedger {
       );
 
     const runtime = this.owners.get(requestId);
-    const acted = this.targets.get(requestId);
+    const options: DispatchOptions = {
+      target: this.targets.get(requestId),
+      scope: this.scopes.get(requestId),
+    };
     this.settle(requestId);
     if (choice === 'reload') return this.reload(state, runtime);
     return this.dispatch(
       withRevision(state.payload, state.remote),
       runtime,
-      acted,
+      options,
     );
   }
 
@@ -213,7 +232,7 @@ export class WriteLedger {
     payload: WritePayload,
     requestId: string,
     runtime: ManagedViewRuntime | undefined,
-    target: ManagedViewRuntime | undefined,
+    { target, scope }: DispatchOptions,
   ): Promise<WriteResult> {
     // One write at a time per target. Two saves of one view would carry the
     // same expected revision, so the second reports a conflict the user caused
@@ -232,6 +251,7 @@ export class WriteLedger {
     const context: WriteOptions = { requestId };
     if (runtime) this.owners.set(requestId, runtime);
     if (target) this.targets.set(requestId, target);
+    if (scope) this.scopes.set(requestId, scope);
     try {
       const result = await this.send(payload, context);
       applyWriteEffect(this.host, payload, result, runtime, target);
@@ -240,6 +260,7 @@ export class WriteLedger {
     } catch (error) {
       const state = await this.toWriteState(error, requestId, payload);
       this.writes.set(requestId, state);
+      this.feed.changed();
       if (runtime && this.mayShow(runtime, payload, requestId))
         runtime.setWrite(state);
       throw new ViewWriteError(state);
@@ -458,7 +479,7 @@ export class WriteLedger {
 
   /** Closes the account for one write: nothing left to retry or abandon. */
   private settle(requestId: string): void {
-    this.writes.delete(requestId);
+    if (this.writes.delete(requestId)) this.feed.changed();
     const owner = this.owners.get(requestId);
     // Only if the runtime is still reporting *this* write. It may have moved
     // on to a later one — a copy made out of a conflict is a write of its own,
@@ -468,7 +489,16 @@ export class WriteLedger {
       owner.setWrite(null);
     this.owners.delete(requestId);
     this.targets.delete(requestId);
+    this.scopes.delete(requestId);
   }
+}
+
+/** What a write carries besides its body and the runtime it goes out through. */
+export interface DispatchOptions {
+  /** A runtime the write's effect acts on that it does not go out through. */
+  target?: ManagedViewRuntime;
+  /** The scope of the instance a save writes. */
+  scope?: ViewScope;
 }
 
 /**

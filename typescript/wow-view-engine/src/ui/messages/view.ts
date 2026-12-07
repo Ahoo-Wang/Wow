@@ -331,6 +331,10 @@ export const viewMessages = {
     'This view is already being saved; wait for that to finish.',
   'view.write.unknown-pending':
     'The last {action} has not been confirmed yet. Retry it or abandon it before writing again.',
+  'view.write.conflict-pending':
+    'Someone else saved this view after your last {action}. Answer that first, then try again.',
+  'view.write.rejected-pending':
+    'Your last {action} was refused. Dismiss it first, then try again.',
   'view.write.conflict': 'Someone else saved this view first.',
   'view.write.forbidden': 'You may not write to this view.',
   'view.write.invalid': 'The server refused this write: {reason}',

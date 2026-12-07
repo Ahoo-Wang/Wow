@@ -50,6 +50,22 @@ class SettingCredentialsTest {
     }
 
     @Test
+    fun `a refused internal host beside a configured node address should not print its credential`(
+        output: CapturedOutput,
+    ) {
+        assertThrows<Exception> {
+            startHost(
+                "wow.node.address" to "127.0.0.1:9191",
+                "wow.internal.host" to "admin:$SECRET@node",
+                DEBUG to "debug",
+            )
+        }
+        output.all.assert()
+            .contains(FAILED, "Property: wow.internal.host", "wow.internal.host $HIDDEN")
+            .doesNotContain(SECRET)
+    }
+
+    @Test
     fun `a wow setting of a type that holds no credential should show its value and the reason`(
         output: CapturedOutput,
     ) {

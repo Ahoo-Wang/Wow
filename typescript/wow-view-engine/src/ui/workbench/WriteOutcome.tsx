@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
   ViewConfig,
   ViewInstance,
@@ -21,7 +21,6 @@ import type {
   ConflictChoice,
   WriteAction,
   WritePayload,
-  WriteState,
 } from '../../runtime/index.js';
 import type { SaveCommands } from '../../react/index.js';
 import { ConflictConfirm } from './ConflictConfirm.js';
@@ -91,6 +90,13 @@ function remoteConfig(
   return 'config' in remote ? remote.config : null;
 }
 
+/** The refusals of a header write that wait for the band's outcome (#8104). */
+const SETTLE_FIRST: ReadonlySet<string> = new Set([
+  'view.write.unknown-pending',
+  'view.write.conflict-pending',
+  'view.write.rejected-pending',
+]);
+
 /**
  * What became of the last write of the open view, and the way out of it.
  *
@@ -109,28 +115,64 @@ export function WriteOutcome({
 }: WriteOutcomeProps) {
   const [confirming, setConfirming] = useState<ConflictChoice | null>(null);
   const [copying, setCopying] = useState(false);
-  // The conflict a copy is being made out of, captured when the dialog opens.
-  // Landing the copy is a write of its own, and from the moment it has an
-  // outcome the runtime reports *that* one — so this captured state is the
-  // only address the original conflict still has. A ref rather than state:
-  // nothing renders from it, and it is read from an effect that must not
-  // cause a render of its own.
-  const original = useRef<WriteState | null>(null);
+  // Whether a copy is being made out of the conflict on the band, noted when
+  // the dialog opens. Nothing of the conflict is kept: the render that drew
+  // it lets it go as the band moves off it (#8104). A ref rather than state:
+  // nothing renders from it, and it is read as an effect is cleaned up.
+  const copyingOut = useRef(false);
+  // Whether the band is still mounted as an effect is cleaned up: a band
+  // taken down lets nothing go. Declared before the effect it guards, whose
+  // clean-up React runs after this one's on an unmount.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const { write, error, pending } = commands.state;
+  const { abandon } = commands;
+  // The request id of the conflict the band shows, or null: an id, never the
+  // state. Noted in a layout effect, which React runs before the clean-up
+  // below on the same commit, so that clean-up reads where the band went.
+  const shown = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    shown.current = write?.kind === 'conflict' ? write.requestId : null;
+  }, [write]);
+  // A header write refused because of the outcome on the band (#8104): said
+  // under it, and gone with it — the commands drop it once the band settles.
+  const first =
+    write && error && SETTLE_FIRST.has(error.code) ? (
+      <RefusalLine issue={error} />
+    ) : null;
 
-  // Settled as soon as the runtime stops reporting it, whichever way the copy
-  // went: it landed (the outcome slot is empty now), or it came back rejected,
-  // unknown or in conflict itself (the slot holds the copy's). Either way the
+  // Settled as soon as the runtime stops reporting it. A copy that landed is
+  // `onSaved`'s: it lets the conflict go, which is what empties the outcome
+  // slot (the engine clears a slot only while it reports the write settled).
+  // This covers a copy that came back with an outcome of its own — rejected,
+  // unknown or in conflict — which the slot now holds. Either way the
   // original is no longer addressable from the screen, and leaving it would
   // strand a write in `engine.pendingWrites()` for the rest of the session.
   // A copy the engine refused before dispatching changes nothing here — the
   // runtime still reports the original, and it stays the user's to answer.
+  // The state let go is the one this render drew, through the commands' own
+  // engine, which lets it go only while its ledger still holds that very
+  // state: one settled through another entrance meanwhile is over already,
+  // and one answered again under its request id is drawn as it is (#8104).
+  // A conflict answered again under its own request id is still the one the
+  // copy is made out of: the band draws it, and the copy's outcome lets it go.
   useEffect(() => {
-    const held = original.current;
-    if (held === null || write === held) return;
-    original.current = null;
-    commands.abandon(held);
-  }, [commands, write]);
+    const drawn = write;
+    return () => {
+      if (!copyingOut.current || !mounted.current) return;
+      if (shown.current === drawn?.requestId) return;
+      copyingOut.current = false;
+      // The dialog goes with the conflict it was opened on: the next
+      // conflict is a new question, and opens no dialog by itself.
+      setCopying(false);
+      if (drawn?.kind === 'conflict') abandon(drawn);
+    };
+  }, [abandon, write]);
 
   /**
    * A recovered write lands like the original one would have: a recovered
@@ -192,7 +234,7 @@ export function WriteOutcome({
             reload: () => setConfirming('reload'),
             copy: commands.can.saveAs
               ? () => {
-                  original.current = write;
+                  copyingOut.current = true;
                   setCopying(true);
                 }
               : undefined,
@@ -201,6 +243,7 @@ export function WriteOutcome({
               : undefined,
           }}
         />
+        {first}
 
         <ConflictConfirm
           choice={confirming}
@@ -216,7 +259,7 @@ export function WriteOutcome({
             setCopying(open);
             // Closed without an answer: the conflict is still on screen and
             // still the user's to settle, so nothing is given up.
-            if (!open) original.current = null;
+            if (!open) copyingOut.current = false;
           }}
           commands={commands}
           title={title}
@@ -228,7 +271,7 @@ export function WriteOutcome({
           // abandoned by anyone again. Done here rather than left to the
           // effect above, which the unmount this callback causes would race.
           onSaved={saved => {
-            original.current = null;
+            copyingOut.current = false;
             commands.abandon(write);
             onSaved?.(saved);
             onCreated?.(saved);
@@ -240,19 +283,24 @@ export function WriteOutcome({
 
   if (write?.kind === 'unknown')
     return (
-      <OutcomeActions
-        state={write}
-        pending={pending}
-        actions={{
-          retry: () => {
-            const action = write.payload.action;
-            void commands
-              .retry()
-              .then(result => result.landed && notify(action, result.instance));
-          },
-          leave: () => commands.abandon(),
-        }}
-      />
+      <>
+        <OutcomeActions
+          state={write}
+          pending={pending}
+          actions={{
+            retry: () => {
+              const action = write.payload.action;
+              void commands
+                .retry()
+                .then(
+                  result => result.landed && notify(action, result.instance),
+                );
+            },
+            leave: () => commands.abandon(),
+          }}
+        />
+        {first}
+      </>
     );
 
   if (write?.kind === 'rejected')
@@ -262,11 +310,14 @@ export function WriteOutcome({
     // and the line would sit over the view for the rest of the session
     // while the user fixes what it complained about.
     return (
-      <OutcomeActions
-        state={write}
-        pending={pending}
-        actions={{ dismiss: () => commands.abandon(write) }}
-      />
+      <>
+        <OutcomeActions
+          state={write}
+          pending={pending}
+          actions={{ dismiss: () => commands.abandon(write) }}
+        />
+        {first}
+      </>
     );
 
   // A command the engine refused before dispatching holds nothing to settle,

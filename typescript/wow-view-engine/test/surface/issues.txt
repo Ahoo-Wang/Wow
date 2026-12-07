@@ -1,4 +1,4 @@
-# Issue codes — 530.
+# Issue codes — 532.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -519,6 +519,7 @@ view.system.read-only
 view.title.empty
 view.title.too-long
 view.write.conflict
+view.write.conflict-pending
 view.write.conflict-unreadable
 view.write.forbidden
 view.write.in-flight
@@ -526,6 +527,7 @@ view.write.invalid
 view.write.not-a-conflict
 view.write.not-found
 view.write.not-pending
+view.write.rejected-pending
 view.write.storage
 view.write.unavailable
 view.write.unavailable.server

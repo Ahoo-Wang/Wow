@@ -48,6 +48,7 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
         ClickHouseClients.USERNAME,
         ClickHouseClients.PASSWORD,
         ClickHouseClients.DATABASE,
+        ClickHouseClients.OPERATION_TIMEOUT,
         ENABLED,
         METADATA_TTL,
         SETTINGS,
@@ -58,7 +59,7 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
 
     override fun open(config: QueryDatasetConfig): QueryBindings<QueryDataset> {
         val client =
-            ClickHouseClients.clientOf(config.resources, config.key, "The ClickHouse datasets", config.settings::option)
+            ClickHouseClients.clientOf(config.resources, config.settings, "The ClickHouse datasets")
         val options = optionsOf(config)
         val bindings = ClickHouseDatasetBindings(client.client, options, sourcesOf(config, options))
         return if (client.owned) OwnedClientBindings(bindings, client) else bindings

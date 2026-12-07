@@ -43,7 +43,9 @@ import type {
   ViewInstance,
 } from '../src/index.js';
 import { useOpenView } from '../src/react/index.js';
+import { useReferenceNamer } from '../src/react/referenceNames.js';
 import { EmbeddedView, ViewSurface } from '../src/ui/index.js';
+import { RemoteValue } from '../src/ui/filter/inputs/remote.js';
 import { useSeriesName, useValueLabel } from '../src/ui/charts/family.js';
 import type { ReferenceId } from '../src/runtime/referenceLabels.js';
 import {
@@ -342,5 +344,114 @@ describe('a pill reads a stored id as its name', () => {
     await waitFor(() => expect(bar()).toContain('Ada Lovelace'));
     await settle();
     expect(bar()).not.toContain('c1');
+  });
+
+  it('re-describes a scope pill once a held resolve lands', async () => {
+    const remote = customers(true);
+    const scope: FilterTree = {
+      op: 'and',
+      children: [
+        {
+          field: 'customer',
+          operator: FilterOperator.IN,
+          value: { items: [{ id: 'c1', label: 'c1' }] },
+        },
+      ],
+    };
+    const engine = engineOver(tableConfig(), remote.source);
+    render(
+      <EmbeddedView
+        engine={engine}
+        instanceId="orders-1"
+        scopeFilter={scope}
+      />,
+    );
+    const bar = () =>
+      document.querySelector('[data-slot="applied-bar"]')?.textContent ?? '';
+
+    await waitFor(() => expect(bar()).toContain('c1'));
+    expect(bar()).not.toContain('Ada Lovelace');
+
+    remote.release();
+    await waitFor(() => expect(bar()).toContain('Ada Lovelace'));
+    await settle();
+    expect(bar()).not.toContain('c1');
+  });
+
+  it('hands a new useReferenceNamer function when a held resolve lands', async () => {
+    const remote = customers(true);
+    const engine = engineOver(tableConfig(), remote.source);
+    const opened = renderHook(() => useOpenView(engine, 'orders-1'));
+    await waitFor(() => expect(opened.result.current.runtime).not.toBeNull());
+    const runtime = opened.result.current.runtime!;
+    const filter: FilterTree = {
+      op: 'and',
+      children: [
+        {
+          field: 'customer',
+          operator: FilterOperator.IN,
+          value: { items: [{ id: 'c1', label: 'c1' }] },
+        },
+      ],
+    };
+    const { result } = renderHook(() => useReferenceNamer(runtime.labels));
+    const before = result.current;
+
+    // Ask the cache for c1 while resolve is held.
+    expect(runtime.labels.text('customers', 'c1')).toBe('c1');
+    expect(before(filter, runtime.fields)).toBe(filter);
+
+    remote.release();
+    await waitFor(() => expect(result.current).not.toBe(before));
+    const renamed = result.current(filter, runtime.fields);
+    expect(renamed.children[0]).toMatchObject({
+      value: { items: [{ id: 'c1', label: 'Ada Lovelace' }] },
+    });
+
+    // Without a reader, the tree is returned untouched.
+    const empty = renderHook(() => useReferenceNamer(null));
+    expect(empty.result.current(filter, runtime.fields)).toBe(filter);
+  });
+
+  it('re-names a selected chip in RemoteValue once a held resolve lands', async () => {
+    const remote = customers(true);
+    const engine = engineOver(tableConfig(), remote.source);
+    const opened = renderHook(() => useOpenView(engine, 'orders-1'));
+    await waitFor(() => expect(opened.result.current.runtime).not.toBeNull());
+    const runtime = opened.result.current.runtime!;
+
+    const { rerender } = render(
+      <ViewSurface labels={runtime.labels}>
+        <RemoteValue
+          value={{ items: [{ id: 'c1', label: 'c1' }] }}
+          onChange={vi.fn()}
+          label="Customer"
+          multiple
+          source={remote.source}
+          remote="customers"
+        />
+      </ViewSurface>,
+    );
+
+    await waitFor(() => expect(screen.getByText('c1')).toBeTruthy());
+    expect(screen.queryByText('Ada Lovelace')).toBeNull();
+
+    remote.release();
+    await waitFor(() => expect(screen.getByText('Ada Lovelace')).toBeTruthy());
+    expect(screen.queryByText('c1')).toBeNull();
+
+    // Without a remote/labels context, a bare id renders as its string id.
+    rerender(
+      <ViewSurface>
+        <RemoteValue
+          value={{ items: [{ id: 'c1', label: 'c1' }] }}
+          onChange={vi.fn()}
+          label="Customer"
+          multiple
+          source={remote.source}
+        />
+      </ViewSurface>,
+    );
+    await waitFor(() => expect(screen.getByText('c1')).toBeTruthy());
   });
 });

@@ -34,6 +34,7 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.CountedMongo
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import org.bson.BsonDocument
@@ -289,13 +290,24 @@ class MongoLogSettledTest : MongoLogFixtures() {
                 Filters.eq("_id", 0),
                 Updates.set("blocks", listOf(block("below", 1, 1), block("past", BEYOND, BEYOND)))
             )
+        // Under ddl none, with item's collection listed first and missing: the repair goes into order's (#8067).
+        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(MongoEventLog.REGISTRY).insertOne(
+            Document("_id", collection(logContext, "item")).append("context", logContext).append("aggregate", "item"),
+        )
+        val none = MongoEventLog(
+            MongoLogFixture.client,
+            MongoLogFixture.DATABASE,
+            logContext,
+            1,
+            options = MongoEventLogOptions(ddl = Ddl.NONE),
+        ).also { it.createSchema() }
         val logger = LoggerFactory.getLogger(MongoEventLog::class.java) as Logger
         val warnings = ListAppender<ILoggingEvent>().apply { start() }
         logger.addAppender(warnings)
         try {
             // A grace is resolved at the first poll past it, a poll at most a second apart: up to two seconds each.
             val waited = (MongoMissingSequences.UNHELD_WARN * 2 + 2) * MongoEventLog.STALL_GRACE.inWholeMilliseconds
-            kotlinx.coroutines.withTimeoutOrNull(waited) { log.tail(0).take(2).toList() }.assert().isNull()
+            kotlinx.coroutines.withTimeoutOrNull(waited) { none.tail(0).take(2).toList() }.assert().isNull()
 
             val warning = warnings.list.map { it.formattedMessage }.single { "no open block holds" in it }
             warning.assert().contains("partition 0 of $logContext").contains("sequence 2,")
@@ -303,6 +315,7 @@ class MongoLogSettledTest : MongoLogFixtures() {
                     "{_id: NumberLong(\"${MongoEventLog.positionId(0, 2)}\"), partition: 0, sequence: NumberLong(\"2\")"
                 )
                 .contains("gap: \"recovered\"")
+                .contains("into ${collection(logContext, order.name)} with w: majority")
         } finally {
             logger.detachAppender(warnings)
         }

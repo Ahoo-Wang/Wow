@@ -75,6 +75,74 @@ object IdentityRows {
         ),
     )
 
+    /**
+     * `admin` naming its own tenant beside the owner `bob` for the cart fixed to `warehouse`: beside a scope a tenant
+     * is named, the caller's own included, so it is malformed on every path (#7564). A Kotlin client dropped its own
+     * tenant there and was admitted into `warehouse`; naming the owner alone (no tenant) still lands there.
+     */
+    val FIXED_OWN_TENANT_BESIDE_SCOPE = EntryCase(
+        "fixed-tenant-own-tenant-beside-scope",
+        caller = "admin",
+        scope = "tenant=\"acme\", owner=\"bob\"",
+        fixedTenant = "warehouse",
+        expected = Refused(
+            FrameworkCodes.COMMAND_MALFORMED,
+            "The tenant of shop.cart is fixed to warehouse; the request names acme.",
+        ),
+        outside = mapOf(EntryColumn.TEST_DSL_AGGREGATE_SPEC to FIXED_SPEC_CANNOT_SEND),
+    )
+
+    /** `admin` naming the owner `bob` alone for the cart fixed to `warehouse`: no tenant named, so it lands there. */
+    val FIXED_OWNER_ONLY = EntryCase(
+        "fixed-tenant-owner-only",
+        caller = "admin",
+        scope = "owner=\"bob\"",
+        fixedTenant = "warehouse",
+        expected = Admitted("warehouse", owner = "bob", space = null, "admin", "acme", actedElsewhere = true),
+    )
+
+    /**
+     * `admin` naming the reserved owner `(team)` of its own tenant without the tenant, for the cart fixed to
+     * `warehouse`: the reserved target names its tenant whether or not it travelled (#7564), so it is malformed, as the
+     * same target with its tenant written is.
+     */
+    val FIXED_RESERVED_TENANT_OMITTED = EntryCase(
+        "fixed-tenant-reserved-tenant-omitted",
+        caller = "admin",
+        scope = "owner=\"(team)\"",
+        fixedTenant = "warehouse",
+        expected = Refused(
+            FrameworkCodes.COMMAND_MALFORMED,
+            "The tenant of shop.cart is fixed to warehouse; the request names acme.",
+        ),
+    )
+
+    /**
+     * `alice` naming the reserved owner `(shared)`, which names no tenant, with her own tenant written, for the cart
+     * fixed to `warehouse`: the tenant is named beside a scope, so it is malformed (#7564); `(shared)` alone lands in
+     * `warehouse`.
+     */
+    val FIXED_SHARED_OWN_TENANT = EntryCase(
+        "fixed-tenant-shared-own-tenant",
+        caller = "alice",
+        scope = "tenant=\"acme\", owner=\"(shared)\"",
+        fixedTenant = "warehouse",
+        expected = Refused(
+            FrameworkCodes.COMMAND_MALFORMED,
+            "The tenant of shop.cart is fixed to warehouse; the request names acme.",
+        ),
+        outside = mapOf(EntryColumn.TEST_DSL_AGGREGATE_SPEC to FIXED_SPEC_CANNOT_SEND),
+    )
+
+    /** `alice` naming the reserved owner `(shared)` alone for the cart fixed to `warehouse`: it lands there. */
+    val FIXED_SHARED = EntryCase(
+        "fixed-tenant-shared",
+        caller = "alice",
+        scope = "owner=\"(shared)\"",
+        fixedTenant = "warehouse",
+        expected = Admitted("warehouse", owner = "(shared)", space = null, "alice", "acme", actedElsewhere = true),
+    )
+
     /** The anonymous caller: the default tenant, no scope, no operator recorded (it has no subject). */
     val ANONYMOUS = EntryCase(
         "anonymous",
@@ -152,12 +220,26 @@ object IdentityRows {
         FIXED_WITHOUT_TARGET,
         FIXED_OTHER_TENANT,
         FIXED_OWN_TENANT,
+        FIXED_OWN_TENANT_BESIDE_SCOPE,
+        FIXED_OWNER_ONLY,
+        FIXED_RESERVED_TENANT_OMITTED,
+        FIXED_SHARED_OWN_TENANT,
+        FIXED_SHARED,
         ANONYMOUS,
         RESERVED_SUBJECT,
         SERVICE_IDENTITY,
         APP_FACT,
         OTHER_OWNER,
     )
+}
+
+/** The aggregate specification of a type fixed to a tenant, which refuses another as it starts. */
+internal val FIXED_SPEC_CANNOT_SEND = Outside(
+    "an aggregate specification of a type fixed to a tenant is in that tenant, and refuses another as it starts: it " +
+        "cannot send this case",
+) { case, _ ->
+    val refused = assertThrows<IllegalArgumentException> { aggregateSpecOf(case) }
+    refused.message.assert().contains("is fixed to tenant warehouse")
 }
 
 /** An entry that starts from no cart: it sends the case to a cart of its own, which it admits. */

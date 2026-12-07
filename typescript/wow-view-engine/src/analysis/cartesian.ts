@@ -49,7 +49,12 @@ import {
 import { peaksOnlyLabels } from './chartFamilies.js';
 import { bySize, foldOther, splitFoldable } from './splitOther.js';
 import { isAdditiveMetric } from './additive.js';
-import { currenciesAcross, registerCrossings } from './currency.js';
+import {
+  amountCurrency,
+  companionAliases,
+  currenciesAcross,
+  registerCrossings,
+} from './currency.js';
 
 /**
  * What a bar, line, area or combo chart draws: the categories, each series'
@@ -308,15 +313,38 @@ export function shapeCartesian(
     data !== shaped && splitWhole
       ? new Map(splitWhole.map(row => [seriesKey(row[spec.x]), row] as const))
       : undefined;
-  registerCrossings(data.points, (key, at) => {
-    const other = key === OTHER_SERIES_KEY;
-    const metric = other ? spec.series[0]?.metric : seriesKeys.get(key)?.metric;
-    const along = other ? wholeAt : readOff.get(key);
-    const read = at.flatMap((x): RecordData[] => {
-      const row = along?.get(seriesKey(x));
-      return row === undefined ? [] : [row];
-    });
-    return metric !== undefined && currenciesAcross(metric, config, read);
+  registerCrossings(data.points, {
+    crosses(key, at) {
+      const other = key === OTHER_SERIES_KEY;
+      const metric = other
+        ? spec.series[0]?.metric
+        : seriesKeys.get(key)?.metric;
+      const along = other ? wholeAt : readOff.get(key);
+      const read = at.flatMap((x): RecordData[] => {
+        const row = along?.get(seriesKey(x));
+        return row === undefined ? [] : [row];
+      });
+      return metric !== undefined && currenciesAcross(metric, config, read);
+    },
+    earlierUnverified(key, before, at) {
+      const metric = seriesKeys.get(key)?.metric;
+      if (
+        metric === undefined ||
+        !rows.some(row => companionAliases(metric).count in row)
+      )
+        return false;
+      if (before === undefined) return true;
+      const along = readOff.get(key);
+      const previous = amountCurrency(
+        metric,
+        config,
+        along?.get(seriesKey(before)),
+      );
+      const current = amountCurrency(metric, config, along?.get(seriesKey(at)));
+      return (
+        previous === undefined || current === undefined || previous !== current
+      );
+    },
   });
   return {
     ...data,

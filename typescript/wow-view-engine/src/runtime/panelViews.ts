@@ -106,7 +106,7 @@ export class PanelViews {
         panel: { id: panelId, shows: view.shows },
       },
       undefined,
-      board,
+      { target: board },
     )) as ViewInstance;
   }
 }

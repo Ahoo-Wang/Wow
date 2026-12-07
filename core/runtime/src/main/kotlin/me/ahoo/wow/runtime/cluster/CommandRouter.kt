@@ -21,6 +21,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.runtime.wait.OriginAddresses
@@ -393,6 +394,8 @@ class PartitionedRouter(
  * know; the sender then runs the command itself. It never forwards again. A body that is not of its command type, a
  * property the type does not have among them, is the sender's mistake, which running it elsewhere would not mend: it
  * answers the command REJECTED at COMMITTED, as a port refuses such a body ([ClusterCodec.command]), and runs nothing.
+ * So is a field the command or its caller refuses (#8089), but a blank id, which no result can name: that forward is
+ * refused as one it could not read ([Refusal.MALFORMED]).
  *
  * The command executes in the trace its forward's transport carries ([ForwardCommand.transport]), which [observer] resumes.
  */
@@ -412,6 +415,20 @@ class ForwardEndpoint(
         return if (trace === EmptyCoroutineContext) forwarded(request) else withContext(trace) { forwarded(request) }
     }
 
+    /**
+     * The reply to a forward of [wire], of [model], that is malformed with [error]: its refused result, as a port
+     * refuses the command. A result names its command, so a wire whose own fields no result can be built from (a blank
+     * id, #8089) is refused as a forward this node could not read ([Refusal.MALFORMED]), which it surely did not run.
+     */
+    private fun malformed(wire: CommandWire, model: AggregateModel<*>, error: ErrorInfo): ForwardReply {
+        val result = try {
+            wire.refused(Hop.committed(model.type.context), error, clock.millis())
+        } catch (_: IllegalArgumentException) {
+            return ForwardReply.refused(Refusal.MALFORMED)
+        }
+        return ForwardReply(result = result)
+    }
+
     private suspend fun forwarded(request: ForwardCommand): ForwardReply {
         if (clock.millis() > request.deadline) {
             return ForwardReply.refused(Refusal.EXPIRED)
@@ -420,9 +437,7 @@ class ForwardEndpoint(
         val command = when (val read = ClusterCodec.command(model, request.command)) {
             is WireCommand.Of -> read.command
             WireCommand.UnknownType -> return ForwardReply.refused(Refusal.UNKNOWN_TYPE)
-            is WireCommand.Malformed -> return ForwardReply(
-                result = request.command.refused(Hop.committed(model.type.context), read.error, clock.millis()),
-            )
+            is WireCommand.Malformed -> return malformed(request.command, model, read.error)
         }
         val wait = OriginAddresses.addressed(request.transport) { "the forward of ${command.id}" }?.wait
         val execute: suspend () -> Settlement = { coordinator.executeHere(model, command, wait) }

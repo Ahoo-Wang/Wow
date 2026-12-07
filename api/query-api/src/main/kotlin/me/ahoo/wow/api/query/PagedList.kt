@@ -65,7 +65,8 @@ class PagedList<out T> @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "PagedList(total=$total, list=$list, exact=$exact)"
+    // The rows counted, never shown: they hold the domain's data.
+    override fun toString(): String = "PagedList(total=$total, size=${list.size}, exact=$exact)"
 
     private fun valueFields(): List<Any?> = listOf(total, list, exact)
 }

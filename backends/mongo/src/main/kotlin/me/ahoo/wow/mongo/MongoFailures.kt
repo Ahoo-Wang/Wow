@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.bson.BsonMaximumSizeExceededException
+import org.bson.codecs.configuration.CodecConfigurationException
 
 /**
  * Tells a transient failure of MongoDB from a defect: the first is a [StorageUnavailableException], so the runtime
@@ -45,6 +46,12 @@ internal object MongoFailures {
 
     /** The server's refusal of an action the account is not granted. */
     const val UNAUTHORIZED = 13
+
+    /** The server's refusal of a document its collection's validator does not take. */
+    const val DOCUMENT_VALIDATION_FAILURE = 121
+
+    /** The label of an error whose attempt the server says wrote nothing. */
+    const val NO_WRITES_PERFORMED = "NoWritesPerformed"
 
     private val TRANSIENT_LABELS = listOf(
         MongoException.TRANSIENT_TRANSACTION_ERROR_LABEL,
@@ -65,7 +72,9 @@ internal object MongoFailures {
      * operation's time limit) or a failed socket left its result unknown, and so did a write concern the server could
      * not confirm, such as a primary that stepped down before a majority had the write (the write is on the primary,
      * kept if it replicated, rolled back if not; the driver reports it with the response it retries on, a
-     * [MongoWriteConcernWithResponseException], when its retry fails too). Any other failure the server answered.
+     * [MongoWriteConcernWithResponseException], when its retry fails too). Any other failure the server answered, for
+     * the attempt it names: a retry's answer may hide an earlier attempt that was applied, which only [wroteNothing]
+     * rules out.
      */
     fun isWriteUnknown(failure: MongoException): Boolean =
         failure is MongoTimeoutException ||
@@ -73,6 +82,46 @@ internal object MongoFailures {
             failure is MongoExecutionTimeoutException ||
             failure is MongoWriteConcernException ||
             failure is MongoWriteConcernWithResponseException
+
+    /**
+     * Whether a write that failed with [failure] surely applied nothing, so that its caller may answer it as having
+     * written nothing: an event log's append throws only such a failure, and the kernel then compensates its command.
+     * An allowlist: any other failure may hide an attempt that was applied (#8079). Retryable writes, the driver's
+     * default, which a store takes as on since it is not told whether a client turned them off, try a failed insert
+     * again, and the driver throws the last attempt's error alone, attaching the earlier ones nowhere: a retry refused
+     * (`NotWritablePrimary`, or 13 for want of a grant) hides a first attempt that was applied and replicated. Surely
+     * nothing are:
+     * - an error labelled [NO_WRITES_PERFORMED]: the driver keeps the error before a retry's that carries the label,
+     *   so one it throws with it is the first attempt's, every later attempt's carrying it too: no attempt wrote;
+     * - a refusal the server decides as it executes the document, one beyond the size limit ([isTooLarge]) or one its
+     *   collection's validator refuses ([DOCUMENT_VALIDATION_FAILURE]): the server answers a retried statement from its
+     *   record of executed ones before it executes it again, so a retry of an applied attempt never meets it, and an
+     *   attempt it refused wrote nothing;
+     * - a failure the driver throws only as it encodes the command, before it sends it (`InternalStreamConnection`
+     *   encodes the message, then sends it): a document past its size check ([BsonMaximumSizeExceededException],
+     *   `BsonWriterHelper` and `BsonBinaryWriter`), or a value no codec takes ([CodecConfigurationException],
+     *   `ProvidersCodecRegistry`; the reply is decoded with the driver's own `BsonDocument` codec). Every attempt
+     *   encodes the same documents, so the first one failed there too, and none was sent;
+     * - this node's client refusing the call as it closes ([isClientClosed]): the cluster refuses it as it selects a
+     *   server (`BaseCluster.selectServer`), the session pool as it gives the implicit session, before the first
+     *   attempt is sent. A retry that fails as it takes its server or connection is wrapped
+     *   (`SyncOperationHelper.withSuppliedResource`) and gives way to the attempt before it
+     *   (`CommandOperationHelper.chooseRetryableWriteException`), whose error is then the one thrown.
+     *
+     * Any other failure that is no [MongoException] is not proof: its class alone does not say when it was thrown, and
+     * one thrown while the reply is decoded comes after the server applied the write.
+     */
+    fun wroteNothing(failure: RuntimeException): Boolean = when (failure) {
+        is MongoException ->
+            failure.hasErrorLabel(NO_WRITES_PERFORMED) ||
+                isTooLarge(failure) ||
+                failure.code == DOCUMENT_VALIDATION_FAILURE
+
+        else ->
+            failure is BsonMaximumSizeExceededException ||
+                failure is CodecConfigurationException ||
+                isClientClosed(failure)
+    }
 
     /**
      * Whether [failure] is the server refusing a document beyond its size limit (`BSONObjectTooLarge`): the stream

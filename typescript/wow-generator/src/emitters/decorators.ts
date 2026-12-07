@@ -125,6 +125,9 @@ export function createDecoratorClass(
  * constructor(public readonly apiMetadata?: ApiMetadata) {}
  * ```
  *
+ * No method of an API client is named by a member this writes:
+ * `API_CLIENT_MEMBERS` in `analysis/clientNames.ts` lists them.
+ *
  * @param classDeclaration - The class declaration to modify
  */
 export function addApiMetadataCtor(

@@ -23,6 +23,7 @@ import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
@@ -256,6 +257,11 @@ class CallerWire(
  * [committed] (an addition within format 1) asks for the success receipt too: the saga has an
  * `@OnCommitted` handler of the command, so the target sends the receipt of its commit there as well. A reader of an
  * older version ignores it and sends none; one reading an older writer's reply has it false.
+ *
+ * A reply that cannot name its execution does not exist (#8133): its fields are those of an [ExecutionId], built once
+ * here, so a context holding `.`, `:` or `%`, or a version below 1, is refused where the reply is read (inside a command
+ * record's decode, which parks the record by its key, or a forward's, which is refused as malformed), never when a
+ * receipt is built after the command was decided.
  */
 @InternalWowApi
 class ReplyTo(
@@ -270,8 +276,11 @@ class ReplyTo(
         require(subscription.isNotBlank()) { "A reply names its subscription." }
     }
 
+    // Its execution's own rules, not restated: a field written nowhere, and read by neither equals nor the JSON.
+    private val execution = ExecutionId(context, subscription, ref, version)
+
     /** The saga's execution that derived the command. */
-    fun executionId(): ExecutionId = ExecutionId(context, subscription, ref, version)
+    fun executionId(): ExecutionId = execution
 
     override fun equals(other: Any?): Boolean =
         this === other || other is ReplyTo && valueFields() == other.valueFields()
@@ -546,9 +555,25 @@ object ClusterCodec {
      */
     fun command(type: CommandType, wire: CommandWire): WireCommand.Read =
         when (val read = bodies.decode(CommandBody.Tree(wire.body), type.type)) {
-            is Decoded -> WireCommand.Of(commandOf(wire, read.value))
+            is Decoded -> built(wire, read.value)
             is Undecodable -> WireCommand.Malformed(read.error(type.name))
         }
+
+    /**
+     * The command [wire] holds with [body], or [WireCommand.Malformed] when a type it is built into refuses one of its
+     * fields: the command's own (a blank id or request id, a negative expected version) or its caller's (#8089). The
+     * sender's mistake, which no retry mends, refused with that type's own message: the rules stay the types', so one
+     * they gain is refused here too. Only the building is caught.
+     */
+    private fun built(wire: CommandWire, body: Any): WireCommand.Read {
+        val command = try {
+            commandOf(wire, body)
+        } catch (refused: IllegalArgumentException) {
+            val message = refused.message ?: "Its fields are refused."
+            return WireCommand.Malformed(ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, message))
+        }
+        return WireCommand.Of(command)
+    }
 
     /**
      * The command [wire] holds when it is [model]'s context's own stored data, its body read leniently: a timer's
@@ -600,6 +625,7 @@ sealed interface WireCommand {
     /**
      * The body is not of its command type: a property the type does not have, or a value it cannot take. [error] is
      * what admission refuses such a body with on a port: `wow.command.malformed`, its violation naming the property.
+     * Or a field the command or its caller refuses (#8089): `wow.command.malformed` with that type's message.
      */
     @InternalWowApi
     class Malformed(val error: ErrorInfo) : Read

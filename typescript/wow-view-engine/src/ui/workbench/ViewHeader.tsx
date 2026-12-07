@@ -14,6 +14,7 @@
 import {
   useCallback,
   useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -29,6 +30,7 @@ import { cn } from 'cn';
 import type { ViewRuntimeState } from '../../runtime/index.js';
 import { presentationOnlyEdits } from '../../runtime/pending.js';
 import type { SaveCommands } from '../../react/index.js';
+import { usePendingWrites } from '../../react/pendingWrites.js';
 import { Badge } from '../components/badge.js';
 import {
   AlertDialog,
@@ -43,8 +45,10 @@ import { AUDIENCE_ICON, KIND_ICON, SYSTEM_ICON } from '../kit/kinds.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { Tooltip, TooltipTrigger } from '../components/tooltip.js';
 import { AlertDialogContent, TooltipContent } from '../kit/popups.js';
+import { addAnswered } from './AddToDashboardDialog.js';
 import { SaveActions, UnsavedMark } from './SaveActions.js';
 import { WriteOutcome, type ViewWriteCallbacks } from './WriteOutcome.js';
+import { InReachContext, useEngineInReach } from './engineInReach.js';
 import { TEXT_UI } from '../kit/layout.js';
 
 /**
@@ -182,6 +186,17 @@ export function ViewHeader({
     },
     [titleRef],
   );
+  // The dialogs under the commands read their own outcomes from the engine's
+  // ledger, for the saved view this bar stands for (#8104). An add the ledger
+  // no longer holds `unknown` is no longer this bar's to say: drawn from the
+  // ledger at every render, which it redraws as it moves.
+  const engine = useEngineInReach();
+  const writes = usePendingWrites(engine);
+  const viewId = state?.saved?.id ?? null;
+  const inReach = useMemo(() => ({ engine, viewId }), [engine, viewId]);
+  const said = addAnswered(commands.state.error, engine ? writes : null, viewId)
+    ? { ...commands, state: { ...commands.state, error: null } }
+    : commands;
   if (!state) return null;
 
   // Preflight leaves a heading at the size and weight of the text around it,
@@ -381,15 +396,17 @@ export function ViewHeader({
           )}
 
           {!commitElsewhere && (
-            <SaveActions
-              commands={commands}
-              title={state.title}
-              onSaved={onSaved}
-              onCreated={onCreated}
-              // Where the view is built on another state, what is saved in
-              // place is saved there (D32): read, the bar offers a copy.
-              copyWhenClean={builds}
-            />
+            <InReachContext.Provider value={inReach}>
+              <SaveActions
+                commands={commands}
+                title={state.title}
+                onSaved={onSaved}
+                onCreated={onCreated}
+                // Where the view is built on another state, what is saved in
+                // place is saved there (D32): read, the bar offers a copy.
+                copyWhenClean={builds}
+              />
+            </InReachContext.Provider>
           )}
         </div>
 
@@ -431,7 +448,7 @@ export function ViewHeader({
       />
 
       <WriteOutcome
-        commands={commands}
+        commands={said}
         title={state.title}
         onSaved={onSaved}
         onCreated={onCreated}

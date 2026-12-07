@@ -511,6 +511,11 @@ data class SubscribedEntry(
 
     private fun reader(): SharedStateReader =
         checkNotNull(states) { "The entry ${stream.ref}@${stream.version} was not decoded with its state." }
+
+    // The events named by their classes: they hold the domain's data.
+    override fun toString(): String =
+        "SubscribedEntry(stream=$stream, position=$position, events=${events.map { it.javaClass.name }}, " +
+            "transport=$transport, published=$published, message=$message, imported=$imported)"
 }
 
 /**

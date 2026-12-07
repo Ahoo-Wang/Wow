@@ -87,6 +87,8 @@ internal object MongoAccess {
         is String -> BsonString(value)
         is Long -> BsonInt64(value)
         is Boolean -> BsonBoolean.valueOf(value)
-        else -> throw IllegalArgumentException("An access value is a String, a Long or a Boolean, not $value.")
+        else -> throw IllegalArgumentException(
+            "An access value is a String, a Long or a Boolean, not ${value.javaClass.name}.",
+        )
     }
 }

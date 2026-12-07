@@ -45,8 +45,9 @@ class TargetScope @InternalWowApi constructor(val tenantId: String? = null, val 
      * tenant absent or the caller's, and its scope absent or the caller's); else itself, whatever part of it is the
      * caller's own. Admission asks it of the caller that sends the request, never of a caller already acting in the
      * target, which would take every target for none (#7498). A resolver may still make a target the caller's own (the
-     * view store's makes a reserved owner so), which is why admission keeps a target its service reserves, whatever the
-     * caller's scope (`TenantPolicy.targetOf`).
+     * view store's makes a reserved owner so), which is why admission keeps a target named exactly as its service
+     * reserves it, whatever the caller's scope; one written otherwise that is the caller's own place, after such a
+     * resolver too, is none (`TenantPolicy.targetOf`, #7564).
      */
     @InternalWowApi
     fun elsewhereFor(caller: Caller): TargetScope? =

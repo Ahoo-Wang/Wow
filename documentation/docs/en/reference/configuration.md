@@ -7,7 +7,7 @@ description: "Every key of the host's wow.* configuration, its type, default and
 
 # Configuration Keys
 
-Every key of the `wow.*` configuration a Spring Boot host reads, 288 in all, generated from the host's configuration metadata ([`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)). Spring Boot binds them relaxed: `max-concurrent`, `maxConcurrent` and `MAX_CONCURRENT` are one key. A `wow.*` key that no property of the host or of a module on the class path names refuses the node's start, pointing at the migration guide's page of the keys of earlier versions. So does an environment variable under a Wow group (`WOW_KAFKA_…`: the first word of a key), read as Spring maps it; give a variable of your own a name outside these groups. A key below a map takes the map's key in brackets when it holds a dot: `wow.aggregates.[shop.cart].tenant`; each map's own keys are listed below it, its entry written `<name>` or `[<context>.<aggregate>]`. [Module Configuration Keys](./module-configuration) lists the keys of the platform services, of wow-cosid and of wow-cocache. The keys are the contract, not the host's property classes, which are Wow's own: an application reads a key through Spring's `Environment`, `@Value` or a `Binder`.
+Every key of the `wow.*` configuration a Spring Boot host reads, 289 in all, generated from the host's configuration metadata ([`spring-configuration-metadata.json`](https://github.com/Ahoo-Wang/Wow/blob/main/host/spring-boot/src/main/resources/META-INF/spring-configuration-metadata.json)). Spring Boot binds them relaxed: `max-concurrent`, `maxConcurrent` and `MAX_CONCURRENT` are one key. A `wow.*` key that no property of the host or of a module on the class path names refuses the node's start, pointing at the migration guide's page of the keys of earlier versions. So does an environment variable under a Wow group (`WOW_KAFKA_…`: the first word of a key), read as Spring maps it; give a variable of your own a name outside these groups. A key below a map takes the map's key in brackets when it holds a dot: `wow.aggregates.[shop.cart].tenant`; each map's own keys are listed below it, its entry written `<name>` or `[<context>.<aggregate>]`. [Module Configuration Keys](./module-configuration) lists the keys of the platform services, of wow-cosid and of wow-cocache. The keys are the contract, not the host's property classes, which are Wow's own: an application reads a key through Spring's `Environment`, `@Value` or a `Binder`.
 
 ## `wow`
 
@@ -75,6 +75,7 @@ The settings of ClickHouse: the connection the Sink and the dataset backend shar
 | `wow.clickhouse.database` | `String` | `default` | The database of the Sink's tables and of a dataset whose table names none. |
 | `wow.clickhouse.ddl` | `Ddl` |  | How the Sink manages its tables: auto creates what is missing, _state's computed columns included, then validates; validate creates nothing and refuses a table that is missing, is not of the Sink's format (its comment's wow-sink-format:1), has other columns or lacks a computed column; none creates and checks nothing. wow.ddl when not set. |
 | `wow.clickhouse.endpoint` | `String` |  | The ClickHouse server's HTTP endpoint, such as http://localhost:8123: the Sink and the datasets open a client of it and its credentials, unless the application has a ClickHouse Client bean, which they use. |
+| `wow.clickhouse.operation-timeout` | `Duration` | `PT30S` | How long each call of a ClickHouse client Wow builds may wait to connect, borrow a connection or read a reply (socket_timeout, connection_timeout and connection_request_timeout): a server that stops answering fails its callers instead of blocking them forever. |
 | `wow.clickhouse.password` | `String` | `""` | The password to sign in with. |
 | `wow.clickhouse.query.enabled` | `Boolean` | `true` | Whether the datasets are served over ClickHouse when the endpoint is set or the application has a ClickHouse client. |
 | `wow.clickhouse.query.metadata-ttl` | `Duration` | `PT1M` | How long a dataset table's columns and engine are reused before system.columns is read again. |
@@ -100,7 +101,7 @@ How the nodes of a service share the partitions of each context's log, and forwa
 | `wow.cluster.max-in-flight-per-node` | `Integer` | `1024` | The forwards one node may have outstanding with another; one more is refused busy (`wow.command.busy`), not run here. |
 | `wow.cluster.member-ttl` | `Duration` | `PT10S` | How long a node stays a member of the cluster after its last heartbeat. |
 | `wow.cluster.reconcile-interval` | `Duration` | `PT1S` | How often a node compares the partitions it holds with those it should hold; a change of the members it notices reconciles at once. |
-| `wow.cluster.reconcile-timeout` | `Duration` | `PT1M` | How long one reconcile may go without finishing a step for a partition before the node takes itself as stuck: it leaves the members and gives up its leases until the reconcile moves again, so the other nodes take the partitions it cannot run. Longer than `drain-timeout` and than `lease-ttl`, or the node does not start. One still running after `wow.health.liveness.stall-timeout` fails the node's liveness. |
+| `wow.cluster.reconcile-timeout` | `Duration` | `PT1M` | How long one reconcile may go without finishing a step for a partition before the node takes itself as stuck: it leaves the members and gives up its leases until the reconcile moves again, so the other nodes take the partitions it cannot run. Longer than `drain-timeout` and than `lease-ttl`, or the node does not start. One finishing no step for `wow.health.liveness.stall-timeout` fails the node's liveness. |
 | `wow.cluster.renew-interval` | `Duration` | `PT3S` | How often a node renews its leases; less than half of `lease-ttl`, or every lease is lost between rounds. |
 | `wow.cluster.route-refresh-interval` | `Duration` | `PT1S` | How often the route table is read from the leases and members; a failed forward refreshes it at once. |
 
@@ -189,7 +190,7 @@ Whether the node is stuck, so a restart helps; a storage outage never fails it.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `wow.health.liveness.stall-timeout` | `Duration` | `PT3M` | How long the node's dispatcher or its backends' driver threads may not tick, one reconcile not end (in a start, finish no step), or commands in flight not finish while every log answers, before the node is not live; longer than `wow.cluster.reconcile-timeout`, so a stuck node leaves the members before it restarts. |
+| `wow.health.liveness.stall-timeout` | `Duration` | `PT3M` | How long the node's dispatcher or its backends' driver threads may not tick, one reconcile finish no step for a partition, or commands in flight not finish while every log answers, before the node is not live; longer than `wow.cluster.reconcile-timeout`, so a stuck node leaves the members before it restarts. |
 
 ## `wow.health.ownership`
 
@@ -674,7 +675,7 @@ How the node's subscriptions run, retry their failures and park what keeps faili
 | --- | --- | --- | --- |
 | `wow.subscription.checkpoint-interval` | `Duration` | `PT1S` | How often each subscription saves its checkpoint; a stop saves it too. |
 | `wow.subscription.max-catch-ups` | `Integer` | `2` | The partitions the node catches up at once, all its subscriptions together; 0 for no bound. A partition whose subscriptions start behind the head by more than 512 entries (a history migrate-data imported, a long stop) waits for one before it reads, so the node keeps its store for its commands while it catches up; one behind by less, as a hand-over leaves it, reads at once. More do not catch up sooner on one store, and raise the latency of the commands meanwhile. |
-| `wow.subscription.max-in-flight` | `Integer` | `1024` | The entries one subscription may hold in one partition between its checkpoint and the last entry it took: it bounds both memory and what a crash replays. |
+| `wow.subscription.max-in-flight` | `Integer` | `1024` | The live entries one subscription may hold in one partition between its checkpoint and the last entry it took, bounding what a crash replays, and the separate cap on concurrent automatic or requested parked retries in that partition (each streaming its aggregate's entries in a bounded 512-entry window, not its whole history). |
 | `wow.subscription.stop-timeout` | `Duration` | `PT10S` | How long a stop waits for the handlers in flight before abandoning them; an abandoned entry is handled again after the restart. |
 
 ## `wow.subscription.backpressure`

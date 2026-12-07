@@ -23,6 +23,16 @@ class KafkaOptionsTest {
         valueSemantics(KafkaOptions("k:9092"), KafkaOptions("k:9092"), KafkaOptions("k:9093"))
     }
 
+    @Test
+    fun `toString should print property keys only, never secret property values`() {
+        val secret = "s3cret-jaas-password"
+        val jaas = "org.apache.kafka.common.security.plain.PlainLoginModule password=\"$secret\";"
+        val options = KafkaOptions("k:9092", mapOf("sasl.jaas.config" to jaas))
+        options.toString().assert()
+            .contains("k:9092", "sasl.jaas.config")
+            .doesNotContain(secret)
+    }
+
     private fun valueSemantics(value: Any, same: Any, other: Any) {
         (value == value).assert().isTrue()
         (value == same).assert().isTrue()

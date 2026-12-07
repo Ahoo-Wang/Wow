@@ -22,10 +22,12 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.fastOptions
+import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.subscription.LogSource
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.RunHandled
+import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionWorker
@@ -37,6 +39,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.state.StateEventPayload
+import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
@@ -109,6 +112,23 @@ class TopicVersionGapTest : TopicSubscriptionsFixtures() {
             topics.publish(orderRecord("o-1", 4))
             eventually { checkpoint("o-1") == offsetOf("o-1", 4) + 1 }
             handled.versionsOf("o-1").assert().containsExactly(1)
+        }
+
+    @Test
+    fun `a classifier that throws an error at a gap's park should be no opinion, the aggregate parked there`(): Unit =
+        runBlocking {
+            val fatals = NodeFatals("node-1")
+            val throwing = RuntimeFailures.of(listOf(FailureClassifier { throw NotImplementedError("TODO") }))
+            start("node-1", classification = throwing, fatals = fatals)
+            topics.publish(orderRecord("o-1", 1), orderRecord("o-1", 3))
+            eventually { ledger.parked(BOARD_ID, order("o-1")) != null || fatals.endedLoop != null }
+            fatals.endedLoop.assert().isNull()
+            ledger.parked(BOARD_ID, order("o-1"))!!.fromVersion.assert().isEqualTo(2)
+            // Another aggregate of the same partition is still handled.
+            val other = (2..200).map { "o-$it" }.first { partitionOf(it) == partitionOf("o-1") }
+            topics.publish(orderRecord(other, 1))
+            eventually { handled.versionsOf(other).isNotEmpty() }
+            fatals.endedLoop.assert().isNull()
         }
 
     @Test

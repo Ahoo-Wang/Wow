@@ -11,7 +11,11 @@
  * limitations under the License.
  */
 
-import { toIdentifier, upperSnakeCase } from '../naming/naming';
+import {
+  LANGUAGE_CALLED_MEMBERS,
+  toIdentifier,
+  upperSnakeCase,
+} from '../naming/naming';
 import {
   type JsonSchema,
   type ManifestAggregate,
@@ -69,8 +73,15 @@ const LIFECYCLE_COMMANDS: ReadonlySet<string> = new Set([
   'wow.lifecycle.TransferSpace',
 ]);
 
-/** The members of a generated command client its commands' methods never take. */
-const COMMAND_CLIENT_MEMBERS = ['commands', 'constructor', 'then'];
+/**
+ * The members of a generated command client its commands' methods never take:
+ * its own, and those the language calls on it (`LANGUAGE_CALLED_MEMBERS`).
+ */
+export const COMMAND_CLIENT_MEMBERS = [
+  'commands',
+  'constructor',
+  ...LANGUAGE_CALLED_MEMBERS,
+];
 
 /**
  * The method of a command named `method` by its name, apart from every name

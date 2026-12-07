@@ -92,4 +92,23 @@ class ViewStoreDevelopmentCallersTest {
         }
         ViewStoreRoles.RESERVED.assert().containsExactlyInAnyOrder(ViewStoreRoles.SHARED, ViewStoreRoles.SYSTEM)
     }
+
+    /**
+     * The resolver asks the rule admission decides with (`ReservedTargets.reserves`, #7564): a reserved owner is the same
+     * whether or not the header writes the tenant that is the caller's own, and a tenant of another is the reserved one
+     * only as named.
+     */
+    @Test
+    fun `a reserved owner should become the caller's owner whether or not its own tenant is written (#7564)`() {
+        val shared = """tenant="${Caller.DEFAULT_TENANT}", owner="(shared)""""
+        resolve(USER to "bob", OWNER to "bob", WowHeaders.SCOPE to shared).scope.assert()
+            .isEqualTo(Scope(ownerId = ViewStoreContext.SHARED_OWNER_ID))
+        resolve(USER to "admin", OWNER to "admin", TENANT to "(platform)", WowHeaders.SCOPE to """owner="(system)"""")
+            .scope.assert().isEqualTo(Scope(ownerId = ViewStoreContext.SYSTEM_OWNER_ID))
+        // The caller's own place, written in full: its own owner, which is (shared) already.
+        resolve(USER to "viewer", OWNER to "(shared)", WowHeaders.SCOPE to shared).scope.assert()
+            .isEqualTo(Scope(ownerId = ViewStoreContext.SHARED_OWNER_ID))
+        resolve(USER to "alice", OWNER to "alice", WowHeaders.SCOPE to """tenant="t2", owner="(shared)"""").scope
+            .assert().isEqualTo(Scope("alice"))
+    }
 }

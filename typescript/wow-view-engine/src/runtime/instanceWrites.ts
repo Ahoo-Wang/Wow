@@ -103,7 +103,7 @@ export class InstanceWrites {
     instanceId: string,
   ): Promise<ViewInstance> {
     const { store, ledger, maxDashboardPanels: max } = this.host;
-    const { revision, definitionId, runtime } = await this.locate(
+    const { revision, definitionId, scope, runtime } = await this.locate(
       boardId,
       'save',
     );
@@ -139,6 +139,9 @@ export class InstanceWrites {
         addedPanel: added.id,
       },
       undefined,
+      // The board's own scope: the save goes out through no runtime, and a
+      // system board's rule is asked of it like any other (#8071).
+      { scope },
     )) as ViewInstance;
   }
 

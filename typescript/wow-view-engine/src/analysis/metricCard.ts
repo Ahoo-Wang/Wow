@@ -509,10 +509,10 @@ function lastPeriod(
 
 /**
  * The last period measured against the same period a year earlier (D90)
- * rather than the one before: the year-ago value is the hidden metric Wow
- * computed on the headline's row (`cardLineMetrics`). A row without it —
- * the source does not compute it, or the rows ran before the card asked —
- * has nothing to measure against.
+ * rather than the one before (`cardLineMetrics`). Over row-currency money
+ * (`companionAliases`), `PREVIOUS` counts the year-ago bucket's currencies
+ * without naming which currency it was, so no change is computed (`null`,
+ * #8010).
  */
 function yearAgo(
   metric: string,
@@ -526,15 +526,12 @@ function yearAgo(
   delete period.unmatched;
   const alias = yearAgoAlias(metric);
   const value = orNull(measure(row, metric));
-  // Money whose currency each record holds: the year-ago bucket's own
-  // currencies come beside it (`cardLineMetrics`). Several are no amount,
-  // and without them there is nothing checked to measure against.
   const counted = previousCompanion(alias);
   const money = companionAliases(metric).count in row;
   const was =
     !(alias in row) || (money && !(counted in row))
       ? undefined
-      : money && Number(row[counted]) > 1
+      : money
         ? null
         : orNull(measure(row, alias));
   return {
@@ -639,35 +636,38 @@ function summed(
 ): RecordData {
   const row: RecordData = {};
   const read = rowReader(config);
-  const metricOf = (alias: string) =>
-    config.metrics.find(metric => metric.alias === alias);
   const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
+  const metricOf = (alias: string) => byAlias.get(alias);
   // In declaration order, so a ratio reads operands already summed.
   for (const metric of config.metrics) {
     if (isAdditiveMetric(metric)) {
-      if (currenciesAcross(metric.alias, config, rows)) {
+      const inReach = rows.filter(
+        bucket => !outAt(bucket).includes(metric.alias),
+      );
+      const measured = inReach.filter(
+        bucket => typeof bucket[metric.alias] === 'number',
+      );
+      if (currenciesAcross(metric.alias, config, measured)) {
         row[metric.alias] = null;
         continue;
       }
-      row[metric.alias] = rows.reduce<number | null>((sum, bucket) => {
-        if (outAt(bucket).includes(metric.alias)) return sum;
+      const total = inReach.reduce<number | null>((sum, bucket) => {
         const value = read(bucket, metric.alias);
         return sum === null || value === UNMEASURED ? null : sum + value;
       }, 0);
-      // The one currency its buckets are in, as far as anybody could read
-      // them (a bucket nobody could read says nothing), written beside it
-      // as the source writes it beside a row (`currencyCompanions`): what
-      // tells a difference from another amount (`apartIn`) and a metric
-      // computed from it (below) that the two are apart.
-      const companion = companionAliases(metric.alias);
-      const currency = joinCurrencies(
-        rows
-          .map(bucket => companionReading(bucket, companion))
-          .filter(reading => reading !== undefined),
-      );
-      if (currency?.type === 'one') {
-        row[companion.count] = 1;
-        row[companion.code] = currency.code;
+      row[metric.alias] = total;
+      if (total !== null) {
+        // Same in-reach measured buckets `currenciesAcross` checked above.
+        const companion = companionAliases(metric.alias);
+        const currency = joinCurrencies(
+          measured
+            .map(bucket => companionReading(bucket, companion))
+            .filter(reading => reading !== undefined),
+        );
+        if (currency?.type === 'one') {
+          row[companion.count] = 1;
+          row[companion.code] = currency.code;
+        }
       }
     } else if (
       metric.type === AggregationMetricTypes.DERIVED &&
@@ -677,9 +677,9 @@ function summed(
       // — it is no amount, as a row the source answered is not (`settleRow`).
       row[metric.alias] =
         joinCurrencies(
-          derivedOperands(metric, byAlias)
-            .map(alias => companionReading(row, companionAliases(alias)))
-            .filter(reading => reading !== undefined),
+          derivedOperands(metric, byAlias).map(alias =>
+            companionReading(row, companionAliases(alias)),
+          ),
         )?.type === 'mixed'
           ? null
           : evaluate(metric.expression, row);

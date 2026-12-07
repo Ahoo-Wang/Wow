@@ -18,10 +18,13 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
+import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
+import me.ahoo.wow.spi.subscription.FailureClassifier
+import me.ahoo.wow.spi.subscription.FailureDescriber
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -101,6 +104,56 @@ class MaintenanceSkipsTest {
             skips.parked(type.ref("tenant", "p-%06d".format(MANY - 1))).assert().isTrue()
             skips.parked(type.ref("tenant", "q")).assert().isFalse()
         }
+
+    /** The skips of [work] whose application classifier throws [thrown] for every failure it is asked of. */
+    private fun skipsClassifiedBy(thrown: Throwable) = MaintenanceSkips(
+        "office",
+        Work.ACCESS_WALK,
+        { of -> SkipLedger(ledger, 4).takeIf { of == type } },
+        RuntimeFailures.of(listOf(FailureClassifier { throw thrown })),
+    )
+
+    @Test
+    fun `a classifier that throws an exception should be no opinion, the work's own failure the one thrown`(): Unit =
+        runBlocking {
+            val skips = skipsClassifiedBy(UnsupportedOperationException("the classifier is broken"))
+            val ref = type.ref("tenant", "a")
+            val attempted = runCatching { skips.attempt(ref) { throw StorageUnavailableException("down") } }
+            attempted.exceptionOrNull().assert().isInstanceOf(StorageUnavailableException::class.java)
+            ledger.park(ParkedAggregate(parked, ref, 0, 1, "skipped", 1))
+            val retried = runCatching { skips.retry(ref) { throw StorageUnavailableException("down") } }
+            retried.exceptionOrNull().assert().isInstanceOf(StorageUnavailableException::class.java)
+            // A value refused for good is still unrecoverable by the rest: the aggregate is skipped.
+            skips.attempt(type.ref("tenant", "b")) { throw StorageRefusedException("refused") }.assert().isFalse()
+            ledger.isParked(parked, type.ref("tenant", "b")).assert().isTrue()
+        }
+
+    @Test
+    fun `a classifier that throws an error should be no opinion, never ending the work's loop`(): Unit = runBlocking {
+        listOf(NotImplementedError("TODO"), StackOverflowError("deep")).forEach { error ->
+            val skips = skipsClassifiedBy(error)
+            val ref = type.ref("tenant", "e-${error.javaClass.simpleName}")
+            val attempted = runCatching { skips.attempt(ref) { throw StorageUnavailableException("down") } }
+            attempted.exceptionOrNull().assert().describedAs(error.javaClass.name)
+                .isInstanceOf(StorageUnavailableException::class.java)
+            skips.attempt(ref) { throw StorageRefusedException("refused") }.assert()
+                .describedAs(error.javaClass.name).isFalse()
+        }
+    }
+
+    @Test
+    fun `a describer that throws an error should describe nothing, the aggregate still skipped`(): Unit = runBlocking {
+        val skips = MaintenanceSkips(
+            "office",
+            Work.ACCESS_WALK,
+            { of -> SkipLedger(ledger, 4).takeIf { of == type } },
+            RuntimeFailures.of(describers = listOf(FailureDescriber { throw NotImplementedError("TODO") })),
+        )
+        val ref = type.ref("tenant", "a")
+        skips.attempt(ref) { throw StorageRefusedException("refused") }.assert().isFalse()
+        ledger.parked(parked, ref)?.reason.assert()
+            .isEqualTo("It failed: me.ahoo.wow.spi.StorageRefusedException")
+    }
 
     private companion object {
         /** More than the entries a run lists, a page past them. */

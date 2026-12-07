@@ -170,10 +170,17 @@ internal class ServiceCommandAdmission(
      *
      * A record no relaying node marked (the service's own topic-routed command, a saga's, a timer's, a producer's, an
      * older relaying node's) is not authorized here, whatever caller it carries; neither is a marked one with no
-     * caller, which is no caller's request. A command with no caller is admitted: null.
+     * caller, which is no caller's request. A command with no caller is admitted: null. A caller [Caller] itself
+     * refuses (a blank tenant or subject, a service with no subject) is the sender's mistake, refused with
+     * [FrameworkCodes.COMMAND_MALFORMED] and its own message, as the command's build refuses it (#8089).
      */
     suspend fun callerRefusalOf(model: AggregateModel<*>, type: CommandType, wire: CommandWire): CallerRefusal? {
-        val caller = wire.caller?.caller() ?: return null
+        val caller = try {
+            wire.caller?.caller()
+        } catch (refused: IllegalArgumentException) {
+            val message = refused.message ?: "Its caller is refused."
+            return CallerRefusal(ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, message))
+        } ?: return null
         if (wire.relayed) {
             // The port's refusals of the caller before admission, in its order (Authenticator, #7786).
             (Caller.reservedSubjectRefusal(caller) ?: platformRoles.refusalOf(caller))?.let {

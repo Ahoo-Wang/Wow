@@ -36,7 +36,9 @@ wow:
 
 `wow.clickhouse.username`（`default`）和 `password` 用于登录，`wow.clickhouse.database`（`default`）存放这些表。Sink 写入 Manifest 发布的每个聚合。只要有客户端，数据集就会提供服务，除非设置 `wow.clickhouse.query.enabled: false`。
 
-Sink 和数据集按同一条规则取得客户端：应用有 ClickHouse `Client` bean 时用它，Wow 从不关闭它；否则各自用这些设置打开一个客户端，并随节点关闭。开启了 Sink 却两者都没有时，启动失败，并指出这两种方式。想共用一个客户端，或自己也要用 ClickHouse 的应用，把客户端声明为 bean：用 Spring 的 `Binder` 绑定 `wow.clickhouse`，用 `ClickHouseClients.of` 构建客户端，并随自己的上下文关闭它。分析目录服务为读取数据仓库就是这样做的；它的客户端不会开启 Sink：
+Wow 构建的每个客户端都用 `wow.clickhouse.operation-timeout`（默认 30 秒，与其他存储的操作超时一致；零、负值或超过 `Int.MAX_VALUE` 毫秒会拒绝启动并指出该配置键）设置 TCP 连接、连接池借用与套接字读写超时（`connection_timeout`、`connection_request_timeout` 与 `socket_timeout`）。否则 client-v2 默认 `socket_timeout` 为 `0`（无上限），停止应答的 ClickHouse 会让 Sink 写入和数据集查询超过自身超时仍一直阻塞。带有预算的数据集查询还会按 `max_execution_time` 再加 1 秒设置单次请求的网络超时，使存活的服务器先返回 `TIMEOUT_EXCEEDED`，而静默的服务器在接近查询预算时即失败，而不必等到 `operation-timeout`。
+
+Sink 和数据集按同一条规则取得客户端：应用有 ClickHouse `Client` bean 时用它，Wow 从不关闭它；否则各自用这些设置打开一个客户端，并随节点关闭。开启了 Sink 却两者都没有时，启动失败，并指出这两种方式。若应用直接用 `Client.Builder()` 声明自己的 `Client` bean，必须自行设置 `setSocketTimeout`、`setConnectTimeout` 与 `setConnectionRequestTimeout`（或通过 `ClickHouseClients.of(settings)` 构建，它会按 `wow.clickhouse.operation-timeout` 一并设置这三项）。想共用一个客户端，或自己也要用 ClickHouse 的应用，把客户端声明为 bean：用 Spring 的 `Binder` 绑定 `wow.clickhouse`，用 `ClickHouseClients.of` 构建客户端，并随自己的上下文关闭它。分析目录服务为读取数据仓库就是这样做的；它的客户端不会开启 Sink：
 
 <!-- sample: platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/AnalyticsCatalogConfiguration.kt#shared-client -->
 

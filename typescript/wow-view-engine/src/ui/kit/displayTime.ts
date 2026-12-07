@@ -25,8 +25,17 @@ import {
   type AggregationDateUnitName,
   type EpochTimeUnit,
 } from '../../model/index.js';
-import { readInstant } from '../../filter/index.js';
+import { readInstant, resolveDateTimeRange } from '../../filter/index.js';
+import { isValidTimeZone } from '../../filter/time.js';
 import type { DisplayContext, DisplayField } from './display.js';
+
+/**
+ * Module-internal tag on `Surface`'s `display` object carrying the reactive
+ * current calendar year (`useCalendarYear`): keeps `tableTime` in sync with
+ * `Surface` under the React Compiler without a render-time `clock.now()`
+ * read (#8206).
+ */
+export const CURRENT_YEAR = Symbol('currentYear');
 
 /**
  * A time and the zone to show it in. An instant shows in `timeZone`. A
@@ -82,9 +91,10 @@ export function tableTime(
     return undefined;
   const time = readTime(value, context.timeZone, field.timeUnit);
   if (!time || time.dayOnly) return undefined;
-  const now = context.clock?.now() ?? new Date();
-  const thisYear =
-    yearOf(time.date, time.timeZone) === yearOf(now, context.timeZone);
+  const currentYear =
+    (context as { [CURRENT_YEAR]?: string })[CURRENT_YEAR] ??
+    yearOf(context.clock?.now() ?? new Date(), context.timeZone);
+  const thisYear = yearOf(time.date, time.timeZone) === currentYear;
   const seconds = field.timePrecision === 'second';
   if (writesNumeric(context.locale)) {
     const parts = numericParts(time.date, time.timeZone);
@@ -104,8 +114,28 @@ export function tableTime(
 }
 
 /** The Gregorian year of a moment on a clock. */
-function yearOf(date: Date, timeZone: string | undefined): string {
+export function yearOf(date: Date, timeZone: string | undefined): string {
   return format(date, 'en-US', gregorianYear(timeZone));
+}
+
+/**
+ * Milliseconds from `now` until the start of the next local calendar day or
+ * year in `timeZone` (the host's zone when omitted or invalid).
+ */
+export function msUntilNext(
+  unit: 'day' | 'year',
+  now: Date,
+  timeZone: string | undefined,
+): number {
+  const zone =
+    timeZone && isValidTimeZone(timeZone)
+      ? timeZone
+      : Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const preset = unit === 'day' ? 'tomorrow' : 'nextYear';
+  const next = Date.parse(
+    resolveDateTimeRange({ type: 'preset', preset }, now, zone).from,
+  );
+  return Math.max(1, next - now.getTime());
 }
 
 /**
@@ -172,10 +202,12 @@ export function isoDay(date: Date, context: DisplayContext): string {
  */
 export function readingTime(
   at: Date,
-  now: Date,
+  now: Date | string,
   context: DisplayContext,
 ): string {
-  const today = isoDay(at, context) === isoDay(now, context);
+  const today =
+    isoDay(at, context) ===
+    (typeof now === 'string' ? now : isoDay(now, context));
   return format(at, context.locale, {
     ...(today ? {} : { dateStyle: 'medium' }),
     timeStyle: 'short',

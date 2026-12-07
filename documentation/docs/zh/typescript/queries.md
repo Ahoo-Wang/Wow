@@ -148,7 +148,7 @@ for (;;) {
 }
 ```
 
-客户端不认识的事件（较新的服务可能发送）被跳过，不论它的数据是什么。客户端无法续读的失败，会以它的 `WowProblemError` 让流出错：被截断或连接丢失、续读次数用尽的流，以 `wow.peer.unavailable`（`retry` 为 `new-request`）出错，网络的错误是它的 `cause`，与 Kotlin 客户端的应答一样。服务结束而不允许续读的流（不可续读的 `end`，或出现在没有位置的记录之后、因而无法再请求的可续读 `end`）以说明原因的 `TypeError` 出错，与 Kotlin 客户端的 `IllegalStateException` 一样。续读得到的 `Retry-After` 长于两次重试之间最长的等待（`resume.maxRetryAfterMs`，默认 5 秒）时也是如此，与 Kotlin 客户端的续读一样：不会等它过去。带 `limit` 的流在读到达到它的那条记录时即告完成，不论其后是什么，截断或连接丢失也一样，与 Kotlin 客户端的流一样；在达到 `limit` 之前被截断的流照常续读，续读次数用尽时照常出错。取消读取方（`reader.cancel()`，或提前离开 `for await`）或中止 `signal`，都会让流在任何阶段停下：等待续读的退避结束，正在续读的请求被中止，不再发出任何请求。
+客户端不认识的事件（较新的服务可能发送）被跳过，不论它的数据是什么。客户端无法续读的失败，会以它的 `WowProblemError` 让流出错：被截断或连接丢失、续读次数用尽的流，以 `wow.peer.unavailable`（`retry` 为 `new-request`）出错，网络的错误是它的 `cause`，与 Kotlin 客户端的应答一样。`Content-Type` 不是 `text/event-stream` 的 2xx 回答（例如网关返回了 JSON 或 HTML，或中间层改写了内容类型）不会重试也不会被读成空列表：客户端丢弃其正文并立即以不可重试的 `wow.query.failed`（502）`WowProblemError` 失败，与 Kotlin 客户端一致——流的 `text/event-stream` 内容类型必须到达客户端。服务结束而不允许续读的流（不可续读的 `end`，或出现在没有位置的记录之后、因而无法再请求的可续读 `end`）以说明原因的 `TypeError` 出错，与 Kotlin 客户端的 `IllegalStateException` 一样。续读得到的 `Retry-After` 长于两次重试之间最长的等待（`resume.maxRetryAfterMs`，默认 5 秒）时也是如此，与 Kotlin 客户端的续读一样：不会等它过去。带 `limit` 的流在读到达到它的那条记录时即告完成，不论其后是什么，截断或连接丢失也一样，与 Kotlin 客户端的流一样；在达到 `limit` 之前被截断的流照常续读，续读次数用尽时照常出错。取消读取方（`reader.cancel()`，或提前离开 `for await`）或中止 `signal`，都会让流在任何阶段停下：等待续读的退避结束，正在续读的请求被中止，不再发出任何请求。
 
 ## 查询事件流 {#query-event-streams}
 

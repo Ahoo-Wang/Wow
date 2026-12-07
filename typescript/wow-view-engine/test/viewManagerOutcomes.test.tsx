@@ -34,6 +34,7 @@ import {
   handle,
   instances,
   manage,
+  renameTo,
   row,
   rows,
   setup,
@@ -41,19 +42,6 @@ import {
 import { landed } from './fixtures/writes.js';
 
 afterEach(cleanup);
-
-/**
- * Types a new title into the rename field that is open on 'Mine' and
- * presses ✓. A new one: an unchanged title is no rename and writes nothing.
- */
-function renameTo(title: string) {
-  fireEvent.change(within(row('Mine')).getByLabelText(/^Rename /), {
-    target: { value: title },
-  });
-  fireEvent.click(
-    within(row(title)).getByRole('button', { name: 'Save the title' }),
-  );
-}
 
 describe('ViewManager outcomes', () => {
   it('offers a way out of a conflict under the row that caused it', async () => {

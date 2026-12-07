@@ -29,13 +29,10 @@ import {
   systemInstanceId,
   type AnyViewRuntime,
   type ViewInstance,
-  type ViewPermissions,
 } from '../src/index.js';
-import { useSaveCommands, useViewRuntime } from '../src/react/index.js';
 import { MessagesProvider, zhCN } from '../src/ui/index.js';
 import { DataWorkbench } from '../src/ui/DataWorkbench.js';
 import type { SaveActionsProps } from '../src/ui/workbench/SaveActions.js';
-import { ViewHeader } from '../src/ui/workbench/ViewHeader.js';
 import { ViewSurface } from '../src/ui/kit/ViewSurface.js';
 import {
   WriteOutcome,
@@ -44,7 +41,6 @@ import {
 } from '../src/ui/workbench/WriteOutcome.js';
 import {
   deferred,
-  editApplied,
   ordersDefinition,
   recordConfig,
   testSource,
@@ -56,67 +52,17 @@ import {
   setup as workbenchSetup,
 } from './fixtures/ui.js';
 import { landed, tracked } from './fixtures/writes.js';
+import {
+  Harness,
+  clickWhenEnabled,
+  conflicted,
+  editIt,
+  open,
+  permitting,
+  setup,
+} from './fixtures/saveActions.js';
 
 afterEach(cleanup);
-
-function permitting(
-  overrides: Partial<ViewPermissions> = {},
-): () => ViewPermissions {
-  return () => ({
-    createPersonal: true,
-    createShared: true,
-    reorder: true,
-    setDefault: true,
-    instance: () => ({ save: true, rename: true, delete: true }),
-    ...overrides,
-  });
-}
-
-function setup(permissions = permitting()) {
-  const store = tracked(
-    new MemoryViewStore({ instances: [mine], permissions }),
-  );
-  const engine = new ViewEngine({
-    resources: resourcesOf([ordersDefinition()], () => testSource()),
-    store,
-  });
-  return { engine, store };
-}
-
-function Harness({
-  engine,
-  runtime,
-}: {
-  engine: ViewEngine;
-  runtime: AnyViewRuntime;
-}) {
-  const state = useViewRuntime(runtime);
-  const commands = useSaveCommands(engine, runtime);
-  return (
-    <ViewSurface>
-      <ViewHeader state={state} kind="record" commands={commands} />
-    </ViewSurface>
-  );
-}
-
-/** One open view with its header on screen, ready to be edited and saved. */
-async function open(
-  instanceId = 'orders-1',
-  permissions = permitting(),
-): Promise<{
-  engine: ViewEngine;
-  store: MemoryViewStore;
-  runtime: AnyViewRuntime;
-}> {
-  const { engine, store } = setup(permissions);
-  const runtime = await engine.open(instanceId);
-  render(<Harness engine={engine} runtime={runtime} />);
-  return { engine, store, runtime };
-}
-
-/** An edit the user made and applied, so there is something to save. */
-const editIt = (runtime: AnyViewRuntime, pageSize = 25) =>
-  act(() => editApplied(runtime, { pageSize }));
 
 /** Compile-time key equality: `true` only when both sides name the same set. */
 type SameKeys<A, B> = [A] extends [B]
@@ -650,32 +596,6 @@ describe('the save-as dialog', () => {
 });
 
 describe('WriteOutcome', () => {
-  /**
-   * An outcome reaches the screen one render before the command's own
-   * `pending` clears — the runtime's write lands first, the progress after —
-   * and every button that answers an outcome is disabled while it is set. A
-   * click in that gap hits a disabled button and is swallowed, so a recovery
-   * or a copy waits for the button it is aimed at.
-   */
-  async function clickWhenEnabled(name: string) {
-    const button = screen.getByRole('button', { name });
-    await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
-    fireEvent.click(button);
-    return button;
-  }
-
-  /** Someone else saved the view between opening it and saving it. */
-  async function conflicted() {
-    const opened = await open();
-    await opened.store.save('orders-1', recordConfig({ pageSize: 30 }), '1', {
-      requestId: 'other',
-    });
-    editIt(opened.runtime);
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await screen.findByText('Someone else saved this view first');
-    return opened;
-  }
-
   /**
    * D12 Ⅰ. None of the three is recommended, and they are drawn in the order
    * of what they cost: adopt the server's copy, keep a copy of your own, put

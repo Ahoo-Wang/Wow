@@ -53,6 +53,7 @@ class ClickHouseSinkProvider : SinkProvider {
         ClickHouseClients.USERNAME,
         ClickHouseClients.PASSWORD,
         ClickHouseClients.DATABASE,
+        ClickHouseClients.OPERATION_TIMEOUT,
         DDL,
         ENABLED,
         BATCH_SIZE,
@@ -67,7 +68,7 @@ class ClickHouseSinkProvider : SinkProvider {
     override fun open(config: SinkConfig): StreamSinks {
         val manifest = config.resources.resource(Manifest::class.java, null, config.key)
         val client =
-            ClickHouseClients.clientOf(config.resources, config.key, "The ClickHouse Sink", config.settings::option)
+            ClickHouseClients.clientOf(config.resources, config.settings, "The ClickHouse Sink")
         // Which aggregates an access policy governs, as the host's query engine says: recorded in wow_catalog.
         val governed = GovernedAggregates::class.java.takeIf(config.resources::has)
             ?.let { config.resources.resource(it, null, config.key) }

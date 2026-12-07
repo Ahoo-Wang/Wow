@@ -2083,6 +2083,8 @@ const enCatalogue: {
     'label.panel.save-owned.heading': string;
     'label.panel.save-owned.description': string;
     'label.panel.save-owned.submit': string;
+    'label.held.create.wait': string;
+    'label.held.create.abandon': string;
     'label.panel.save-owned.saved': string;
     'label.panel.copy-shared.heading': string;
     'label.panel.copy-shared.description': string;
@@ -2121,6 +2123,7 @@ const enCatalogue: {
     'label.dashboard.choose': string;
     'label.dashboard.opening': string;
     'label.dashboard.write-conflict': string;
+    'label.dashboard.write-conflict-pending': string;
     'label.dashboard.scope-refused': string;
     'label.dashboard.render-hint': string;
     'label.dashboard.unopenable': string;
@@ -3322,6 +3325,8 @@ const enCatalogue: {
     'view.write.not-pending': string;
     'view.write.in-flight': string;
     'view.write.unknown-pending': string;
+    'view.write.conflict-pending': string;
+    'view.write.rejected-pending': string;
     'view.write.conflict': string;
     'view.write.forbidden': string;
     'view.write.invalid': string;
@@ -3882,6 +3887,9 @@ const enCatalogue: {
     'label.board-pick.of': string;
     'label.board-pick.cancel': string;
     'label.board-pick.added': string;
+    'label.board-pick.conflict': string;
+    'label.board-pick.abandon': string;
+    'label.board-pick.unlisted': string;
     'label.editor.pending': string;
     'label.save.save': string;
     'label.save.apply-and-save': string;
@@ -3924,6 +3932,7 @@ const enCatalogue: {
     'label.conflict.summary.dashboard-one': string;
     'label.conflict.summary.malformed': string;
     'label.unknown.leave': string;
+    'label.held.keep': string;
     'label.unknown.retry': string;
     'label.unknown.hint': string;
     'label.unknown.hint.keeps': string;

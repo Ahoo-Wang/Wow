@@ -103,9 +103,10 @@ class Caller @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
+    // The attributes by their names alone: their values are the principal's roles, policies and claims.
     override fun toString(): String =
-        "Caller(tenantId=$tenantId, scope=$scope, subject=$subject, crossScope=$crossScope, attributes=$attributes, " +
-            "service=$service)"
+        "Caller(tenantId=$tenantId, scope=$scope, subject=$subject, crossScope=$crossScope, " +
+            "attributes=${attributes.keys}, service=$service)"
 
     private fun valueFields(): List<Any?> = listOf(tenantId, scope, subject, crossScope, attributes, service)
 

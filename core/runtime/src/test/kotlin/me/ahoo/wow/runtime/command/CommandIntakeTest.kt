@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeKind
 import me.ahoo.wow.spi.transport.TopicMessage
@@ -111,6 +112,26 @@ class CommandIntakeTest : CommandIntakeFixtures() {
         stock.decided.assert().doesNotContain(broken.id)
         others.map { Partitioner.partitionOf(ITEM.ref(TENANT, "(none):${it.requestId}"), PARTITIONS) }.toSet().size
             .assert().isGreaterThan(1)
+    }
+
+    @Test
+    fun `an application classifier that throws should be no opinion, the failed command parked, the intake going on`():
+        Unit = runBlocking {
+        val node = stockNode(failureClassifiers = listOf(FailureClassifier { throw NotImplementedError("TODO") }))
+        node.start()
+        val ledger = stockBackends.backends(STOCK).ledger
+        val broken = ITEM.ref(TENANT, "broken")
+        reserve("b-1", BREAKING, item = "broken")
+        eventually { ledger.isParked(INTAKE, broken) || node.fatals.endedLoop != null }
+        node.fatals.endedLoop.assert().isNull()
+        // A later command to another item of the same partition is still executed.
+        val partition = Partitioner.partitionOf(broken, PARTITIONS)
+        val other = (1..200).map { "i-$it" }
+            .first { Partitioner.partitionOf(ITEM.ref(TENANT, it), PARTITIONS) == partition }
+        reserve("ok-1", 1, item = other)
+        eventually { "ok-1" in stock.decided }
+        node.fatals.endedLoop.assert().isNull()
+        ledger.isParked(INTAKE, broken).assert().isTrue()
     }
 
     @Test

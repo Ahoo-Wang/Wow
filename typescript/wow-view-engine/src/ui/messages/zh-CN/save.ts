@@ -64,6 +64,7 @@ export const saveZhCN = {
   'label.conflict.summary.dashboard-one': '1 个面板',
   'label.conflict.summary.malformed': '无法读取',
   'label.unknown.leave': '放弃',
+  'label.held.keep': '先不放弃',
   'label.unknown.retry': '重试',
   'label.unknown.hint': '重试会再发同一个请求，不会生效两次。',
   'label.unknown.hint.keeps':

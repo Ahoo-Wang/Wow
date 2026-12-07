@@ -69,7 +69,7 @@ import kotlin.time.TimeSource
  * timeout, which, when it passes, closes the connection and fails the call as transient; the server may still apply
  * the write. Under `ddl: none` the first acquisition and the first heartbeat of a process first make sure of their
  * collection's key ([MongoUniqueKeys]), within the same bound: the listing, and a wait on another call's, take what is
- * left of it.
+ * left of it, and the expiry the call writes still counts from its start.
  *
  * A heartbeat also deletes the member records of its key long expired ([LeaseStore.heartbeat], [ExpiredMembers]):
  * one `deleteMany` on the member key's prefix, at most once per TTL.
@@ -108,6 +108,7 @@ class MongoLeaseStore(
         dispatcher.mongo {
             val deadline = Deadline(ttl)
             leaseKeys.beforeWrite(deadline.of(leases), deadline.left())
+            // Liveness is read after the wait, so a lease that expired meanwhile is taken; the expiry stays the call's.
             val now = clock.millis()
             val takeable = Filters.and(
                 leaseFilter(group, partition),
@@ -126,7 +127,7 @@ class MongoLeaseStore(
                     "\$set",
                     Document(OWNER, literal(owner))
                         .append(EPOCH, Document("\$cond", listOf(stillHeld, "$$EPOCH", nextEpoch)))
-                        .append(EXPIRES_AT, now + ttl.inWholeMilliseconds),
+                        .append(EXPIRES_AT, deadline.expiresAt),
                 ),
             )
             conditionalUpsert { upsert ->
@@ -150,8 +151,10 @@ class MongoLeaseStore(
         }
         return dispatcher.mongo {
             val deadline = Deadline(ttl)
-            val now = clock.millis()
-            val expiresAt = now + ttl.inWholeMilliseconds
+            // No key check comes first: the call's start decides liveness too, as it did. A lease that expires while
+            // the write waits for a connection is still counted live, on the side of keeping it.
+            val now = deadline.startedAt
+            val expiresAt = deadline.expiresAt
             val held = Filters.and(
                 Filters.eq(GROUP, group),
                 Filters.`in`(PARTITION, partitions),
@@ -187,7 +190,7 @@ class MongoLeaseStore(
     ): Member = dispatcher.mongo {
         val deadline = Deadline(ttl)
         memberKeys.beforeWrite(deadline.of(members), deadline.left())
-        val expiresAt = clock.millis() + ttl.inWholeMilliseconds
+        val expiresAt = deadline.expiresAt
         val sorted = groups.toSortedSet()
         conditionalUpsert { upsert ->
             deadline.of(members).updateOne(
@@ -248,12 +251,25 @@ class MongoLeaseStore(
     }
 
     /**
-     * The end of a lease call of [ttl]: [ttl] from now, at most the store's operation timeout. Each round trip of the
-     * call takes what is left of it ([of]), so a call of two round trips, or an upsert tried again, keeps to it too.
+     * The start of a lease call of [ttl] and its end: [ttl] from now, at most the store's operation timeout. Each round
+     * trip of the call takes what is left of it ([of]), so a call of two round trips, or an upsert tried again, keeps
+     * to it too.
+     *
+     * The expiry the call writes, [expiresAt], is counted from the call's start, read here on [clock] once, before
+     * anything the call waits for (the key check under `ddl: none`): a lease or a member record that comes back after
+     * a wait has that much less left, as [LeaseStore] states, and one that comes back after its TTL is expired on
+     * arrival. What decides liveness (an expired lease to take, the caller's own still held) reads the clock after the
+     * wait, so a lease that expired during it is taken.
      */
     private inner class Deadline(ttl: Duration) {
         private val bound = minOf(ttl, operationTimeout)
         private val started: TimeMark = TimeSource.Monotonic.markNow()
+
+        /** The call's start on [clock], read once with [started]. */
+        val startedAt: Long = clock.millis()
+
+        /** The expiry the call writes: [ttl] from its start, whatever it waits for before its write. */
+        val expiresAt: Long = startedAt + ttl.inWholeMilliseconds
 
         /**
          * [collection] whose next operation times out when this deadline passes; a deadline passed leaves it a

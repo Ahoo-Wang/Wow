@@ -21,8 +21,13 @@
  * outcome the row can render.
  */
 
-import { useCallback, useRef, useState } from 'react';
-import type { ViewEngine, WritePayload } from '../../runtime/index.js';
+import { useCallback, useReducer, useRef, useState } from 'react';
+import type {
+  ViewEngine,
+  WritePayload,
+  WriteState,
+} from '../../runtime/index.js';
+import { usePendingWrites } from '../pendingWrites.js';
 import type { ViewListState } from '../useViewList.js';
 import { holdsHandle, mayReplace, settle, strandedHandle } from '../writes.js';
 import { NO_OUTCOMES, withOutcome, type Outcome } from './outcomes.js';
@@ -53,6 +58,13 @@ interface RunnerState extends ManagerTag {
   outcomes: ReadonlyMap<string, Outcome>;
   /** The key of the one write in flight; see `CommandRunner.pending`. */
   pending: string | null;
+  /**
+   * The outcomes raised under the same engine's other definitions, by
+   * definition id. A command under another definition leaves them held
+   * rather than dropping them: their handles stay in the engine, and an
+   * `unknown` among them refuses the next write to its view (#8104).
+   */
+  kept: ReadonlyMap<string, ReadonlyMap<string, Outcome>>;
 }
 
 /** State belonging to no inputs, which is also how other inputs' state reads. */
@@ -61,7 +73,131 @@ const NOTHING_RUN: RunnerState = {
   definitionId: '',
   outcomes: NO_OUTCOMES,
   pending: null,
+  kept: new Map(),
 };
+
+/** What {@link asHeldNow} last drew from a recorded map, and with which key out. */
+interface Drawing {
+  inFlight: string | null;
+  drawn: ReadonlyMap<string, Outcome>;
+}
+
+/**
+ * The last drawing of each recorded map. Recorded maps are never changed in
+ * place — a record makes a new one — and each belongs to one engine (another
+ * engine starts the runner from nothing), so a map drawn again while the
+ * ledger answers the same gives back the same drawing, and the outcomes keep
+ * their identity from one render to the next.
+ */
+const DRAWINGS = new WeakMap<ReadonlyMap<string, Outcome>, Drawing>();
+
+/**
+ * Outcomes with a handle as the ledger holds them now: one whose write the
+ * engine no longer holds was settled through another entrance, and goes; one
+ * whose request another entrance retried meanwhile takes the state the ledger
+ * holds for it — a fresh `unknown` keeps its 重试 and 放弃 on the row that
+ * sent it, a refusal is said as one rather than offered again. An outcome
+ * with no handle (a refusal that never left, a reloaded preference conflict)
+ * is never in the ledger, and is drawn as recorded; so is `inFlight`'s.
+ * `writes` is the ledger's: as a render draws them (`usePendingWrites`),
+ * or as a command asks between renders.
+ */
+function asHeldNow(
+  writes: ReadonlyMap<string, WriteState>,
+  outcomes: ReadonlyMap<string, Outcome>,
+  inFlight: string | null,
+): ReadonlyMap<string, Outcome> {
+  if (outcomes.size === 0) return outcomes;
+  const moved = [...outcomes].filter(
+    ([key, { handle, state }]) =>
+      key !== inFlight && handle && writes.get(state.requestId) !== state,
+  );
+  if (moved.length === 0) return outcomes;
+  const last = DRAWINGS.get(outcomes);
+  if (
+    last?.inFlight === inFlight &&
+    moved.every(
+      ([key, { state }]) =>
+        last.drawn.get(key)?.state === writes.get(state.requestId),
+    )
+  )
+    return last.drawn;
+  const held = new Map(outcomes);
+  for (const [key, outcome] of moved) {
+    const now = writes.get(outcome.state.requestId);
+    if (now) held.set(key, { ...outcome, state: now });
+    else held.delete(key);
+  }
+  DRAWINGS.set(outcomes, { inFlight, drawn: held });
+  return held;
+}
+
+/** The outcomes `state` recorded for the inputs `tag`, wherever it keeps them. */
+function recordedFor(
+  state: RunnerState,
+  tag: ManagerTag,
+): ReadonlyMap<string, Outcome> {
+  if (sameTag(state, tag)) return state.outcomes;
+  return state.engine === tag.engine
+    ? (state.kept.get(tag.definitionId) ?? NO_OUTCOMES)
+    : NO_OUTCOMES;
+}
+
+/**
+ * {@link recordedFor} as it is read — rendered, or asked between renders —
+ * as the ledger holds it now, the current definition's outcomes and the kept
+ * ones alike. Only read: what the runner commits stays what its own commands
+ * recorded, so nothing of the ledger is copied into its state.
+ *
+ * `inFlight` is only ever the key a render draws while its command is out:
+ * that row says what it said when pressed until the answer is recorded. A
+ * conflict choice is settled in the engine before the overwrite or the
+ * reload is sent, and the row would otherwise lose its line, and the pressed
+ * button its focus, while the store answers. What a command decides is
+ * asked with none, against the ledger as it is.
+ */
+function outcomesFor(
+  state: RunnerState,
+  tag: ManagerTag,
+  writes: ReadonlyMap<string, WriteState>,
+  inFlight: string | null = null,
+): ReadonlyMap<string, Outcome> {
+  return asHeldNow(writes, recordedFor(state, tag), inFlight);
+}
+
+/**
+ * `state` with the outcomes of `tag` replaced by `outcomes`, wherever it
+ * keeps them; `null` when they belong to an engine it no longer serves.
+ */
+function withOutcomesFor(
+  state: RunnerState,
+  tag: ManagerTag,
+  outcomes: ReadonlyMap<string, Outcome>,
+): RunnerState | null {
+  if (sameTag(state, tag)) return { ...state, outcomes };
+  if (state.engine !== tag.engine) return null;
+  const kept = new Map(state.kept);
+  if (outcomes.size > 0) kept.set(tag.definitionId, outcomes);
+  else kept.delete(tag.definitionId);
+  return { ...state, kept };
+}
+
+/**
+ * `state` tagged with `tag`: the outcomes it held go to `kept`, and those
+ * kept for `tag` come back. A new engine starts from nothing.
+ */
+function retagged(state: RunnerState, tag: ManagerTag): RunnerState {
+  if (sameTag(state, tag)) return state;
+  if (state.engine !== tag.engine)
+    return { ...NOTHING_RUN, ...tag, kept: new Map() };
+  const kept = new Map(state.kept);
+  if (state.outcomes.size > 0) kept.set(state.definitionId, state.outcomes);
+  else kept.delete(state.definitionId);
+  // As recorded: they are read as the ledger holds them (`outcomesFor`).
+  const outcomes = kept.get(tag.definitionId) ?? NO_OUTCOMES;
+  kept.delete(tag.definitionId);
+  return { ...tag, outcomes, pending: null, kept };
+}
 
 /**
  * What a command tells the runner about itself, beyond what it writes.
@@ -108,12 +244,12 @@ interface CommandRunner {
   /** The key of the write in flight, or null. */
   pending: string | null;
   /**
-   * The outcome a command would be landing on, or null when the state on
-   * hand was raised under other inputs and says nothing about this key. It is
-   * read between renders, so a queued command sees what the one ahead of it
-   * recorded.
+   * Whether the outcome under `key` is still `state` as the ledger holds it
+   * now, for a press that acts on what a row drew; on any other it draws the
+   * row again. A handler's check, run after the render: a render calls it
+   * never, and draws `outcomes` instead (#8104).
    */
-  held(key: string): Outcome | null;
+  drawnIsHeld(key: string, state: WriteState): boolean;
   /** Records an outcome under a key, or drops the one it holds. */
   record(key: string, outcome: Outcome | null): void;
   /** Whether something raised elsewhere was raised under these same inputs. */
@@ -145,9 +281,15 @@ export function useCommandRunner(
     [definitionId, engine],
   );
 
-  // State raised under other inputs is about rows this render does not list,
-  // so it reads as nothing rather than being shown against these ones.
-  const own = owns(state) ? state : NOTHING_RUN;
+  // State raised under other inputs is about rows this render does not
+  // list; what it kept for these inputs is shown, with nothing in flight.
+  // Either way the outcomes are drawn as the ledger holds them now.
+  const pending = owns(state) ? state.pending : null;
+  const writes = usePendingWrites(engine);
+  const own = {
+    outcomes: outcomesFor(state, { engine, definitionId }, writes, pending),
+    pending,
+  };
 
   const commit = useCallback((next: RunnerState): void => {
     live.current = next;
@@ -158,21 +300,44 @@ export function useCommandRunner(
     (key: string, outcome: Outcome | null): void => {
       const current = live.current;
       // A completion from inputs the hook has moved on from answers for a
-      // row the list no longer holds; it must not land on the new one.
-      if (!owns(current)) return;
-      const next = withOutcome(current.outcomes, key, outcome);
+      // row the list no longer holds: it lands with those inputs' outcomes,
+      // never on the new rows.
+      const tag = { engine, definitionId };
+      const next = withOutcome(recordedFor(current, tag), key, outcome);
       if (next === null) return;
-      commit({ ...current, outcomes: next });
+      const updated = withOutcomesFor(current, tag, next);
+      if (updated) commit(updated);
     },
-    [commit, owns],
+    [commit, definitionId, engine],
   );
 
   const held = useCallback(
     (key: string): Outcome | null => {
       const current = live.current;
-      return owns(current) ? (current.outcomes.get(key) ?? null) : null;
+      return (
+        outcomesFor(
+          current,
+          { engine, definitionId },
+          engine.pendingWrites(),
+        ).get(key) ?? null
+      );
     },
-    [owns],
+    [definitionId, engine],
+  );
+
+  // A row is drawn from the ledger's snapshot (`usePendingWrites`), but a
+  // press may come between a move and its redraw: another entrance may have
+  // settled its write, or retried it into another answer, since (#8104). A
+  // recovery acts only on the very state the ledger holds for the key now;
+  // on any other it draws the row again.
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const drawnIsHeld = useCallback(
+    (key: string, state: WriteState): boolean => {
+      if (held(key)?.state === state) return true;
+      redraw();
+      return false;
+    },
+    [held],
   );
 
   const execute = useCallback(
@@ -197,14 +362,17 @@ export function useCommandRunner(
           // Already settled, which is the state this wanted it in.
         }
       }
-      // Claiming the slot also tags it: a command under new inputs starts
-      // from nothing rather than inheriting the outcomes of the old ones.
-      const current = live.current;
-      commit(
-        owns(current)
-          ? { ...current, pending: key }
-          : { engine, definitionId, outcomes: NO_OUTCOMES, pending: key },
-      );
+      // What the key recorded for a write the ledger no longer holds goes
+      // before the key is drawn as recorded while this command is out.
+      const gone = recordedFor(live.current, { engine, definitionId }).get(key);
+      if (gone?.handle && !engine.pendingWrites().has(gone.state.requestId))
+        record(key, null);
+      // Claiming the slot also tags it: a command under new inputs keeps
+      // the old ones' outcomes aside and takes up its own (`retagged`).
+      commit({
+        ...retagged(live.current, { engine, definitionId }),
+        pending: key,
+      });
       try {
         await command();
         // It landed: nothing is left to recover, and the list it changed —
@@ -265,7 +433,7 @@ export function useCommandRunner(
     run,
     outcomes: own.outcomes,
     pending: own.pending,
-    held,
+    drawnIsHeld,
     record,
     owns,
   };

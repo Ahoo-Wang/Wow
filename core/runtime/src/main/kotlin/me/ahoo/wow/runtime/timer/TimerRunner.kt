@@ -27,10 +27,12 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
+import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.runtime.CommandBusyException
 import me.ahoo.wow.runtime.cluster.PartitionWork
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.subscription.RuntimeFailures
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
@@ -71,7 +73,7 @@ import kotlin.time.TimeSource
  *   far behind, [me.ahoo.wow.runtime.wait.ResultCodes.SCHEDULE_NOT_DUE]): the timer stays PENDING, due again after
  *   [TimerOptions.retry]'s backoff, until its attempts are spent; its target is then recorded in the failure ledger
  *   under [TimerOptions.PARKED_SUBSCRIPTION] and the timer PARKED, in that order, for an operator to [retry] or [skip].
- *   A ledger that fails to record it leaves the timer PENDING, its last attempt sent again after the backoff;
+ *   A ledger that fails to record it leaves the timer PENDING, its last attempt made again after the backoff;
  * - refused as busy ([me.ahoo.wow.runtime.wait.ResultCodes.BUSY]): backpressure, not a failure:
  *   the timer stays PENDING, due again after [TimerOptions.retry]'s first backoff, its attempts as
  *   they were, up to [TimerOptions.maxBusyRetries] times in a row on this node; one refusal more counts as a failed
@@ -82,6 +84,25 @@ import kotlin.time.TimeSource
  * past due by more than one time of its rule when it is claimed is caught up first ([ScheduleSlots.caughtUp]): a
  * coalescing rule sends only the latest slot due, the others counted as skipped; an expired slot of a recurring rule
  * moves on to its next slot instead of cancelling the timer.
+ *
+ * **A rule this node cannot step through**: everything the runner computes from a timer's rule for a send (the slot
+ * caught up, whether it expired, the slot after it) is computed before the claim, so nothing is sent while the rule
+ * cannot be read. A stored rule that fails there (an expression or a time zone this node does not read,
+ * [UnreadableScheduleRuleException]) is a failed attempt like any technical failure: the timer, claimed first, stays
+ * PENDING at its slot as loaded, due again after [TimerOptions.retry]'s backoff, and is parked only once its attempts
+ * are spent, with a reason naming its schedule's key and the part that fails. With the defaults that is 511 s of
+ * backoff from the first attempt to the park (1 + 2 + ... + 256 s; the tenth attempt parks with no wait), less when the
+ * timer already failed attempts: failed sends count toward the same attempts. It is more when the ledger write at the
+ * park fails, each failure waiting the last attempt's backoff (5 min with the defaults) before that attempt is made
+ * again, or when a node that reads the rule is refused by a busy target, whose refusals wait without spending an
+ * attempt. Nor is it a bound on the time taken: a claim that lapses after a node stops mid-attempt adds to that. A node
+ * that reads the rule, owning the partition by then (a rolling upgrade), fires it within those attempts with no
+ * operator; after the park an operator's [retry] runs them again. Either way the slot as loaded is then sent, or
+ * coalesced into a later slot as its rule's misfire says, however old it is: as for any retried slot,
+ * [TimerOptions.expiresAfter] is judged from the [Timer.dueAt] the retry set, not from the slot's own time, so the slot
+ * expires only when its retry is itself attempted that late; a later slot it is coalesced into is judged from its own
+ * time. A timer cancelled or rescheduled since it was loaded fails the claim and is neither retried, parked nor entered
+ * in the ledger.
  *
  * At least once, applied once: a crash after sending and before writing sends the timer again, and its target finds
  * the request id committed already.
@@ -98,6 +119,9 @@ class TimerRunner(
 ) : PartitionWork {
     private val options: TimerOptions get() = loop.options
     private val parts = ConcurrentHashMap<Int, Part>()
+
+    /** What this runner works out from a timer's rule before the claim, and logs when it cannot read the rule. */
+    internal val ruleReading = TimerRuleReading(loop)
 
     /** What the ledger parks this context's targets under: its [TimerOptions.PARKED_SUBSCRIPTION]. */
     val parkedSubscription: SubscriptionId = SubscriptionId(context, TimerOptions.PARKED_SUBSCRIPTION)
@@ -128,8 +152,10 @@ class TimerRunner(
     }
 
     /**
-     * Sends the PARKED timers of [target] again, due now with their attempts reset, and resolves its ledger entry: an
-     * operator's retry ([resolve]). Any node may call it; the owner of the timers' partition sends them.
+     * Makes the PARKED timers of [target] due again now, their attempts reset, and resolves its ledger entry: an
+     * operator's retry ([resolve]). Any node may call it; the owner of the timers' partition attempts them: a timer
+     * whose rule it cannot read is retried and parked again, one it reads is sent, or coalesced as its rule's misfire
+     * says.
      *
      * @return how many timers were retried.
      */
@@ -295,27 +321,26 @@ class TimerRunner(
     @Suppress("TooGenericExceptionCaught") // Whatever fails is a technical failure of this attempt.
     private suspend fun attempt(part: Part, timer: Timer) {
         val now = loop.clock.millis()
-        // A recurring slot long past due moves on to the latest one due, as its rule's misfire policy says.
-        val current = ScheduleSlots.caughtUp(timer, now)
-        val expiry = options.expiresAfter
-        if (expiry != null && now - current.dueAt > expiry.inWholeMilliseconds) {
+        // Everything the rule says of this send, read before the claim: a rule this node cannot step through fails the
+        // attempt before anything is sent. No suspension in it, so no cancellation of this runner's to tell apart.
+        val slots = try {
+            ruleReading.slotsOf(timer, now)
+        } catch (failure: Throwable) {
+            if (Fatals.isFatal(failure)) {
+                throw failure
+            }
+            failedUnreadable(part, timer, UnreadableScheduleRuleException.of(timer.key, timer.rule, failure), now)
+            return
+        }
+        val current = slots.current
+        if (slots.expired) {
             logger.warn { "The timer ${timer.id} was due ${(now - current.dueAt).milliseconds} ago; it expired." }
-            val next = ScheduleSlots.afterFired(current, now)?.copyWith(outcome = TimerOutcomes.EXPIRED)
+            val next = slots.next?.copyWith(outcome = TimerOutcomes.EXPIRED)
                 ?: current.copyWith(status = TimerStatus.CANCELLED, outcome = TimerOutcomes.EXPIRED)
             settle(part, timer, next)
             return
         }
-        // Claimed before it is sent, from the row as loaded: one cancelled or rescheduled since is not sent.
-        val claimed = current.copyWith(
-            status = TimerStatus.FIRING,
-            dueAt = now + options.claimTtl.inWholeMilliseconds
-        )
-        val won = quietly("claim the timer ${timer.id}") { store.settle(listOf(TimerChange(timer, claimed))).single() }
-        if (won != true) {
-            part.sending.remove(timer.id)
-            part.busy.remove(timer.id)
-            return
-        }
+        val claimed = claim(part, timer, current, now) ?: return
         val outcome = try {
             firer.fire(claimed)
         } catch (failure: Throwable) {
@@ -330,16 +355,55 @@ class TimerRunner(
             return
         }
         part.busy.remove(claimed.id)
-        settle(part, claimed, fired(claimed, outcome, loop.clock.millis()))
+        settle(part, claimed, fired(claimed, outcome, loop.clock.millis(), slots.next))
+    }
+
+    /**
+     * Claims [current], [loaded] caught up, with one conditional write from the row as loaded: PENDING to FIRING, due
+     * again at the claim's deadline. Null when the claim is lost (a timer cancelled or rescheduled since it was loaded,
+     * or a store that failed), and the timer is left to the next load.
+     */
+    private suspend fun claim(part: Part, loaded: Timer, current: Timer, now: Long): Timer? {
+        val claimed = current.copyWith(
+            status = TimerStatus.FIRING,
+            dueAt = now + options.claimTtl.inWholeMilliseconds
+        )
+        val won = quietly("claim the timer ${loaded.id}") {
+            store.settle(listOf(TimerChange(loaded, claimed))).single()
+        }
+        if (won != true) {
+            part.sending.remove(loaded.id)
+            part.busy.remove(loaded.id)
+            return null
+        }
+        return claimed
+    }
+
+    /**
+     * One failed attempt of [timer], loaded, whose rule this node cannot step through ([failure]): claimed first, so one
+     * cancelled or rescheduled since it was loaded gets nothing, then counted as any failed attempt is ([failed]), at
+     * its slot as loaded, which nothing sent: PENDING again after the backoff, or parked once its attempts are spent.
+     * Logged at DEBUG with the failure each time; [failed]'s lines name the part of the rule and never the failure's
+     * message, which quotes the rule.
+     */
+    private suspend fun failedUnreadable(
+        part: Part,
+        timer: Timer,
+        failure: UnreadableScheduleRuleException,
+        now: Long,
+    ) {
+        val claimed = claim(part, timer, timer, now) ?: return
+        ruleReading.unreadable(timer, failure)
+        failed(part, claimed, failure, now, unreadable = failure)
     }
 
     /**
      * [timer], claimed, after its slot was sent with [outcome] at [now]: a recurring rule moves on to its next slot,
-     * PENDING ([ScheduleSlots.afterFired]); a rule due once, or one with no next time, is done, due when
-     * its slot was ([Timer.slotDueAt]), however many attempts or claims it took.
+     * PENDING ([TimerRuleReading.nextOf]); a rule due once, or one with no next time, is done, due when its slot was ([Timer.slotDueAt]),
+     * however many attempts or claims it took.
      */
-    private fun fired(timer: Timer, outcome: String, now: Long): Timer =
-        ScheduleSlots.afterFired(timer, now)?.copyWith(outcome = outcome) ?: timer.copyWith(
+    private fun fired(timer: Timer, outcome: String, now: Long, probe: Timer?): Timer =
+        ruleReading.nextOf(timer, now, probe)?.copyWith(outcome = outcome) ?: timer.copyWith(
             status = TimerStatus.FIRED,
             attempts = timer.attempts + 1,
             outcome = outcome,
@@ -353,9 +417,18 @@ class TimerRunner(
 
     /**
      * One more failed attempt of [timer], as claimed, failed at [now]: PENDING again, due the backoff after [now], or
-     * parked once its attempts are spent.
+     * parked once its attempts are spent. A failure that is [unreadable], the timer's own rule which this node cannot
+     * step through, logs no throwable here ([failedUnreadable] logs it at DEBUG): its retry at WARN at most once a
+     * minute for each part of a rule that fails on this runner (one for each context and log group), with how many were
+     * retried so since the last line, and its parking at ERROR, naming the part.
      */
-    private suspend fun failed(part: Part, timer: Timer, failure: Throwable, now: Long) {
+    private suspend fun failed(
+        part: Part,
+        timer: Timer,
+        failure: Throwable,
+        now: Long,
+        unreadable: UnreadableScheduleRuleException? = null,
+    ) {
         val reason = classification.reasonOf(failure)
         val busy = failure is CommandBusyException
         if (busy && (part.busy.merge(timer.id, 1, Int::plus) ?: 1) <= options.maxBusyRetries) {
@@ -378,7 +451,13 @@ class TimerRunner(
         val attempts = timer.attempts + 1
         if (attempts < options.retry.maxAttempts) {
             val backoff = options.retry.backoff(attempts)
-            logger.warn(failure) { "Sending the timer ${timer.id} failed (attempt $attempts); retrying in $backoff." }
+            if (unreadable == null) {
+                logger.warn(failure) {
+                    "Sending the timer ${timer.id} failed (attempt $attempts); retrying in $backoff."
+                }
+            } else {
+                ruleReading.retrying(timer, unreadable, attempts, backoff)
+            }
             settle(
                 part,
                 timer,
@@ -391,8 +470,12 @@ class TimerRunner(
             )
             return
         }
-        logger.error(failure) {
-            "Sending the timer ${timer.id} failed $attempts times; parking it under ${TimerOptions.PARKED_SUBSCRIPTION}."
+        if (unreadable == null) {
+            logger.error(failure) {
+                "Sending the timer ${timer.id} failed $attempts times; parking it under ${TimerOptions.PARKED_SUBSCRIPTION}."
+            }
+        } else {
+            ruleReading.parking(timer, unreadable, attempts)
         }
         park(part, timer, attempts, reason, now)
     }
@@ -401,17 +484,18 @@ class TimerRunner(
      * Parks [timer], claimed, its [attempts] spent: its target is recorded in the failure ledger, then the timer is
      * written PARKED, then the target recorded again. The ledger entry comes first, so a parked timer always has the
      * entry an operator retries or skips it by. A parking cut short leaves at most an entry whose timers are not
-     * parked, which a retry or a skip resolves finding none; the timer, still claimed, is sent again once the claim
-     * lapses, and parked then. The entry is recorded again once the timer may be PARKED, unless the store answered that
-     * the write did not take: an operator's retry or skip of the target may have resolved it meanwhile, having read its
-     * PARKED timers before this one was ([resolve]). A write whose answer was lost may have taken, so it records too.
+     * parked, which a retry or a skip resolves finding none; the timer, still claimed, is attempted again once the
+     * claim lapses, and parked then. The entry is recorded again once the timer may be PARKED, unless the store
+     * answered that the write did not take: an operator's retry or skip of the target may have resolved it meanwhile,
+     * having read its PARKED timers before this one was ([resolve]). A write whose answer was lost may have taken, so
+     * it records too.
      */
     private suspend fun park(part: Part, timer: Timer, attempts: Int, reason: String, now: Long) {
         val entry = entryOf(timer, reason, now)
         if (quietly("record the parked target of the timer ${timer.id}") { ledger.park(entry) } == null) {
-            // Never parked without its entry: its last attempt is sent again after the backoff, and parks then.
+            // Never parked without its entry: its last attempt is made again after the backoff, and parks then.
             val backoff = options.retry.backoff(attempts)
-            logger.error { "The timer ${timer.id} is not parked without its ledger entry; sending it again in $backoff." }
+            logger.error { "The timer ${timer.id} is not parked without its ledger entry; attempting it again in $backoff." }
             settle(
                 part,
                 timer,

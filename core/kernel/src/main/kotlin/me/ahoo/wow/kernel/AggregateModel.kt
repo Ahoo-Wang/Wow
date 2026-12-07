@@ -46,7 +46,7 @@ sealed interface DecideFunction<S : Any> {
 
     /**
      * Whether the command is decided on a deleted aggregate too (`@OnCommand(onDeleted = true)`), as the kernel
-     * decides `RestoreAggregate`; every other command is refused on one (`wow.aggregate.deleted`).
+     * decides `RestoreAggregate` and `CancelSchedule`; every other command is refused on one (`wow.aggregate.deleted`).
      */
     val onDeleted: Boolean
 
@@ -416,9 +416,17 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
             return value
         }
         check(value is Collection<*> && value.all { attribute.type.isInstance(it) }) {
-            "The access attribute ${attribute.name} of $type is a collection of ${attribute.type.name}, not $value."
+            "The access attribute ${attribute.name} of $type is a collection of ${attribute.type.name}, not " +
+                "${classesOf(value)}."
         }
         return value.toSet()
+    }
+
+    /** What [value] is, by its classes alone: its values are the domain's. */
+    private fun classesOf(value: Any?): String = when (value) {
+        null -> "null"
+        is Collection<*> -> "a collection of ${value.map { it?.javaClass?.name }.distinct()}"
+        else -> value.javaClass.name
     }
 
     /**

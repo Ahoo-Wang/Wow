@@ -24,7 +24,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * What a reserved target grants, and nothing more:
  * - Any caller the resolver gives may name it, the anonymous caller of a development node included: admission and the
- *   reads take a request naming it, exactly, as they take a cross-scope caller's ([Caller.crossScope]).
+ *   reads take a request naming it ([reserves]) as they take a cross-scope caller's ([Caller.crossScope]).
  * - It gives no reach: only [Caller.crossScope] reaches every tenant (an operator's routes: the parked entries, the
  *   subscriptions), so a caller that names one is answered there as any caller of its own tenant.
  * - It gives no other target: another scope still takes [Caller.crossScope].
@@ -35,6 +35,30 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  */
 @ExperimentalWowApi
 class ReservedTargets @InternalWowApi constructor(val targets: Set<TargetScope>) {
+    /**
+     * Whether [target], as [caller] names it, is one of these reserved targets (#7564): the one rule that matches a
+     * reserved target, which admission, the reads and a resolver that acts on one (the view store's) ask, so that one
+     * written form gets one answer on every path.
+     * - A target named exactly as one of [targets] is reserved, whoever names it.
+     * - A target without a tenant is read with the caller's tenant.
+     * - A target with the caller's own tenant is read without it.
+     * - A target of another tenant, or without a scope, is reserved only as it is named.
+     *
+     * A target that is the caller's own tenant and scope, written otherwise than exactly as reserved, is the caller's
+     * own request: admission does not ask this of it.
+     */
+    fun reserves(caller: Caller, target: TargetScope): Boolean {
+        if (target in targets) {
+            return true
+        }
+        val scope = target.scope ?: return false
+        return when (target.tenantId) {
+            null -> TargetScope.of(caller.tenantId, scope) in targets
+            caller.tenantId -> TargetScope.of(scope = scope) in targets
+            else -> false
+        }
+    }
+
     override fun equals(other: Any?): Boolean = this === other || other is ReservedTargets && targets == other.targets
 
     override fun hashCode(): Int = targets.hashCode()

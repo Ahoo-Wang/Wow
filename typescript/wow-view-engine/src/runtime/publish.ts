@@ -23,6 +23,7 @@ import {
   isSystemInstanceId,
   isSystemScope,
   listParam,
+  parseSystemInstanceId,
   type ViewConfig,
   type ViewInstance,
   type ViewScope,
@@ -31,6 +32,7 @@ import { isViewPanel } from '../dashboard/index.js';
 import { isPlainObject, issue } from '../filter/index.js';
 import { requireReadable, requireStorable } from './commandChecks.js';
 import type { ViewStore } from '../store/ViewStore.js';
+import type { DefinitionRegistry } from './definitions.js';
 import type { PermissionGuard } from './permissions.js';
 import type { SummaryCache } from './summaries.js';
 import { ViewCommandError } from './write.js';
@@ -93,49 +95,83 @@ export async function publishCopy(
 export async function requireSystemPanels(
   config: ViewConfig,
   referenceOf: ReferenceOf,
-  scope: ViewScope = 'system',
+  scope: ViewScope,
 ): Promise<void> {
   if (!isSystemScope(scope) || config.kind !== 'dashboard') return;
-  const named: string[] = [];
+  const refused: string[] = [];
   // A board published as it was stored reaches here past `requireReadable`
   // alone (#7897), so a click that is no object names no saved view.
   for (const panel of config.panels) {
     if (!isViewPanel(panel)) continue;
     const click: unknown = panel.click;
-    const ids = [
-      panel.owned === undefined ? panel.instanceId : undefined,
-      panel.opens,
-      isPlainObject(click) ? click.instanceId : undefined,
-    ].filter((id): id is string => typeof id === 'string' && id !== '');
+    // Each slot keeps its place, so the view a panel shows is read as its
+    // own and never as the one it opens (#8071).
     const read = await Promise.all(
-      ids.map(async id =>
-        isSystemInstanceId(id)
-          ? { scope: 'system' as const, title: '' }
-          : referenceOf(id),
+      [
+        panel.owned === undefined ? panel.instanceId : undefined,
+        panel.opens,
+        isPlainObject(click) ? click.instanceId : undefined,
+      ].map(async id =>
+        isNamedId(id) ? readReference(id, referenceOf) : null,
       ),
     );
-    if (read.every(found => found !== undefined && isSystemScope(found.scope)))
+    const named = read.filter(found => found !== null);
+    if (named.every(found => found !== undefined && isSystemScope(found.scope)))
       continue;
-    const shown = panel.owned === undefined ? read[0]?.title : undefined;
-    named.push(panel.title ?? shown ?? panel.id);
+    // An empty or malformed title is no name: the panel is then named by
+    // its view, else by its id.
+    refused.push(textOf(panel.title) ?? textOf(read[0]?.title) ?? panel.id);
   }
-  if (named.length > 0)
+  if (refused.length > 0)
     throw new ViewCommandError(
       issue('dashboard.system.non-system-panels', [], {
-        panels: listParam(named),
-        count: named.length,
+        panels: listParam(refused),
+        count: refused.length,
       }),
     );
 }
 
+const isNamedId = (id: unknown): id is string =>
+  typeof id === 'string' && id !== '';
+
+const textOf = (value: unknown): string | undefined =>
+  typeof value === 'string' && value !== '' ? value : undefined;
+
 /**
- * How the engine reads a panel's saved view for `requireSystemPanels`: the
- * summary it last saw, else the store's copy; one that cannot be read is
- * none.
+ * A saved view a panel names. An id in the code-declared namespace is a
+ * system view whatever is read of it — no store holds it — and keeps the
+ * title its definition declares, where one does.
+ */
+async function readReference(
+  id: string,
+  referenceOf: ReferenceOf,
+): ReturnType<ReferenceOf> {
+  if (!isSystemInstanceId(id)) return referenceOf(id);
+  return { scope: 'system', title: (await referenceOf(id))?.title ?? '' };
+}
+
+/**
+ * How the engine reads a panel's saved view for `requireSystemPanels`: a
+ * view declared in code from its definition, else the summary it last saw,
+ * else the store's copy; one that cannot be read is none. An id in the
+ * code-declared namespace is never asked of the store, which issues none.
  */
 export function readReferences(
   summaries: SummaryCache,
   store: ViewStore,
+  registry: Pick<DefinitionRegistry, 'systemInstance'>,
 ): ReferenceOf {
-  return async id => summaries.get(id) ?? store.get(id).catch(() => undefined);
+  return async id => {
+    if (isSystemInstanceId(id)) {
+      const declared = parseSystemInstanceId(id);
+      try {
+        return declared
+          ? registry.systemInstance(declared.definitionId, declared.viewId)
+          : undefined;
+      } catch {
+        return undefined;
+      }
+    }
+    return summaries.get(id) ?? store.get(id).catch(() => undefined);
+  };
 }

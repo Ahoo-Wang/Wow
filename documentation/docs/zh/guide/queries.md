@@ -78,7 +78,7 @@ val streamed = events.dropLast(1).map { (_, data) -> WowJson.mapper.readTree(dat
 streamed.assert().containsExactlyInAnyOrderElementsOf(filed)
 ```
 
-每个 `row` 事件的 `id` 就是它的位置。流以 `{"reason":"complete","resumable":false}` 结束；或者在 `wow.query.stream.max-hold`（30 秒）之后以 `{"reason":"hold-expired","resumable":true}` 结束，客户端把最后一个 id 作为 `Last-Event-ID` 发送来续读。
+每个 `row` 事件的 `id` 就是它的位置。流以 `{"reason":"complete","resumable":false}` 结束；或者在 `wow.query.stream.max-hold`（30 秒）之后以 `{"reason":"hold-expired","resumable":true}` 结束，客户端把最后一个 id 作为 `Last-Event-ID` 发送来续读。`text/event-stream` 内容类型必须到达客户端：其他内容类型的 2xx 回答（例如中间层返回的 JSON 或 HTML）会被丢弃，并立即以不可重试的 `wow.query.failed`（502）问题失败。
 
 ## 谁能看到什么 {#who-sees-what}
 
@@ -147,13 +147,13 @@ data class OrderState(
 | `@QueryDecimal`、`@QueryMoney` | 定点小数；某种货币的金额 |
 | `@QueryDuration` | 以某种单位计量的一段时长 |
 | `@QueryReference` | 另一个聚合的 ID |
-| `@QueryAlias` | 查询可以用于这个字段的其他路径，例如它改名之前的名字；只用于输入，响应把字段放在它自己的路径下，所以改名本身仍然[破坏状态的读者](./manifest#the-compatibility-check)。别名是完整路径，所以它只指一个字段：如果声明它的类在一个状态或一个聚合的事件（一个事件的两个属性，或两个事件以不同名字持有它，无论别名的根是什么）中出现在两处，或者位于映射的值之下，或者别名就是某个字段的路径（另一个字段的、它自己的或系统字段的），或者它不是查询路径，构建会拒绝它，并指出这些位置 |
+| `@QueryAlias` | 查询可以用于这个字段的其他路径，例如它改名之前的名字；只用于输入，响应把字段放在它自己的路径下，所以改名本身仍然[破坏状态的读者](./manifest#the-compatibility-check)。别名是完整路径，归属于路径的根所指的模型（`state.…` 归快照模型，`events.…` 归事件模型；状态与事件共用的类可以带 `state.…` 别名而不影响事件模型）：在所属模型内，如果声明它的类出现在两处（一个状态或一个事件的两个属性，或两个事件以不同名字持有它），或者位于映射的值之下，或者别名就是某个字段的路径（另一个字段的、它自己的或系统字段的），或者它不是查询路径，构建会拒绝它，并指出这些位置 |
 | `@QueryText` | 供人按词检索的文字，例如名称或描述：`search` 可以指定它，不指定字段的 `search` 也会读它（[Elasticsearch 上](../operate/elasticsearch#full-text-search)） |
 | `@Sensitive` | 在每个结果中脱敏的字符串：`DISPLAY` 仍可以过滤和排序，`CONFIDENTIAL` 永远不可以 |
 
 之后的 10.x 版本新增的级别，保护程度不超过脱敏：保护程度高于 `CONFIDENTIAL` 的级别只会随大版本出现，因为每个节点都得先能读懂它。所以节点在另一个服务的目录行里遇到不认识的级别时，会把它当作 `CONFIDENTIAL`：脱敏且永不比较，绝不会比该级别要求的保护得更少。在 Manifest 的 schema 里（`x-wow-sensitive`），这样的级别则会被拒绝：节点自己的片段让它启动失败，这种 schema 的定时命令答为 `null`。
 
-脱敏的字段对每个调用方都脱敏：在查询、状态读取、事件查询和轨迹中都一样，在数仓的目录中、在[状态视图缓存](./extensions/cocache)中也一样。它在 Wow 作为读取返回它的地方和 Wow 把它发布给别的上下文的地方脱敏，而在 Wow 存储它的地方不脱敏：见[脱敏止步之处](#where-masking-stops)。`DISPLAY` 值有两个例外，都要明确说出来：服务自己明确要求读取的（[见下文](#read-a-display-value-raw)），以及属主声明为揭示它的发布事件流（[脱敏止步之处](#where-masking-stops)）。定时的命令在发出之前保存在它的事件 `wow.schedule.ScheduleSet` 里，按它的命令类型的请求体脱敏，用那条命令的 schema，发往别的上下文的命令用对端契约里的 schema（[定时](./scheduling)）。
+脱敏的字段对每个调用方都脱敏：在查询、状态读取、事件查询和轨迹中都一样，在数仓的目录中、在[状态视图缓存](./extensions/cocache)中也一样。它在 Wow 作为读取返回它的地方和 Wow 把它发布给别的上下文的地方脱敏，而在 Wow 存储它的地方不脱敏：见[脱敏止步之处](#where-masking-stops)。`DISPLAY` 值有两个例外，都要明确说出来：服务自己明确要求读取的（[见下文](#read-a-display-value-raw)），以及属主声明为揭示它的发布事件流（[脱敏止步之处](#where-masking-stops)）。定时的命令在发出之前保存在它的事件 `wow.schedule.ScheduleSet` 里，按它的命令类型的请求体脱敏，用那条命令的 schema，发往别的上下文的命令用对端契约里的 schema（[定时](./scheduling)）；揭示只覆盖揭示方上下文自己的命令，别的上下文的命令仍保留其 `DISPLAY` 脱敏。
 
 递归类型（例如 `children` 也是树的树）在状态、事件或命令中都不持有 `@Sensitive` 值。值按路径脱敏，而没有路径能到达递归之下的值，所以构建会拒绝这样的类型，并指明载荷、类型的环和那个值。请把树扁平地持有：节点放在列表或按 id 为键的映射里，每个节点指明它的父节点，这样查询也能过滤和排序它们；或者把敏感值移出递归类型。
 

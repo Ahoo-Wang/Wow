@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres
 
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotTables
 import java.util.concurrent.ConcurrentHashMap
 
@@ -68,11 +69,24 @@ internal class PostgresEventLogTables(val context: String) {
     /** The table of [aggregate]; refuses a name that takes the counter table's. */
     fun aggregate(aggregate: String): AggregateLogTable {
         val table = AggregateLogTable(aggregate, PostgresIdentifiers.of(PREFIX, context, aggregate), partitions)
-        require(table.base != partitionsBase) {
-            "The aggregate $aggregate of $context would take the name of the log's partition counters."
-        }
+        require(table.base != partitionsBase) { countersClash(aggregate, table.base) }
         return table
     }
+
+    /**
+     * The refusal of [type] when it is of this context and its table would take the counter table's name, by its name
+     * alone; else null.
+     */
+    fun countersRefusal(type: AggregateType): IllegalStateException? {
+        if (type.context != context) return null
+        val base = PostgresIdentifiers.of(PREFIX, context, type.name)
+        return if (base == partitionsBase) IllegalStateException(countersClash(type.name, base)) else null
+    }
+
+    /** Why [aggregate], whose log table would be [base], has none: [base] is the counter table's. */
+    private fun countersClash(aggregate: String, base: String): String =
+        "The log table $base of the aggregate $aggregate in $context would be the log's partition counters table, " +
+            "so the aggregate cannot have one. Rename the aggregate."
 
     /** The access walk of an aggregate type: context, aggregate. */
     val walk = "SELECT access_walk FROM $REGISTRY WHERE context = ? AND aggregate = ?"

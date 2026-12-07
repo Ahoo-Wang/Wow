@@ -118,7 +118,7 @@ class QueryTargets(
         reads: CrossTenant?,
         elsewhere: String = CANNOT_READ_ELSEWHERE,
     ) {
-        val named = target != null && target !in tenants.reservedTargets
+        val named = target != null && !tenants.reserves(caller, target)
         if ((named || reads != null) && !caller.crossScope) {
             throw QueryTargetException(QueryErrors.FORBIDDEN, elsewhere)
         }

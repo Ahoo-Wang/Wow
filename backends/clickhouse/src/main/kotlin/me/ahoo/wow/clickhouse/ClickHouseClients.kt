@@ -14,15 +14,26 @@
 package me.ahoo.wow.clickhouse
 
 import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.ClientConfigProperties
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.spi.config.ProviderOption
+import me.ahoo.wow.spi.config.ProviderSettings
+import me.ahoo.wow.spi.config.configCheck
 import me.ahoo.wow.spi.store.StoreResources
+import java.time.temporal.ChronoUnit
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The ClickHouse connection settings (`wow.clickhouse.*`) the Sink and the dataset backend share, and the client-v2
  * [Client] of them. Both find their client by one rule ([clientOf]): the application's [Client] bean when it has one,
  * which Wow never closes; else one of these settings, which each opens and closes itself; with neither, a Sink that
  * is switched on fails the start, naming both ways.
+ *
+ * Every client Wow builds bounds its TCP connect, connection-pool checkout, and socket read/write waits by
+ * [OPERATION_TIMEOUT] (30 seconds by default), so a ClickHouse that stops answering fails its callers instead of
+ * blocking them forever.
  *
  * An application that wants one shared client, or uses ClickHouse itself, declares the bean over the same settings,
  * bound with Spring's `Binder` (`Bindable.mapOf(String::class.java, String::class.java)` of `wow.clickhouse`), and
@@ -66,8 +77,23 @@ object ClickHouseClients {
     )
 
     /**
-     * A client of the endpoint and credentials of [settings], keys relative to [key] (`endpoint`, `username`,
-     * `password`); fails naming `<key>.endpoint` when it is not set.
+     * How long each call of a ClickHouse client Wow builds waits to connect, borrow a pooled connection, or read a
+     * reply (`socket_timeout`, `connection_timeout`, and `connection_request_timeout`): 30 seconds by default, matching
+     * the other stores' operation timeouts.
+     */
+    @JvmField
+    val OPERATION_TIMEOUT: ProviderOption.Defaulted<Duration> = ProviderOption.duration(
+        "operation-timeout",
+        "how long each call of a ClickHouse client Wow builds may wait to connect, borrow a connection or read a " +
+            "reply (socket_timeout, connection_timeout and connection_request_timeout): a server that stops " +
+            "answering fails its callers instead of blocking them forever.",
+        30.seconds,
+    )
+
+    /**
+     * A client of the endpoint, credentials, and timeouts of [settings], keys relative to [key] (`endpoint`,
+     * `username`, `password`, `operation-timeout`); fails naming `<key>.endpoint` when it is not set or
+     * `<key>.operation-timeout` when it is not in `1ms..Int.MAX_VALUE ms`.
      */
     @JvmStatic
     @JvmOverloads
@@ -77,15 +103,49 @@ object ClickHouseClients {
         },
         settings[USERNAME.key]?.takeIf { it.isNotBlank() } ?: USERNAME.default,
         settings[PASSWORD.key] ?: PASSWORD.default,
+        settings[OPERATION_TIMEOUT.key]?.takeIf { it.isNotBlank() }
+            ?.let { OPERATION_TIMEOUT.parse(it, "$key.${OPERATION_TIMEOUT.key}") }
+            ?: OPERATION_TIMEOUT.default,
         key,
     )
 
-    /** A client of [endpoint], `<key>.endpoint`, signed in as [username] with [password]. */
-    internal fun of(endpoint: String, username: String, password: String, key: String): Client = Client.Builder()
-        .withEndpoint(endpoint, key)
-        .setUsername(username)
-        .setPassword(password)
-        .build()
+    /**
+     * A client of [endpoint], `<key>.endpoint`, signed in as [username] with [password], whose connect, pool-wait, and
+     * socket timeouts are [operationTimeout].
+     */
+    internal fun of(
+        endpoint: String,
+        username: String,
+        password: String,
+        operationTimeout: Duration,
+        key: String,
+    ): Client {
+        val millis = operationTimeoutMillis(operationTimeout, key)
+        return Client.Builder()
+            .withEndpoint(endpoint, key)
+            .setUsername(username)
+            .setPassword(password)
+            .setConnectTimeout(millis)
+            .setSocketTimeout(millis)
+            .setConnectionRequestTimeout(millis, ChronoUnit.MILLIS)
+            .build()
+    }
+
+    /**
+     * [timeout] in whole milliseconds for `client-v2`: its `socket_timeout` is an `Int` of milliseconds and `0`
+     * disables it, so a timeout of zero, negative, or above [Int.MAX_VALUE] ms is refused naming the key.
+     */
+    private fun operationTimeoutMillis(timeout: Duration, key: String): Long {
+        val millis = timeout.inWholeMilliseconds
+        configCheck(
+            millis in 1..Int.MAX_VALUE,
+            "$key.${OPERATION_TIMEOUT.key}",
+            timeout,
+            "Set it to at least a millisecond and at most ${Int.MAX_VALUE.milliseconds}: each call of the client " +
+                "waits that long at most.",
+        ) { "The operation timeout of ClickHouse cannot be $timeout." }
+        return millis
+    }
 
     /**
      * This builder with [endpoint]; one the client refuses fails naming `<key>.endpoint`, and neither with the
@@ -102,25 +162,36 @@ object ClickHouseClients {
 
     /**
      * The client of [what] (the Sink, the datasets): the application's among [resources], which the result does not
-     * close, else one of the endpoint and credentials [setting] reads, which it owns and closes; fails naming both ways
-     * under [key] when there is neither.
+     * close, else one of the endpoint, credentials, and [OPERATION_TIMEOUT] [settings] reads, which it owns and closes;
+     * fails naming both ways under [settings]'s key when there is neither.
      */
     internal fun clientOf(
         resources: StoreResources,
-        key: String,
+        settings: ProviderSettings,
         what: String,
-        setting: (ProviderOption<String>) -> String?,
     ): OwnedClient {
         if (resources.has(Client::class.java)) {
-            return OwnedClient(resources.resource(Client::class.java, null, key), owned = false)
+            return OwnedClient(resources.resource(Client::class.java, null, settings.key), owned = false)
         }
-        val endpoint = requireNotNull(setting(ENDPOINT)) {
-            "$what needs a ClickHouse client: declare a ClickHouse Client bean, or set $key.${ENDPOINT.key} " +
-                "(with ${USERNAME.key} and ${PASSWORD.key})."
+        val endpoint = requireNotNull(settings.option(ENDPOINT)) {
+            "$what needs a ClickHouse client: declare a ClickHouse Client bean, or set " +
+                "${settings.key}.${ENDPOINT.key} (with ${USERNAME.key} and ${PASSWORD.key})."
         }
-        val client = of(endpoint, checkNotNull(setting(USERNAME)), checkNotNull(setting(PASSWORD)), key)
+        val client = of(
+            endpoint,
+            settings.option(USERNAME),
+            settings.option(PASSWORD),
+            settings.option(OPERATION_TIMEOUT),
+            settings.key,
+        )
         return OwnedClient(client, owned = true)
     }
+
+    /** The positive `socket_timeout` configured on [client] in milliseconds, or null when unset or zero. */
+    internal fun socketTimeoutMillis(client: Client): Long? =
+        client.configuration[ClientConfigProperties.SOCKET_OPERATION_TIMEOUT.key]
+            ?.toLongOrNull()
+            ?.takeIf { it > 0L }
 
     /** A [client], which closing this closes when Wow [owned] it, and leaves open when it is the application's. */
     internal class OwnedClient(val client: Client, val owned: Boolean) : AutoCloseable {

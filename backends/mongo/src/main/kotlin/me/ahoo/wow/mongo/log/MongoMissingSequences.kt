@@ -162,7 +162,8 @@ internal class MongoMissingSequences(
      * [UNHELD_WARN] graces, then every [UNHELD_REPEAT]. Nothing resolves such a sequence (its writer settled it), and
      * nothing heals it on its own: a log written by an earlier pre-release may hold one, a write a failover rolled back
      * after the log took it as settled (#6745). The warning names the placeholder an operator inserts once they have
-     * checked that no stream is at that position (Operate › MongoDB).
+     * checked that no stream is at that position (Operate › MongoDB), into a collection that may take it
+     * ([MongoLogCollections.repairInto]).
      */
     private fun unheld(sequence: Long, blocks: List<MongoSequencer.OpenBlock>) {
         if (blocks.holding(sequence) != null) {
@@ -172,7 +173,7 @@ internal class MongoMissingSequences(
         unheld++
         if (!warnsAt(unheld)) return
         val id = MongoEventLog.positionId(partition, sequence)
-        val where = collections.known().firstOrNull()?.name ?: "a log collection of $context"
+        val where = collections.repairInto()
         logger.warn {
             "The tail of partition $partition of $context has waited at sequence $sequence, which no open block holds, " +
                 "for $unheld graces: no append can land there any more, and a tail never steps over a missing " +

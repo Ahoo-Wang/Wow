@@ -16,7 +16,18 @@
  * document names, collisions after normalisation, and method names.
  */
 
-import { describe, expect, it } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { Node, Project } from 'ts-morph';
+import { afterAll, describe, expect, it } from 'vitest';
+import { API_CLIENT_MEMBERS } from '../../src/analysis/clientNames';
+import { EXIT_CODES } from '../../src/api/errors';
+import {
+  generateCold,
+  removeDirectories,
+  runGenerated,
+} from '../support/generation';
 import { generateCompiling, generateFailing } from '../support/probes';
 import { document, getOperation } from '../support/specs';
 
@@ -221,5 +232,198 @@ describe('method names', () => {
     expect(methods(after.read('itemsApiClient.ts'))).toEqual(
       expect.arrayContaining(methods(before.read('itemsApiClient.ts'))),
     );
+  });
+});
+
+describe('names no API client method takes', () => {
+  const directories: string[] = [];
+  afterAll(() => removeDirectories(directories));
+
+  /** The operationId each name is derived from. */
+  const DERIVED: Record<string, string> = {
+    constructor: 'thing.constructor',
+    apiMetadata: 'thing.api_metadata',
+    beforeExecute: 'thing.before_execute',
+    afterExecute: 'thing.after_execute',
+    requestExecutors: 'thing.request_executors',
+    then: 'thing.then',
+    toString: 'thing.to_string',
+    valueOf: 'thing.value_of',
+    toJSON: 'thing.to_j_s_o_n',
+    toLocaleString: 'thing.to_locale_string',
+  };
+
+  /**
+   * What each major of `@ahoo-wang/fetcher-decorator` in the peer range reads
+   * on the client while one of its methods runs. CI runs the floor (5.1.5) and
+   * the current peer (8.x); 6.x is read from its published code.
+   */
+  const READ_BY_DECORATORS: Record<string, readonly string[]> = {
+    '5': ['apiMetadata', 'beforeExecute', 'afterExecute', 'requestExecutors'],
+    '6': ['apiMetadata', 'beforeExecute', 'afterExecute'],
+    '8': ['apiMetadata', 'beforeExecute', 'afterExecute'],
+  };
+
+  /** The major of `@ahoo-wang/fetcher-decorator` the tests run on. */
+  const decoratorMajor = (): string => {
+    let dir = dirname(
+      createRequire(import.meta.url).resolve('@ahoo-wang/fetcher-decorator'),
+    );
+    while (!existsSync(join(dir, 'package.json'))) dir = dirname(dir);
+    const { version } = JSON.parse(
+      readFileSync(join(dir, 'package.json'), 'utf8'),
+    ) as { version: string };
+    return version.split('.')[0];
+  };
+
+  /** How the language calls each name on an object whose caller never names it. */
+  const IMPLICIT_CALLS: Record<string, (target: object) => unknown> = {
+    then: (target: object) => Promise.resolve(target),
+    toString: (target: object) => String(target),
+    valueOf: (target: object) => Number(target),
+    toJSON: (target: object) => JSON.stringify(target),
+    toLocaleString: (target: object) => [target].toLocaleString(),
+  };
+
+  it('lists every member the generated class holds and every name called on it unnamed', async () => {
+    const { read, dir } = await generateCompiling(
+      document({ '/a': getOperation('search') }),
+    );
+    const classDeclaration = new Project({ useInMemoryFileSystem: true })
+      .createSourceFile('/client.ts', read('itemsApiClient.ts'))
+      .getClassOrThrow('ItemsApiClient');
+    const held = [
+      ...(classDeclaration.getConstructors().length > 0 ? ['constructor'] : []),
+      ...classDeclaration
+        .getConstructors()
+        .flatMap(ctor => ctor.getParameters())
+        .filter(parameter => parameter.isParameterProperty())
+        .map(parameter => parameter.getName()),
+      ...classDeclaration
+        .getMembers()
+        .filter(member => !Node.isConstructorDeclaration(member))
+        .map(member => (member as unknown as { getName(): string }).getName())
+        .filter(name => name !== 'search'),
+    ];
+    for (const [name, call] of Object.entries(IMPLICIT_CALLS)) {
+      const calls: string[] = [];
+      await call({
+        [name](...args: unknown[]) {
+          calls.push(name);
+          if (name === 'then') (args[0] as (value: unknown) => void)(1);
+          return name === 'valueOf' || name === 'toJSON' ? 1 : 'text';
+        },
+      });
+      expect(calls, name).toEqual([name]);
+    }
+    // What the decorators read on the client while one method runs.
+    const readByRuntime: string[] = JSON.parse(
+      runGenerated(
+        dir,
+        `const { ItemsApiClient } = await import('./out/index.js');
+const read = new Set();
+const client = new Proxy(new ItemsApiClient({ fetcher: new Fetcher({ baseURL: 'http://api.test' }) }), {
+  get(target, key, receiver) {
+    if (typeof key === 'string') read.add(key);
+    return Reflect.get(target, key, receiver);
+  },
+});
+await client.search();
+console.log(JSON.stringify([...read].filter(key => key !== 'search')));`,
+      ),
+    );
+    // Exactly what the table says this major reads: a member the decorators
+    // read that the table (and so the list) lacks fails here.
+    expect([...new Set(readByRuntime)].sort()).toEqual(
+      [...(READ_BY_DECORATORS[decoratorMajor()] ?? [])].sort(),
+    );
+    // Each name is the class's own, read by some major, or the language's.
+    expect([...API_CLIENT_MEMBERS].sort()).toEqual(
+      [
+        ...new Set([
+          ...held,
+          ...Object.values(READ_BY_DECORATORS).flat(),
+          ...Object.keys(IMPLICIT_CALLS),
+        ]),
+      ].sort(),
+    );
+    expect(Object.keys(DERIVED).sort()).toEqual([...API_CLIENT_MEMBERS].sort());
+  });
+
+  const rows = API_CLIENT_MEMBERS.flatMap(name => [
+    {
+      name,
+      source: 'methodNames',
+      operation: getOperation('a'),
+      config: { apiClients: { Items: { methodNames: { a: name } } } },
+      operationId: 'a',
+    },
+    {
+      name,
+      source: 'x-fetcher-method',
+      operation: getOperation('a', undefined, { 'x-fetcher-method': name }),
+      config: undefined,
+      operationId: 'a',
+    },
+    {
+      name,
+      source: 'the operationId',
+      operation: getOperation(DERIVED[name]),
+      config: undefined,
+      operationId: DERIVED[name],
+    },
+  ]);
+
+  it.each(rows)(
+    'refuses $name named by $source, and writes nothing',
+    async ({ name, operation, config, operationId }) => {
+      const result = await generateCold(
+        document({ '/a': operation }),
+        directories,
+        config,
+      );
+      expect(result.exitCode).toBe(EXIT_CODES.specification);
+      expect(result.errors).toEqual([
+        `Operation "${operationId}" of tag "Items" generates the method ItemsApiClient.${name}(), a name no API client's method may take. Name it with apiClients["Items"].methodNames["${operationId}"] in the generator configuration.`,
+      ]);
+      expect(existsSync(result.output)).toBe(false);
+    },
+  );
+
+  it.each(['toString', 'constructor', 'valueOf'])(
+    'refuses an operationId %s that names no methodNames entry for what it is',
+    async operationId => {
+      const result = await generateCold(
+        document({ '/a': getOperation(operationId) }),
+        directories,
+        { apiClients: { Items: { methodNames: { other: 'other' } } } },
+      );
+      expect(result.errors).toEqual([
+        `Operation "${operationId}" of tag "Items" generates the method ItemsApiClient.${operationId}(), a name no API client's method may take. Name it with apiClients["Items"].methodNames["${operationId}"] in the generator configuration.`,
+      ]);
+    },
+  );
+
+  it.each(['hasOwnProperty', 'isPrototypeOf'])(
+    'generates an operationId %s beside methodNames entries',
+    async operationId => {
+      const { read } = await generateCompiling(
+        document({ '/a': getOperation(operationId) }),
+        undefined,
+        { apiClients: { Items: { methodNames: { other: 'other' } } } },
+      );
+      expect(read('itemsApiClient.ts')).toContain(`  ${operationId}(`);
+    },
+  );
+
+  it('generates the operation once methodNames names it another way', async () => {
+    const { read } = await generateCompiling(
+      document({
+        '/a': getOperation('a', undefined, { 'x-fetcher-method': 'then' }),
+      }),
+      undefined,
+      { apiClients: { Items: { methodNames: { a: 'thenDo' } } } },
+    );
+    expect(read('itemsApiClient.ts')).toContain('  thenDo(');
   });
 });

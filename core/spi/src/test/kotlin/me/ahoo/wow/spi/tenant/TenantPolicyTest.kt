@@ -50,6 +50,52 @@ class TenantPolicyTest {
     }
 
     @Test
+    fun `a reserved target is recognised whether or not its tenant, the caller's own, travelled with it (#7564)`() {
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val system = TargetScope.of("(platform)", Scope("(system)"))
+        val policy = TenantPolicy.CALLERS.withReserved(listOf(shared, system))
+        val ops = Caller.of(tenantId = "(platform)", subject = "ops")
+        val alice = Caller.of(tenantId = "acme", scope = Scope("alice"), subject = "alice")
+        // Named as reserved, or without its tenant, the caller's own: kept as the reserved one names it.
+        policy.targetOf(ops, system).assert().isEqualTo(system)
+        policy.targetOf(ops, TargetScope.of(scope = Scope("(system)"))).assert().isEqualTo(system)
+        policy.reserves(ops, TargetScope.of(scope = Scope("(system)"))).assert().isTrue()
+        // A reserved target of no tenant, named with the caller's own: recognised, its tenant kept as named.
+        val sharedOfAcme = TargetScope.of("acme", Scope("(shared)"))
+        policy.reserves(alice, sharedOfAcme).assert().isTrue()
+        policy.targetOf(alice, sharedOfAcme).assert().isEqualTo(sharedOfAcme)
+        policy.targetOf(alice, shared).assert().isEqualTo(shared)
+        // Another caller's tenant does not travel: (system) without a tenant is alice's own (system), not reserved.
+        policy.reserves(alice, TargetScope.of(scope = Scope("(system)"))).assert().isFalse()
+        policy.targetOf(alice, TargetScope.of(scope = Scope("(system)")))
+            .assert().isEqualTo(TargetScope.of(scope = Scope("(system)")))
+        // A target of another tenant is the reserved one only as it is named; a tenant alone is never reserved.
+        policy.reserves(alice, TargetScope.of("other", Scope("(shared)"))).assert().isFalse()
+        policy.reserves(ops, TargetScope.of("(platform)")).assert().isFalse()
+        policy.targetOf(alice, TargetScope.of("acme")).assert().isNull()
+        policy.targetOf(alice, null).assert().isNull()
+    }
+
+    @Test
+    fun `the caller's own place written in full names no target, only the one named exactly as reserved stays (#7564)`() {
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val viewer = Caller.of(tenantId = "acme", scope = Scope("(shared)"), subject = "viewer")
+        // A policy that declares its reserved targets itself, not through withReserved, asks the same rule.
+        val declared = object : TenantPolicy {
+            override fun fixedTenant(type: AggregateType): String? = null
+
+            override val reservedTargets: Set<TargetScope> = setOf(shared)
+        }
+        for (policy in listOf(TenantPolicy.CALLERS.withReserved(listOf(shared)), declared)) {
+            policy.targetOf(viewer, shared).assert().isEqualTo(shared)
+            policy.targetOf(viewer, TargetScope.of("acme", Scope("(shared)"))).assert().isNull()
+            policy.reserves(viewer, TargetScope.of("acme", Scope("(shared)"))).assert().isTrue()
+            policy.reserves(viewer, TargetScope.of(scope = Scope("(team)"))).assert().isFalse()
+        }
+        TenantPolicy.CALLERS.reserves(viewer, shared).assert().isFalse()
+    }
+
+    @Test
     fun `a type of no fixed tenant is in the tenant named, else the acting one`() {
         fixed.tenantOf(order, null, "acme").assert().isEqualTo("acme")
         fixed.tenantOf(order, "globex", "acme").assert().isEqualTo("globex")

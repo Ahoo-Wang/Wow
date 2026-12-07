@@ -32,15 +32,16 @@ import me.ahoo.wow.api.problem.RetryAdvice
  * fragment leaves it empty and [ManifestMerger] writes the table.
  *
  * A command another part of the Manifest refers to ([SubscriptionManifest.derives], [SubscriptionManifest.rejected],
- * [SubscriptionManifest.committed], [SubscriptionManifest.calls], [SubscriptionManifest.schedules] and
- * [AggregateManifest.schedules]) is named by its name on the wire where the writer can name it: its full type name
- * (`shop.cart.RemoveCartItem`), or a system command's system name (`wow.lifecycle.TransferOwner`). Otherwise it is
- * the schema reference of its class (`#/$defs/<binary name>`, [schemaRef]), whose schema the document keeps in [defs]
- * ([schemaRefs]). A module's fragment refers so to a command its module does not decide; the assembly of the service's
- * Manifest ([ManifestAssembly]) names it by the one command a context of the service or a peer contract decides of
- * that class ([CommandReferences]), and leaves its schema to the context that decides it. A class several commands
- * share, which has no one name, or one no Manifest at hand decides, stays a schema reference with its schema. A
- * context's peer contract keeps its fragment's references as they are ([PeerContracts]), with their schemas.
+ * [SubscriptionManifest.committed], [SubscriptionManifest.calls], [SubscriptionManifest.schedules],
+ * [AggregateManifest.schedules] and [CommandManifest.transformsTo]) is named by its name on the wire where the writer
+ * can name it: its full type name (`shop.cart.RemoveCartItem`), or a system command's system name
+ * (`wow.lifecycle.TransferOwner`). Otherwise it is the schema reference of its class (`#/$defs/<binary name>`,
+ * [schemaRef]), whose schema the document keeps in [defs] ([schemaRefs]). A module's fragment refers so to a command
+ * its module does not decide; the assembly of the service's Manifest ([ManifestAssembly]) names it by the one command
+ * a context of the service or a peer contract decides of that class ([CommandReferences]), and leaves its schema to
+ * the context that decides it. A class several commands share, which has no one name, or one no Manifest at hand
+ * decides, stays a schema reference with its schema. A context's peer contract keeps its fragment's references as they
+ * are ([PeerContracts]), with their schemas.
  *
  * [requires] lists the markers a reader must understand to read this Manifest as it means ([ManifestFeatures]): a
  * reader that does not know one refuses the Manifest rather than misread it. A marker may also stand on a context
@@ -62,7 +63,8 @@ class Manifest @InternalWowApi constructor(
 ) {
     /**
      * Every schema reference of the contexts, in declaration order: those of the aggregates (their system commands'
-     * included, and the commands they schedule by their schemas), then the context's own system commands', then the
+     * included, the commands a command transforms to by their schemas, and the commands they schedule by their
+     * schemas), then the context's own system commands' (and any commands they transform to by their schemas), then the
      * events the subscriptions take by their schemas ([SubscriptionSource.eventSchemas]) and the commands they refer
      * to by their schemas, then the requests and responses of its service routes. Each keeps its schema in [defs], so
      * no reference dangles.
@@ -70,13 +72,16 @@ class Manifest @InternalWowApi constructor(
     val schemaRefs: List<String>
         get() = contexts.flatMap { context ->
             context.aggregates.flatMap { aggregate ->
-                listOf(aggregate.state.schema) + aggregate.commands.map { it.schema } +
+                listOf(aggregate.state.schema) +
+                    aggregate.commands.flatMap { listOf(it.schema) + it.transformsTo.orEmpty().filter(::isSchemaRef) } +
                     aggregate.events.map { it.schema } + aggregate.schedules.orEmpty().filter(::isSchemaRef)
-            } + context.commands.map { it.schema } + context.subscriptions.flatMap { subscription ->
-                val commands = subscription.derives.orEmpty() + subscription.rejected.orEmpty() +
-                    subscription.committed.orEmpty() + subscription.calls.orEmpty() + subscription.schedules.orEmpty()
-                subscription.source.eventSchemas.filter(::isSchemaRef) + commands.filter(::isSchemaRef)
-            } + context.routes.flatMap { route -> listOfNotNull(route.request, route.response).flatMap(::refsOf) }
+            } + context.commands.flatMap { listOf(it.schema) + it.transformsTo.orEmpty().filter(::isSchemaRef) } +
+                context.subscriptions.flatMap { subscription ->
+                    val commands = subscription.derives.orEmpty() + subscription.rejected.orEmpty() +
+                        subscription.committed.orEmpty() + subscription.calls.orEmpty() +
+                        subscription.schedules.orEmpty()
+                    subscription.source.eventSchemas.filter(::isSchemaRef) + commands.filter(::isSchemaRef)
+                } + context.routes.flatMap { route -> listOfNotNull(route.request, route.response).flatMap(::refsOf) }
         }
 
     /** The schema references whose key is not in [defs]: a fragment before its schemas are generated has them all. */
@@ -86,24 +91,21 @@ class Manifest @InternalWowApi constructor(
 
     /**
      * The `#/$defs/` references this document makes whose schema its [defs] do not hold (#7294), distinct and sorted.
-     * A reference is made where one can be (#7697): by a member that names a schema, those of [schemaRefs] and every
-     * command's [CommandManifest.transformsTo] by class, a context's own and its aggregates', mounted or not (the
-     * build writes it on a mounted one); and in a schema, of [defs] or a service route's inline one, by a keyword that
-     * holds a reference, wherever it sits ([keywordRefsIn]). Any other string in a schema is a value, though it reads
-     * like a reference: a `const`, an `enum` member, a `default`, an example, a `description`; and so is a member that
-     * names no schema, a description. A fragment the build completes and a contract it writes have none; the build
-     * holds each of them to it, and so does a node's start for its own fragments. [unresolvedSchemaRefs] is its part
-     * in [schemaRefs].
+     * A reference is made where one can be (#7697): by a member that names a schema ([schemaRefs], which includes every
+     * command's [CommandManifest.transformsTo] by class, a context's own and its aggregates', mounted or not); and in
+     * a schema, of [defs] or a service route's inline one, by a keyword that holds a reference, wherever it sits
+     * ([keywordRefsIn]). Any other string in a schema is a value, though it reads like a reference: a `const`, an
+     * `enum` member, a `default`, an example, a `description`; and so is a member that names no schema, a description.
+     * A fragment the build completes and a contract it writes have none; the build holds each of them to it, and so
+     * does a node's start for its own fragments. [unresolvedSchemaRefs] is its part in [schemaRefs].
      */
     @InternalWowApi
     val danglingSchemaRefs: List<String>
         get() {
-            val commands = contexts.flatMap { context -> context.commands + context.aggregates.flatMap { it.commands } }
-            val members = schemaRefs + commands.flatMap { it.transformsTo.orEmpty() }
             val schemas = defs.values + contexts.flatMap { it.routes }.flatMap { route ->
                 listOfNotNull(route.request, route.response) + route.parameters.map { it.schema }
             }
-            return (members.filter(::isSchemaRef) + schemas.flatMap(::keywordRefsIn))
+            return (schemaRefs.filter(::isSchemaRef) + schemas.flatMap(::keywordRefsIn))
                 .filterTo(sortedSetOf()) { schemaKey(it) !in defs }.toList()
         }
 

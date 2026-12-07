@@ -114,6 +114,8 @@ data class NodeIdentity(
             }
             if (configured == null) {
                 checkHost(host, named)
+            } else if (named != null) {
+                checkHost(named, named)
             }
             val address = configured ?: NodeAddress.of(host, port).takeIf { port != 0 }
             val bindHost = named ?: configured?.let(NodeAddress::hostOf) ?: host
@@ -200,11 +202,12 @@ data class NodeIdentity(
         }
 
         /**
-         * Refuses the [host] the node advertises when no `wow.node.address` names its address, as the internal port's
-         * clients cannot dial it ([Origin.isAddress], #7788): [named], the operator's `wow.internal.host`, a name with an
-         * underscore among them; or, when `wow.internal.host` is not set or binds every interface, the address this
-         * host's name resolves to, derived, such as an IPv6 literal whose zone names an interface with a `-` or a space.
-         * A development profile's `127.0.0.1` is always one.
+         * Refuses a [host] that is no host name or IP address ([Origin.isAddress], #7788, #8058): [named], the
+         * operator's `wow.internal.host` (whether `wow.node.address` is set or not, so a value carrying user info, a
+         * path or a query never reaches Reactor Netty's bind failure message); or, when `wow.node.address` is unset and
+         * `wow.internal.host` is unset or binds every interface, the address this host's name resolves to, derived,
+         * such as an IPv6 literal whose zone names an interface with a `-` or a space. A development profile's
+         * `127.0.0.1` is always one.
          */
         private fun checkHost(host: String, named: String?) {
             // A host the operator named with user info, a path or a query is refused without it (#7640).

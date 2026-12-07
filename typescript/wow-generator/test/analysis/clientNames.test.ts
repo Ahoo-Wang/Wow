@@ -26,6 +26,7 @@ describe('client names', () => {
       ['example.cart.add_cart_item', 'addCartItem'],
       ['create', 'create'],
       ['1st-step', '_1stStep'],
+      ['thing.toJSON', 'toJson'],
     ])('names %s %s', (operationId, methodName) => {
       expect(resolveMethodName({ operationId } as any)).toBe(methodName);
     });

@@ -16,10 +16,12 @@ package me.ahoo.wow.runtime.timer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.subscription.RetryPolicy
+import me.ahoo.wow.runtime.subscription.RuntimeFailures
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerOutcomes
@@ -102,7 +104,8 @@ abstract class TimerRunnerFixtures {
         expiresAfter: Duration? = null,
         timers: TimerStore = store,
         loop: TimerLoop = loop(expiresAfter),
-    ): TimerRunner = TimerRunner(SHOP, timers, ledger, firer, loop).also { runners += it }
+        classification: FailureClassification = RuntimeFailures.DEFAULT,
+    ): TimerRunner = TimerRunner(SHOP, timers, ledger, firer, loop, classification).also { runners += it }
 
     /**
      * Waits until [loop] has run [count] more rounds that read the stores ([TimerLoop.rounds], counted as a round

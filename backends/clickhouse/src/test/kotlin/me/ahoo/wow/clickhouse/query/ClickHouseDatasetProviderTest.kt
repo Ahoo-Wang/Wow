@@ -44,6 +44,7 @@ class ClickHouseDatasetProviderTest {
             "username",
             "password",
             "database",
+            "operation-timeout",
             "query.enabled",
             "query.metadata-ttl",
             "query.settings",

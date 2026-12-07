@@ -32,6 +32,8 @@ suspend fun listing(call: RouteCall, id: String): ProductListing? {
 
 路由的路径位于它自己的上下文之下，即 `/<context>/<segment>…`，与上下文的命令、查询和作业共用这些路径，所以有些段已被占用。它的首段不能是上下文中某个聚合的名字，那是该聚合的路由的起点；在运行调度作业的上下文中也不能是 `schedule`，作业命令由 `POST /<context>/schedule/{id}/wow.schedule.<command>` 提供。在有聚合或调度作业的上下文中，首段须是字面值，不含 `{`、`*` 和 `?`：边缘层先挂载聚合和作业的路由，请求用它们的名字填入那里的模式时，这些路由可能先作答，所以 `kind` 取某个聚合名字时，`DELETE /<context>/{kind}/{id}` 会删除那个聚合。请给这样的路由一个属于它自己的首段，例如 `/<context>/by-kind/{kind}/{id}`。它的任何一段都不能是 `query` 或 `state`，也不能以 `wow.` 开头，这些由框架自己保留。合并服务的 Manifest 时会拒绝这样的路由，并点明路由及其路径：在构建中（`mergeWowManifest`），以及节点启动时。
 
+同一个上下文与 HTTP 方法下，两条仅路径变量名不同的服务路由（如 `lookup/{id}` 与 `lookup/{key}`）会在合并 Manifest 时被作为冲突拒绝。两条因某一段一边是字面值、另一边是变量而重叠的路由（如 `lookup/latest` 与 `lookup/{id}`）允许合并；边缘层挂载上下文的服务路由时，按路径段从左到右由更具体到更宽泛排序——字面值排在变量之前——与路由名字无关。因此 `/<context>/lookup/latest` 会命中 `lookup/latest`，而 `/<context>/lookup/42` 会命中 `lookup/{id}`（`id = "42"`）。若两条路由在不同段上各自使用字面值与变量（如 `items/top/{id}` 与 `items/{category}/latest`），字面值出现更靠前的那条应答 `/<context>/items/top/latest`。
+
 ### 把实例交给宿主 {#give-the-host-its-instance}
 
 生成的绑定在宿主依赖中该类的实例上调用函数：在 Spring Boot 宿主上，就是一个 bean。目录服务在自己的一个配置类中声明了它：
