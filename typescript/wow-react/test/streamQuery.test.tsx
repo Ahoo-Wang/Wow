@@ -416,6 +416,60 @@ describe('the stream lifecycle', () => {
     expect(result.current.position).toBe('2');
   });
 
+  it('does not let a stale stream resolving late overwrite the active run flush used by abort()', async () => {
+    const olderOpen = deferred<ReadableStream<Positioned<OrderState>>>();
+    let olderCancelled = false;
+    const olderStream = new ReadableStream<Positioned<OrderState>>({
+      cancel() {
+        olderCancelled = true;
+      },
+    });
+    let controller!: ReadableStreamDefaultController<Positioned<OrderState>>;
+    let pulls = 0;
+    const thirdRead = deferred<void>();
+    const newerStream = new ReadableStream<Positioned<OrderState>>(
+      {
+        start(c) {
+          controller = c;
+        },
+        pull() {
+          pulls += 1;
+          if (pulls === 3) thirdRead.resolve();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    let opens = 0;
+    const { result } = renderHook(() =>
+      useStreamQuery<OrderState>({
+        initialQuery: paidQuery,
+        execute: async () => {
+          opens += 1;
+          return opens === 1 ? olderOpen.promise : newerStream;
+        },
+      }),
+    );
+    await waitFor(() => expect(opens).toBe(1));
+    act(() => result.current.setQuery(listQuery({ filter: filter.id('o2') })));
+    await waitFor(() => expect(pulls).toBe(1));
+    controller.enqueue({ row: o1, position: '1' });
+    await waitFor(() => expect(result.current.items).toEqual([o1]));
+
+    // The superseded first run resolves now, while the second run is reading.
+    olderOpen.resolve(olderStream);
+    await waitFor(() => expect(olderCancelled).toBe(true));
+
+    // A buffered row on the active run must still be flushed by abort().
+    await act(async () => {
+      controller.enqueue({ row: o2, position: '2' });
+      await thirdRead.promise;
+      result.current.abort();
+    });
+    expect(result.current.status).toBe('idle');
+    expect(result.current.items).toEqual([o1, o2]);
+    expect(result.current.position).toBe('2');
+  });
+
   it('stops and empties the rows on reset()', async () => {
     const stream = liveStream();
     const { server, result } = streamingHook([stream]);
