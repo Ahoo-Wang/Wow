@@ -19,7 +19,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.fold
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.caller.Caller
@@ -30,7 +29,6 @@ import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.spi.observation.trace
 import me.ahoo.wow.spi.wire.CallWires
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.ConnectException
 import java.net.URI
@@ -136,10 +134,16 @@ internal class HttpTransport(
     val timeouts: Map<String, Duration> = emptyMap(),
     /** The nodes that took a request and did not answer it, which the requests that follow pass over. */
     val silent: SilentPeers = SilentPeers(),
+    /** Maximum bytes buffered for one response body or assembled server-sent event (#7792). */
+    val maxResponseBytes: Int = DEFAULT_MAX_RESPONSE_BYTES,
+    /** Maximum UTF-8 bytes buffered for one line of a server-sent event stream (#7792). */
+    val maxEventLineBytes: Int = DEFAULT_MAX_EVENT_LINE_BYTES,
 ) {
     init {
         require(timeout.isPositive()) { "A request's timeout is positive." }
         require(timeouts.values.all { it.isPositive() }) { "A request's timeout is positive: $timeouts." }
+        require(maxResponseBytes > 0) { "A response's maximum size is positive." }
+        require(maxEventLineBytes > 0) { "An event stream line's maximum size is positive." }
     }
 
     /** How long a request to [context] may take until its peer answers it. */
@@ -155,13 +159,17 @@ internal class HttpTransport(
     suspend fun exchange(request: PeerRequest, kind: Exchange): Answer<ByteArray> =
         withRetries(request, kind) { base ->
             val http = build(request, base, JSON_ACCEPT)
-            val head = HeadMark(HttpResponse.BodyHandlers.ofByteArray())
-            val response = within(request, boundOf(request), head, { client.sendAsync(http, head) }) { it }
-            val status = response.statusCode()
-            if (status in SUCCESS) {
-                Answer.Ok(response.body())
-            } else {
-                Answer.Problem(Problems.read(status, response.headers(), response.body()))
+            val head = HeadMark(HttpResponse.BodyHandlers.ofPublisher())
+            within(request, boundOf(request), head, { client.sendAsync(http, head) }) { response ->
+                val status = response.statusCode()
+                when (val body = readBytes(response.body(), kind)) {
+                    is Answer.Problem -> body
+                    is Answer.Ok -> if (status in SUCCESS) {
+                        body
+                    } else {
+                        Answer.Problem(Problems.read(status, response.headers(), body.value))
+                    }
+                }
             }
         }
 
@@ -189,11 +197,18 @@ internal class HttpTransport(
                 val status = response.statusCode()
                 val body = response.body()
                 when {
-                    status !in SUCCESS -> Answer.Problem(Problems.read(status, response.headers(), body.bytes()))
+                    status !in SUCCESS -> when (val read = readBytes(body, kind)) {
+                        is Answer.Ok -> Answer.Problem(Problems.read(status, response.headers(), read.value))
+                        is Answer.Problem -> read
+                    }
                     isEventStream(response.headers()) -> Answer.Ok(
-                        request.timeout?.let { body.lines().within(request, sent, it) } ?: body.lines(),
+                        request.timeout?.let { body.lines(maxEventLineBytes).within(request, sent, it) }
+                            ?: body.lines(maxEventLineBytes),
                     )
-                    allowWhole -> Answer.Ok(asEvent(body.bytes().decodeToString()))
+                    allowWhole -> when (val read = readBytes(body, kind)) {
+                        is Answer.Ok -> Answer.Ok(asEvent(read.value.decodeToString()))
+                        is Answer.Problem -> read
+                    }
                     else -> {
                         body.discard()
                         Answer.Problem(notEventStream(status, response.headers()))
@@ -201,6 +216,27 @@ internal class HttpTransport(
                 }
             }
         }
+
+    /** Reads [body] up to [maxResponseBytes], answering a non-retryable 502 problem when larger (#7792). */
+    private suspend fun readBytes(body: Publisher<List<ByteBuffer>>, kind: Exchange): Answer<ByteArray> = try {
+        Answer.Ok(body.bytes(maxResponseBytes))
+    } catch (tooLarge: ResponseTooLargeException) {
+        Answer.Problem(responseTooLarge(kind, tooLarge))
+    }
+
+    /** A non-retryable 502 problem for a peer answer, line, or event that exceeded the client's size bound (#7792). */
+    internal fun responseTooLarge(
+        kind: Exchange,
+        failure: ResponseTooLargeException,
+    ): PeerProblem = PeerProblem(
+        status = PeerProblem.BAD_GATEWAY,
+        code = if (kind == Exchange.QUERY) FrameworkCodes.QUERY_FAILED else FrameworkCodes.COMMAND_FAILED,
+        detail = failure.message,
+        result = null,
+        retry = RetryAdvice.NONE,
+        retryAfter = null,
+        cause = failure,
+    )
 
     /**
      * [answer] of one attempt's exchange with a target, which [send] starts, within [bound]: past it, an
@@ -524,13 +560,5 @@ internal class HttpTransport(
 
         /** The lines of the `end` event of a whole answer. */
         private val WHOLE = listOf("event: end", "data: {\"reason\":\"complete\"}", "")
-
-        /** The whole body this publishes. */
-        private suspend fun Publisher<List<ByteBuffer>>.bytes(): ByteArray =
-            lines().fold(ByteArrayOutputStream()) { out, line ->
-                if (out.size() > 0) out.write('\n'.code)
-                out.write(line.toByteArray())
-                out
-            }.toByteArray()
     }
 }

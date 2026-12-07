@@ -34,13 +34,20 @@ internal class ServerSentEvent(val event: String, val data: String, val id: Stri
 }
 
 /**
+ * A peer's response body, event-stream line, or single server-sent event exceeded the client's configured bound
+ * (#7792). Not an [java.io.IOException], so callers never retry it as a lost connection.
+ */
+internal class ResponseTooLargeException(override val message: String) : RuntimeException(message)
+
+/**
  * The events of a `text/event-stream` read from [lines], as a browser's `EventSource` dispatches them: one byte order
  * mark at the start of the stream is dropped, as its UTF-8 decoding drops it; an event ends at a blank line; a line
- * `field: value` (one space after the colon dropped) sets `event`, `data` (appended) or `id` (one holding NUL is
- * ignored), any other field and a line that starts with a colon (a comment) are ignored; an event without data is not
- * dispatched, and neither is one the stream ends in the middle of.
+ * `field: value` (one space after the colon dropped) sets `event`, `data` (appended, up to [maxEventChars] characters)
+ * or `id` (one holding NUL is ignored), any other field and a line that starts with a colon (a comment) are ignored; an
+ * event without data is not dispatched, and neither is one the stream ends in the middle of.
  */
-internal fun Flow<String>.serverSentEvents(): Flow<ServerSentEvent> = flow {
+internal fun Flow<String>.serverSentEvents(maxEventChars: Int = DEFAULT_MAX_EVENT_CHARS): Flow<ServerSentEvent> = flow {
+    require(maxEventChars > 0) { "An event's maximum size is positive." }
     var event: String? = null
     val data = StringBuilder()
     var hasData = false
@@ -63,8 +70,7 @@ internal fun Flow<String>.serverSentEvents(): Flow<ServerSentEvent> = flow {
         when (field) {
             "event" -> event = value
             "data" -> {
-                if (hasData) data.append('\n')
-                data.append(value)
+                appendData(data, hasData, value, maxEventChars)
                 hasData = true
             }
             "id" -> if ('\u0000' !in value) lastId = value
@@ -72,11 +78,28 @@ internal fun Flow<String>.serverSentEvents(): Flow<ServerSentEvent> = flow {
     }
 }
 
+private fun appendData(data: StringBuilder, hasData: Boolean, value: String, maxEventChars: Int) {
+    val added = value.length + if (hasData) 1 else 0
+    if (data.length.toLong() + added > maxEventChars) {
+        throw ResponseTooLargeException("An event of the stream exceeded the $maxEventChars-character limit.")
+    }
+    if (hasData) data.append('\n')
+    data.append(value)
+}
+
 private const val BYTE_ORDER_MARK = "\uFEFF"
 private const val MAX_MEDIA_TYPE = 64
 private const val ASCII_SPACE = 0x20
 private const val DEL = 0x7F
 private const val C1_END = 0x9F
+
+/** Default maximum size of a single buffered response body or assembled server-sent event: 16 MiB. */
+internal const val DEFAULT_MAX_RESPONSE_BYTES: Int = 16 * 1024 * 1024
+
+/** Default maximum length of one UTF-8 line in a server-sent event stream: 1 MiB. */
+internal const val DEFAULT_MAX_EVENT_LINE_BYTES: Int = 1024 * 1024
+
+private const val DEFAULT_MAX_EVENT_CHARS: Int = DEFAULT_MAX_RESPONSE_BYTES
 
 /**
  * Whether [headers] say the response is a server-sent event stream: a single `Content-Type` header whose media type
@@ -144,15 +167,38 @@ internal fun Publisher<List<ByteBuffer>>.discard() {
 }
 
 /**
- * The lines of a response body the JDK client publishes ([java.net.http.HttpResponse.BodyHandlers.ofPublisher]),
- * decoded as UTF-8 and split at `\n`, `\r\n` or `\r`, read without blocking a thread: each chunk is asked for once
- * the one before it is read, so the peer's stream waits for the collector. A last line without a line break is
- * emitted too; cancelling the collection cancels the body.
+ * The whole body this publishes, up to [maxBytes] bytes; cancels the subscription and throws
+ * [ResponseTooLargeException] as soon as more bytes arrive (#7792).
  */
-internal fun Publisher<List<ByteBuffer>>.lines(): Flow<String> = flow {
+internal suspend fun Publisher<List<ByteBuffer>>.bytes(maxBytes: Int = DEFAULT_MAX_RESPONSE_BYTES): ByteArray {
+    require(maxBytes > 0) { "A response's maximum size is positive." }
     val subscriber = ChunkSubscriber()
     subscribe(subscriber)
-    val decoder = LineDecoder()
+    val out = ByteArrayOutputStream()
+    try {
+        for (chunk in subscriber.chunks) {
+            if (out.size().toLong() + chunk.size > maxBytes) {
+                throw ResponseTooLargeException("The peer's answer exceeded the $maxBytes-byte limit.")
+            }
+            out.write(chunk)
+            subscriber.next()
+        }
+        return out.toByteArray()
+    } finally {
+        subscriber.cancel()
+    }
+}
+
+/**
+ * The lines of a response body the JDK client publishes ([java.net.http.HttpResponse.BodyHandlers.ofPublisher]),
+ * decoded as UTF-8 and split at `\n`, `\r\n` or `\r`, read without blocking a thread: each chunk is asked for once
+ * the one before it is read, so the peer's stream waits for the collector. Each line is bounded by [maxLineBytes]
+ * UTF-8 bytes (#7792); a last line without a line break is emitted too; cancelling the collection cancels the body.
+ */
+internal fun Publisher<List<ByteBuffer>>.lines(maxLineBytes: Int = DEFAULT_MAX_EVENT_LINE_BYTES): Flow<String> = flow {
+    val subscriber = ChunkSubscriber()
+    subscribe(subscriber)
+    val decoder = LineDecoder(maxLineBytes)
     try {
         for (chunk in subscriber.chunks) {
             decoder.feed(chunk).forEach { emit(it) }
@@ -205,8 +251,12 @@ private class ChunkSubscriber : Subscriber<List<ByteBuffer>> {
     }
 }
 
-/** Splits UTF-8 bytes into lines across chunks: a line ends at `\n`, `\r\n` or `\r`. */
-internal class LineDecoder {
+/** Splits UTF-8 bytes into lines across chunks: a line ends at `\n`, `\r\n` or `\r` and is at most [maxLineBytes]. */
+internal class LineDecoder(private val maxLineBytes: Int = DEFAULT_MAX_EVENT_LINE_BYTES) {
+    init {
+        require(maxLineBytes > 0) { "A line's maximum size is positive." }
+    }
+
     private val line = ByteArrayOutputStream()
     private var afterCarriageReturn = false
 
@@ -223,7 +273,14 @@ internal class LineDecoder {
                     lines += take()
                     afterCarriageReturn = true
                 }
-                else -> line.write(byte.toInt())
+                else -> {
+                    if (line.size() >= maxLineBytes) {
+                        throw ResponseTooLargeException(
+                            "A line of the event stream exceeded the $maxLineBytes-byte limit.",
+                        )
+                    }
+                    line.write(byte.toInt())
+                }
             }
         }
         return lines

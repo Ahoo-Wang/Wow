@@ -244,7 +244,7 @@ internal class HttpQueryApi(
             suspend fun read(events: Flow<String>, collector: FlowCollector<Positioned<R>>): Stop? {
                 var complete = false
                 var stop: Stop? = null
-                events.serverSentEvents()
+                events.serverSentEvents(transport.maxResponseBytes)
                     .transformWhile { event ->
                         when (event.event) {
                             ROW -> {
@@ -264,10 +264,15 @@ internal class HttpQueryApi(
                             else -> true
                         }
                     }
-                    // Upstream of the collector: only the connection's failures are caught.
+                    // Upstream of the collector: oversized lines/events fail immediately; connection losses retry.
                     .catch { dropped ->
-                        if (dropped !is IOException) throw dropped
-                        stop = lost("The connection of the stream of $path was lost ($dropped).", dropped)
+                        when (dropped) {
+                            is ResponseTooLargeException ->
+                                throw transport.responseTooLarge(Exchange.QUERY, dropped).exception(what())
+                            is IOException ->
+                                stop = lost("The connection of the stream of $path was lost ($dropped).", dropped)
+                            else -> throw dropped
+                        }
                     }
                     .collect { event ->
                         collector.emit(Positioned.of(row(tree(event.data) as ObjectNode), event.id))

@@ -86,6 +86,8 @@ class WowClient private constructor(
         private var ids: GlobalIdGenerator = GlobalIdGenerator.UUID_V7
         private var manifestPeers: Set<String> = emptySet()
         private var silent: SilentPeers? = null
+        private var maxResponseBytes: Int = DEFAULT_MAX_RESPONSE_BYTES
+        private var maxEventLineBytes: Int = DEFAULT_MAX_EVENT_LINE_BYTES
 
         /** Where each context's service is (none by default: every call fails until it is given). */
         fun endpoints(endpoints: EndpointResolver): Builder = apply { this.endpoints = endpoints }
@@ -164,6 +166,20 @@ class WowClient private constructor(
         @InternalWowApi
         fun silentPeers(silent: SilentPeers): Builder = apply { this.silent = silent }
 
+        /** Maximum bytes buffered for one response body or assembled server-sent event (#7792). */
+        @InternalWowApi
+        fun maxResponseBytes(bytes: Int): Builder = apply {
+            require(bytes > 0) { "A response's maximum size is positive." }
+            this.maxResponseBytes = bytes
+        }
+
+        /** Maximum UTF-8 bytes buffered for one line of a server-sent event stream (#7792). */
+        @InternalWowApi
+        fun maxEventLineBytes(bytes: Int): Builder = apply {
+            require(bytes > 0) { "An event stream line's maximum size is positive." }
+            this.maxEventLineBytes = bytes
+        }
+
         /** The client; refused until its mode is named ([service] or [user]): a client of no identity calls no peer. */
         fun build(): WowClient {
             val mode = checkNotNull(mode) {
@@ -179,6 +195,8 @@ class WowClient private constructor(
                 retry,
                 timeouts.toMap(),
                 silent ?: SilentPeers(),
+                maxResponseBytes,
+                maxEventLineBytes,
             )
             // The class path's contracts through:manifest's one reader, named by its one rule.
             val contracts = contracts ?: ClassPathContracts.load(

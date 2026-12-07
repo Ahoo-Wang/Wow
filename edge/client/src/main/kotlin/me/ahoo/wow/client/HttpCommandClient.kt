@@ -121,7 +121,7 @@ internal class HttpCommandClient(
                 // The stream's `end` event, after its last result, and its reason: `complete` says it is whole.
                 var ended = false
                 var reason: String? = null
-                answer.value.serverSentEvents()
+                answer.value.serverSentEvents(transport.maxResponseBytes)
                     .takeWhile { event ->
                         (event.event != END_EVENT).also { going -> if (!going) reason = reasonOf(event.data) }
                             .also { going -> ended = !going }
@@ -130,8 +130,15 @@ internal class HttpCommandClient(
                     // read as a result.
                     .filter { event -> event.event in RESULTS }
                     .map { event -> decode(peer.what, event.data.toByteArray()) }
-                    // Upstream of the collector: only the connection's failures, its bound's included.
-                    .catch { lost -> throw if (lost is IOException) unknown(peer, lost).exception(peer.what) else lost }
+                    // Upstream of the collector: oversized lines/events fail non-retryably; connection failures are unknown.
+                    .catch { lost ->
+                        throw when (lost) {
+                            is ResponseTooLargeException ->
+                                transport.responseTooLarge(Exchange.COMMAND, lost).exception(peer.what)
+                            is IOException -> unknown(peer, lost).exception(peer.what)
+                            else -> lost
+                        }
+                    }
                     .collect { emit(it) }
                 when {
                     !ended -> throw unknown(peer, IOException("The stream ended without its end event."))
