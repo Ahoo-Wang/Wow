@@ -44,6 +44,7 @@ import java.net.http.HttpResponse
 import java.nio.channels.UnresolvedAddressException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.toJavaDuration
@@ -108,8 +109,10 @@ class HttpSignalSender(
     private val clock: () -> Long = System::currentTimeMillis,
     /** Its queues, batches and retries. */
     private val options: HttpSignalSenderOptions = HttpSignalSenderOptions(),
+    /** Where the outbox loops run; tests pass a deterministic interceptor. */
+    context: CoroutineContext = Dispatchers.Default,
 ) : SignalSender, AutoCloseable {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + context)
     private val outboxes = ConcurrentHashMap<String, Outbox>()
     private val drops = AtomicLong()
 
@@ -213,8 +216,17 @@ class HttpSignalSender(
 
         private suspend fun run() {
             while (true) {
-                val pending = withTimeoutOrNull(options.idleTimeout) { queue.receive() } ?: break
-                dispatch(batch(pending))
+                var pending: Pending? = null
+                try {
+                    withTimeoutOrNull(options.idleTimeout) {
+                        pending = queue.receive()
+                    }
+                } catch (cancelled: CancellationException) {
+                    pending?.forEach { drop(address, it.signal, Reason.CLOSED) }
+                    throw cancelled
+                }
+                val received = pending ?: break
+                dispatch(batch(received))
             }
             // Idle: leave first, so new signals open a new queue, then send what came in meanwhile.
             outboxes.remove(address, this)

@@ -31,6 +31,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.withBoundedLock
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
@@ -444,14 +445,7 @@ class PartitionOwnership internal constructor(
             return
         }
         // A start or a stop stuck on a store holds the lifecycle: past the bound, the step-out goes on without it.
-        val locked = withTimeoutOrNull(bound) { lifecycle.lock() } != null
-        try {
-            running?.let { stepOut(it, bound, why) }
-        } finally {
-            if (locked) {
-                lifecycle.unlock()
-            }
-        }
+        lifecycle.withBoundedLock(bound) { running?.let { stepOut(it, bound, why) } }
     }
 
     private suspend fun stepOut(run: Running, bound: Duration, why: String) {
