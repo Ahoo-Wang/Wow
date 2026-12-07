@@ -95,6 +95,11 @@ internal class NodeInternalPort {
     @Bean
     @ConditionalOnMissingBean
     @InternalWowApi
+    fun wowCallPermits(properties: WowProperties): CallPermits = callPermits(properties)
+
+    @Bean
+    @ConditionalOnMissingBean
+    @InternalWowApi
     fun wowInternalServer(
         properties: WowProperties,
         node: ServiceNode,
@@ -106,10 +111,10 @@ internal class NodeInternalPort {
         queries: ObjectProvider<HttpQueries>,
         masks: PayloadMasks,
         routes: RoutesScope,
+        permits: CallPermits,
     ): InternalPort {
         // The service each request names, its identity in the default tenant.
         val services = DeclaredServices.resolver(properties.tenant.checkedDefault())
-        val permits = callPermits(properties)
         val settings = InternalPortSettings(
             port = properties.internal.port,
             bindHost = identity.bindHost,

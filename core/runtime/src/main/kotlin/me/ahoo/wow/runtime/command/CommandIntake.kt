@@ -78,9 +78,8 @@ import kotlin.time.Duration.Companion.seconds
  * - its aggregate type and its command type, resolved from the record ([unhandled]); a caller's request a relaying
  *   node marked as one ([CommandWire.relayed]) for an internal command (`@InternalCommand`) is a command type the
  *   context does not have (#7676);
- * - a caller's request a relaying node marked as one, whose caller is of another tenant than the platform's and holds
- *   one of the service's platform roles, refused as its port refuses that caller, whatever the relaying service
- *   declares ([ServiceCommandAdmission.callerRefusalOf], #7786);
+ * - a non-relayed record carrying another service's identity, held to `wow.callers` (`CallPermits`, #7741); a caller's
+ *   request a relaying node marked as one, refused for a platform role outside `(platform)` (#7786);
  * - a command that carries a caller, admitted by this node's tenant policy and reserved targets, as its port admits
  *   that caller ([ServiceCommandAdmission.callerRefusalOf], #7676);
  * - a caller's request a relaying node marked as one, authorized by this node's command authorizer, told that the

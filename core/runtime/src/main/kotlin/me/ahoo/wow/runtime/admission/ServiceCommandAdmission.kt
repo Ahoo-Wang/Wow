@@ -85,7 +85,18 @@ internal class ServiceCommandAdmission(
      * refused when its caller holds one outside the platform tenant ([callerRefusalOf], #7786).
      */
     private val platformRoles: PlatformRoles,
+    /** This node's service name: a service caller naming this service itself is exempt from [callPermits]. */
+    private val service: String = "",
+    /**
+     * The commands other services may send as themselves (`wow.callers.<service>.commands`,
+     * [me.ahoo.wow.runtime.node.AdmissionPlugins.callPermits], #7741).
+     */
+    private val callPermits: CommandPermits = CommandPermits.ALLOW_ALL,
 ) {
+    /** Returns a copy for a context's command intake, checking service callers against [callPermits] for [service]. */
+    fun withCallPermits(service: String, callPermits: CommandPermits): ServiceCommandAdmission =
+        ServiceCommandAdmission(validators, creations, tenants, authorizer, platformRoles, service, callPermits)
+
     /**
      * Why [command], of [model], sent for the [acting] tenant (null when none is known), is refused (1 to 4), or null
      * when it is admitted, to [assign] its tenant and its id next. It does not suspend: a saga's and a timer's caller
@@ -181,6 +192,7 @@ internal class ServiceCommandAdmission(
             val message = refused.message ?: "Its caller is refused."
             return CallerRefusal(ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, message))
         } ?: return null
+        callPermitRefusal(model, type, wire, caller)?.let { return it }
         if (wire.relayed) {
             // The port's refusals of the caller before admission, in its order (Authenticator, #7786).
             (Caller.reservedSubjectRefusal(caller) ?: platformRoles.refusalOf(caller))?.let {
@@ -285,6 +297,30 @@ internal class ServiceCommandAdmission(
                 violations
             )
         }
+    }
+
+    private fun callPermitRefusal(
+        model: AggregateModel<*>,
+        type: CommandType,
+        wire: CommandWire,
+        caller: Caller,
+    ): CallerRefusal? {
+        if (wire.relayed || !caller.service || isOwnService(caller)) {
+            return null
+        }
+        val reason = callPermits.refusal(caller, model.type.context, model.type.name, commandNameOf(type))
+            ?: return null
+        return CallerRefusal(ErrorInfo(FrameworkCodes.CALL_COMMAND_FORBIDDEN, reason))
+    }
+
+    private fun isOwnService(caller: Caller): Boolean =
+        service.isNotBlank() && caller.subject == "${Caller.SERVICE_SUBJECT_PREFIX}$service"
+
+    private fun commandNameOf(type: CommandType): String =
+        if (type.name.startsWith(SYSTEM_PREFIX)) type.name else type.name.substringAfterLast('.')
+
+    private companion object {
+        const val SYSTEM_PREFIX = "wow."
     }
 }
 
