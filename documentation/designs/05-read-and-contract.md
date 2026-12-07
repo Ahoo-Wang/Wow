@@ -1,6 +1,6 @@
 # V10 读平面与契约
 
-日期：2026-10-11。基线：9.8.0（`v9` 上的 `b5813af56f`）。状态：已实现（实现以代码为准，偏离记在决策的「实现」说明里；2026-10-22 复核分支与路径）。上位文档：[00 目标架构](00-architecture.md)（A9、A11）。相关决定：D4、D16、D17、D18、D125～D131、D150～D152。
+日期：2026-10-11（2026-12-06 对齐 `main`）。基线：9.8.0（`v9` 上的 `b5813af56f`）。状态：已实现（实现以代码为准，偏离记在决策的「实现」说明里）。上位文档：[00 目标架构](00-architecture.md)（A9、A11）。相关决定：D4、D16、D17、D18、D125～D131、D150～D152、D390、D504。
 
 ## 1. 读平面
 
@@ -18,7 +18,7 @@
 - **调用方**（D165）：命令与查询共用 `Caller` 与一个 `CallerResolver`；查询的 `QueryCaller` 只多执行上下文（入口、选择）。操作人的显示名由前端展示层按 `operator.id` 自行解析。
 - **操作人**（D163）：快照的系统字段恢复 `operator` 与 `firstOperator`（9.x 同名），可查询、可排序。
 - **归属**（D189）：`TENANT` 聚合（如商品）的查询不追加调用方的所有者条件，只按租户与空间；`OWNER` 聚合照常按调用方的作用域过滤。租户级调用方（作用域无所有者）读本租户全部聚合，动作由 CoSec 的动作级授权保护。`QueryCaller` 多一个 `scope`（准入追加的可信作用域过滤），`caller = null` 表示受信的进程内调用（D165 实现）。
-- **作用域**（D129）：准入总是追加租户（`TenantPolicy`）、调用方的所有者与空间、默认只查未删除的；ABAC 以 `abac.*` 调用方属性匹配快照 `tags`，在 `:query` 里通用实现，默认关闭，不依赖 CoSec。
+- **作用域与访问策略**（D129、D390）：准入总是追加租户（`TenantPolicy`）、默认只查未删除的，并在同一位置求值聚合的 `AccessPolicy`（无 `@Access` 属性时默认为属主与空间相等，声明了 `@Access` 时须显式注册策略，默认拒绝；原 ABAC `abac.*` 与 `tags` 已由 D390 删除，见[数据权限](2026-11-02-data-permission-design.md)）。
 - **计数与性能**（D150～D152）：`count` 与分页总数默认有界（`{count, exact}`，分页 `total` 默认 `bounded`），每个查询带预算给出的执行超时（`wow.query.timeout`）；快照表自带覆盖作用域谓词的部分索引，状态字段的索引由 `@QueryIndex` → `x-wow-index` 声明、后端生成；计数结果以快照写入检查点为校验值缓存（6.2d）。`count` 只承担带过滤、有界的计数，固定维度的统计走投影计数器或 ClickHouse 数据集。
 
 ## 2. Manifest
@@ -66,7 +66,7 @@
 
 错误码登记在上下文的 `errors`，命令不各自列出。
 
-- **schema 按 Jackson 的实际行为生成**（D73）：KSP 产出结构与类型清单（片段）；构建期的 Gradle 任务加载编译后的类，用 Jackson 自己的序列化器内省出 JSON Schema。schema 因此就是线上的真实形状（命名策略、`@JsonProperty`、自定义序列化器、Kotlin 默认值都由 Jackson 决定，不在 KSP 里重新实现）；状态 schema 指纹（快照，[03](03-log-and-snapshot.md) §3）也由它计算。任务由 `wow-gradle-plugin` 提供（D83），生成器用 victools 加其 Jackson 模块，自定义序列化器由显式覆盖配置补上（D84）。内省只在构建期，运行时仍不反射（D37）。
+- **schema 按 Jackson 的实际行为生成并由裁判把守**（D73、D504）：KSP 产出结构与类型清单（片段）；构建期的 Gradle 任务加载编译后的类，由 `wow-manifest-tools` 用 victools 加 Jackson 模块生成 JSON Schema 2020-12，并由 `WrittenModel`（从 Wow 映射器实际构造的序列化器与反序列化器树读出真相）把守读写一致性、敏感/只写路径与 `manifest.schema.json` 封闭方言（[契约类型的形状](2026-12-04-contract-shapes-design.md)）；状态 schema 指纹（快照，[03](03-log-and-snapshot.md) §3）也由它计算。任务由 `wow-gradle-plugin` 提供（D83），自定义序列化器由 `schemaOverrides` 显式声明（D84）。内省只在构建期，运行时仍不反射（D37）。
 - **组装与发布**（D74）：每个模块的片段放在 `META-INF/wow/manifest/<模块>.json`，运行时启动时合并，名字冲突拒绝启动；Gradle 任务同时合并出服务的 `manifest.json` 供离线工具使用。服务在公开端口发布 `GET /wow/manifest`，按普通 API 鉴权；跨上下文的下游从上游的构建产物或该端点取得，构建期生成类型化的消费代码。
 - **v0 的实现要点**（Ahoo-Wang/Wow#4259）：
   - `wow-manifest` 是不带依赖的纯数据模型，合并函数一次报出全部冲突：同一上下文出现在两个片段、聚合重复、命令或事件全名重复（别名也算）、订阅名重复、同一 `$defs` 键的 schema 不同、片段格式不同。
@@ -74,7 +74,7 @@
   - 插件 `me.ahoo.wow` 提供两个任务：`generateWowManifestFragment` 补全片段 schema，`mergeWowManifest` 合并出 `build/wow/manifest.json`（暂不挂到 `assemble`）。内省代码在 `wow-manifest-tools`，由用户项目里的 `wowManifestTools` 配置解析，只进隔离 Worker 的类路径，不进构建脚本的类路径（D83）。
   - Jackson 写出来不是对象的类型（自定义序列化器、`@JsonValue`），要在 `schemaOverrides` 显式给出 schema，否则任务失败，不猜（D84）。`$defs` 的键是类的二进制名，只引用一次的类型内联。
   - 状态 schema 指纹调用内核的 `EventCodec.stateSchemaFingerprint`，与运行时一致。限制：运行时若定制了 ObjectMapper，构建期的值会不同。
-- **查询**（D128，修订上面草案原先的上下文级、带 `capabilities` 的 `queries`）：`queries` 在聚合下，编译器在开启快照时写 `snapshot`，另加 `events`；能力不进 Manifest，因为它取决于按类路径选择的后端（D110），由查询路由的 `GET` 返回（D127）。可查询的快照字段：`tenantId`、`aggregateId`、`version`、`ownerId`、`spaceId`、`deleted`、`tags`、`firstEventTime`、`lastEventTime`、`state.*`；9.x 的 `eventId`、`snapshotTime` 去掉（`operator`、`firstOperator` 由 D163 恢复，见 §1）。
+- **查询**（D128、D390）：`queries` 在聚合下，编译器在开启快照时写 `snapshot`，另加 `events`；能力不进 Manifest，因为它取决于按类路径选择的后端（D110），由查询路由的 `GET` 返回（D127）。可查询的快照字段：`tenantId`、`aggregateId`、`version`、`ownerId`、`spaceId`、`deleted`、`firstEventTime`、`lastEventTime`、`operator`、`firstOperator`、`state.*`（含声明为 `@Access` 的访问属性，取代原 `tags`）；9.x 的 `eventId`、`snapshotTime` 去掉（D163、D390）。
 - **对端契约**（D139，由 D234 修订）：上游 domain 的编译器片段筛出对端需要的部分，装进上游 `*-api` 的 jar（`META-INF/wow/contract.json`）；下游只依赖上游的 api，运行时从类路径加载进 `ContractDirectory`，用于发送前的命令校验、跨上下文的链校验与命令类型名；`wowPeers` 删除。
 - **数据集不并入**（D75）：数据集由 analytics 目录服务（`platform/analytics/catalog`，D238、D251）在运行时提供，不进 Manifest（D267 ⑦）；Manifest 只描述编译期的代码契约，view-engine 两者都读。
 - **兼容性门禁**（D76）：CI 比较本次构建与上一个已发布版本的 Manifest，把差异分为加法（新增可选字段、新增命令）与破坏（删除命令或事件、新增必填字段、事件 schema 变化却没有升 revision 或没有升级函数）。主版本内出现破坏即失败（D48、D59、R5-1）；线上契约的兼容性由它守，不靠 ABI 转储。
@@ -101,9 +101,3 @@ M5 的定稿（D92～D118）：准入顺序与扩展点（D92）、`Caller` 与 
 - `wow-generator` 以 Manifest 为主输入，生成类型化的命令、查询与状态客户端；也可读任意 OpenAPI 3 文档生成模型与装饰器客户端（OpenAPI 路径不带 Wow 语义）。
 - springdoc 桥接（D233）：有 springdoc 的 Spring Boot 宿主把 Manifest 的 OpenAPI 合并进 springdoc 的默认文档并另设 `wow` 分组；冲突即启动失败；securitySchemes 由宿主按调用方解析器填写；只含公开端口的路由。
 - view-engine 从 Manifest 派生默认视图。
-
-## 5. 待细化
-
-- Manifest 字段的定稿（5a.1）与 JSON Schema 内省对 Kotlin 特性（值类、sealed 层级、默认值）的覆盖。
-- OpenAPI 投影的保真度（是否保留 `x-wow-*` 供第三方工具）。
-- view-engine 的哪些能力描述改由 Manifest 承担。

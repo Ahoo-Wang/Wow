@@ -1,6 +1,6 @@
 # V10 领域编程模型
 
-日期：2026-10-11。基线：9.8.0（`v9` 上的 `b5813af56f`）。状态：已实现（实现以代码为准，偏离记在决策的「实现」说明里；2026-10-22 复核分支与路径）。上位文档：[00 目标架构](00-architecture.md)（A3、A4、A6）。相关决定：D7、D8、D9、D22、D36、D37、D38、D39、D49、D136、D138、D140、D149。
+日期：2026-10-11（2026-12-06 对齐 `main`）。基线：9.8.0（`v9` 上的 `b5813af56f`）。状态：已实现（实现以代码为准，偏离记在决策的「实现」说明里）。上位文档：[00 目标架构](00-architecture.md)（A3、A4、A6）。相关决定：D7、D8、D9、D22、D36、D37、D38、D39、D49、D136、D138、D140、D149、D372、D390。
 
 ## 1. 五类函数
 
@@ -85,20 +85,26 @@ class CartState(val id: String) {
 | `@AfterCommand` | after 钩子（D39） | 同名 |
 | `@Name`、`@Revision`、`@Alias` | 命令与事件的名字、事件的 revision 与旧名（D22、D55） | `@Name`、`Revision` |
 | `@Projection`、`@Reactor`、`@Saga` | 订阅处理器的种类 | `@ProjectionProcessor`、`@EventProcessor`、`@StatelessSaga` |
-| `@OnEvent` | 订阅处理函数，唯一一个；种类由所在类的注解决定，每个函数编成一个订阅（[04](04-subscriptions.md) §1）；`aggregates = ["ctx.agg"]` 可指向其他上下文，Saga 可选 `derives = [...]` 声明派生的命令（D138） | `@OnEvent`、`@OnStateEvent`、`@OnMessage` |
-| `@OnRejected` | Saga 处理所发命令被拒绝的回执，参数 `CommandReceipt.Rejected<C>`（或同时接收提交与拒绝的 `CommandReceipt<C>`）与 `SagaContext`（D136、D372：四种 Saga 处理器共用一个 `SagaContext`，所发命令由 `@Sends` 声明） | — |
+| `@OnEvent` | 订阅处理函数，唯一一个；种类由所在类的注解决定，每个函数编成一个订阅（[04](04-subscriptions.md) §1）；`aggregates = ["ctx.agg"]` 可指向其他上下文（D138） | `@OnEvent`、`@OnStateEvent`、`@OnMessage` |
+| `@Sends` | Saga 处理器声明派生、定时或同步调用的命令：`@Sends(derives = [...], schedules = [...], calls = [...])`，四种 Saga 处理器均可标注，Saga 之外编译期拒绝，运行时强制（D372 S12） | — |
+| `@OnRejected` | Saga 处理所发命令被拒绝的回执，参数 `CommandReceipt.Rejected<C>`（或同时标 `@OnRejected` 与 `@OnCommitted` 接收密封类型 `CommandReceipt<C>`）与 `SagaContext`（D136、D372 S11/S16：四种 Saga 处理器共用一个 `SagaContext`） | — |
+| `@OnCommitted` | Saga 处理所发命令提交成功的回执，参数 `CommandReceipt.Committed<C>`（或 `CommandReceipt<C>`）与 `SagaContext`（D192、D372 S16） | — |
 | `@Upgrade` | 事件的升级函数：`@Upgrade(event = X::class, from = n)`，把 revision n 的 JSON 升到 n + 1；KSP 校验链从 1 到当前 revision 不断档、不重复（§8，D82） | 9.x 的 `EventUpgrader` |
 | `@AggregateRoot(retiredEvents)` | 已删去类的事件名（日志里存的名字；不带点为聚合内的名字，带点为完整名 `context.aggregate.Name`），读取时跳过：溯源不因它改变状态，订阅越过、不停放（D219） | 9.x 的 `DroppedEvent` |
-| `@Tags` | 状态上返回 `Map<String, List<String>>` 的成员，从状态推导 ABAC 标签：推导出的键按键覆盖 `ApplyTags` 应用的标签，空列表删去该键，每次溯源后重算（D220） | 9.x 的 `StateAggregateTagsExtractor` |
+| `@Access` | 状态上声明的访问属性（字段或无参函数），进入 Manifest，由服务的 `AccessPolicy` 在读写两侧统一求值并下推（D390，[数据权限](2026-11-02-data-permission-design.md)） | 9.x 的 `StateAggregateTagsExtractor` 与 ABAC 标签 |
+| `@AggregateId` | 创建命令体上显式声明聚合 ID 的字段（D437、D483）；普通命令仍不放身份字段 | 9.x 的 `@AggregateId`（仅创建命令） |
+| `@OccurredAt` | 导入类创建命令上显式声明的业务创建时间字段（D422） | — |
+| `@InternalCommand` | 声明不开放公开 HTTP 路由、不进 OpenAPI/TS 客户端的内部命令，仅允许进程内、Saga、定时器与内部端口调用（D388） | 9.x 的 `@CommandRoute(enabled = false)` |
+| `@ServiceRoute` | 声明上下文级自定义服务路由（非聚合命令/查询路径） | — |
+| `@DependencyName` | 领域服务依赖参数的限定名 | — |
 | `@Blocking` | 阻塞调用，派发到虚拟线程（§4） | 同名 |
 | `@Description`、`@Summary` | 写进 Manifest 的说明 | 同名 |
-| `@WowSpi` | 标注可替换的端口 | 同名 |
+| `@WowSpi` | 标注可替换的端口（位于 `wow-annotations`，D282） | 同名 |
 | `@MountedCommand` | 挂载到别的聚合上执行的命令（D182） | — |
-| `@OnCommitted` | Saga 处理跨上下文命令的成功回执，参数 `CommandCommitted<C>`（D192） | — |
-| `@OnSchedule` | 定时触发的处理函数（D198） | 9.x 的定时任务 |
-| `@Retry` | 订阅处理函数的重试与超时预算，写进 Manifest，可被 `wow.subscriptions.[…]` 覆盖（P.3） | `@Retry` |
+| `@OnSchedule` | 定时触发的处理函数，作用域含 `JobScope.SHARDED`（D198、D372 S17） | 9.x 的定时任务 |
+| `@Retry` | 订阅处理函数的重试、超时与 `systemic` 系统性故障分类预算，写进 Manifest，可被 `wow.subscriptions.[…]` 覆盖（P.3、D372 S15/S18） | `@Retry` |
 | `@ErrorCode` | 声明领域拒绝的错误码，写进 Manifest（HTTP 状态映射） | 同名 |
-| `@ExperimentalWowApi`、`@InternalWowApi` | API 稳定性标记（D216） | — |
+| `@ExperimentalWowApi`、`@InternalWowApi` | API 稳定性标记（位于 `wow-annotations`，D216、D282） | — |
 
 V10 注解在 V10 的 `wow-api` 模块里按上表原样定义（D85 修订 D79）：包名与 9.x 相同（`me.ahoo.wow.api.annotation`），所以同名注解的全名不变、迁移只需换依赖，但不再带 9.x 独有的属性（如 `AggregateRoot.commands`、`OnEvent.value`）；没有模块同时依赖新旧两边，类路径上不会冲突；V10 模型上出现下列已删除的注解，编译报错并指向迁移 Skill。
 
@@ -106,7 +112,7 @@ V10 注解在 V10 的 `wow-api` 模块里按上表原样定义（D85 修订 D79�
 
 删除且没有对应物：`@OnError`（改用 Saga 补偿）、`@VoidCommand`、`@PreparableKey`（改用 `DecideScope.reserve`）、`@Order`、`@EntityObject`、`@ValueObject`、`@Generated`、`@OwnerPolicy`、`@Spaced`、`@AggregateRoute`、`@CommandRoute`（路由由 Manifest 物化，[05](05-read-and-contract.md) §3）。
 
-**命令体里不放身份**（D68）：命令字段上的 `@AggregateId`、`@TenantId`、`@OwnerId`、`@AggregateVersion` 删除。聚合身份在 `Command.ref`，来自路径（HTTP）或命令消息本身（Kafka、Saga 派生），所有者与空间来自认证主体（[05](05-read-and-contract.md) §3）；命令体只放业务数据。创建命令要由客户端指定 ID 时用带 `{id}` 的路由，不带则由服务端生成。迁移 Skill 从 9.x 命令里删去这些字段，并把读取它们的代码改为读 `Command<X>.ref`。
+**命令体里不放调用身份**（D68，由 D422、D437 补充）：命令字段上的 `@TenantId`、`@OwnerId`、`@AggregateVersion` 删除。租户、所有者、空间来自认证主体（[05](05-read-and-contract.md) §3），聚合身份在 `Command.ref`（来自路径或命令消息本身），命令体只放业务数据；仅创建命令可用 `@AggregateId` 声明由命令体提供的创建 ID（D437），导入类创建命令可用 `@OccurredAt` 声明业务创建时间（D422）。不带 ID 的创建命令由服务端生成。迁移 Skill 从 9.x 命令里删去旧的身份字段，并把读取它们的代码改为读 `Command<X>.ref`。
 
 ## 4. 调用形态与快速路径
 
@@ -138,7 +144,7 @@ H3 的基准分别测同步与 `suspend` 处理函数，作为这条快速路径
 ## 6. 内核提供的部分
 
 - **after 钩子**（D39）：Decide 的一部分，用于在命令函数之后追加事件（例如对一组命令统一补一个事件）。按 include/exclude 匹配命令类型，按声明顺序执行；看到的状态与命令函数相同（尚未演化）；它的事件拼在命令函数的事件之后，组成**同一条**事件流，随后一起演化、一次追加。调用形态与 Decide 相同（§4），可以做 I/O；任何一个失败，整条命令失败，不写入。语义与 9.x 的 `@AfterCommand` 一致；由 `Kernel` 在命令函数之后依次执行（DSL 的 `after`、`afterSuspending`、`afterBlocking`）。
-- **生命周期事件**：删除、恢复、转移所有者、转移空间、打标签，是每个聚合都有的系统命令与系统事件，由内核提供 decide 与 evolve，作用于快照元数据（[03](03-log-and-snapshot.md)）；用户可以覆盖。
+- **生命周期事件**：删除（`DeleteAggregate`）、恢复（`RestoreAggregate`）、转移所有者（`TransferOwner`）、转移空间（`TransferSpace`），是每个聚合都有的系统命令与系统事件，由内核提供 decide 与 evolve，作用于快照元数据（[03](03-log-and-snapshot.md)）；用户可以覆盖（原 `ApplyTags` 已随 D390 删除，访问属性由领域命令改变）。
 - **定时事件**（D198）：`wow.ScheduleSet`、`wow.ScheduleCancelled` 同为每个聚合都有的系统事件，由 `DecideScope.schedule` / `cancelSchedule` 或 Saga 发来的系统命令 `wow.schedule.Set` / `Cancel` 产生；规则 `at`、`after`、`cron`，周期由触发器推进；上下文级作业用 `@OnSchedule`，所属聚合为内置的 `<ctx>.schedule`（可按租户）。
 - **身份**：`AggregateRef(上下文, 聚合, 租户, ID)`，由准入决定一次（[02](02-write-path.md)）。
 - **授权**：在准入里，与查询准入共用策略接口；内核不做授权。
@@ -154,7 +160,7 @@ H3 的基准分别测同步与 `suspend` 处理函数，作为这条快速路径
 - KaeX mvp 曾为稳住核心把 `PrepareKey` 整体移除，那是范围取舍，不是否定这个能力；9.x 用户在用，所以 V10 保留（D38）。
 - 释放与转移（例如改名）由领域事件驱动的 Saga 完成，失败进入失败台账。
 - **崩溃不泄漏预留**（R8）：`onAppendFailure` 只在进程活着时执行；在预留之后、追加之前崩溃，补偿永远不会跑，键会被永久占住。所以 Decide 里做的预留先是「待确认」状态并带短过期时间（9.x 的 `PrepareKey` 本来就有过期），追加成功后由 `afterAppend` 确认为永久；崩溃留下的只是一个会自动过期的待确认预留。
-- **提交过的预留不会过期丢键**（D50）：追加成功、确认之前崩溃（或确认失败），待确认预留会过期，键被别人拿走，而占用它的事实已经提交。所以本次尝试的预留随事件流写入日志条目的传输元数据，内置订阅 `reservation` 按条目确认（幂等）；`afterAppend` 只是快路径。确认与释放都带事实的流版本（D281）：释放只放掉没有被后来事实再次确认的键，所以订阅重放旧的改名不会放掉聚合此刻依赖的键；键被别人拿走时记错误日志并计数 `wow.reservation.lost`。
+- **提交过的预留不会过期丢键**（D50）：追加成功、确认之前崩溃（或确认失败），待确认预留会过期，键被别人拿走，而占用它的事实已经提交。所以本次尝试的预留随事件流写入日志条目的传输元数据，内置订阅 `wow.reservation`（D372 S9）按条目确认（幂等）；`afterAppend` 只是快路径。确认与释放都带事实的流版本（D281）：释放只放掉没有被后来事实再次确认的键，所以订阅重放旧的改名不会放掉聚合此刻依赖的键；键被别人拿走时记错误日志并计数 `wow.reservation.lost`。
 - **附加结果不持久化**（D51）：`putResult` 只随本次提交返回给调用方；重复提交得到「已提交」而不含附加结果，需要可重取的结果应写进事件。
 
 ## 8. 领域事件的演进
@@ -168,9 +174,6 @@ H3 的基准分别测同步与 `suspend` 处理函数，作为这条快速路径
 - 与迁移层的分工（D22）：**框架**格式的不兼容变化只在迁移层处理；**领域**事件的 revision 属于用户模型。
 - **加法不是格式变化**（R5-1）：「运行时只读当前格式」若理解为任何改动都要迁移，框架格式在主版本之间就冻结了。所以只有不兼容的变化才升格式版本、进迁移层；新增带默认值的可选字段、新增枚举值之外的扩展点，是同一格式版本内的加法，新旧代码都能读。
 
-## 9. 待细化
+## 9. 边界说明
 
-- DSL 的完整清单（守卫）；注解集见 §3（D67）。
-- 构建：目前只支持 Gradle（KSP 与 Gradle Worker 里的 Manifest 补全，D239 ②）；纯 Maven 项目不在 10.0 范围内。Java 用 Kotlin 的 `AggregateModelBuilder` 或注解写法。
-- 可变状态丢弃重载的范围：只丢该聚合的实例，还是连同它所在车道的在途命令一起重试。
-- 升级函数能否删除字段、拆分事件、丢弃事件。
+- 构建：10.0 只支持 Gradle（KSP 与 Gradle Worker 里的 Manifest 补全，D239 ②）；纯 Maven 项目不在 10.0 范围内。Java 用户可用注解写法（配合 KSP）或 `AggregateModelBuilder`。
