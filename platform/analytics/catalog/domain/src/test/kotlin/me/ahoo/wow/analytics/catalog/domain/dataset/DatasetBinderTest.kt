@@ -94,10 +94,28 @@ class DatasetBinderTest {
         val lowered = bound(column("open_phone", from = "o.phone", sensitivity = DatasetSensitivity()))
         lowered.columns.last().sensitivity.assert().isNull()
         lowered.approvals.single().assert().contains("given no protection, lower than its lineage's DISPLAY")
-        val tighter = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL, keepSuffix = 2)
+        val tighter = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL, keepPrefix = 2)
         val tightened = bound(column("hidden_phone", from = "o.phone", sensitivity = tighter))
         tightened.columns.last().sensitivity.assert().isEqualTo(tighter)
         tightened.approvals.assert().isEmpty()
+        val widenedOnRaisePrefix = bound(
+            column(
+                "wide_phone_prefix",
+                from = "o.phone",
+                sensitivity = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL, keepPrefix = 100),
+            ),
+        )
+        widenedOnRaisePrefix.approvals.single().assert()
+            .contains("keeps more characters (100/0) than its lineage's (3/0)")
+        val widenedOnRaiseSuffix = bound(
+            column(
+                "wide_phone_suffix",
+                from = "o.phone",
+                sensitivity = DatasetSensitivity(SensitivityLevel.CONFIDENTIAL, keepSuffix = 2),
+            ),
+        )
+        widenedOnRaiseSuffix.approvals.single().assert()
+            .contains("keeps more characters (0/2) than its lineage's (3/0)")
         val confidential =
             bound(column("amount_level", from = "o.amount", sensitivity = DatasetSensitivity(SensitivityLevel.DISPLAY)))
         confidential.columns.last().sensitivity.assert().isEqualTo(DatasetSensitivity(SensitivityLevel.DISPLAY))

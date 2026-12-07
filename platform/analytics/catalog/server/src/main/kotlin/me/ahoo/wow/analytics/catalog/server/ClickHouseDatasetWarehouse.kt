@@ -16,6 +16,7 @@ package me.ahoo.wow.analytics.catalog.server
 import com.clickhouse.client.api.Client
 import com.clickhouse.client.api.query.QuerySettings
 import com.clickhouse.data.ClickHouseFormat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withContext
@@ -86,6 +87,8 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
                     .map { WowJson.mapper.readTree(it) }
                     .toList()
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (
             @Suppress("TooGenericExceptionCaught") // The client raises the server's refusal as any exception.
             failed: Exception,
@@ -97,6 +100,8 @@ class ClickHouseDatasetWarehouse(private val client: Client) : DatasetWarehouse 
     private suspend fun execute(sql: String) = withContext(Dispatchers.IO) {
         try {
             client.execute(sql).await().close()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (
             @Suppress("TooGenericExceptionCaught") // The client raises the server's refusal as any exception.
             failed: Exception,

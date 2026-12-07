@@ -1,0 +1,69 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.analytics.catalog.server
+
+import com.clickhouse.client.api.Client
+import com.clickhouse.client.api.command.CommandResponse
+import com.clickhouse.client.api.query.QueryResponse
+import com.clickhouse.client.api.query.QuerySettings
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.analytics.catalog.domain.dataset.DatasetWarehouseException
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CompletableFuture
+
+class ClickHouseDatasetWarehouseCancellationTest {
+    @Test
+    fun `describe propagates CancellationException and maps warehouse errors to null`(): Unit = runBlocking {
+        val client = mockk<Client>()
+        val cancelled = CompletableFuture<QueryResponse>().apply { cancel(true) }
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns cancelled
+
+        val warehouse = ClickHouseDatasetWarehouse(client)
+        assertThrows<CancellationException> {
+            runBlocking { warehouse.describe("SELECT 1") }
+        }
+
+        val failed = CompletableFuture<QueryResponse>().apply {
+            completeExceptionally(IllegalStateException("syntax error"))
+        }
+        every { client.query(any<String>(), any<Map<String, Any>>(), any<QuerySettings>()) } returns failed
+        warehouse.describe("SELECT 1").assert().isNull()
+    }
+
+    @Test
+    fun `drop propagates CancellationException and wraps warehouse errors in DatasetWarehouseException`(): Unit =
+        runBlocking {
+            val client = mockk<Client>()
+            val cancelled = CompletableFuture<CommandResponse>().apply { cancel(true) }
+            every { client.execute(any<String>()) } returns cancelled
+
+            val warehouse = ClickHouseDatasetWarehouse(client)
+            assertThrows<CancellationException> {
+                runBlocking { warehouse.drop("wow_datasets", listOf("ds_orders_v1")) }
+            }
+
+            val failed = CompletableFuture<CommandResponse>().apply {
+                completeExceptionally(IllegalStateException("permission denied"))
+            }
+            every { client.execute(any<String>()) } returns failed
+            assertThrows<DatasetWarehouseException> {
+                runBlocking { warehouse.drop("wow_datasets", listOf("ds_orders_v1")) }
+            }.message.assert().contains("permission denied")
+        }
+}
