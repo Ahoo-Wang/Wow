@@ -272,6 +272,7 @@ function LookEditor({
           totals: analysis.totals,
           onTotals: on => analysis.setTotals(on),
           onChange: next => write({ chart: next }),
+          maxMetrics: runtime.definition.analysis?.limits?.maxMetrics,
           onLevel: setLevel,
         })}
       </aside>

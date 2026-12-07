@@ -34,13 +34,14 @@ import { valueOrderOf } from '../analysis/project.js';
 import { checkedMoney } from '../analysis/currency.js';
 import { shareRefusals } from '../analysis/shareCurrency.js';
 import { drawnChart } from '../analysis/drawnChart.js';
-import { hiddenMetrics } from '../analysis/serverLines.js';
+import { hiddenMetricRoom, hiddenMetrics } from '../analysis/serverLines.js';
 import { foldsSplit } from '../analysis/splitOther.js';
 import type {
   AnalysisGroup,
   AnalysisViewConfig,
   ChartSpec,
   ChartType,
+  DataViewDefinition,
   RecordData,
 } from '../model/index.js';
 import { hasAsked, type ViewRuntime } from '../runtime/index.js';
@@ -371,7 +372,7 @@ export function useAnalysisResult(
       ran,
       { ...ran, chart },
       analysis.moments,
-      definition ? checkedMoney(definition, ran) : new Set(),
+      definition,
     );
   useEffect(() => {
     if ((wantsWhole || wantsSplitWhole || wantsHidden) && !pending) submit();
@@ -508,9 +509,15 @@ function asksMore(
   ran: AnalysisViewConfig,
   next: AnalysisViewConfig,
   moments: ReadonlySet<string>,
-  money: ReadonlySet<string>,
+  definition: DataViewDefinition | undefined,
 ): boolean {
   if (windows.length === 0) return false;
+  const money = definition ? checkedMoney(definition, ran) : new Set<string>();
+  const room = hiddenMetricRoom(
+    ran,
+    money.size,
+    definition?.analysis?.limits?.maxMetrics,
+  );
   const aliases = (config: AnalysisViewConfig) =>
     hiddenMetrics(
       windows,
@@ -518,6 +525,7 @@ function asksMore(
       line => movingWindow(config, line),
       moments,
       money,
+      room,
     ).map(metric => metric.alias);
   const asked = new Set(aliases(ran));
   return aliases(next).some(alias => !asked.has(alias));
