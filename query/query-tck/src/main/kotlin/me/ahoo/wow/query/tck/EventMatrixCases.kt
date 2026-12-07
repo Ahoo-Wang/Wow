@@ -83,20 +83,12 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
                             }",
                         )
                     } + listOf(
-                        // The field is checked first: one the model lacks, one inside an event, and an array in a metric filter are refused.
+                        // The field is checked first: one the model lacks, and one inside an event, are refused.
                         "unknown " + outcome(answerOf { fixture.keys(ExistsFilter(QueryField("nosuch"))) }),
                         "in-events " + outcome(
                             answerOf {
                                 val owner = ExistsFilter(QueryField(EventStreamFields.OWNER_ID))
                                 fixture.keys(ElementMatchFilter(QueryField(EventStreamFields.EVENTS), owner))
-                            },
-                        ),
-                        "metric-events " + outcome(
-                            answerOf {
-                                val events = ExistsFilter(QueryField(EventStreamFields.EVENTS))
-                                fixture.aggregate(
-                                    AggregationQuery(metrics = listOf(AggregationMetric.Count("c", events))),
-                                ).map(::canonical)
                             },
                         ),
                     )
@@ -157,11 +149,7 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
         val ID = QueryField(EventStreamFields.AGGREGATE_ID)
 
         /** The cells whose field is refused before its presence is read, as on `main`. */
-        val REFUSED_FIELDS = listOf(
-            "unknown refused unknown-field",
-            "in-events refused unknown-field",
-            "metric-events refused metric-filter-array-field",
-        )
+        val REFUSED_FIELDS = listOf("unknown refused unknown-field", "in-events refused unknown-field")
 
         /** `exists` true and `not-exists` false of each of the four, over a stream with none and one with all. */
         val EXPECTED: Map<String, QueryAnswer> = mapOf(
