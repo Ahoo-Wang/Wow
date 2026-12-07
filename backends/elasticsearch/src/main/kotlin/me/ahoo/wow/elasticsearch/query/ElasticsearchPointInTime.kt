@@ -44,8 +44,8 @@ internal class ElasticsearchPointInTime(
     }
 
     /** The flow of [block] over a point in time opened for it and closed after it. */
-    fun <T> use(block: suspend FlowCollector<T>.(Session) -> Unit): Flow<T> = flow {
-        val session = open()
+    fun <T> use(timeout: Duration?, block: suspend FlowCollector<T>.(Session) -> Unit): Flow<T> = flow {
+        val session = open(timeout)
         try {
             block(session)
         } finally {
@@ -56,12 +56,12 @@ internal class ElasticsearchPointInTime(
         }
     }
 
-    private suspend fun open(): Session {
+    private suspend fun open(timeout: Duration?): Session {
         val response = client.openPointInTime(
             OpenPointInTimeRequest.of { request ->
                 request.index(indexName).keepAlive { it.time(keepAliveValue) }
             },
-        ).awaitElasticsearch()
+        ).awaitElasticsearchQuery(timeout)
         checkExecution(response.id().isNotBlank()) { "Elasticsearch returned an empty PIT ID." }
         return Session(response.id())
     }

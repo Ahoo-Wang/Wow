@@ -25,12 +25,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.take
 import me.ahoo.wow.api.query.AggregationFunction
-import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.query.DEFAULT_PIT_KEEP_ALIVE
 import me.ahoo.wow.elasticsearch.query.DEFAULT_SEARCH_BATCH_SIZE
 import me.ahoo.wow.elasticsearch.query.ElasticsearchPointInTime
+import me.ahoo.wow.elasticsearch.query.awaitElasticsearchQuery
 import me.ahoo.wow.elasticsearch.query.requireComplete
 import me.ahoo.wow.elasticsearch.query.toObjectNode
+import me.ahoo.wow.elasticsearch.query.withTimeout
 import me.ahoo.wow.query.backend.GroupWindow
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
@@ -73,23 +74,30 @@ internal class ElasticsearchAggregationPager(
      * at the window's limit. An ungrouped plan answers with its one summary row. A window whose limit fits one page
      * is one search, so it needs no point in time: there is no second page for the index to change under.
      */
-    fun execute(plan: ElasticsearchAggregationPlan, window: GroupWindow): Flow<ObjectNode> {
+    fun execute(
+        plan: ElasticsearchAggregationPlan,
+        window: GroupWindow,
+        timeout: Duration?,
+    ): Flow<ObjectNode> {
         val limit = (window as? GroupWindow.First)?.limit
-        if (plan.rootSources.isNotEmpty()) return executeRootGroups(plan, limit)
-        if (plan.metricOrder.isNotEmpty()) return executeTopN(plan, checkNotNull(limit))
+        if (plan.rootSources.isNotEmpty()) return executeRootGroups(plan, limit, timeout)
+        if (plan.metricOrder.isNotEmpty()) return executeTopN(plan, checkNotNull(limit), timeout)
         if (plan.groupSources.isEmpty()) {
-            return flow { emit(search(plan, null, plan.aggregation(emptyMap(), 0)).summary(plan)) }
+            return flow { emit(search(plan, null, plan.aggregation(emptyMap(), 0), timeout).summary(plan)) }
         }
         // Built before the point in time opens, so a plan that cannot be expressed fails without one.
         val firstAggregation = plan.aggregation(emptyMap(), plan.pageSize(limit, 0))
         if (limit != null && limit <= plan.pageSize(null, 0)) {
-            return flow { searchPage(plan, null, limit, aggregation = firstAggregation).rows.forEach { emit(it) } }
+            return flow {
+                searchPage(plan, null, 0, firstAggregation, timeout).rows.forEach { emit(it) }
+            }
         }
-        return pointInTime.use { pit ->
-            var page = searchPage(plan, pit, limit, aggregation = firstAggregation)
+        return pointInTime.use(timeout) { pit ->
+            var page = searchPage(plan, pit, 0, firstAggregation, timeout)
             page.rows.forEach { emit(it) }
             while (!page.shouldStop(limit)) {
-                page = searchPage(plan, pit, limit, page.afterKey, page.fetched)
+                val nextAggregation = plan.aggregation(page.afterKey, plan.pageSize(limit, page.fetched))
+                page = searchPage(plan, pit, page.fetched, nextAggregation, timeout)
                 page.rows.forEach { emit(it) }
             }
         }
@@ -101,7 +109,11 @@ internal class ElasticsearchAggregationPager(
      * [missingAggregation], the null group a `terms` leaves out (#7547), ranked among them by the same order. One
      * search, so no point in time.
      */
-    private fun executeTopN(plan: ElasticsearchAggregationPlan, limit: Int): Flow<ObjectNode> = flow {
+    private fun executeTopN(
+        plan: ElasticsearchAggregationPlan,
+        limit: Int,
+        timeout: Duration?,
+    ): Flow<ObjectNode> = flow {
         val group = plan.groupSources.single()
         val metrics = plan.metricAggregations()
         val inner = buildMap {
@@ -114,7 +126,7 @@ internal class ElasticsearchAggregationPager(
         } else {
             plan.elementAggregations(inner).values.single()
         }
-        val response = search(plan, null, aggregation)
+        val response = search(plan, null, aggregation, timeout)
         val scope = if (plan.elements.isEmpty()) {
             response.aggregations().getValue(ROOT_AGGREGATION).filter().aggregations()
         } else {
@@ -168,13 +180,17 @@ internal class ElasticsearchAggregationPager(
      * the root records, each outer bucket holding all of its element groups. The rows come in sort order, since the
      * root groups lead it.
      */
-    private fun executeRootGroups(plan: ElasticsearchAggregationPlan, limit: Int?): Flow<ObjectNode> {
+    private fun executeRootGroups(
+        plan: ElasticsearchAggregationPlan,
+        limit: Int?,
+        timeout: Duration?,
+    ): Flow<ObjectNode> {
         val capacity = plan.pageSize(null, 0)
-        val rows = pointInTime.use { pit ->
-            var page = searchRootPage(plan, pit, RootPage(), capacity)
+        val rows = pointInTime.use(timeout) { pit ->
+            var page = searchRootPage(plan, pit, RootPage(), capacity, timeout)
             page.rows.forEach { emit(it) }
             while (!page.shouldStop(limit)) {
-                page = searchRootPage(plan, pit, page, capacity)
+                page = searchRootPage(plan, pit, page, capacity, timeout)
                 page.rows.forEach { emit(it) }
             }
         }
@@ -186,11 +202,12 @@ internal class ElasticsearchAggregationPager(
         pit: ElasticsearchPointInTime.Session,
         previous: RootPage,
         capacity: Int,
+        timeout: Duration?,
     ): RootPage {
         // The first page probes one outer bucket; later pages hold as many as fit at the widest seen.
         val size = if (previous.probed) (capacity / previous.widest.coerceAtLeast(1)).coerceIn(1, capacity) else 1
         val aggregation = plan.rootAggregation(previous.afterKey, size, capacity)
-        val response = search(plan, pit, aggregation)
+        val response = search(plan, pit, aggregation, timeout)
         val composite = response.aggregations().getValue(ROOT_AGGREGATION).composite()
         val buckets = composite.buckets().array()
         val groups = buckets.map { it.rootRows(plan, capacity) }
@@ -227,12 +244,11 @@ internal class ElasticsearchAggregationPager(
     private suspend fun searchPage(
         plan: ElasticsearchAggregationPlan,
         pit: ElasticsearchPointInTime.Session?,
-        limit: Int?,
-        afterKey: Map<String, FieldValue> = emptyMap(),
-        fetched: Int = 0,
-        aggregation: Aggregation = plan.aggregation(afterKey, plan.pageSize(limit, fetched)),
+        fetched: Int,
+        aggregation: Aggregation,
+        timeout: Duration?,
     ): AggregationPage {
-        val response = search(plan, pit, aggregation)
+        val response = search(plan, pit, aggregation, timeout)
         val composite = response.innermost(plan).getValue(GROUP_AGGREGATION).composite()
         val rows = composite.buckets().array().map { it.toRow(plan) }
         return AggregationPage(rows, composite.afterKey(), fetched + rows.size)
@@ -258,6 +274,7 @@ internal class ElasticsearchAggregationPager(
         plan: ElasticsearchAggregationPlan,
         pit: ElasticsearchPointInTime.Session?,
         aggregation: Aggregation,
+        timeout: Duration?,
     ): ResponseBody<Map<*, *>> {
         val request = SearchRequest.of {
             it.query(plan.rootQuery)
@@ -266,6 +283,7 @@ internal class ElasticsearchAggregationPager(
                 .trackTotalHits { track -> track.enabled(false) }
                 .runtimeMappings(plan.runtimeMappings)
                 .aggregations(ROOT_AGGREGATION, aggregation)
+                .withTimeout(timeout)
                 .apply {
                     if (pit == null) {
                         index(indexName)
@@ -281,9 +299,9 @@ internal class ElasticsearchAggregationPager(
                     }
                 }
         }
-        val response = client.search(request, Map::class.java).awaitElasticsearch()
+        val response = client.search(request, Map::class.java).awaitElasticsearchQuery(timeout)
         pit?.update(response.pitId())
-        return response.requireComplete()
+        return response.requireComplete(timeout)
     }
 
     private fun ElasticsearchAggregationPlan.aggregation(

@@ -13,12 +13,65 @@
 
 package me.ahoo.wow.elasticsearch.query
 
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
 import co.elastic.clients.elasticsearch._types.ShardStatistics
 import co.elastic.clients.elasticsearch.core.CountResponse
+import co.elastic.clients.elasticsearch.core.SearchRequest
 import co.elastic.clients.elasticsearch.core.search.ResponseBody
+import kotlinx.coroutines.future.await
+import me.ahoo.wow.elasticsearch.ElasticsearchFailures
+import me.ahoo.wow.spi.StorageTimeoutException
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeoutException
 
-internal fun <T> ResponseBody<T>.requireComplete(): ResponseBody<T> = apply {
-    checkExecution(!timedOut()) { "Elasticsearch search timed out." }
+private const val MAX_TIMEOUT_CAUSE_DEPTH = 8
+private val QUERY_TIMEOUT_STATUSES = setOf(408, 504)
+
+/** [timeout] in whole milliseconds, rounded up and at least 1ms, formatted for Elasticsearch's `timeout` parameter. */
+internal fun timeoutValue(timeout: Duration): String {
+    val millis = timeout.toMillis()
+    val rounded = if (timeout > Duration.ofMillis(millis)) millis + 1 else millis
+    return "${rounded.coerceAtLeast(1)}ms"
+}
+
+/** Applies [timeout] to this search request when present. */
+internal fun SearchRequest.Builder.withTimeout(timeout: Duration?): SearchRequest.Builder =
+    timeout?.let { timeout(timeoutValue(it)) } ?: this
+
+/** Whether [failure] represents a timeout from the transport or Elasticsearch. */
+internal fun isQueryTimeout(failure: Throwable): Boolean =
+    generateSequence(failure) { it.cause.takeIf { cause -> cause !== it } }
+        .take(MAX_TIMEOUT_CAUSE_DEPTH)
+        .any { cause ->
+            cause is SocketTimeoutException ||
+                cause is TimeoutException ||
+                (cause is ElasticsearchException && cause.status() in QUERY_TIMEOUT_STATUSES)
+        }
+
+/**
+ * Awaits a query request to Elasticsearch: maps transport-level timeouts and timeout HTTP statuses under [timeout] to
+ * [StorageTimeoutException], and all other transient/store failures through [ElasticsearchFailures.translate].
+ */
+internal suspend fun <T> CompletableFuture<T>.awaitElasticsearchQuery(timeout: Duration?): T = try {
+    await()
+} catch (failure: ElasticsearchException) {
+    throw queryTimeoutOf(timeout, failure) ?: ElasticsearchFailures.translate(failure)
+} catch (failure: IOException) {
+    throw queryTimeoutOf(timeout, failure) ?: ElasticsearchFailures.translate(failure)
+} catch (failure: TimeoutException) {
+    throw StorageTimeoutException(timeout ?: Duration.ZERO, failure)
+}
+
+private fun queryTimeoutOf(timeout: Duration?, failure: Throwable): StorageTimeoutException? =
+    if (timeout != null && isQueryTimeout(failure)) StorageTimeoutException(timeout, failure) else null
+
+internal fun <T> ResponseBody<T>.requireComplete(timeout: Duration?): ResponseBody<T> = apply {
+    if (timedOut()) {
+        throw StorageTimeoutException(timeout ?: Duration.ZERO)
+    }
     shards().requireNoFailures("search")
 }
 
