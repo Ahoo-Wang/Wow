@@ -88,6 +88,7 @@ class WowClient private constructor(
         private var silent: SilentPeers? = null
         private var maxResponseBytes: Int = DEFAULT_MAX_RESPONSE_BYTES
         private var maxEventLineBytes: Int = DEFAULT_MAX_EVENT_LINE_BYTES
+        private var streamIdleTimeout: Duration = DEFAULT_STREAM_IDLE_TIMEOUT
 
         /** Where each context's service is (none by default: every call fails until it is given). */
         fun endpoints(endpoints: EndpointResolver): Builder = apply { this.endpoints = endpoints }
@@ -180,6 +181,13 @@ class WowClient private constructor(
             this.maxEventLineBytes = bytes
         }
 
+        /** Idle read timeout between chunks of a streamed list or unbounded event stream (#7997). */
+        @InternalWowApi
+        fun streamIdleTimeout(timeout: Duration): Builder = apply {
+            require(timeout.isPositive()) { "A stream's idle timeout is positive." }
+            this.streamIdleTimeout = timeout
+        }
+
         /** The client; refused until its mode is named ([service] or [user]): a client of no identity calls no peer. */
         fun build(): WowClient {
             val mode = checkNotNull(mode) {
@@ -197,6 +205,7 @@ class WowClient private constructor(
                 silent ?: SilentPeers(),
                 maxResponseBytes,
                 maxEventLineBytes,
+                streamIdleTimeout,
             )
             // The class path's contracts through:manifest's one reader, named by its one rule.
             val contracts = contracts ?: ClassPathContracts.load(

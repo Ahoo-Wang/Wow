@@ -54,6 +54,8 @@ class Reply @JvmOverloads constructor(
     val holdAfterChunks: Boolean = false,
     /** How long the peer takes before it answers, in milliseconds: a command slower than that. */
     val afterMillis: Long = 0,
+    /** Pause between consecutive [chunks], in milliseconds, for slow-but-active stream tests. */
+    val betweenChunksMillis: Long = 0,
 ) {
     companion object {
         /** A request taken and never answered ([hold]). */
@@ -122,7 +124,12 @@ class FakePeer : AutoCloseable {
                     // A cut response promises more than it writes: the server closes the connection short of it.
                     val length = if (reply.abort) chunks.sumOf { it.toByteArray().size } + 1024L else 0L
                     exchange.sendResponseHeaders(reply.status, length)
-                    chunks.forEach { chunk ->
+                    chunks.forEachIndexed { index, chunk ->
+                        if (index > 0 && reply.betweenChunksMillis > 0 &&
+                            released.await(reply.betweenChunksMillis, TimeUnit.MILLISECONDS)
+                        ) {
+                            return@use
+                        }
                         exchange.responseBody.write(chunk.toByteArray())
                         exchange.responseBody.flush()
                     }

@@ -144,12 +144,15 @@ internal class HttpTransport(
     val maxResponseBytes: Int = DEFAULT_MAX_RESPONSE_BYTES,
     /** Maximum UTF-8 bytes buffered for one line of a server-sent event stream (#7792). */
     val maxEventLineBytes: Int = DEFAULT_MAX_EVENT_LINE_BYTES,
+    /** Idle read timeout between chunks of a stream without a total request timeout (#7997). */
+    val streamIdleTimeout: Duration = DEFAULT_STREAM_IDLE_TIMEOUT,
 ) {
     init {
         require(timeout.isPositive()) { "A request's timeout is positive." }
         require(timeouts.values.all { it.isPositive() }) { "A request's timeout is positive: $timeouts." }
         require(maxResponseBytes > 0) { "A response's maximum size is positive." }
         require(maxEventLineBytes > 0) { "An event stream line's maximum size is positive." }
+        require(streamIdleTimeout.isPositive()) { "A stream's idle timeout is positive." }
     }
 
     /** How long a request to [context] may take until its peer answers it. */
@@ -185,8 +188,8 @@ internal class HttpTransport(
      * answers a non-retryable `wow.query.failed` (502) problem (#8146). The head is bounded as [exchange]'s answer is;
      * the lines are bounded by what is left of the request's own timeout, a command's wait and its grace, when it has
      * one ([PeerRequest.timeout]): past it their flow fails with an [HttpTimeoutException] (#6807). A request without
-     * one, a query's streamed list, which resumes from its position when its connection is lost, streams for as long as
-     * its peer sends.
+     * one, such as a query's streamed list, streams for as long as its peer keeps sending, bounded between chunks
+     * (reset per chunk or keep-alive comment) by [streamIdleTimeout] (#7997).
      */
     suspend fun stream(request: PeerRequest, kind: Exchange): Answer<Flow<String>> =
         openStream(request, kind, { it }) { status, headers, body ->
@@ -229,7 +232,7 @@ internal class HttpTransport(
                     isEventStream(response.headers()) -> Answer.Ok(
                         onLines(
                             request.timeout?.let { body.lines(maxEventLineBytes).within(request, sent, it) }
-                                ?: body.lines(maxEventLineBytes),
+                                ?: body.lines(maxEventLineBytes, streamIdleTimeout),
                         ),
                     )
                     else -> onNonEventStream(status, response.headers(), body)

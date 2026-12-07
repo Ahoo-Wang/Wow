@@ -16,13 +16,17 @@ package me.ahoo.wow.client
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.net.http.HttpHeaders
+import java.net.http.HttpTimeoutException
 import java.nio.ByteBuffer
 import java.util.concurrent.Flow.Publisher
 import java.util.concurrent.Flow.Subscriber
 import java.util.concurrent.Flow.Subscription
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * One server-sent event (the HTML Standard's `text/event-stream`): its [event] type (`message` when the stream names
@@ -97,8 +101,11 @@ private const val C1_END = 0x9F
 /** Default maximum size of a single buffered response body or assembled server-sent event: 16 MiB. */
 internal const val DEFAULT_MAX_RESPONSE_BYTES: Int = 16 * 1024 * 1024
 
-/** Default maximum length of one UTF-8 line in a server-sent event stream: 1 MiB. */
+/** Default maximum length of one UTF-8 line in a server-sent event stream (#7792): 1 MiB. */
 internal const val DEFAULT_MAX_EVENT_LINE_BYTES: Int = 1024 * 1024
+
+/** Default idle read timeout between chunks of an unbounded server-sent event stream (#7997): 60 seconds. */
+internal val DEFAULT_STREAM_IDLE_TIMEOUT: Duration = 60.seconds
 
 private const val DEFAULT_MAX_EVENT_CHARS: Int = DEFAULT_MAX_RESPONSE_BYTES
 
@@ -194,15 +201,30 @@ internal suspend fun Publisher<List<ByteBuffer>>.bytes(maxBytes: Int = DEFAULT_M
  * The lines of a response body the JDK client publishes ([java.net.http.HttpResponse.BodyHandlers.ofPublisher]),
  * decoded as UTF-8 and split at `\n`, `\r\n` or `\r`, read without blocking a thread: each chunk is asked for once
  * the one before it is read, so the peer's stream waits for the collector. Each line is bounded by [maxLineBytes]
- * UTF-8 bytes (#7792); a last line without a line break is emitted too; cancelling the collection cancels the body.
+ * UTF-8 bytes (#7792); when [idleTimeout] is set, waiting longer than that for the next chunk (including keep-alive
+ * comments) throws [HttpTimeoutException] and cancels the body (#7997). A last line without a line break is emitted
+ * too; cancelling the collection cancels the body.
  */
-internal fun Publisher<List<ByteBuffer>>.lines(maxLineBytes: Int = DEFAULT_MAX_EVENT_LINE_BYTES): Flow<String> = flow {
+internal fun Publisher<List<ByteBuffer>>.lines(
+    maxLineBytes: Int = DEFAULT_MAX_EVENT_LINE_BYTES,
+    idleTimeout: Duration? = null,
+): Flow<String> = flow {
     val subscriber = ChunkSubscriber()
     subscribe(subscriber)
     val decoder = LineDecoder(maxLineBytes)
     try {
-        for (chunk in subscriber.chunks) {
-            decoder.feed(chunk).forEach { emit(it) }
+        while (true) {
+            val received = if (idleTimeout == null) {
+                subscriber.chunks.receiveCatching()
+            } else {
+                withTimeoutOrNull(idleTimeout) { subscriber.chunks.receiveCatching() }
+                    ?: throw HttpTimeoutException("The event stream went silent for $idleTimeout.")
+            }
+            if (received.isClosed) {
+                received.exceptionOrNull()?.let { throw it }
+                break
+            }
+            decoder.feed(received.getOrThrow()).forEach { emit(it) }
             subscriber.next()
         }
         decoder.rest()?.let { emit(it) }
