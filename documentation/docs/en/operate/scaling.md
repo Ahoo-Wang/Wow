@@ -53,7 +53,9 @@ After a backlog, a history migrate-data imported or a long stop, a node catches 
 | 8 | 48 in one run of four | 4.2 to 12 s | 41 to 93 s |
 | 0, no bound | 772 to 2,495 | 21 to 30 s | 58 to 96 s |
 
-More partitions at once did not catch up sooner, since they share the same store: on a store slower to answer it took longer. They raise the latency of the commands that come meanwhile, up to the timeout of a command that waits for its commit. A higher value suits a store with connections to spare and no traffic during the catch-up; 0 removes the bound.
+More partitions at once did not catch up sooner in that store-bound rehearsal, since they share the same store: on a store slower to answer it took longer. They raise the latency of the commands that come meanwhile, up to the timeout of a command that waits for its commit. A higher value suits a store with connections to spare and no traffic during the catch-up; 0 removes the bound.
+
+A partition holds its permit until its slowest subscription reaches the head, pauses, or takes nothing for 30 seconds. When catch-up is **sink-bound** rather than store-bound — for example, a transport sink advancing slowly after a large `migrate-data` import — the slow sink still moves, never counts as stalled, and keeps the partition's permit, starving store-bound subscriptions (snapshots, search copies, access walks) on other partitions. For a sink-bound first activation, raise `wow.subscription.max-catch-ups` (within what the store can absorb) and watch `wow.subscription.backlog` by subscription (`wow.subscription`) to tell a slow sink apart from a saturated store.
 
 ## What to watch
 
