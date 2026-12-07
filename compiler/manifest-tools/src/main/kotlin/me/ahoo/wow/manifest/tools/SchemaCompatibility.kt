@@ -44,6 +44,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.objectRequired
 import me.ahoo.wow.manifest.tools.SchemaShapes.ownOrObjectTypes
 import me.ahoo.wow.manifest.tools.SchemaShapes.refKey
 import me.ahoo.wow.manifest.tools.SchemaShapes.refers
+import me.ahoo.wow.manifest.tools.SchemaShapes.requireList
 import me.ahoo.wow.manifest.tools.SchemaShapes.residualMembers
 import me.ahoo.wow.manifest.tools.SchemaShapes.resolve
 
@@ -139,6 +140,8 @@ enum class SchemaDirection { INPUT, OUTPUT, STORED }
 internal class SchemaCompatibility(
     val baselineDefs: Map<String, Any?>,
     val currentDefs: Map<String, Any?>,
+    private val baselineSource: String = "baseline",
+    private val currentSource: String = "current",
 ) {
     /**
      * The changes from the schema [baseline] refers to to the one [current] refers to, at [path]. With [queryRoot],
@@ -228,8 +231,8 @@ internal class SchemaCompatibility(
         fun compare(path: String, baseline: Any?, current: Any?, queryPath: String?) {
             val pair = if (refers(baseline) && refers(current)) baseline to current else null
             if (pair != null && !comparing.add(pair)) return
-            val old = resolve(baseline, baselineDefs)
-            val new = resolve(current, currentDefs)
+            val old = resolve(baseline, baselineDefs, source = baselineSource, path = path)
+            val new = resolve(current, currentDefs, source = currentSource, path = path)
             if (old === FALSE || new === FALSE) {
                 compareFalse(path, old, new)
             } else {
@@ -237,9 +240,10 @@ internal class SchemaCompatibility(
                 compareNumbers(path, old, new)
                 compareEnums(path, old, new)
                 compareProperties(path, old, new, queryPath)
-                if (PREFIX_ITEMS in old || PREFIX_ITEMS in new) comparePrefixItems(path, old, new)
+                comparePrefixItems(path, old, new)
                 if (ITEMS in old || ITEMS in new) compare("$path[]", old[ITEMS] ?: true, new[ITEMS] ?: true, null)
-                additionalPairOf(old, new, baselineDefs, currentDefs)?.let { (o, n) -> compare("$path{}", o, n, null) }
+                additionalPairOf(old, new, baselineDefs, currentDefs, baselineSource, currentSource, path)
+                    ?.let { (o, n) -> compare("$path{}", o, n, null) }
                 ALTERNATIVES.forEach { compareAlternatives(path, old, new, it) }
                 compareMembers(path, old, new, queryPath)
                 compareKeywords(path, old, new)
@@ -253,8 +257,8 @@ internal class SchemaCompatibility(
         }
 
         private fun compareTypes(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-            val oldTypes = ownOrObjectTypes(old, baselineDefs)
-            val newTypes = ownOrObjectTypes(new, currentDefs)
+            val oldTypes = ownOrObjectTypes(old, baselineDefs, baselineSource, path)
+            val newTypes = ownOrObjectTypes(new, currentDefs, currentSource, path)
             when {
                 oldTypes == newTypes -> Unit
                 newTypes == null -> widened(path, "type widened from ${oldTypes.orEmpty().sorted()} to any")
@@ -272,8 +276,8 @@ internal class SchemaCompatibility(
         }
 
         private fun compareEnums(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-            val oldValues = old[ENUM] as List<*>?
-            val newValues = new[ENUM] as List<*>?
+            val oldValues = requireList(old, ENUM, baselineSource, path)
+            val newValues = requireList(new, ENUM, currentSource, path)
             when {
                 oldValues == null && newValues == null -> Unit
                 oldValues == null -> narrowed(path, "values restricted to the enum $newValues")
@@ -286,15 +290,15 @@ internal class SchemaCompatibility(
         }
 
         private fun compareProperties(path: String, old: Map<String, Any?>, new: Map<String, Any?>, queryPath: String?) {
-            val oldProperties = objectProperties(old, baselineDefs)
-            val newProperties = objectProperties(new, currentDefs)
-            val oldRequired = requiredOf(old, oldProperties, baselineDefs)
-            val newRequired = requiredOf(new, newProperties, currentDefs)
-            val unwrapped = hasUnwrappedMember(old, baselineDefs)
+            val oldProperties = objectProperties(old, baselineDefs, baselineSource, path)
+            val newProperties = objectProperties(new, currentDefs, currentSource, path)
+            val oldRequired = requiredOf(old, oldProperties, baselineDefs, baselineSource, path)
+            val newRequired = requiredOf(new, newProperties, currentDefs, currentSource, path)
+            val unwrapped = hasUnwrappedMember(old, baselineDefs, source = baselineSource, path = path)
             val renamedTo = mutableSetOf<String>()
             oldProperties.forEach { (name, schema) ->
                 val fieldQueryPath = queryPath?.let { "$it.$name" }
-                val target = target(name, fieldQueryPath, newProperties)
+                val target = target(name, fieldQueryPath, newProperties, path)
                 if (target == null) {
                     // An output's optional field was never sure to be there: a reader already does without it.
                     if (direction == SchemaDirection.OUTPUT && name !in oldRequired) {
@@ -355,18 +359,25 @@ internal class SchemaCompatibility(
             schema: Map<String, Any?>,
             properties: Map<String, Any?>,
             defs: Map<String, Any?>,
+            source: String,
+            path: String,
         ): Set<String> {
-            val required = objectRequired(schema, defs)
+            val required = objectRequired(schema, defs, source, path)
             if (direction == SchemaDirection.OUTPUT) return required
-            return required.filterTo(mutableSetOf()) { !isReadOnly(properties[it], defs) }
+            return required.filterTo(
+                mutableSetOf()
+            ) { !isReadOnly(properties[it], defs, source = source, path = "$path.$it") }
         }
 
         /** Optional [property] added at [path]: breaks command-body rollouts when [unwrapped] (#7793) or non-null (#7534). */
         private fun rollout(path: String, property: Any?, unwrapped: Boolean) {
-            if (commandBody && !isReadOnly(property, currentDefs)) {
+            if (commandBody && !isReadOnly(property, currentDefs, source = currentSource, path = path)) {
                 when {
                     unwrapped -> rollouts += ManifestChange(ChangeKind.BREAKING, path, UNWRAPPED_ROLLOUT)
-                    !admitsNull(property) -> rollouts += ManifestChange(ChangeKind.BREAKING, path, DEFAULTED_ROLLOUT)
+                    !admitsNull(
+                        path,
+                        property
+                    ) -> rollouts += ManifestChange(ChangeKind.BREAKING, path, DEFAULTED_ROLLOUT)
                     else -> additive(path, "optional field added")
                 }
             } else {
@@ -381,28 +392,37 @@ internal class SchemaCompatibility(
          * a nullable reference to an enumeration (`anyOf: [{"type": "null"}, {"$ref": …}]`) accepts `null`, which the
          * enumeration's own values do not list. [seen] holds the definitions on the way, so a recursive one ends.
          */
-        private fun admitsNull(schema: Any?, seen: Set<String> = emptySet()): Boolean {
+        private fun admitsNull(path: String, schema: Any?, seen: Set<String> = emptySet()): Boolean {
             val written = schema as? Map<*, *> ?: return schema != false
             val key = refKey(written)
             val type = written[TYPE]
-            return (key == null || key !in seen && admitsNull(currentDefs[key] ?: true, seen + key)) &&
+            return (key == null || key !in seen && admitsNull(path, currentDefs[key] ?: true, seen + key)) &&
                 (type == null || type == NULL || type is List<*> && NULL in type) &&
-                (written[ENUM] as List<*>?)?.contains(null) != false &&
+                requireList(written, ENUM, currentSource, path)?.contains(null) != false &&
                 (CONST !in written || written[CONST] == null) &&
-                ALTERNATIVES.all { (written[it] as List<*>?)?.any { member -> admitsNull(member, seen) } != false } &&
-                (written[ALL_OF] as List<*>?).orEmpty().all { admitsNull(it, seen) }
+                ALTERNATIVES.all {
+                    requireList(written, it, currentSource, path)?.any { member -> admitsNull(path, member, seen) } != false
+                } &&
+                requireList(written, ALL_OF, currentSource, path).orEmpty().all { admitsNull(path, it, seen) }
         }
 
         /** The current property [name] became: itself, or the one whose `x-wow-alias` keeps its [queryPath]. */
-        private fun target(name: String, queryPath: String?, properties: Map<String, Any?>): String? = when {
+        private fun target(
+            name: String,
+            queryPath: String?,
+            properties: Map<String, Any?>,
+            path: String
+        ): String? = when {
             name in properties -> name
             queryPath == null -> null
-            else -> properties.entries.firstOrNull { queryPath in aliases(it.value) }?.key
+            else -> properties.entries.firstOrNull { (propName, propSchema) ->
+                queryPath in aliases(propSchema, currentSource, "$path.$propName")
+            }?.key
         }
 
         private fun compareAliases(path: String, old: Any?, new: Any?) {
-            val oldAliases = aliases(old)
-            val newAliases = aliases(new)
+            val oldAliases = aliases(old, baselineSource, path)
+            val newAliases = aliases(new, currentSource, path)
             (oldAliases - newAliases.toSet()).forEach { breaking(path, "query alias $it removed") }
             (newAliases - oldAliases.toSet()).forEach { additive(path, "query alias $it added") }
         }
@@ -412,8 +432,9 @@ internal class SchemaCompatibility(
          * shorter prefix, a side's `items` schema (defaulting to `true`) governs the position.
          */
         private fun comparePrefixItems(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-            val oldPrefix = old[PREFIX_ITEMS] as List<*>? ?: emptyList<Any?>()
-            val newPrefix = new[PREFIX_ITEMS] as List<*>? ?: emptyList<Any?>()
+            if (PREFIX_ITEMS !in old && PREFIX_ITEMS !in new) return
+            val oldPrefix = requireList(old, PREFIX_ITEMS, baselineSource, path) ?: emptyList<Any?>()
+            val newPrefix = requireList(new, PREFIX_ITEMS, currentSource, path) ?: emptyList<Any?>()
             val oldTail = old[ITEMS] ?: true
             val newTail = new[ITEMS] ?: true
             for (index in 0 until maxOf(oldPrefix.size, newPrefix.size)) {
@@ -430,8 +451,8 @@ internal class SchemaCompatibility(
          */
         private fun compareAlternatives(path: String, old: Map<String, Any?>, new: Map<String, Any?>, keyword: String) {
             if (keyword !in old && keyword !in new) return
-            val oldAlternatives = old[keyword] as List<*>? ?: listOf(true)
-            val newAlternatives = new[keyword] as List<*>? ?: listOf(true)
+            val oldAlternatives = requireList(old, keyword, baselineSource, path) ?: listOf(true)
+            val newAlternatives = requireList(new, keyword, currentSource, path) ?: listOf(true)
             // The comparison of [old] to [new] at [at], null when it breaks; the pairs compared around it stay compared,
             // so a recursive alternative ends instead of looping. A rollout break does not keep an alternative from
             // matching. The changes of the one matched, none breaking, and its rollout breaks are reported at its index.
@@ -499,7 +520,16 @@ internal class SchemaCompatibility(
                 matched += match
                 if (!exclusive) return@forEachIndexed
                 oldAlternatives.indices.filter { old ->
-                    old != match && overlap(oldAlternatives[old], baselineDefs, alternative, currentDefs) &&
+                    old != match && overlap(
+                        oldAlternatives[old],
+                        baselineDefs,
+                        baselineSource,
+                        "$path[$old]",
+                        alternative,
+                        currentDefs,
+                        currentSource,
+                        "$path[$index]",
+                    ) &&
                         newAlternatives.indices.none { it != index && taken(path, oldAlternatives[old], newAlternatives[it]) }
                 }.forEach { old ->
                     breaking("$path[$index]", "alternative produces a value old alternative $old accepts too: refused")
@@ -524,7 +554,18 @@ internal class SchemaCompatibility(
         private fun compareExclusive(path: String, alternatives: List<*>, grown: List<Int>) {
             grown.forEach { index ->
                 alternatives.indices.filter { it != index && (it !in grown || it > index) }
-                    .filter { overlap(alternatives[index], currentDefs, alternatives[it], currentDefs) }
+                    .filter {
+                        overlap(
+                            alternatives[index],
+                            currentDefs,
+                            currentSource,
+                            "$path.$ONE_OF[$index]",
+                            alternatives[it],
+                            currentDefs,
+                            currentSource,
+                            "$path.$ONE_OF[$it]",
+                        )
+                    }
                     .forEach {
                         breaking(
                             "$path.$ONE_OF[$index]",
@@ -542,16 +583,20 @@ internal class SchemaCompatibility(
         private fun overlap(
             left: Any?,
             leftDefs: Map<String, Any?>,
+            leftSource: String,
+            leftPath: String,
             right: Any?,
             rightDefs: Map<String, Any?>,
+            rightSource: String,
+            rightPath: String,
         ): Boolean {
-            val rightValues = discriminators(right, rightDefs)
-            val apart = discriminators(left, leftDefs).any { (name, values) ->
+            val rightValues = discriminators(right, rightDefs, rightSource, rightPath)
+            val apart = discriminators(left, leftDefs, leftSource, leftPath).any { (name, values) ->
                 rightValues[name]?.let { values.intersect(it).isEmpty() } == true
             }
             if (apart) return false
-            val leftTypes = effectiveTypes(left, leftDefs)
-            val rightTypes = effectiveTypes(right, rightDefs)
+            val leftTypes = effectiveTypes(left, leftDefs, leftSource, leftPath)
+            val rightTypes = effectiveTypes(right, rightDefs, rightSource, rightPath)
             if (leftTypes?.isEmpty() == true || rightTypes?.isEmpty() == true) return false
             if (leftTypes == null || rightTypes == null) return true
             return leftTypes.any { covers(rightTypes, it) } || rightTypes.any { covers(leftTypes, it) }
@@ -560,8 +605,8 @@ internal class SchemaCompatibility(
         /** Non-property `allOf` constraints compared member by member (object properties are merged in [compareProperties]). */
         private fun compareMembers(path: String, old: Map<String, Any?>, new: Map<String, Any?>, queryPath: String?) {
             if (ALL_OF !in old && ALL_OF !in new) return
-            val oldMembers = residualMembers(old, baselineDefs)
-            val newMembers = residualMembers(new, currentDefs)
+            val oldMembers = residualMembers(old, baselineDefs, baselineSource, path)
+            val newMembers = residualMembers(new, currentDefs, currentSource, path)
             oldMembers.zip(newMembers).forEachIndexed { index, (oldMember, newMember) ->
                 compare("$path.$ALL_OF[$index]", oldMember, newMember, queryPath)
             }

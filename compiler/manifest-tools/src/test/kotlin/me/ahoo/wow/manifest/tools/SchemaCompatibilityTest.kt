@@ -665,4 +665,67 @@ class SchemaCompatibilityTest {
             tuple(STRING, STRING),
         ).assert().containsExactly("BREAKING s[1]: type narrowed from any to [string]")
     }
+
+    @Test
+    fun `keywords of the wrong JSON type should fail with source, path and expected type instead of ClassCastException`() {
+        val badArrays = listOf(
+            "allOf" to mapOf("allOf" to "not-a-list"),
+            "anyOf" to mapOf("anyOf" to mapOf("type" to "string")),
+            "oneOf" to mapOf("oneOf" to 42),
+            "enum" to mapOf("type" to "string", "enum" to "A"),
+            "required" to mapOf("type" to "object", "required" to "id"),
+            "prefixItems" to mapOf("type" to "array", "prefixItems" to mapOf("type" to "string")),
+        )
+        badArrays.forEach { (keyword, badSchema) ->
+            org.junit.jupiter.api.assertThrows<IllegalStateException> {
+                SchemaCompatibility(mapOf("t" to badSchema), mapOf("t" to STRING), "baseline.json", "current.json")
+                    .compare("s", "#/\$defs/t", "#/\$defs/t")
+            }.message.assert().describedAs("baseline $keyword")
+                .contains("baseline.json", "s.$keyword", "expected a JSON array")
+        }
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            SchemaCompatibility(
+                mapOf("t" to STRING),
+                mapOf("t" to mapOf("type" to "object", "properties" to listOf("a"))),
+                "baseline.json",
+                "current.json",
+            ).compare("s", "#/\$defs/t", "#/\$defs/t")
+        }.message.assert().contains("current.json", "s.properties", "expected a JSON object", "array")
+
+        // Wrong x-wow-alias type on a property schema.
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            SchemaCompatibility(
+                mapOf("t" to obj("a" to (STRING + ("x-wow-alias" to "state.old")))),
+                mapOf("t" to obj("a" to STRING)),
+                "baseline.json",
+                "current.json",
+            ).compare("s", "#/\$defs/t", "#/\$defs/t")
+        }.message.assert().contains("baseline.json", "s.a.x-wow-alias", "expected a JSON array", "string")
+    }
+
+    @Test
+    fun `cyclic ref definitions should be refused instead of overflowing the stack`() {
+        val direct = mapOf("a" to mapOf("\$ref" to "#/\$defs/a"))
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            SchemaCompatibility(direct, mapOf("a" to STRING), "baseline.json", "current.json")
+                .compare("s", "#/\$defs/a", "#/\$defs/a")
+        }.message.assert().contains("baseline.json", "s", "Cyclic \$ref", "#/\$defs/a -> #/\$defs/a")
+
+        val indirect = mapOf(
+            "a" to mapOf("\$ref" to "#/\$defs/b"),
+            "b" to mapOf("\$ref" to "#/\$defs/a"),
+        )
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            SchemaCompatibility(indirect, mapOf("a" to STRING), "baseline.json", "current.json")
+                .compare("s", "#/\$defs/a", "#/\$defs/a")
+        }.message.assert().contains("baseline.json", "s", "Cyclic \$ref", "#/\$defs/a -> #/\$defs/b -> #/\$defs/a")
+
+        val nullableCycle = mapOf(
+            "a" to mapOf("anyOf" to listOf(mapOf("type" to "null"), mapOf("\$ref" to "#/\$defs/a"))),
+        )
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            SchemaCompatibility(nullableCycle, mapOf("a" to STRING), "baseline.json", "current.json")
+                .compare("s", "#/\$defs/a", "#/\$defs/a")
+        }.message.assert().contains("baseline.json", "s", "Cyclic \$ref", "#/\$defs/a -> #/\$defs/a")
+    }
 }

@@ -299,11 +299,26 @@ object ManifestTools {
             "$owner has no Manifest baseline (${baseline.name}): run $update to record the Manifest this build " +
                 "produces, review it and commit it."
         }
-        val recorded = Baseline.read(baseline)
+        val recorded = try {
+            Baseline.read(baseline)
+        } catch (unreadable: UnreadableBaselineException) {
+            throw IllegalStateException(
+                "$owner has an unreadable Manifest baseline (${baseline.name}): ${unreadable.reason}. " +
+                    "Expected a valid Manifest baseline JSON object; fix or delete ${baseline.name} and run $update, " +
+                    "or run $update with -P$ALLOW_BREAKING to record anew over it.",
+                unreadable,
+            )
+        }
         val manifest = ManifestJson.read(current)
         val version = manifest.service?.version
         val built = Baseline.of(manifest, Baseline.majorOf(version) ?: recorded.line)
-        val result = ManifestCompatibility.compare(recorded.manifest, built.manifest, peerContracts(classpath))
+        val result = ManifestCompatibility.compare(
+            recorded.manifest,
+            built.manifest,
+            peerContracts(classpath),
+            baseline.name,
+            current.name,
+        )
         val allowed = Baseline.allowsBreaking(recorded.line, version)
         report.writeText(result.render() + lineOf(recorded.line, version, allowed))
         check(!result.failed || allowed) {
@@ -340,10 +355,11 @@ object ManifestTools {
         report.parentFile.mkdirs()
         val current = ManifestJson.read(manifest)
         val version = current.service?.version
-        val existing = baseline.takeIf { it.isFile }?.let(Baseline::read)
+        val (existing, unreadableReason) = readExistingBaseline(baseline, allowBreaking, owner)
         val recorded = Baseline.of(current, Baseline.majorOf(version) ?: existing?.line)
         val peers = peerContracts(classpath)
-        val result = existing?.let { ManifestCompatibility.compare(it.manifest, recorded.manifest, peers) }
+        val (result, malformedReason) = compareForRecord(existing, recorded, peers, baseline, manifest, allowBreaking)
+        val replacedUnreadable = unreadableReason ?: malformedReason
         val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
         check(within.isNullOrEmpty() || allowBreaking) {
             breaks("$owner refuses to record", within.orEmpty(), existing?.line, version) +
@@ -354,10 +370,59 @@ object ManifestTools {
         report.writeText(
             "Recorded on the compatibility line ${recorded.line ?: "(none)"} (version ${version ?: "(none)"})\n" +
                 result?.render().orEmpty() +
+                replacedUnreadable?.let {
+                    "With -P$ALLOW_BREAKING: replaced unreadable baseline ${baseline.name} ($it)\n"
+                }.orEmpty() +
                 within.orEmpty().takeIf { it.isNotEmpty() }
                     ?.let { "With -P$ALLOW_BREAKING: recorded ${it.size} breaking change(s) within the line\n" }
                     .orEmpty(),
         )
+    }
+
+    private fun readExistingBaseline(
+        baseline: File,
+        allowBreaking: Boolean,
+        owner: String,
+    ): Pair<Baseline?, String?> {
+        if (!baseline.isFile) return null to null
+        return try {
+            Baseline.read(baseline) to null
+        } catch (unreadable: UnreadableBaselineException) {
+            if (!allowBreaking) {
+                throw IllegalStateException(
+                    "$owner cannot read its Manifest baseline (${baseline.name}): ${unreadable.reason}. " +
+                        "Expected a valid Manifest baseline JSON object; fix or delete ${baseline.name}, or run " +
+                        "with -P$ALLOW_BREAKING to record anew over it.",
+                    unreadable,
+                )
+            }
+            null to unreadable.reason
+        }
+    }
+
+    private fun compareForRecord(
+        existing: Baseline?,
+        recorded: Baseline,
+        peers: List<Manifest>,
+        baseline: File,
+        manifest: File,
+        allowBreaking: Boolean,
+    ): Pair<CompatibilityReport?, String?> {
+        if (existing == null) return null to null
+        return try {
+            ManifestCompatibility.compare(existing.manifest, recorded.manifest, peers, baseline.name, manifest.name) to
+                null
+        } catch (malformed: MalformedSchemaException) {
+            if (malformed.source != baseline.name) throw malformed
+            if (!allowBreaking) {
+                throw IllegalStateException(
+                    "${malformed.message} Fix or delete ${baseline.name}, or run with -P$ALLOW_BREAKING to " +
+                        "record anew over it.",
+                    malformed,
+                )
+            }
+            null to malformed.message
+        }
     }
 
     /** The failure's lines of the [breaking] changes within the compatibility [line] of a service at [version]. */

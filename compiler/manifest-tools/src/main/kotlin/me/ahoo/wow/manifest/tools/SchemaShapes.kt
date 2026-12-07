@@ -18,6 +18,9 @@ import me.ahoo.wow.manifest.SchemaDialect
 import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.SensitiveSchemas
 
+/** A schema in [source] that is malformed (wrong JSON type for a keyword, or a cyclic `$ref`). */
+internal class MalformedSchemaException(val source: String, message: String) : IllegalStateException(message)
+
 /**
  * How [SchemaCompatibility] reads a JSON Schema of the Manifest: a `$ref` resolved into its side's `$defs` with the
  * keywords beside it, a nullable value as its type with `null`, and the keywords it looks at.
@@ -81,12 +84,72 @@ internal object SchemaShapes {
         ((schema as? Map<*, *>)?.get(REF) as? String)?.takeIf { Manifest.isSchemaRef(it) }?.let(Manifest::schemaKey)
 
     /** Whether [schema] refers to a definition: by its `$ref`, or as the value of a nullable one ([nullableValue]). */
-    fun refers(schema: Any?): Boolean =
-        refKey(schema) != null || (schema as? Map<*, *>)?.let { refKey(nullableValue(it)) } != null
+    fun refers(schema: Any?): Boolean = refKey(schema) != null || (schema as? Map<*, *>)?.let { map ->
+        val alternatives = map[ANY_OF] as? List<*> ?: return@let false
+        val value = alternatives.singleOrNull { it != NULL_SCHEMA }?.takeIf { alternatives.size == 2 }
+        refKey(value) != null
+    } == true
+
+    /** The JSON type name of [value], for refusal messages. */
+    fun jsonTypeName(value: Any?): String = when (value) {
+        null -> "null"
+        is Map<*, *> -> "object"
+        is List<*> -> "array"
+        is String -> "string"
+        is Boolean -> "boolean"
+        is Number -> "number"
+        else -> value.javaClass.simpleName
+    }
+
+    /** Formats a refusal location naming [source] (when non-empty) and [path] / [keyword]. */
+    private fun locationOf(source: String, path: String, keyword: String? = null): String {
+        val at = when {
+            keyword == null -> path
+            path.isEmpty() -> keyword
+            else -> "$path.$keyword"
+        }
+        return when {
+            source.isNotEmpty() && at.isNotEmpty() -> "$source at $at"
+            source.isNotEmpty() -> source
+            at.isNotEmpty() -> "at $at"
+            else -> "schema"
+        }
+    }
+
+    /** Returns `schema[keyword]` as a [List], or null when absent; refuses any other JSON type. */
+    fun requireList(schema: Map<*, *>, keyword: String, source: String = "", path: String = ""): List<*>? {
+        if (keyword !in schema) return null
+        val value = schema[keyword]
+        if (value is List<*>) return value
+        throw MalformedSchemaException(
+            source,
+            "Invalid JSON Schema in ${locationOf(
+                source,
+                path,
+                keyword
+            )}: expected a JSON array, got ${jsonTypeName(value)}.",
+        )
+    }
+
+    /** Returns `schema[keyword]` as a [Map], or null when absent; refuses any other JSON type. */
+    @Suppress("UNCHECKED_CAST")
+    fun requireObject(schema: Map<*, *>, keyword: String, source: String = "", path: String = ""): Map<String, Any?>? {
+        if (keyword !in schema) return null
+        val value = schema[keyword]
+        if (value is Map<*, *>) return value as Map<String, Any?>
+        throw MalformedSchemaException(
+            source,
+            "Invalid JSON Schema in ${locationOf(
+                source,
+                path,
+                keyword
+            )}: expected a JSON object, got ${jsonTypeName(value)}.",
+        )
+    }
 
     /** The value a nullable [schema] accepts beside `null`, `S` of `anyOf: [{"type": "null"}, S]`; null for another. */
-    private fun nullableValue(schema: Map<*, *>): Any? {
-        val alternatives = schema[ANY_OF] as? List<*> ?: return null
+    private fun nullableValue(schema: Map<*, *>, source: String = "", path: String = ""): Any? {
+        val alternatives = requireList(schema, ANY_OF, source, path) ?: return null
         return alternatives.singleOrNull { it != NULL_SCHEMA }?.takeIf { alternatives.size == 2 }
     }
 
@@ -94,15 +157,28 @@ internal object SchemaShapes {
      * The schema as a map: `$ref` replaced by its definition with the reference's siblings ([withSiblings]), `true` by
      * `{}`, and a nullable value written as a `null` alternative beside a typed one (`anyOf: [{"type": "null"}, S]`, as a
      * nullable class is) read as S with `null` among its types, the type union a nullable scalar is written as: the two
-     * forms accept the same values.
+     * forms accept the same values. Detects direct or indirect `$ref` cycles via [seen].
      */
-    fun resolve(schema: Any?, defs: Map<String, Any?>): Map<String, Any?> {
+    fun resolve(
+        schema: Any?,
+        defs: Map<String, Any?>,
+        seen: Set<String> = emptySet(),
+        source: String = "",
+        path: String = "",
+    ): Map<String, Any?> {
         if (schema == false) return FALSE
         @Suppress("UNCHECKED_CAST")
         val map = schema as? Map<String, Any?> ?: return emptyMap()
-        val key = refKey(map) ?: return nullable(map, defs)
-        val definition = resolve(defs[key] ?: true, defs)
-        return if (definition === FALSE) FALSE else withSiblings(definition, map - REF)
+        val key = refKey(map) ?: return nullable(map, defs, seen, source, path)
+        if (key in seen) {
+            val cycle = (seen.toList() + key).joinToString(" -> ") { Manifest.schemaRef(it) }
+            throw MalformedSchemaException(
+                source,
+                "Cyclic \$ref in ${locationOf(source, path)}: $cycle; expected a non-cyclic schema definition.",
+            )
+        }
+        val definition = resolve(defs[key] ?: true, defs, seen + key, source, path)
+        return if (definition === FALSE) FALSE else withSiblings(definition, map - REF, source, path)
     }
 
     /**
@@ -116,7 +192,12 @@ internal object SchemaShapes {
      * An annotation or a Wow keyword (`x-wow-*`) beside the reference says how this use of it reads, so it takes the
      * definition's place.
      */
-    private fun withSiblings(definition: Map<String, Any?>, siblings: Map<String, Any?>): Map<String, Any?> {
+    private fun withSiblings(
+        definition: Map<String, Any?>,
+        siblings: Map<String, Any?>,
+        source: String,
+        path: String,
+    ): Map<String, Any?> {
         val held = siblings.filter { (keyword, value) ->
             keyword in definition && definition[keyword] != value && keyword != PROPERTIES && keyword != REQUIRED &&
                 keyword !in ANNOTATIONS && !keyword.startsWith(WOW_KEYWORD_PREFIX)
@@ -125,18 +206,19 @@ internal object SchemaShapes {
             tighter(keyword, definition[keyword], value)?.let { keyword to it }
         }
         val apart = held.filterKeys { it != ALL_OF && bounds.none { (bound) -> bound == it } }
-        val own = properties(definition)
-        val beside = properties(siblings)
+        val own = properties(definition, source, path)
+        val beside = properties(siblings, source, path)
         return definition + (siblings - held.keys) + bounds + buildMap {
             if (PROPERTIES in definition || PROPERTIES in siblings) {
                 val both = own.keys.intersect(beside.keys).associateWith { mapOf(ALL_OF to listOf(own[it], beside[it])) }
                 put(PROPERTIES, own + beside + both)
             }
             if (REQUIRED in definition || REQUIRED in siblings) {
-                put(REQUIRED, (required(definition) + required(siblings)).toList())
+                put(REQUIRED, (required(definition, source, path) + required(siblings, source, path)).toList())
             }
             if (ALL_OF in held || apart.isNotEmpty()) {
-                val members = (definition[ALL_OF] as List<*>?).orEmpty() + (held[ALL_OF] as List<*>?).orEmpty()
+                val members = requireList(definition, ALL_OF, source, path).orEmpty() +
+                    requireList(held, ALL_OF, source, path).orEmpty()
                 put(ALL_OF, members + listOfNotNull(apart.takeIf { it.isNotEmpty() }))
             }
         }
@@ -151,10 +233,16 @@ internal object SchemaShapes {
         return if ((leftValue >= rightValue) == lower) left else right
     }
 
-    private fun nullable(schema: Map<String, Any?>, defs: Map<String, Any?>): Map<String, Any?> {
-        val value = nullableValue(schema) ?: return schema
-        val resolved = resolve(value, defs)
-        val types = types(resolved) ?: return nullableAlternatives(schema, resolved)
+    private fun nullable(
+        schema: Map<String, Any?>,
+        defs: Map<String, Any?>,
+        seen: Set<String>,
+        source: String,
+        path: String,
+    ): Map<String, Any?> {
+        val value = nullableValue(schema, source, path) ?: return schema
+        val resolved = resolve(value, defs, seen, source, path)
+        val types = types(resolved) ?: return nullableAlternatives(schema, resolved, source, path)
         return resolved + (schema - ANY_OF) + (TYPE to (types + NULL).sorted())
     }
 
@@ -163,9 +251,17 @@ internal object SchemaShapes {
      * subtypes): its alternatives and `null`, which accept the same values as `anyOf: [{"type": "null"}, S]` and compare
      * with S's alternatives one by one (#6843). Any other is left as written.
      */
-    private fun nullableAlternatives(schema: Map<String, Any?>, resolved: Map<String, Any?>): Map<String, Any?> {
-        val keyword = listOf(ANY_OF, ONE_OF).firstOrNull { resolved[it] is List<*> } ?: return schema
-        return resolved + (schema - ANY_OF) + (keyword to listOf(NULL_SCHEMA) + resolved[keyword] as List<*>)
+    private fun nullableAlternatives(
+        schema: Map<String, Any?>,
+        resolved: Map<String, Any?>,
+        source: String,
+        path: String,
+    ): Map<String, Any?> {
+        val keyword = listOf(ANY_OF, ONE_OF).firstOrNull { keyword ->
+            requireList(resolved, keyword, source, path) != null
+        } ?: return schema
+        val alternatives = requireList(resolved, keyword, source, path).orEmpty()
+        return resolved + (schema - ANY_OF) + (keyword to listOf(NULL_SCHEMA) + alternatives)
     }
 
     fun types(schema: Map<String, Any?>): Set<String>? = when (val type = schema[TYPE]) {
@@ -178,26 +274,32 @@ internal object SchemaShapes {
     fun covers(types: Set<String>, type: String): Boolean =
         type in types || (type == INTEGER && NUMBER in types)
 
-    @Suppress("UNCHECKED_CAST")
-    fun properties(schema: Map<String, Any?>): Map<String, Any?> =
-        schema[PROPERTIES] as Map<String, Any?>? ?: emptyMap()
+    fun properties(schema: Map<String, Any?>, source: String = "", path: String = ""): Map<String, Any?> =
+        requireObject(schema, PROPERTIES, source, path) ?: emptyMap()
 
-    fun required(schema: Map<String, Any?>): Set<String> =
-        (schema[REQUIRED] as List<*>?).orEmpty().map { it.toString() }.toSet()
+    fun required(schema: Map<String, Any?>, source: String = "", path: String = ""): Set<String> =
+        requireList(schema, REQUIRED, source, path).orEmpty().map { it.toString() }.toSet()
 
     /** The `x-wow-alias` paths of a property schema, as written on the property (beside a `$ref` too). */
-    fun aliases(schema: Any?): List<String> =
-        ((schema as? Map<*, *>)?.get(QueryKeywords.ALIAS_KEYWORD) as List<*>?).orEmpty().map { it.toString() }
+    fun aliases(schema: Any?, source: String = "", path: String = ""): List<String> =
+        (schema as? Map<*, *>)?.let { requireList(it, QueryKeywords.ALIAS_KEYWORD, source, path) }
+            .orEmpty().map { it.toString() }
 
     /**
      * The values each property [schema] requires is held to, by its `const` or its `enum`, read across [schema] and
      * every resolved `allOf` member (including `$ref`s and merged `$ref` sibling property `allOf`s): a discriminator.
      */
-    fun discriminators(schema: Any?, defs: Map<String, Any?>): Map<String, Set<Any?>> {
-        val parts = resolvedParts(schema, defs)
-        val required = parts.flatMapTo(linkedSetOf()) { required(it) }
+    fun discriminators(
+        schema: Any?,
+        defs: Map<String, Any?>,
+        source: String = "",
+        path: String = "",
+    ): Map<String, Set<Any?>> {
+        val parts = resolvedParts(schema, defs, source = source, path = path)
+        val required = parts.flatMapTo(linkedSetOf()) { required(it, source, path) }
         return required.mapNotNull { name ->
-            val sets = parts.mapNotNull { properties(it)[name] }.flatMap { allowedValues(it, defs) }
+            val sets = parts.mapNotNull { properties(it, source, path)[name] }
+                .flatMap { allowedValues(it, defs, source, if (path.isEmpty()) name else "$path.$name") }
             sets.reduceOrNull { acc, next -> acc.intersect(next) }?.let { name to it }
         }.toMap()
     }
@@ -207,18 +309,28 @@ internal object SchemaShapes {
      * `type`, `emptySet()` when a part is `false` or the parts' types are disjoint, and intersecting `number` with
      * `integer` yields `integer`.
      */
-    fun effectiveTypes(schema: Any?, defs: Map<String, Any?>): Set<String>? {
-        val parts = resolvedParts(schema, defs)
+    fun effectiveTypes(
+        schema: Any?,
+        defs: Map<String, Any?>,
+        source: String = "",
+        path: String = "",
+    ): Set<String>? {
+        val parts = resolvedParts(schema, defs, source = source, path = path)
         if (parts.any { it === FALSE }) return emptySet()
         return parts.mapNotNull(::types).reduceOrNull(::intersectTypes)
     }
 
     /** The `const` and `enum` value sets declared on [schema] or any of its resolved `allOf` members. */
-    private fun allowedValues(schema: Any?, defs: Map<String, Any?>): List<Set<Any?>> =
-        resolvedParts(schema, defs).flatMap { part ->
+    private fun allowedValues(
+        schema: Any?,
+        defs: Map<String, Any?>,
+        source: String,
+        path: String,
+    ): List<Set<Any?>> =
+        resolvedParts(schema, defs, source = source, path = path).flatMap { part ->
             buildList {
                 if (CONST in part) add(setOf(part[CONST]))
-                (part[ENUM] as? List<*>)?.let { add(it.toSet()) }
+                requireList(part, ENUM, source, path)?.let { add(it.toSet()) }
             }
         }
 
@@ -227,13 +339,16 @@ internal object SchemaShapes {
         schema: Any?,
         defs: Map<String, Any?>,
         seen: Set<String> = emptySet(),
+        source: String = "",
+        path: String = "",
     ): List<Map<String, Any?>> {
         val key = refKey(schema)
         if (key != null && key in seen) return emptyList()
         val nextSeen = if (key != null) seen + key else seen
-        val resolved = resolve(schema, defs)
+        val resolved = resolve(schema, defs, source = source, path = path)
         if (resolved === FALSE) return listOf(FALSE)
-        val members = (resolved[ALL_OF] as? List<*>).orEmpty().flatMap { resolvedParts(it, defs, nextSeen) }
+        val members = requireList(resolved, ALL_OF, source, path).orEmpty()
+            .flatMap { resolvedParts(it, defs, nextSeen, source, path) }
         return listOf(resolved) + members
     }
 
@@ -249,33 +364,58 @@ internal object SchemaShapes {
      * The effective JSON types of [schema]: its own `type` when declared, else `setOf("object")` when any merged
      * `allOf` object part declares `type: "object"` (without folding non-object types from residual `allOf` members).
      */
-    fun ownOrObjectTypes(schema: Map<String, Any?>, defs: Map<String, Any?>): Set<String>? {
+    fun ownOrObjectTypes(
+        schema: Map<String, Any?>,
+        defs: Map<String, Any?>,
+        source: String = "",
+        path: String = "",
+    ): Set<String>? {
         types(schema)?.let { return it }
-        val objectPart = resolvedParts(schema, defs).drop(1).any { types(it) == setOf(OBJECT) }
+        val objectPart = resolvedParts(schema, defs, source = source, path = path).drop(1)
+            .any { types(it) == setOf(OBJECT) }
         return if (objectPart) setOf(OBJECT) else null
     }
 
     /** Whether [schema] admits an object: its effective `type` across `allOf` is absent or names `object`. */
-    fun admitsObject(schema: Map<String, Any?>, defs: Map<String, Any?>): Boolean =
-        effectiveTypes(schema, defs)?.let { OBJECT in it } != false
+    fun admitsObject(
+        schema: Map<String, Any?>,
+        defs: Map<String, Any?>,
+        source: String = "",
+        path: String = "",
+    ): Boolean = effectiveTypes(schema, defs, source, path)?.let { OBJECT in it } != false
 
     /**
      * The effective `additionalProperties` of [schema]: its written value when present, else a single unwrapped
      * `allOf` object part's value when present, else `false` when [schema] admits an object and any merged part closes
      * its properties by Wow's rule ([SensitiveSchemas.closes]), else `true`.
      */
-    fun additionalPropertiesOf(schema: Map<String, Any?>, defs: Map<String, Any?>): Any =
-        schema[ADDITIONAL_PROPERTIES]
-            ?: unwrappedAdditionalOf(schema, defs)
-            ?: !(admitsObject(schema, defs) && resolvedParts(schema, defs).any(SensitiveSchemas::closes))
+    fun additionalPropertiesOf(
+        schema: Map<String, Any?>,
+        defs: Map<String, Any?>,
+        source: String = "",
+        path: String = "",
+    ): Any = schema[ADDITIONAL_PROPERTIES]
+        ?: unwrappedAdditionalOf(schema, defs, source, path)
+        ?: !(
+            admitsObject(schema, defs, source, path) &&
+                resolvedParts(schema, defs, source = source, path = path).any(SensitiveSchemas::closes)
+            )
 
-    private fun unwrappedAdditionals(schema: Map<String, Any?>, defs: Map<String, Any?>): List<Any> =
-        resolvedParts(schema, defs).drop(1).mapNotNull { part ->
-            if (isObjectPart(part)) part[ADDITIONAL_PROPERTIES] else null
-        }
+    private fun unwrappedAdditionals(
+        schema: Map<String, Any?>,
+        defs: Map<String, Any?>,
+        source: String,
+        path: String,
+    ): List<Any> = resolvedParts(schema, defs, source = source, path = path).drop(1).mapNotNull { part ->
+        if (isObjectPart(part)) part[ADDITIONAL_PROPERTIES] else null
+    }
 
-    private fun unwrappedAdditionalOf(schema: Map<String, Any?>, defs: Map<String, Any?>): Any? =
-        unwrappedAdditionals(schema, defs).singleOrNull()
+    private fun unwrappedAdditionalOf(
+        schema: Map<String, Any?>,
+        defs: Map<String, Any?>,
+        source: String,
+        path: String,
+    ): Any? = unwrappedAdditionals(schema, defs, source, path).singleOrNull()
 
     private fun isObjectPart(part: Map<String, Any?>): Boolean =
         PROPERTIES in part || part[WireTypes.CLASS_KEYWORD] is String || types(part) == setOf(OBJECT)
@@ -290,12 +430,18 @@ internal object SchemaShapes {
         new: Map<String, Any?>,
         oldDefs: Map<String, Any?>,
         newDefs: Map<String, Any?>,
+        oldSource: String = "",
+        newSource: String = "",
+        path: String = "",
     ): Pair<Any, Any>? {
         val explicit = ADDITIONAL_PROPERTIES in old || ADDITIONAL_PROPERTIES in new ||
-            unwrappedAdditionalOf(old, oldDefs) != null || unwrappedAdditionalOf(new, newDefs) != null
-        if (!explicit && (!admitsObject(old, oldDefs) || !admitsObject(new, newDefs))) return null
-        val oldAdditional = additionalPropertiesOf(old, oldDefs)
-        val newAdditional = additionalPropertiesOf(new, newDefs)
+            unwrappedAdditionalOf(old, oldDefs, oldSource, path) != null ||
+            unwrappedAdditionalOf(new, newDefs, newSource, path) != null
+        if (!explicit && (!admitsObject(old, oldDefs, oldSource, path) || !admitsObject(new, newDefs, newSource, path))) {
+            return null
+        }
+        val oldAdditional = additionalPropertiesOf(old, oldDefs, oldSource, path)
+        val newAdditional = additionalPropertiesOf(new, newDefs, newSource, path)
         return if (oldAdditional is Boolean && oldAdditional == newAdditional) null else oldAdditional to newAdditional
     }
 
@@ -303,10 +449,15 @@ internal object SchemaShapes {
      * The effective properties of [schema] across itself and its resolved `allOf` parts: when two parts declare the
      * same property name, both schemas hold as `allOf`.
      */
-    fun objectProperties(schema: Map<String, Any?>, defs: Map<String, Any?>): Map<String, Any?> {
+    fun objectProperties(
+        schema: Map<String, Any?>,
+        defs: Map<String, Any?>,
+        source: String = "",
+        path: String = "",
+    ): Map<String, Any?> {
         val merged = linkedMapOf<String, Any?>()
-        resolvedParts(schema, defs).forEach { part ->
-            properties(part).forEach { (name, prop) ->
+        resolvedParts(schema, defs, source = source, path = path).forEach { part ->
+            properties(part, source, path).forEach { (name, prop) ->
                 merged[name] = if (name in merged) mapOf(ALL_OF to listOf(merged[name], prop)) else prop
             }
         }
@@ -314,16 +465,27 @@ internal object SchemaShapes {
     }
 
     /** The property names required by [schema] across itself and its resolved `allOf` parts. */
-    fun objectRequired(schema: Map<String, Any?>, defs: Map<String, Any?>): Set<String> =
-        resolvedParts(schema, defs).flatMapTo(linkedSetOf(), ::required)
+    fun objectRequired(
+        schema: Map<String, Any?>,
+        defs: Map<String, Any?>,
+        source: String = "",
+        path: String = "",
+    ): Set<String> = resolvedParts(schema, defs, source = source, path = path)
+        .flatMapTo(linkedSetOf()) { required(it, source, path) }
 
     /** Whether [schema] (directly, through `$ref`, or in any `allOf` part) marks a property `readOnly`. */
-    fun isReadOnly(schema: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Boolean {
+    fun isReadOnly(
+        schema: Any?,
+        defs: Map<String, Any?>,
+        seen: Set<String> = emptySet(),
+        source: String = "",
+        path: String = "",
+    ): Boolean {
         val map = schema as? Map<*, *> ?: return false
         if (map[READ_ONLY] == true) return true
         val key = refKey(map)
-        if (key != null && key !in seen && isReadOnly(defs[key], defs, seen + key)) return true
-        return (map[ALL_OF] as? List<*>).orEmpty().any { isReadOnly(it, defs, seen) }
+        if (key != null && key !in seen && isReadOnly(defs[key], defs, seen + key, source, path)) return true
+        return requireList(map, ALL_OF, source, path).orEmpty().any { isReadOnly(it, defs, seen, source, path) }
     }
 
     /**
@@ -335,18 +497,20 @@ internal object SchemaShapes {
         schema: Map<String, Any?>,
         defs: Map<String, Any?>,
         seen: Set<String> = emptySet(),
+        source: String = "",
+        path: String = "",
     ): Boolean {
-        val members = schema[ALL_OF] as? List<*> ?: return false
+        val members = requireList(schema, ALL_OF, source, path) ?: return false
         val ownObject = types(schema)?.contains(OBJECT) == true || PROPERTIES in schema
         return members.any { member ->
             val key = refKey(member)
             if (key != null && key in seen) return@any false
             val nextSeen = if (key != null) seen + key else seen
-            val resolved = resolve(member, defs)
+            val resolved = resolve(member, defs, source = source, path = path)
             if (ownObject) {
-                resolved !== FALSE && resolvedParts(resolved, defs, nextSeen).any(::isObjectPart)
+                resolved !== FALSE && resolvedParts(resolved, defs, nextSeen, source, path).any(::isObjectPart)
             } else {
-                hasUnwrappedMember(resolved, defs, nextSeen)
+                hasUnwrappedMember(resolved, defs, nextSeen, source, path)
             }
         }
     }
@@ -355,10 +519,15 @@ internal object SchemaShapes {
      * The `allOf` members of [schema] that still carry constraints beyond the object `properties`/`required` (and a
      * single unwrapped `additionalProperties`) merged at the object level.
      */
-    fun residualMembers(schema: Map<String, Any?>, defs: Map<String, Any?>): List<Any?> {
-        val members = schema[ALL_OF] as? List<*> ?: return emptyList()
-        val dropAdditional = ADDITIONAL_PROPERTIES !in schema && unwrappedAdditionals(schema, defs).size == 1
-        return members.mapNotNull { residualMember(it, defs, dropAdditional, emptySet()) }
+    fun residualMembers(
+        schema: Map<String, Any?>,
+        defs: Map<String, Any?>,
+        source: String = "",
+        path: String = "",
+    ): List<Any?> {
+        val members = requireList(schema, ALL_OF, source, path) ?: return emptyList()
+        val dropAdditional = ADDITIONAL_PROPERTIES !in schema && unwrappedAdditionals(schema, defs, source, path).size == 1
+        return members.mapNotNull { residualMember(it, defs, dropAdditional, emptySet(), source, path) }
     }
 
     private fun residualMember(
@@ -366,16 +535,18 @@ internal object SchemaShapes {
         defs: Map<String, Any?>,
         dropAdditional: Boolean,
         seen: Set<String>,
+        source: String,
+        path: String,
     ): Any? {
         val key = refKey(member)
         if (key != null && key in seen) return null
         val nextSeen = if (key != null) seen + key else seen
-        val resolved = resolve(member, defs)
+        val resolved = resolve(member, defs, source = source, path = path)
         if (resolved === FALSE) return false
         val memberTypes = types(resolved)
         if (memberTypes != null && memberTypes != setOf(OBJECT)) return resolved
-        val nested = (resolved[ALL_OF] as? List<*>).orEmpty()
-            .mapNotNull { residualMember(it, defs, dropAdditional, nextSeen) }
+        val nested = requireList(resolved, ALL_OF, source, path).orEmpty()
+            .mapNotNull { residualMember(it, defs, dropAdditional, nextSeen, source, path) }
         val stripAdditional = dropAdditional && isObjectPart(resolved)
         val extra = resolved.filterKeys {
             it !in MERGED_OBJECT_KEYS && !(stripAdditional && it == ADDITIONAL_PROPERTIES)
