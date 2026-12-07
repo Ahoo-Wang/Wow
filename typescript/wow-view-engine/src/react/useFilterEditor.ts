@@ -11,7 +11,8 @@
  * limitations under the License.
  */
 
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
+import { filtersOf } from '../dashboard/index.js';
 import type {
   FieldDefinition,
   FieldGroupDefinition,
@@ -244,6 +245,7 @@ function rejectedCondition(
     : null;
 }
 
+const NO_OP = () => {};
 const EMPTY_GROUPS: readonly FieldGroupDefinition[] = [];
 /** Stable identity for "no runtime yet", so the memo below stays quiet. */
 const EMPTY_FIELDS: readonly FieldDefinition[] = [];
@@ -326,12 +328,24 @@ export function useFilterEditor(
   runtime: ViewRuntime | null,
 ): FilterEditorController {
   const state = useViewRuntime(runtime);
-  // A dashboard's fields come from its draft rather than from a definition,
-  // so this follows the state and not the runtime's identity.
+  const subscribeScope = useCallback(
+    (listener: () => void) => runtime?.subscribe(listener) ?? NO_OP,
+    [runtime],
+  );
+  const readScope = useCallback(() => runtime?.scopeFilter ?? null, [runtime]);
+  const scopeFilter = useSyncExternalStore(
+    subscribeScope,
+    readScope,
+    readScope,
+  );
+  const draft = state?.draft;
+  // A dashboard's fields come from its draft rather than from a definition.
   const fields = useMemo(
-    () => runtime?.fields ?? EMPTY_FIELDS,
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `fields` is a getter over `state`
-    [runtime, state],
+    () =>
+      draft?.kind === 'dashboard'
+        ? filtersOf(draft)
+        : (runtime?.fields ?? EMPTY_FIELDS),
+    [runtime, draft],
   );
   const kinds = runtime?.kinds;
   // A reference value stored as its bare id reads as its name once known.
@@ -455,14 +469,11 @@ export function useFilterEditor(
     // the host's statement about what the user is looking at, and a host that
     // narrows it has narrowed the question before the answer arrives.
     scoped: useMemo(
-      () => {
-        const scope = runtime?.scopeFilter;
-        return !scope || !kinds
+      () =>
+        !scopeFilter || !kinds
           ? []
-          : describeFilter(fields, named(scope, fields), kinds);
-      },
-      // eslint-disable-next-line react-hooks/exhaustive-deps -- `scopeFilter` is a getter the runtime notifies through
-      [runtime, state, fields, kinds, named],
+          : describeFilter(fields, named(scopeFilter, fields), kinds),
+      [scopeFilter, fields, kinds, named],
     ),
     // The board's own, which the reader sees in force and cannot take out.
     fixed: useMemo(() => {
@@ -479,10 +490,10 @@ export function useFilterEditor(
         ? []
         : impliedDeletion(
             fields,
-            [ran, runtime?.scopeFilter, fixedScope(runtime, state)],
+            [ran, scopeFilter, fixedScope(runtime, state)],
             kinds,
           );
-    }, [runtime, state, fields, kinds]),
+    }, [runtime, state, scopeFilter, fields, kinds]),
     count: countLeaves(tree),
     simple: isSimpleTree(tree),
     pending: pending.pending,

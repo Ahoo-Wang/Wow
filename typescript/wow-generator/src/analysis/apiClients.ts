@@ -194,7 +194,7 @@ class ApiClientAnalysis {
     if (taken !== undefined) {
       throw new GeneratorError(
         'specification',
-        `Operations ${taken} and ${operationId} of tag ${tag.name} both generate the method ${className}.${methodName}(). Name one of them with apiClients["${tag.name}"].methodNames in the generator configuration, or with the ${'x-fetcher-method'} extension.`,
+        `Operations ${JSON.stringify(taken)} and ${JSON.stringify(operationId)} of tag ${JSON.stringify(tag.name)} both generate the method ${className}.${methodName}(). Name one of them with apiClients[${JSON.stringify(tag.name)}].methodNames in the generator configuration, or with the ${'x-fetcher-method'} extension.`,
       );
     }
     methods.set(methodName, operationId);

@@ -139,7 +139,39 @@ describe('API client analysis', () => {
       });
     expect(clash).toThrow(GeneratorError);
     expect(clash).toThrow(
-      'Operations orders.list and users.list of tag Items both generate the method ItemsApiClient.list().',
+      'Operations "orders.list" and "users.list" of tag "Items" both generate the method ItemsApiClient.list().',
+    );
+
+    const quotedTag = 'Items "v1"\nline';
+    const quotedClash = () =>
+      analysis({
+        paths: {
+          '/a': {
+            get: operation({
+              tags: [quotedTag],
+              operationId: 'users\n.list',
+            }),
+          },
+          '/b': {
+            get: operation({
+              tags: [quotedTag],
+              operationId: 'orders\n.list',
+            }),
+          },
+        },
+      });
+    let message = '';
+    try {
+      quotedClash();
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).not.toContain('\n');
+    expect(message).toContain(
+      `Operations ${JSON.stringify('orders\n.list')} and ${JSON.stringify('users\n.list')} of tag ${JSON.stringify(quotedTag)}`,
+    );
+    expect(message).toContain(
+      `apiClients[${JSON.stringify(quotedTag)}].methodNames`,
     );
   });
 

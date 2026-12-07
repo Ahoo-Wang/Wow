@@ -141,7 +141,7 @@ describe('names that collide after normalisation', () => {
       }),
     );
     expect(message).toBe(
-      'Operations orders.list and users.list of tag Items both generate the method ItemsApiClient.list(). Name one of them with apiClients["Items"].methodNames in the generator configuration, or with the x-fetcher-method extension.',
+      'Operations "orders.list" and "users.list" of tag "Items" both generate the method ItemsApiClient.list(). Name one of them with apiClients["Items"].methodNames in the generator configuration, or with the x-fetcher-method extension.',
     );
   });
 

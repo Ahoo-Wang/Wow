@@ -160,8 +160,12 @@ function calleeName(call: ts.CallExpression): string | null {
   return null;
 }
 
+const IMPORT_ALIASES = new WeakMap<ts.SourceFile, Map<string, string>>();
+
 /** Each name `file` imports under another, by the name it uses: `drop` → `letGo`. */
 function importedAs(file: ts.SourceFile): Map<string, string> {
+  const cached = IMPORT_ALIASES.get(file);
+  if (cached) return cached;
   const aliases = new Map<string, string>();
   for (const statement of file.statements) {
     const bindings = ts.isImportDeclaration(statement)
@@ -171,6 +175,7 @@ function importedAs(file: ts.SourceFile): Map<string, string> {
       for (const { name, propertyName } of bindings.elements)
         if (propertyName) aliases.set(name.text, propertyName.text);
   }
+  IMPORT_ALIASES.set(file, aliases);
   return aliases;
 }
 
@@ -218,29 +223,48 @@ function functionsOf(file: ts.SourceFile): [string, FunctionNode][] {
  * component or a hook is no helper: what it reads as it renders is said of
  * it, not of each render that calls it.
  */
+function functionCallees(
+  files: readonly ts.SourceFile[],
+  topLevel: boolean,
+): { name: string; callees: Set<string> }[] {
+  return files.flatMap(file =>
+    functionsOf(file)
+      .filter(
+        ([name, fn]) =>
+          name !== '(anonymous)' &&
+          !RENDERS.test(name) &&
+          fn.body &&
+          (!topLevel || declaredAtTop(fn)),
+      )
+      .map(([name, fn]) => ({
+        name,
+        callees: new Set(
+          ownCalls(fn.body!)
+            .map(calleeName)
+            .filter((callee): callee is string => callee !== null),
+        ),
+      })),
+  );
+}
+
 function ledgerReaders(
   files: readonly ts.SourceFile[],
   topLevel: boolean,
   known: ReadonlySet<string> = new Set(),
 ): Set<string> {
-  const bodies = files.flatMap(file =>
-    functionsOf(file).filter(
-      ([name, fn]) =>
-        name !== '(anonymous)' &&
-        !RENDERS.test(name) &&
-        fn.body &&
-        (!topLevel || declaredAtTop(fn)),
-    ),
-  );
+  const bodies = functionCallees(files, topLevel);
   const readers = new Set<string>(known);
   for (let grew = true; grew;) {
     grew = false;
-    for (const [name, fn] of bodies) {
+    for (const { name, callees } of bodies) {
       if (readers.has(name)) continue;
-      const reads = ownCalls(fn.body!).some(call => {
-        const callee = calleeName(call);
-        return callee === '.pendingWrites' || readers.has(callee ?? '');
-      });
+      let reads = false;
+      for (const callee of callees) {
+        if (callee === '.pendingWrites' || readers.has(callee)) {
+          reads = true;
+          break;
+        }
+      }
       if (reads) {
         readers.add(name);
         grew = true;
@@ -248,6 +272,67 @@ function ledgerReaders(
     }
   }
   return readers;
+}
+
+/**
+ * Computes the same top-level `ledgerReaders` fixpoint over raw source texts,
+ * parsing only files whose text mentions `pendingWrites` or a reader name
+ * already in the frontier (#8236). Any file that calls or imports-as a reader
+ * must contain its identifier in source text, so the fixpoint is exact while
+ * avoiding parsing hundreds of unrelated source files under coverage.
+ */
+function ledgerReadersFromSources(
+  files: readonly { path: string; code: string }[],
+  known: ReadonlySet<string>,
+): { readers: Set<string>; parsed: Map<string, ts.SourceFile> } {
+  const readers = new Set<string>(known);
+  const parsed = new Map<string, ts.SourceFile>();
+  const bodies: { name: string; callees: Set<string> }[] = [];
+  let frontier = new Set<string>([
+    'pendingWrites',
+    ...[...known].map(name => name.replace(/^\./, '')),
+  ]);
+
+  while (frontier.size > 0) {
+    const terms = [...frontier].map(name =>
+      name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+    );
+    const pattern = new RegExp(`\\b(?:${terms.join('|')})\\b`);
+    frontier = new Set();
+
+    const newlyParsed: ts.SourceFile[] = [];
+    for (const { path, code } of files) {
+      if (parsed.has(path)) continue;
+      if (!pattern.test(code)) continue;
+      const source = parse(code, path);
+      parsed.set(path, source);
+      newlyParsed.push(source);
+    }
+    if (newlyParsed.length > 0) {
+      bodies.push(...functionCallees(newlyParsed, true));
+    }
+
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const { name, callees } of bodies) {
+        if (readers.has(name)) continue;
+        let reads = false;
+        for (const callee of callees) {
+          if (callee === '.pendingWrites' || readers.has(callee)) {
+            reads = true;
+            break;
+          }
+        }
+        if (reads) {
+          readers.add(name);
+          frontier.add(name.replace(/^\./, ''));
+          grew = true;
+        }
+      }
+    }
+  }
+
+  return { readers, parsed };
 }
 
 /** Whether `fn` is a module's own: a declaration or a `const` at its top. */
@@ -296,8 +381,9 @@ function sourceRenderReads(
   code: string,
   id: string,
   readers: ReadonlySet<string>,
+  parsed?: ts.SourceFile,
 ): RenderRead[] {
-  const file = parse(code, id);
+  const file = parsed ?? parse(code, id);
   const local = ledgerReaders([file], false, readers);
   return functionsOf(file)
     .filter(([name, fn]) => RENDERS.test(name) && fn.body)
@@ -491,9 +577,8 @@ describe('the ledger as the published bundle draws it (#8104)', () => {
       path,
       code: readFileSync(path, 'utf8'),
     }));
-    const readers = ledgerReaders(
-      files.map(({ path, code }) => parse(code, path)),
-      true,
+    const { readers, parsed } = ledgerReadersFromSources(
+      files,
       new Set(HANDED_OUT),
     );
     expect(readers).toContain('drawnIsHeld');
@@ -514,7 +599,10 @@ describe('the ledger as the published bundle draws it (#8104)', () => {
       // The hook is the one render that reaches the ledger: to subscribe,
       // and to read the snapshot the compiler compares.
       if (path === THE_HOOK) continue;
-      reads.push(...found.reads, ...sourceRenderReads(code, path, readers));
+      reads.push(
+        ...found.reads,
+        ...sourceRenderReads(code, path, readers, parsed.get(path)),
+      );
     }
 
     expect(reads).toEqual([]);
@@ -536,7 +624,17 @@ describe('the ledger as the published bundle draws it (#8104)', () => {
   it('is reached outside the runtime, in the shapes the guard knows, only by the named handlers and the hook', () => {
     const sites = allSources(SRC)
       .filter(path => !path.startsWith(join(SRC, 'runtime')))
-      .flatMap(path => ledgerSites(parse(readFileSync(path, 'utf8'), path)));
+      .flatMap(path => {
+        const code = readFileSync(path, 'utf8');
+        if (
+          !code.includes('pendingWrites') &&
+          !code.includes('ledgerOf') &&
+          !code.includes('\\u')
+        ) {
+          return [];
+        }
+        return ledgerSites(parse(code, path));
+      });
 
     expect([...new Set(sites)].sort()).toEqual(LEDGER_SITES);
   });

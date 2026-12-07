@@ -805,6 +805,35 @@ describe('useFilterEditor under a host scope filter', () => {
     expect(filter().scoped).toHaveLength(1);
     expect(runtime?.scopeFilter).toEqual(scope);
   });
+
+  it('updates scoped when the runtime scopeFilter changes (#8221)', async () => {
+    const result = await openScoped();
+    const runtime = result.current.opened.runtime!;
+
+    expect(result.current.filter.scoped).toHaveLength(1);
+    expect(result.current.filter.scoped[0].text).toContain('OPEN');
+
+    const narrowed: FilterTree = {
+      op: 'and',
+      children: [
+        { field: 'warehouse', operator: FilterOperator.EQ, value: 'US' },
+      ],
+    };
+    act(() => {
+      runtime.setScopeFilter(narrowed);
+    });
+
+    expect(result.current.filter.scoped).toHaveLength(1);
+    expect(result.current.filter.scoped[0]).toMatchObject({
+      field: 'warehouse',
+    });
+    expect(result.current.filter.scoped[0].text).toContain('US');
+
+    act(() => {
+      runtime.setScopeFilter(null);
+    });
+    expect(result.current.filter.scoped).toEqual([]);
+  });
 });
 
 describe('treeController', () => {
