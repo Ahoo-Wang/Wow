@@ -16,6 +16,7 @@ package me.ahoo.wow.client
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -116,38 +117,46 @@ internal class HttpCommandClient(
             emit(resultOf(peer, transport.exchange(peer.http, Exchange.COMMAND)))
             return@flow
         }
-        when (val answer = transport.stream(peer.http, Exchange.COMMAND, allowWhole = true)) {
-            is Answer.Ok -> {
-                // The stream's `end` event, after its last result, and its reason: `complete` says it is whole.
-                var ended = false
-                var reason: String? = null
-                answer.value.serverSentEvents(transport.maxResponseBytes)
-                    .takeWhile { event ->
-                        (event.event != END_EVENT).also { going -> if (!going) reason = reasonOf(event.data) }
-                            .also { going -> ended = !going }
-                    }
-                    // A result is a stage's event, or a whole answer's; one a newer server added is skipped, never
-                    // read as a result.
-                    .filter { event -> event.event in RESULTS }
-                    .map { event -> decode(peer.what, event.data.toByteArray()) }
-                    // Upstream of the collector: oversized lines/events fail non-retryably; connection failures are unknown.
-                    .catch { lost ->
-                        throw when (lost) {
-                            is ResponseTooLargeException ->
-                                transport.responseTooLarge(Exchange.COMMAND, lost).exception(peer.what)
-                            is IOException -> unknown(peer, lost).exception(peer.what)
-                            else -> lost
-                        }
-                    }
-                    .collect { emit(it) }
-                when {
-                    !ended -> throw unknown(peer, IOException("The stream ended without its end event."))
-                        .exception(peer.what)
-
-                    reason != COMPLETE -> throw endedFor(peer, reason).exception(peer.what)
-                }
+        when (val answer = transport.streamOrWhole(peer.http, Exchange.COMMAND)) {
+            is Answer.Ok -> when (val body = answer.value) {
+                is StreamBody.Whole -> emit(decode(peer.what, body.body))
+                is StreamBody.Lines -> emitAll(streamResults(peer, body.lines))
             }
             is Answer.Problem -> emit(answer.problem.result ?: throw answer.problem.exception(peer.what))
+        }
+    }
+
+    /**
+     * Reads named stage result events from an SSE [lines] stream for [peer], skipping unnamed (`message`) and unknown
+     * events, and requiring an `end` event with reason `complete` (#8187).
+     */
+    private fun streamResults(peer: Sent, lines: Flow<String>): Flow<CommandResult> = flow {
+        // The stream's `end` event, after its last result, and its reason: `complete` says it is whole.
+        var ended = false
+        var reason: String? = null
+        lines.serverSentEvents(transport.maxResponseBytes)
+            .takeWhile { event ->
+                (event.event != END_EVENT).also { going -> if (!going) reason = reasonOf(event.data) }
+                    .also { going -> ended = !going }
+            }
+            // A result is a stage's named event alone; unnamed (`message`) or newer events are skipped.
+            .filter { event -> event.event in RESULTS }
+            .map { event -> decode(peer.what, event.data.toByteArray()) }
+            // Upstream of the collector: oversized lines/events fail non-retryably; connection failures are unknown.
+            .catch { lost ->
+                throw when (lost) {
+                    is ResponseTooLargeException ->
+                        transport.responseTooLarge(Exchange.COMMAND, lost).exception(peer.what)
+                    is IOException -> unknown(peer, lost).exception(peer.what)
+                    else -> lost
+                }
+            }
+            .collect { emit(it) }
+        when {
+            !ended -> throw unknown(peer, IOException("The stream ended without its end event."))
+                .exception(peer.what)
+
+            reason != COMPLETE -> throw endedFor(peer, reason).exception(peer.what)
         }
     }
 
@@ -368,11 +377,10 @@ internal class HttpCommandClient(
         const val COMPLETE = "complete"
 
         /**
-         * The names of a command's result events: its stages' wire names, and the unnamed event (`message`, the type
-         * server-sent events give an event that names none) of an answer the server sent whole, as JSON, which the
-         * transport reads as one ([HttpTransport]). Any other event is skipped.
+         * The names of a command's result events: its stages' wire names alone. Any other event, including an unnamed
+         * server-sent event (`message`), is skipped (#8187).
          */
-        val RESULTS: Set<String> = Stage.entries.mapTo(HashSet()) { WireNames.of(it) } + "message"
+        val RESULTS: Set<String> = Stage.entries.mapTo(HashSet()) { WireNames.of(it) }
 
         /** The `reason` of an `end` event's [data], null when it names none or does not read. */
         fun reasonOf(data: String): String? =

@@ -70,6 +70,26 @@ class HttpCommandStreamEventsTest {
     }
 
     @Test
+    fun `an unnamed SSE event on a command stream should be skipped, while a single JSON answer still yields its result`():
+        Unit = runBlocking {
+        val committed = WowJson.mapper.writeValueAsString(resultOf(ref))
+        peer.reply(
+            Reply.events(
+                "id: 0\ndata: $accepted\n\n",
+                "id: 1\nevent: committed\ndata: $committed\n\n",
+                END,
+            ),
+        )
+        stream().toList().map { it.hop.stage }.assert().containsExactly(Stage.COMMITTED)
+
+        peer.reply(Reply.events("data: $accepted\n\n", END))
+        stream().toList().assert().isEmpty()
+
+        peer.reply(Reply.json(resultOf(ref)))
+        stream().toList().map { it.hop.stage }.assert().containsExactly(Stage.COMMITTED)
+    }
+
+    @Test
     fun `an end of another reason than complete should leave the outcome unknown, after the results it followed`() {
         listOf(
             """{"reason":"handed-over","resumable":false}""" to "handed-over",

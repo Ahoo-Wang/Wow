@@ -17,7 +17,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
@@ -78,6 +77,13 @@ internal sealed interface Answer<out T> {
     class Ok<T>(val value: T) : Answer<T>
 
     class Problem(val problem: PeerProblem) : Answer<Nothing>
+}
+
+/** What a streamed exchange answered: SSE [Lines], or a single [Whole] body when a non-SSE 2xx body is allowed. */
+internal sealed interface StreamBody {
+    class Lines(val lines: Flow<String>) : StreamBody
+
+    class Whole(val body: ByteArray) : StreamBody
 }
 
 /**
@@ -175,19 +181,38 @@ internal class HttpTransport(
 
     /**
      * [request] answered as a `text/event-stream`, its lines once the response's head says it is one ([isEventStream]),
-     * retried as its [kind] says of its problem. A 2xx response of another content type is read whole as the data of
-     * one event when [allowWhole] is true (a command stream an intermediary answered with one JSON result, #7894);
-     * otherwise its body is discarded and it answers a non-retryable `wow.query.failed` (502) problem (#8146). The head
-     * and a body read whole are bounded as [exchange]'s answer is; the lines are bounded by what is left of the
-     * request's own timeout, a command's wait and its grace, when it has one ([PeerRequest.timeout]): past it their
-     * flow fails with an [HttpTimeoutException] (#6807). A request without one, a query's streamed list, which resumes
-     * from its position when its connection is lost, streams for as long as its peer sends.
+     * retried as its [kind] says of its problem. A 2xx response of another content type has its body discarded and
+     * answers a non-retryable `wow.query.failed` (502) problem (#8146). The head is bounded as [exchange]'s answer is;
+     * the lines are bounded by what is left of the request's own timeout, a command's wait and its grace, when it has
+     * one ([PeerRequest.timeout]): past it their flow fails with an [HttpTimeoutException] (#6807). A request without
+     * one, a query's streamed list, which resumes from its position when its connection is lost, streams for as long as
+     * its peer sends.
      */
-    suspend fun stream(
+    suspend fun stream(request: PeerRequest, kind: Exchange): Answer<Flow<String>> =
+        openStream(request, kind, { it }) { status, headers, body ->
+            body.discard()
+            Answer.Problem(notEventStream(status, headers))
+        }
+
+    /**
+     * Like [stream], except a 2xx response whose content type is not `text/event-stream` is read whole as
+     * [StreamBody.Whole] (a command stream an intermediary answered with one JSON result, #7894), kept distinct from a
+     * real `text/event-stream` ([StreamBody.Lines]) so unnamed SSE events are never mistaken for results (#8187).
+     */
+    suspend fun streamOrWhole(request: PeerRequest, kind: Exchange): Answer<StreamBody> =
+        openStream(request, kind, StreamBody::Lines) { _, _, body ->
+            when (val read = readBytes(body, kind)) {
+                is Answer.Ok -> Answer.Ok(StreamBody.Whole(read.value))
+                is Answer.Problem -> read
+            }
+        }
+
+    private suspend fun <T> openStream(
         request: PeerRequest,
         kind: Exchange,
-        allowWhole: Boolean = false,
-    ): Answer<Flow<String>> =
+        onLines: (Flow<String>) -> T,
+        onNonEventStream: suspend (Int, HttpHeaders, Publisher<List<ByteBuffer>>) -> Answer<T>,
+    ): Answer<T> =
         withRetries(request, kind) { base ->
             val sent = TimeSource.Monotonic.markNow()
             val bound = boundOf(request)
@@ -202,17 +227,12 @@ internal class HttpTransport(
                         is Answer.Problem -> read
                     }
                     isEventStream(response.headers()) -> Answer.Ok(
-                        request.timeout?.let { body.lines(maxEventLineBytes).within(request, sent, it) }
-                            ?: body.lines(maxEventLineBytes),
+                        onLines(
+                            request.timeout?.let { body.lines(maxEventLineBytes).within(request, sent, it) }
+                                ?: body.lines(maxEventLineBytes),
+                        ),
                     )
-                    allowWhole -> when (val read = readBytes(body, kind)) {
-                        is Answer.Ok -> Answer.Ok(asEvent(read.value.decodeToString()))
-                        is Answer.Problem -> read
-                    }
-                    else -> {
-                        body.discard()
-                        Answer.Problem(notEventStream(status, response.headers()))
-                    }
+                    else -> onNonEventStream(status, response.headers(), body)
                 }
             }
         }
@@ -550,15 +570,5 @@ internal class HttpTransport(
 
         /** A path segment, percent-encoded. */
         fun encode(segment: String): String = URLEncoder.encode(segment, Charsets.UTF_8).replace("+", "%20")
-
-        /**
-         * [document] as the lines of one server-sent event whose data it is, then an `end` event: a body read whole is
-         * a whole answer, as a stream that ends with `end` is.
-         */
-        private fun asEvent(document: String): Flow<String> =
-            (document.lines().map { "data: $it" } + "" + WHOLE).asFlow()
-
-        /** The lines of the `end` event of a whole answer. */
-        private val WHOLE = listOf("event: end", "data: {\"reason\":\"complete\"}", "")
     }
 }
