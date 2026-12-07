@@ -13,9 +13,15 @@
 
 package me.ahoo.wow.clickhouse.query
 
+import com.clickhouse.client.api.Client
+import io.mockk.mockk
+import io.mockk.verify
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.query.dataset.QueryDatasetConfig
+import me.ahoo.wow.spi.config.WowConfigurationException
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.time.Duration
 
 class ClickHouseDatasetProviderTest {
@@ -61,5 +67,21 @@ class ClickHouseDatasetProviderTest {
         val own = provider.open(QueryDatasetConfig.of("clickhouse", mapOf("endpoint" to "http://127.0.0.1:1")))
         own.assert().isInstanceOf(AutoCloseable::class.java)
         (own as AutoCloseable).close()
+    }
+
+    @Test
+    fun `open closes owned client on option failure and leaves shared client open`() {
+        val ownedClient = mockk<Client>(relaxed = true)
+        val invalidConfig = QueryDatasetConfig.of("clickhouse", mapOf("query.metadata-ttl" to "not-a-duration"))
+        assertThrows<WowConfigurationException> {
+            provider.open(invalidConfig) { ClickHouseClients.OwnedClient(ownedClient, owned = true) }
+        }
+        verify(exactly = 1) { ownedClient.close() }
+
+        val sharedClient = mockk<Client>(relaxed = true)
+        assertThrows<WowConfigurationException> {
+            provider.open(invalidConfig) { ClickHouseClients.OwnedClient(sharedClient, owned = false) }
+        }
+        verify(exactly = 0) { sharedClient.close() }
     }
 }

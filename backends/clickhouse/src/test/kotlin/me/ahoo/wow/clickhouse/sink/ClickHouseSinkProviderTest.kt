@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.clickhouse.sink
 
+import com.clickhouse.client.api.Client
+import io.mockk.mockk
+import io.mockk.verify
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.manifest.Manifest
@@ -98,6 +101,7 @@ class ClickHouseSinkProviderTest {
             )
             shared.processor.assert().isEqualTo(ClickHouseSinks.PROCESSOR)
             shared.toString().assert().contains("default")
+            assertThrows<IllegalArgumentException> { shared.sinkOf("bank", "account") }
             // The application's client stays open.
             shared.close()
         }
@@ -118,5 +122,23 @@ class ClickHouseSinkProviderTest {
         assertThrows<IllegalArgumentException> {
             provider.open(neither)
         }.message.assert().contains("ClickHouse Client bean", "wow.clickhouse.endpoint")
+    }
+
+    @Test
+    fun `open closes owned client on sink option failure and leaves shared client open`() {
+        val manifest = Manifest(service = ServiceInfo("bank-service"))
+        val invalid = config("ddl" to "drop", resources = StoreResources.of(mapOf("m" to manifest)))
+
+        val ownedClient = mockk<Client>(relaxed = true)
+        assertThrows<WowConfigurationException> {
+            provider.open(invalid) { ClickHouseClients.OwnedClient(ownedClient, owned = true) }
+        }
+        verify(exactly = 1) { ownedClient.close() }
+
+        val sharedClient = mockk<Client>(relaxed = true)
+        assertThrows<WowConfigurationException> {
+            provider.open(invalid) { ClickHouseClients.OwnedClient(sharedClient, owned = false) }
+        }
+        verify(exactly = 0) { sharedClient.close() }
     }
 }
