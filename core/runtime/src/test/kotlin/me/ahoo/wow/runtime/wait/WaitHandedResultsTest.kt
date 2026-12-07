@@ -414,6 +414,91 @@ class WaitHandedResultsTest {
             wait.runLate(end)
             wait.ended.assert().isFalse()
         },
+        Row("#7996 a held SUCCEEDED snapshot proves COMMITTED when FAILED UNKNOWN arrives after it") {
+            listOf(listOf(committed, snapshot), listOf(accepted, committed, snapshot)).forEach { plan ->
+                val wait = Wait(plan)
+                wait.settle(result("root", accepted))
+                val snap = result("root", snapshot, snapshotFunction)
+                wait.signal(snap)
+                val unknown = result("root", committed).failed(FrameworkCodes.COMMAND_UNKNOWN, "reply lost")
+                wait.signal(unknown)
+                wait.ended.assert().isTrue()
+                wait.emitted.map { it.hop }.assert().contains(committed, snapshot)
+                wait.emitted.last().assert().isEqualTo(snap)
+                wait.scheduled.assert().isZero()
+            }
+            // UNKNOWN arriving BEFORE snapshot still fails immediately without delay.
+            val unknownFirst = Wait(listOf(committed, snapshot))
+            unknownFirst.settle(result("root", accepted))
+            val unknown = result("root", committed).failed(FrameworkCodes.COMMAND_UNKNOWN, "reply lost")
+            unknownFirst.signal(unknown)
+            unknownFirst.ended.assert().isTrue()
+            unknownFirst.emitted.single().status.assert().isEqualTo(CommandResult.Status.FAILED)
+            unknownFirst.signal(result("root", snapshot, snapshotFunction))
+            unknownFirst.emitted.size.assert().isEqualTo(1)
+        },
+        Row(
+            "#7996 a held SUCCEEDED snapshot proves COMMITTED when commit is lost: completes or times out at COMMITTED",
+        ) {
+            listOf(listOf(committed, snapshot), listOf(accepted, committed, snapshot)).forEach { plan ->
+                val wait = Wait(plan)
+                wait.settle(result("root", accepted))
+                val snap = result("root", snapshot, snapshotFunction)
+                wait.signal(snap)
+                wait.grace()
+                wait.ended.assert().isTrue()
+                wait.emitted.map { it.hop }.assert().contains(committed, snapshot)
+                wait.emitted.last().assert().isEqualTo(snap)
+            }
+            // When ACCEPTED has not arrived yet either, timeout stage is at least COMMITTED, never earlier.
+            val beforeAccepted = Wait(listOf(accepted, committed, snapshot))
+            beforeAccepted.signal(result("root", snapshot, snapshotFunction))
+            beforeAccepted.expire()
+            beforeAccepted.ended.assert().isTrue()
+            beforeAccepted.emitted.last().status.assert().isEqualTo(CommandResult.Status.FAILED)
+            beforeAccepted.emitted.last().hop.assert().isEqualTo(committed)
+        },
+        Row(
+            "#7996 release() with several derived commands where only some commits arrive completes COMMITTED and HANDLED",
+        ) {
+            val wait = Wait(listOf(saga, committed, snapshot))
+            wait.settle(result("root", accepted), result("root", committed))
+            wait.signal(result("root", saga, sagaFunction, derived = listOf("d-1", "d-2")))
+            wait.signal(result("d-1", snapshot, snapshotFunction))
+            wait.signal(result("d-2", snapshot, snapshotFunction))
+            wait.signal(result("d-1", committed, results = put))
+            // d-2's commit is lost; its grace releases it and proves its COMMITTED stage.
+            wait.grace()
+            wait.ended.assert().isTrue()
+            wait.emitted.filter { it.hop == committed }.map { it.commandId }.assert()
+                .containsExactly("d-1", "d-2")
+            val snapshots = wait.emitted.filter { it.hop == snapshot }
+            snapshots.map { it.commandId }.assert().containsExactly("d-1", "d-2")
+            snapshots.first().results.assert().isEqualTo(put)
+            snapshots.last().results.assert().isEmpty()
+            wait.scheduled.assert().isZero()
+            // A late release on an already-committed or unbuffered id is a no-op; a derived FAILED UNKNOWN also proves
+            // COMMITTED without touching root lastReached, and a root release never regresses lastReached past HANDLED.
+            val state = WaitState(listOf(committed, snapshot), "root")
+            state.release(setOf("missing")).assert().isEmpty()
+            val unnamed = result(
+                "root",
+                Hop.handled("order.view", "shop"),
+                FunctionInfo(FunctionKind.PROJECT, "shop", "order", "view"),
+            )
+            state.offer(unnamed)
+            state.offer(result("root", snapshot, snapshotFunction))
+            state.release(setOf("missing", "root"))
+            state.lastReached!!.hop.assert().isEqualTo(snapshot)
+            state.release(setOf("root")).assert().isEmpty()
+            val derivedUnknown = Wait(listOf(saga, committed, snapshot))
+            derivedUnknown.settle(result("root", accepted), result("root", committed))
+            derivedUnknown.signal(result("root", saga, sagaFunction, derived = listOf("d-1")))
+            derivedUnknown.signal(result("d-1", snapshot, snapshotFunction))
+            derivedUnknown.signal(result("d-1", committed).failed(FrameworkCodes.COMMAND_UNKNOWN, "lost"))
+            derivedUnknown.ended.assert().isTrue()
+            derivedUnknown.emitted.last().hop.assert().isEqualTo(snapshot)
+        },
         Row("a hold that ends unanswered is logged, at its grace and at the deadline") {
             val logger = LoggerFactory.getLogger(Waiting::class.java) as Logger
             val level = logger.level

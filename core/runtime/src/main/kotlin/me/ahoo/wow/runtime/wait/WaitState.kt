@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime.wait
 
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
@@ -61,12 +62,15 @@ internal const val HOLD_GRACE_MILLIS: Long = 1_000
  * snapshot, answers them too. A duplicate request was not decided again, so it has none to carry. So that every later
  * hop has them to carry, a command's SUCCEEDED result at a HANDLED hop of the plan applies only once its result at
  * COMMITTED reached the wait: one that comes first, as a subscription that handles the commit before the append
- * returns signals it, is held until then, whichever path brings either (#7896). A held hop proves its command
- * committed: a failure of that command that comes before its commit (an outcome its node could not learn) applies
- * after it. A hold is short ([holders]): a commit that does not come within [HOLD_GRACE_MILLIS] (its signal lost or
- * late, or not sent after a technical failure) does not hold the wait longer, and [release] applies what was held, as
- * reached, as it would have applied at once without the hold. A hop of several commands completes with the last to
- * apply, so when one of them was held, its final result may be another command's than the arrival order alone gives.
+ * returns signals it, is held until then, whichever path brings either (#7896). A failed or rejected later hop is never
+ * held — it ends the wait at once — so it carries commit `results` only when the commit arrived before settlement
+ * (#7996). A held SUCCEEDED HANDLED hop proves its command committed: a non-SUCCEEDED pre-HANDLED result (such as a
+ * FAILED UNKNOWN commit) that arrives after it completes COMMITTED instead of failing the wait, and [release] also
+ * treats COMMITTED as reached so a timeout stage is never earlier than COMMITTED (#7996). A hold is short ([holders]):
+ * a commit that does not come within [HOLD_GRACE_MILLIS] (its signal lost or late, or not sent after a technical
+ * failure) does not hold the wait longer, and [release] applies what was held, as reached, as it would have applied at
+ * once without the hold. A hop of several commands completes with the last to apply, so when one of them was held, its
+ * final result may be another command's than the arrival order alone gives.
  *
  * A duplicate of the root command is not signalled again: once its result at COMMITTED applied, with the later hop it
  * reached at once (handed over before it, and buffered until then), the wait ends there unless that hop ended it
@@ -119,8 +123,12 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
      */
     fun offer(result: CommandResult): List<CommandResult>? {
         val id = result.commandId
-        // A later hop held for the command proves the commit its failure says its node could not confirm.
-        val proven = result.status != CommandResult.Status.SUCCEEDED && holds(id)
+        // A held SUCCEEDED HANDLED hop proves the command committed; a FAILED UNKNOWN commit signal arriving after it
+        // completes COMMITTED instead of failing the wait (#7996).
+        val proven = result.hop.stage == Stage.COMMITTED &&
+            result.status == CommandResult.Status.FAILED &&
+            result.error?.code == FrameworkCodes.COMMAND_UNKNOWN &&
+            holds(id)
         val commit = result.hop.stage == Stage.COMMITTED && committed.add(id)
         if (result.hop.stage == Stage.COMMITTED && result.results.isNotEmpty()) {
             (committedResults ?: HashMap<String, Map<String, Any>>().also { committedResults = it })
@@ -131,9 +139,9 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
         }
         val completed = ArrayList<CommandResult>()
         if (proven) {
-            // The hop it reached applies first.
-            committed += id
+            proveCommit(id, result.function, completed)
             reapply(true, completed)
+            return completed
         }
         // A command's first commit lets the later hops held for it apply.
         reapply(apply(result, completed) || (commit && holds(id)), completed)
@@ -156,8 +164,36 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
     fun release(commandIds: Set<String>): List<CommandResult> {
         (released ?: HashSet<String>().also { released = it }) += commandIds
         val completed = ArrayList<CommandResult>()
+        commandIds.forEach { id ->
+            if (id !in committed) {
+                proveCommit(id, null, completed)
+            }
+        }
         reapply(true, completed)
         return completed
+    }
+
+    /**
+     * Proves [commandId]'s COMMITTED stage from its held SUCCEEDED HANDLED hop: records [commandId] as committed,
+     * ensures [lastReached] for the root command is at least COMMITTED, and applies the proven COMMITTED result so a
+     * plan naming COMMITTED before the HANDLED hop completes COMMITTED and advances to the held hop (#7996).
+     */
+    private fun proveCommit(commandId: String, function: FunctionInfo?, completed: MutableList<CommandResult>) {
+        val handled = buffered?.firstOrNull {
+            it.commandId == commandId && it.hop.stage == Stage.HANDLED && it.status == CommandResult.Status.SUCCEEDED
+        } ?: return
+        val commit = handled.copyWith(
+            hop = Hop.committed(handled.ref.type.context),
+            status = CommandResult.Status.SUCCEEDED,
+            function = function ?: handled.function,
+            derived = emptyList(),
+            results = emptyMap(),
+        )
+        if (past == null && commandId == rootCommandId && !behind(Stage.COMMITTED)) {
+            lastReached = commit
+        }
+        committed += commandId
+        apply(commit, completed)
     }
 
     /** Applies the buffered results again, in arrival order, for as long as [moved] says the chain moved. */
@@ -216,7 +252,8 @@ internal class WaitState(private val hops: List<Hop>, private val rootCommandId:
 
     /**
      * [result] with the results its command answered at COMMITTED, when it is a result at a later hop that has none
-     * of its own; [result] itself otherwise.
+     * of its own; [result] itself otherwise. A failed or rejected later hop is never held for COMMITTED, so it carries
+     * commit results only when COMMITTED arrived before settlement (#7996).
      */
     fun carry(result: CommandResult): CommandResult {
         if (result.hop.stage != Stage.HANDLED || result.results.isNotEmpty()) {
