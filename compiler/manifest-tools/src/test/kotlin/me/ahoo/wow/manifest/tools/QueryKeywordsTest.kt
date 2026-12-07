@@ -511,6 +511,123 @@ class QueryKeywordsTest {
         )
     }
 
+    data class BlankTemporalPattern(@field:QueryTemporal(pattern = "   ") val value: String)
+
+    data class InvalidTemporalPattern(@field:QueryTemporal(pattern = "yyyy-MM-dd'T") val value: String)
+
+    data class NegativeDecimalScale(@field:QueryDecimal(scale = -1) val value: BigDecimal)
+
+    data class TooLargeDecimalScale(@field:QueryDecimal(scale = 35) val value: BigDecimal)
+
+    data class BoundaryDecimalScales(
+        @field:QueryDecimal(scale = 0) val min: BigDecimal,
+        @field:QueryDecimal(scale = 34) val max: BigDecimal,
+    )
+
+    data class MoneyNeitherCurrencyNorField(@field:QueryMoney val value: BigDecimal)
+
+    data class MoneyBothCurrencyAndField(
+        @field:QueryMoney(currency = "CNY", currencyField = "currency", scale = 2) val value: BigDecimal,
+    )
+
+    data class MoneyInvalidCurrency(@field:QueryMoney(currency = "RMB") val value: BigDecimal)
+
+    data class MoneyLowercaseCurrency(@field:QueryMoney(currency = "cny") val value: BigDecimal)
+
+    data class MoneyNoStandardScale(@field:QueryMoney(currency = "XAU") val value: BigDecimal)
+
+    data class MoneyNoStandardScaleWithExplicit(@field:QueryMoney(currency = "XAU", scale = 4) val value: BigDecimal)
+
+    data class MoneyCurrencyFieldWithoutScale(@field:QueryMoney(currencyField = "currency") val value: BigDecimal)
+
+    data class MoneyInvalidCurrencyField(
+        @field:QueryMoney(currencyField = "bad.field", scale = 2) val value: BigDecimal,
+    )
+
+    data class MoneyScaleOutOfRange(@field:QueryMoney(currency = "CNY", scale = 35) val value: BigDecimal)
+
+    data class MoneyNegativeExplicitScale(@field:QueryMoney(currency = "CNY", scale = -2) val value: BigDecimal)
+
+    data class ReferenceInvalidAggregate(@field:QueryReference(aggregate = "bad aggregate") val value: String)
+
+    data class ReferenceInvalidContext(
+        @field:QueryReference(aggregate = "member", context = "bad context") val value: String,
+    )
+
+    @Test
+    fun `invalid temporal, decimal and reference annotation values should be refused at build time`() {
+        failure(BlankTemporalPattern::class.java).assert()
+            .isEqualTo(
+                "@QueryTemporal on ${BlankTemporalPattern::class.java.name}.value: temporal pattern cannot be blank."
+            )
+        failure(InvalidTemporalPattern::class.java).assert()
+            .contains(
+                "@QueryTemporal on ${InvalidTemporalPattern::class.java.name}.value: invalid pattern [yyyy-MM-dd'T]"
+            )
+        failure(NegativeDecimalScale::class.java).assert()
+            .isEqualTo(
+                "@QueryDecimal on ${NegativeDecimalScale::class.java.name}.value: numeric scale must be within [0, 34], but was [-1]."
+            )
+        failure(TooLargeDecimalScale::class.java).assert()
+            .isEqualTo(
+                "@QueryDecimal on ${TooLargeDecimalScale::class.java.name}.value: numeric scale must be within [0, 34], but was [35]."
+            )
+        val boundaries = state(BoundaryDecimalScales::class.java)["properties"] as Map<*, *>
+        (boundaries["min"] as Map<*, *>)["x-wow-decimal"].assert().isEqualTo(mapOf("scale" to 0))
+        (boundaries["max"] as Map<*, *>)["x-wow-decimal"].assert().isEqualTo(mapOf("scale" to 34))
+        failure(ReferenceInvalidAggregate::class.java).assert()
+            .isEqualTo(
+                "@QueryReference on ${ReferenceInvalidAggregate::class.java.name}.value: aggregate name [bad aggregate] is invalid."
+            )
+        failure(ReferenceInvalidContext::class.java).assert()
+            .isEqualTo(
+                "@QueryReference on ${ReferenceInvalidContext::class.java.name}.value: context name [bad context] is invalid."
+            )
+    }
+
+    @Test
+    fun `invalid money annotation values should be refused at build time`() {
+        failure(MoneyNeitherCurrencyNorField::class.java).assert()
+            .isEqualTo(
+                "@QueryMoney on ${MoneyNeitherCurrencyNorField::class.java.name}.value names exactly one of currency and currencyField."
+            )
+        failure(MoneyBothCurrencyAndField::class.java).assert()
+            .isEqualTo(
+                "@QueryMoney on ${MoneyBothCurrencyAndField::class.java.name}.value names exactly one of currency and currencyField."
+            )
+        failure(MoneyInvalidCurrency::class.java).assert()
+            .isEqualTo(
+                "@QueryMoney on ${MoneyInvalidCurrency::class.java.name}.value: currency [RMB] is not an ISO 4217 code."
+            )
+        failure(MoneyLowercaseCurrency::class.java).assert()
+            .isEqualTo(
+                "@QueryMoney on ${MoneyLowercaseCurrency::class.java.name}.value: currency [cny] is not an ISO 4217 code."
+            )
+        failure(MoneyNoStandardScale::class.java).assert()
+            .isEqualTo(
+                "@QueryMoney on ${MoneyNoStandardScale::class.java.name}.value: currency [XAU] has no standard scale; declare one."
+            )
+        val explicitProps = state(MoneyNoStandardScaleWithExplicit::class.java)["properties"] as Map<*, *>
+        (explicitProps["value"] as Map<*, *>)["x-wow-money"].assert()
+            .isEqualTo(mapOf("currency" to "XAU", "scale" to 4))
+        failure(MoneyCurrencyFieldWithoutScale::class.java).assert()
+            .isEqualTo(
+                "@QueryMoney on ${MoneyCurrencyFieldWithoutScale::class.java.name}.value with a currencyField must declare its scale."
+            )
+        failure(MoneyInvalidCurrencyField::class.java).assert()
+            .isEqualTo(
+                "@QueryMoney on ${MoneyInvalidCurrencyField::class.java.name}.value: currencyField [bad.field] must name a sibling property."
+            )
+        failure(MoneyScaleOutOfRange::class.java).assert()
+            .isEqualTo(
+                "@QueryMoney on ${MoneyScaleOutOfRange::class.java.name}.value: numeric scale must be within [0, 34], but was [35]."
+            )
+        failure(MoneyNegativeExplicitScale::class.java).assert()
+            .isEqualTo(
+                "@QueryMoney on ${MoneyNegativeExplicitScale::class.java.name}.value: numeric scale must be within [0, 34], but was [-2]."
+            )
+    }
+
     private val introspector = SchemaIntrospector(javaClass.classLoader)
 
     private fun complete(state: Class<*>): Manifest = introspector.complete(fragment(state))

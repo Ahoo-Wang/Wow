@@ -86,18 +86,18 @@ class UnwrittenReadsBuildRefusalsTest {
             WmDeep::class.java,
             GtThroughArray::class.java,
         ).forEach { type ->
-            assertThrows<IllegalStateException> { onSmallStack { complete(command = type) } }
-            assertThrows<IllegalStateException> { onSmallStack { complete(event = type) } }
+            assertThrows<IllegalStateException> { onSmallStack(type) { complete(command = type) } }
+            assertThrows<IllegalStateException> { onSmallStack(type) { complete(event = type) } }
         }
         listOf(UpGrowRaw::class.java, UpGrowArrayList::class.java).forEach { type ->
-            assertThrows<StackOverflowError> { onSmallStack { complete(command = type) } }
-            assertThrows<StackOverflowError> { onSmallStack { complete(event = type) } }
+            assertThrows<StackOverflowError> { onSmallStack(type) { complete(command = type) } }
+            assertThrows<StackOverflowError> { onSmallStack(type) { complete(event = type) } }
         }
         val grow = UpGrowArray::class.java
-        val commandError = runCatching { onSmallStack { complete(command = grow) } }.exceptionOrNull()
+        val commandError = runCatching { onSmallStack(grow) { complete(command = grow) } }.exceptionOrNull()
         (commandError is DatabindException || commandError is StackOverflowError).assert()
             .describedAs("UpGrowArray command: $commandError").isTrue()
-        val eventError = runCatching { onSmallStack { complete(event = grow) } }.exceptionOrNull()
+        val eventError = runCatching { onSmallStack(grow) { complete(event = grow) } }.exceptionOrNull()
         (eventError is DatabindException || eventError is StackOverflowError).assert()
             .describedAs("UpGrowArray event: $eventError").isTrue()
     }

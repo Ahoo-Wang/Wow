@@ -97,6 +97,10 @@ val baselineUpdates = provider {
         .map { it.tasks.named("updateWowManifestBaseline") }
 }
 tasks.withType<Test>().configureEach {
+    // Several tests intentionally trigger StackOverflowError inside Jackson on a small stack; under the default 512m
+    // heap, GC can evict kotlin-reflect's WeakReference<RuntimeModuleData> mid-overflow so its LockBasedStorageManager
+    // lazy scope gets interrupted in COMPUTING state and poisons subsequent tests in the same JVM (#8276).
+    maxHeapSize = "2g"
     mustRunAfter(baselineUpdates)
 }
 

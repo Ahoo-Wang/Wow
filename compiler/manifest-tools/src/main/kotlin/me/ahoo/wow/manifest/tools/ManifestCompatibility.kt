@@ -136,9 +136,20 @@ object ManifestCompatibility {
      * the commands a subscription refers to alone ([ReferencedCommands]): what a peer's contract itself changed is
      * its own gate's to compare.
      */
-    fun compare(baseline: Manifest, current: Manifest, peers: List<Manifest> = emptyList()): CompatibilityReport {
-        val changes =
-            Changes(SchemaCompatibility(baseline.defs, current.defs), ReferencedCommands(baseline, current, peers))
+    fun compare(baseline: Manifest, current: Manifest, peers: List<Manifest> = emptyList()): CompatibilityReport =
+        compare(baseline, current, peers, "baseline", "current")
+
+    internal fun compare(
+        baseline: Manifest,
+        current: Manifest,
+        peers: List<Manifest>,
+        baselineSource: String,
+        currentSource: String,
+    ): CompatibilityReport {
+        val changes = Changes(
+            SchemaCompatibility(baseline.defs, current.defs, baselineSource, currentSource),
+            ReferencedCommands(baseline, current, peers),
+        )
         changes.compareManifest(baseline, current)
         return CompatibilityReport(changes.list)
     }

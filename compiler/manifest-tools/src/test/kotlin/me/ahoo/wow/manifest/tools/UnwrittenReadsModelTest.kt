@@ -470,7 +470,9 @@ class UnwrittenReadsModelTest {
             WoTwiceMid::class.java,
         ).flatMap { type ->
             Writer.entries.map { writer ->
-                "${type.simpleName} $writer: " + onSmallStack { UnwrittenReads.problems("x", type, writer, WrittenModels()) }
+                "${type.simpleName} $writer: " + onSmallStack(type, UrOpenMid::class.java, WmDeep::class.java, WoDeep::class.java) {
+                    UnwrittenReads.problems("x", type, writer, WrittenModels())
+                }
             }
         }
         answers.assert().allMatch { it.endsWith(": []") }
@@ -480,7 +482,9 @@ class UnwrittenReadsModelTest {
     fun `a write-only value whose reader Jackson cannot build passes on an event, as a value read whole`() {
         // `main` refused `deep`. Its reader overflows and reads no property; step 4 tells that apart from a value read
         // whole. Not in the table: on a command, the body's own mapper overflows in `CommandBodyJson`, as on `main`.
-        UnwrittenReads.problems("x", UrHoldsDeepWriteOnly::class.java, WOW_JSON, WrittenModels()).assert().isEmpty()
+        onSmallStack(UrHoldsDeepWriteOnly::class.java, WmDeep::class.java) {
+            UnwrittenReads.problems("x", UrHoldsDeepWriteOnly::class.java, WOW_JSON, WrittenModels())
+        }.assert().isEmpty()
     }
 
     @Test
@@ -489,14 +493,16 @@ class UnwrittenReadsModelTest {
         val differ = STEP_4_REFUSED.mapNotNull { (row, why) ->
             val listed = table.single { it.type == row.type && it.writer == row.writer }
             val mapper = if (row.writer == COMMAND_BODY) body else StateJson.mapper
-            val said = onSmallStack {
+            val said = onSmallStack(row.type) {
                 val model = WrittenModel.of(row.type, mapper, row.writer.reader)
                 when (val root = model.root) {
                     is WrittenNode.Unknown -> root.reason
                     else -> READER_REFUSED.takeIf { model.objectOf(root)?.readsProperties == false }
                 }
             }
-            val read = onSmallStack { runCatching { row.writer.reader.readValue("{}", row.type) }.exceptionOrNull() }
+            val read = onSmallStack(row.type) {
+                runCatching { row.writer.reader.readValue("{}", row.type) }.exceptionOrNull()
+            }
             StateJson.mapper.clearCaches()
             WowJson.mapper.clearCaches()
             body.clearCaches()

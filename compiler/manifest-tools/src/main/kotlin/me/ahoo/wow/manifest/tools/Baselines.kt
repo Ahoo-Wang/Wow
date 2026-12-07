@@ -16,8 +16,19 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestTree
 import me.ahoo.wow.manifest.copyWith
+import tools.jackson.core.JacksonException
 import tools.jackson.module.kotlin.jacksonObjectMapper
 import java.io.File
+
+/** A baseline [file] that could not be parsed or decoded as a Manifest baseline. */
+internal class UnreadableBaselineException(
+    val file: File,
+    val reason: String,
+    cause: Throwable? = null,
+) : IllegalStateException(
+    "${file.name} cannot be read as a Manifest baseline: $reason. Expected a valid Manifest baseline JSON object.",
+    cause,
+)
 
 /**
  * A service's committed Manifest baseline: its Manifest without its version, which moves with every release, and the
@@ -36,9 +47,33 @@ internal data class Baseline(val manifest: Manifest, val line: Int?) {
         private val OPEN = Regex("""\d+\.0\.0-.+""")
 
         fun read(file: File): Baseline {
-            val tree = mapper.readValue(file, Map::class.java)
-            return Baseline(ManifestTree.read(tree, ManifestTree.REFUSE), (tree[LINE] as? Number)?.toInt())
+            val content = file.readText()
+            if (content.isBlank()) unreadable(file, "the file is empty")
+            val parsed = try {
+                mapper.readValue(content, Any::class.java)
+            } catch (failure: JacksonException) {
+                unreadable(file, "invalid JSON (${failure.originalMessage})", failure)
+            }
+            val tree = parsed as? Map<*, *>
+                ?: unreadable(file, "expected a JSON object, got ${SchemaShapes.jsonTypeName(parsed)}")
+            val line = when (val raw = tree[LINE]) {
+                null -> null
+                is Int -> raw
+                is Long -> raw.toInt()
+                else -> unreadable(file, "at $LINE: expected an integer, got ${SchemaShapes.jsonTypeName(raw)}")
+            }
+            val manifest = try {
+                ManifestTree.read(tree, ManifestTree.REFUSE)
+            } catch (failure: IllegalArgumentException) {
+                unreadable(file, failure.message ?: "invalid Manifest structure", failure)
+            } catch (failure: IllegalStateException) {
+                unreadable(file, failure.message ?: "invalid Manifest structure", failure)
+            }
+            return Baseline(manifest, line)
         }
+
+        private fun unreadable(file: File, reason: String, cause: Throwable? = null): Nothing =
+            throw UnreadableBaselineException(file, reason, cause)
 
         /** [manifest] as a baseline records it: without its service's version. */
         fun of(manifest: Manifest, line: Int?): Baseline =

@@ -146,4 +146,125 @@ class BaselinesTest {
         assertThrows<IllegalStateException> { record() }.message.assert()
             .contains("refuses to record 1 breaking change(s) within its compatibility line (none) (version (none))")
     }
+
+    @Test
+    fun `an unreadable baseline should fail with file and guidance, and allowBreaking should record anew over it`(
+        @TempDir directory: File,
+    ) {
+        val baseline = File(directory, "manifest/baseline.json")
+        val current = File(directory, "build/manifest.json")
+        val report = File(directory, "build/report/compatibility.txt")
+        val recordReport = File(directory, "build/report/baseline.txt")
+        val owner = "project ':shop-server'"
+        ManifestJson.write(BASELINE.copyWith(service = ServiceInfo("shop-service", "10.1.0")), current)
+
+        val damaged = mapOf(
+            "empty" to "",
+            "invalid JSON" to "{not json",
+            "array root" to "[]",
+            "null root" to "null",
+            "empty object" to "{}",
+            "wrong format" to """{"format":"9.0","contexts":[]}""",
+            "non-integer line" to """{"format":"10.0","line":"ten","contexts":[]}""",
+        )
+        damaged.forEach { (kind, content) ->
+            baseline.parentFile.mkdirs()
+            baseline.writeText(content)
+            assertThrows<IllegalStateException> {
+                ManifestTools.checkCompatibility(baseline, current, report, owner)
+            }.message.assert().describedAs("checkCompatibility on $kind")
+                .contains("baseline.json", "Expected", "updateWowManifestBaseline", "-Pwow.manifest.allowBreaking")
+            assertThrows<IllegalStateException> {
+                ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+            }.message.assert().describedAs("recordBaseline on $kind")
+                .contains("baseline.json", "Expected", "delete baseline.json", "-Pwow.manifest.allowBreaking")
+            ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
+            recordReport.readText().assert().describedAs("report on $kind")
+                .contains("With -Pwow.manifest.allowBreaking: replaced unreadable baseline baseline.json")
+            ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+        }
+    }
+
+    @Test
+    fun `a baseline with a wrong-type schema keyword or cyclic ref should refuse cleanly and allow recovery`(
+        @TempDir directory: File,
+    ) {
+        val baseline = File(directory, "manifest/baseline.json")
+        val current = File(directory, "build/manifest.json")
+        val report = File(directory, "build/report/compatibility.txt")
+        val recordReport = File(directory, "build/report/baseline.txt")
+        val owner = "project ':shop-server'"
+        val valid = BASELINE.copyWith(service = ServiceInfo("shop-service", "10.1.0"))
+        ManifestJson.write(valid, current)
+
+        val badKeyword = BASELINE.copyWith(
+            defs = BASELINE.defs + ("shop.AddItem" to mapOf("type" to "object", "allOf" to "not-a-list")),
+        )
+        Baseline.of(badKeyword, 10).write(baseline)
+        assertThrows<IllegalStateException> {
+            ManifestTools.checkCompatibility(baseline, current, report, owner)
+        }.message.assert().contains(
+            "baseline.json",
+            "commands[AddItem].schema.allOf",
+            "expected a JSON array",
+            "string"
+        )
+        assertThrows<IllegalStateException> {
+            ManifestTools.recordBaseline(current, baseline, false, recordReport, owner)
+        }.message.assert().contains("baseline.json", "allOf", "-Pwow.manifest.allowBreaking")
+        ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
+        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+
+        val cyclic = BASELINE.copyWith(
+            defs = BASELINE.defs + mapOf(
+                "shop.AddItem" to mapOf("\$ref" to "#/\$defs/shop.Loop"),
+                "shop.Loop" to mapOf("\$ref" to "#/\$defs/shop.AddItem"),
+            ),
+        )
+        Baseline.of(cyclic, 10).write(baseline)
+        assertThrows<IllegalStateException> {
+            ManifestTools.checkCompatibility(baseline, current, report, owner)
+        }.message.assert().contains("baseline.json", "commands[AddItem].schema", "Cyclic \$ref", "non-cyclic")
+        ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
+        ManifestTools.checkCompatibility(baseline, current, report, owner).assert().isZero()
+
+        // A malformed schema in the current manifest (not the baseline) must never be bypassed by allowBreaking.
+        val malformedCurrent = BASELINE.copyWith(
+            service = ServiceInfo("shop-service", "10.1.0"),
+            defs = BASELINE.defs + ("shop.AddItem" to mapOf("type" to "object", "allOf" to "bad-current")),
+        )
+        ManifestJson.write(malformedCurrent, current)
+        assertThrows<MalformedSchemaException> {
+            ManifestTools.recordBaseline(current, baseline, true, recordReport, owner)
+        }.also { failure ->
+            failure.source.assert().isEqualTo(current.name)
+            failure.message.assert().contains(current.name, "allOf")
+        }
+    }
+
+    @Test
+    fun `Baseline read decodes Long line values and exposes file and reason on UnreadableBaselineException`(
+        @TempDir directory: File,
+    ) {
+        val file = File(directory, "baseline.json")
+        file.writeText("""{"format":1,"line":2147483648,"contexts":[]}""")
+        Baseline.read(file).line.assert().isEqualTo(2147483648L.toInt())
+
+        file.writeText("   ")
+        val unreadable = assertThrows<UnreadableBaselineException> { Baseline.read(file) }
+        unreadable.file.assert().isEqualTo(file)
+        unreadable.reason.assert().isEqualTo("the file is empty")
+        unreadable.cause.assert().isNull()
+
+        file.writeText("{bad")
+        val invalidJson = assertThrows<UnreadableBaselineException> { Baseline.read(file) }
+        invalidJson.file.assert().isEqualTo(file)
+        invalidJson.reason.assert().contains("invalid JSON")
+        invalidJson.cause.assert().isNotNull()
+
+        file.writeText("""{"format":"10.0","contexts":["not-an-object"]}""")
+        val invalidManifest = assertThrows<UnreadableBaselineException> { Baseline.read(file) }
+        invalidManifest.reason.assert().isNotEmpty()
+        invalidManifest.cause.assert().isNotNull()
+    }
 }

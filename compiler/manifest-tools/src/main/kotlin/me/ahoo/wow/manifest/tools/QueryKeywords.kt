@@ -38,6 +38,8 @@ import tools.jackson.databind.node.ObjectNode
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Modifier
 import java.lang.reflect.TypeVariable
+import java.time.format.DateTimeFormatter
+import java.util.Currency
 import java.util.concurrent.TimeUnit
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
@@ -67,12 +69,13 @@ import kotlin.reflect.KType
  * | `x-wow-reference` | `{"aggregate": "member", "context"?: "shop"}` | `@QueryReference` |
  * | `x-wow-text` | `{}` | `@QueryText`: prose searched by words; not a semantic type |
  *
- * They map 1:1 onto 9.x `wow-query`'s query schema: the sensitivity and mask onto its `MaskRule`, the alias paths
+ * They map 1:1 onto `wow-query`'s query schema: the sensitivity and mask onto its `MaskRule`, the alias paths
  * onto the field's aliases, and the semantic types onto `Temporal.Epoch(timeUnit)`, `Temporal.Formatted(pattern)`,
  * `NumericFormat.Decimal(scale)`, `NumericFormat.Money.of(currency, currencyField, scale)`, `TimeSpan(timeUnit)` and
- * `Reference(contextName, aggregateName)`, an omitted `context` being the declaring model's own context. Those
- * constructors keep validating the values (an ISO 4217 code, a scale range, a pattern); this build checks what only
- * the classes tell and what a keyword cannot express:
+ * `Reference(contextName, aggregateName)`, an omitted `context` being the declaring model's own context. This build
+ * validates those values with the same rules the read side holds (an ISO 4217 currency code, a scale within `0..34`,
+ * a `DateTimeFormatter` pattern, a `currencyField` property name, and reference names) as well as what only the
+ * classes tell and what a keyword cannot express:
  *
  * - a property has at most one semantic type, and `@QueryTemporal` declares a unit or a pattern, not both;
  * - `@Sensitive` is declared at most once per property (directly or through an annotation class), only on a `String`
@@ -216,34 +219,104 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
                 "${declared.joinToString(" and ") { "@${it.annotationClass.java.simpleName}" }}."
         }
         when (val annotation = declared.singleOrNull() ?: return) {
-            is QueryTemporal -> {
-                val temporal = attributes.putObject(QueryKeywords.TEMPORAL_KEYWORD)
-                if (annotation.pattern.isEmpty()) {
-                    temporal.put("unit", annotation.unit.name.lowercase())
-                } else {
-                    check(annotation.unit == TimeUnit.MILLISECONDS) {
-                        "@QueryTemporal on $field declares either a unit or a pattern, not both."
-                    }
-                    temporal.put("pattern", annotation.pattern)
-                }
+            is QueryTemporal -> writeTemporal(attributes, annotation, field)
+            is QueryDecimal -> {
+                requireScale("@QueryDecimal", field, annotation.scale)
+                attributes.putObject(QueryKeywords.DECIMAL_KEYWORD).put("scale", annotation.scale)
             }
-
-            is QueryDecimal -> attributes.putObject(QueryKeywords.DECIMAL_KEYWORD).put("scale", annotation.scale)
-            is QueryMoney -> attributes.putObject(QueryKeywords.MONEY_KEYWORD).apply {
-                annotation.currency.takeIf { it.isNotEmpty() }?.let { put("currency", it) }
-                annotation.currencyField.takeIf { it.isNotEmpty() }?.let { put("currencyField", it) }
-                annotation.scale.takeIf { it >= 0 }?.let { put("scale", it) }
-            }
-
+            is QueryMoney -> writeMoney(attributes, annotation, field)
             is QueryDuration -> {
                 val unit = annotation.unit.name.lowercase()
                 attributes.putObject(QueryKeywords.DURATION_KEYWORD).put("unit", unit)
             }
-            is QueryReference -> attributes.putObject(QueryKeywords.REFERENCE_KEYWORD).apply {
-                put("aggregate", annotation.aggregate)
-                annotation.context.takeIf { it.isNotEmpty() }?.let { put("context", it) }
+            is QueryReference -> writeReference(attributes, annotation, field)
+        }
+    }
+
+    private fun writeTemporal(attributes: ObjectNode, annotation: QueryTemporal, field: String) {
+        if (annotation.pattern.isEmpty()) {
+            attributes.putObject(QueryKeywords.TEMPORAL_KEYWORD).put("unit", annotation.unit.name.lowercase())
+            return
+        }
+        check(annotation.unit == TimeUnit.MILLISECONDS) {
+            "@QueryTemporal on $field declares either a unit or a pattern, not both."
+        }
+        check(annotation.pattern.isNotBlank()) {
+            "@QueryTemporal on $field: temporal pattern cannot be blank."
+        }
+        try {
+            DateTimeFormatter.ofPattern(annotation.pattern)
+        } catch (invalid: IllegalArgumentException) {
+            throw IllegalStateException(
+                "@QueryTemporal on $field: invalid pattern [${annotation.pattern}]: ${invalid.message}",
+                invalid,
+            )
+        }
+        attributes.putObject(QueryKeywords.TEMPORAL_KEYWORD).put("pattern", annotation.pattern)
+    }
+
+    private fun writeMoney(attributes: ObjectNode, annotation: QueryMoney, field: String) {
+        val currency = annotation.currency.takeIf { it.isNotEmpty() }
+        val currencyField = annotation.currencyField.takeIf { it.isNotEmpty() }
+        check((currency == null) != (currencyField == null)) {
+            "@QueryMoney on $field names exactly one of currency and currencyField."
+        }
+        val standardCurrency = currency?.let { standardCurrency(field, it) }
+        currencyField?.let {
+            check(it.matches(PROPERTY_NAME)) {
+                "@QueryMoney on $field: currencyField [$it] must name a sibling property."
             }
         }
+        val explicitScale = annotation.scale.takeIf { it != DEFAULT_MONEY_SCALE }
+        if (explicitScale == null) {
+            check(standardCurrency != null) {
+                "@QueryMoney on $field with a currencyField must declare its scale."
+            }
+            check(standardCurrency.defaultFractionDigits >= 0) {
+                "@QueryMoney on $field: currency [$currency] has no standard scale; declare one."
+            }
+        } else {
+            requireScale("@QueryMoney", field, explicitScale)
+        }
+        attributes.putObject(QueryKeywords.MONEY_KEYWORD).apply {
+            currency?.let { put("currency", it) }
+            currencyField?.let { put("currencyField", it) }
+            explicitScale?.let { put("scale", it) }
+        }
+    }
+
+    private fun writeReference(attributes: ObjectNode, annotation: QueryReference, field: String) {
+        check(annotation.aggregate.matches(AGGREGATE_NAME)) {
+            "@QueryReference on $field: aggregate name [${annotation.aggregate}] is invalid."
+        }
+        val context = annotation.context.takeIf { it.isNotEmpty() }
+        context?.let {
+            check(it.matches(AGGREGATE_NAME)) {
+                "@QueryReference on $field: context name [$it] is invalid."
+            }
+        }
+        attributes.putObject(QueryKeywords.REFERENCE_KEYWORD).apply {
+            put("aggregate", annotation.aggregate)
+            context?.let { put("context", it) }
+        }
+    }
+
+    private fun requireScale(annotation: String, field: String, scale: Int) {
+        check(scale in 0..MAX_SCALE) {
+            "$annotation on $field: numeric scale must be within [0, $MAX_SCALE], but was [$scale]."
+        }
+    }
+
+    private fun standardCurrency(field: String, code: String): Currency {
+        val currency = try {
+            Currency.getInstance(code)
+        } catch (invalid: IllegalArgumentException) {
+            throw IllegalStateException("@QueryMoney on $field: currency [$code] is not an ISO 4217 code.", invalid)
+        }
+        check(currency.currencyCode == code) {
+            "@QueryMoney on $field: currency [$code] is not an ISO 4217 code."
+        }
+        return currency
     }
 
     /**
@@ -395,6 +468,15 @@ internal class QueryFieldKeywords(private val states: Set<Class<*>>) : TypeAttri
     }
 
     private companion object {
+        /** The largest scale a decimal or money field may declare, matching `NumericFormat.MAX_SCALE`. */
+        const val MAX_SCALE = 34
+
+        /** The sentinel default of `@QueryMoney.scale` meaning "take the fixed currency's standard fraction digits". */
+        const val DEFAULT_MONEY_SCALE = -1
+
+        val PROPERTY_NAME = Regex("^@?[A-Za-z_][A-Za-z0-9_-]*$")
+        val AGGREGATE_NAME = Regex("^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+
         val SEMANTIC_TYPES = listOf(
             QueryTemporal::class.java,
             QueryDecimal::class.java,

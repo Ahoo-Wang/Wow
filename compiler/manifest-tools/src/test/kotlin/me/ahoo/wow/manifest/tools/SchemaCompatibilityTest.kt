@@ -616,4 +616,116 @@ class SchemaCompatibilityTest {
                 .withFailMessage { keyword }.isEmpty()
         }
     }
+
+    @Test
+    fun `tuple prefixItems should be compared recursively position by position and through refs`() {
+        fun tuple(vararg positions: Any?, items: Any? = null): Map<String, Any?> = buildMap {
+            put("type", "array")
+            put("prefixItems", positions.toList())
+            if (items != null) put("items", items)
+        }
+        val tag = mapOf("type" to "string", "const" to "card")
+        // Non-contract edits (description, x-wow-class) inside an inline position are no change.
+        changes(
+            tuple(tag, obj("a" to STRING) + mapOf("description" to "old", "x-wow-class" to "Old")),
+            tuple(tag, obj("a" to STRING) + mapOf("description" to "new", "x-wow-class" to "New")),
+        ).assert().isEmpty()
+        // Optional property added inside an inline position is additive, not "prefixItems changed".
+        changes(
+            tuple(tag, obj("a" to STRING)),
+            tuple(tag, obj("a" to STRING, "b" to STRING)),
+        ).assert().containsExactly("ADDITIVE s[1].b: optional field added")
+        // A referenced position follows $ref into $defs and reports changes in the referenced definition.
+        val ref = mapOf("\$ref" to "#/\$defs/payload")
+        changes(
+            tuple(tag, ref),
+            tuple(tag, ref),
+            oldDefs = mapOf("payload" to obj("a" to STRING, "b" to STRING, required = listOf("a", "b"))),
+            newDefs = mapOf("payload" to obj("a" to STRING, required = listOf("a"))),
+        ).assert().containsExactly("BREAKING s[1].b: field removed")
+        // Recursive $ref inside prefixItems terminates cleanly.
+        val recursive = mapOf("node" to tuple(tag, mapOf("\$ref" to "#/\$defs/node")))
+        SchemaCompatibility(recursive, recursive).compare("s", "#/\$defs/node", "#/\$defs/node").assert().isEmpty()
+        // Tuple length changes respect items (false vs default true) and direction (INPUT vs OUTPUT).
+        changes(
+            tuple(STRING, items = false),
+            tuple(STRING, NUMBER, items = false),
+        ).assert().containsExactly("ADDITIVE s[1]: values accepted")
+        SchemaCompatibility(
+            mapOf("t" to tuple(STRING, items = false)),
+            mapOf("t" to tuple(STRING, NUMBER, items = false)),
+        ).compare("s", "#/\$defs/t", "#/\$defs/t", direction = SchemaDirection.OUTPUT).map { it.toString() }
+            .assert().containsExactly("BREAKING s[1]: values accepted")
+        changes(
+            tuple(STRING, NUMBER, items = false),
+            tuple(STRING, items = false),
+        ).assert().containsExactly("BREAKING s[1]: no value accepted any more")
+        changes(
+            tuple(STRING),
+            tuple(STRING, STRING),
+        ).assert().containsExactly("BREAKING s[1]: type narrowed from any to [string]")
+    }
+
+    @Test
+    fun `keywords of the wrong JSON type should fail with source, path and expected type instead of ClassCastException`() {
+        val badArrays = listOf(
+            "allOf" to mapOf("allOf" to "not-a-list"),
+            "anyOf" to mapOf("anyOf" to mapOf("type" to "string")),
+            "oneOf" to mapOf("oneOf" to 42),
+            "enum" to mapOf("type" to "string", "enum" to "A"),
+            "required" to mapOf("type" to "object", "required" to "id"),
+            "prefixItems" to mapOf("type" to "array", "prefixItems" to mapOf("type" to "string")),
+        )
+        badArrays.forEach { (keyword, badSchema) ->
+            org.junit.jupiter.api.assertThrows<IllegalStateException> {
+                SchemaCompatibility(mapOf("t" to badSchema), mapOf("t" to STRING), "baseline.json", "current.json")
+                    .compare("s", "#/\$defs/t", "#/\$defs/t")
+            }.message.assert().describedAs("baseline $keyword")
+                .contains("baseline.json", "s.$keyword", "expected a JSON array")
+        }
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            SchemaCompatibility(
+                mapOf("t" to STRING),
+                mapOf("t" to mapOf("type" to "object", "properties" to listOf("a"))),
+                "baseline.json",
+                "current.json",
+            ).compare("s", "#/\$defs/t", "#/\$defs/t")
+        }.message.assert().contains("current.json", "s.properties", "expected a JSON object", "array")
+
+        // Wrong x-wow-alias type on a property schema.
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            SchemaCompatibility(
+                mapOf("t" to obj("a" to (STRING + ("x-wow-alias" to "state.old")))),
+                mapOf("t" to obj("a" to STRING)),
+                "baseline.json",
+                "current.json",
+            ).compare("s", "#/\$defs/t", "#/\$defs/t")
+        }.message.assert().contains("baseline.json", "s.a.x-wow-alias", "expected a JSON array", "string")
+    }
+
+    @Test
+    fun `cyclic ref definitions should be refused instead of overflowing the stack`() {
+        val direct = mapOf("a" to mapOf("\$ref" to "#/\$defs/a"))
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            SchemaCompatibility(direct, mapOf("a" to STRING), "baseline.json", "current.json")
+                .compare("s", "#/\$defs/a", "#/\$defs/a")
+        }.message.assert().contains("baseline.json", "s", "Cyclic \$ref", "#/\$defs/a -> #/\$defs/a")
+
+        val indirect = mapOf(
+            "a" to mapOf("\$ref" to "#/\$defs/b"),
+            "b" to mapOf("\$ref" to "#/\$defs/a"),
+        )
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            SchemaCompatibility(indirect, mapOf("a" to STRING), "baseline.json", "current.json")
+                .compare("s", "#/\$defs/a", "#/\$defs/a")
+        }.message.assert().contains("baseline.json", "s", "Cyclic \$ref", "#/\$defs/a -> #/\$defs/b -> #/\$defs/a")
+
+        val nullableCycle = mapOf(
+            "a" to mapOf("anyOf" to listOf(mapOf("type" to "null"), mapOf("\$ref" to "#/\$defs/a"))),
+        )
+        org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            SchemaCompatibility(nullableCycle, mapOf("a" to STRING), "baseline.json", "current.json")
+                .compare("s", "#/\$defs/a", "#/\$defs/a")
+        }.message.assert().contains("baseline.json", "s", "Cyclic \$ref", "#/\$defs/a -> #/\$defs/a")
+    }
 }
