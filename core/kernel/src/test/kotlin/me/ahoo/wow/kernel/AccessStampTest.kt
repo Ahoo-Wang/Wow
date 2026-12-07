@@ -17,12 +17,14 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
@@ -97,6 +99,20 @@ class AccessStampTest {
             ),
         )
     }
+
+    @Test
+    fun `a commit whose access attribute exceeds 2048 UTF-8 bytes is refused before appending (#7802)`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog()
+            val kernel = Kernel(log, codec)
+            val ref = model.type.ref("tenant", "s-over")
+            val over = "p".repeat(AccessValues.MAX_VALUE_BYTES + 1)
+            val command = Command("c-over", "r-over", ref, Stock(Tier.SILVER, listOf(over), 1), scope = Scope("alice"))
+            assertThrownBy<IllegalArgumentException> {
+                runBlocking { kernel.execute(model, command) }
+            }.hasMessageContaining("keepers").hasMessageContaining("2048")
+            log.read(ref).toList().assert().isEmpty()
+        }
 
     @Test
     fun `a reader takes a stream's own attributes when they are the model's, else the state's`() {

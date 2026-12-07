@@ -32,4 +32,8 @@ internal class ReceiptHops(
     override fun kindOf(context: String, subscription: String): FunctionKind? =
         runtime.kindOf(context, subscription)
             ?: FunctionKind.SAGA.takeIf { context == this.context && subscription in handlers }
+
+    /** Whether [subscription] of [context] is a bound `@OnCommitted` receipt handler rather than a log subscription. */
+    fun isReceiptHandler(context: String, subscription: String): Boolean =
+        context == this.context && subscription in handlers && runtime.kindOf(context, subscription) == null
 }

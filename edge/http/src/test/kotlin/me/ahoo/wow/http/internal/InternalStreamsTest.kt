@@ -279,6 +279,116 @@ class InternalStreamsTest {
         HttpClusterChannel(client, streams = 1, answerGrace = Duration.ZERO)
     }
 
+    @Test
+    fun `a batch of handled and committed signals over the internal port schedules no grace task (#7996)`(): Unit =
+        runBlocking {
+            val registry = me.ahoo.wow.runtime.wait.WaitRegistry()
+            val delays = CopyOnWriteArrayList<Long>()
+            val deadlines = me.ahoo.wow.runtime.wait.WaitDeadlines { delayMs, task ->
+                java.util.concurrent.FutureTask(task, Unit).also { delays += delayMs }
+            }
+            val port = InternalPort.of(
+                InternalPortSettings(port = 0, bindHost = "127.0.0.1"),
+                internalRoutes(owner, registry),
+            ).also {
+                it.start()
+                servers += AutoCloseable { it.stop() }
+            }
+            val origin = Origin("bank-service", "node-1", "127.0.0.1:${port.boundPort}")
+            val started = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val aggregate = me.ahoo.wow.kernel.aggregate<Any>("shop", "order") {
+                initial { Any() }
+                decideSuspending<String>(me.ahoo.wow.api.aggregate.Creation.ALLOWED) { _, _ ->
+                    started.complete(Unit)
+                    gate.await()
+                    me.ahoo.wow.api.decide.Decision.NoOp
+                }
+            }
+            val coordinator = waitCoordinatorForBatch(registry, origin, deadlines)
+            val ref = aggregate.type.ref("t", "o-1")
+            val command = me.ahoo.wow.api.decide.Command(
+                "c-batch",
+                "r-batch",
+                ref,
+                "place",
+                wait = me.ahoo.wow.api.result.WaitPlan.SNAPSHOT,
+            )
+            val snapshotHop = me.ahoo.wow.api.result.Hop.snapshot("shop")
+            val reached = CompletableDeferred<me.ahoo.wow.api.result.CommandResult>()
+            val waiting = async {
+                kotlinx.coroutines.withContext(me.ahoo.wow.runtime.wait.StreamedWait {}) {
+                    coordinator.stream(aggregate, command).collect {
+                        if (it.hop == snapshotHop) reached.complete(it)
+                    }
+                }
+            }
+            started.await()
+            sender().sendAll(origin, batchSignalsFor("w-batch", ref, snapshotHop), deadline())
+            val result = reached.await()
+            gate.complete(Unit)
+            waiting.await()
+            result.status.assert().isEqualTo(me.ahoo.wow.api.result.CommandResult.Status.SUCCEEDED)
+            result.hop.assert().isEqualTo(snapshotHop)
+            result.results.assert().isEqualTo(mapOf("k" to "v"))
+            // Only the wait's own deadline (10 s) was scheduled; no 1 s hold grace task was scheduled between signals.
+            delays.assert().hasSize(1)
+            delays.single().assert().isGreaterThan(1_000L)
+        }
+
+    private fun batchSignalsFor(
+        waitId: String,
+        ref: me.ahoo.wow.api.aggregate.AggregateRef,
+        snapshotHop: me.ahoo.wow.api.result.Hop,
+    ): List<WaitSignal> {
+        val snapFn = me.ahoo.wow.api.result.FunctionInfo(
+            me.ahoo.wow.api.result.FunctionKind.SYSTEM,
+            "shop",
+            "wow",
+            "snapshot",
+        )
+        val snap = me.ahoo.wow.api.result.CommandResult.succeeded(
+            "c-batch",
+            "r-batch",
+            "c-batch",
+            ref,
+            snapshotHop,
+            snapFn,
+            1,
+            1L,
+        ).copyWith(duplicate = true)
+        val commit = committed("c-batch", "shop")
+            .copyWith(requestId = "r-batch", ref = ref, duplicate = true, results = mapOf("k" to "v"))
+        return listOf(WaitSignal(waitId = waitId, result = snap), WaitSignal(waitId = waitId, result = commit))
+    }
+
+    private fun waitCoordinatorForBatch(
+        registry: me.ahoo.wow.runtime.wait.WaitRegistry,
+        origin: Origin,
+        deadlines: me.ahoo.wow.runtime.wait.WaitDeadlines,
+    ): me.ahoo.wow.runtime.wait.WaitCoordinator {
+        val directory = object : me.ahoo.wow.runtime.wait.SubscriptionDirectory {
+            override fun kindOf(context: String, subscription: String) =
+                me.ahoo.wow.api.result.FunctionKind.SYSTEM.takeIf {
+                    subscription == me.ahoo.wow.api.subscribe.SystemSubscriptions.SNAPSHOT
+                }
+
+            override suspend fun hasHandled(
+                subscription: String,
+                stream: me.ahoo.wow.spi.log.EventStreamRecord,
+            ): Boolean = false
+        }
+        return me.ahoo.wow.runtime.wait.WaitCoordinator(
+            me.ahoo.wow.runtime.Executor(me.ahoo.wow.kernel.Kernel(me.ahoo.wow.kernel.memory.InMemoryEventLog(2))),
+            registry,
+            directory,
+            me.ahoo.wow.runtime.wait.LocalSignalSender(origin.node, registry),
+            origin,
+            waitIds = { "w-batch" },
+            deadlines = deadlines,
+        )
+    }
+
     private companion object {
         const val FORWARDS = 300
         const val SIGNALS = 200

@@ -98,13 +98,13 @@ class ReservedTargetSpecTest {
     }
 
     @Test
-    fun `exact reserved target stays acting elsewhere even when it is the caller's own scope`() {
+    fun `exact reserved target in caller's own scope does not act elsewhere`() {
         aggregateSpec(account, caller = viewer) {
             reserve(reserved)
-            // Exact reserved form (no tenant): stays a target -> actedElsewhere = true.
+            // Exact reserved form (no tenant) whose resolved place is viewer's own scope -> actedElsewhere = false.
             whenCommand(Fill(1), target = TargetScope.of(scope = shared)) {
                 expectScope(shared)
-                expectEventEnvelope<Filled> { operator.assert().isEqualTo(Operator("viewer", "acme", true)) }
+                expectEventEnvelope<Filled> { operator.assert().isEqualTo(Operator("viewer", "acme", false)) }
             }
             // Own tenant written beside own reserved owner: caller's own place -> actedElsewhere = false.
             whenCommand(Fill(2), target = TargetScope.of("acme", shared)) {
@@ -114,10 +114,10 @@ class ReservedTargetSpecTest {
         }
         aggregateSpec(account, caller = teamer) {
             reserve(reserved)
-            // Exact reserved form (with tenant): stays a target -> actedElsewhere = true.
+            // Exact reserved form (with tenant) whose resolved place is teamer's own scope -> actedElsewhere = false.
             whenCommand(Fill(1), target = TargetScope.of("acme", team)) {
                 expectScope(team)
-                expectEventEnvelope<Filled> { operator.assert().isEqualTo(Operator("teamer", "acme", true)) }
+                expectEventEnvelope<Filled> { operator.assert().isEqualTo(Operator("teamer", "acme", false)) }
             }
             // Owner alone (not exact reserved form): caller's own place -> actedElsewhere = false.
             whenCommand(Fill(2), target = TargetScope.of(scope = team)) {
@@ -140,10 +140,10 @@ class ReservedTargetSpecTest {
                 expectScope(shared)
                 expectEventEnvelope<Filled> { operator.assert().isEqualTo(Operator("alice", "acme", true)) }
             }
-            // Exact tenant-less reserved target that is viewer's own scope stays acting elsewhere in the fixed tenant.
+            // Exact tenant-less reserved target that is viewer's own scope does not act elsewhere in the fixed tenant.
             whenCommand(Fill(3), scope = shared, caller = viewer) {
                 expectScope(shared)
-                expectEventEnvelope<Filled> { operator.assert().isEqualTo(Operator("viewer", "acme", true)) }
+                expectEventEnvelope<Filled> { operator.assert().isEqualTo(Operator("viewer", "acme", false)) }
             }
         }
         // Teamer's own owner (team) alone is caller's own place in the fixed tenant (actedElsewhere = false).

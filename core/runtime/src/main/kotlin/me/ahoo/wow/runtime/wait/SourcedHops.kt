@@ -14,12 +14,20 @@
 package me.ahoo.wow.runtime.wait
 
 /**
- * A node's subscription directory that knows which of its own subscriptions it knows only as sourced ones: they read
- * another context's published streams and run apart from its log, so its contract answers for them and its runtime
- * does not ([me.ahoo.wow.runtime.contract.ContractDirectory.over], #7857). [WaitChain] asks it of the command's own
- * HANDLED hop, which such a subscription never reaches.
+ * A node's subscription directory that exposes hop metadata [WaitChain] needs beyond the `@WowSpi`
+ * [SubscriptionDirectory] contract: which own subscriptions are sourced-only (#7857), which remote source context a
+ * sourced subscription reads, and which subscriptions are `@OnCommitted` receipt handlers (#8054).
  */
 internal interface SourcedHops {
     /** Whether [subscription] of [context] is one the node knows only as a sourced subscription. */
     fun isSourcedOnly(context: String, subscription: String): Boolean
+
+    /**
+     * The source context of [subscription] in [context] when it reads another context's published streams; null when
+     * it reads its own context or is not sourced.
+     */
+    fun sourceContextOf(context: String, subscription: String): String? = null
+
+    /** Whether [subscription] of [context] is an `@OnCommitted` receipt handler. */
+    fun isReceiptHandler(context: String, subscription: String): Boolean = false
 }

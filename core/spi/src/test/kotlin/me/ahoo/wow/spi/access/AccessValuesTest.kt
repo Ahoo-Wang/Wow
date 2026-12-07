@@ -78,4 +78,44 @@ class AccessValuesTest {
         stream.keys.toList().assert().containsExactly("owner", "space", "region")
         AccessValues.declared(stream).assert().isEqualTo(mapOf("region" to "east"))
     }
+
+    @Test
+    fun `a stream refuses any access string over 2048 UTF-8 bytes, naming the attribute without quoting the value (#7802)`() {
+        val exactAscii = "a".repeat(AccessValues.MAX_VALUE_BYTES)
+        val exactCjk = "中".repeat(AccessValues.MAX_VALUE_BYTES / 3)
+        AccessValues.ofStream(
+            mapOf(
+                "orgPath" to exactAscii,
+                "paths" to listOf(exactCjk, "ok"),
+                "grades" to listOf(1L, 2L),
+                "level" to 3L,
+                "public" to true,
+                "absent" to null,
+            ),
+            Scope("alice"),
+        )["orgPath"].assert().isEqualTo(exactAscii)
+
+        val overAscii = "x".repeat(AccessValues.MAX_VALUE_BYTES + 1)
+        assertThrownBy<IllegalArgumentException> {
+            AccessValues.ofStream(mapOf("orgPath" to overAscii), Scope("alice"))
+        }.hasMessageContaining("orgPath").hasMessageContaining("2049").hasMessageContaining("2048")
+        runCatching { AccessValues.ofStream(mapOf("orgPath" to overAscii), Scope("alice")) }
+            .exceptionOrNull()!!.message!!.assert().doesNotContain(overAscii)
+
+        val overCjk = "中".repeat(AccessValues.MAX_VALUE_BYTES / 3 + 1)
+        assertThrownBy<IllegalArgumentException> {
+            AccessValues.ofStream(mapOf("orgPath" to overCjk), Scope("alice"))
+        }.hasMessageContaining("orgPath").hasMessageContaining("2049")
+
+        assertThrownBy<IllegalArgumentException> {
+            AccessValues.ofStream(mapOf("paths" to listOf("ok", overAscii)), Scope("alice"))
+        }.hasMessageContaining("paths").hasMessageContaining("2049")
+
+        assertThrownBy<IllegalArgumentException> {
+            AccessValues.ofStream(emptyMap(), Scope(overAscii))
+        }.hasMessageContaining(AccessValues.OWNER)
+
+        // Reading back an existing record does not reject a legacy over-long value.
+        AccessValues.parse("""{"orgPath":"$overAscii"}""").assert().isEqualTo(mapOf("orgPath" to overAscii))
+    }
 }

@@ -38,6 +38,14 @@ object AccessValues {
     /** The built-in attribute of the aggregate's space. */
     const val SPACE: String = "space"
 
+    /**
+     * Maximum UTF-8 byte length of any access attribute string value (single, each element of a multiple attribute,
+     * and the built-in [OWNER] and [SPACE]). Checked at commit time so every store enforces the same limit (#7802).
+     */
+    const val MAX_VALUE_BYTES: Int = 2048
+
+    private const val MAX_UTF8_BYTES_PER_CHAR = 3
+
     private val BUILT_IN = setOf(OWNER, SPACE)
 
     private val ORDER: Comparator<Any> = compareBy<Any> { rank(it) }.thenComparator { left, right ->
@@ -94,14 +102,39 @@ object AccessValues {
 
     /**
      * The attributes of a stream: the built-in ones of [scope], then [declared], the declared ones in this form; what
-     * a commit records, and what a stamp writes over the earlier streams.
+     * a commit records, and what a stamp writes over the earlier streams. Fails with an [IllegalArgumentException]
+     * naming the attribute if any string value exceeds [MAX_VALUE_BYTES] UTF-8 bytes.
      */
     fun ofStream(declared: Map<String, Any?>, scope: Scope): Map<String, Any?> =
         LinkedHashMap<String, Any?>((declared.size + BUILT_IN.size) * 2).apply {
             put(OWNER, scope.ownerId)
             put(SPACE, scope.spaceId)
             putAll(declared)
+            checkLengths(this)
         }
+
+    /**
+     * Fails with an [IllegalArgumentException] naming the attribute if any string value in [access] (single or in a
+     * multiple attribute's collection) exceeds [MAX_VALUE_BYTES] UTF-8 bytes. Never quotes the value.
+     */
+    fun checkLengths(access: Map<String, Any?>) {
+        access.forEach { (name, value) ->
+            when (value) {
+                is String -> checkString(name, value)
+                is Collection<*> -> value.forEach { if (it is String) checkString(name, it) }
+            }
+        }
+    }
+
+    private fun checkString(name: String, value: String) {
+        if (value.length <= MAX_VALUE_BYTES / MAX_UTF8_BYTES_PER_CHAR) {
+            return
+        }
+        val bytes = value.toByteArray(Charsets.UTF_8).size
+        require(bytes <= MAX_VALUE_BYTES) {
+            "The access attribute $name has a value of $bytes UTF-8 bytes; at most $MAX_VALUE_BYTES bytes are allowed."
+        }
+    }
 
     /** [access] without the built-in attributes: what a snapshot keeps. */
     fun declared(access: Map<String, Any?>): Map<String, Any?> = access.filterKeys { it !in BUILT_IN }

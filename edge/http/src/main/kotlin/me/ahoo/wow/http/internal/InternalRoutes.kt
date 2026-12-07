@@ -81,6 +81,14 @@ fun internalRoutes(
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     service: String? = null,
     standby: StandbyControl? = null,
+): RouterFunction<ServerResponse> = routes(forward, { batch -> batch.forEach(signals) }, scope, service, standby)
+
+private fun routes(
+    forward: ClusterChannelHandler,
+    signals: (List<WaitSignal>) -> Unit,
+    scope: CoroutineScope,
+    service: String?,
+    standby: StandbyControl?,
 ): RouterFunction<ServerResponse> = coRouter {
     POST(InternalHttp.FORWARD_PATH) { request ->
         request.refusal(service, anyService = false)?.let { return@POST it.respond() }
@@ -106,7 +114,7 @@ fun internalRoutes(
             logger.warn { "Refused the signals on ${request.path()}: ${unknown.message}" }
             return@POST malformed()
         }
-        batch.forEach(signals)
+        signals(batch)
         ServerResponse.noContent().buildAndAwait()
     }
     if (standby != null) {
@@ -158,7 +166,7 @@ fun internalRoutes(
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     service: String? = null,
     standby: StandbyControl? = null,
-): RouterFunction<ServerResponse> = internalRoutes(forward, { registry.signal(it) }, scope, service, standby)
+): RouterFunction<ServerResponse> = routes(forward, { registry.signalAll(it) }, scope, service, standby)
 
 private val logger = KotlinLogging.logger {}
 

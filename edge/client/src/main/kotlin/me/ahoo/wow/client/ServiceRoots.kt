@@ -40,7 +40,7 @@ import me.ahoo.wow.api.wire.TargetWire
 internal fun Caller.rootOf(commandId: String, target: TargetScope?, service: String?): CallWire {
     val own = this.service && service != null && subject == Caller.SERVICE_SUBJECT_PREFIX + service
     val facts = app?.let { mapOf(RequestFacts.APP_ID to it) }.orEmpty()
-    val operator = toOperator(actedElsewhere = target != null)
+    val operator = toOperator(actedElsewhere = target?.elsewhereFor(this) != null)
     if (own) {
         val acts = target?.scopeFor(scope) ?: scope
         return CallWire(

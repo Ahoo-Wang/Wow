@@ -74,7 +74,8 @@ class WaitRegistry {
      * Applies [signals], sent together ([SignalSender.sendAll]), each wait's in their order and as one
      * ([Waiting.offerAll]).
      */
-    internal fun signalAll(signals: List<WaitSignal>) {
+    @InternalWowApi
+    fun signalAll(signals: List<WaitSignal>) {
         signals.groupBy { it.waitId }.forEach { (waitId, own) -> waits[waitId]?.offerAll(own.map { it.result }) }
     }
 

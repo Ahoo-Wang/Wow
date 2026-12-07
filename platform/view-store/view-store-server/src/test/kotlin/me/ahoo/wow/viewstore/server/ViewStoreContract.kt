@@ -316,13 +316,13 @@ abstract class ViewStoreContract {
     }
 
     @Test
-    fun `a shared write should be recorded as acting elsewhere, its resolver making the reserved owner the caller's`() {
+    fun `a shared write records actedElsewhere false when the resolver makes the reserved owner the caller's (#8167)`() {
         val id = create(CAROL.shared, definition())
-        // The resolver makes (shared) the caller's own owner; the target is one the service reserves, so it stays a
-        // target and the commit records that its operator acted elsewhere (#7498).
+        // The resolver makes (shared) the caller's own owner, so both written forms resolve to the caller's own place
+        // and record actedElsewhere = false (#8167).
         val events = """{"kind":"list","filter":{"op":"id","value":"$id"}}"""
         store.post(VIEW_EVENTS, events, CAROL.shared).assertOk().json.values().single()["operator"]["actedElsewhere"]
-            .asBoolean().assert().isTrue()
+            .asBoolean().assert().isFalse()
     }
 
     @Test

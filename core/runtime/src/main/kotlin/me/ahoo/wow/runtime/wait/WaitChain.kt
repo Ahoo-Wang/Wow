@@ -20,6 +20,7 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.manifest.ContextName
+import me.ahoo.wow.runtime.contract.ContractDirectory
 
 /** What checking a wait plan gives: a [WaitChain], or [WaitChain.Invalid]. */
 internal sealed interface CheckedPlan
@@ -49,7 +50,11 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
          * - a snapshot hop of the command itself (its first HANDLED hop) is one [type] has: the snapshot subscription
          *   of [type]'s context covers [type] ([SubscriptionDirectory.covers]);
          * - the command's own HANDLED hop, of [type]'s context, names no subscription the node knows only as a sourced
-         *   one ([SourcedHops]): one that reads another context's published streams never handles [type]'s commits.
+         *   one ([SourcedHops]): one that reads another context's published streams never handles [type]'s commits;
+         * - the command's own HANDLED hop names no `@OnCommitted` receipt handler: a root command is no command a saga
+         *   sent, so its receipt never reaches the handler (#8054);
+         * - after a saga's hop, a sourced HANDLED hop is reached only when the saga declares a derived context equal to
+         *   the subscription's source context, or declares none (#8054).
          *
          * Only the default plan ([WaitPlan.isDefault]) waits for COMMITTED instead where [type] has no snapshot to
          * wait for: the aggregate has its snapshots disabled, or its context has no snapshot subscription.
@@ -114,12 +119,46 @@ internal class WaitChain private constructor(val hops: List<Hop>) : CheckedPlan 
             if (!directory.hasContext(of)) {
                 return unknownContextProblem(hop, unknownContexts)
             }
-            val kind = directory.kindOf(of, hop.subscription!!)
+            val subscription = hop.subscription!!
+            val kind = directory.kindOf(of, subscription)
                 ?: return "Hop $hop names an unknown subscription."
             ownSourcedProblem(hop, saga, context, directory)?.let { return it }
+            if (saga == null && of == context && directory.isReceiptHandler(of, subscription)) {
+                return "Hop $hop handles command receipts, not a root command's commits."
+            }
+            if (saga != null) {
+                sourcedAfterSagaProblem(hop, saga, directory)?.let { return it }
+            }
             return "Only a saga's hop may be followed by more hops; $hop is a $kind.".takeIf {
                 followed && kind != FunctionKind.SAGA
             }
+        }
+
+        /**
+         * Why a sourced HANDLED [hop] after [saga] cannot be reached, or null: when [hop] reads another context's
+         * published streams and [saga] declares its derived contexts, that source context must be among them (#8054).
+         */
+        private fun sourcedAfterSagaProblem(hop: Hop, saga: Hop, directory: SubscriptionDirectory): String? {
+            val source = directory.sourceContextOf(hop.context!!, hop.subscription!!) ?: return null
+            val derived = directory.derivedContextsOf(saga.context!!, saga.subscription!!) ?: return null
+            if (source in derived) {
+                return null
+            }
+            return "Hop $hop reads $source, but ${saga.context}/${saga.subscription} derives commands of " +
+                "${derived.sorted()} only."
+        }
+
+        private fun SubscriptionDirectory.isReceiptHandler(context: String, subscription: String): Boolean = when (this) {
+            is SourcedHops -> isReceiptHandler(context, subscription)
+            is ContractDirectory -> isReceiptHandler(context, subscription)
+            is ReceiptHops -> isReceiptHandler(context, subscription)
+            else -> false
+        }
+
+        private fun SubscriptionDirectory.sourceContextOf(context: String, subscription: String): String? = when (this) {
+            is SourcedHops -> sourceContextOf(context, subscription)
+            is ContractDirectory -> sourceContextOf(context, subscription)
+            else -> null
         }
 
         /**

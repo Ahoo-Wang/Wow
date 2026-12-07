@@ -73,15 +73,27 @@ class ContractWaitHopsTest {
     fun `every hop the contract names should be one the owner's node and a peer accept`(): Unit = runBlocking {
         val hops = generatedHops()
         node = salesNode().also { it.start() }
+        val receiptHops = setOf("ORDER_SAGA__ON_RESERVED", "ORDER_SAGA__ON_RESTOCK_SETTLED")
+        val sagaHop = hops.getValue("ORDER_SAGA__ON_ORDER_PLACED")
         val own = hops.mapNotNull { (name, hop) ->
-            val result = node.place("o-$name", WaitPlan.of(hop).within(HOP_TIMEOUT.milliseconds))
+            // #8054: @OnCommitted receipt handlers are accepted after a saga hop, never as a root hop.
+            val plan = if (name in receiptHops) WaitPlan.of(sagaHop, hop) else WaitPlan.of(hop)
+            val result = node.place("o-$name", plan.within(HOP_TIMEOUT.milliseconds))
             "own $name: ${result.error?.message}".takeIf { result.error?.code == FrameworkCodes.WAIT_INVALID }
         }
         val peer = ContractDirectory(stockManifest(), listOf(peer(fixtureManifest())))
         val atPeer = hops.filterValues { it.stage == Stage.HANDLED }.mapNotNull { (name, hop) ->
-            peer.refusal(hop)?.let { "peer $name: $it" }
+            peer.refusal(WaitPlan.of(hop))?.let { "peer $name: $it" }
         }
         (own + atPeer).assert().isEmpty()
+        // #8054: a root command's own hop naming an @OnCommitted receipt handler of its context is refused at both
+        // node and peer, and accepted after a saga hop.
+        receiptHops.forEach { name ->
+            val hop = hops.getValue(name)
+            node.place("o-root-$name", WaitPlan.of(hop)).error?.code.assert().isEqualTo(FrameworkCodes.WAIT_INVALID)
+            peer.refusal(WaitPlan.of(hop), ORDER).assert().isNotNull()
+            peer.refusal(WaitPlan.of(sagaHop, hop), ORDER).assert().isNull()
+        }
         hops.keys.assert().containsExactlyInAnyOrder(
             "ACCEPTED",
             "COMMITTED",
@@ -94,12 +106,14 @@ class ContractWaitHopsTest {
         // The @OnRejected handler alone is no hop: the node and a peer refuse it, as the contract names none.
         val rejectedOnly = Hop.handled(ON_RESERVE_REJECTED, SALES)
         node.place("o-rejected", WaitPlan.of(rejectedOnly)).error?.code.assert().isEqualTo(FrameworkCodes.WAIT_INVALID)
-        peer.refusal(rejectedOnly).assert().isNotNull()
+        peer.refusal(WaitPlan.of(rejectedOnly)).assert().isNotNull()
     }
 
-    /** Why a peer refuses a chain of [hop] alone, for a command of the stock context; null when it accepts it. */
-    private fun ContractDirectory.refusal(hop: Hop): String? =
-        (WaitChain.of(WaitPlan.of(hop), ITEM, this, MAX_HOPS) as? WaitChain.Invalid)?.reason
+    /** Why a peer refuses [plan], for a command of [type] (default stock); null when it accepts it. */
+    private fun ContractDirectory.refusal(
+        plan: WaitPlan,
+        type: me.ahoo.wow.api.aggregate.AggregateType = ITEM,
+    ): String? = (WaitChain.of(plan, type, this, MAX_HOPS) as? WaitChain.Invalid)?.reason
 
     /** The hops of the generated `SalesContract.Wait`, by constant, read as the generated source declares them. */
     private fun generatedHops(): Map<String, Hop> {

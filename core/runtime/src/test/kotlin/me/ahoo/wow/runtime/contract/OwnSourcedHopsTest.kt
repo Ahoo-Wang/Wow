@@ -18,14 +18,17 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.manifest.FunctionManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.SubscriptionKind
+import me.ahoo.wow.manifest.SubscriptionManifest
 import me.ahoo.wow.manifest.SubscriptionSource
 import me.ahoo.wow.runtime.contract.ContractFixtures.shop
 import me.ahoo.wow.runtime.contract.ContractFixtures.subscription
 import me.ahoo.wow.runtime.wait.SourcedHops
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitChain
+import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.Test
 
 /**
@@ -146,6 +149,122 @@ class OwnSourcedHopsTest {
         // The Manifest lists it, a peer knows it, but this node does not run it: a hop of it is never reached here.
         peer.kindOf(SHOP, "CartProjector.onCart").assert().isEqualTo(FunctionKind.PROJECT)
         own.kindOf(SHOP, "CartProjector.onCart").assert().isNull()
+    }
+
+    @Test
+    fun `a sourced hop after a saga is refused at node and peer when the saga does not derive its source context (#8054)`() {
+        val cart = AggregateType(SHOP, "cart")
+        val runtime = object : SubscriptionDirectory by SubscriptionDirectory.NONE {
+            override fun kindOf(context: String, subscription: String): FunctionKind? =
+                FunctionKind.SAGA.takeIf {
+                    context == SHOP && subscription in setOf("LocalOnlySaga.onCart", "InventorySaga.onCart", "OpenSaga.onCart")
+                }
+        }
+        val withSagas = shop(
+            listOf(
+                subscription("LocalOnlySaga.onCart", derives = listOf("shop.cart.AddItem")),
+                subscription("InventorySaga.onCart", derives = listOf("inventory.stock.ReserveStock")),
+                subscription("OpenSaga.onCart", derives = null),
+                subscription("StockBoard.onStock", SubscriptionKind.PROJECTION, source = INVENTORY_STOCK),
+                subscription("CartProjector.onCart", SubscriptionKind.PROJECTION),
+            ),
+        )
+        val contracts = ContractDirectory(withSagas, ContractFixtures.peers)
+        val node = contracts.over(runtime, SHOP)
+        val board = Hop.handled("StockBoard.onStock", SHOP)
+
+        listOf(node, contracts).forEach { directory ->
+            fun reason(vararg hops: Hop): String? =
+                (WaitChain.of(WaitPlan.of(*hops), cart, directory, MAX_HOPS) as? WaitChain.Invalid)?.reason
+
+            // Saga derives shop only, while StockBoard.onStock reads inventory -> refused at both node and peer.
+            reason(Hop.handled("LocalOnlySaga.onCart", SHOP), board).assert().isEqualTo(
+                "Hop handled(shop/StockBoard.onStock) reads inventory, but shop/LocalOnlySaga.onCart " +
+                    "derives commands of [shop] only.",
+            )
+            // Saga derives inventory -> allowed.
+            reason(Hop.handled("InventorySaga.onCart", SHOP), board).assert().isNull()
+            // Saga declares no derives -> allowed.
+            reason(Hop.handled("OpenSaga.onCart", SHOP), board).assert().isNull()
+        }
+        // Same-context log subscription after LocalOnlySaga stays allowed on peer directory too.
+        val localChain = WaitPlan.of(
+            Hop.handled("LocalOnlySaga.onCart", SHOP),
+            Hop.handled("CartProjector.onCart", SHOP),
+        )
+        (WaitChain.of(localChain, cart, contracts, MAX_HOPS) as? WaitChain.Invalid).assert().isNull()
+    }
+
+    @Test
+    fun `a root hop naming an OnCommitted receipt handler is refused at node, peer and ReceiptHops (#8054)`() {
+        val cart = AggregateType(SHOP, "cart")
+        val runtime = object : SubscriptionDirectory by SubscriptionDirectory.NONE {
+            override fun kindOf(context: String, subscription: String): FunctionKind? =
+                FunctionKind.SAGA.takeIf { context == SHOP && subscription == "OrderSaga.onCart" }
+        }
+        val withReceipts = shop(
+            listOf(
+                subscription("OrderSaga.onCart", derives = listOf("inventory.stock.ReserveStock")),
+                subscription("OrderSaga.onReserved", committed = listOf("inventory.stock.ReserveStock")),
+            ),
+        )
+        val contracts = ContractDirectory(withReceipts, ContractFixtures.peers)
+        val receiptHops = me.ahoo.wow.runtime.wait.ReceiptHops(runtime, SHOP, setOf("OrderSaga.onReserved"))
+        val node = contracts.over(receiptHops, SHOP)
+        val rootPlan = WaitPlan.of(Hop.handled("OrderSaga.onReserved", SHOP))
+        val chainedPlan = WaitPlan.of(Hop.handled("OrderSaga.onCart", SHOP), Hop.handled("OrderSaga.onReserved", SHOP))
+
+        listOf(node, contracts, receiptHops).forEach { directory ->
+            (WaitChain.of(rootPlan, cart, directory, MAX_HOPS) as WaitChain.Invalid).reason.assert()
+                .contains("handles command receipts, not a root command's commits")
+            (WaitChain.of(chainedPlan, cart, directory, MAX_HOPS) as? WaitChain.Invalid).assert().isNull()
+        }
+        // A peer node checking a shop command's own root receipt hop delegates to the contract and refuses it,
+        // while a cross-context root hop (inventory command -> shop hop) is not refused on a peer copy.
+        val otherContextNode = contracts.over(SubscriptionDirectory.NONE, "inventory")
+        (WaitChain.of(rootPlan, cart, otherContextNode, MAX_HOPS) as WaitChain.Invalid)
+            .reason.assert().contains("handles command receipts")
+        (WaitChain.of(rootPlan, AggregateType("inventory", "stock"), otherContextNode, MAX_HOPS) as? WaitChain.Invalid)
+            .assert().isNull()
+
+        // ReceiptHops distinguishes its own receipt handlers from log subscriptions and other contexts.
+        receiptHops.isReceiptHandler(SHOP, "OrderSaga.onReserved").assert().isTrue()
+        receiptHops.isReceiptHandler(SHOP, "OrderSaga.onCart").assert().isFalse()
+        receiptHops.isReceiptHandler("inventory", "OrderSaga.onReserved").assert().isFalse()
+        // ContractDirectory returns false/null cleanly for unknown subscriptions and event-only sources.
+        contracts.isReceiptHandler(SHOP, "Missing.handler").assert().isFalse()
+        val byEvent = ContractDirectory(
+            shop(
+                listOf(
+                    subscription("OrderSaga.onCart", derives = listOf("inventory.stock.ReserveStock")),
+                    SubscriptionManifest(
+                        "ByEvent.onAny",
+                        SubscriptionKind.PROJECTION,
+                        SubscriptionSource(events = listOf("OrderPlaced")),
+                        FunctionManifest(FunctionKind.PROJECT, SHOP, "ByEvent", "onAny"),
+                    ),
+                ),
+            ),
+            ContractFixtures.peers,
+        )
+        byEvent.sourceContextOf(SHOP, "ByEvent.onAny").assert().isNull()
+        // A SourcedHops implementation using default sourceContextOf / isReceiptHandler accepts valid chains.
+        val defaultsOnly = object : SubscriptionDirectory, SourcedHops {
+            override fun isSourcedOnly(context: String, subscription: String): Boolean = false
+
+            override fun kindOf(context: String, subscription: String): FunctionKind? =
+                FunctionKind.SAGA.takeIf { context == SHOP && subscription in setOf("Saga.a", "Saga.b") }
+
+            override suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean = false
+        }
+        (
+            WaitChain.of(
+                WaitPlan.of(Hop.handled("Saga.a", SHOP), Hop.handled("Saga.b", SHOP)),
+                cart,
+                defaultsOnly,
+                MAX_HOPS,
+            ) as? WaitChain.Invalid
+            ).assert().isNull()
     }
 
     private companion object {

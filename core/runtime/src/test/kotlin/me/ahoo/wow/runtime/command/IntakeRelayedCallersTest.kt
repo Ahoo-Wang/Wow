@@ -271,18 +271,18 @@ class IntakeRelayedCallersTest {
             "cross-scope target's or the one fixed for its type."
 
     /**
-     * #7498 with #7676: a target of the caller's own tenant and scope is no target unless this node reserves it, and
-     * the command's operator acts elsewhere only when this node keeps it, whatever the relaying node wrote.
+     * #8167 with #7676: a target of the caller's own tenant and scope records `actedElsewhere = false` even when this
+     * node reserves it, while a reserved target outside the caller's own scope records `actedElsewhere = true`.
      */
     @Test
-    fun `a target of the caller's own scope is kept only when this node reserves it, its operator acting elsewhere then`(): Unit =
+    fun `a target of the caller's own scope records actedElsewhere false even when reserved (#8167)`(): Unit =
         runBlocking {
             val own = TargetScope.of("acme", Scope("alice"))
             intake(TenantPolicy.CALLERS).execute(relayed("c-1", alice, "acme", own, "acme"), null)
             val reserving = intake(TenantPolicy.CALLERS.withReserved(listOf(own)))
             reserving.execute(relayed("c-2", alice, "acme", own, "acme"), null)
             log.read(CART.ref("acme", "alice")).toList().map { it.operator!!.actedElsewhere }
-                .assert().containsExactly(false, true)
+                .assert().containsExactly(false, false)
         }
 
     /** A seal of box `b-1`, sent by [caller], none for the service's own code; [relayed] as a relaying node marks it. */
