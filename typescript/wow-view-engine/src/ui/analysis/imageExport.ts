@@ -93,7 +93,10 @@ export function useChartImageOffer({
   const messages = useViewMessages();
   const display = useSurfaceDisplay();
   const filter = useFilterEditor(runtime);
-  const [failed, setFailed] = useState<ImageFormat | null>(null);
+  const [failed, setFailed] = useState<{
+    runtime: ViewRuntime | null;
+    format: ImageFormat;
+  } | null>(null);
   if (!capture) return null;
   // The title leaves in the surface's words: the picture's head, its name.
   const said = messages.say(title).trim();
@@ -110,7 +113,7 @@ export function useChartImageOffer({
       messages,
       display,
     );
-    const fail = () => setFailed(format);
+    const fail = () => setFailed({ runtime, format });
     // A picture that threw is the host's to hear of too (D40); one the
     // chart had nothing to draw for is only said on screen.
     const thrown = (error: unknown) => {
@@ -136,5 +139,9 @@ export function useChartImageOffer({
       thrown(error);
     }
   };
-  return { take, failed, dismiss: () => setFailed(null) };
+  return {
+    take,
+    failed: failed && failed.runtime === runtime ? failed.format : null,
+    dismiss: () => setFailed(null),
+  };
 }

@@ -202,6 +202,103 @@ describe('the wording tab of the view manager (D91)', () => {
     );
   });
 
+  it('clears the wording save error when the workbench switches to another definition (#8110)', async () => {
+    const SECOND_ID = 'analytics.returns_wide';
+    const engine = new ViewEngine({
+      resources: [],
+      store: new MemoryViewStore({ permissions: permitting(true) }),
+    });
+    const set = vi.fn(
+      (_dataset: string, _wording: DatasetOverrides, revision: string) =>
+        Promise.resolve(String(Number(revision) + 1)),
+    );
+    set.mockRejectedValueOnce(new Error('stale'));
+    await new DatasetResources(engine, {
+      catalogs: {
+        list: () =>
+          Promise.resolve([
+            {
+              context: 'analytics',
+              dataset: 'order_wide',
+              title: 'Orders',
+              version: 'sha256:1',
+            },
+            {
+              context: 'analytics',
+              dataset: 'returns_wide',
+              title: 'Returns',
+              version: 'sha256:1',
+            },
+          ]),
+        source: () => sourceOf(descriptor()),
+        wordings: {
+          list: () => Promise.resolve(new Map()),
+          set,
+        },
+      },
+    }).refresh();
+
+    const { rerender } = render(
+      <DataWorkbench engine={engine} definitionId={ID} defaultSidebarOpen />,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage views' }),
+    );
+    const manager = await screen.findByRole('dialog');
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(
+        'The wording could not be saved. Try again.',
+      ),
+    );
+
+    rerender(
+      <DataWorkbench
+        engine={engine}
+        definitionId={SECOND_ID}
+        defaultSidebarOpen
+      />,
+    );
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(''),
+    );
+
+    // Returning to the first definition does not resurrect the earlier error,
+    // and an in-flight failure from the previous definition never lands on the next.
+    rerender(
+      <DataWorkbench engine={engine} definitionId={ID} defaultSidebarOpen />,
+    );
+    expect(within(manager).getByRole('status').textContent).toBe('');
+
+    let fail!: (error: Error) => void;
+    set.mockImplementationOnce(
+      () =>
+        new Promise<string>((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+    rerender(
+      <DataWorkbench
+        engine={engine}
+        definitionId={SECOND_ID}
+        defaultSidebarOpen
+      />,
+    );
+    fail(new Error('late'));
+    await waitFor(() =>
+      expect(
+        within(manager).getByRole('button', { name: 'Save wording' }),
+      ).toHaveProperty('disabled', false),
+    );
+    expect(within(manager).getByRole('status').textContent).toBe('');
+  });
+
   it('offers no wording tab without editDatasetWording', async () => {
     await setup();
     fireEvent.click(
