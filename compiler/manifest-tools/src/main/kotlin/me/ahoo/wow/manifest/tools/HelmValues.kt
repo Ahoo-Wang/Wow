@@ -56,22 +56,72 @@ internal class HelmValues(val service: String, val peers: List<Peer>) {
          */
         const val MANIFEST_ROUTE: String = "/wow/manifest"
 
+        /** The `wow-service` chart's `values.schema.json` pattern for `service.name` and a peer's `service`. */
+        internal const val CHART_NAME_PATTERN: String = "^[a-z]([-a-z0-9]*[a-z0-9])?$"
+        private val CHART_NAME = Regex(CHART_NAME_PATTERN)
+
+        /** The `wow-service` chart's `maxLength` for `service.name` (`<name>-cluster` at most 63 characters). */
+        internal const val SERVICE_NAME_MAX_LENGTH: Int = 55
+
+        /** The `wow-service` chart's `maxLength` for a peer entry's `service`. */
+        internal const val PEER_SERVICE_MAX_LENGTH: Int = 63
+
         private val mapper = jacksonObjectMapper()
 
         private fun quoted(text: String): String = mapper.writeValueAsString(text)
 
         /**
+         * What the `wow-service` chart's `values.schema.json` refuses of [name] (length at most [maxLength]); null when
+         * the chart admits it.
+         */
+        internal fun problem(name: String, maxLength: Int): String? {
+            if (name.isEmpty()) return "it is empty"
+            val issues = buildList {
+                if (!CHART_NAME.matches(name)) {
+                    add(
+                        "it does not match $CHART_NAME_PATTERN (lower-case letters, digits and hyphens, starting " +
+                            "with a lower-case letter and ending with a lower-case letter or digit)",
+                    )
+                }
+                if (name.length > maxLength) {
+                    add("it is ${name.length} characters long, exceeding the limit of $maxLength")
+                }
+            }
+            return issues.takeIf { it.isNotEmpty() }?.joinToString("; ")
+        }
+
+        /**
          * The values of the service of [manifest], its merged Manifest, whose peers are the contexts of the [contracts]
          * on its class path that it does not host, by context name, each once.
+         *
+         * @throws IllegalStateException when the service is unnamed, or when its name or a peer's service name breaks
+         * the `wow-service` chart's `values.schema.json`.
          */
         fun of(manifest: Manifest, contracts: List<Manifest>): HelmValues {
             val service = checkNotNull(manifest.service?.name) {
                 "The service's Manifest names no service, so the chart's objects cannot be named after it."
             }
+            problem(service, SERVICE_NAME_MAX_LENGTH)?.let { reason ->
+                error(
+                    "The service name \"$service\" (set in wow { service }) is refused by the wow-service Helm " +
+                        "chart's values.schema.json: $reason. Set wow { service = \"…\" } to a conforming name.",
+                )
+            }
             val hosted = manifest.contexts.map { it.name }.toSet()
             val peers = contracts.flatMap { contract ->
                 contract.contexts.map { Peer(it.name, contract.service?.name) }
             }.filter { it.context !in hosted }.distinctBy { it.context }.sortedBy { it.context }
+            peers.forEach { peer ->
+                peer.service?.let { peerService ->
+                    problem(peerService, PEER_SERVICE_MAX_LENGTH)?.let { reason ->
+                        error(
+                            "Peer context ${peer.context}'s service name \"$peerService\" (from its contract's " +
+                                "wow { service }) is refused by the wow-service Helm chart's values.schema.json: " +
+                                "$reason. Set wow { service = \"…\" } in that service's build to a conforming name.",
+                        )
+                    }
+                }
+            }
             return HelmValues(service, peers)
         }
     }
