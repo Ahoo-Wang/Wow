@@ -15,6 +15,7 @@ package me.ahoo.wow.query
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -22,6 +23,7 @@ import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.query.admission.QueryTargetException
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
 
@@ -219,6 +221,51 @@ class QueryTargetsTest {
         QueryTargets(fixed).of(AggregateType("shop", "order"), user).tenantId.assert().isEqualTo(TENANT)
         refusal { QueryTargets(fixed).of(cart, operator, TargetScope.of("other")) }
             .errorCode.assert().isEqualTo(QueryErrors.MALFORMED)
+    }
+
+    @Test
+    fun `a reserved target naming another tenant does not open a tenant-owned type (#8059)`() {
+        val wording = AggregateType("view-store", "dataset-wording")
+        val view = AggregateType("view-store", "view")
+        val system = TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)"))
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        val ownTeam = TargetScope.of(TENANT, Scope("(team)"))
+        val policy = TenantPolicy.CALLERS.withReserved(listOf(system, shared, ownTeam))
+        val ownerships = QueryOwnership { if (it == wording) Ownership.TENANT else Ownership.OWNER }
+        val targets = QueryTargets(policy, ownerships = ownerships)
+
+        // Caller of another tenant without crossScope is refused for TENANT-owned type at both of() and recheck().
+        val direct = refusal { targets.of(wording, user, system) }
+        (direct.errorCode to direct.message).assert()
+            .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not read in another scope.")
+        // Even when an edge built the QueryCaller without ownerships, recheck() refuses it (including after copy()).
+        val fromEdge = QueryTargets(policy).of(wording, user, system).copy(vouched = true)
+        val rechecked = refusal { targets.recheck(wording, fromEdge) }
+        (rechecked.errorCode to rechecked.message).assert()
+            .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not read in another scope.")
+
+        // An OWNER-owned type stays open under the same reserved target.
+        val viewRead = targets.of(view, user, system)
+        viewRead.tenantId.assert().isEqualTo(Caller.PLATFORM_TENANT)
+        targets.recheck(view, viewRead)
+
+        // A caller already in (platform) reads (platform)'s tenant-owned type under the reserved target.
+        val platformUser = user.copyWith(tenantId = Caller.PLATFORM_TENANT)
+        val sameTenant = targets.of(wording, platformUser, system)
+        sameTenant.tenantId.assert().isEqualTo(Caller.PLATFORM_TENANT)
+        targets.recheck(wording, sameTenant)
+
+        // A cross-scope caller of another tenant still reaches the tenant-owned type.
+        val crossScopeRead = targets.of(wording, operator, system)
+        crossScopeRead.tenantId.assert().isEqualTo(Caller.PLATFORM_TENANT)
+        targets.recheck(wording, crossScopeRead)
+
+        // A reserved target naming no tenant or the caller's own tenant still opens the tenant-owned type in its tenant.
+        for (same in listOf(shared, ownTeam)) {
+            val read = targets.of(wording, user, same)
+            read.tenantId.assert().isEqualTo(TENANT)
+            targets.recheck(wording, read)
+        }
     }
 
     @Test

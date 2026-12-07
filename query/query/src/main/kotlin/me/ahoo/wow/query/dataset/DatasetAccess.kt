@@ -102,12 +102,12 @@ object DatasetAccess {
             is ContainsAllFilter -> attribute(filter).also { filter.values.forEach { operand(filter, it) } }
             is StartsWithFilter -> attribute(filter).also {
                 require(filter.stringComparison == StringComparison.CASE_SENSITIVE) {
-                    "An access restriction compares a prefix case-sensitively: $filter."
+                    "An access restriction compares a prefix case-sensitively on [${filter.field}]."
                 }
             }
             is IsEmptyFilter, is IsNullFilter, is IsNotNullFilter, is ExistsFilter ->
                 attribute(filter as FieldPredicate)
-            else -> throw IllegalArgumentException("An access restriction compares no [${filter.operator}]: $filter.")
+            else -> throw IllegalArgumentException("An access restriction compares no [${filter.operator}].")
         }
     }
 
@@ -119,7 +119,8 @@ object DatasetAccess {
 
     private fun operand(filter: FilterExpression, value: Any?) {
         require(value is String || value is Long || value is Boolean) {
-            "An access restriction compares a String, a Long or a Boolean, not [$value] in $filter."
+            val type = value?.javaClass?.simpleName ?: "null"
+            "An access restriction compares a String, a Long or a Boolean, not [$type] in [${filter.operator}]."
         }
     }
 }

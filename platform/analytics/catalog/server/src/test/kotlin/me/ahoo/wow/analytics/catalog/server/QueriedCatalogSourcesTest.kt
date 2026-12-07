@@ -20,7 +20,10 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContract
 import me.ahoo.wow.analytics.catalog.domain.source.SourceState
+import me.ahoo.wow.api.query.AndFilter
+import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.read.NodeQueryApi
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.read.SnapshotQueries
@@ -46,10 +49,12 @@ class QueriedCatalogSourcesTest {
             every { trusted().unbounded().snapshots(SourceState::class.java) } returns rows
         }
         QueriedCatalogSources { api }.present("ch", "db").assert().containsExactlyInAnyOrder("orders", "customers")
-        asked.single().filter.toString().assert()
-            .contains("state.connection").contains("ch")
-            .contains("state.database").contains("db")
-            .contains("state.missing")
+        (asked.single().filter as AndFilter).operands.assert()
+            .contains(
+                EqualFilter.of(QueryField("state.connection"), "ch"),
+                EqualFilter.of(QueryField("state.database"), "db"),
+                EqualFilter.of(QueryField("state.missing"), false),
+            )
     }
 
     @Test

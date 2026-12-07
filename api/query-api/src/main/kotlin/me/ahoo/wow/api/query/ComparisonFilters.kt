@@ -39,7 +39,7 @@ class EqualFilter @InternalWowApi constructor(override val field: QueryField<*>,
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "EqualFilter(field=$field, value=$value)"
+    override fun toString(): String = "EqualFilter(field=$field)"
 
     private fun valueFields(): List<Any?> = listOf(field, value)
 
@@ -74,7 +74,7 @@ class NotEqualFilter @InternalWowApi constructor(override val field: QueryField<
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "NotEqualFilter(field=$field, value=$value)"
+    override fun toString(): String = "NotEqualFilter(field=$field)"
 
     private fun valueFields(): List<Any?> = listOf(field, value)
 
@@ -106,7 +106,7 @@ class GreaterThanFilter @InternalWowApi constructor(override val field: QueryFie
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "GreaterThanFilter(field=$field, value=$value)"
+    override fun toString(): String = "GreaterThanFilter(field=$field)"
 
     private fun valueFields(): List<Any?> = listOf(field, value)
 
@@ -138,7 +138,7 @@ class GreaterThanOrEqualFilter @InternalWowApi constructor(override val field: Q
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "GreaterThanOrEqualFilter(field=$field, value=$value)"
+    override fun toString(): String = "GreaterThanOrEqualFilter(field=$field)"
 
     private fun valueFields(): List<Any?> = listOf(field, value)
 
@@ -170,7 +170,7 @@ class LessThanFilter @InternalWowApi constructor(override val field: QueryField<
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "LessThanFilter(field=$field, value=$value)"
+    override fun toString(): String = "LessThanFilter(field=$field)"
 
     private fun valueFields(): List<Any?> = listOf(field, value)
 
@@ -202,7 +202,7 @@ class LessThanOrEqualFilter @InternalWowApi constructor(override val field: Quer
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "LessThanOrEqualFilter(field=$field, value=$value)"
+    override fun toString(): String = "LessThanOrEqualFilter(field=$field)"
 
     private fun valueFields(): List<Any?> = listOf(field, value)
 
@@ -240,7 +240,7 @@ class BetweenFilter @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "BetweenFilter(field=$field, lowerBound=$lowerBound, upperBound=$upperBound)"
+    override fun toString(): String = "BetweenFilter(field=$field)"
 
     private fun valueFields(): List<Any?> = listOf(field, lowerBound, upperBound)
 

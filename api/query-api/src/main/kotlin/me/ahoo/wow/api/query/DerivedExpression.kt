@@ -50,7 +50,7 @@ sealed interface DerivedExpression {
 
         override fun hashCode(): Int = valueFields().hashCode()
 
-        override fun toString(): String = "Constant(value=$value)"
+        override fun toString(): String = "Constant()"
 
         private fun valueFields(): List<kotlin.Any?> = listOf(value)
 

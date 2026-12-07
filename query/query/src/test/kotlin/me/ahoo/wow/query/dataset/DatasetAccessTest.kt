@@ -75,14 +75,21 @@ class DatasetAccessTest {
         )
         DatasetAccess.requireComparisons(accepted).assert().isSameAs(accepted)
         listOf(
-            GreaterThanFilter(QueryField("pages"), 1L),
-            NotExistsFilter(department),
-            EqualFilter(department, 1),
-            EqualFilter(QueryField("org.unit"), "sales"),
-            StartsWithFilter(QueryField("org"), "/acme", StringComparison.CASE_INSENSITIVE),
-            OrFilter(listOf(EqualFilter(department, "sales"), ElementMatchFilter(QueryField("lines"), MatchAllFilter))),
-        ).forEach { refused ->
-            assertThrows<IllegalArgumentException> { DatasetAccess.restriction(refused) }
+            GreaterThanFilter(QueryField("pages"), 98765L) to "98765",
+            NotExistsFilter(department) to "secret-unused",
+            EqualFilter(department, 98765) to "98765",
+            EqualFilter(department, null) to "secret-unused",
+            EqualFilter(QueryField("org.unit"), "secret-sales") to "secret-sales",
+            StartsWithFilter(QueryField("org"), "/secret-acme", StringComparison.CASE_INSENSITIVE) to "/secret-acme",
+            OrFilter(
+                listOf(
+                    EqualFilter(department, "secret-sales"),
+                    ElementMatchFilter(QueryField("lines"), MatchAllFilter),
+                ),
+            ) to "secret-sales",
+        ).forEach { (refused, operand) ->
+            val error = assertThrows<IllegalArgumentException> { DatasetAccess.restriction(refused) }
+            error.message!!.assert().doesNotContain(operand)
         }
     }
 }

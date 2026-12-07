@@ -406,7 +406,7 @@ class SearchFilter @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "SearchFilter(query=$query, fields=$fields, mode=$mode)"
+    override fun toString(): String = "SearchFilter(fields=$fields, mode=$mode)"
 
     private fun valueFields(): List<Any?> = listOf(query, fields, mode)
 

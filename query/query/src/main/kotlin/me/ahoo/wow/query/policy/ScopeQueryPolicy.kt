@@ -103,7 +103,7 @@ class ScopeQueryPolicy(
     private val access: AccessPolicies = AccessPolicies.NONE,
 ) : QueryPolicy {
     /** The read side's scope rules, which an HTTP caller is checked against again. */
-    private val targets = QueryTargets(tenants, crossTenant)
+    private val targets = QueryTargets(tenants, crossTenant, ownerships)
 
     override suspend fun evaluate(caller: QueryCaller, context: QueryContext<*>): FilterExpression {
         targets.recheck(context.aggregateType, caller)

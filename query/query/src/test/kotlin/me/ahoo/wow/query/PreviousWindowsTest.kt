@@ -189,18 +189,17 @@ class PreviousWindowsTest {
     fun `every comparison on the date field moves back and presence stays`() {
         val step = PreviousStep(month, 1, AggregationDateUnit.YEAR)
         val millis = Temporal.Epoch(TimeUnit.MILLISECONDS)
-        val moved = listOf(
-            EqualFilter(createdAt, JAN_2026),
-            NotEqualFilter(createdAt, JAN_2026),
-            GreaterThanFilter(createdAt, JAN_2026),
-            GreaterThanOrEqualFilter(createdAt, JAN_2026),
-            LessThanFilter(createdAt, JAN_2026),
-            LessThanOrEqualFilter(createdAt, JAN_2026),
-            InFilter(createdAt, listOf(JAN_2026)),
-            NotInFilter(createdAt, listOf(JAN_2026)),
-            BetweenFilter(createdAt, JAN_2026, MAR_2026),
-        ).map { step.shift(it, millis).toString() }
-        moved.forEach { it.assert().contains("$JAN_2025").doesNotContain("$JAN_2026") }
+        listOf(
+            EqualFilter(createdAt, JAN_2026) to EqualFilter(createdAt, JAN_2025),
+            NotEqualFilter(createdAt, JAN_2026) to NotEqualFilter(createdAt, JAN_2025),
+            GreaterThanFilter(createdAt, JAN_2026) to GreaterThanFilter(createdAt, JAN_2025),
+            GreaterThanOrEqualFilter(createdAt, JAN_2026) to GreaterThanOrEqualFilter(createdAt, JAN_2025),
+            LessThanFilter(createdAt, JAN_2026) to LessThanFilter(createdAt, JAN_2025),
+            LessThanOrEqualFilter(createdAt, JAN_2026) to LessThanOrEqualFilter(createdAt, JAN_2025),
+            InFilter(createdAt, listOf(JAN_2026)) to InFilter(createdAt, listOf(JAN_2025)),
+            NotInFilter(createdAt, listOf(JAN_2026)) to NotInFilter(createdAt, listOf(JAN_2025)),
+            BetweenFilter(createdAt, JAN_2026, MAR_2026) to BetweenFilter(createdAt, JAN_2025, MAR_2025),
+        ).forEach { (before, expected) -> step.shift(before, millis).assert().isEqualTo(expected) }
         listOf(ExistsFilter(createdAt), NotExistsFilter(createdAt), IsNullFilter(createdAt), IsNotNullFilter(createdAt))
             .forEach { step.shift(it, millis).assert().isEqualTo(it) }
         step.shift(InFilter(createdAt, listOf("soon")), millis).assert().isNull()

@@ -36,7 +36,8 @@ import tools.jackson.databind.node.ObjectNode
  */
 @WowSpi
 class PositionedRecord(val record: ObjectNode, val position: String) {
-    override fun toString(): String = "PositionedRecord(position=$position)"
+    // The cursor token's length alone: the token encodes the record's sort values (#8124).
+    override fun toString(): String = "PositionedRecord(positionLength=${position.length})"
 }
 
 /**

@@ -39,7 +39,7 @@ class InFilter @InternalWowApi constructor(override val field: QueryField<*>, va
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "InFilter(field=$field, values=$values)"
+    override fun toString(): String = "InFilter(field=$field, size=${values.size})"
 
     private fun valueFields(): List<Any?> = listOf(field, values)
 
@@ -74,7 +74,7 @@ class NotInFilter @InternalWowApi constructor(override val field: QueryField<*>,
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "NotInFilter(field=$field, values=$values)"
+    override fun toString(): String = "NotInFilter(field=$field, size=${values.size})"
 
     private fun valueFields(): List<Any?> = listOf(field, values)
 
@@ -102,7 +102,7 @@ class ContainsAllFilter @InternalWowApi constructor(override val field: QueryFie
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "ContainsAllFilter(field=$field, values=$values)"
+    override fun toString(): String = "ContainsAllFilter(field=$field, size=${values.size})"
 
     private fun valueFields(): List<Any?> = listOf(field, values)
 
