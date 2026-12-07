@@ -30,6 +30,8 @@ import org.gradle.api.internal.TaskInternal
 import org.gradle.api.internal.component.SoftwareComponentInternal
 import org.gradle.api.internal.project.ProjectInternal
 import org.gradle.api.plugins.JavaPluginExtension
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.process.JavaForkOptions
 import org.gradle.testfixtures.ProjectBuilder
@@ -106,6 +108,15 @@ class DomainRoleTest {
         task.generate()
 
         stale.exists().assert().isFalse()
+    }
+
+    @Test
+    fun `the fragment task should fingerprint input fragments with relative path sensitivity for nested modules`() {
+        val sensitive = GenerateManifestFragment::class.java
+            .getMethod("getFragments")
+            .getAnnotation(PathSensitive::class.java)
+        sensitive.assert().isNotNull()
+        sensitive.value.assert().isEqualTo(PathSensitivity.RELATIVE)
     }
 
     @Test

@@ -111,6 +111,16 @@ internal const val MAX_OPERAND_SCALE: Int = 16_383
 internal const val MAX_OPERAND_INTEGER_DIGITS: Int = 131_072
 
 /**
+ * Whether [this] fits within what every store's exact decimal holds: at most [MAX_OPERAND_SCALE] fractional digits and
+ * [MAX_OPERAND_INTEGER_DIGITS] integer digits. Uses `Long` arithmetic so a large negative scale (e.g. `1e2147483647`)
+ * cannot overflow `precision() - scale()`.
+ */
+internal fun BigDecimal.withinStoredDigits(): Boolean {
+    val scale = scale()
+    return scale <= MAX_OPERAND_SCALE && precision().toLong() - scale.toLong() <= MAX_OPERAND_INTEGER_DIGITS
+}
+
+/**
  * Refuses this operand of [field], a number whose digits pass what any store's exact decimal holds: more than
  * [MAX_OPERAND_SCALE] digits after the point or [MAX_OPERAND_INTEGER_DIGITS] before it. A query body's number is a
  * `BigDecimal` of whatever exponent its text writes, `1e-500000000` in 12 characters, and a driver pays for its digits
@@ -125,8 +135,7 @@ internal fun Any?.requireStoredDigits(field: QueryField<*>) {
         value.isBigInteger -> BigDecimal(value.bigIntegerValue())
         else -> return
     }
-    val scale = digits.scale()
-    if (scale > MAX_OPERAND_SCALE || digits.precision() - scale > MAX_OPERAND_INTEGER_DIGITS) {
+    if (!digits.withinStoredDigits()) {
         throw QueryViolation.StorageUnsupported(
             "a numeric operand of more than $MAX_OPERAND_SCALE digits after the point or " +
                 "$MAX_OPERAND_INTEGER_DIGITS before it",

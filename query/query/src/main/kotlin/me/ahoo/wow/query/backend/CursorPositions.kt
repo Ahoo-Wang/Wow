@@ -17,6 +17,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.query.error.QueryExecutionException
+import me.ahoo.wow.query.resolve.withinStoredDigits
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.json.WowJson
@@ -92,9 +93,14 @@ private object ExactCursorPositionCodec : CursorPositionCodec {
         isNull -> null
         isBoolean -> booleanValue()
         isString -> stringValue()
-        isIntegralNumber -> BigDecimal(bigIntegerValue())
-        isNumber -> decimalValue()
+        isIntegralNumber -> BigDecimal(bigIntegerValue()).requireStoredDigits()
+        isNumber -> decimalValue().requireStoredDigits()
         else -> throw IllegalArgumentException("Cursor values must be JSON scalars.")
+    }
+
+    private fun BigDecimal.requireStoredDigits(): BigDecimal {
+        require(withinStoredDigits()) { "Cursor numeric value exceeds stored digit limits." }
+        return this
     }
 }
 

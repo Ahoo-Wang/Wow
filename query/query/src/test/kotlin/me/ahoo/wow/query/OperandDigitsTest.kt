@@ -59,6 +59,10 @@ class OperandDigitsTest {
     fun `a number whose exponent passes every store's decimal is refused, whichever way it passes`() {
         refused(EqualFilter(amount, read("1e-500000000")))
         refused(EqualFilter(amount, read("1e500000000")))
+        refused(EqualFilter(amount, read("1e2147483647")))
+        refused(EqualFilter(amount, read("1234567890e2147483640")))
+        refused(EqualFilter(amount, BigDecimal.valueOf(1L, -Int.MAX_VALUE)))
+        refused(EqualFilter(amount, BigDecimal(BigInteger.ONE, Int.MIN_VALUE)))
         refused(InFilter(amount, listOf(read("1"), read("1e-500000000"))))
         refused(EqualFilter(amount, BigDecimal.ONE.movePointLeft(MAX_OPERAND_SCALE + 1)))
         refused(EqualFilter(amount, BigInteger.TEN.pow(MAX_OPERAND_INTEGER_DIGITS)))
