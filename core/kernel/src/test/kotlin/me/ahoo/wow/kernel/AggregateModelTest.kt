@@ -110,6 +110,26 @@ class AggregateModelTest {
     }
 
     @Test
+    fun `a simple former name is qualified with the aggregate type, while a dotted one stays as given`() {
+        val model = aggregate<Cart>("shop", "cart") {
+            initial { Cart(it.id) }
+            decide<AddItem> { _, body -> Decision.events(ItemAdded(body.sku)) }
+            mount<ImportCart>()
+            evolve<ItemAdded> { }
+            alias<AddItem>("PutItem")
+            alias<AddItem>("legacy.basket.AddItem")
+            alias<ImportCart>("Load")
+            alias<ItemAdded>("ItemPut")
+        }
+        model.commandType(AddItem::class.java).aliases.assert()
+            .containsExactly("shop.cart.PutItem", "legacy.basket.AddItem")
+        model.findCommandType("shop.cart.PutItem")!!.type.assert().isEqualTo(AddItem::class.java)
+        model.findCommandType("legacy.basket.AddItem")!!.type.assert().isEqualTo(AddItem::class.java)
+        model.findMountedCommandType("shop.cart.Load")!!.type.assert().isEqualTo(ImportCart::class.java)
+        model.eventType(ItemAdded::class.java).aliases.assert().containsExactly("shop.cart.ItemPut")
+    }
+
+    @Test
     fun `a mounted command is mounted once, is not decided, and takes no name of another command`() {
         listOf<AggregateModelBuilder<Cart>.() -> Unit>(
             {

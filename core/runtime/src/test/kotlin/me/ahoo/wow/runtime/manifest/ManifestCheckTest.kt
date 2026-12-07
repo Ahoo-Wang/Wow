@@ -222,6 +222,15 @@ class ManifestCheckTest {
             )
         }
         ManifestCheck.differences(listingBoth, listOf(aliased)).assert().isEmpty()
+        // A DSL model giving a simple alias matches the Manifest's simple alias too (#7731).
+        val simpleAliased = aggregate<Account>("bank", "account") {
+            initial { Account() }
+            decide<Deposit>(Creation.ALLOWED) { _, body -> Decision.events(Deposited(body.amount)) }
+            alias<Deposit>("Pay")
+            alias<Deposit>("bank.account.Credit")
+            evolve<Deposited> { balance += it.amount }
+        }
+        ManifestCheck.differences(listingBoth, listOf(simpleAliased)).assert().isEmpty()
     }
 
     @Test
