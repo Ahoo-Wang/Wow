@@ -28,7 +28,12 @@ import {
   TabsTrigger,
 } from '../components/tabs.js';
 import { IconButton } from '../kit/IconButton.js';
-import { useViewMessages } from '../kit/MessagesProvider.js';
+import {
+  keptKey,
+  useSaidText,
+  useViewMessages,
+  type Say,
+} from '../kit/MessagesProvider.js';
 
 /** One field as the form holds it. */
 interface FieldRow {
@@ -37,6 +42,8 @@ interface FieldRow {
   derived: string;
   /** The label written; empty keeps the derived one. */
   label: string;
+  /** What the box opened on, key and words, so untouched or restored words keep the key (#8100). */
+  opened: { key: string; shown: string };
   shown: boolean;
   /** A narrowing written in code or stored (`FieldSpec`), kept as it is. */
   spec?: FieldSpec;
@@ -50,6 +57,7 @@ interface FieldRow {
 function rowsOf(
   fields: readonly { name: string; label: string }[],
   written: DatasetOverrides['fields'] = {},
+  say: Say,
 ): FieldRow[] {
   const derived = new Map(fields.map(field => [field.name, field.label]));
   const named = Object.keys(written).filter(name => derived.has(name));
@@ -60,10 +68,12 @@ function rowsOf(
     const value = written[name];
     const spec =
       typeof value === 'object' && value !== null ? value : undefined;
+    const label = typeof value === 'string' ? value : (spec?.label ?? '');
     return {
       name,
       derived: derived.get(name) ?? name,
-      label: typeof value === 'string' ? value : (spec?.label ?? ''),
+      label,
+      opened: { key: label, shown: say(label) },
       shown: value !== false,
       ...(spec ? { spec } : {}),
     };
@@ -118,8 +128,10 @@ export function DatasetWordingForm({ wording }: { wording: ManagedWording }) {
   const ids = useId();
   const [title, setTitle] = useState(editor.wording.title ?? '');
   const [noun, setNoun] = useState(editor.wording.recordNoun ?? '');
+  const titleBox = useSaidText(title);
+  const nounBox = useSaidText(noun);
   const [rows, setRows] = useState(() =>
-    rowsOf(editor.fields, editor.wording.fields),
+    rowsOf(editor.fields, editor.wording.fields, messages.say),
   );
   const [saved, setSaved] = useState(false);
 
@@ -160,11 +172,11 @@ export function DatasetWordingForm({ wording }: { wording: ManagedWording }) {
           </Label>
           <Input
             id={`${ids}-title`}
-            value={title}
-            placeholder={editor.derivedTitle}
+            value={titleBox.shown}
+            placeholder={messages.say(editor.derivedTitle)}
             onChange={event => {
               setSaved(false);
-              setTitle(event.target.value);
+              setTitle(titleBox.back(event.target.value));
             }}
           />
         </div>
@@ -174,10 +186,10 @@ export function DatasetWordingForm({ wording }: { wording: ManagedWording }) {
           </Label>
           <Input
             id={`${ids}-noun`}
-            value={noun}
+            value={nounBox.shown}
             onChange={event => {
               setSaved(false);
-              setNoun(event.target.value);
+              setNoun(nounBox.back(event.target.value));
             }}
           />
         </div>
@@ -202,13 +214,22 @@ export function DatasetWordingForm({ wording }: { wording: ManagedWording }) {
                 onCheckedChange={shown => change(index, { shown })}
               />
               <Input
-                value={row.label}
-                placeholder={row.derived}
+                value={messages.say(row.label)}
+                placeholder={messages.say(row.derived)}
                 aria-label={messages.label('label.wording.field.label', {
                   field: row.derived,
                 })}
                 className="fve:min-w-0 fve:flex-1"
-                onChange={event => change(index, { label: event.target.value })}
+                onChange={event =>
+                  change(index, {
+                    label: keptKey(
+                      event.target.value,
+                      row.opened.key,
+                      messages.say,
+                      row.opened.shown,
+                    ),
+                  })
+                }
               />
               <code className="fve:text-muted-foreground fve:hidden fve:max-w-[10rem] fve:truncate fve:text-xs fve:sm:block">
                 {row.name}

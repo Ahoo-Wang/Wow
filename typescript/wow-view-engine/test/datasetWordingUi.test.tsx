@@ -39,6 +39,7 @@ import {
   type DataViewDefinition,
   type FieldSpec,
   MemoryViewStore,
+  text,
   ViewEngine,
   type ViewPermissions,
 } from '../src/index.js';
@@ -348,6 +349,114 @@ describe('the wording tab of the view manager (D91)', () => {
           dropped_label: '已删列',
           dropped_spec: { label: '已删规格', sortable: false },
           dropped_hidden: false,
+        },
+      },
+      '1',
+      expect.objectContaining({ requestId: expect.any(String) }),
+    );
+  });
+
+  it('shows message keys in words and keeps untouched keys on save (#8100)', async () => {
+    const words: Record<string, string> = {
+      'orders.title': 'Order wide table',
+      'orders.noun': 'order row',
+      'orders.city': 'Delivery city',
+      'orders.channel': 'Sales channel',
+    };
+    const engine = new ViewEngine({
+      resources: [],
+      store: new MemoryViewStore({ permissions: permitting(true) }),
+      text: key => words[key],
+    });
+    const set = vi.fn(
+      (_dataset: string, _wording: DatasetOverrides, revision: string) =>
+        Promise.resolve(String(Number(revision) + 1)),
+    );
+    await new DatasetResources(engine, {
+      catalogs: {
+        list: () =>
+          Promise.resolve([
+            {
+              context: 'analytics',
+              dataset: 'order_wide',
+              title: 'Orders',
+              version: 'sha256:1',
+            },
+          ]),
+        source: () => sourceOf(descriptor()),
+        wordings: {
+          list: () =>
+            Promise.resolve(
+              new Map([
+                [
+                  ID,
+                  {
+                    wording: {
+                      title: text('orders.title'),
+                      recordNoun: text('orders.noun'),
+                      fields: {
+                        city: text('orders.city'),
+                        channel: {
+                          label: text('orders.channel'),
+                          sortable: false,
+                        },
+                      },
+                    },
+                    revision: '1',
+                  },
+                ],
+              ]),
+            ),
+          set,
+        },
+      },
+    }).refresh();
+
+    render(
+      <DataWorkbench engine={engine} definitionId={ID} defaultSidebarOpen />,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage views' }),
+    );
+    const manager = await screen.findByRole('dialog');
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+
+    // Every box displays the resolved words, never the raw key.
+    expect(within(manager).getByLabelText('Title')).toHaveProperty(
+      'value',
+      'Order wide table',
+    );
+    expect(within(manager).getByLabelText('A record is called')).toHaveProperty(
+      'value',
+      'order row',
+    );
+    const cityBox = within(manager).getByLabelText('Name of city');
+    const channelBox = within(manager).getByLabelText('Name of channel');
+    expect(cityBox).toHaveProperty('value', 'Delivery city');
+    expect(channelBox).toHaveProperty('value', 'Sales channel');
+
+    // Editing one field and restoring another back to its shown words keeps keys where not changed.
+    fireEvent.change(cityBox, { target: { value: 'Ship city' } });
+    fireEvent.change(channelBox, { target: { value: 'Channel X' } });
+    fireEvent.change(channelBox, { target: { value: 'Sales channel' } });
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(
+        'Saved. Views opened from now on read the new words.',
+      ),
+    );
+    expect(set).toHaveBeenCalledWith(
+      ID,
+      {
+        title: text('orders.title'),
+        recordNoun: text('orders.noun'),
+        fields: {
+          city: 'Ship city',
+          channel: { label: text('orders.channel'), sortable: false },
+          order_id: {},
         },
       },
       '1',
