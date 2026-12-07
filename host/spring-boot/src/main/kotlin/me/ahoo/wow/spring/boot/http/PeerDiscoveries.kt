@@ -42,6 +42,7 @@ import me.ahoo.wow.spring.boot.transport.ProviderSettingsSource
 import java.io.IOException
 import java.net.URI
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.util.EnumSet
 import java.util.Hashtable
@@ -112,7 +113,7 @@ internal object StaticPeerDiscovery : PeerDiscovery {
  */
 @InternalWowApi
 class DnsPeerDiscovery(
-    private val lookup: SrvLookup = JndiSrvLookup(),
+    private val lookup: SrvLookup? = null,
     private val namespaceFile: Path = SERVICE_ACCOUNT_NAMESPACE,
 ) : PeerDiscovery {
     override val type: String = TYPE
@@ -134,11 +135,12 @@ class DnsPeerDiscovery(
                 "${config.key}.${NAME_TEMPLATE.key}, $template, names no namespace."
         }
         val namespace = config.settings.option(NAMESPACE) ?: namespaceOf(namespaceFile)
-        return DnsPeerTargets(template, lookup, namespaces, namespace)
+        return DnsPeerTargets(template, lookup ?: JndiSrvLookup(), namespaces, namespace)
     }
 
     @InternalWowApi
     companion object {
+        private val logger = KotlinLogging.logger {}
         const val TYPE: String = "dns"
         const val DEFAULT_NAME_TEMPLATE: String = "_internal._tcp.{service}-cluster.{namespace}.svc"
         private const val NAMESPACE_PLACEHOLDER = "{namespace}"
@@ -179,10 +181,19 @@ class DnsPeerDiscovery(
                 "SPRING_APPLICATION_JSON: an environment variable loses the dashes of a service's name.",
         )
 
-        /** The namespace in [file], the pod's service account's; null when there is none, as off Kubernetes. */
+        /**
+         * The namespace in [file], the pod's service account's; null when there is none, as off Kubernetes, or when
+         * the file cannot be read (warned of once, naming the file and the failure, #8025).
+         */
         fun namespaceOf(file: Path): String? = try {
-            if (Files.isReadable(file)) Files.readString(file).trim().takeIf { it.isNotEmpty() } else null
-        } catch (_: IOException) {
+            Files.readString(file).trim().takeIf { it.isNotEmpty() }
+        } catch (_: NoSuchFileException) {
+            null
+        } catch (failure: IOException) {
+            logger.warn(failure) {
+                "Could not read the service account namespace from $file (${failureReason(failure)}); " +
+                    "no namespace is taken from it."
+            }
             null
         }
     }
@@ -388,8 +399,14 @@ class JndiSrvLookup(
     resolvConf: Path = RESOLV_CONF,
     private val query: (name: String) -> List<SrvRecord> = Companion::records,
 ) : SrvLookup {
-    private val search: List<String> = searchDomains(resolvConf)
-    private val ndots: Int = ndots(resolvConf)
+    private val search: List<String>
+    private val ndots: Int
+
+    init {
+        val configured = lines(resolvConf)
+        search = searchDomainsOf(configured)
+        ndots = ndotsOf(configured)
+    }
 
     /**
      * The records of the first of [name]'s [candidates] that has some. Every candidate is asked in turn, whatever an
@@ -425,6 +442,7 @@ class JndiSrvLookup(
 
     @InternalWowApi
     companion object {
+        private val logger = KotlinLogging.logger {}
         private const val DNS_FACTORY = "com.sun.jndi.dns.DnsContextFactory"
         private const val SRV = "SRV"
         private const val SRV_FIELDS = 4
@@ -461,18 +479,22 @@ class JndiSrvLookup(
         }
 
         /** The `search` domains of [resolvConf], in order; none when the file is absent or unreadable. */
-        fun searchDomains(resolvConf: Path): List<String> = lines(resolvConf)
+        fun searchDomains(resolvConf: Path): List<String> = searchDomainsOf(lines(resolvConf))
+
+        /**
+         * The `ndots` of [resolvConf]'s `options`, the last one given, at most [MAX_NDOTS] as the resolver caps it:
+         * the dots a name needs to be tried as given before the search domains; [DEFAULT_NDOTS] when none is given.
+         */
+        fun ndots(resolvConf: Path): Int = ndotsOf(lines(resolvConf))
+
+        private fun searchDomainsOf(lines: List<String>): List<String> = lines
             .filter { it.startsWith("search ") || it.startsWith("domain ") }
             .flatMap { it.split(Regex("\\s+")).drop(1) }
             .filter { it.isNotBlank() }
             .map { it.trimEnd('.') }
             .distinct()
 
-        /**
-         * The `ndots` of [resolvConf]'s `options`, the last one given, at most [MAX_NDOTS] as the resolver caps it:
-         * the dots a name needs to be tried as given before the search domains; [DEFAULT_NDOTS] when none is given.
-         */
-        fun ndots(resolvConf: Path): Int = lines(resolvConf)
+        private fun ndotsOf(lines: List<String>): Int = lines
             .filter { it.startsWith("options ") }
             .flatMap { it.split(Regex("\\s+")).drop(1) }
             .filter { it.startsWith("ndots:") }
@@ -482,14 +504,19 @@ class JndiSrvLookup(
         private const val DEFAULT_NDOTS = 1
         private const val MAX_NDOTS = 15
 
-        /** The lines of [resolvConf] without their comments; none when the file is absent or unreadable. */
+        /**
+         * The lines of [resolvConf] without their comments; none when the file is absent, or when it cannot be read
+         * (warned of once, naming the file and the failure, #8025).
+         */
         private fun lines(resolvConf: Path): List<String> = try {
-            if (Files.isReadable(resolvConf)) {
-                Files.readAllLines(resolvConf).map { it.substringBefore('#').trim() }
-            } else {
-                emptyList()
+            Files.readAllLines(resolvConf).map { it.substringBefore('#').trim() }
+        } catch (_: NoSuchFileException) {
+            emptyList()
+        } catch (failure: IOException) {
+            logger.warn(failure) {
+                "Could not read resolver configuration from $resolvConf (${failureReason(failure)}); " +
+                    "using no search domains and ndots=$DEFAULT_NDOTS."
             }
-        } catch (_: IOException) {
             emptyList()
         }
     }
@@ -584,3 +611,10 @@ internal class PeerEndpoints(
 /** Spring Boot's map-binding spelling of a peer context's internal URL key: bracketed when [context] holds a dot. */
 private fun peerUrlKey(context: String): String =
     if ('.' in context) "wow.peers.[$context].url" else "wow.peers.$context.url"
+
+/** A concise failure summary naming the exception's type and its message when present. */
+private fun failureReason(failure: IOException): String {
+    val type = failure.javaClass.simpleName
+    val message = failure.message?.takeIf { it.isNotBlank() }
+    return if (message == null) type else "$type: $message"
+}

@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.spring.boot.http
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.Misuse
@@ -35,6 +39,7 @@ import me.ahoo.wow.spring.boot.transport.providerSettings
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.support.StaticListableBeanFactory
 import org.springframework.context.support.StaticApplicationContext
 import org.springframework.mock.env.MockEnvironment
@@ -42,9 +47,11 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
+import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 import javax.naming.NamingException
+import kotlin.io.path.writeBytes
 import kotlin.io.path.writeText
 import kotlin.time.TestTimeSource
 
@@ -414,5 +421,72 @@ class DnsPeerDiscoveryTest {
         PeerDiscoveries.load(javaClass.classLoader).discoveries.keys.assert().contains("dns", "static")
         StaticPeerDiscovery.open(PeerDiscoveryConfig.of("static")).use { runBlocking { it.targetsOf("a", "a") } }
             .assert().isEmpty()
+    }
+
+    /**
+     * An unreadable namespace file or `resolv.conf` logs a warning once naming the file and the failure instead of
+     * silently reading as absent or refusing startup; an absent file logs nothing (#8025).
+     */
+    @Test
+    fun `an unreadable namespace file or resolv conf should warn once naming the file and failure`(@TempDir dir: Path) {
+        val unreadableDir = Files.createDirectory(dir.resolve("unreadable-namespace"))
+        val badUtf8 = dir.resolve("bad-utf8-resolv.conf").apply {
+            writeBytes(byteArrayOf(0xFF.toByte(), 0xFE.toByte()))
+        }
+        val absent = dir.resolve("absent")
+
+        // Absent namespace file: silent, no warning.
+        warningsOf(DnsPeerDiscovery::class.java) {
+            DnsPeerDiscovery.namespaceOf(absent).assert().isNull()
+        }.assert().isEmpty()
+
+        // Unreadable namespace file (directory -> IOException): warns once, does not refuse open.
+        val namespaceWarnings = warningsOf(DnsPeerDiscovery::class.java) {
+            val targets = DnsPeerDiscovery(lookup = SrvLookup { emptyList() }, namespaceFile = unreadableDir)
+                .open(PeerDiscoveryConfig.of("dns")) as DnsPeerTargets
+            assertThrows<Misuse.State> { targets.nameOf("bank", "bank") }
+                .message.assert().contains("no namespace is known")
+        }
+        namespaceWarnings.assert().hasSize(1)
+        namespaceWarnings.single().assert().contains(unreadableDir.toString(), "IOException")
+
+        // Explicit wow.peer.dns.namespace bypasses reading the namespace file: no warning.
+        warningsOf(DnsPeerDiscovery::class.java) {
+            val targets = DnsPeerDiscovery(lookup = SrvLookup { emptyList() }, namespaceFile = unreadableDir)
+                .open(PeerDiscoveryConfig.of("dns", mapOf("namespace" to "payments"))) as DnsPeerTargets
+            targets.nameOf("bank").assert().isEqualTo("_internal._tcp.bank-cluster.payments.svc")
+        }.assert().isEmpty()
+
+        // Absent resolv.conf: silent, no warning.
+        warningsOf(JndiSrvLookup::class.java) {
+            JndiSrvLookup(absent).candidates("x").assert().containsExactly("x")
+        }.assert().isEmpty()
+
+        // Unreadable resolv.conf (directory -> IOException): warns exactly once despite setting both search and ndots.
+        val resolvDir = Files.createDirectory(dir.resolve("unreadable-resolv.conf"))
+        val resolvDirWarnings = warningsOf(JndiSrvLookup::class.java) {
+            JndiSrvLookup(resolvDir).candidates("x").assert().containsExactly("x")
+        }
+        resolvDirWarnings.assert().hasSize(1)
+        resolvDirWarnings.single().assert().contains(resolvDir.toString(), "IOException")
+
+        // Unreadable resolv.conf (malformed UTF-8 -> MalformedInputException): warns once naming file and failure.
+        val badUtf8Warnings = warningsOf(JndiSrvLookup::class.java) {
+            JndiSrvLookup(badUtf8).candidates("x").assert().containsExactly("x")
+        }
+        badUtf8Warnings.assert().hasSize(1)
+        badUtf8Warnings.single().assert().contains(badUtf8.toString(), "MalformedInputException")
+    }
+
+    private fun warningsOf(type: Class<*>, block: () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(type) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
     }
 }
