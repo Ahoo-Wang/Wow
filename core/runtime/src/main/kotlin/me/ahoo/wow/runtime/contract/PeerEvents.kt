@@ -21,6 +21,8 @@ import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.state.StateEventPayload
+import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The events of the contexts a service knows, decoded into their api classes: an event of a
@@ -62,7 +64,7 @@ class PeerEvents(
         }
     }.toMap()
 
-    private val classes = java.util.concurrent.ConcurrentHashMap<String, Class<*>?>()
+    private val classes = ConcurrentHashMap<String, Optional<Class<*>>>()
 
     /**
      * [events], a published stream's of the aggregate [type], each decoded into its api class or kept as a
@@ -98,7 +100,15 @@ class PeerEvents(
     }
 
     private fun classOf(binary: String): Class<*>? = classes.computeIfAbsent(binary) {
-        runCatching { Class.forName(binary, false, classLoader) }.getOrNull()
+        Optional.ofNullable(loadClass(binary))
+    }.orElse(null)
+
+    private fun loadClass(binary: String): Class<*>? = try {
+        Class.forName(binary, false, classLoader)
+    } catch (_: ClassNotFoundException) {
+        null
+    } catch (_: LinkageError) {
+        null
     }
 
     @InternalWowApi
