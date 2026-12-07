@@ -234,7 +234,7 @@ describe('API clients', () => {
             content: { 'text/event-stream': { schema: { type: 'string' } } },
           },
         }),
-      ).toBe('Promise<JsonServerSentEventStream<any>>');
+      ).toBe('Promise<JsonServerSentEventStream<unknown>>');
     });
   });
 

@@ -153,6 +153,34 @@ describe('a parameterized type', () => {
     expect(types.inlined('a.Node')).toBe(false);
   });
 
+  it('never inlines mutually recursive parameterized defs in namedReferences or refType', () => {
+    const even = 'a.Even(java.lang.String)';
+    const odd = 'a.Odd(java.lang.String)';
+    const wrapper = 'a.Wrapper(java.lang.String)';
+    const mutual = new SchemaTypes({
+      [even]: {
+        type: 'object',
+        properties: { next: { $ref: `#/$defs/${odd}` } },
+      },
+      [odd]: {
+        type: 'object',
+        properties: { prev: { $ref: `#/$defs/${even}` } },
+      },
+      [wrapper]: {
+        type: 'object',
+        properties: { head: { $ref: `#/$defs/${even}` } },
+      },
+    });
+    expect(mutual.inlined(even)).toBe(false);
+    expect(mutual.inlined(odd)).toBe(false);
+    expect(mutual.inlined(wrapper)).toBe(true);
+    mutual.name([even, odd], new Set());
+    expect([...mutual.namedReferences({ $ref: `#/$defs/${wrapper}` })]).toEqual(
+      [even],
+    );
+    expect(mutual.refType(wrapper, 'root')).toBe('{ head?: EvenOfString }');
+  });
+
   it('is named by its class, Of and its arguments, several joined by And and nested ones in their place', () => {
     const map = 'java.util.Map(java.lang.String,java.util.List(a.Item?))';
     const types = new SchemaTypes(defs);

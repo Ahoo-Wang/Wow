@@ -220,7 +220,7 @@ function returnTypeOf(
     case 'eventStream': {
       if (!returns.items) {
         return {
-          type: `Promise<JsonServerSentEventStream<any>>`,
+          type: `Promise<JsonServerSentEventStream<unknown>>`,
           metadata: STREAM_RESULT_EXTRACTOR_METADATA,
         };
       }
