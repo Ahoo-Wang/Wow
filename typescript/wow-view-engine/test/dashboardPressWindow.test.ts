@@ -138,7 +138,7 @@ interface Row {
   unit: AggregationDateUnitName;
   held: FilterValue;
   /** The bucket's first instant, as the panel's rows carry it. */
-  bucket: number;
+  bucket: number | string;
   pressed: boolean;
 }
 
@@ -184,6 +184,22 @@ const ROWS: Row[] = [
     held: january('2026-01-09T00:00', '2026-01-10T23:59'),
     // 00:00 on the 11th in Kiritimati.
     bucket: Date.UTC(2026, 0, 10, 10),
+    pressed: false,
+  },
+  {
+    name: 'a wall-clock date-histogram key at the start of a held window west of UTC (#8061)',
+    timeZone: LOS_ANGELES,
+    unit: DAY,
+    held: january('2026-01-01', '2026-01-10'),
+    bucket: '2026-01-01',
+    pressed: true,
+  },
+  {
+    name: 'a wall-clock date-histogram key after a held window west of UTC (#8061)',
+    timeZone: LOS_ANGELES,
+    unit: DAY,
+    held: january('2026-01-01', '2026-01-10'),
+    bucket: '2026-01-11',
     pressed: false,
   },
 ];
