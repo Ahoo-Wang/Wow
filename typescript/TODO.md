@@ -6,8 +6,6 @@
 - 做完就**删掉**这一条，不打勾、不留归档。历史在 git 里。
 - 视图引擎与视图存储的 TODO 在 [wow-view-engine/docs/design/todo.md](wow-view-engine/docs/design/todo.md)；服务端（Kotlin）的在 [路线图](../documentation/designs/roadmap.md) §6。
 
-2026-10-20 对照 V10 复核：此前唯一的一条（X-3，`wow-generator` 生成的 `JsonServerSentEventStream<any>`）落在从 OpenAPI 生成 9.x 客户端的路径上（`src/emitters/apiClients.ts`），这条路径随 9.x 的 TypeScript 清理离开 Wow 10，已删去。
-
 ## 以后
 
 ### 源码注释不引用设计编号

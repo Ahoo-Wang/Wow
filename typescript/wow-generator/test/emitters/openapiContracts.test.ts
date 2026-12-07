@@ -90,7 +90,7 @@ describe('OpenAPI contracts the generated code keeps', () => {
     ['*/*', 'Promise<string>', '{resultExtractor:ResultExtractors.Text}'],
     [
       'text/event-stream',
-      'Promise<JsonServerSentEventStream<any>>',
+      'Promise<JsonServerSentEventStream<unknown>>',
       '{headers:{Accept:ContentTypeValues.TEXT_EVENT_STREAM},resultExtractor:JsonEventStreamResultExtractor,}',
     ],
   ])(

@@ -2,7 +2,7 @@
   "version": 1,
   "files": {
     "assistantsApiClient.ts": "61a018549f1e6b8c482b24c736f97a4b521aff08b4a1db948201e6accb883ed0",
-    "audioApiClient.ts": "a09aa8c84290e5667305893e1abde1198befde4d97b4e46fb1e55fe064481716",
+    "audioApiClient.ts": "8c4c070eeaaf33c07d806347ed2463a7bafba266a11521f1835d0ed2efebaa68",
     "auditLogsApiClient.ts": "7fd88961e066fa936d3c6ad6df8eeea1ece01c51dbdc585b5eed5a3990309b4f",
     "batchApiClient.ts": "db33b7b0d343735b794de85003487f4da3b68c20238b836397f91ccd2730638e",
     "certificatesApiClient.ts": "56b8258cb04a95c09a23afb72140d86e4a8fbda4943bb0b10e98d3383d610a88",
