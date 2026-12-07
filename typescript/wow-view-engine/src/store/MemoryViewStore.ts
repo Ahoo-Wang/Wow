@@ -28,6 +28,7 @@ import {
   checkSeeds,
   configRefusal,
   definitionRefusal,
+  isConfigObject,
   nextRevision,
   preferencesRefusal,
   preferencesRevisionRefusal,
@@ -519,7 +520,12 @@ export class MemoryViewStore implements ViewStore {
       const everyones =
         instance.scope === 'shared' ||
         (isSystemScope(instance.scope) && instance.stored === true);
-      if (config.kind !== 'dashboard' || !everyones || instance.id === id)
+      if (
+        !isConfigObject(config) ||
+        config.kind !== 'dashboard' ||
+        !everyones ||
+        instance.id === id
+      )
         continue;
       const panels: unknown = config.panels;
       if (Array.isArray(panels) && panels.some(panel => shows(panel, id)))
