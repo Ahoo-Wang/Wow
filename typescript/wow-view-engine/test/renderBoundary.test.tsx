@@ -36,8 +36,10 @@ import {
   zhCN,
 } from '../src/ui/index.js';
 import type { RenderFailure } from '../src/ui/index.js';
+import type * as AnalysisChartModule from '../src/ui/analysis/AnalysisChart.js';
 import type * as Panels from '../src/ui/dashboard/DashboardPanels.js';
 import {
+  analysisConfig,
   dashboardConfig,
   ordersDefinition,
   overviewDefinition,
@@ -64,6 +66,20 @@ vi.mock('../src/ui/dashboard/DashboardPanels.js', async importOriginal => {
       )
         throw new Error('markdown exploded');
       return createElement(original.ContentPanel, props);
+    },
+  };
+});
+
+vi.mock('../src/ui/analysis/AnalysisChart.js', async importOriginal => {
+  const original = await importOriginal<typeof AnalysisChartModule>();
+  return {
+    ...original,
+    AnalysisChart(props: Parameters<typeof original.AnalysisChart>[0]) {
+      if (props.spec?.type === 'line') throw new Error('line chart exploded');
+      return createElement('div', {
+        'data-slot': 'drawn-chart',
+        'data-chart': props.spec?.type ?? 'bar',
+      });
     },
   };
 });
@@ -531,6 +547,141 @@ describe('the dashboard panel boundaries', () => {
       expect(
         screen.getByRole('img', { name: 'Floor plan' }).getAttribute('src'),
       ).toBe('https://example.com/found.png');
+    });
+  });
+
+  /**
+   * A view panel whose chart threw keeps the same child runtime when its
+   * chart or layout changes (`ChildRuntimes.sync`), so its boundary resets
+   * on the child draft's presentation members (#8111), and never on board
+   * re-renders or re-runs.
+   */
+  describe('a view panel whose chart threw (#8111)', () => {
+    async function openChartPanel() {
+      const store = new MemoryViewStore({ instances: [] });
+      const engine = new ViewEngine({
+        resources: resourcesOf([ordersDefinition(), overviewDefinition()], () =>
+          testSource({
+            aggregate: vi.fn(() =>
+              Promise.resolve([
+                { warehouse: 'CN', orders: 12 },
+                { warehouse: 'US', orders: 3 },
+              ]),
+            ),
+          }),
+        ),
+        store,
+        environment: testEnvironment().environment,
+      });
+      const instance = await store.create(
+        {
+          definitionId: 'overview',
+          title: 'Overview',
+          scope: 'personal',
+          config: dashboardConfig({
+            panels: [
+              {
+                id: 'chart-panel',
+                kind: 'view',
+                owned: {
+                  definitionId: 'orders',
+                  config: analysisConfig({
+                    layout: 'chart',
+                    chart: {
+                      type: 'line',
+                      cartesian: {
+                        x: 'warehouse',
+                        series: [{ metric: 'orders' }],
+                      },
+                    },
+                  }),
+                },
+                bindings: [],
+                layout: { x: 0, y: 0, w: 6, h: 4 },
+              },
+            ],
+          }),
+        },
+        { requestId: 'r' },
+      );
+      const runtime = (await engine.open(instance.id)) as DashboardRuntime;
+      const hook = renderHook(() => useDashboard(runtime));
+      await waitFor(() =>
+        expect(
+          hook.result.current.panels[0]?.runtime?.getSnapshot().result,
+        ).toBeTruthy(),
+      );
+      const failures: RenderFailure[] = [];
+      const grid = () => (
+        <ViewSurface>
+          <DashboardGrid
+            dashboard={hook.result.current}
+            onRenderFailure={f => failures.push(f)}
+          />
+        </ViewSurface>
+      );
+      const view = render(grid());
+      const redraw = () => view.rerender(grid());
+      const childId = hook.result.current.panels[0]?.runtime?.id;
+      expect(childId).toBeTruthy();
+      expect(screen.getByRole('alert').getAttribute('data-boundary')).toBe(
+        'panel',
+      );
+      expect(failures).toHaveLength(1);
+      return { runtime, hook, failures, redraw, childId };
+    }
+
+    it('draws afresh on the same child runtime when its chart changes, and does not re-throw on re-render or refresh', async () => {
+      const { runtime, hook, failures, redraw, childId } =
+        await openChartPanel();
+
+      // Re-rendering, moving, renaming or refreshing keeps the fallback without drawing again.
+      redraw();
+      act(() => runtime.setBuilding(true));
+      redraw();
+      act(() => runtime.place('chart-panel', { x: 6, y: 0, w: 6, h: 4 }));
+      redraw();
+      act(() => runtime.renamePanel('chart-panel', 'By warehouse'));
+      redraw();
+      await act(async () => {
+        runtime.refresh();
+        await Promise.resolve();
+      });
+      redraw();
+      expect(screen.getByRole('alert')).toBeTruthy();
+      expect(failures).toHaveLength(1);
+
+      // Switching the chart keeps the same child runtime and clears the caught failure.
+      act(() =>
+        runtime.setPresentation('chart-panel', {
+          chart: {
+            type: 'bar',
+            cartesian: { x: 'warehouse', series: [{ metric: 'orders' }] },
+          },
+        }),
+      );
+      redraw();
+      expect(hook.result.current.panels[0]?.runtime?.id).toBe(childId);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(
+        document
+          .querySelector('[data-slot="drawn-chart"]')
+          ?.getAttribute('data-chart'),
+      ).toBe('bar');
+      expect(failures).toHaveLength(1);
+    });
+
+    it('draws afresh on the same child runtime when switched from chart to table', async () => {
+      const { runtime, hook, failures, redraw, childId } =
+        await openChartPanel();
+
+      act(() => runtime.setBuilding(true));
+      act(() => runtime.setPresentation('chart-panel', { layout: 'table' }));
+      redraw();
+      expect(hook.result.current.panels[0]?.runtime?.id).toBe(childId);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('table')).toBeTruthy();
+      expect(failures).toHaveLength(1);
     });
   });
 });

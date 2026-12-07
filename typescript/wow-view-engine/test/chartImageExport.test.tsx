@@ -193,6 +193,80 @@ describe('the chart as a picture', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
+  it('clears the picture failure line when another analysis view is opened (#8110)', async () => {
+    downloads();
+    class Refused {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_url: string) {
+        queueMicrotask(() => this.onerror?.());
+      }
+    }
+    vi.stubGlobal('Image', Refused);
+    const engine = new ViewEngine({
+      resources: resourcesOf(
+        [
+          ordersDefinition({
+            analysis: {
+              count: true,
+              fields: [
+                {
+                  field: 'warehouse',
+                  groups: [AggregationGroupType.TERMS],
+                  functions: [],
+                },
+              ],
+            },
+          }),
+        ],
+        () =>
+          testSource({ aggregate: vi.fn(() => Promise.resolve([...ROWS])) }),
+      ),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'orders-1',
+            definitionId: 'orders',
+            title: 'By warehouse',
+            scope: 'personal',
+            revision: '1',
+            config: chartConfig(),
+          },
+          {
+            id: 'orders-2',
+            definitionId: 'orders',
+            title: 'Second chart',
+            scope: 'personal',
+            revision: '1',
+            config: chartConfig(),
+          },
+        ],
+      }),
+    });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="orders-1"
+        viewKinds={['analysis']}
+        defaultSidebarOpen
+      />,
+    );
+    await screen.findByRole('img', { name: /Record count by Warehouse/ });
+    const menu = await exportMenu(user);
+    await user.click(
+      within(menu).getByRole('menuitem', { name: 'Export image (PNG)' }),
+    );
+    const failed = await screen.findByRole('alert');
+    expect(failed.textContent).toContain('The image could not be made.');
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Second chart' }),
+    );
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
   it('keeps the plain button over a table: there is no picture to take', async () => {
     const { user } = show(analysisConfig());
     const button = await screen.findByRole('button', { name: 'Export' });

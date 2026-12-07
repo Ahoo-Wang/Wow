@@ -44,7 +44,15 @@ export function useDatasetWording(
   permissions: ViewPermissions | null,
 ): ManagedWording | undefined {
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<unknown>(undefined);
+  const [error, setError] = useState<{
+    definitionId: string;
+    value: unknown;
+  } | null>(null);
+  const [subject, setSubject] = useState(definitionId);
+  if (subject !== definitionId) {
+    setSubject(definitionId);
+    setError(null);
+  }
   const [, setSaved] = useState(0);
   const editor =
     permissions?.editDatasetWording === true
@@ -55,13 +63,13 @@ export function useDatasetWording(
       const current = engine.wordingOf(definitionId);
       if (!current) return false;
       setSaving(true);
-      setError(undefined);
+      setError(null);
       try {
         await current.save(wording, { requestId: newRequestId() });
         setSaved(count => count + 1);
         return true;
       } catch (thrown) {
-        setError(thrown);
+        setError({ definitionId, value: thrown });
         return false;
       } finally {
         setSaving(false);
@@ -69,5 +77,15 @@ export function useDatasetWording(
     },
     [engine, definitionId],
   );
-  return editor ? { editor, save, saving, error } : undefined;
+  return editor
+    ? {
+        editor,
+        save,
+        saving,
+        error:
+          error && error.definitionId === definitionId
+            ? error.value
+            : undefined,
+      }
+    : undefined;
 }
