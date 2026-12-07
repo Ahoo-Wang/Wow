@@ -14,7 +14,6 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.UnwrittenReads.KeptAtMain
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.COMMAND_BODY
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.WOW_JSON
@@ -25,9 +24,7 @@ import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
-import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.databind.DatabindException
 import tools.jackson.databind.json.JsonMapper
 
@@ -319,110 +316,89 @@ class UnwrittenReadsModelTest {
          * Step 4's rows: where a mechanism keeps `main`'s answer ([UnwrittenReads.KeptAtMain]), the model's answer
          * there. Each mechanism deleted, its rows take these answers, and every other row keeps its own.
          */
-        private val STEP_4: Map<KeptAtMain, List<Row>> = mapOf(
-            // A property's own `@JsonIgnoreProperties` drops at its position a value the reader reads. Not `plain`'s
-            // `WmPlainA`: checked first below `written`, a serializer of its own, which `DECLARED_VALUES` walks as its
-            // declared type, as `main` did.
-            KeptAtMain.CLASS_WRITES to listOf(
-                Row(
-                    WmContexts::class.java,
-                    WOW_JSON,
-                    main = emptyList(),
-                    now = listOf(
-                        "opens[].b, a constructor parameter of WmOpenTwo",
-                        "maybe.b, a constructor parameter of WmTwo",
-                    ),
-                ),
-                // Walked as the position writes, not below the value it leaves out; on a command the body is the class's,
-                // so nothing is found there (for step 4).
-                Row(UrHoldsIgnoredAt::class.java, COMMAND_BODY, emptyList(), emptyList()),
-                Row(
-                    UrHoldsIgnoredAt::class.java,
-                    WOW_JSON,
-                    emptyList(),
-                    listOf("inner.knock, a constructor parameter of UrIgnoredInner")
-                ),
-                // The same of a class with a type argument, whose own object its model holds under its bound type.
-                Row(UrHoldsIgnoredBoxAt::class.java, COMMAND_BODY, emptyList(), emptyList()),
-                Row(
-                    UrHoldsIgnoredBoxAt::class.java,
-                    WOW_JSON,
-                    emptyList(),
-                    listOf("inner.knock, a constructor parameter of UrIgnoredBox")
-                ),
-                Row(UrHoldsWrittenAsSuper::class.java, COMMAND_BODY, emptyList(), emptyList()),
-                Row(
-                    UrHoldsWrittenAsSuper::class.java,
-                    WOW_JSON,
-                    emptyList(),
-                    listOf("card.knock, a constructor parameter of UrKnockingCard")
+        private val STEP_4: List<Row> = listOf(
+            Row(
+                WmContexts::class.java,
+                WOW_JSON,
+                main = emptyList(),
+                now = listOf(
+                    "opens[].b, a constructor parameter of WmOpenTwo",
+                    "maybe.b, a constructor parameter of WmTwo",
+                    "plain<WmPlainA>.a, a constructor parameter of WmPlainA",
                 ),
             ),
-            // The body writes `knock`, and `Knock` reads a parameter no getter writes.
-            KeptAtMain.BODY_ONLY_VALUES to listOf(
-                Row(UrBehindWriteOnly::class.java, COMMAND_BODY, emptyList(), listOf("knock.pin, $KNOCK")),
-                // Unwrapped in place: the walk names it under its own name, not in its owner's place (for step 4).
-                Row(WoUnwrappedWriteOnly::class.java, COMMAND_BODY, emptyList(), listOf("knock.pin, $KNOCK")),
+            Row(UrHoldsIgnoredAt::class.java, COMMAND_BODY, emptyList(), listOf("inner.knock.pin, $KNOCK")),
+            Row(
+                UrHoldsIgnoredAt::class.java,
+                WOW_JSON,
+                emptyList(),
+                listOf("inner.knock, a constructor parameter of UrIgnoredInner")
             ),
-            // `Knock`'s properties are written in place, and its parameter `pin` by none.
-            KeptAtMain.UNWRAPPED_OBJECTS to Writer.entries.map {
-                Row(UrUnwrapped::class.java, it, emptyList(), listOf("pin, $KNOCK"))
-            },
-            // Below an `Iterable`, which the model cannot describe: step 4 refuses the node itself.
-            KeptAtMain.UNKNOWN_ARGUMENTS to Writer.entries.flatMap {
-                listOf(
-                    Row(UrIterable::class.java, it, listOf("knocks.pin, $KNOCK"), emptyList()),
-                    Row(UrIterableBoxes::class.java, it, listOf("knocks.value.pin, $KNOCK"), emptyList()),
-                )
-            },
-            // What the class read beyond the declared type's own declaration reads, which the writer leaves out.
-            KeptAtMain.OWN_DECLARATIONS to listOf(
-                Row(UrHoldsReadAsSecret::class.java, WOW_JSON, emptyList(), listOf("held.secret, a constructor parameter of UrReadAsSecretImpl")),
-            ) + STATIC_HELD.flatMap { (type, path) ->
-                // `WoHeld` written as itself and read as `WoCard`: the body writes nothing of it, Wow's JSON no `number`.
-                listOf(
-                    Row(type, COMMAND_BODY, emptyList(), listOf("$path.holder, $CARD", "$path.number, $CARD")),
-                    Row(type, WOW_JSON, emptyList(), listOf("$path.number, $CARD")),
-                )
-            } + Writer.entries.flatMap {
-                listOf(
-                    Row(UrHoldsNarrowed::class.java, it, emptyList(), listOf("held.extra, a constructor parameter of UrNarrowedSub")),
-                    Row(UrBag::class.java, it, emptyList(), listOf("the entries the @JsonAnySetter of UrBag\$Builder reads")),
-                    Row(UrHoldsBuiltAs::class.java, it, emptyList(), listOf("held.extra, a property of its builder UrBuiltSub\$Builder")),
-                    Row(UrHoldsBagAs::class.java, it, emptyList(), listOf("held, the entries the @JsonAnySetter of UrBagSub reads")),
-                    Row(UrTwiceHeldKnock::class.java, it, emptyList(), listOf("a.knock.pin, $KNOCK")),
-                )
-            } + listOf(
-                Row(UrTwiceHeld::class.java, WOW_JSON, emptyList(), listOf("a.secret, $SECRET", "b.secret, $SECRET")),
-                Row(UrStaticKnock::class.java, COMMAND_BODY, emptyList(), listOf("held.knock, $KNOCK_CARD", "held.number, $KNOCK_CARD", "held.knock.pin, $KNOCK")),
-                Row(UrStaticKnock::class.java, WOW_JSON, emptyList(), listOf("held.number, $KNOCK_CARD", "held.knock.pin, $KNOCK")),
-                // `UrBuiltFace` written as itself and read as `UrBuiltCard`, which its builder builds.
-                Row(UrStaticBuilt::class.java, COMMAND_BODY, emptyList(), listOf("held.note, $BUILT_CARD", "held.extra, $BUILT_CARD")),
-                Row(UrStaticBuilt::class.java, WOW_JSON, emptyList(), listOf("held.extra, $BUILT_CARD")),
+            Row(UrHoldsIgnoredBoxAt::class.java, COMMAND_BODY, emptyList(), listOf("inner.knock.pin, $KNOCK")),
+            Row(
+                UrHoldsIgnoredBoxAt::class.java,
+                WOW_JSON,
+                emptyList(),
+                listOf("inner.knock, a constructor parameter of UrIgnoredBox")
             ),
-            // A subtype only a supertype's `@JsonSubTypes` lists, which reads a write-only value.
-            KeptAtMain.OWN_SUBTYPES to listOf(
-                Row(UrPaid::class.java, WOW_JSON, emptyList(), listOf("card<UrVisa>.cvv, a constructor parameter of UrVisa")),
+            Row(UrHoldsWrittenAsSuper::class.java, COMMAND_BODY, emptyList(), listOf("card.knock.pin, $KNOCK")),
+            Row(
+                UrHoldsWrittenAsSuper::class.java,
+                WOW_JSON,
+                emptyList(),
+                listOf("card.knock, a constructor parameter of UrKnockingCard")
             ),
-            // A `@JsonValue` returning a bean, a getter's converter writing a `Knock` as a map, a bean as a map's
-            // key, and a class literal over a `Knock`, whose `Knock` reads a parameter no getter writes: nothing below.
-            KeptAtMain.DECLARED_VALUES to Writer.entries.flatMap {
-                listOf(
-                    Row(UrValued::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
-                    Row(UrHoldsValued::class.java, it, listOf("valued.knock.pin, $KNOCK"), emptyList()),
-                    Row(UrHoldsConverted::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
-                    Row(UrKeyed::class.java, it, listOf("byKnock{key}.pin, $KNOCK"), emptyList()),
-                    Row(UrClassOf::class.java, it, listOf("type.pin, $KNOCK"), emptyList()),
-                )
-            },
-            // A concrete class with no type id listing a subtype whose class holds a `Knock`: not walked.
-            KeptAtMain.UNTYPED_SUBTYPES to Writer.entries.flatMap {
-                listOf(
-                    Row(UrListedParent::class.java, it, listOf("<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
-                    Row(UrHoldsListedParent::class.java, it, listOf("held<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
-                )
-            },
-        )
+            Row(
+                WgLoop::class.java,
+                WOW_JSON,
+                emptyList(),
+                listOf("self.next, a constructor parameter of WgLoop", "self.self.next, a constructor parameter of WgLoop"),
+            ),
+            Row(WmTree::class.java, WOW_JSON, emptyList(), listOf("children[].name, a constructor parameter of WmTree")),
+            Row(WmTwice::class.java, WOW_JSON, emptyList(), listOf("trimmed.b, a constructor parameter of WmTwo")),
+            Row(UrBehindWriteOnly::class.java, COMMAND_BODY, emptyList(), listOf("knock.pin, $KNOCK")),
+            Row(WoUnwrappedWriteOnly::class.java, COMMAND_BODY, emptyList(), listOf("knock.pin, $KNOCK")),
+            Row(WoUnwrappedWriteOnly::class.java, WOW_JSON, emptyList(), listOf("knock, a constructor parameter of WoUnwrappedWriteOnly")),
+        ) + Writer.entries.map {
+            Row(UrUnwrapped::class.java, it, emptyList(), listOf("pin, $KNOCK"))
+        } + Writer.entries.flatMap {
+            listOf(
+                Row(UrIterable::class.java, it, listOf("knocks.pin, $KNOCK"), listOf("knocks[].pin, $KNOCK")),
+                Row(UrIterableBoxes::class.java, it, listOf("knocks.value.pin, $KNOCK"), listOf("knocks[].value.pin, $KNOCK")),
+            )
+        } + listOf(
+            Row(UrHoldsReadAsSecret::class.java, WOW_JSON, emptyList(), listOf("held.secret, a constructor parameter of UrReadAsSecretImpl")),
+        ) + STATIC_HELD.flatMap { (type, path) ->
+            listOf(
+                Row(type, COMMAND_BODY, emptyList(), listOf("$path.holder, $CARD", "$path.number, $CARD")),
+                Row(type, WOW_JSON, emptyList(), listOf("$path.number, $CARD")),
+            )
+        } + Writer.entries.flatMap {
+            listOf(
+                Row(UrHoldsNarrowed::class.java, it, emptyList(), listOf("held.extra, a constructor parameter of UrNarrowedSub")),
+                Row(UrBag::class.java, it, emptyList(), listOf("the entries the @JsonAnySetter of UrBag\$Builder reads")),
+                Row(UrHoldsBuiltAs::class.java, it, emptyList(), listOf("held.extra, a property of its builder UrBuiltSub\$Builder")),
+                Row(UrHoldsBagAs::class.java, it, emptyList(), listOf("held, the entries the @JsonAnySetter of UrBagSub reads")),
+                Row(UrTwiceHeldKnock::class.java, it, emptyList(), listOf("a.knock.pin, $KNOCK")),
+            )
+        } + listOf(
+            Row(UrTwiceHeld::class.java, WOW_JSON, emptyList(), listOf("a.secret, $SECRET")),
+            Row(UrStaticKnock::class.java, COMMAND_BODY, emptyList(), listOf("held.knock, $KNOCK_CARD", "held.number, $KNOCK_CARD", "held.knock.pin, $KNOCK")),
+            Row(UrStaticKnock::class.java, WOW_JSON, emptyList(), listOf("held.number, $KNOCK_CARD", "held.knock.pin, $KNOCK")),
+            Row(UrStaticBuilt::class.java, COMMAND_BODY, emptyList(), listOf("held.note, $BUILT_CARD", "held.extra, $BUILT_CARD")),
+            Row(UrStaticBuilt::class.java, WOW_JSON, emptyList(), listOf("held.extra, $BUILT_CARD")),
+            Row(UrPaid::class.java, WOW_JSON, emptyList(), listOf("card<UrVisa>.cvv, a constructor parameter of UrVisa")),
+        ) + Writer.entries.flatMap {
+            listOf(
+                Row(UrValued::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
+                Row(UrHoldsValued::class.java, it, listOf("valued.knock.pin, $KNOCK"), emptyList()),
+                Row(UrHoldsConverted::class.java, it, listOf("knock.pin, $KNOCK"), emptyList()),
+                Row(UrKeyed::class.java, it, listOf("byKnock{key}.pin, $KNOCK"), emptyList()),
+                Row(UrClassOf::class.java, it, listOf("type.pin, $KNOCK"), emptyList()),
+                Row(UrListedParent::class.java, it, listOf("<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
+                Row(UrHoldsListedParent::class.java, it, listOf("held<UrListedLeaf>.knock.pin, $KNOCK"), emptyList()),
+            )
+        }
 
         /**
          * Rows that pass now where `main` refused, which no mechanism keeps and step 4 refuses: Jackson fails every read
@@ -455,26 +431,18 @@ class UnwrittenReadsModelTest {
             return nothing.flatMap { type -> Writer.entries.map { Row(type, it, emptyList()) } } + answered + unanswered
         }
 
-        /** [row]'s fixture's answer on its writer, with [kept] keeping `main`'s, without the package. */
-        internal fun answer(row: Row, kept: Set<KeptAtMain>, models: WrittenModels): List<String> =
-            UnwrittenReads.problems("x", row.type, row.writer, models, kept).map { it.what.replace(PACKAGE, "") }
+        /** [row]'s fixture's answer on its writer, without the package. */
+        internal fun answer(row: Row, models: WrittenModels): List<String> =
+            UnwrittenReads.problems("x", row.type, row.writer, models).map { it.what.replace(PACKAGE, "") }
 
-        /**
-         * Each mechanism deleted: the rows of [table] that do not take [step4]'s answer where it lists one, else their
-         * own; and each of [step4]'s rows that pins nothing, its answer the row's own.
-         */
-        internal fun deletedDiffers(table: List<Row>, step4: Map<KeptAtMain, List<Row>>): List<String> {
+        /** Checks every row of [table] against its Step 4 answer ([step4] overriding [Row.now] where listed). */
+        internal fun step4Differs(table: List<Row>, step4: List<Row>): List<String> {
             val models = WrittenModels()
-            return KeptAtMain.entries.flatMap { deleted ->
-                table.mapNotNull { row ->
-                    val expected = step4[deleted].orEmpty().firstOrNull { it.type == row.type && it.writer == row.writer }
-                        ?.now ?: row.now
-                    val actual = answer(row, KeptAtMain.entries.toSet() - deleted, models)
-                    if (actual == expected) null else "$deleted $row: $actual, expected $expected"
-                }
-            } + step4.values.flatten().mapNotNull { step ->
-                val row = table.single { it.type == step.type && it.writer == step.writer }
-                if (row.now == step.now) "$row pins nothing: ${step.now}" else null
+            val byKey = step4.associateBy { it.type to it.writer }
+            return table.mapNotNull { row ->
+                val expected = byKey[row.type to row.writer]?.now ?: row.now
+                val actual = answer(row, models)
+                if (actual == expected) null else "$row: $actual, expected $expected"
             }
         }
 
@@ -486,10 +454,9 @@ class UnwrittenReadsModelTest {
             CommandBodyJson::class.java.getDeclaredField("mapper").apply { isAccessible = true }.get(null) as JsonMapper
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("rows")
-    internal fun `each fixture's answer is main's, or the one listed where it changed`(row: Row) {
-        answer(row, KeptAtMain.entries.toSet(), WrittenModels()).assert().isEqualTo(row.now)
+    @Test
+    fun `each fixture takes its step-4 WrittenModel answer`() {
+        step4Differs(rows().map { it.get()[0] as Row }, STEP_4).assert().isEmpty()
     }
 
     @Test
@@ -539,11 +506,6 @@ class UnwrittenReadsModelTest {
             }
         }
         differ.assert().isEmpty()
-    }
-
-    @Test
-    fun `each mechanism that keeps main's answer, deleted, changes its own rows to the model's answer and no other`() {
-        deletedDiffers(rows().map { it.get()[0] as Row }, STEP_4).assert().isEmpty()
     }
 
     @Test

@@ -118,6 +118,10 @@ class JacksonAnyGetterState(val id: String) {
     @get:JsonAnyGetter
     val extras: Map<String, Int> = mapOf("count" to 1)
     var seen: Int = 0
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 class JacksonAnyFieldState(val id: String) {
@@ -137,6 +141,10 @@ class JacksonNamedAnyState(val id: String) {
 
     @JsonAnyGetter
     fun seen(): Map<String, Any?> = mapOf("count" to 1)
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 // A state and the constants the compiler would have generated for it by a reading that lets an ignored setter through.

@@ -21,7 +21,6 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
-import me.ahoo.wow.manifest.tools.UnwrittenReads.KeptAtMain
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
@@ -316,7 +315,6 @@ class WrittenModelFidelityTest {
             FuUnwrappedOwner::class.java,
             Writer.WOW_JSON,
             WrittenModels(),
-            KeptAtMain.entries.toSet() - KeptAtMain.OWN_DECLARATIONS,
         ).assert().isEmpty()
 
         // Prefixed unwrapped abstract property prefixes branch property names, and recursive unwrapped hierarchies terminate.

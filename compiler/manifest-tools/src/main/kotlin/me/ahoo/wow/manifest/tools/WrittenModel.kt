@@ -125,12 +125,22 @@ internal sealed interface WrittenNode {
         val properties: List<Property>,
         val open: Open?,
         val anySetter: Class<*>?,
-        val readsProperties: Boolean,
+        val readerKind: ReaderKind,
         val shapes: Set<Shape>,
     ) : WrittenNode {
+        /** Whether its reader reads it property by property (false for delegating/scalar/custom/unreadable). */
+        val readsProperties: Boolean get() = readerKind == ReaderKind.PROPERTIES
+
         /** The property written or read under [name]; null for none. */
         fun property(name: String): Property? = properties.firstOrNull { it.name == name }
     }
+
+    /**
+     * How the reader reads a bean written as an [Object]: property by property ([PROPERTIES]), via a delegating or
+     * scalar-only creator ([DELEGATING]), via a custom deserializer or converter ([CUSTOM]), or not at all because
+     * Jackson refuses to build a deserializer for it ([UNREADABLE]).
+     */
+    enum class ReaderKind { PROPERTIES, DELEGATING, CUSTOM, UNREADABLE }
 
     /**
      * A property of an [Object]: the [name] it is written under (read under, when it is not written), Jackson's

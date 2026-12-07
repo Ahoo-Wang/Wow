@@ -491,9 +491,9 @@ class WrittenModelTest {
                     "custom [INCLUSION]" to WrittenNode.Suppressed.CUSTOM,
                 ),
             )
-        WrittenModel.of(WmIterables::class.java).let { it.objectOf(it.root)!! }.properties
-            .map { (it.node as WrittenNode.Unknown).reason }.assert()
-            .containsOnly("no row classes its serializer")
+        WrittenModel.of(WmIterables::class.java).let { it.objectOf(it.root)!! }.properties.map {
+            (it.node as? WrittenNode.Array)?.element?.type?.rawClass ?: (it.node as WrittenNode.Unknown).reason
+        }.assert().containsExactly(String::class.java, "no row classes its serializer")
         (WrittenModel.of(WmSelfWritten::class.java).root as WrittenNode.Declared).why.assert()
             .isEqualTo("it serializes itself (JacksonSerializable)")
         props(WmUnwrappedField::class.java).assert()

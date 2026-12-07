@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
@@ -337,6 +338,10 @@ class VsWordKindReference(val sku: String, val v: Optional<VsWordKind>)
 class VsWordKindExtras(val sku: String) {
     @get:JsonAnyGetter
     val extras: Map<String, VsWordKind> get() = mapOf("a" to VsWordKind.ONE)
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 // VsValuedBeside

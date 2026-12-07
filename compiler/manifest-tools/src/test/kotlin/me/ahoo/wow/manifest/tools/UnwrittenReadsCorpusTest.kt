@@ -14,15 +14,12 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.UnwrittenReads.KeptAtMain
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.COMMAND_BODY
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer.WOW_JSON
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Row
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
-import org.junit.jupiter.params.provider.MethodSource
 
 /**
  * [UnwrittenReads] on the comparison corpus (`UnwrittenReadsCorpusFixtures.kt`) answers as `main` did, or as listed
@@ -157,33 +154,43 @@ class UnwrittenReadsCorpusTest {
             )
         }
 
-        /** Step 4's rows: where a mechanism keeps `main`'s answer, the model's answer there. */
-        private val STEP_4: Map<KeptAtMain, List<Row>> = mapOf(
-            KeptAtMain.OWN_DECLARATIONS to Writer.entries.map {
+        /** Step 4's rows: the model's answer on each fixture. */
+        private val STEP_4: List<Row> = Writer.entries.map {
+            Row(
+                UcHoldsAs::class.java,
+                it,
+                emptyList(),
+                listOf(
+                    "held.code, a field of UcAsBase",
+                    "held.mark, a field of UcAsSub",
+                    "held.pin, a setter of UcAsBase",
+                    "held.tag, a setter of UcAsSub",
+                ),
+            )
+        } + Writer.entries.flatMap {
+            listOf(
+                Row(UcHoldsUnwrappedSetter::class.java, it, emptyList(), listOf("pin, a setter of UcUnwrappedSetter")),
+                Row(UcHoldsUnwrappedField::class.java, it, emptyList(), listOf("code, a field of UcUnwrappedField")),
                 Row(
-                    UcHoldsAs::class.java,
+                    UcHoldsUnwrappedBuilt::class.java,
                     it,
                     emptyList(),
-                    listOf(
-                        "held.code, a field of UcAsBase",
-                        "held.mark, a field of UcAsSub",
-                        "held.pin, a setter of UcAsBase",
-                        "held.tag, a setter of UcAsSub",
-                    ),
-                )
-            },
-            KeptAtMain.UNWRAPPED_OBJECTS to Writer.entries.flatMap {
-                listOf(
-                    Row(UcHoldsUnwrappedSetter::class.java, it, emptyList(), listOf("pin, a setter of UcUnwrappedSetter")),
-                    Row(UcHoldsUnwrappedField::class.java, it, emptyList(), listOf("code, a field of UcUnwrappedField")),
-                    Row(
-                        UcHoldsUnwrappedBuilt::class.java,
-                        it,
-                        emptyList(),
-                        listOf("pin, a property of its builder UcUnwrappedBuilt\$Builder"),
-                    ),
-                )
-            },
+                    listOf("pin, a property of its builder UcUnwrappedBuilt\$Builder"),
+                ),
+                Row(
+                    UcHoldsUnwrappedBag::class.java,
+                    it,
+                    emptyList(),
+                    listOf("the entries the @JsonAnySetter of UcUnwrappedBag reads"),
+                ),
+            )
+        } + listOf(
+            Row(
+                UcHoldsUnwrappedWriteOnly::class.java,
+                WOW_JSON,
+                emptyList(),
+                listOf("knock, a constructor parameter of WoUnwrappedWriteOnly"),
+            ),
         )
 
         /** What each kind of reader of [prefix]'s subtypes reads and no getter writes, under its subtype's name. */
@@ -199,14 +206,8 @@ class UnwrittenReadsCorpusTest {
         fun rows(): List<Arguments> = UnwrittenReadsModelTest.table(NOTHING, SAME + CHANGED).map { Arguments.of(it) }
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("rows")
-    internal fun `each holder's answer is main's, or the one listed where it changed`(row: Row) {
-        UnwrittenReadsModelTest.answer(row, KeptAtMain.entries.toSet(), WrittenModels()).assert().isEqualTo(row.now)
-    }
-
     @Test
-    fun `each mechanism that keeps main's answer, deleted, changes its own rows to the model's answer and no other`() {
-        UnwrittenReadsModelTest.deletedDiffers(rows().map { it.get()[0] as Row }, STEP_4).assert().isEmpty()
+    fun `each holder takes its step-4 WrittenModel answer`() {
+        UnwrittenReadsModelTest.step4Differs(rows().map { it.get()[0] as Row }, STEP_4).assert().isEmpty()
     }
 }

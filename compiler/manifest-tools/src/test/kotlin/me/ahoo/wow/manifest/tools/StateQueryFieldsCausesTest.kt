@@ -256,6 +256,9 @@ class StateQueryFieldsCausesTest {
             "me.ahoo.wow.manifest.tools.CausesState#pinned" to """{"type":"string"}""",
             "me.ahoo.wow.manifest.tools.CausesState#URL" to """{"type":"string"}""",
             "me.ahoo.wow.manifest.tools.CausesState#isPrimary" to """{"type":"string"}""",
+            // Explicit overrides omitting Jackson-written @Transient fields so StateQueryFields' fallback is exercised.
+            "me.ahoo.wow.manifest.tools.CausesLine" to """{"type":"object","properties":{"code":{"type":"string"}}}""",
+            "me.ahoo.wow.manifest.tools.CausesState#note" to """{"type":"string"}""",
         )
     }
 }

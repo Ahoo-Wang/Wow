@@ -255,12 +255,12 @@ class QueryPathShapesTest {
                 """
                 @JsonSubTypes(JsonSubTypes.Type(ListsTwoA::class), JsonSubTypes.Type(ListsTwoB::class))
                 open class ListsTwoBase(val code: String)
-                class ListsTwoA(code: String, val a: Int) : ListsTwoBase(code)
-                class ListsTwoB(code: String, val b: Int) : ListsTwoBase(code)
+                class ListsTwoA(code: String, val a: Int) : ListsTwoBase(code); class ListsTwoB(code: String, val b: Int) : ListsTwoBase(code)
                 class ListsTwoState(val id: String) { var item: ListsTwoBase? = null; ON_SOURCING }
                 """,
                 listOf("state.id", "state.item"),
                 "a class listing two subtypes is a leaf: the generator describes their alternatives (#7869)",
+                refusal = "#7812",
             ),
             // Its supertypes.
             Row(
@@ -614,16 +614,10 @@ class QueryPathShapesTest {
                 class MemberTypesB(code: String, val b: Int) : MemberTypesBase(code)
                 class MemberTypesState(val id: String) {
                     @get:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
-                    @get:JsonSubTypes(
-                        JsonSubTypes.Type(MemberTypesA::class, name = "a"),
-                        JsonSubTypes.Type(MemberTypesB::class, name = "b"),
-                    )
+                    @get:JsonSubTypes(JsonSubTypes.Type(MemberTypesA::class, name = "a"), JsonSubTypes.Type(MemberTypesB::class, name = "b"))
                     var plain: MemberTypesBase? = null
                     @get:JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.PROPERTY, property = "kind")
-                    @get:JsonSubTypes(
-                        JsonSubTypes.Type(MemberTypesA::class, name = "a"),
-                        JsonSubTypes.Type(MemberTypesB::class, name = "b"),
-                    )
+                    @get:JsonSubTypes(JsonSubTypes.Type(MemberTypesA::class, name = "a"), JsonSubTypes.Type(MemberTypesB::class, name = "b"))
                     var plains: List<MemberTypesBase> = emptyList()
                     ON_SOURCING
                 }
@@ -631,6 +625,7 @@ class QueryPathShapesTest {
                 listOf("state.id", "state.plain", "state.plains"),
                 "a type id and subtypes on the member, or a collection member, end its path (row 4)",
                 issue = 7871,
+                refusal = "#7812",
             ),
             Row(
                 "IdentityState",
@@ -694,6 +689,7 @@ class QueryPathShapesTest {
                 """,
                 listOf("state.id"),
                 "a name @JsonIgnoreProperties lists has no constant, as the schema lists none (#7717)",
+                refusal = "#7812",
             ),
             Row(
                 "MemberNeutralState",
@@ -1212,7 +1208,7 @@ class QueryPathShapesTest {
                         private String zip = "";
 
                         @JsonCreator
-                        public Line(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String city) {
+                        public Line(@JsonProperty(value = "city", access = JsonProperty.Access.WRITE_ONLY) String city) {
                             this.city = city;
                         }
 

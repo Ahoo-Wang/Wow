@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonKey
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -404,7 +405,13 @@ class HkTextNullable(val sku: String, val v: Map<String, String>?)
 class HkTextList(val sku: String, val v: List<Map<String, String>>)
 class HkTextMapValue(val sku: String, val v: Map<String, Map<String, String>>)
 class HkTextTypeArgument(val sku: String, val v: Page<Map<String, String>>)
-class HkTextExtras(val sku: String) {
+interface HkAnySetter {
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
+}
+
+class HkTextExtras(val sku: String) : HkAnySetter {
     @get:JsonAnyGetter
     val extras: Map<String, String> get() = mapOf("k" to "x")
 }
@@ -415,7 +422,7 @@ class HkKindNullable(val sku: String, val v: Map<HkKind, String>?)
 class HkKindList(val sku: String, val v: List<Map<HkKind, String>>)
 class HkKindMapValue(val sku: String, val v: Map<String, Map<HkKind, String>>)
 class HkKindTypeArgument(val sku: String, val v: Page<Map<HkKind, String>>)
-class HkKindExtras(val sku: String) {
+class HkKindExtras(val sku: String) : HkAnySetter {
     @get:JsonAnyGetter
     val extras: Map<HkKind, String> get() = mapOf(HkKind.ONE to "x")
 }
@@ -426,7 +433,7 @@ class HkIdNullable(val sku: String, val v: Map<HkId, String>?)
 class HkIdList(val sku: String, val v: List<Map<HkId, String>>)
 class HkIdMapValue(val sku: String, val v: Map<String, Map<HkId, String>>)
 class HkIdTypeArgument(val sku: String, val v: Page<Map<HkId, String>>)
-class HkIdExtras(val sku: String) {
+class HkIdExtras(val sku: String) : HkAnySetter {
     @get:JsonAnyGetter
     val extras: Map<HkId, String> get() = mapOf(HkId("k") to "x")
 }
@@ -437,7 +444,7 @@ class HkNamedNullable(val sku: String, val v: Map<HkNamed, String>?)
 class HkNamedList(val sku: String, val v: List<Map<HkNamed, String>>)
 class HkNamedMapValue(val sku: String, val v: Map<String, Map<HkNamed, String>>)
 class HkNamedTypeArgument(val sku: String, val v: Page<Map<HkNamed, String>>)
-class HkNamedExtras(val sku: String) {
+class HkNamedExtras(val sku: String) : HkAnySetter {
     @get:JsonAnyGetter
     val extras: Map<HkNamed, String> get() = mapOf(HkNamed("k") to "x")
 }
@@ -448,7 +455,7 @@ class HkUuidNullable(val sku: String, val v: Map<UUID, String>?)
 class HkUuidList(val sku: String, val v: List<Map<UUID, String>>)
 class HkUuidMapValue(val sku: String, val v: Map<String, Map<UUID, String>>)
 class HkUuidTypeArgument(val sku: String, val v: Page<Map<UUID, String>>)
-class HkUuidExtras(val sku: String) {
+class HkUuidExtras(val sku: String) : HkAnySetter {
     @get:JsonAnyGetter
     val extras: Map<UUID, String> get() = mapOf(UUID(1, 2) to "x")
 }
@@ -459,7 +466,7 @@ class HkKeyedNullable(val sku: String, val v: Map<HkKeyed, String>?)
 class HkKeyedList(val sku: String, val v: List<Map<HkKeyed, String>>)
 class HkKeyedMapValue(val sku: String, val v: Map<String, Map<HkKeyed, String>>)
 class HkKeyedTypeArgument(val sku: String, val v: Page<Map<HkKeyed, String>>)
-class HkKeyedExtras(val sku: String) {
+class HkKeyedExtras(val sku: String) : HkAnySetter {
     @get:JsonAnyGetter
     val extras: Map<HkKeyed, String> get() = mapOf(HkKeyed("h", SENSITIVE) to "x")
 }
@@ -470,7 +477,7 @@ class HkSerializedNullable(val sku: String, val v: Map<HkSerialized, String>?)
 class HkSerializedList(val sku: String, val v: List<Map<HkSerialized, String>>)
 class HkSerializedMapValue(val sku: String, val v: Map<String, Map<HkSerialized, String>>)
 class HkSerializedTypeArgument(val sku: String, val v: Page<Map<HkSerialized, String>>)
-class HkSerializedExtras(val sku: String) {
+class HkSerializedExtras(val sku: String) : HkAnySetter {
     @get:JsonAnyGetter
     val extras: Map<HkSerialized, String> get() = mapOf(HkSerialized("h", SENSITIVE) to "x")
 }
@@ -529,7 +536,7 @@ data class HkSecretKeyed(val holder: String, val secret: HsSecret) {
 class HsIdsProperty(val sku: String, val v: me.ahoo.wow.api.id.Ids)
 
 /** An any-getter keyed by a card, whose key serializer writes the holder: the author's word. */
-class HkUsingExtras(val sku: String) {
+class HkUsingExtras(val sku: String) : HkAnySetter {
     @get:JsonAnyGetter
     @get:JsonSerialize(keyUsing = HkHolderKeys::class)
     val extras: Map<HsCard, String> get() = mapOf(HsCard("h", SENSITIVE) to "x")

@@ -53,6 +53,10 @@ class DeclaredExtrasWithSku(val sku: String) {
 open class InheritedExtrasBase(val sku: String) {
     @get:JsonAnyGetter
     val extras: Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun putExtra(key: String, value: Any?) = Unit
 }
 
 class InheritedExtras(sku: String, val note: String) : InheritedExtrasBase(sku)
@@ -78,6 +82,10 @@ interface JacksonSkuEntries {
 /** A state that implements it unmarked: Jackson takes the interface's mark, and the entries take `sku`'s place. */
 class JacksonInterfaceAnyState(val id: String, val sku: String) : JacksonSkuEntries {
     override fun sku(): Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /** An annotation that bundles the any-getter's mark. */
@@ -102,11 +110,19 @@ annotation class JacksonMoreEntries
 class JacksonNestedBundleAnyState(val id: String) {
     @get:JacksonMoreEntries
     val extras: Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 class JacksonBundledAnyState(val id: String) {
     @get:JacksonEntries
     val extras: Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /** A field any-getter of a renamed property: Jackson writes the property under its name, and the entries too. */
@@ -114,6 +130,10 @@ class JacksonRenamedFieldAnyState(val id: String) {
     @field:JsonAnyGetter
     @field:JsonProperty("more")
     val extras: Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /** The same renamed by the class's naming strategy. */
@@ -121,6 +141,10 @@ class JacksonRenamedFieldAnyState(val id: String) {
 class JacksonNamedFieldAnyState(val id: String) {
     @field:JsonAnyGetter
     val extraFields: Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /** A getter any-getter of a renamed property: the entries take the renamed property's place. */
@@ -128,6 +152,10 @@ class JacksonRenamedGetterAnyState(val id: String) {
     @get:JsonAnyGetter
     @get:JsonProperty("more")
     val extras: Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /**

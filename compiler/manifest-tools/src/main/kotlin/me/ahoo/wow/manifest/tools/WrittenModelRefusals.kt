@@ -1,0 +1,246 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.manifest.tools
+
+import me.ahoo.wow.manifest.ContractShapes.Shape
+import me.ahoo.wow.spi.json.StateJson
+import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.databind.json.JsonMapper
+import java.util.Collections
+import java.util.IdentityHashMap
+import me.ahoo.wow.manifest.tools.WrittenNode as Node
+
+/**
+ * The build's closed-world and round-trip refusals over [WrittenModel] (#7850 item 3, #7959):
+ *
+ * - **Unsupported contract shapes (escape hatch `wow { schemaOverrides }`):** `@JsonView`, `@JsonFilter`,
+ *   `@JsonManagedReference`/`@JsonBackReference`, `@JsonIdentityInfo`/`@JsonIdentityReference`, bean-level
+ *   `@JsonFormat(shape = ARRAY)`, `@JsonInclude(value = CUSTOM)` (exempting Wow's own query-protocol mix-ins), and
+ *   any serializer or shape [WrittenModel] marks [Node.Unknown] (outside the free-shape platform types `Any`,
+ *   `CharSequence`, `Void`).
+ * - **Round-trip mismatches (#7959, on states, events, and commands; regardless of `schemaOverrides`, exempting
+ *   write-only service route responses and custom deserializers):**
+ *   1. a bean written as an object whose reader uses a delegating/scalar creator (`DELEGATING`);
+ *   2. an enum written as a JSON object (`@JsonFormat(shape = OBJECT)`), which `StrictReads` cannot read back;
+ *   3. a bean with `@JsonAnyGetter` and no `@JsonAnySetter` (unless read by a custom deserializer).
+ */
+internal object WrittenModelRefusals {
+    private val FREE_SHAPE_TYPES: Set<Class<*>> = setOf(
+        Any::class.java,
+        CharSequence::class.java,
+        Void::class.java,
+    )
+
+    private val UNWALKED: List<String> = WrittenShapes.UNWALKED_PACKAGES
+
+    /**
+     * Refusals run before format-visitor checks (`StoredQueryTypes`, `NestedUnwrapping`): Q2 shapes that crash or
+     * bypass the visitor (`@JsonFilter`, `@JsonView`, `@JsonManagedReference`, `@JsonInclude(CUSTOM)`), and unwalkable
+     * `Unknown` shapes (growing types, recursive unwrapping, order-dependent static references, serializer refusals).
+     */
+    fun requireEarly(
+        all: Collection<Class<*>>,
+        declared: Set<String>,
+        models: WrittenModels,
+    ) {
+        val shapeProblems = all.distinct().flatMap { root ->
+            ShapeWalk(declared, earlyOnly = true).also {
+                it.walk(models.of(root, StateJson.mapper, StateJson.mapper), root.name)
+            }.found
+        }.distinct()
+        check(shapeProblems.isEmpty()) { shapeProblem(shapeProblems) }
+    }
+
+    /**
+     * Closed-world refusal of any remaining [Node.Unknown] (unclassed serializer or unsupported shape), defense-in-depth
+     * Q2 checks (`OBJECT_IDENTITY`, `SHAPE_FORMAT`) skipping [declared], plus `#7959` round-trip refusals on states,
+     * events, and commands (regardless of [declared], exempting write-only service route responses).
+     */
+    fun requireSupported(
+        all: Collection<Class<*>>,
+        statesAndEvents: Collection<Class<*>>,
+        commands: Collection<Class<*>>,
+        declared: Set<String>,
+        models: WrittenModels,
+    ) {
+        val problems = all.distinct().flatMap { root ->
+            ShapeWalk(declared, earlyOnly = false).also {
+                it.walk(models.of(root, StateJson.mapper, StateJson.mapper), root.name)
+            }.found
+        }.distinct()
+        check(problems.isEmpty()) { shapeProblem(problems) }
+
+        val roundTripProblems = buildList {
+            statesAndEvents.distinct().forEach { root ->
+                addAll(roundTripOf(root, StateJson.mapper, models))
+            }
+            commands.distinct().forEach { root ->
+                addAll(roundTripOf(root, WowJson.mapper, models))
+            }
+        }.distinct()
+        check(roundTripProblems.isEmpty()) { roundTripProblem(roundTripProblems) }
+    }
+
+    private fun roundTripOf(root: Class<*>, reader: JsonMapper, models: WrittenModels): List<String> =
+        RoundTripWalk().also { it.walk(models.of(root, StateJson.mapper, reader), root.name) }.found
+
+    private fun shapeProblem(problems: List<String>): String =
+        "Contract types use shapes Wow's schema generation refuses: ${problems.joinToString("; ")}. " +
+            "Use a supported contract shape, or declare the schema explicitly in " +
+            "wow { schemaOverrides.put(\"<class or class#property>\", \"<JSON Schema>\") }."
+
+    private fun roundTripProblem(problems: List<String>): String =
+        "Payloads whose JSON Wow's state/command mappers write cannot be read back (#7959): " +
+            "${problems.joinToString("; ")}. Change the type so its written JSON and reader agree (add @JsonValue " +
+            "or a property-based creator, remove @JsonFormat(shape = OBJECT) from enums, or pair @JsonAnyGetter with " +
+            "@JsonAnySetter)."
+
+    private class ShapeWalk(
+        private val declared: Set<String>,
+        private val earlyOnly: Boolean,
+    ) {
+        val found = mutableListOf<String>()
+        private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+
+        fun walk(model: WrittenModel, path: String) = walkNode(model, model.root, path)
+
+        private fun walkNode(model: WrittenModel, node: Node, path: String) {
+            if (node.type.rawClass.name in declared) return
+            when (node) {
+                is Node.Bean -> walkObject(model, model.objectOf(node), path)
+                is Node.Object -> walkObject(model, node, path)
+                is Node.Array -> walkNode(model, node.element, "$path[]")
+                is Node.Map -> {
+                    walkNode(model, node.key, "$path{key}")
+                    walkNode(model, node.value, "$path{}")
+                }
+                is Node.Reference -> walkNode(model, node.content, path)
+                is Node.Union -> node.branches.forEach { branch ->
+                    val leaf = branch.node.type.rawClass
+                    val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
+                    walkNode(model, branch.node, branchPath)
+                }
+                is Node.Unknown -> checkUnknown(node, path)
+                is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+            }
+        }
+
+        private fun walkObject(model: WrittenModel, owner: Node.Object, path: String) {
+            if (!seenObjects.add(owner)) return
+            val raw = owner.type.rawClass
+            if (raw.name in declared) return
+            checkObjectShapes(owner, raw, path)
+            val queryType = StoredQueryTypes.isQueryType(raw)
+            for (property in owner.properties) {
+                val propKey = property.declaring?.let { "${it.name}#${property.internalName}" }
+                if (propKey != null && propKey in declared) continue
+                val childPath = "$path.${property.name}"
+                checkPropertyShapes(property, raw, queryType, childPath)
+                if (property.written) {
+                    walkNode(model, property.node, childPath)
+                }
+            }
+        }
+
+        private fun checkObjectShapes(owner: Node.Object, raw: Class<*>, path: String) {
+            if (Shape.FILTER in owner.shapes) {
+                found += "$path (${raw.name}): uses @JsonFilter, which is not supported"
+            }
+            if (Shape.MANAGED_REFERENCE in owner.shapes) {
+                found += "$path (${raw.name}): uses @JsonManagedReference/@JsonBackReference, which is not supported"
+            }
+            if (earlyOnly) return
+            if (Shape.OBJECT_IDENTITY in owner.shapes) {
+                found += "$path (${raw.name}): uses object identity (@JsonIdentityInfo/@JsonIdentityReference)"
+            }
+            if (Shape.SHAPE_FORMAT in owner.shapes) {
+                found += "$path (${raw.name}): writes bean with a shape-changing @JsonFormat"
+            }
+        }
+
+        private fun checkPropertyShapes(property: Node.Property, raw: Class<*>, queryType: Boolean, childPath: String) {
+            if (Shape.VIEW in property.shapes) {
+                found += "$childPath (${raw.name}): uses @JsonView, which is not supported"
+            }
+            if (Shape.MANAGED_REFERENCE in property.shapes) {
+                found += "$childPath (${raw.name}): uses @JsonManagedReference/@JsonBackReference, which is not supported"
+            }
+            if (property.suppressed == Node.Suppressed.CUSTOM && !queryType) {
+                found += "$childPath (${raw.name}): uses @JsonInclude(CUSTOM), whose filter is opaque at build time"
+            }
+        }
+
+        private fun checkUnknown(node: Node.Unknown, path: String) {
+            val raw = node.type.rawClass
+            if (raw in FREE_SHAPE_TYPES && node.serializer.endsWith("UnknownSerializer")) return
+            val isEarlyCrash = node.serializer.isEmpty() || node.reason.contains("serialization order")
+            if (earlyOnly && !isEarlyCrash) return
+            val serializerNote = if (node.serializer.isNotEmpty()) " (${node.serializer})" else ""
+            found += "$path (${raw.name}): unsupported serializer/shape$serializerNote: ${node.reason}"
+        }
+    }
+
+    private class RoundTripWalk {
+        val found = mutableListOf<String>()
+        private val seenObjects = Collections.newSetFromMap(IdentityHashMap<Node.Object, Boolean>())
+
+        fun walk(model: WrittenModel, path: String) = walkNode(model, model.root, path)
+
+        private fun walkNode(model: WrittenModel, node: Node, path: String) {
+            when (node) {
+                is Node.Bean -> walkObject(model, model.objectOf(node), path)
+                is Node.Object -> walkObject(model, node, path)
+                is Node.Array -> walkNode(model, node.element, "$path[]")
+                is Node.Map -> {
+                    walkNode(model, node.key, "$path{key}")
+                    walkNode(model, node.value, "$path{}")
+                }
+                is Node.Reference -> walkNode(model, node.content, path)
+                is Node.Union -> node.branches.forEach { branch ->
+                    val leaf = branch.node.type.rawClass
+                    val branchPath = if (leaf == node.type.rawClass || node.readAs) path else "$path<${leaf.simpleName}>"
+                    walkNode(model, branch.node, branchPath)
+                }
+                is Node.Unknown, is Node.Declared, is Node.Scalar, is Node.Enum, is Node.Tree -> Unit
+            }
+        }
+
+        private fun walkObject(model: WrittenModel, owner: Node.Object, path: String) {
+            if (!seenObjects.add(owner)) return
+            val raw = owner.type.rawClass
+            val unwalked = UNWALKED.any { raw.name.startsWith(it) } || StoredQueryTypes.isQueryType(raw)
+            if (!unwalked) {
+                checkRoundTrip(owner, raw, path)
+            }
+            for (property in owner.properties) {
+                walkNode(model, property.node, "$path.${property.name}")
+            }
+        }
+
+        private fun checkRoundTrip(owner: Node.Object, raw: Class<*>, path: String) {
+            if (raw.isEnum) {
+                found += "$path (${raw.name}): enum written as JSON object (@JsonFormat(shape = OBJECT)) cannot be read back"
+                return
+            }
+            if (owner.readerKind == Node.ReaderKind.DELEGATING) {
+                found += "$path (${raw.name}): written as a JSON object but read by a " +
+                    "delegating or scalar creator that cannot read an object back"
+            }
+            if (owner.open?.anyGetter != null && owner.anySetter == null && owner.readerKind != Node.ReaderKind.CUSTOM) {
+                found += "$path (${raw.name}): declares @JsonAnyGetter without @JsonAnySetter, so flattened entries " +
+                    "cannot be read back"
+            }
+        }
+    }
+}

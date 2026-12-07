@@ -14,16 +14,13 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.UnwrittenReads.KeptAtMain
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.KNOCK
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Row
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
-import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.databind.DatabindException
 
 /**
@@ -489,34 +486,31 @@ class UnwrittenReadsCorpusAxesTest {
             )
         }
 
-        /** Step 4's rows: where a mechanism keeps `main`'s answer, the model's answer there. */
-        private val STEP_4: Map<KeptAtMain, List<Row>> = mapOf(
-            KeptAtMain.OWN_DECLARATIONS to OWN_DECLARATIONS,
-            KeptAtMain.UNWRAPPED_OBJECTS to UNWRAPPED_OBJECTS,
-        )
+        /** Step 4's rows: the model's answer on each fixture (all KeptAtMain switches deleted together). */
+        private val STEP_4: List<Row> = OWN_DECLARATIONS + UNWRAPPED_OBJECTS + listOf(
+            Row(UcHoldsSoloHeld::class.java, Writer.COMMAND_BODY, emptyList(), listOf("held.knock.pin, $KNOCK")),
+            Row(UcHoldsKnockHidden::class.java, Writer.COMMAND_BODY, emptyList(), listOf("held.knock.pin, $KNOCK")),
+        ) + Writer.entries.flatMap {
+            listOf(
+                Row(UcHoldsKnockUnwrapped::class.java, it, emptyList(), listOf("held.pin, $KNOCK")),
+                Row(UcHoldsKnockConverted::class.java, it, emptyList(), emptyList()),
+                Row(UcHoldsKnockStringed::class.java, it, emptyList(), emptyList()),
+            )
+        }
 
         @JvmStatic
         fun rows(): List<Arguments> = UnwrittenReadsModelTest.table(NOTHING, SAME + CHANGED).map { Arguments.of(it) }
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("rows")
-    internal fun `each fixture's answer is main's, or the one listed where it changed`(row: Row) {
-        UnwrittenReadsModelTest.answer(row, KeptAtMain.entries.toSet(), WrittenModels()).assert().isEqualTo(row.now)
+    @Test
+    fun `each fixture takes its step-4 WrittenModel answer`() {
+        UnwrittenReadsModelTest.step4Differs(rows().map { it.get()[0] as Row }, STEP_4).assert().isEmpty()
     }
 
     @Test
-    fun `each mechanism that keeps main's answer, deleted, changes its own rows to the model's answer and no other`() {
-        UnwrittenReadsModelTest.deletedDiffers(rows().map { it.get()[0] as Row }, STEP_4).assert().isEmpty()
-    }
-
-    @Test
-    fun `with BODY_ONLY_VALUES deleted beside OWN_DECLARATIONS, a command walks the class read as's own write-only value`() {
-        // Step 4's walk: the body writes `knock`, which only the class read as declares (not walked while
-        // `OWN_DECLARATIONS` keeps to the declared type), and `Knock` reads a `pin` no getter writes.
-        val kept = KeptAtMain.entries.toSet() - KeptAtMain.BODY_ONLY_VALUES - KeptAtMain.OWN_DECLARATIONS
+    fun `a command walks the class read as's own write-only value`() {
         val row = Row(UcHoldsSoloHeld::class.java, Writer.COMMAND_BODY, emptyList())
-        UnwrittenReadsModelTest.answer(row, kept, WrittenModels()).assert().isEqualTo(listOf("held.knock.pin, $KNOCK"))
+        UnwrittenReadsModelTest.answer(row, WrittenModels()).assert().isEqualTo(listOf("held.knock.pin, $KNOCK"))
     }
 
     @Test

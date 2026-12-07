@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -115,6 +116,10 @@ class WrappedIbanExtras(val sku: String) {
 class ExtraBox<T>(val label: String) {
     @get:JsonAnyGetter
     val more: Map<String, T> = emptyMap()
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /** A state that holds the generic open class once of a sensitive value type and once of strings. */
@@ -127,6 +132,10 @@ class PlainBoxedExtras(val sku: String, val names: ExtraBox<String>)
 abstract class ArrayExtrasBase<T>(val sku: String) {
     @get:JsonAnyGetter
     val extras: Map<String, Array<String>> = emptyMap()
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /** A state that binds the generic class's type parameter. */
@@ -136,6 +145,10 @@ class ArrayExtras(sku: String) : ArrayExtrasBase<Int>(sku)
 class TreeNodeExtras(val sku: String) {
     @get:JsonAnyGetter
     val extras: Map<String, JsonNode> = emptyMap()
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /** A value class that holds nothing sensitive. */
@@ -146,6 +159,10 @@ value class ExtraCode(val value: String)
 class CodeExtras(val sku: String) {
     @get:JsonAnyGetter
     val extras: Map<String, ExtraCode> = emptyMap()
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /** A writer of its own, writing the value as its text. */
@@ -187,12 +204,20 @@ class AnyGetterMapHolder(val sku: String, val bag: AnyGetterMap)
 class SecretBesideExtras(@field:Sensitive(SensitivityLevel.CONFIDENTIAL) val pin: String) {
     @get:JsonAnyGetter
     val extras: Map<String, String> = emptyMap()
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /** A state with a property of a sensitive value type beside an any-getter of strings. */
 class IbanBesideExtras(val iban: ExtraIban) {
     @get:JsonAnyGetter
     val extras: Map<String, String> = emptyMap()
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 /** A state whose any-getter of a class with a sensitive property is disabled: the map is a property, its values masked. */

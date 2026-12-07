@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools;
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 
 import java.util.Map;
 
@@ -26,5 +27,9 @@ public class JavaExtrasInherited extends JavaExtrasBase {
     @Override
     public Map<String, Object> getExtras() {
         return super.getExtras();
+    }
+
+    @JsonAnySetter
+    public void putExtra(String key, Object value) {
     }
 }

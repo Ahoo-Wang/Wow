@@ -85,6 +85,7 @@ class WriteOnlySitesTest {
             site.untaken -> assertThrownBy<IllegalStateException> { writeOnly(site.type, payload) }
                 .hasMessageContaining("Write-only marks Wow's JSON does not take:")
                 .hasMessageContaining("${site.type.name}.pin, marked WRITE_ONLY on ${site.markedOn}")
+            !site.read && !site.written -> writeOnly(site.type, payload).assert().describedAs("$site: omitted").isNull()
             else -> writeOnly(site.type, payload).assert().describedAs("$site: writeOnly")
                 .isEqualTo(site.read && !site.written)
         }

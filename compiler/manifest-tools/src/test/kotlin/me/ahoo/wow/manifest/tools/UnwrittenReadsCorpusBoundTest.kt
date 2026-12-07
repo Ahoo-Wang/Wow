@@ -14,14 +14,11 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.tools.UnwrittenReads.KeptAtMain
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.KNOCK
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Row
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
-import org.junit.jupiter.params.provider.MethodSource
 
 /**
  * [UnwrittenReads] on the comparison corpus's axes of where the walk below a value read `as` another class stops
@@ -182,22 +179,33 @@ class UnwrittenReadsCorpusBoundTest {
             )
         }
 
-        /** Step 4's rows: where a mechanism keeps `main`'s answer, the model's answer there. */
-        private val STEP_4: Map<KeptAtMain, List<Row>> = mapOf(KeptAtMain.OWN_DECLARATIONS to OWN_DECLARATIONS)
+        /** Step 4's rows: the model's answer on each fixture. */
+        private val STEP_4: List<Row> = OWN_DECLARATIONS + Writer.entries.flatMap {
+            listOf(
+                Row(UcHoldsChain::class.java, it, emptyList(), listOf("held.value.pin, $KNOCK")),
+                Row(UcHoldsChains::class.java, it, emptyList(), listOf("held[].value.pin, $KNOCK")),
+                Row(
+                    UcHoldsDuoDeep::class.java,
+                    it,
+                    emptyList(),
+                    listOf("held.next.value.first.first.pin, $KNOCK", "held.next.value.first.second.pin, $PLAIN"),
+                ),
+                Row(
+                    UcHoldsGhost::class.java,
+                    it,
+                    emptyList(),
+                    listOf("held.next.value.first.second.pin, $PLAIN", "held.next.value.second.pin, $KNOCK"),
+                ),
+            )
+        }
 
         @JvmStatic
         fun rows(): List<Arguments> =
             UnwrittenReadsModelTest.table(emptyList(), SAME + CHANGED).map { Arguments.of(it) }
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("rows")
-    internal fun `each fixture's answer is main's, or the one listed where it changed`(row: Row) {
-        UnwrittenReadsModelTest.answer(row, KeptAtMain.entries.toSet(), WrittenModels()).assert().isEqualTo(row.now)
-    }
-
     @Test
-    fun `each mechanism that keeps main's answer, deleted, changes its own rows to the model's answer and no other`() {
-        UnwrittenReadsModelTest.deletedDiffers(rows().map { it.get()[0] as Row }, STEP_4).assert().isEmpty()
+    fun `each fixture takes its step-4 WrittenModel answer`() {
+        UnwrittenReadsModelTest.step4Differs(rows().map { it.get()[0] as Row }, STEP_4).assert().isEmpty()
     }
 }

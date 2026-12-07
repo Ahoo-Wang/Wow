@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonSubTypes
 import com.fasterxml.jackson.annotation.JsonTypeInfo
@@ -46,6 +47,10 @@ data class Door(val credential: Credential)
 class Tagged(@JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val secret: String) {
     @JsonAnyGetter
     fun extras(): Map<String, Any> = emptyMap()
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 data class Labelled(val tags: Tagged)

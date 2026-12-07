@@ -115,6 +115,11 @@ internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
 
     /** The properties Wow's state mapper writes of [type], with their types; none when it is no object. */
     private fun propertiesOf(type: JavaType): Map<String, Written> {
+        val config = StateJson.mapper.serializationConfig()
+        val annotated = config.classIntrospectorInstance().introspectClassAnnotations(type)
+        // A @JsonFilter class (only reached here when explicitly declared in schemaOverrides) throws on format-visitor
+        // resolution because no FilterProvider is configured at build time.
+        if (config.annotationIntrospector.findFilterId(config, annotated) != null) return emptyMap()
         val properties = LinkedHashMap<String, Written>()
         StateJson.mapper.acceptJsonFormatVisitor(
             type,

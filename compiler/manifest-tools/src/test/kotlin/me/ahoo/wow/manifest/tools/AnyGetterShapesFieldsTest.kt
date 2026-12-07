@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
 import com.fasterxml.jackson.annotation.JsonAnyGetter
+import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
@@ -39,6 +40,10 @@ class AnyShapeFieldAndMethodState(val id: String) {
 
     @JsonAnyGetter
     fun more(): Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 object AnyShapeFieldAndMethodStateProperties : SnapshotProperties() {
@@ -63,6 +68,10 @@ class AnyShapeJvmFieldState(val id: String) {
     @field:JsonAnyGetter
     @field:JsonProperty("more")
     val extras: Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 object AnyShapeJvmFieldStateProperties : SnapshotProperties() {
@@ -73,6 +82,10 @@ object AnyShapeJvmFieldStateProperties : SnapshotProperties() {
 // Kotlin refuses a property over a Java getter ("overrides nothing"), so the getter is implemented by a function.
 class AnyShapeJavaInterfaceState(val id: String) : JavaExtrasSource {
     override fun getExtras(): Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 object AnyShapeJavaInterfaceStateProperties : SnapshotProperties() {
@@ -90,6 +103,10 @@ interface AnyShapeMarkedSku {
 
 class AnyShapeTwoPathsState(val id: String, val sku: String) : AnyShapePlainSku, AnyShapeMarkedSku {
     override fun sku(): Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 object AnyShapeTwoPathsStateProperties : SnapshotProperties() {
@@ -101,6 +118,10 @@ class AnyShapeDisabledThenBundleState(val id: String) {
     @get:JsonAnyGetter(enabled = false)
     @get:AnyShapeEntries
     val extras: Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 object AnyShapeDisabledThenBundleStateProperties : SnapshotProperties() {
@@ -115,6 +136,10 @@ class AnyShapeLine(val sku: String) : AnyShapePlainSku, AnyShapeMarkedSku {
     var note: String = "n"
 
     override fun sku(): Map<String, Any?> = mapOf("card" to "c-1")
+
+    @Suppress("UnusedParameter")
+    @JsonAnySetter
+    fun put(key: String, value: Any?) = Unit
 }
 
 class AnyShapeNestedState(

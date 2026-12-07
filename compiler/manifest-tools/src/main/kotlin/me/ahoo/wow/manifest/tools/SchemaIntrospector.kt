@@ -127,35 +127,14 @@ internal class SchemaIntrospector(
             .filterNot { it.startsWith(CommandRoutes.SYSTEM_SEGMENT_PREFIX) }.associateWith(::load) +
             systemBodies(fragment)
         val states = aggregates.map { load(Manifest.schemaKey(it.state.schema)) }
-        // An event or a state stores no type of the query protocol, which Wow's JSON would not read back.
         val events = aggregates.flatMap { it.events }.mapNotNull { types[Manifest.schemaKey(it.schema)] }
-        val held = (events + states).distinct().flatMap(StoredQueryTypes::of)
-        check(held.isEmpty()) { StoredQueryTypes.problem(held) }
-        // What Wow stores or sends of a state, an event or a command reads back as it is written ([NestedUnwrapping]).
         val commands = (fragment.contexts.flatMap { it.commands } + aggregates.flatMap { it.commands })
             .mapNotNull { types[Manifest.schemaKey(it.schema)] }
         // A service route's response is written by Jackson too; its request is read, as its schema describes it.
         val responses = fragment.contexts.flatMap { it.routes }.mapNotNull { it.response }.flatMap(Manifest::refsOf)
             .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }
-        val rewritten = NestedUnwrapping.problems(states + events + commands + responses)
-        check(rewritten.isEmpty()) { NestedUnwrapping.problem(rewritten) }
-        // A Jackson annotation on a value class's constructor parameter alone is one Jackson does not read (#7681).
-        val unread = ParameterMarks.problems(states + events + commands + responses)
-        check(unread.isEmpty()) { ParameterMarks.problem(unread) }
-        // A value class over an unsigned number is written as its signed carrier (#7724), whatever an override says.
-        UnsignedValueClasses.refuse(states + events + commands + responses)
-        // Wow reads a command's aggregate id and its time from its body as Wow's JSON writes and reads it.
-        val uncarried = CommandBodyProperties.problems(fragment, types)
-        check(uncarried.isEmpty()) { CommandBodyProperties.problem(uncarried) }
-        // A command's class reads only what the body a node writes holds, an event's only what Wow's JSON writes.
-        val unwritten = UnwrittenReads.problems(fragment, types, models)
-        check(unwritten.isEmpty()) { UnwrittenReads.problem(unwritten) }
-        // A polymorphic type is described as what Wow's JSON writes of it, or the build says what to declare.
-        val unknowable = PolymorphicTypes.problems(types.values + states, schemaOverrides.keys)
-        check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }
-        // A value is written as its schema describes it, or the build names the @JsonFormat that writes it otherwise.
-        val reshaped = FormatShapes.problems(types.values + states, schemaOverrides.keys)
-        check(reshaped.isEmpty()) { FormatShapes.problem(reshaped) }
+        // Refuse unsupported contract shapes, verify query/unwrapping/value-class/read rules before generating schemas.
+        verifyContractTypes(fragment, types, states, events, commands, responses)
         val queryKeywords = QueryFieldKeywords(states.toSet())
         val overrides = SchemaOverrides(schemaOverrides.mapValues { (key, schema) -> parse(key, schema) }, mapper)
         val anyGetters = AnyGetterValues(queryKeywords, overrides)
@@ -183,6 +162,16 @@ internal class SchemaIntrospector(
         // An alias names one field of each payload, or the reader refuses the payload's schema.
         val aliases = QueryAliasPlaces.problems(fragment.contexts, defs)
         check(aliases.isEmpty()) { QueryAliasPlaces.problem(aliases) }
+        // Closed-world refusal of unclassed shapes, #7959 round-trip checks, and schema-vs-WrittenModel parity (#7812).
+        WrittenModelRefusals.requireSupported(
+            all = types.values + states,
+            statesAndEvents = states + events,
+            commands = commands,
+            declared = schemaOverrides.keys,
+            models = models,
+        )
+        val writtenRoots = (states + events + commands + responses).associateBy { it.name }
+        WrittenSchemaParity.require(writtenRoots, defs, schemaOverrides.keys, models)
         return fragment.copyWith(
             contexts =
             fragment.contexts.map { context ->
@@ -298,6 +287,34 @@ internal class SchemaIntrospector(
         WriteOnlyAttributes.require(aggregates, ::load)
     }
 
+    private fun verifyContractTypes(
+        fragment: Manifest,
+        types: Map<String, Class<*>>,
+        states: List<Class<*>>,
+        events: List<Class<*>>,
+        commands: List<Class<*>>,
+        responses: List<Class<*>>,
+    ) {
+        val all = types.values + states
+        val payloads = states + events + commands + responses
+        WrittenModelRefusals.requireEarly(all = all, declared = schemaOverrides.keys, models = models)
+        val held = (events + states).distinct().flatMap(StoredQueryTypes::of)
+        check(held.isEmpty()) { StoredQueryTypes.problem(held) }
+        val rewritten = NestedUnwrapping.problems(payloads)
+        check(rewritten.isEmpty()) { NestedUnwrapping.problem(rewritten) }
+        val unread = ParameterMarks.problems(payloads)
+        check(unread.isEmpty()) { ParameterMarks.problem(unread) }
+        UnsignedValueClasses.refuse(payloads)
+        val uncarried = CommandBodyProperties.problems(fragment, types)
+        check(uncarried.isEmpty()) { CommandBodyProperties.problem(uncarried) }
+        val unwritten = UnwrittenReads.problems(fragment, types, models)
+        check(unwritten.isEmpty()) { UnwrittenReads.problem(unwritten) }
+        val unknowable = PolymorphicTypes.problems(all, schemaOverrides.keys)
+        check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }
+        val reshaped = FormatShapes.problems(all, schemaOverrides.keys)
+        check(reshaped.isEmpty()) { FormatShapes.problem(reshaped) }
+    }
+
     /** The fingerprint of [stateType]'s JSON, as a snapshot of it carries. */
     private fun fingerprint(stateType: Class<*>): String = StateJson.fingerprint(stateType)
 
@@ -333,6 +350,7 @@ internal class SchemaIntrospector(
             // which keeps those Jackson writes, each named as a property, `total` of `getTotal()`, not as a method.
             .with(
                 Option.MAP_VALUES_AS_ADDITIONAL_PROPERTIES,
+                Option.GETTER_METHODS,
                 Option.NONSTATIC_NONVOID_NONGETTER_METHODS,
                 Option.FIELDS_DERIVED_FROM_ARGUMENTFREE_METHODS,
             )
@@ -348,18 +366,14 @@ internal class SchemaIntrospector(
         // Whether a value takes null, and whether a body may leave it out, as Wow's JSON reads it (#7706, #7728).
         val requiredness = Requiredness()
         builder.forFields()
+            .withIgnoreCheck(WrittenSchemaParity::excludedByJackson)
             .withRequiredCheck(requiredness::required)
             .withNullableCheck(requiredness::takesNull)
             // A declared property is the whole property, ahead of its list's or map's ([SchemaOverrides]).
             .withCustomDefinitionProvider(overrides.members<FieldScope>())
             .withCustomDefinitionProvider(TypeArguments.Containers.of<FieldScope>(overrides::declares))
             .withCustomDefinitionProvider(WireTypes.kotlinValues<FieldScope>())
-            .withInstanceAttributeOverride { attributes, field, _ ->
-                queryKeywords.overrideMemberAttributes(
-                    attributes,
-                    field
-                )
-            }
+            .withInstanceAttributeOverride { a, field, _ -> queryKeywords.overrideMemberAttributes(a, field) }
         // A method-backed property is read-only unless Wow's JSON reads it back (e.g. a @JsonCreator, closed-range
         // mix-in, or setter, #8048). Computed properties are required unless nullable; writable ones follow Jackson.
         builder.forMethods()
@@ -369,12 +383,7 @@ internal class SchemaIntrospector(
             .withCustomDefinitionProvider(overrides.members<MethodScope>())
             .withCustomDefinitionProvider(TypeArguments.Containers.of<MethodScope>(overrides::declares))
             .withCustomDefinitionProvider(WireTypes.kotlinValues<MethodScope>())
-            .withInstanceAttributeOverride { attributes, method, _ ->
-                queryKeywords.overrideMemberAttributes(
-                    attributes,
-                    method
-                )
-            }
+            .withInstanceAttributeOverride { a, method, _ -> queryKeywords.overrideMemberAttributes(a, method) }
         // The Jakarta constraints as validation keywords (`@NotBlank` is `minLength: 1`, `@Positive` `exclusiveMinimum:
         // 0`, `@Size`, `@Min`, `@Max`, `@Pattern`, `@Email`, ...), applied after the checks above: a member's
         // requiredness and nullability stay what those say Wow's JSON reads, which the module's own checks, asked
