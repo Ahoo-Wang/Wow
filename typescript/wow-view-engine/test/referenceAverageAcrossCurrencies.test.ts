@@ -48,6 +48,7 @@ import { analysisConfig, ordersDefinition } from './fixtures.js';
 const D1 = '2026-09-01T00:00:00.000Z';
 const D2 = '2026-09-02T00:00:00.000Z';
 const D3 = '2026-09-03T00:00:00.000Z';
+const D4 = '2026-09-04T00:00:00.000Z';
 const CONTEXT = { timeZone: 'UTC', now: new Date('2026-09-10T00:00:00Z') };
 
 const DAY: AnalysisGroup = {
@@ -262,14 +263,31 @@ describe('an average reference line over money in each record’s currency', () 
       value: 5,
     },
     {
-      name: 'a median across currencies: one of the amounts',
+      name: 'a median across currencies: odd count picks one amount',
       config: chart('median'),
       rows: [...ACROSS, day(D3, 'USD', 5)],
       value: 5,
     },
     {
+      name: 'an even-count median whose two middle points share one currency',
+      config: chart('median'),
+      rows: [
+        day(D1, 'JPY', 1),
+        day(D2, 'USD', 5),
+        day(D3, 'USD', 15),
+        day(D4, 'JPY', 200),
+      ],
+      value: 10,
+    },
+    {
       name: 'an average of a count across currencies: a count has none',
       config: chart('average', 'orders'),
+      rows: ACROSS,
+      value: 1,
+    },
+    {
+      name: 'an even-count median of a count across currencies: a count has none',
+      config: chart('median', 'orders'),
       rows: ACROSS,
       value: 1,
     },
@@ -281,28 +299,77 @@ describe('an average reference line over money in each record’s currency', () 
 
   it.each([
     {
+      name: 'two points in different currencies',
+      metric: 'total',
+      rows: ACROSS,
+    },
+    {
+      name: 'four points whose two middle ones are in different currencies',
+      metric: 'total',
+      rows: [
+        day(D1, 'USD', 1),
+        day(D2, 'USD', 5),
+        day(D3, 'JPY', 200),
+        day(D4, 'JPY', 300),
+      ],
+    },
+    {
+      name: 'two measured points in different currencies separated by a filled gap day',
+      metric: 'total',
+      rows: [day(D1, 'USD', 1), day(D3, 'JPY', 200)],
+    },
+  ])(
+    'withholds an even-count median when its middle pair crosses currencies: $name (#8008)',
+    ({ metric, rows }) => {
+      const { values, gaps } = placed(chart('median', metric), rows);
+      expect(values).toBeUndefined();
+      expect(gaps).toEqual([{ kind: 'median', metric, gap: 'not-additive' }]);
+    },
+  );
+
+  it.each([
+    {
       language: 'en',
+      kind: 'average' as const,
       messages: defaultMessages,
       label: 'Amount',
-      note: 'Average Amount is not drawn: an average adds up its points, and these are amounts in different currencies.',
+      note: 'Average Amount is not drawn: this line adds up its points, and these are amounts in different currencies.',
+    },
+    {
+      language: 'en',
+      kind: 'median' as const,
+      messages: defaultMessages,
+      label: 'Amount',
+      note: 'Median Amount is not drawn: this line adds up its points, and these are amounts in different currencies.',
     },
     {
       language: 'zh',
+      kind: 'average' as const,
       messages: zhCN,
       label: '金额',
-      note: '平均 金额没有画：平均值要把各点加起来，这些却是不同币种的金额。',
+      note: '平均 金额没有画：这条线要把各点加起来，这些却是不同币种的金额。',
     },
-  ])('says why above the chart ($language)', ({ messages, label, note }) => {
-    const { data } = placed(chart('average'), ACROSS);
-    expect(
-      gapNotes(
-        {
-          label: (key: string, params?: Record<string, unknown>) =>
-            formatMessage(messages, key as never, params as never),
-        } as never,
-        data,
-        alias => (alias === 'total' ? label : undefined),
-      ),
-    ).toEqual([note]);
-  });
+    {
+      language: 'zh',
+      kind: 'median' as const,
+      messages: zhCN,
+      label: '金额',
+      note: '中位数 金额没有画：这条线要把各点加起来，这些却是不同币种的金额。',
+    },
+  ])(
+    'says why above the chart ($language $kind)',
+    ({ kind, messages, label, note }) => {
+      const { data } = placed(chart(kind), ACROSS);
+      expect(
+        gapNotes(
+          {
+            label: (key: string, params?: Record<string, unknown>) =>
+              formatMessage(messages, key as never, params as never),
+          } as never,
+          data,
+          alias => (alias === 'total' ? label : undefined),
+        ),
+      ).toEqual([note]);
+    },
+  );
 });
