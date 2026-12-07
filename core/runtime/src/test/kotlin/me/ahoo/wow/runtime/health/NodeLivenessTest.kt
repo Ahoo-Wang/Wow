@@ -40,6 +40,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -47,7 +49,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The node's liveness: a kernel stuck while the stores answer, a dispatcher or drivers that do not tick, and a reconcile
- * that does not end fail it; a slow store that answers does not.
+ * that finishes no step fail it; a slow store that answers or a reconcile that keeps finishing steps does not.
  */
 class NodeLivenessTest : NodeHealthFixtures() {
     @Test
@@ -225,6 +227,7 @@ class NodeLivenessTest : NodeHealthFixtures() {
             }
             val liveness = health.liveness()
             liveness.details["group"].assert().isEqualTo(ownership.group.name)
+            ((liveness.details["reconcilingMillis"] as Long) >= 300).assert().isTrue()
             leases.acquiring = null
             gate.complete(Unit)
             eventually { ownership.owned.size == PARTITIONS }
@@ -259,5 +262,71 @@ class NodeLivenessTest : NodeHealthFixtures() {
         answer.complete(Unit)
         eventually { ownership.owned.size == PARTITIONS && ownership.reconcilingFor == null }
         health.liveness().status.assert().isEqualTo(HealthStatus.UP)
+    }
+
+    @Test
+    fun `a reconcile that keeps finishing steps past the stall timeout stays live, failing only if a step stalls`(): Unit =
+        runBlocking {
+            val asked = List(PARTITIONS) { CompletableDeferred<Unit>() }
+            val release = List(PARTITIONS) { CompletableDeferred<Unit>() }
+            val gating = AtomicBoolean()
+            val options = fastNodeOptions().copyWith(cluster = fastOptions(leaseParallelism = 1))
+            val node = node(options = options, backends = backendsOn(steppedLeases(gating, asked, release)))
+            val stallTimeout = 800.milliseconds
+            val health = health(node, HealthOptions(storeDownAfter = 1.minutes, stallTimeout = stallTimeout))
+            node.start()
+            start(health)
+            val ownership = node.context(BANK).ownership
+            eventually { ownership.owned.size == PARTITIONS }
+            try {
+                gating.set(true)
+                leases.losing = true
+                asked[0].await()
+                leases.losing = false
+                repeat(PARTITIONS - 1) { index ->
+                    asked[index].await()
+                    eventually { (ownership.stalledFor ?: Duration.ZERO) >= 300.milliseconds }
+                    health.liveness().status.assert().isEqualTo(HealthStatus.UP)
+                    release[index].complete(Unit)
+                }
+                asked[PARTITIONS - 1].await()
+                // Three steps of >= 300 ms ran in one reconcile (> 800 ms total), while this step just started.
+                (ownership.reconcilingFor!! >= stallTimeout).assert().isTrue()
+                health.liveness().status.assert().isEqualTo(HealthStatus.UP)
+                // Holding this last step without finishing it for the stall timeout fails liveness.
+                eventually {
+                    val liveness = health.liveness()
+                    liveness.status == HealthStatus.DOWN &&
+                        NodeHealth.STALLED_RECONCILE in liveness.details["stalls"] as List<*>
+                }
+                val stalled = health.liveness()
+                stalled.details["group"].assert().isEqualTo(ownership.group.name)
+                ((stalled.details["reconcilingMillis"] as Long) >= stallTimeout.inWholeMilliseconds).assert().isTrue()
+            } finally {
+                gating.set(false)
+                release.forEach { it.complete(Unit) }
+            }
+            eventually { ownership.owned.size == PARTITIONS && ownership.reconcilingFor == null }
+            eventually { health.liveness().status == HealthStatus.UP }
+        }
+
+    private fun steppedLeases(
+        gating: AtomicBoolean,
+        asked: List<CompletableDeferred<Unit>>,
+        release: List<CompletableDeferred<Unit>>,
+    ): LeaseStore {
+        val step = AtomicInteger()
+        return object : LeaseStore by leases {
+            override suspend fun acquire(group: String, partition: Int, owner: String, ttl: Duration): Lease? {
+                if (gating.get()) {
+                    val index = step.getAndIncrement()
+                    if (index < asked.size) {
+                        asked[index].complete(Unit)
+                        release[index].await()
+                    }
+                }
+                return leases.acquire(group, partition, owner, ttl)
+            }
+        }
     }
 }
