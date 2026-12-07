@@ -25,8 +25,10 @@ import me.ahoo.wow.spi.transport.TopicTransportOptions
 import me.ahoo.wow.spi.transport.TransportConfig
 import me.ahoo.wow.spi.transport.TransportProvider
 import org.apache.kafka.clients.CommonClientConfigs
+import org.apache.kafka.clients.producer.ProducerConfig
 import org.apache.kafka.common.KafkaException
 import org.apache.kafka.common.config.ConfigException
+import org.apache.kafka.common.config.TopicConfig
 import org.slf4j.LoggerFactory
 import java.net.InetAddress
 import kotlin.coroutines.cancellation.CancellationException
@@ -71,15 +73,18 @@ class KafkaTransportProvider : TransportProvider {
      */
     override fun open(config: TransportConfig): TopicTransport {
         val options = options(config)
+        val replicationFactor = replicationFactor(config)
+        val creationConfigs = creationConfigs(config)
+        val durability = durability(config)
         val producer = built(config, options) { KafkaTopicProducer.create(options) }
         val admin = built(config, options) {
-            KafkaTopicAdmin.create(options, replicationFactor(config), creationConfigs(config))
+            KafkaTopicAdmin.create(options, replicationFactor, creationConfigs)
         }
         return KafkaTopicTransport(
             producer,
             KafkaPartitionedSource.create(options, config.settings.option(OFFSET_GAP), config.observer, admin::topicId),
             admin,
-            durability(config),
+            durability,
         )
     }
 
@@ -192,7 +197,8 @@ class KafkaTransportProvider : TransportProvider {
         val PROPERTIES: ProviderOption<Map<String, String>> = ProviderOption.map(
             "properties",
             "passed to every producer and consumer as they are (security.protocol, client.id, linger.ms, ...), except " +
-                "the settings the transport's guarantees rest on.",
+                "the settings the transport's guarantees rest on (partitioner.class, partitioner.ignore.keys=true " +
+                "and transactional.id are refused).",
         )
 
         /** The longest a consumer's poll waits. */
@@ -208,10 +214,11 @@ class KafkaTransportProvider : TransportProvider {
         @JvmField
         val OFFSET_GAP: ProviderOption.Defaulted<OffsetGapPolicy> = ProviderOption.enumeration(
             "offset-gap",
-            "what a read of another context's topic does when its partition no longer holds the offset to read from " +
-                "because the retention deleted it: fail fails the read, so the subscription stays where it is; " +
-                "earliest reads on from the earliest offset retained, and the skipped range is lost to that " +
-                "subscription. A partition that ends before the offset (the topic was created again, or truncated) " +
+            "what a topic read — of another context's topic or of the node's own command and receipts topics — does " +
+                "when its partition no longer holds the offset to read from because the retention deleted it: fail " +
+                "fails the read, so the subscription or intake stays where it is; earliest reads on from the " +
+                "earliest offset retained, passing over the deleted range so those events or commands are lost to " +
+                "that reader. A partition that ends before the offset (the topic was created again, or truncated) " +
                 "ends the read whatever this says. Either way the gap is logged as an error and counted " +
                 "(wow.subscription.offset.gaps).",
             OffsetGapPolicy::class.java,
@@ -231,15 +238,18 @@ class KafkaTransportProvider : TransportProvider {
         @JvmField
         val MIN_INSYNC_REPLICAS: ProviderOption<Int> = ProviderOption.int(
             "topics.min-insync-replicas",
-            "the min.insync.replicas auto creates a topic with; the broker's default when not set. Above " +
-                "topics.replication-factor it refuses the start: every write that waits for all replicas would fail.",
+            "the min.insync.replicas auto creates a topic with; the broker's default when not set. Must be at " +
+                "least 1, and above topics.replication-factor it refuses the start: every write that waits for all " +
+                "replicas would fail.",
         )
 
         /** Other configs of the topics it creates. */
         @JvmField
         val TOPIC_CONFIGS: ProviderOption<Map<String, String>> = ProviderOption.map(
             "topics.configs",
-            "other topic configs auto creates a topic with, such as retention.ms.",
+            "other topic configs auto creates every topic with (command, receipts and state topics alike), such as " +
+                "retention.ms; cleanup.policy containing compact is refused because compacting a command or " +
+                "receipts topic drops unread messages without a gap.",
         )
 
         private const val MIN_INSYNC = "min.insync.replicas"
@@ -308,22 +318,65 @@ class KafkaTransportProvider : TransportProvider {
 
         /** The clients' options of [config]. */
         @InternalWowApi
-        fun options(config: TransportConfig): KafkaOptions = KafkaOptions(
-            bootstrapServers = requireNotNull(config.settings.option(BOOTSTRAP_SERVERS)) {
-                "${config.key}.${BOOTSTRAP_SERVERS.key} is not set: set it to the Kafka brokers, host:port, " +
-                    "separated by commas."
-            },
-            properties = config.settings.options(PROPERTIES),
-            pollTimeout = config.settings.option(POLL_TIMEOUT).also { timeout ->
+        fun options(config: TransportConfig): KafkaOptions {
+            val properties = config.settings.options(PROPERTIES)
+            validateProperties(config, properties)
+            return KafkaOptions(
+                bootstrapServers = requireNotNull(config.settings.option(BOOTSTRAP_SERVERS)) {
+                    "${config.key}.${BOOTSTRAP_SERVERS.key} is not set: set it to the Kafka brokers, host:port, " +
+                        "separated by commas."
+                },
+                properties = properties,
+                pollTimeout = config.settings.option(POLL_TIMEOUT).also { timeout ->
+                    configCheck(
+                        timeout.isPositive(),
+                        "${config.key}.${POLL_TIMEOUT.key}",
+                        timeout,
+                        "Set it to a positive duration: the longest a consumer's poll waits.",
+                    ) { "The poll timeout of the Kafka transport cannot be $timeout." }
+                },
+                metadataMaxAge = config.settings.option(TopicTransportOptions.PARTITION_REFRESH_INTERVAL),
+            )
+        }
+
+        private fun validateProperties(config: TransportConfig, properties: Map<String, String>) {
+            properties[ProducerConfig.PARTITIONER_CLASS_CONFIG]?.let { value ->
                 configCheck(
-                    timeout.isPositive(),
-                    "${config.key}.${POLL_TIMEOUT.key}",
-                    timeout,
-                    "Set it to a positive duration: the longest a consumer's poll waits.",
-                ) { "The poll timeout of the Kafka transport cannot be $timeout." }
-            },
-            metadataMaxAge = config.settings.option(TopicTransportOptions.PARTITION_REFRESH_INTERVAL),
-        )
+                    false,
+                    "${config.key}.${PROPERTIES.key}.${ProducerConfig.PARTITIONER_CLASS_CONFIG}",
+                    value,
+                    "Remove ${config.key}.${PROPERTIES.key}.${ProducerConfig.PARTITIONER_CLASS_CONFIG}: " +
+                        "Wow's receipts and command routing assume Kafka's default murmur2 key partitioner.",
+                ) {
+                    "A custom Kafka partitioner (${ProducerConfig.PARTITIONER_CLASS_CONFIG}=$value) breaks " +
+                        "the partition placement Wow assumes."
+                }
+            }
+            if (KafkaOptions.ignoresKeys(properties)) {
+                val value = properties[ProducerConfig.PARTITIONER_IGNORE_KEYS_CONFIG]
+                configCheck(
+                    false,
+                    "${config.key}.${PROPERTIES.key}.${ProducerConfig.PARTITIONER_IGNORE_KEYS_CONFIG}",
+                    value,
+                    "Remove ${config.key}.${PROPERTIES.key}.${ProducerConfig.PARTITIONER_IGNORE_KEYS_CONFIG} " +
+                        "(or set it to false): Wow routes messages by their key.",
+                ) {
+                    "Ignoring record keys (${ProducerConfig.PARTITIONER_IGNORE_KEYS_CONFIG}=$value) breaks " +
+                        "aggregate ordering and the partition placement Wow assumes."
+                }
+            }
+            properties[ProducerConfig.TRANSACTIONAL_ID_CONFIG]?.let { value ->
+                configCheck(
+                    false,
+                    "${config.key}.${PROPERTIES.key}.${ProducerConfig.TRANSACTIONAL_ID_CONFIG}",
+                    value,
+                    "Remove ${config.key}.${PROPERTIES.key}.${ProducerConfig.TRANSACTIONAL_ID_CONFIG}: " +
+                        "Wow uses an idempotent non-transactional producer.",
+                ) {
+                    "Setting ${ProducerConfig.TRANSACTIONAL_ID_CONFIG} makes every non-transactional send fail."
+                }
+            }
+        }
 
         /** The replication factor the topics are created with; the broker's when not set. */
         internal fun replicationFactor(config: TransportConfig): Short? =
@@ -336,8 +389,43 @@ class KafkaTransportProvider : TransportProvider {
 
         /** The topic settings the topics are created with: `topics.configs.*`, and `topics.min-insync-replicas`. */
         internal fun creationConfigs(config: TransportConfig): Map<String, String> = buildMap {
-            putAll(config.settings.options(TOPIC_CONFIGS))
-            config.settings.option(MIN_INSYNC_REPLICAS)?.let { put(MIN_INSYNC, it.toString()) }
+            val configured = config.settings.options(TOPIC_CONFIGS)
+            val policy = configured[TopicConfig.CLEANUP_POLICY_CONFIG]
+            if (policy != null) {
+                configCheck(
+                    !KafkaTopicAdmin.isCompacting(policy),
+                    "${config.key}.${TOPIC_CONFIGS.key}.${TopicConfig.CLEANUP_POLICY_CONFIG}",
+                    policy,
+                    "Remove compact from ${config.key}.${TOPIC_CONFIGS.key}.${TopicConfig.CLEANUP_POLICY_CONFIG}; " +
+                        "topics.configs applies to every topic auto creates, including command and receipts topics. " +
+                        "Configure log compaction on state topics at the broker instead.",
+                ) {
+                    "Log compaction (${TopicConfig.CLEANUP_POLICY_CONFIG}=$policy) cannot be applied to every topic " +
+                        "auto creates: compacting a command or receipts topic drops unread messages without a gap."
+                }
+            }
+            putAll(configured)
+            val explicitMinInsync = config.settings.option(MIN_INSYNC_REPLICAS)
+            if (explicitMinInsync != null) {
+                configCheck(
+                    explicitMinInsync >= 1,
+                    "${config.key}.${MIN_INSYNC_REPLICAS.key}",
+                    explicitMinInsync,
+                    "Set it to 1 or more (at least ${TopicDurability.DURABLE} for durability).",
+                ) { "The minimum in-sync replicas of a Kafka topic cannot be $explicitMinInsync." }
+                put(MIN_INSYNC, explicitMinInsync.toString())
+            } else {
+                configured[MIN_INSYNC]?.let { raw ->
+                    val parsed = raw.trim().toIntOrNull()
+                    configCheck(
+                        parsed != null && parsed >= 1,
+                        "${config.key}.${TOPIC_CONFIGS.key}.$MIN_INSYNC",
+                        raw,
+                        "Set it to 1 or more (at least ${TopicDurability.DURABLE} for durability).",
+                    ) { "The minimum in-sync replicas of a Kafka topic cannot be '$raw'." }
+                    put(MIN_INSYNC, parsed.toString())
+                }
+            }
         }
 
         /**

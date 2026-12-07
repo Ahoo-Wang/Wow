@@ -39,7 +39,11 @@ import kotlin.time.Duration.Companion.seconds
  *   by its [OffsetGapPolicy];
  *   asking about a topic never creates it (`allow.auto.create.topics=false`), so a topic is made only by its owner,
  *   by an operator or by `wow.kafka.ddl=auto`, with the partitions it needs;
- * - keys are strings, values bytes.
+ *   it reads only committed records (`isolation.level=read_committed`), so aborted transactions of foreign
+ *   transactional producers are ignored;
+ * - keys are strings, values bytes; custom partitioners (`partitioner.class`), ignoring keys
+ *   (`partitioner.ignore.keys=true`) and `transactional.id` are refused because they break the transport's placement
+ *   and producer guarantees.
  *
  * [pollTimeout] bounds one poll of a source's read, so a cancelled read stops within it. [metadataMaxAge] is the
  * consumers' `metadata.max.age.ms` unless [properties] set it: the longest before a consumer sees partitions added to
@@ -59,6 +63,18 @@ class KafkaOptions(
         require(bootstrapServers.isNotBlank()) { "Kafka needs its bootstrap servers." }
         require(pollTimeout.isPositive()) { "The poll timeout is positive." }
         require(metadataMaxAge.isPositive()) { "The metadata's maximum age is positive." }
+        require(ProducerConfig.PARTITIONER_CLASS_CONFIG !in properties) {
+            "A custom ${ProducerConfig.PARTITIONER_CLASS_CONFIG} is not allowed: " +
+                "Wow relies on Kafka's default key partitioner."
+        }
+        require(!ignoresKeys(properties)) {
+            "${ProducerConfig.PARTITIONER_IGNORE_KEYS_CONFIG} cannot be enabled: " +
+                "Wow relies on key-based partitioning."
+        }
+        require(ProducerConfig.TRANSACTIONAL_ID_CONFIG !in properties) {
+            "${ProducerConfig.TRANSACTIONAL_ID_CONFIG} is not allowed: " +
+                "Wow's producer does not run Kafka transactions."
+        }
     }
 
     /** The configuration of a producer. */
@@ -84,6 +100,7 @@ class KafkaOptions(
         put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false)
         put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "none")
         put(ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG, false)
+        put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, READ_COMMITTED)
         put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer::class.java)
         put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer::class.java)
         if (clientId != null) {
@@ -105,6 +122,13 @@ class KafkaOptions(
 
     @InternalWowApi
     companion object {
+        internal const val READ_COMMITTED: String = "read_committed"
+
+        internal fun ignoresKeys(properties: Map<String, String>): Boolean =
+            properties[ProducerConfig.PARTITIONER_IGNORE_KEYS_CONFIG]
+                ?.let { !it.trim().equals("false", ignoreCase = true) }
+                ?: false
+
         val DEFAULT_POLL_TIMEOUT: Duration = 200.milliseconds
         val DEFAULT_METADATA_MAX_AGE: Duration = 30.seconds
 
