@@ -56,8 +56,13 @@ private fun StringBuilder.render(value: QueryValueSchema) {
     append(",title=").append(value.title).append(",d=").append(value.description)
     append(",v=").append(value.variant).append(",a=").append(value.aliases).append(",dep=").append(value.deprecated)
     append(",txt=").append(value.text).append(",dn=").append(value.declaredNames?.sorted())
+    append(",rm=").append(value.removedNames.sorted())
     value.properties.forEach { (name, child) ->
         append(",p:").append(name).append('=')
+        render(child)
+    }
+    value.unqueried.entries.sortedBy { it.key }.forEach { (name, child) ->
+        append(",u:").append(name).append('=')
         render(child)
     }
     value.items?.let {

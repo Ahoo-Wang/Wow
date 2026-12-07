@@ -189,4 +189,36 @@ class QuerySchemaVersionTest {
         named(closedAB).assert().isNotEqualTo(named(closedEmpty))
         named(closedAB).assert().isEqualTo(named(closedBA))
     }
+
+    @Test
+    fun `removedNames and unqueried properties are facts and move the version (#7907)`() {
+        fun openObject(
+            removedNames: Set<String> = emptySet(),
+            unqueried: Map<String, QueryValueSchema> = emptyMap(),
+        ) = QueryValueSchema(
+            QueryValueKind.OBJECT,
+            additionalProperties = QueryValueSchema(QueryValueKind.UNKNOWN),
+            removedNames = removedNames,
+            unqueried = unqueried,
+        )
+        fun schemaOf(state: QueryValueSchema) = boundSchemaFixture(objectFixture("state" to state))
+
+        val keeps = schemaOf(openObject())
+        val removes = schemaOf(openObject(removedNames = setOf("secret")))
+        removes.hasIncomparableFields.assert().isTrue()
+        keeps.hasIncomparableFields.assert().isFalse()
+        removes.version.assert().isNotEqualTo(keeps.version)
+        // Insertion order of removedNames keeps the same version.
+        schemaOf(openObject(removedNames = setOf("a", "b"))).version
+            .assert().isEqualTo(schemaOf(openObject(removedNames = setOf("b", "a"))).version)
+
+        val text = QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.STRING))
+        val number = QueryValueSchema(QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.INTEGER))
+        val withUnqueried = schemaOf(openObject(unqueried = mapOf("a b" to text)))
+        withUnqueried.version.assert().isNotEqualTo(keeps.version)
+        schemaOf(openObject(unqueried = mapOf("a b" to number))).version.assert().isNotEqualTo(withUnqueried.version)
+        // Insertion order of unqueried keeps the same version.
+        schemaOf(openObject(unqueried = mapOf("a b" to text, "c d" to number))).version
+            .assert().isEqualTo(schemaOf(openObject(unqueried = mapOf("c d" to number, "a b" to text))).version)
+    }
 }
