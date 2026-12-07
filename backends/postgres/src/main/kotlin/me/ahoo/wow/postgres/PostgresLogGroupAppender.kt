@@ -84,11 +84,11 @@ internal class PostgresLogGroupAppender(
      * costs one round trip and one commit. A definite abort of it is retried a partition at a time, each as a group of
      * one partition: a stream's conflict or duplicate decides its own partition's group only.
      *
-     * A group of more than [MAX_GROUP] streams is committed [MAX_GROUP] at a time, keeping a statement's parameters
-     * within the protocol's limit. A chunk that fails, whatever it throws, throws
-     * ([PostgresLogAppender.unsentOrOutcome]) only while no chunk of the call was sent: once one was, the call returns,
-     * and that chunk's streams and the streams of the chunks after it, which it does not try, are
-     * [AppendOutcome.Unknown] ([EventLog.appendAll]).
+     * A group of more than [MAX_GROUP] streams is committed about [MAX_GROUP] at a time, keeping an aggregate's
+     * streams together up to [MAX_STATEMENT_STREAMS] so every statement's parameters stay within the wire protocol's
+     * 65,535 limit (#7916). A chunk that fails, whatever it throws, throws ([PostgresLogAppender.unsentOrOutcome])
+     * only while no chunk of the call was sent: once one was, the call returns, and that chunk's streams and the
+     * streams of the chunks after it, which it does not try, are [AppendOutcome.Unknown] ([EventLog.appendAll]).
      *
      * **Unwritable**. A stream whose aggregate's table the store, as it now stands, cannot make sure of (the
      * [IllegalStateException] of [PostgresLogCatalog.tableOf]: a table missing under `ddl: validate`, a format or a
@@ -106,13 +106,24 @@ internal class PostgresLogGroupAppender(
      */
     fun appendAll(parts: List<Int>, streams: List<Append>, marks: StoreCallMarks?): List<AppendOutcome> {
         val outcomes = arrayOfNulls<AppendOutcome>(streams.size)
+        val failed = HashMap<AggregateRef, AppendOutcome>()
         var sent = false
         var stopped: Exception? = null
-        chunksOf(streams, MAX_GROUP).forEach { chunk ->
-            val group = chunk.map { it.value }
+        chunksOf(streams, MAX_GROUP, MAX_STATEMENT_STREAMS).forEach { chunk ->
+            val active = ArrayList<IndexedValue<Append>>(chunk.size)
+            chunk.forEach { entry ->
+                val prior = failed[entry.value.stream.ref]
+                if (prior != null) {
+                    outcomes[entry.index] = prior
+                } else {
+                    active += entry
+                }
+            }
+            if (active.isEmpty()) return@forEach
+            val group = active.map { it.value }
             val chunkOutcomes = stopped?.let { failure -> group.map { AppendOutcome.Unknown(failure) } } ?: try {
-                appendChunk(chunk.map { parts[it.index] }, group, marks)
-                    .also { outcomes -> sent = sent || outcomes.any { it !is AppendOutcome.Unwritable } }
+                appendChunk(active.map { parts[it.index] }, group, marks)
+                    .also { chunkResults -> sent = sent || chunkResults.any { it !is AppendOutcome.Unwritable } }
             } catch (
                 @Suppress("TooGenericExceptionCaught") // Whatever a later chunk threw, what the earlier committed stands.
                 failure: Exception,
@@ -121,7 +132,17 @@ internal class PostgresLogGroupAppender(
                 stopped = failure
                 group.map { AppendOutcome.Unknown(failure) }
             }
-            chunkOutcomes.forEachIndexed { at, outcome -> outcomes[chunk[at].index] = outcome }
+            chunkOutcomes.forEachIndexed { at, outcome ->
+                val entry = active[at]
+                outcomes[entry.index] = outcome
+                if (outcome !is AppendOutcome.Committed) {
+                    val stream = entry.value.stream
+                    failed.putIfAbsent(
+                        stream.ref,
+                        if (outcome is AppendOutcome.Unwritable) outcome else notAppendedAfter(stream, outcome),
+                    )
+                }
+            }
         }
         return outcomes.map { checkNotNull(it) }
     }
@@ -456,9 +477,23 @@ internal class PostgresLogGroupAppender(
     private fun unknownIfSent(failure: Exception, sent: Boolean): AppendOutcome =
         if (!sent) throw failure else AppendOutcome.Unknown(failure)
 
-    private companion object {
-        /** The most streams one group commit statement takes: 17 parameters each, well within the protocol's 65535. */
+    internal companion object {
+        /**
+         * The target streams of one group commit statement: 19 parameters each in one partition
+         * ([AggregateLogTable.STREAM_PARAMETERS]) or 20 across partitions
+         * ([PostgresEventLogTables.ACROSS_STREAM_PARAMETERS]), well within the wire protocol's 65,535.
+         */
         const val MAX_GROUP = 1000
+
+        /** The wire protocol's parameter limit: PostgreSQL's Bind message counts parameters in 16 bits. */
+        private const val PROTOCOL_MAX_PARAMETERS = 65_535
+
+        /**
+         * The most streams one group commit statement ever holds: keeps parameters within [PROTOCOL_MAX_PARAMETERS]
+         * at [PostgresEventLogTables.ACROSS_STREAM_PARAMETERS] (20) parameters a stream (and at 19 in one partition,
+         * #7916).
+         */
+        const val MAX_STATEMENT_STREAMS = PROTOCOL_MAX_PARAMETERS / PostgresEventLogTables.ACROSS_STREAM_PARAMETERS
 
         /** SQLSTATE `40P01`: the statement was rolled back to end a deadlock. */
         const val DEADLOCK_DETECTED = "40P01"
@@ -467,14 +502,20 @@ internal class PostgresLogGroupAppender(
 
 /**
  * [streams] cut into groups of about [size] each, with their places in [streams]: an aggregate's streams go into the
- * group of its first one, whose statement checks each against its predecessor ([PostgresEventLogTables.appendGroup]).
+ * group of its first one, whose statement checks each against its predecessor ([PostgresEventLogTables.appendGroup]),
+ * up to [cap] streams so every statement's parameters stay within PostgreSQL's wire protocol limit (#7916); past [cap]
+ * the chain continues in the next group, which checks against what the previous group committed.
  */
-private fun chunksOf(streams: List<Append>, size: Int): List<List<IndexedValue<Append>>> {
+internal fun chunksOf(
+    streams: List<Append>,
+    size: Int,
+    cap: Int = PostgresLogGroupAppender.MAX_STATEMENT_STREAMS,
+): List<List<IndexedValue<Append>>> {
     val chunks = ArrayList<ArrayList<IndexedValue<Append>>>()
     val chunkOf = HashMap<AggregateRef, ArrayList<IndexedValue<Append>>>()
     streams.withIndex().forEach { entry ->
         val ref = entry.value.stream.ref
-        val chunk = chunkOf[ref]
+        val chunk = chunkOf[ref]?.takeIf { it.size < cap }
             ?: chunks.lastOrNull()?.takeIf { it.size < size }
             ?: ArrayList<IndexedValue<Append>>().also { chunks += it }
         chunk += entry

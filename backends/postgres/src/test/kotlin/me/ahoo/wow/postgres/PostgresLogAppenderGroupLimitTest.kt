@@ -1,0 +1,143 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.postgres
+
+import io.mockk.every
+import io.mockk.mockk
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.spi.log.EventStreamRecord
+import org.junit.jupiter.api.Test
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.ResultSet
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.sql.DataSource
+
+/**
+ * Every PostgreSQL group commit statement keeps its bound parameters within the wire protocol's 65,535 limit even for
+ * a single aggregate's chain of 3,500+ streams, while keeping chains within [PostgresLogGroupAppender.MAX_STATEMENT_STREAMS]
+ * (such as 1,001 streams) in one statement (#7916).
+ */
+class PostgresLogAppenderGroupLimitTest {
+    private val context = "group_limit"
+    private val type = AggregateType(context, "aggregate")
+
+    private fun stream(id: String, version: Int): EventStreamRecord = EventStreamRecord(
+        ref = type.ref("tenant", id),
+        version = version,
+        commandId = "command-$id-$version",
+        requestId = "request-$id-$version",
+        commandType = "$context.aggregate.Act",
+        commitTime = 1_700_000_000_000L + version,
+        events = listOf(EventRecord("$context.aggregate.Happened", 1, """{"version":$version}""")),
+        scope = Scope("owner", "space"),
+    )
+
+    private fun committedResultSet(count: Int, startVersion: Int = 1): ResultSet {
+        var row = 0
+        return mockk(relaxed = true) {
+            every { next() } answers { ++row <= count }
+            every { getInt("version") } answers { startVersion + row - 1 }
+            every { getLong("sequence") } answers { row.toLong() }
+            every { wasNull() } returns false
+        }
+    }
+
+    @Test
+    fun `a chain of 3500 streams is committed by group statements each within the wire protocol parameter limit`() {
+        val statements = CopyOnWriteArrayList<String>()
+        val absent: ResultSet = mockk(relaxed = true) {
+            every { next() } returns true
+            every { getBoolean(1) } returns false
+        }
+        val probeStatement: PreparedStatement = mockk(relaxed = true) {
+            every { executeQuery() } returns absent
+        }
+        val connection: Connection = mockk(relaxed = true) {
+            every { autoCommit } returns true
+            every { prepareStatement(any<String>()) } answers {
+                val sql = firstArg<String>()
+                statements += sql
+                if (sql.startsWith("WITH input")) {
+                    val rows = ROW.findAll(sql).count()
+                    mockk<PreparedStatement>(relaxed = true) {
+                        every { executeQuery() } returns committedResultSet(rows)
+                    }
+                } else {
+                    probeStatement
+                }
+            }
+        }
+        val dataSource: DataSource = mockk { every { this@mockk.connection } returns connection }
+        val tables = PostgresEventLogTables(context)
+        val logRows = PostgresLogRows(context)
+        val catalog = PostgresLogCatalog(dataSource, context, 64, Ddl.NONE, tables)
+        val typeRefusals = PostgresTypeRefusals(tables, catalog)
+        val single = PostgresLogAppender(dataSource, logRows, PostgresLogLookups(logRows), catalog, typeRefusals)
+        val groupAppender = PostgresLogGroupAppender(single, dataSource, tables, logRows, catalog, typeRefusals)
+
+        val streams = (1..CHAIN).map { Append.of(stream("agg", it)) }
+        val outcomes = groupAppender.appendAll(parts = List(CHAIN) { 0 }, streams = streams, marks = null)
+
+        outcomes.assert().hasSize(CHAIN)
+        outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+
+        val groups = statements.filter { it.startsWith("WITH input") }
+        val alone = statements.filter { it.startsWith("WITH current") }
+        groups.assert().hasSize(2)
+        alone.assert().isEmpty()
+        groups.forEach { sql ->
+            val rows = ROW.findAll(sql).count()
+            val parameters = rows * AggregateLogTable.STREAM_PARAMETERS
+            (parameters <= PROTOCOL_LIMIT).assert()
+                .describedAs("group of $rows streams binds $parameters parameters (limit $PROTOCOL_LIMIT)")
+                .isTrue()
+        }
+    }
+
+    @Test
+    fun `chunksOf keeps a 1001 stream chain in one chunk and cuts past MAX_STATEMENT_STREAMS preserving version order`() {
+        val medium = (1..1_001).map { Append.of(stream("a", it)) }
+        chunksOf(medium, PostgresLogGroupAppender.MAX_GROUP).assert().hasSize(1)
+
+        val cap = PostgresLogGroupAppender.MAX_STATEMENT_STREAMS
+        val long = (1..(cap + 50)).map { Append.of(stream("a", it)) }
+        val split = chunksOf(long, PostgresLogGroupAppender.MAX_GROUP, cap)
+        split.map { it.size }.assert().containsExactly(cap, 50)
+        split.flatten().map { it.value.stream.version }.assert().isEqualTo((1..(cap + 50)).toList())
+
+        // Interleaved: aggregate b starts chunk 1 once chunk 0 reaches MAX_GROUP, then a overflows chunk 0 into chunk 1.
+        val interleaved = (1..1_000).map { Append.of(stream("a", it)) } +
+            listOf(Append.of(stream("b", 1))) +
+            (1_001..(cap + 10)).map { Append.of(stream("a", it)) }
+        val chunks = chunksOf(interleaved, PostgresLogGroupAppender.MAX_GROUP, cap)
+        chunks.assert().hasSize(2)
+        chunks[0].size.assert().isEqualTo(cap)
+        chunks[1].size.assert().isEqualTo(11)
+        val versionsOfA = chunks.flatten().filter { it.value.stream.ref.id == "a" }.map { it.value.stream.version }
+        versionsOfA.assert().isEqualTo((1..(cap + 10)).toList())
+    }
+
+    private companion object {
+        const val CHAIN = 3500
+        const val PROTOCOL_LIMIT = 65_535
+        val ROW = Regex("""\(\d+, \d+,""")
+    }
+}
