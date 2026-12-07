@@ -21,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -177,6 +178,8 @@ internal class TargetCheckpointLeases(
     private val report: (String) -> Unit = {},
     /** Where the renewal runs: a thread of its own by default. */
     private val renewing: CoroutineContext = Dispatchers.Default,
+    /** Upper bound on releasing leases under `NonCancellable` when a run ends or is cancelled (#8153). */
+    private val releaseTimeout: Duration = RELEASE_TIMEOUT,
 ) {
     private val group = "$GROUP_PREFIX$name"
 
@@ -200,12 +203,24 @@ internal class TargetCheckpointLeases(
             }
         }
         try {
-            roles.sorted().forEach { held.add(it, acquire(it)) }
+            roles.sorted().forEach { role -> held.add(role, acquire(role, held)) }
             held.ensureHeld()
             block(held)
         } finally {
             renewer.cancel()
-            withContext(NonCancellable) { release(held.roles) }
+            val releasable = held.releasable
+            if (releasable.isNotEmpty()) {
+                withContext(NonCancellable) {
+                    val done = withTimeoutOrNull(releaseTimeout) { release(releasable) }
+                    if (done == null) {
+                        report(
+                            "Timed out after $releaseTimeout releasing the leases " +
+                                "${releasable.map { it.label }} of the checkpoint target:$name: " +
+                                "they will end at their expiry.",
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -213,6 +228,8 @@ internal class TargetCheckpointLeases(
         roles.forEach { role ->
             try {
                 store.release(group, role.partition, holder.toString())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (@Suppress("TooGenericExceptionCaught") unavailable: RuntimeException) {
                 // The lease ends at its expiry instead.
                 report(
@@ -222,11 +239,11 @@ internal class TargetCheckpointLeases(
         }
     }
 
-    private suspend fun acquire(role: CheckpointRole): Lease {
+    private suspend fun acquire(role: CheckpointRole, held: Held): Lease {
         val deadline = clock() + (ttl + renewal).inWholeMilliseconds
         var seen: Lease? = null
         while (true) {
-            store.acquire(group, role.partition, holder.toString(), ttl)?.let { return it }
+            tryAcquire(role, held)?.let { return it }
             val current = store.owners(group).firstOrNull { it.partition == role.partition }
             val renewed = current != null && seen != null &&
                 (current.owner != seen.owner || current.expiresAt > seen.expiresAt)
@@ -242,6 +259,22 @@ internal class TargetCheckpointLeases(
             seen = current ?: seen
             delay(poll)
         }
+    }
+
+    private suspend fun tryAcquire(role: CheckpointRole, held: Held): Lease? {
+        held.attempt(role)
+        val acquired = try {
+            store.acquire(group, role.partition, holder.toString(), ttl)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (@Suppress("TooGenericExceptionCaught") failure: RuntimeException) {
+            held.clearAttempt(role)
+            throw failure
+        }
+        if (acquired == null) {
+            held.clearAttempt(role)
+        }
+        return acquired
     }
 
     private fun inUseMessage(role: CheckpointRole, lease: Lease?): String {
@@ -262,14 +295,24 @@ internal class TargetCheckpointLeases(
         private var leases: Map<CheckpointRole, Lease> = emptyMap()
 
         @Volatile
+        private var attempted: Set<CheckpointRole> = emptySet()
+
+        @Volatile
         private var lost: CheckpointRole? = null
 
-        /** The roles taken so far, to release. */
-        val roles: Set<CheckpointRole> get() = leases.keys
+        /** The roles taken so far, plus any whose acquire was interrupted by cancellation, to release (#8153). */
+        val releasable: Set<CheckpointRole> get() = leases.keys + attempted
 
         override val epochs: Map<CheckpointRole, Long> get() = leases.mapValues { it.value.epoch }
 
-        fun add(role: CheckpointRole, lease: Lease) = synchronized(lock) { leases = leases + (role to lease) }
+        fun attempt(role: CheckpointRole) = synchronized(lock) { attempted = attempted + role }
+
+        fun clearAttempt(role: CheckpointRole) = synchronized(lock) { attempted = attempted - role }
+
+        fun add(role: CheckpointRole, lease: Lease) = synchronized(lock) {
+            leases = leases + (role to lease)
+            attempted = attempted - role
+        }
 
         suspend fun renew() {
             val renewing = leases.keys
@@ -309,6 +352,7 @@ internal class TargetCheckpointLeases(
         val TTL: Duration = 30.seconds
         val RENEWAL: Duration = 10.seconds
         val POLL: Duration = 2.seconds
+        val RELEASE_TIMEOUT: Duration = 5.seconds
     }
 }
 
