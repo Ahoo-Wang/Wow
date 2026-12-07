@@ -201,11 +201,13 @@ class WriteOnlyAttributesTest {
             .any { (_, node) -> node.asString() == value.toString() && value.toString().isNotEmpty() }
         written.assert().describedAs("${row.state.simpleName}: written").isEqualTo(row.written)
         val refusal = accessRefusal(row.state, row.attribute)
-        if (row.refused) {
-            refusal.assert().describedAs(row.state.simpleName)
+        when {
+            row.refused -> refusal.assert().describedAs(row.state.simpleName)
                 .contains(REFUSED, named(row.state, "property ${row.attribute}", row.attribute), WAY_OUT)
-        } else {
-            refusal.assert().describedAs(row.state.simpleName).isNull()
+            row.untakenMark -> refusal.assert().describedAs(row.state.simpleName)
+                .contains("Write-only marks Wow's JSON does not take:")
+                .doesNotContain(REFUSED)
+            else -> refusal.assert().describedAs(row.state.simpleName).isNull()
         }
     }
 
@@ -219,6 +221,7 @@ class WriteOnlyAttributesTest {
         val written: Boolean,
         val attribute: String = "region",
         val value: String = "\"zz-7849\"",
+        val untakenMark: Boolean = false,
     ) {
         val refused: Boolean get() = read && !written
 
@@ -267,8 +270,8 @@ class WriteOnlyAttributesTest {
             Row(IgnoredGetterNamedParameterRegion::class.java, read = true, written = false),
             Row(SecondaryCreatorRegion::class.java, read = true, written = false),
             Row(FactoryCreatorRegion::class.java, read = true, written = false),
-            Row(PrimaryMarkedBesideSecondaryRegion::class.java, read = true, written = true),
-            Row(PrimaryMarkedBesideFactoryRegion::class.java, read = true, written = true),
+            Row(PrimaryMarkedBesideSecondaryRegion::class.java, read = true, written = true, untakenMark = true),
+            Row(PrimaryMarkedBesideFactoryRegion::class.java, read = true, written = true, untakenMark = true),
             Row(WriteOnlySetterIsOpen::class.java, read = true, written = true, "isOpen", "true"),
             Row(SettersAllowedRegion::class.java, read = true, written = false),
             Row(SettersAllowedCreatorRegion::class.java, read = true, written = false),

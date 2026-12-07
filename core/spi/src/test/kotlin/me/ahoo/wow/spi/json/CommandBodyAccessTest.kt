@@ -18,9 +18,11 @@ import com.fasterxml.jackson.annotation.JsonAnySetter
 import com.fasterxml.jackson.annotation.JsonCreator
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import com.fasterxml.jackson.annotation.JsonIncludeProperties
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.core.JsonGenerator
@@ -83,6 +85,27 @@ class CommandBodyAccessTest {
 
     @JsonIgnoreProperties(value = ["stamp"], allowGetters = true)
     data class IgnoredAllowingGetters(val a: String, val stamp: String = "unset")
+
+    /** Conflicting WRITE_ONLY getter and READ_ONLY field: Wow's JSON neither reads nor writes it (#7852). */
+    data class WriteOnlyGetterReadOnlyField(val a: String) {
+        @get:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @field:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        var pin: String = "unset"
+    }
+
+    /** Conflicting WRITE_ONLY field and READ_ONLY setter: Wow's JSON neither reads nor writes it (#7852). */
+    data class WriteOnlyFieldReadOnlySetter(val a: String) {
+        @field:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        @set:JsonProperty(access = JsonProperty.Access.READ_ONLY)
+        var pin: String = "unset"
+    }
+
+    /** Only `a` is included: Wow's JSON ignores `pin` for both reading and writing (#7852). */
+    @JsonIncludeProperties("a")
+    data class IncludedOnly(val a: String) {
+        @get:JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+        var pin: String = "unset"
+    }
 
     /** A body whose `val` collection its sender fills after building it. */
     class Basket(val a: String) {
@@ -150,6 +173,33 @@ class CommandBodyAccessTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
     fun `a body is written with what its class reads and nothing else`(row: BodyRow) = assertCarries(row)
+
+    @Test
+    fun `conflicting access marks and JsonIncludeProperties omit unread properties`() {
+        listOf(
+            BodyRow(
+                "a WRITE_ONLY getter over a READ_ONLY field given a value in code",
+                WriteOnlyGetterReadOnlyField("a").also { it.pin = "1234" },
+                """{"a":"a"}""",
+                carried = true,
+                why = "Its class neither reads nor writes pin: the body leaves it out.",
+            ),
+            BodyRow(
+                "a WRITE_ONLY field with a READ_ONLY setter given a value in code",
+                WriteOnlyFieldReadOnlySetter("a").also { it.pin = "1234" },
+                """{"a":"a"}""",
+                carried = true,
+                why = "Its class neither reads nor writes pin: the body leaves it out.",
+            ),
+            BodyRow(
+                "a WRITE_ONLY property excluded by @JsonIncludeProperties",
+                IncludedOnly("a").also { it.pin = "1234" },
+                """{"a":"a"}""",
+                carried = true,
+                why = "Its class only includes a: the body leaves pin out.",
+            ),
+        ).forEach(::assertCarries)
+    }
 
     companion object {
         private val basket = Basket("a").also { it.items += "apple" }
