@@ -34,7 +34,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: mongodb
-          image: mongo:7.0
+          image: mongo:8.0.38
           args: ["--replSet", "rs0", "--bind_ip_all"]
           ports:
             - name: mongodb

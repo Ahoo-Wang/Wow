@@ -38,9 +38,9 @@ object WowContainers {
     @JvmField
     val POSTGRES_IMAGE: String = "postgres:17-alpine"
 
-    /** The MongoDB image, the one 9.x's wow-tck tests against (`ContainerImages.MONGO`). */
+    /** The MongoDB image. */
     @JvmField
-    val MONGO_IMAGE: String = "mongo:7.0"
+    val MONGO_IMAGE: String = "mongo:8.0.38"
 
     @JvmField
     val KAFKA_IMAGE: String = "confluentinc/cp-kafka:7.4.0"

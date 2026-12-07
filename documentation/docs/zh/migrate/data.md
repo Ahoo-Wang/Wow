@@ -336,7 +336,7 @@ V10 停放的是聚合，不是事件：停放的聚合后续的事件在停放�
 
 ### 演练过什么 {#what-was-rehearsed}
 
-`ShardedMigrationTest` 运行在仓库的分片集群上：两个各有三个成员的分片，前面是两个 `mongos`，MongoDB 7.0（`test/mongo-cluster/cluster.sh up sharded`，然后 `./gradlew :migrate-data:integrationTest -Dwow-test.mongo.url=$(test/mongo-cluster/cluster.sh url sharded)`）。它像 9.x 脚本通常做的那样给 9.x 示例的存储分片：事件流按 `{aggregateId: "hashed"}`，快照按 `{_id: "hashed"}`。它在一个集合分片之前、在另一个集合分片之后建唯一索引。它把每个实例复制 20 份，分布在两个分片上，然后经由路由，把下面这些运行到同一集群上的一个目标数据库：
+`ShardedMigrationTest` 运行在仓库的分片集群上：两个各有三个成员的分片，前面是两个 `mongos`，MongoDB 8.0.38（`test/mongo-cluster/cluster.sh up sharded`，然后 `./gradlew :migrate-data:integrationTest -Dwow-test.mongo.url=$(test/mongo-cluster/cluster.sh url sharded)`）。它像 9.x 脚本通常做的那样给 9.x 示例的存储分片：事件流按 `{aggregateId: "hashed"}`，快照按 `{_id: "hashed"}`。它在一个集合分片之前、在另一个集合分片之后建唯一索引。它把每个实例复制 20 份，分布在两个分片上，然后经由路由，把下面这些运行到同一集群上的一个目标数据库：
 
 1. `check` 和 `import`；
 2. 在已持有某个实例部分历史的目标上运行 `import --restart`；

@@ -62,7 +62,7 @@ mongo() { docker exec "$CONTAINER" mongosh --quiet --port "$1" "${@:2}"; }
 up() {
   docker rm -f "$CONTAINER" >/dev/null 2>&1
   docker run -d --name "$CONTAINER" -p 127.0.0.1:27117:27117 -p 127.0.0.1:27118:27118 -p 127.0.0.1:27119:27119 \
-    --entrypoint bash mongo:7.0 -c '
+    --entrypoint bash mongo:8.0.38 -c '
       mkdir -p /data/p /data/s /data/a
       mongod --replSet rs0 --port 27117 --bind_ip_all --dbpath /data/p --fork --logpath /data/p.log --wiredTigerCacheSizeGB 0.5
       mongod --replSet rs0 --port 27118 --bind_ip_all --dbpath /data/s --fork --logpath /data/s.log --wiredTigerCacheSizeGB 0.5

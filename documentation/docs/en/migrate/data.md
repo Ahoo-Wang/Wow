@@ -336,7 +336,7 @@ The tool reads a sharded 9.x store and writes a sharded V10 target through the c
 
 ### What was rehearsed
 
-`ShardedMigrationTest` runs on the repository's sharded cluster: two shards of three members behind two `mongos`, on MongoDB 7.0 (`test/mongo-cluster/cluster.sh up sharded`, then `./gradlew :migrate-data:integrationTest -Dwow-test.mongo.url=$(test/mongo-cluster/cluster.sh url sharded)`). It shards the 9.x example's store as a 9.x script usually does: the event streams by `{aggregateId: "hashed"}` and the snapshots by `{_id: "hashed"}`. It builds the unique index before sharding one collection and after sharding the other. It writes 20 copies of each instance, spread over both shards, and runs these through the routers into a target database on the same cluster:
+`ShardedMigrationTest` runs on the repository's sharded cluster: two shards of three members behind two `mongos`, on MongoDB 8.0.38 (`test/mongo-cluster/cluster.sh up sharded`, then `./gradlew :migrate-data:integrationTest -Dwow-test.mongo.url=$(test/mongo-cluster/cluster.sh url sharded)`). It shards the 9.x example's store as a 9.x script usually does: the event streams by `{aggregateId: "hashed"}` and the snapshots by `{_id: "hashed"}`. It builds the unique index before sharding one collection and after sharding the other. It writes 20 copies of each instance, spread over both shards, and runs these through the routers into a target database on the same cluster:
 
 1. `check` and `import`;
 2. `import --restart` over a target that already holds part of an instance's history;

@@ -25,7 +25,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 NAME=wow-mongo-cluster
-IMAGE=${MONGO_IMAGE:-mongo:7.0}
+IMAGE=${MONGO_IMAGE:-mongo:8.0.38}
 
 url() {
   case $1 in
