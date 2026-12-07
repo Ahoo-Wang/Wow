@@ -14,6 +14,7 @@
 package me.ahoo.wow.query.admission
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -22,6 +23,7 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.error.QueryError
 import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.spi.tenant.TenantConflictException
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -32,10 +34,11 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  *
  * - A caller names another scope (`Wow-Scope`) only when it may act across scopes
  *   ([Caller.crossScope]), or when the service reserves it ([TenantPolicy.reservedTargets]), which any caller names;
- *   any other caller naming one is refused, [QueryErrors.FORBIDDEN]. A target that acts in exactly the caller's own
- *   tenant and scope is no target unless the service reserves it ([TenantPolicy.targetOf], #7498), which any caller
- *   names: [of], [acting] and [admit] take it as none. The tenants it reads across (`reads`) take a cross-scope caller
- *   alone.
+ *   any other caller naming one is refused, [QueryErrors.FORBIDDEN]. Where a reserved target names another tenant than
+ *   the caller's, a type whose ownership is [Ownership.TENANT] is not opened by it (#8059, D532 ⑥). A target that acts
+ *   in exactly the caller's own tenant and scope is no target unless the service reserves it ([TenantPolicy.targetOf],
+ *   #7498), which any caller names: [of], [acting] and [admit] take it as none. The tenants it reads across (`reads`)
+ *   take a cross-scope caller alone.
  * - A cross-tenant read is refused while [crossTenant] is off (`wow.query.allow-cross-tenant`),
  *   [QueryErrors.FORBIDDEN] too.
  * - The tenant follows [tenants]: a type whose tenant is fixed is read in that tenant alone, so a
@@ -46,6 +49,7 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
 class QueryTargets(
     private val tenants: TenantPolicy = TenantPolicy.CALLERS,
     private val crossTenant: Boolean = false,
+    private val ownerships: QueryOwnership = QueryOwnership.OWNERS,
 ) {
     /**
      * The query caller [caller] reads [type] as on [entry], in the [target] scope and across the [tenants][reads] it
@@ -60,7 +64,7 @@ class QueryTargets(
         entry: QueryEntry = QueryEntry.HTTP,
     ): QueryCaller {
         val named = targetOf(caller, target)
-        check(caller, named, reads)
+        check(caller, named, reads, type = type, originTenantId = caller.tenantId)
         val scope = named?.scope ?: caller.scope
         if (reads != null) {
             val fixed = tenants.fixedTenant(type)
@@ -69,14 +73,25 @@ class QueryTargets(
             }
             // A fixed tenant narrows the read to itself, whatever else the caller names.
             val narrowed = fixed?.let { CrossTenant(setOf(it)) } ?: reads
-            return QueryCaller(caller.copyWith(scope = scope), entry, targetScope = named, crossTenant = narrowed)
+            return QueryCaller(
+                caller.copyWith(scope = scope),
+                entry,
+                targetScope = named,
+                crossTenant = narrowed,
+                originTenantId = caller.tenantId,
+            )
         }
         val tenant = try {
             tenants.tenantOf(type, caller, named)
         } catch (conflict: TenantConflictException) {
             throw QueryTargetException(QueryErrors.MALFORMED, conflict.message!!)
         }
-        return QueryCaller(caller.copyWith(tenantId = tenant, scope = scope), entry, targetScope = named)
+        return QueryCaller(
+            caller.copyWith(tenantId = tenant, scope = scope),
+            entry,
+            targetScope = named,
+            originTenantId = caller.tenantId,
+        )
     }
 
     /**
@@ -112,13 +127,16 @@ class QueryTargets(
      * own. A target or tenants the caller may not name are refused with [elsewhere]: a read's sentence, unless its
      * entry acts there ([acting]).
      */
+    @Suppress("LongParameterList")
     private fun check(
         caller: Caller,
         target: TargetScope?,
         reads: CrossTenant?,
         elsewhere: String = CANNOT_READ_ELSEWHERE,
+        type: AggregateType? = null,
+        originTenantId: String? = caller.tenantId,
     ) {
-        val named = target != null && !tenants.reserves(caller, target)
+        val named = target != null && !opens(type, caller, target, originTenantId)
         if ((named || reads != null) && !caller.crossScope) {
             throw QueryTargetException(QueryErrors.FORBIDDEN, elsewhere)
         }
@@ -128,6 +146,22 @@ class QueryTargets(
                 "Cross-tenant queries are off (wow.query.allow-cross-tenant).",
             )
         }
+    }
+
+    /**
+     * Whether the service's reserved targets open [type] (or a type-free check when null) for [caller] under [target]:
+     * a reserved target naming another tenant than [originTenantId] does not open an [Ownership.TENANT] type (#8059,
+     * D532 ⑥).
+     */
+    private fun opens(
+        type: AggregateType?,
+        caller: Caller,
+        target: TargetScope,
+        originTenantId: String?,
+    ): Boolean {
+        if (!tenants.reserves(caller, target)) return false
+        val crossesTenant = target.tenantId != null && target.tenantId != originTenantId
+        return !(crossesTenant && type != null && ownerships.ownershipOf(type) == Ownership.TENANT)
     }
 
     /**
@@ -160,7 +194,7 @@ class QueryTargets(
             }
             return
         }
-        check(identity, target, reads)
+        check(identity, target, reads, type = type, originTenantId = caller.originTenantId)
         val fixed = tenants.fixedTenant(type)
         if (reads != null && fixed != null && !reads.covers(fixed)) {
             throw QueryTargetException(QueryErrors.MALFORMED, "The tenant of $type is fixed.")

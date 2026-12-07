@@ -136,6 +136,7 @@ class QueryCaller @InternalWowApi constructor(
     val targetScope: TargetScope? = null,
     val revealsDisplay: Boolean = false,
     val vouched: Boolean = false,
+    internal val originTenantId: String? = caller?.tenantId,
 ) {
     init {
         require(!revealsDisplay || caller == null || caller.service) {
@@ -186,15 +187,26 @@ class QueryCaller @InternalWowApi constructor(
         targetScope: TargetScope? = this.targetScope,
         revealsDisplay: Boolean = this.revealsDisplay,
         vouched: Boolean = this.vouched,
-    ): QueryCaller = QueryCaller(caller, entry, selection, scope, crossTenant, targetScope, revealsDisplay, vouched)
+    ): QueryCaller = QueryCaller(
+        caller,
+        entry,
+        selection,
+        scope,
+        crossTenant,
+        targetScope,
+        revealsDisplay,
+        vouched,
+        originTenantId,
+    )
 
     override fun equals(other: Any?): Boolean = this === other ||
         other is QueryCaller && caller == other.caller && entry == other.entry && selection == other.selection &&
         scope == other.scope && crossTenant == other.crossTenant && targetScope == other.targetScope &&
-        revealsDisplay == other.revealsDisplay && vouched == other.vouched
+        revealsDisplay == other.revealsDisplay && vouched == other.vouched && originTenantId == other.originTenantId
 
     override fun hashCode(): Int =
-        listOf(caller, entry, selection, scope, crossTenant, targetScope, revealsDisplay, vouched).hashCode()
+        listOf(caller, entry, selection, scope, crossTenant, targetScope, revealsDisplay, vouched, originTenantId)
+            .hashCode()
 
     override fun toString(): String =
         "QueryCaller(caller=$caller, entry=$entry, selection=$selection, scope=$scope, crossTenant=$crossTenant, " +

@@ -110,7 +110,7 @@ class QueryEngine private constructor(
      * them, and every gateway and state read checks an HTTP caller against them again ([QueryTargets.recheck]).
      */
     @InternalWowApi
-    val targets: QueryTargets = QueryTargets(tenants, crossTenant)
+    val targets: QueryTargets = QueryTargets(tenants, crossTenant, ownerships)
 
     private val snapshotGateways = snapshots.associateBy { it.aggregateType }
     private val eventGateways = events.associateBy { it.aggregateType }
