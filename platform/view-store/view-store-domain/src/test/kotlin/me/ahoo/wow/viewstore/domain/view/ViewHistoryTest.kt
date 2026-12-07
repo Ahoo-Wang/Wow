@@ -93,8 +93,11 @@ class ViewHistoryTest {
                 """{"definitionId":"d","title":"t","audience":"personal","appId":"a","config":{}}"""
             )
         )
-        assertThrows<IllegalStateException> { kernel.stateAt(model, ref, 1) }.message.assert()
-            .contains("view-store.view/t-1/view-1 v1").contains("ViewCreated@1").contains("has no kind")
+        val failure = assertThrows<IllegalStateException> { kernel.stateAt(model, ref, 1) }
+        failure.message.assert()
+            .contains("view-store.view/t-1/view-1 v1").contains("ViewCreated@1")
+            .contains("IllegalArgumentException")
+        failure.cause!!.message.assert().contains("has no kind")
         assertThrows<IllegalArgumentException> {
             ViewUpgrades.viewSavedFrom1(
                 JsonMapper.builder().build().createObjectNode().apply { putObject("config").put("kind", "chart") },
