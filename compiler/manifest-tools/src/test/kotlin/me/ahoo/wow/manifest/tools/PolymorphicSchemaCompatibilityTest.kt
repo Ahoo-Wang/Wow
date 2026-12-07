@@ -189,4 +189,57 @@ class PolymorphicSchemaCompatibilityTest {
         ManifestCompatibility.compare(commandOf(Required::class.java), commandOf(Optional::class.java)).changes
             .filter { it.kind == ChangeKind.BREAKING }.assert().isEmpty()
     }
+
+    @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, include = JsonTypeInfo.As.WRAPPER_ARRAY)
+    @JsonSubTypes(
+        JsonSubTypes.Type(TupleChoice.First::class, name = "first"),
+        JsonSubTypes.Type(TupleChoice.Second::class, name = "second"),
+    )
+    sealed interface TupleChoice {
+        data class First(val payload: Payload) : TupleChoice
+
+        data class Second(val children: List<TupleChoice>) : TupleChoice
+    }
+
+    class TupleState {
+        var choice: TupleChoice = TupleChoice.First(Payload("secret"))
+        var other: Payload = Payload("other")
+    }
+
+    @Test
+    fun `a WRAPPER_ARRAY polymorphic schema should compare tuple positions recursively and follow refs`() {
+        val introspected = SchemaIntrospector(javaClass.classLoader).complete(
+            Manifest(
+                service = ServiceInfo("tuple-service", "10.0.1"),
+                contexts = listOf(
+                    ContextManifest(
+                        "poly",
+                        aggregates = listOf(
+                            AggregateManifest(
+                                "tuple",
+                                state = StateManifest(Manifest.schemaRef(TupleState::class.java.name)),
+                                queries = listOf(QueryManifest("snapshot")),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        ManifestCompatibility.compare(introspected, introspected).changes.assert().isEmpty()
+        // Removing Payload.secret breaks through the WRAPPER_ARRAY tuple's position 1 (following any $ref).
+        val key = Payload::class.java.name
+
+        @Suppress("UNCHECKED_CAST")
+        val payload = introspected.defs.getValue(key) as Map<String, Any?>
+        val broken = introspected.copyWith(
+            defs = introspected.defs + (
+                key to (payload + mapOf("properties" to emptyMap<String, Any?>(), "required" to emptyList<String>()))
+                ),
+        )
+        ManifestCompatibility.compare(introspected, broken).breaking.map { it.path }.assert()
+            .containsExactlyInAnyOrder(
+                "contexts[poly].aggregates[tuple].state.choice.anyOf[0]",
+                "contexts[poly].aggregates[tuple].state.other.secret",
+            )
+    }
 }

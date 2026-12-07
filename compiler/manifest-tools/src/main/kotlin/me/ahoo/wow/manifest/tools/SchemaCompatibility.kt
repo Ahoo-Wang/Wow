@@ -26,6 +26,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.ITEMS
 import me.ahoo.wow.manifest.tools.SchemaShapes.LOWER_BOUNDS
 import me.ahoo.wow.manifest.tools.SchemaShapes.NULL
 import me.ahoo.wow.manifest.tools.SchemaShapes.ONE_OF
+import me.ahoo.wow.manifest.tools.SchemaShapes.PREFIX_ITEMS
 import me.ahoo.wow.manifest.tools.SchemaShapes.PROPERTIES
 import me.ahoo.wow.manifest.tools.SchemaShapes.REF
 import me.ahoo.wow.manifest.tools.SchemaShapes.REQUIRED
@@ -236,6 +237,7 @@ internal class SchemaCompatibility(
                 compareNumbers(path, old, new)
                 compareEnums(path, old, new)
                 compareProperties(path, old, new, queryPath)
+                if (PREFIX_ITEMS in old || PREFIX_ITEMS in new) comparePrefixItems(path, old, new)
                 if (ITEMS in old || ITEMS in new) compare("$path[]", old[ITEMS] ?: true, new[ITEMS] ?: true, null)
                 additionalPairOf(old, new, baselineDefs, currentDefs)?.let { (o, n) -> compare("$path{}", o, n, null) }
                 ALTERNATIVES.forEach { compareAlternatives(path, old, new, it) }
@@ -403,6 +405,22 @@ internal class SchemaCompatibility(
             val newAliases = aliases(new)
             (oldAliases - newAliases.toSet()).forEach { breaking(path, "query alias $it removed") }
             (newAliases - oldAliases.toSet()).forEach { additive(path, "query alias $it added") }
+        }
+
+        /**
+         * Tuple positions (`prefixItems`), compared position by position through `$ref`s as `items` is; beyond the
+         * shorter prefix, a side's `items` schema (defaulting to `true`) governs the position.
+         */
+        private fun comparePrefixItems(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
+            val oldPrefix = old[PREFIX_ITEMS] as List<*>? ?: emptyList<Any?>()
+            val newPrefix = new[PREFIX_ITEMS] as List<*>? ?: emptyList<Any?>()
+            val oldTail = old[ITEMS] ?: true
+            val newTail = new[ITEMS] ?: true
+            for (index in 0 until maxOf(oldPrefix.size, newPrefix.size)) {
+                val oldPosition = if (index < oldPrefix.size) oldPrefix[index] else oldTail
+                val newPosition = if (index < newPrefix.size) newPrefix[index] else newTail
+                compare("$path[$index]", oldPosition, newPosition, null)
+            }
         }
 
         /**
@@ -651,10 +669,13 @@ internal class SchemaCompatibility(
         val ALTERNATIVES = SchemaDialect.keywords(Role.ALTERNATIVE)
 
         /** The keywords that say what a value is: a schema with none of them takes any value. */
-        val SHAPES = setOf(REF, TYPE, ENUM, CONST, PROPERTIES, ITEMS, ADDITIONAL_PROPERTIES, ALL_OF) + ALTERNATIVES
+        val SHAPES = setOf(
+            REF, TYPE, ENUM, CONST, PROPERTIES, ITEMS, PREFIX_ITEMS, ADDITIONAL_PROPERTIES, ALL_OF,
+        ) + ALTERNATIVES
 
         val HANDLED = setOf(
-            REF, TYPE, ENUM, PROPERTIES, REQUIRED, ITEMS, ADDITIONAL_PROPERTIES, ALL_OF, QueryKeywords.ALIAS_KEYWORD,
+            REF, TYPE, ENUM, PROPERTIES, REQUIRED, ITEMS, PREFIX_ITEMS, ADDITIONAL_PROPERTIES, ALL_OF,
+            QueryKeywords.ALIAS_KEYWORD,
         ) + ALTERNATIVES
         val IGNORED: Set<String> = SchemaShapes.IGNORED
 

@@ -94,8 +94,7 @@ class SchemaDialectTest {
     @Test
     fun `the readers that look for a value's shape miss only the keywords listed in the follow-up`() {
         val shaping = SchemaDialect.keywords(Role.REFERENCE, Role.SHAPE, Role.POSITION, Role.PART, Role.ALTERNATIVE)
-        // A schema of only prefixItems is any value to the compatibility check, and the index check does not look in it.
-        (shaping - SchemaCompatibility.SHAPES).assert().containsExactly("prefixItems")
+        (shaping - SchemaCompatibility.SHAPES).assert().isEmpty()
         (SchemaDialect.keywords(Role.POSITION, Role.PART, Role.ALTERNATIVE) - QueryIndexes.UNIONS.toSet()).assert()
             .containsExactly("prefixItems")
     }

@@ -616,4 +616,53 @@ class SchemaCompatibilityTest {
                 .withFailMessage { keyword }.isEmpty()
         }
     }
+
+    @Test
+    fun `tuple prefixItems should be compared recursively position by position and through refs`() {
+        fun tuple(vararg positions: Any?, items: Any? = null): Map<String, Any?> = buildMap {
+            put("type", "array")
+            put("prefixItems", positions.toList())
+            if (items != null) put("items", items)
+        }
+        val tag = mapOf("type" to "string", "const" to "card")
+        // Non-contract edits (description, x-wow-class) inside an inline position are no change.
+        changes(
+            tuple(tag, obj("a" to STRING) + mapOf("description" to "old", "x-wow-class" to "Old")),
+            tuple(tag, obj("a" to STRING) + mapOf("description" to "new", "x-wow-class" to "New")),
+        ).assert().isEmpty()
+        // Optional property added inside an inline position is additive, not "prefixItems changed".
+        changes(
+            tuple(tag, obj("a" to STRING)),
+            tuple(tag, obj("a" to STRING, "b" to STRING)),
+        ).assert().containsExactly("ADDITIVE s[1].b: optional field added")
+        // A referenced position follows $ref into $defs and reports changes in the referenced definition.
+        val ref = mapOf("\$ref" to "#/\$defs/payload")
+        changes(
+            tuple(tag, ref),
+            tuple(tag, ref),
+            oldDefs = mapOf("payload" to obj("a" to STRING, "b" to STRING, required = listOf("a", "b"))),
+            newDefs = mapOf("payload" to obj("a" to STRING, required = listOf("a"))),
+        ).assert().containsExactly("BREAKING s[1].b: field removed")
+        // Recursive $ref inside prefixItems terminates cleanly.
+        val recursive = mapOf("node" to tuple(tag, mapOf("\$ref" to "#/\$defs/node")))
+        SchemaCompatibility(recursive, recursive).compare("s", "#/\$defs/node", "#/\$defs/node").assert().isEmpty()
+        // Tuple length changes respect items (false vs default true) and direction (INPUT vs OUTPUT).
+        changes(
+            tuple(STRING, items = false),
+            tuple(STRING, NUMBER, items = false),
+        ).assert().containsExactly("ADDITIVE s[1]: values accepted")
+        SchemaCompatibility(
+            mapOf("t" to tuple(STRING, items = false)),
+            mapOf("t" to tuple(STRING, NUMBER, items = false)),
+        ).compare("s", "#/\$defs/t", "#/\$defs/t", direction = SchemaDirection.OUTPUT).map { it.toString() }
+            .assert().containsExactly("BREAKING s[1]: values accepted")
+        changes(
+            tuple(STRING, NUMBER, items = false),
+            tuple(STRING, items = false),
+        ).assert().containsExactly("BREAKING s[1]: no value accepted any more")
+        changes(
+            tuple(STRING),
+            tuple(STRING, STRING),
+        ).assert().containsExactly("BREAKING s[1]: type narrowed from any to [string]")
+    }
 }
