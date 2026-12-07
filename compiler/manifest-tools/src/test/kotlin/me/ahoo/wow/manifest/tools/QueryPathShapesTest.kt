@@ -638,13 +638,13 @@ class QueryPathShapesTest {
                 @JsonIdentityInfo(generator = ObjectIdGenerators.PropertyGenerator::class, property = "code")
                 class IdentityItem(val code: String, val label: String)
                 class IdentityState(val id: String) {
-                    @get:JsonIdentityReference(alwaysAsId = true)
-                    var item: IdentityItem = IdentityItem("", "")
+                    @get:JsonIdentityReference(alwaysAsId = true) var item: IdentityItem = IdentityItem("", "")
                     ON_SOURCING
                 }
                 """,
                 listOf("state.id", "state.item"),
                 "a member written as an id ends its path (#7937)",
+                refusal = "object identity",
             ),
             Row(
                 "SetterNameState",
