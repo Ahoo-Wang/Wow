@@ -136,7 +136,7 @@ internal class OpenApiPaths(
         aggregate.commands.forEach { command ->
             command.routes.forEach { route ->
                 val operation = if (command.system) {
-                    val own = owned && CommandRoutes.ID !in route.path
+                    val own = owned && CommandRoutes.idVariable(route.path) == null
                     val description = commandOperations.systemDescription(command.name, own)
                     commandOperations.system(context, tag, command, route, description)
                 } else {

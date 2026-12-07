@@ -151,4 +151,57 @@ class CoSecActionsTest {
             .isEqualTo(document.routes.map { "${it.method} ${it.path} ${it.action} ${it.resource}" })
         CoSecActions.routes(Manifest()).service.assert().isEqualTo("wow")
     }
+
+    @Test
+    fun `command and job routes whose id variable is not spelled id map to the aggregate resource by that variable`() {
+        val renamed = Manifest(
+            service = manifest.service,
+            contexts = manifest.contexts.map { context ->
+                context.copyWith(
+                    aggregates = context.aggregates.map { aggregate ->
+                        aggregate.copyWith(
+                            commands = aggregate.commands.map { command ->
+                                if (command.name != "OpenCart") {
+                                    command
+                                } else {
+                                    command.copyWith(
+                                        routes = listOf(
+                                            RouteManifest(CommandRoutes.POST, "/shop/cart/{cartId}/open-cart"),
+                                            RouteManifest(CommandRoutes.POST, "/shop/cart/open-cart"),
+                                        ),
+                                    )
+                                }
+                            },
+                        )
+                    },
+                    commands = context.commands.map { command ->
+                        if (command.name != "wow.schedule.EnableJob") {
+                            command
+                        } else {
+                            command.copyWith(
+                                routes = listOf(
+                                    RouteManifest(CommandRoutes.POST, "/shop/schedule/{jobId}/wow.schedule.enable-job"),
+                                    RouteManifest(CommandRoutes.POST, "/shop/schedule/wow.schedule.enable-job"),
+                                ),
+                            )
+                        }
+                    },
+                )
+            },
+        )
+        val mapped = RouteMap.of(
+            CoSecActions.routes(renamed).routes.map { RouteMap.Located(it, "cosec-routes.json") },
+        )
+        fun decided(path: String): String {
+            val resolved = mapped.resolve("POST", path) as RouteResolution.Mapped
+            val resource = resolved.resource.let { if (it.id.isEmpty()) it.type else "${it.type}/${it.id}" }
+            return "${resolved.action.namespace}:${resolved.action.verb} $resource"
+        }
+        decided("/shop/cart/c-1/open-cart").assert().isEqualTo("shop:OpenCart cart/c-1")
+        decided("/shop/cart/open-cart").assert().isEqualTo("shop:OpenCart cart")
+        decided("/shop/schedule/report/wow.schedule.enable-job").assert()
+            .isEqualTo("shop:wow.schedule.EnableJob schedule/report")
+        decided("/shop/schedule/wow.schedule.enable-job").assert()
+            .isEqualTo("shop:wow.schedule.EnableJob schedule")
+    }
 }

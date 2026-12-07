@@ -50,6 +50,17 @@ class ModelNameRuleTest {
     }
 
     @Test
+    fun `an aggregate named partition in any case is refused by the model DSL`() {
+        listOf("partition", "Partition", "PARTITION").forEach { name ->
+            refused { aggregate<Cart>("shop", name) { initial { Cart(it.id) } } }.assert().describedAs(name)
+                .isEqualTo(
+                    "The aggregate shop.$name is named \"$name\", which takes the reserved name \"partition\" " +
+                        "(used by the log's partition counters). Give it another name.",
+                )
+        }
+    }
+
+    @Test
     fun `a command or an event whose name ends in no name is refused, naming its class`() {
         val type = AddItem::class.java.name
         refused {

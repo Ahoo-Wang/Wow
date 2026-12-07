@@ -47,6 +47,12 @@ object NameRules {
     /** What a name of the framework's own matches. */
     const val FRAMEWORK_NAME_PATTERN: String = "wow(?:\\.$NAME_PATTERN)+"
 
+    /**
+     * The aggregate name reserved for every durable log's partition counters (`wow_log__<context>__partition`),
+     * compared without regard to ASCII letter case since stores fold names to lower case.
+     */
+    const val RESERVED_AGGREGATE_NAME: String = "partition"
+
     private val NAME = Regex(NAME_PATTERN)
     private val CODE_SEGMENT = Regex(CODE_SEGMENT_PATTERN)
     private val FRAMEWORK_NAME = Regex(FRAMEWORK_NAME_PATTERN)
@@ -59,6 +65,19 @@ object NameRules {
 
     /** Whether [name] is a name of the framework's own. */
     fun isFrameworkName(name: String): Boolean = FRAMEWORK_NAME.matches(name)
+
+    /** Whether [name] is an aggregate name the framework reserves (ignoring ASCII case). */
+    fun isReservedAggregateName(name: String): Boolean = name.equals(RESERVED_AGGREGATE_NAME, ignoreCase = true)
+
+    /**
+     * Why [name] is reserved as an aggregate name, as what follows its subject in a sentence
+     * (`<subject> takes the reserved name …`, without a full stop); null when it is not reserved.
+     */
+    fun reservedAggregateProblem(name: String): String? = if (isReservedAggregateName(name)) {
+        "takes the reserved name \"$RESERVED_AGGREGATE_NAME\" (used by the log's partition counters)"
+    } else {
+        null
+    }
 
     /**
      * Why [name] is no name, as what follows its subject in a sentence (`<subject> is not a name: …`, without a full

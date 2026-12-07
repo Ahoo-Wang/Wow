@@ -24,8 +24,10 @@ import com.mongodb.client.FindIterable
 import com.mongodb.client.MongoClient
 import com.mongodb.client.MongoCollection
 import com.mongodb.client.MongoDatabase
+import com.mongodb.client.result.UpdateResult
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoFailures
@@ -178,6 +180,33 @@ class MongoLogRefusalTextTest {
             .doesNotContain(denied.message)
             .doesNotContain("lsid")
             .doesNotContain("maxTimeMS")
+    }
+
+    @Test
+    fun `unensuredLogOf and verifyWalkGrant refuse an aggregate named like the partition counters`() {
+        val orders = mockk<MongoCollection<Document>>()
+        val database = mockk<MongoDatabase> {
+            every { getCollection("wow_log__shop__order") } returns orders
+        }
+        val collections = logCollections(database = database)
+
+        collections.unensuredLogOf("order").assert().isSameAs(orders)
+        listOf("partition", "Partition").forEach { name ->
+            assertThrows<IllegalArgumentException> { collections.unensuredLogOf(name) }.message.assert()
+                .describedAs(name)
+                .isEqualTo(
+                    "The log collection wow_log__shop__partition of the aggregate $name in shop would be the " +
+                        "log's partition counters collection, so the aggregate cannot have one. Rename the aggregate.",
+                )
+        }
+
+        val walks = mockk<MongoCollection<Document>> {
+            every { updateOne(any<Bson>(), any<Bson>()) } returns UpdateResult.acknowledged(0, 0, null)
+        }
+        val access = MongoLogAccess(Dispatchers.Unconfined, collections, mockk(), walks, 1)
+        assertThrows<IllegalArgumentException> { access.verifyWalkGrant("shop", listOf("Partition")) }.message.assert()
+            .contains("wow_log__shop__partition")
+            .contains("Partition")
     }
 
     private fun warnings(block: () -> Unit): List<ILoggingEvent> {

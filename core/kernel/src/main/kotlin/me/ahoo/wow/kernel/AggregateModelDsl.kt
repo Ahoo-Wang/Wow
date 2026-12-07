@@ -62,6 +62,12 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
                     "name of that form.",
             )
         }
+        NameRules.reservedAggregateProblem(type.name)?.let { problem ->
+            throw IllegalArgumentException(
+                "The aggregate ${type.context}.${type.name} is named \"${type.name}\", which $problem. Give it " +
+                    "another name.",
+            )
+        }
         annotatedAggregateName(stateType)?.let { declared ->
             require(type.name == declared) {
                 "The aggregate ${type.context}.${type.name} has the state ${stateType.name}, whose annotations name " +

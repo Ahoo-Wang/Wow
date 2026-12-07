@@ -88,6 +88,20 @@ class NameRulesTest {
     }
 
     @Test
+    fun `the reserved aggregate name partition is detected in any ASCII case`() {
+        listOf("partition", "Partition", "PARTITION", "PaRtItIoN").forEach { reserved ->
+            NameRules.isReservedAggregateName(reserved).assert().describedAs(reserved).isTrue()
+            NameRules.reservedAggregateProblem(reserved).assert().describedAs(reserved).isEqualTo(
+                "takes the reserved name \"partition\" (used by the log's partition counters)",
+            )
+        }
+        listOf("partitions", "shard", "partition_item").forEach { allowed ->
+            NameRules.isReservedAggregateName(allowed).assert().describedAs(allowed).isFalse()
+            NameRules.reservedAggregateProblem(allowed).assert().describedAs(allowed).isNull()
+        }
+    }
+
+    @Test
     fun `a code's problem should name the segment at fault, and a code should have none`() {
         val rule = "; a code is segments joined by dots, each starting with a letter or a digit and holding only " +
             "letters, digits, '_' and '-' ([A-Za-z0-9][A-Za-z0-9_-]*), such as shop.cart.out-of-stock"
