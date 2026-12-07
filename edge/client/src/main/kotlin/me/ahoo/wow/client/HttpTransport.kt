@@ -427,7 +427,7 @@ internal class HttpTransport(
         val chosen = silent.choose(
             context,
             mode.port,
-            listed.map { it.toString().trimEnd('/') },
+            listed.map { withoutUserInfo(it).toString().trimEnd('/') },
             (listed as? PeerList)?.generation,
             all = except.isEmpty(),
         )

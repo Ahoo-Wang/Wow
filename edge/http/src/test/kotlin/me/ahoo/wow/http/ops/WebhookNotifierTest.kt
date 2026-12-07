@@ -164,7 +164,27 @@ class WebhookNotifierTest {
         received.assert().isEmpty()
         notifier.notify(parked.copyWith(kind = ParkedNotice.Kind.EXHAUSTED))
         received.size.assert().isEqualTo(1)
-        notifier.toString().assert().isEqualTo("WebhookNotifier(GENERIC, $uri)")
+        notifier.toString().assert().isEqualTo("WebhookNotifier(GENERIC, http://127.0.0.1:${uri.port})")
+    }
+
+    @Test
+    fun `toString should print only scheme and host, never path, query, fragment or user info`() {
+        val secret = "s3cret"
+        listOf(
+            URI.create("https://hooks.slack.com/services/T000/B000/$secret") to
+                "WebhookNotifier(GENERIC, https://hooks.slack.com)",
+            URI.create("https://user:$secret@qyapi.weixin.qq.com/cgi-bin/webhook/send?key=$secret#frag") to
+                "WebhookNotifier(WECOM, https://qyapi.weixin.qq.com)",
+            URI.create("http://user:$secret@[::1]:8080/hook?token=$secret") to
+                "WebhookNotifier(GENERIC, http://[::1]:8080)",
+            URI.create("http://user:$secret@bad_host/services/$secret") to
+                "WebhookNotifier(GENERIC, http)",
+        ).forEach { (target, expected) ->
+            val format = if ("WECOM" in expected) WebhookNotifier.Format.WECOM else WebhookNotifier.Format.GENERIC
+            WebhookNotifier(target, format = format).toString().assert()
+                .isEqualTo(expected)
+                .doesNotContain(secret)
+        }
     }
 
     @Test
