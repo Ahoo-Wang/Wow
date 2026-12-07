@@ -1,4 +1,4 @@
-# Message keys — 2250.
+# Message keys — 2251.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -308,6 +308,7 @@ definition.field.editor-removed
 definition.field.element-search-fields-required
 definition.field.element-title-not-a-value
 definition.field.element-title-unknown
+definition.field.invalid
 definition.field.kind-unknown
 definition.field.kind-unregistered
 definition.field.name-invalid

@@ -370,6 +370,7 @@ export type IssuePath = (string | number)[];
 | `definition.field.element-search-fields-required` | {field} 在条目里搜索，要写明它搜条目的哪些字段。 |
 | `definition.field.element-title-not-a-value` | {field} 以 {title} 作为元素的标题，但它不持有可读的值。 |
 | `definition.field.element-title-unknown` | {field} 以 {title} 作为元素的标题，但它的元素没有声明这个字段。 |
+| `definition.field.invalid` | 字段 {field} 的格式不对，已跳过。 |
 | `definition.field.kind-unknown` | 描述没有说 {field} 存的是哪种值，请给它写 kind。 |
 | `definition.field.kind-unregistered` | {field} 用了未注册的类型 {kind}。 |
 | `definition.field.name-invalid` | {field} 不是可用的字段名。 |

@@ -1841,6 +1841,7 @@ const enCatalogue: {
     'definition.view.kind-mismatch': string;
     'definition.view.analysis-open': string;
     'definition.view.owned-invalid': string;
+    'definition.field.invalid': string;
     'definition.field.undescribed': string;
     'definition.field.kind-unknown': string;
     'definition.field.unlabelled': string;

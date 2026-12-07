@@ -40,7 +40,7 @@ import {
   type Issue,
   type RecordPagingMode,
 } from '../../model/index.js';
-import { issue } from '../../filter/index.js';
+import { isPlainObject, issue } from '../../filter/index.js';
 import {
   describedField,
   dynamicFieldsOf,
@@ -79,6 +79,18 @@ export function buildFields(
   build: FieldBuild,
 ): BuiltField[] {
   return Object.entries(listed).flatMap(([key, given]) => {
+    if (typeof given !== 'string' && !isPlainObject(given)) {
+      const path = scope === undefined ? key : `${scope}.${key}`;
+      build.findings.push(
+        issue(
+          'definition.field.invalid',
+          ['fields', key],
+          { field: path },
+          'warning',
+        ),
+      );
+      return [];
+    }
     const spec: FieldSpec =
       typeof given === 'string' ? { label: given } : given;
     const built = buildField(key, spec, scope, build);
@@ -344,9 +356,18 @@ function labelOf(
   path: string,
   findings: Issue[],
 ): string {
-  if (spec.label !== undefined) return spec.label;
+  if (typeof spec.label === 'string' && spec.label.trim() !== '')
+    return spec.label;
   findings.push(found('definition.field.unlabelled', { field: path }, 'note'));
-  return raw?.title ?? raw?.description ?? path;
+  const title =
+    typeof raw?.title === 'string' && raw.title.trim() !== ''
+      ? raw.title
+      : undefined;
+  const description =
+    typeof raw?.description === 'string' && raw.description.trim() !== ''
+      ? raw.description
+      : undefined;
+  return title ?? description ?? path;
 }
 
 /**

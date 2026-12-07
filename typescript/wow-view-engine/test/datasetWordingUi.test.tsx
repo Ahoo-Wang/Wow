@@ -560,4 +560,91 @@ describe('the wording tab of the view manager (D91)', () => {
       expect.objectContaining({ requestId: expect.any(String) }),
     );
   });
+
+  it('falls back to derived words for stored blank wording and skips null field entries safely (#8099)', async () => {
+    const onError = vi.fn();
+    const engine = new ViewEngine({
+      resources: [],
+      store: new MemoryViewStore({ permissions: permitting(true) }),
+    });
+    const stored: DatasetOverrides = {
+      title: '   ',
+      recordNoun: '',
+      fields: {
+        city: '   ',
+        channel: null as never,
+        order_id: { label: '', sortable: false },
+      },
+    };
+    await new DatasetResources(engine, {
+      onError,
+      catalogs: {
+        list: () =>
+          Promise.resolve([
+            {
+              context: 'analytics',
+              dataset: 'order_wide',
+              title: 'Orders',
+              version: 'sha256:1',
+            },
+          ]),
+        source: () => sourceOf(descriptor()),
+        wordings: {
+          list: () =>
+            Promise.resolve(
+              new Map([[ID, { wording: stored, revision: '1' }]]),
+            ),
+          set: vi.fn(() => Promise.resolve('2')),
+        },
+      },
+    }).refresh();
+
+    expect(onError).not.toHaveBeenCalled();
+    const definition = engine.definitions.get(ID) as DataViewDefinition;
+    expect(definition).toBeDefined();
+    expect(definition.title).toBe('Orders');
+    expect(definition.recordNoun).toBeUndefined();
+    expect(
+      Object.fromEntries(
+        definition.fields.map(field => [field.name, field.label]),
+      ),
+    ).toMatchObject({
+      city: 'city',
+      channel: 'channel',
+      order_id: 'order_id',
+    });
+    expect(definition.described?.findings).toContainEqual({
+      code: 'definition.field.invalid',
+      severity: 'warning',
+      path: ['fields', 'channel'],
+      params: { field: 'channel' },
+    });
+
+    render(
+      <DataWorkbench engine={engine} definitionId={ID} defaultSidebarOpen />,
+    );
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage views' }),
+    );
+    const manager = await screen.findByRole('dialog');
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+
+    expect(within(manager).getByLabelText('Title')).toHaveProperty('value', '');
+    expect(within(manager).getByLabelText('Title')).toHaveProperty(
+      'placeholder',
+      'Orders',
+    );
+    expect(within(manager).getByLabelText('A record is called')).toHaveProperty(
+      'value',
+      '',
+    );
+    expect(within(manager).getByLabelText('Name of city')).toHaveProperty(
+      'value',
+      '',
+    );
+    expect(within(manager).getByLabelText('Name of channel')).toHaveProperty(
+      'value',
+      '',
+    );
+  });
 });

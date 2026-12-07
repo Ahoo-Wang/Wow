@@ -13,6 +13,7 @@
 
 import { useId, useState, type ReactNode } from 'react';
 import { ArrowDownIcon, ArrowUpIcon } from 'lucide-react';
+import { isPlainObject } from '../../filter/index.js';
 import { without } from '../../model/index.js';
 import type { DatasetOverrides } from '../../runtime/datasetResources.js';
 import type { FieldSpec } from '../../runtime/define/spec.js';
@@ -59,16 +60,22 @@ function rowsOf(
   written: DatasetOverrides['fields'] = {},
   say: Say,
 ): FieldRow[] {
+  const safeWritten = isPlainObject(written) ? written : {};
   const derived = new Map(fields.map(field => [field.name, field.label]));
-  const named = Object.keys(written).filter(name => derived.has(name));
+  const named = Object.keys(safeWritten).filter(name => derived.has(name));
   const rest = fields
     .map(field => field.name)
-    .filter(name => !(name in written));
+    .filter(name => !(name in safeWritten));
   return [...named, ...rest].map(name => {
-    const value = written[name];
-    const spec =
-      typeof value === 'object' && value !== null ? value : undefined;
-    const label = typeof value === 'string' ? value : (spec?.label ?? '');
+    const value = safeWritten[name];
+    const spec = isPlainObject(value) ? value : undefined;
+    const raw =
+      typeof value === 'string'
+        ? value
+        : typeof spec?.label === 'string'
+          ? spec.label
+          : '';
+    const label = raw.trim() ? raw : '';
     return {
       name,
       derived: derived.get(name) ?? name,
@@ -104,7 +111,9 @@ function wordingOf(
           : without(row.spec, 'label')
         : label || {};
   }
-  for (const [name, entry] of Object.entries(written)) {
+  for (const [name, entry] of Object.entries(
+    isPlainObject(written) ? written : {},
+  )) {
     if (!(name in fields)) fields[name] = entry;
   }
   return {
@@ -126,8 +135,17 @@ export function DatasetWordingForm({ wording }: { wording: ManagedWording }) {
   const messages = useViewMessages();
   const { editor } = wording;
   const ids = useId();
-  const [title, setTitle] = useState(editor.wording.title ?? '');
-  const [noun, setNoun] = useState(editor.wording.recordNoun ?? '');
+  const [title, setTitle] = useState(
+    typeof editor.wording.title === 'string' && editor.wording.title.trim()
+      ? editor.wording.title
+      : '',
+  );
+  const [noun, setNoun] = useState(
+    typeof editor.wording.recordNoun === 'string' &&
+      editor.wording.recordNoun.trim()
+      ? editor.wording.recordNoun
+      : '',
+  );
   const titleBox = useSaidText(title);
   const nounBox = useSaidText(noun);
   const [rows, setRows] = useState(() =>

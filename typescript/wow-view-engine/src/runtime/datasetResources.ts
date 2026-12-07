@@ -15,6 +15,7 @@ import {
   defineDataset,
   type DefineDatasetSpec,
 } from './define/defineDataset.js';
+import { isPlainObject } from '../filter/index.js';
 import type { ReadOptions, WriteOptions } from '../store/ViewStore.js';
 import type { ViewDefinition } from '../model/index.js';
 import type { ViewSource } from './source.js';
@@ -430,12 +431,13 @@ export class DatasetResources {
     if (!derived) return;
     const { entry, catalog, source, descriptor } = derived;
     const current = this.wordingOf(id, { entry, catalog });
-    const title = entry.title ?? entry.dataset;
+    const wording = isPlainObject(current.wording) ? current.wording : {};
+    const title = nonBlank(entry.title) ?? entry.dataset;
     const definition = defineDataset(descriptor, {
       id,
       source: id,
-      title,
-      ...current.wording,
+      ...wording,
+      title: nonBlank(wording.title) ?? title,
     });
     this.engine.register({
       definition,
@@ -500,6 +502,11 @@ function wordingKey(catalog: number, id: string): string {
 /** What a dataset is registered in: its words and the revision its editor saves against. */
 function wordedAs({ wording, revision }: StoredDatasetWording): string {
   return JSON.stringify([wording, revision]);
+}
+
+/** A non-blank string, or `undefined` when absent, blank or not a string (#8099). */
+function nonBlank(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
 }
 
 /** A refresh a later one overtook; `refresh` answers with the later one's. */

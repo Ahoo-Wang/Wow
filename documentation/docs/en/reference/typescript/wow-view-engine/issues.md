@@ -370,6 +370,7 @@ The list holds the codes `issue('…')` raises directly and those raised through
 | `definition.field.element-search-fields-required` | {field} searches inside an entry, so it has to name the entry fields it looks in. |
 | `definition.field.element-title-not-a-value` | {field} titles its elements by {title}, which holds no value of its own to read. |
 | `definition.field.element-title-unknown` | {field} titles its elements by {title}, which its elements do not declare. |
+| `definition.field.invalid` | Field {field} is not in the expected shape and was skipped. |
 | `definition.field.kind-unknown` | The descriptor does not say what kind of value {field} holds; give it a kind. |
 | `definition.field.kind-unregistered` | {field} uses the unregistered type {kind}. |
 | `definition.field.name-invalid` | {field} is not a usable field name. |

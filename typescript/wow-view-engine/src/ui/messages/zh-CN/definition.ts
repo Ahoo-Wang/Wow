@@ -98,6 +98,7 @@ export const definitionZhCN = {
   'definition.view.analysis-open':
     '这张视图要的分析由数据源给：快照里没有，只在给出分析能力的数据源上打得开。',
   'definition.view.owned-invalid': '面板 {panel} 自带的分析不完整或设置有误。',
+  'definition.field.invalid': '字段 {field} 的格式不对，已跳过。',
   'definition.field.undescribed': '数据源的描述里没有 {field} 这个路径。',
   'definition.field.kind-unknown':
     '描述没有说 {field} 存的是哪种值，请给它写 kind。',
