@@ -38,6 +38,7 @@ internal object SchemaShapes {
     const val ANY_OF = "anyOf"
     const val ALL_OF = "allOf"
     const val NULL = "null"
+    const val READ_ONLY = "readOnly"
     val NULL_SCHEMA: Map<String, Any?> = mapOf(TYPE to NULL)
 
     const val ONE_OF = "oneOf"
@@ -236,27 +237,157 @@ internal object SchemaShapes {
         return listOf(resolved) + members
     }
 
-    /** Whether [schema] admits an object: its `type` is absent or names `object`. */
-    fun admitsObject(schema: Map<String, Any?>): Boolean = types(schema)?.let { OBJECT in it } != false
+    /** Keywords that carry no wire contract (annotations, document markers, index/text/class/set hints). */
+    val IGNORED: Set<String> = ANNOTATIONS + SchemaDialect.keywords(Role.DOCUMENT) + setOf(
+        QueryKeywords.INDEX_KEYWORD, QueryKeywords.TEXT_KEYWORD, WireTypes.CLASS_KEYWORD, WireTypes.UNIQUE_ITEMS,
+    )
+
+    /** Keywords absorbed when flattening an object's `allOf` parts into its own properties and required names. */
+    private val MERGED_OBJECT_KEYS: Set<String> = setOf(REF, TYPE, PROPERTIES, REQUIRED, ALL_OF) + IGNORED
 
     /**
-     * The effective `additionalProperties` of [schema]: its written value when present, else `false` when [schema]
-     * admits an object and closes its properties by Wow's rule ([SensitiveSchemas.closes]), else `true`.
+     * The effective JSON types of [schema]: its own `type` when declared, else `setOf("object")` when any merged
+     * `allOf` object part declares `type: "object"` (without folding non-object types from residual `allOf` members).
      */
-    fun additionalPropertiesOf(schema: Map<String, Any?>): Any =
-        schema[ADDITIONAL_PROPERTIES] ?: !(admitsObject(schema) && SensitiveSchemas.closes(schema))
+    fun ownOrObjectTypes(schema: Map<String, Any?>, defs: Map<String, Any?>): Set<String>? {
+        types(schema)?.let { return it }
+        val objectPart = resolvedParts(schema, defs).drop(1).any { types(it) == setOf(OBJECT) }
+        return if (objectPart) setOf(OBJECT) else null
+    }
+
+    /** Whether [schema] admits an object: its effective `type` across `allOf` is absent or names `object`. */
+    fun admitsObject(schema: Map<String, Any?>, defs: Map<String, Any?>): Boolean =
+        effectiveTypes(schema, defs)?.let { OBJECT in it } != false
+
+    /**
+     * The effective `additionalProperties` of [schema]: its written value when present, else a single unwrapped
+     * `allOf` object part's value when present, else `false` when [schema] admits an object and any merged part closes
+     * its properties by Wow's rule ([SensitiveSchemas.closes]), else `true`.
+     */
+    fun additionalPropertiesOf(schema: Map<String, Any?>, defs: Map<String, Any?>): Any =
+        schema[ADDITIONAL_PROPERTIES]
+            ?: unwrappedAdditionalOf(schema, defs)
+            ?: !(admitsObject(schema, defs) && resolvedParts(schema, defs).any(SensitiveSchemas::closes))
+
+    private fun unwrappedAdditionals(schema: Map<String, Any?>, defs: Map<String, Any?>): List<Any> =
+        resolvedParts(schema, defs).drop(1).mapNotNull { part ->
+            if (isObjectPart(part)) part[ADDITIONAL_PROPERTIES] else null
+        }
+
+    private fun unwrappedAdditionalOf(schema: Map<String, Any?>, defs: Map<String, Any?>): Any? =
+        unwrappedAdditionals(schema, defs).singleOrNull()
+
+    private fun isObjectPart(part: Map<String, Any?>): Boolean =
+        PROPERTIES in part || part[WireTypes.CLASS_KEYWORD] is String || types(part) == setOf(OBJECT)
 
     /**
      * The effective `additionalProperties` pair of [old] and [new] to compare, or `null` when neither writes the
-     * keyword and either admits no object (so a non-object with `x-wow-class` is skipped) or both resolve to the same
-     * boolean (`true` or `false`).
+     * keyword (nor inherits one from an unwrapped `allOf` part) and either admits no object, or both resolve to the
+     * same boolean (`true` or `false`).
      */
-    fun additionalPairOf(old: Map<String, Any?>, new: Map<String, Any?>): Pair<Any, Any>? {
-        val explicit = ADDITIONAL_PROPERTIES in old || ADDITIONAL_PROPERTIES in new
-        if (!explicit && (!admitsObject(old) || !admitsObject(new))) return null
-        val oldAdditional = additionalPropertiesOf(old)
-        val newAdditional = additionalPropertiesOf(new)
+    fun additionalPairOf(
+        old: Map<String, Any?>,
+        new: Map<String, Any?>,
+        oldDefs: Map<String, Any?>,
+        newDefs: Map<String, Any?>,
+    ): Pair<Any, Any>? {
+        val explicit = ADDITIONAL_PROPERTIES in old || ADDITIONAL_PROPERTIES in new ||
+            unwrappedAdditionalOf(old, oldDefs) != null || unwrappedAdditionalOf(new, newDefs) != null
+        if (!explicit && (!admitsObject(old, oldDefs) || !admitsObject(new, newDefs))) return null
+        val oldAdditional = additionalPropertiesOf(old, oldDefs)
+        val newAdditional = additionalPropertiesOf(new, newDefs)
         return if (oldAdditional is Boolean && oldAdditional == newAdditional) null else oldAdditional to newAdditional
+    }
+
+    /**
+     * The effective properties of [schema] across itself and its resolved `allOf` parts: when two parts declare the
+     * same property name, both schemas hold as `allOf`.
+     */
+    fun objectProperties(schema: Map<String, Any?>, defs: Map<String, Any?>): Map<String, Any?> {
+        val merged = linkedMapOf<String, Any?>()
+        resolvedParts(schema, defs).forEach { part ->
+            properties(part).forEach { (name, prop) ->
+                merged[name] = if (name in merged) mapOf(ALL_OF to listOf(merged[name], prop)) else prop
+            }
+        }
+        return merged
+    }
+
+    /** The property names required by [schema] across itself and its resolved `allOf` parts. */
+    fun objectRequired(schema: Map<String, Any?>, defs: Map<String, Any?>): Set<String> =
+        resolvedParts(schema, defs).flatMapTo(linkedSetOf(), ::required)
+
+    /** Whether [schema] (directly, through `$ref`, or in any `allOf` part) marks a property `readOnly`. */
+    fun isReadOnly(schema: Any?, defs: Map<String, Any?>, seen: Set<String> = emptySet()): Boolean {
+        val map = schema as? Map<*, *> ?: return false
+        if (map[READ_ONLY] == true) return true
+        val key = refKey(map)
+        if (key != null && key !in seen && isReadOnly(defs[key], defs, seen + key)) return true
+        return (map[ALL_OF] as? List<*>).orEmpty().any { isReadOnly(it, defs, seen) }
+    }
+
+    /**
+     * Whether [schema] describes an object with an unwrapped member (`@JsonUnwrapped`): either [schema] declares
+     * object structure alongside an `allOf` member with object structure, or it is a polymorphic subtype wrapper
+     * (`allOf` without top-level `type`/`properties`) whose subtype part unwraps a member.
+     */
+    fun hasUnwrappedMember(
+        schema: Map<String, Any?>,
+        defs: Map<String, Any?>,
+        seen: Set<String> = emptySet(),
+    ): Boolean {
+        val members = schema[ALL_OF] as? List<*> ?: return false
+        val ownObject = types(schema)?.contains(OBJECT) == true || PROPERTIES in schema
+        return members.any { member ->
+            val key = refKey(member)
+            if (key != null && key in seen) return@any false
+            val nextSeen = if (key != null) seen + key else seen
+            val resolved = resolve(member, defs)
+            if (ownObject) {
+                resolved !== FALSE && resolvedParts(resolved, defs, nextSeen).any(::isObjectPart)
+            } else {
+                hasUnwrappedMember(resolved, defs, nextSeen)
+            }
+        }
+    }
+
+    /**
+     * The `allOf` members of [schema] that still carry constraints beyond the object `properties`/`required` (and a
+     * single unwrapped `additionalProperties`) merged at the object level.
+     */
+    fun residualMembers(schema: Map<String, Any?>, defs: Map<String, Any?>): List<Any?> {
+        val members = schema[ALL_OF] as? List<*> ?: return emptyList()
+        val dropAdditional = ADDITIONAL_PROPERTIES !in schema && unwrappedAdditionals(schema, defs).size == 1
+        return members.mapNotNull { residualMember(it, defs, dropAdditional, emptySet()) }
+    }
+
+    private fun residualMember(
+        member: Any?,
+        defs: Map<String, Any?>,
+        dropAdditional: Boolean,
+        seen: Set<String>,
+    ): Any? {
+        val key = refKey(member)
+        if (key != null && key in seen) return null
+        val nextSeen = if (key != null) seen + key else seen
+        val resolved = resolve(member, defs)
+        if (resolved === FALSE) return false
+        val memberTypes = types(resolved)
+        if (memberTypes != null && memberTypes != setOf(OBJECT)) return resolved
+        val nested = (resolved[ALL_OF] as? List<*>).orEmpty()
+            .mapNotNull { residualMember(it, defs, dropAdditional, nextSeen) }
+        val stripAdditional = dropAdditional && isObjectPart(resolved)
+        val extra = resolved.filterKeys {
+            it !in MERGED_OBJECT_KEYS && !(stripAdditional && it == ADDITIONAL_PROPERTIES)
+        }
+        return combineResidual(extra, nested)
+    }
+
+    private fun combineResidual(extra: Map<String, Any?>, nested: List<Any?>): Any? = when {
+        extra.isEmpty() && nested.isEmpty() -> null
+        extra.isEmpty() && nested.size == 1 -> nested.single()
+        nested.isEmpty() -> extra
+        else -> extra + (ALL_OF to nested)
     }
 
     /** The JSON types accepted by both [left] and [right], respecting that `integer` is a `number`. */

@@ -288,19 +288,19 @@ class SchemaCompatibilityTest {
                 "allOf member changed",
                 mapOf("allOf" to listOf(obj("a" to STRING, "b" to STRING), obj("kind" to STRING))),
                 mapOf("allOf" to listOf(obj("a" to STRING), obj("kind" to STRING))),
-                "BREAKING s.allOf[0].b: field removed",
+                "BREAKING s.b: field removed",
             ),
             row(
                 "allOf member added",
                 mapOf("allOf" to listOf(obj("a" to STRING))),
                 mapOf("allOf" to listOf(obj("a" to STRING), obj("kind" to STRING, required = listOf("kind")))),
-                "BREAKING s.allOf[1]: member added",
+                "BREAKING s.kind: required field added",
             ),
             row(
                 "allOf member removed",
                 mapOf("allOf" to listOf(obj("a" to STRING), obj("kind" to STRING))),
                 mapOf("allOf" to listOf(obj("a" to STRING))),
-                "ADDITIVE s.allOf[1]: member removed",
+                "BREAKING s.kind: field removed",
             ),
             row("no value accepted", STRING, false, "BREAKING s: no value accepted any more"),
             row("still no value accepted", false, false),
@@ -374,12 +374,12 @@ class SchemaCompatibilityTest {
         val payload = obj("secret" to STRING, required = listOf("secret"))
         val relaxed = obj("secret" to STRING)
         changes(subtype, subtype, oldDefs = mapOf("P" to payload), newDefs = mapOf("P" to relaxed))
-            .assert().containsExactly("ADDITIVE s.allOf[0].p.secret: field made optional")
+            .assert().containsExactly("ADDITIVE s.p.secret: field made optional")
         SchemaCompatibility(mapOf("t" to subtype, "P" to payload), mapOf("t" to subtype, "P" to relaxed))
             .compare("s", "#/\$defs/t", "#/\$defs/t", direction = SchemaDirection.OUTPUT)
-            .map { it.toString() }.assert().containsExactly("BREAKING s.allOf[0].p.secret: field made optional")
+            .map { it.toString() }.assert().containsExactly("BREAKING s.p.secret: field made optional")
         changes(subtype, subtype, oldDefs = mapOf("P" to payload), newDefs = mapOf("P" to obj()))
-            .assert().containsExactly("BREAKING s.allOf[0].p.secret: field removed")
+            .assert().containsExactly("BREAKING s.p.secret: field removed")
     }
 
     @Test

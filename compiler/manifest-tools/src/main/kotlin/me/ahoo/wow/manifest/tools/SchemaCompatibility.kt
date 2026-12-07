@@ -18,7 +18,6 @@ import me.ahoo.wow.manifest.SchemaDialect.Role
 import me.ahoo.wow.manifest.SensitiveSchemas
 import me.ahoo.wow.manifest.tools.SchemaShapes.ADDITIONAL_PROPERTIES
 import me.ahoo.wow.manifest.tools.SchemaShapes.ALL_OF
-import me.ahoo.wow.manifest.tools.SchemaShapes.ANNOTATIONS
 import me.ahoo.wow.manifest.tools.SchemaShapes.CONST
 import me.ahoo.wow.manifest.tools.SchemaShapes.ENUM
 import me.ahoo.wow.manifest.tools.SchemaShapes.FALSE
@@ -37,12 +36,15 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.aliases
 import me.ahoo.wow.manifest.tools.SchemaShapes.covers
 import me.ahoo.wow.manifest.tools.SchemaShapes.discriminators
 import me.ahoo.wow.manifest.tools.SchemaShapes.effectiveTypes
-import me.ahoo.wow.manifest.tools.SchemaShapes.properties
+import me.ahoo.wow.manifest.tools.SchemaShapes.hasUnwrappedMember
+import me.ahoo.wow.manifest.tools.SchemaShapes.isReadOnly
+import me.ahoo.wow.manifest.tools.SchemaShapes.objectProperties
+import me.ahoo.wow.manifest.tools.SchemaShapes.objectRequired
+import me.ahoo.wow.manifest.tools.SchemaShapes.ownOrObjectTypes
 import me.ahoo.wow.manifest.tools.SchemaShapes.refKey
 import me.ahoo.wow.manifest.tools.SchemaShapes.refers
-import me.ahoo.wow.manifest.tools.SchemaShapes.required
+import me.ahoo.wow.manifest.tools.SchemaShapes.residualMembers
 import me.ahoo.wow.manifest.tools.SchemaShapes.resolve
-import me.ahoo.wow.manifest.tools.SchemaShapes.types
 
 /**
  * Compares the JSON Schemas of a baseline Manifest ([baselineDefs]) with the current ones ([currentDefs]), following
@@ -72,8 +74,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
  * | an alternative of `oneOf` added or widened that may accept a value another accepts | breaking |
  * | an alternative of `oneOf` added whose required discriminator no other alternative's values hold | additive |
  * | an output's alternative of `oneOf` removed or narrowed that another overlaps, so a value both took is produced | breaking |
- * | a member of `allOf` changed, each of its changes compared in place | as the change is |
- * | a member of `allOf` added / removed | breaking / additive |
+ * | a member of `allOf` changed, added or removed (object `allOf` parts are compared as the object's properties) | as the change is / breaking / additive |
  * | additional properties no longer accepted / now accepted (absent is closed on an object naming `x-wow-class` or `properties`) | breaking / additive |
  * | an `x-wow-alias` path removed / added | breaking / additive |
  * | a query semantics keyword (`x-wow-sensitive`, `x-wow-mask`, `x-wow-temporal`, …) changed | breaking |
@@ -236,7 +237,7 @@ internal class SchemaCompatibility(
                 compareEnums(path, old, new)
                 compareProperties(path, old, new, queryPath)
                 if (ITEMS in old || ITEMS in new) compare("$path[]", old[ITEMS] ?: true, new[ITEMS] ?: true, null)
-                additionalPairOf(old, new)?.let { (o, n) -> compare("$path{}", o, n, null) }
+                additionalPairOf(old, new, baselineDefs, currentDefs)?.let { (o, n) -> compare("$path{}", o, n, null) }
                 ALTERNATIVES.forEach { compareAlternatives(path, old, new, it) }
                 compareMembers(path, old, new, queryPath)
                 compareKeywords(path, old, new)
@@ -250,8 +251,8 @@ internal class SchemaCompatibility(
         }
 
         private fun compareTypes(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
-            val oldTypes = types(old)
-            val newTypes = types(new)
+            val oldTypes = ownOrObjectTypes(old, baselineDefs)
+            val newTypes = ownOrObjectTypes(new, currentDefs)
             when {
                 oldTypes == newTypes -> Unit
                 newTypes == null -> widened(path, "type widened from ${oldTypes.orEmpty().sorted()} to any")
@@ -283,10 +284,11 @@ internal class SchemaCompatibility(
         }
 
         private fun compareProperties(path: String, old: Map<String, Any?>, new: Map<String, Any?>, queryPath: String?) {
-            val oldProperties = properties(old)
-            val newProperties = properties(new)
-            val oldRequired = requiredOf(old)
-            val newRequired = requiredOf(new)
+            val oldProperties = objectProperties(old, baselineDefs)
+            val newProperties = objectProperties(new, currentDefs)
+            val oldRequired = requiredOf(old, oldProperties, baselineDefs)
+            val newRequired = requiredOf(new, newProperties, currentDefs)
+            val unwrapped = hasUnwrappedMember(old, baselineDefs)
             val renamedTo = mutableSetOf<String>()
             oldProperties.forEach { (name, schema) ->
                 val fieldQueryPath = queryPath?.let { "$it.$name" }
@@ -318,13 +320,13 @@ internal class SchemaCompatibility(
                 compare(targetPath, schema, newProperties[target], queryPath?.let { "$it.$target" })
             }
             (newProperties.keys - oldProperties.keys - renamedTo).forEach { name ->
-                added("$path.$name", newProperties[name], name in newRequired)
+                added("$path.$name", newProperties[name], name in newRequired, unwrapped)
             }
         }
 
-        /** A [property] added at [path], [required] or not ([rollout]). */
-        private fun added(path: String, property: Any?, required: Boolean) = when {
-            !required -> rollout(path, property)
+        /** A [property] added at [path], [required] or not ([rollout]), beside an [unwrapped] member or not. */
+        private fun added(path: String, property: Any?, required: Boolean, unwrapped: Boolean) = when {
+            !required -> rollout(path, property, unwrapped)
             commandBody -> narrowed(path, "required field added: $REQUIRED_ROLLOUT")
             else -> narrowed(path, "required field added")
         }
@@ -346,25 +348,25 @@ internal class SchemaCompatibility(
             return was && now
         }
 
-        /**
-         * The properties [schema] requires on the side this comparison judges: what `required` lists, but for a `readOnly`
-         * property when the side reads ([SchemaDirection.INPUT], [SchemaDirection.STORED]), which reads nothing into it.
-         */
-        private fun requiredOf(schema: Map<String, Any?>): Set<String> {
-            val required = required(schema)
+        /** The properties [schema] requires (excluding `readOnly` when reading). */
+        private fun requiredOf(
+            schema: Map<String, Any?>,
+            properties: Map<String, Any?>,
+            defs: Map<String, Any?>,
+        ): Set<String> {
+            val required = objectRequired(schema, defs)
             if (direction == SchemaDirection.OUTPUT) return required
-            val properties = properties(schema)
-            return required.filterTo(mutableSetOf()) { (properties[it] as? Map<*, *>)?.get(READ_ONLY) != true }
+            return required.filterTo(mutableSetOf()) { !isReadOnly(properties[it], defs) }
         }
 
-        /**
-         * An optional [property] added at [path]: additive, but in a command's body when it is not `readOnly` and its
-         * schema admits no `null`, a value the node that admits the command always writes, which a node of the release
-         * before refuses as a property its class lacks until every node runs the release (#7534).
-         */
-        private fun rollout(path: String, property: Any?) {
-            if (commandBody && (property as? Map<*, *>)?.get(READ_ONLY) != true && !admitsNull(property)) {
-                rollouts += ManifestChange(ChangeKind.BREAKING, path, DEFAULTED_ROLLOUT)
+        /** Optional [property] added at [path]: breaks command-body rollouts when [unwrapped] (#7793) or non-null (#7534). */
+        private fun rollout(path: String, property: Any?, unwrapped: Boolean) {
+            if (commandBody && !isReadOnly(property, currentDefs)) {
+                when {
+                    unwrapped -> rollouts += ManifestChange(ChangeKind.BREAKING, path, UNWRAPPED_ROLLOUT)
+                    !admitsNull(property) -> rollouts += ManifestChange(ChangeKind.BREAKING, path, DEFAULTED_ROLLOUT)
+                    else -> additive(path, "optional field added")
+                }
             } else {
                 additive(path, "optional field added")
             }
@@ -537,16 +539,11 @@ internal class SchemaCompatibility(
             return leftTypes.any { covers(rightTypes, it) } || rightTypes.any { covers(leftTypes, it) }
         }
 
-        /**
-         * `allOf`: a value is accepted by every member, so a change to one member is a change to the whole, compared in
-         * place, member by member in their order (a polymorphic class's own schema, then its discriminator, as the
-         * generator writes them). A member added is one more constraint; a member removed, one fewer. A schema without
-         * the keyword has no member. Members that only moved are read as changed: reported, never missed.
-         */
+        /** Non-property `allOf` constraints compared member by member (object properties are merged in [compareProperties]). */
         private fun compareMembers(path: String, old: Map<String, Any?>, new: Map<String, Any?>, queryPath: String?) {
             if (ALL_OF !in old && ALL_OF !in new) return
-            val oldMembers = old[ALL_OF] as List<*>? ?: emptyList<Any?>()
-            val newMembers = new[ALL_OF] as List<*>? ?: emptyList<Any?>()
+            val oldMembers = residualMembers(old, baselineDefs)
+            val newMembers = residualMembers(new, currentDefs)
             oldMembers.zip(newMembers).forEachIndexed { index, (oldMember, newMember) ->
                 compare("$path.$ALL_OF[$index]", oldMember, newMember, queryPath)
             }
@@ -633,13 +630,19 @@ internal class SchemaCompatibility(
 
     internal companion object {
         const val STATE = "state"
-        const val READ_ONLY = "readOnly"
 
         /** An optional property added to a command's body that a node always writes ([Comparison.rollout]). */
         const val DEFAULTED_ROLLOUT = "field added with a default that is not null: a node of the earlier release " +
             "refuses a command a newer node admitted, which carries the default, as an unknown property " +
             "(wow.command.malformed) until every node runs this release; declare it nullable with no default but " +
             "null (Int? = null), and a later release, once every node reads it, may give it a default (Int? = 0)"
+
+        /** An optional property added beside an unwrapped member of a command's body ([Comparison.rollout]). */
+        const val UNWRAPPED_ROLLOUT = "field added beside a @JsonUnwrapped member: a node of the earlier release " +
+            "whose class is read through its constructor refuses even an unknown null there " +
+            "(wow.command.malformed) until every node runs this release; wait for the next major, drop " +
+            "@JsonUnwrapped in an earlier release, or record the break with -Pwow.manifest.allowBreaking if the " +
+            "class is not read through its constructor"
 
         /** What a required property added to a command's body breaks besides an old client's body without it. */
         const val REQUIRED_ROLLOUT = "a node of the earlier release also refuses a command a newer node admitted, " +
@@ -653,15 +656,9 @@ internal class SchemaCompatibility(
         val HANDLED = setOf(
             REF, TYPE, ENUM, PROPERTIES, REQUIRED, ITEMS, ADDITIONAL_PROPERTIES, ALL_OF, QueryKeywords.ALIAS_KEYWORD,
         ) + ALTERNATIVES
+        val IGNORED: Set<String> = SchemaShapes.IGNORED
 
-        val IGNORED = ANNOTATIONS + SchemaDialect.keywords(Role.DOCUMENT) + setOf(
-            QueryKeywords.INDEX_KEYWORD, QueryKeywords.TEXT_KEYWORD, WireTypes.CLASS_KEYWORD, WireTypes.UNIQUE_ITEMS,
-        )
-
-        /**
-         * The constraints a value is checked against when it is written, never when a stored record is read back
-         * ([SchemaDirection.STORED]). A `format` is not among them: it says how the value is decoded.
-         */
+        /** Constraints checked on write, never on stored reads ([SchemaDirection.STORED]); `format` is not among them. */
         val CONSTRAINTS = LOWER_BOUNDS + UPPER_BOUNDS + SchemaDialect.keywords(Role.CONSTRAINT)
 
         val QUERY_SEMANTICS = SchemaDialect.keywords(Role.WOW_VALUE).toSet()
