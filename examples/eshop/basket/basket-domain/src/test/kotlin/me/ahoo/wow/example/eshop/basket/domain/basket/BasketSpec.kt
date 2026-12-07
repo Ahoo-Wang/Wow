@@ -135,6 +135,43 @@ class BasketSpec {
         whenCommand(CheckoutBasket) { expectRejected(Basket.Rejections.EMPTY) }
     }
 
+    @Test
+    fun `adding items that would overflow total quantity should be rejected`() = basketSpec {
+        given(BasketItemAdded(MUG, MUG_PRICE, Int.MAX_VALUE - 1))
+        whenCommand(AddBasketItem(MUG, MUG_PRICE, 2)) {
+            expectRejected(Basket.Rejections.QUANTITY_OVERFLOW)
+        }
+        whenCommand(AddBasketItem(CAP, CAP_PRICE, 2)) {
+            expectRejected(Basket.Rejections.QUANTITY_OVERFLOW)
+        }
+        whenCommand(AddBasketItem(CAP, CAP_PRICE, 1)) {
+            expectEvents(BasketItemAdded(CAP, CAP_PRICE, 1))
+            expectState {
+                items.assert().containsExactly(
+                    BasketItem(MUG, MUG_PRICE, Int.MAX_VALUE - 1),
+                    BasketItem(CAP, CAP_PRICE, 1),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `changing a quantity that would overflow total quantity should be rejected`() = basketSpec {
+        given(BasketItemAdded(MUG, MUG_PRICE, 10), BasketItemAdded(CAP, CAP_PRICE, Int.MAX_VALUE - 10))
+        whenCommand(ChangeBasketItemQuantity(MUG, 11)) {
+            expectRejected(Basket.Rejections.QUANTITY_OVERFLOW)
+        }
+        whenCommand(ChangeBasketItemQuantity(MUG, 9)) {
+            expectEvents(BasketItemQuantityChanged(MUG, 9))
+            expectState {
+                items.assert().containsExactly(
+                    BasketItem(MUG, MUG_PRICE, 9),
+                    BasketItem(CAP, CAP_PRICE, Int.MAX_VALUE - 10),
+                )
+            }
+        }
+    }
+
     private companion object {
         const val BUYER = "alice"
 

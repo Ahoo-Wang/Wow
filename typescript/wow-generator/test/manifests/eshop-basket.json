@@ -280,6 +280,11 @@
           "code": "eshop-basket.basket.item-not-found",
           "status": 404,
           "description": "The basket does not hold the product."
+        },
+        {
+          "code": "eshop-basket.basket.quantity-overflow",
+          "status": 422,
+          "description": "The basket's total quantity exceeds the maximum supported count."
         }
       ]
     }
@@ -554,7 +559,7 @@
         "unitPrice": {
           "type": "number",
           "format": "decimal",
-          "minimum": 0
+          "exclusiveMinimum": 0
         }
       },
       "required": ["productId", "quantity", "unitPrice"],

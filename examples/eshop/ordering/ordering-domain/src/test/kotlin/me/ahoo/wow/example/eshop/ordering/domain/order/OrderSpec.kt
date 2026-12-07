@@ -224,6 +224,31 @@ class OrderSpec {
     }
 
     @Test
+    fun `submitting an order whose total quantity overflows Int should be rejected`() = orderSpec {
+        val duplicateLines = listOf(
+            OrderItem(MUG, MUG_PRICE, Int.MAX_VALUE),
+            OrderItem(MUG, MUG_PRICE, 1),
+        )
+        whenCommand(SubmitOrder(duplicateLines)) {
+            expectRejected(Order.Rejections.QUANTITY_OVERFLOW)
+        }
+        val distinctLines = listOf(
+            OrderItem(MUG, MUG_PRICE, Int.MAX_VALUE - 1),
+            OrderItem(CAP, CAP_PRICE, 2),
+        )
+        whenCommand(SubmitOrder(distinctLines)) {
+            expectRejected(Order.Rejections.QUANTITY_OVERFLOW)
+        }
+        val boundaryLines = listOf(
+            OrderItem(MUG, MUG_PRICE, Int.MAX_VALUE - 1),
+            OrderItem(CAP, CAP_PRICE, 1),
+        )
+        whenCommand(SubmitOrder(boundaryLines)) {
+            expectEvents(OrderSubmitted(boundaryLines))
+        }
+    }
+
+    @Test
     fun `a paid or shipped order should not be cancelled`() = orderSpec {
         givenStockConfirmed()
         given(OrderPaid(PAYMENT, TOTAL))

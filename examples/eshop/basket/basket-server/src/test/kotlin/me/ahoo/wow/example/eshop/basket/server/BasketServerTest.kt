@@ -99,12 +99,16 @@ class BasketServerTest {
     }
 
     @Test
-    fun `an item of no quantity or a negative price should be invalid before the basket decides`() {
+    fun `an item of no quantity or a non-positive price should be invalid before the basket decides`() {
         val frank = server.commands(buyer("frank"))
         val invalid = assertRejected { frank.wait(AddBasketItem("mug", BigDecimal("-1"), 0)) }
         invalid.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
         invalid.violations.map { it.path to it.code }
-            .assert().containsExactly("quantity" to "positive", "unitPrice" to "positive-or-zero")
+            .assert().containsExactly("quantity" to "positive", "unitPrice" to "positive")
+        val free = assertRejected { frank.wait(AddBasketItem("mug", BigDecimal.ZERO, 1)) }
+        free.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+        free.violations.map { it.path to it.code }
+            .assert().containsExactly("unitPrice" to "positive")
         // Nothing was decided: the basket was not created.
         basket("frank", buyer("frank")).assert().isNull()
 

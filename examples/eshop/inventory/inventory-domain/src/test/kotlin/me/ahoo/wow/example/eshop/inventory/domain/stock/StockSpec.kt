@@ -58,6 +58,21 @@ class StockSpec {
     }
 
     @Test
+    fun `receiving stock that would overflow onHand should be rejected`() = stockSpec {
+        given(StockReceived(Int.MAX_VALUE - 1))
+        whenCommand(ReceiveStock(2)) {
+            expectRejected(Stock.Rejections.QUANTITY_OVERFLOW)
+        }
+        whenCommand(ReceiveStock(1)) {
+            expectEvents(StockReceived(1))
+            expectState {
+                onHand.assert().isEqualTo(Int.MAX_VALUE)
+                available.assert().isEqualTo(Int.MAX_VALUE)
+            }
+        }
+    }
+
+    @Test
     fun `reserving should hold the units for the order`() = stockSpec {
         given(StockReceived(10))
         whenCommand(ReserveStock(ORDER, 3)) {

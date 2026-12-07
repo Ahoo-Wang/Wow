@@ -175,8 +175,15 @@ class OrderingServerTest {
         val item = OrderItem("mug", BigDecimal("-1"), 0)
         val invalid = assertRejected { orders().wait(SubmitOrder(listOf(item)), "order-invalid") }
         invalid.violations.map { it.path to it.code }
-            .assert().containsExactly("items[0].quantity" to "positive", "items[0].unitPrice" to "positive-or-zero")
+            .assert().containsExactly("items[0].quantity" to "positive", "items[0].unitPrice" to "positive")
+        val free = assertRejected {
+            orders().wait(SubmitOrder(listOf(OrderItem("mug", BigDecimal.ZERO, 1))), "order-free")
+        }
+        free.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
+        free.violations.map { it.path to it.code }
+            .assert().containsExactly("items[0].unitPrice" to "positive")
         read("order-invalid", Caller.ANONYMOUS).assert().isNull()
+        read("order-free", Caller.ANONYMOUS).assert().isNull()
     }
 
     @Test

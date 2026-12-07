@@ -156,13 +156,28 @@ object Rejections {
 
     @ErrorCode(description = "A payment pays the order's total amount.")
     const val WRONG_AMOUNT = "wrong-amount"
+
+    @ErrorCode(description = "The order's total quantity exceeds the maximum supported count.")
+    const val QUANTITY_OVERFLOW = "quantity-overflow"
 }
 ```
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/Order.kt#submit -->
 
 ```kotlin
-fun onCommand(command: SubmitOrder): OrderSubmitted = OrderSubmitted(command.items)
+fun onCommand(command: SubmitOrder): OrderSubmitted {
+    var totalUnits = 0L
+    for (item in command.items) {
+        totalUnits += item.quantity
+        if (totalUnits > Int.MAX_VALUE) {
+            reject(
+                Rejections.QUANTITY_OVERFLOW,
+                "The order's total quantity exceeds the maximum supported count.",
+            )
+        }
+    }
+    return OrderSubmitted(command.items)
+}
 ```
 
 A rejection carries a code and a message: 9.x `bindingErrors` go into the message, and the clients that read them change. A 9.x `CommandValidator`, or a `require` on the command's own fields, becomes a Jakarta constraint on the command class, as `SubmitOrder`'s `@field:NotEmpty @field:Valid` items above: the gateway checks it at admission and answers `wow.command.invalid` (400) with the violations. A rule that needs the state stays a rejection.

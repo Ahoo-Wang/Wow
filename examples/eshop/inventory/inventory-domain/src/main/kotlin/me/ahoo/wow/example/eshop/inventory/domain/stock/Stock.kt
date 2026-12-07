@@ -44,7 +44,15 @@ import me.ahoo.wow.example.eshop.inventory.api.stock.StockReserved
 @AggregateRoot(ownership = Ownership.TENANT)
 @Description("A product's stock: units on hand, and those reserved for orders")
 class Stock(private val state: StockState) {
-    fun onCommand(command: ReceiveStock): StockReceived = StockReceived(command.quantity)
+    fun onCommand(command: ReceiveStock): StockReceived {
+        if (state.onHand.toLong() + command.quantity > Int.MAX_VALUE) {
+            reject(
+                Rejections.QUANTITY_OVERFLOW,
+                "Receiving ${command.quantity} units exceeds the maximum stock count.",
+            )
+        }
+        return StockReceived(command.quantity)
+    }
 
     // region reserve
     fun onCommand(command: ReserveStock, scope: DecideScope): StockReserved? = when {
@@ -83,5 +91,8 @@ class Stock(private val state: StockState) {
 
         @ErrorCode(description = "Nothing is reserved for the order.", status = 409)
         const val NO_RESERVATION = "no-reservation"
+
+        @ErrorCode(description = "The stock count would exceed the maximum supported count.")
+        const val QUANTITY_OVERFLOW = "quantity-overflow"
     }
 }

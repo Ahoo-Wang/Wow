@@ -28,6 +28,8 @@ export const BasketAggregate = {
     EMPTY: 'eshop-basket.basket.empty',
     /** 404: The basket does not hold the product. */
     ITEM_NOT_FOUND: 'eshop-basket.basket.item-not-found',
+    /** 422: The basket's total quantity exceeds the maximum supported count. */
+    QUANTITY_OVERFLOW: 'eshop-basket.basket.quantity-overflow',
   },
 } as const;
 

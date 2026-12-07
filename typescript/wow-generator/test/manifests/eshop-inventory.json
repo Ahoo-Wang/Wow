@@ -237,6 +237,11 @@
           "code": "eshop-inventory.stock.no-reservation",
           "status": 409,
           "description": "Nothing is reserved for the order."
+        },
+        {
+          "code": "eshop-inventory.stock.quantity-overflow",
+          "status": 422,
+          "description": "The stock count would exceed the maximum supported count."
         }
       ],
       "commands": [

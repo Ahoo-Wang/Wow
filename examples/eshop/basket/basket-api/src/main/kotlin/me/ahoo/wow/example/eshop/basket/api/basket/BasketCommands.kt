@@ -14,7 +14,6 @@
 package me.ahoo.wow.example.eshop.basket.api.basket
 
 import jakarta.validation.constraints.Positive
-import jakarta.validation.constraints.PositiveOrZero
 import me.ahoo.wow.api.annotation.AllowCreate
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.Summary
@@ -35,7 +34,7 @@ import java.math.BigDecimal
 @Summary("Add an item to the basket")
 data class AddBasketItem(
     val productId: String,
-    @field:PositiveOrZero val unitPrice: BigDecimal,
+    @field:Positive val unitPrice: BigDecimal,
     @field:Positive val quantity: Int,
 )
 // endregion

@@ -49,18 +49,25 @@ curl -s "localhost:8083/eshop-ordering/order/$ORDER/state" "${BUYER[@]}"
 @Summary("Add an item to the basket")
 data class AddBasketItem(
     val productId: String,
-    @field:PositiveOrZero val unitPrice: BigDecimal,
+    @field:Positive val unitPrice: BigDecimal,
     @field:Positive val quantity: Int,
 )
 ```
 
-然后 basket 上下文的 `Basket` 聚合接收这条命令，查看它的状态，并决定事件。购物篮的 ID 就是它的所有者的 ID（`@AggregateRoot(idSource = AggregateIdSource.OWNER)`），所以内核已经把每个买家限定在自己的购物篮上，添加商品时没有什么需要再检查（[每个所有者一个聚合](../guide/ownership#one-aggregate-per-owner)）：
+然后 basket 上下文的 `Basket` 聚合接收这条命令，查看它的状态，并决定事件。购物篮的 ID 就是它的所有者的 ID（`@AggregateRoot(idSource = AggregateIdSource.OWNER)`），所以内核已经把每个买家限定在自己的购物篮上，添加商品时只需守卫总数量不溢出（[每个所有者一个聚合](../guide/ownership#one-aggregate-per-owner)）：
 
 <!-- sample: examples/eshop/basket/basket-domain/src/main/kotlin/me/ahoo/wow/example/eshop/basket/domain/basket/Basket.kt#add-item -->
 
 ```kotlin
-fun onCommand(command: AddBasketItem): BasketItemAdded =
-    BasketItemAdded(command.productId, command.unitPrice, command.quantity)
+fun onCommand(command: AddBasketItem): BasketItemAdded {
+    if (state.items.sumOf { it.quantity.toLong() } + command.quantity > Int.MAX_VALUE) {
+        reject(
+            Rejections.QUANTITY_OVERFLOW,
+            "Adding ${command.quantity} of ${command.productId} exceeds the maximum basket quantity.",
+        )
+    }
+    return BasketItemAdded(command.productId, command.unitPrice, command.quantity)
+}
 ```
 
 结账拒绝空的购物篮，并把它清空到一个事件里，下面的 Saga 再把这个事件变成订单：
@@ -96,12 +103,24 @@ suspend fun onBasketCheckedOut(event: StateTypedEvent<BasketState, BasketChecked
 
 这次调用不指定订单：ordering 上下文用它的订单号生成器为创建的订单编号。`context.call` 为命令赋予一个从提交推导出的请求 ID，所以 Saga 重试时发送的是同一条命令，ordering 上下文把它当作重复命令回答，给出同一个订单和订单号，而不会创建第二个订单。`calls = [SubmitOrder::class]` 在契约中声明这次调用，没有对端处理它时，服务拒绝启动（[Saga](../guide/sagas)）。
 
-在 ordering 上下文中，`SubmitOrder` 的约束已在准入时检查过，所以 `Order` 聚合直接记录这个订单：
+在 ordering 上下文中，`SubmitOrder` 的约束已在准入时检查过，所以 `Order` 聚合检查各条目合计数量后记录这个订单：
 
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/Order.kt#submit -->
 
 ```kotlin
-fun onCommand(command: SubmitOrder): OrderSubmitted = OrderSubmitted(command.items)
+fun onCommand(command: SubmitOrder): OrderSubmitted {
+    var totalUnits = 0L
+    for (item in command.items) {
+        totalUnits += item.quantity
+        if (totalUnits > Int.MAX_VALUE) {
+            reject(
+                Rejections.QUANTITY_OVERFLOW,
+                "The order's total quantity exceeds the maximum supported count.",
+            )
+        }
+    }
+    return OrderSubmitted(command.items)
+}
 ```
 
 从这里开始，ordering 上下文自己的 Saga 在 inventory 上下文中预留库存，并向 payment 上下文请求支付，每一步都是一条命令以及它提交的事件（[订单流程](https://github.com/Ahoo-Wang/Wow/tree/main/examples/eshop#the-order-flow)）。

@@ -41,19 +41,32 @@ import me.ahoo.wow.example.eshop.basket.api.basket.RemoveBasketItem
 @Description("A buyer's basket before checkout; its id is the buyer's user id")
 class Basket(private val state: BasketState) {
     // region add-item
-    fun onCommand(command: AddBasketItem): BasketItemAdded =
-        BasketItemAdded(command.productId, command.unitPrice, command.quantity)
+    fun onCommand(command: AddBasketItem): BasketItemAdded {
+        if (state.items.sumOf { it.quantity.toLong() } + command.quantity > Int.MAX_VALUE) {
+            reject(
+                Rejections.QUANTITY_OVERFLOW,
+                "Adding ${command.quantity} of ${command.productId} exceeds the maximum basket quantity.",
+            )
+        }
+        return BasketItemAdded(command.productId, command.unitPrice, command.quantity)
+    }
     // endregion
 
     /** Changing a quantity to the one the basket holds changes nothing. */
     fun onCommand(command: ChangeBasketItemQuantity): BasketItemQuantityChanged? {
         val item = state.item(command.productId)
             ?: reject(Rejections.ITEM_NOT_FOUND, "The basket holds no ${command.productId}.")
-        return if (command.quantity == item.quantity) {
-            null
-        } else {
-            BasketItemQuantityChanged(command.productId, command.quantity)
+        if (command.quantity == item.quantity) {
+            return null
         }
+        val otherUnits = state.items.filter { it.productId != command.productId }.sumOf { it.quantity.toLong() }
+        if (otherUnits + command.quantity > Int.MAX_VALUE) {
+            reject(
+                Rejections.QUANTITY_OVERFLOW,
+                "Changing ${command.productId} to ${command.quantity} exceeds the maximum basket quantity.",
+            )
+        }
+        return BasketItemQuantityChanged(command.productId, command.quantity)
     }
 
     /** Removing a product the basket does not hold changes nothing. */
@@ -83,5 +96,8 @@ class Basket(private val state: BasketState) {
 
         @ErrorCode(description = "An empty basket cannot be checked out.")
         const val EMPTY = "empty"
+
+        @ErrorCode(description = "The basket's total quantity exceeds the maximum supported count.")
+        const val QUANTITY_OVERFLOW = "quantity-overflow"
     }
 }

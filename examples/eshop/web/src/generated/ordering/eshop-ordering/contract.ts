@@ -26,7 +26,7 @@ export const EshopOrderingContract = {
 } as const;
 
 /** An error code of `eshop-ordering`, of the context or of one of its aggregates. */
-export type EshopOrderingErrorCode = 'eshop-ordering.order.wrong-amount' | 'eshop-ordering.order.wrong-status';
+export type EshopOrderingErrorCode = 'eshop-ordering.order.quantity-overflow' | 'eshop-ordering.order.wrong-amount' | 'eshop-ordering.order.wrong-status';
 
 /** The subscriptions of `eshop-ordering` a `handled` hop names. */
 export type EshopOrderingSubscription = 'OrderProcessSaga.onOrderAwaitingValidation' | 'OrderProcessSaga.onOrderSubmitted' | 'OrderProcessSaga.onReserveCommitted' | 'OrderSummaryProjection.onEvent' | 'ShipmentNotifier.onOrderShipped';

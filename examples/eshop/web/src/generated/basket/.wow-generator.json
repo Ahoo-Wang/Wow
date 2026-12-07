@@ -1,12 +1,12 @@
 {
   "version": 1,
   "files": {
-    "eshop-basket/basket/aggregate.ts": "fefb5bd92be8fb8daa62bdc8497ee681000e00cefb34ea821d9c3100dc9ff886",
+    "eshop-basket/basket/aggregate.ts": "111f4803090ac66e816657b483afa5f361f5aab04d9fa868779c9181422bbd25",
     "eshop-basket/basket/commandClient.ts": "a3fee53e4284aab02a61d47db485d9408d714d6b4db18c7274d1ba31b65d9b1f",
     "eshop-basket/basket/index.ts": "93009e30d8920000d82a5628a33424d1dd4c38c65d6a354bdad8e4e8634633b7",
     "eshop-basket/basket/queryClient.ts": "0fa5801d10fa92535161eb269db8e56c91072ed5dba1a4a67d324f4f1f76d395",
     "eshop-basket/client.ts": "44c6f6d7c143fcc9598a1027187bbc39ef3d61a5ef36d8922f7a5bb50a303b81",
-    "eshop-basket/contract.ts": "711113533c66872e5a08f644742a33900988590eee7b454f0881194f0cf47cb5",
+    "eshop-basket/contract.ts": "0c5781b7659b8d2538ada63afff16a21b0d49d5bed8321a6c0eb2d38df0154c0",
     "eshop-basket/index.ts": "4f14a69c4922d94ae69650c92747c61d614c507ad6ee3442d7fbc10bcc1c2a3f",
     "eshop-basket/manifest.ts": "edd83270a38d888e660367239dc095bc23f0ce2070fa955c878e0928175ebefd",
     "eshop-basket/types.ts": "85d1d9ec392b84ffa61fb8b6fbff2c35bd709d31744e794fd01a63ed4f928f83",

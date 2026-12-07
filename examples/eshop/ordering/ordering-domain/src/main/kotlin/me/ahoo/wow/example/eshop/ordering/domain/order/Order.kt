@@ -59,7 +59,19 @@ import me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder
 @Description("A buyer's order, from its submission to its shipment")
 class Order(private val state: OrderState) {
     // region submit
-    fun onCommand(command: SubmitOrder): OrderSubmitted = OrderSubmitted(command.items)
+    fun onCommand(command: SubmitOrder): OrderSubmitted {
+        var totalUnits = 0L
+        for (item in command.items) {
+            totalUnits += item.quantity
+            if (totalUnits > Int.MAX_VALUE) {
+                reject(
+                    Rejections.QUANTITY_OVERFLOW,
+                    "The order's total quantity exceeds the maximum supported count.",
+                )
+            }
+        }
+        return OrderSubmitted(command.items)
+    }
     // endregion
 
     /** Moving on an order that is no longer submitted, one cancelled meanwhile say, changes nothing. */
@@ -154,6 +166,9 @@ class Order(private val state: OrderState) {
 
         @ErrorCode(description = "A payment pays the order's total amount.")
         const val WRONG_AMOUNT = "wrong-amount"
+
+        @ErrorCode(description = "The order's total quantity exceeds the maximum supported count.")
+        const val QUANTITY_OVERFLOW = "quantity-overflow"
     }
     // endregion
 }

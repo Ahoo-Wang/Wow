@@ -57,7 +57,7 @@ data class SubmitOrder(
 @Summary("Add an item to the basket")
 data class AddBasketItem(
     val productId: String,
-    @field:PositiveOrZero val unitPrice: BigDecimal,
+    @field:Positive val unitPrice: BigDecimal,
     @field:Positive val quantity: Int,
 )
 ```
@@ -66,7 +66,7 @@ data class AddBasketItem(
 
 约束是命令契约的一部分。它们是 Manifest 和 OpenAPI 文档中命令 schema 的校验关键字（`quantity` 是 `{"type": "integer", "format": "int32", "exclusiveMinimum": 0}`），生成的客户端或 Swagger UI 在发送之前就能看到它们。收紧一个约束，例如提高最小值，是破坏性改变（[Manifest 与兼容](./manifest#the-compatibility-check)）。
 
-需要聚合状态或调用方的规则留在命令函数里，作为带错误码的拒绝（[拒绝与错误码](./rejections)）：下面订单的函数已经没有要检查的了。
+需要聚合状态、调用方或跨字段不变量的规则留在命令函数里，作为带错误码的拒绝（[拒绝与错误码](./rejections)），如下面订单对总数量的守卫。
 
 命令能否创建它的聚合，由它的类决定：
 
@@ -167,7 +167,19 @@ eShop 的 `ConfirmPayment` 与 `FailPayment` 是内部命令：网关 Saga 用�
 <!-- sample: examples/eshop/ordering/ordering-domain/src/main/kotlin/me/ahoo/wow/example/eshop/ordering/domain/order/Order.kt#submit -->
 
 ```kotlin
-fun onCommand(command: SubmitOrder): OrderSubmitted = OrderSubmitted(command.items)
+fun onCommand(command: SubmitOrder): OrderSubmitted {
+    var totalUnits = 0L
+    for (item in command.items) {
+        totalUnits += item.quantity
+        if (totalUnits > Int.MAX_VALUE) {
+            reject(
+                Rejections.QUANTITY_OVERFLOW,
+                "The order's total quantity exceeds the maximum supported count.",
+            )
+        }
+    }
+    return OrderSubmitted(command.items)
+}
 ```
 
 编译器找出每个标注 `@OnCommand` 或名为 `onCommand` 的非私有函数。第一个参数是命令；返回值是决定：
