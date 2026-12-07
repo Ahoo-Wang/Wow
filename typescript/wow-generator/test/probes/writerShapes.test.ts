@@ -27,6 +27,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   BUNDLER_OPTIONS,
+  COMMAND_RESULT_JSON,
   removeDirectories,
   runGenerated,
   typeCheck,
@@ -107,7 +108,7 @@ describe("the shapes the Manifest's writer writes", () => {
   requests.push({ url: String(url), body: init?.body ?? null });
   const answer = String(url).endsWith('/state')
     ? '{"version":1,"state":' + ${JSON.stringify(SAMPLES.state)} + '}'
-    : '{"status":"succeeded"}';
+    : ${JSON.stringify(COMMAND_RESULT_JSON)};
   return new Response(answer, { headers: { 'Content-Type': 'application/json' } });
 };
 const fetcher = new Fetcher({ baseURL: 'http://shapes', headers: {} });

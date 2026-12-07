@@ -16,6 +16,7 @@ import {
   toIdentifier,
   upperSnakeCase,
 } from '../naming/naming';
+import { compareNames } from '../naming/order';
 import {
   type JsonSchema,
   type ManifestAggregate,
@@ -276,6 +277,22 @@ function typeOfRef(
   const key = schemaKey(ref);
   return key === undefined ? 'unknown' : types.refType(key, where, position);
 }
+
+/** The named generated types a `$ref` refers to at `position`, through any inlined parameterized schemas. */
+function referencesOfRef(
+  types: SchemaTypes,
+  ref: string,
+  position: Position = 'output',
+): string[] {
+  const names = [...types.namedReferences({ $ref: ref })]
+    .map(target =>
+      position === 'input'
+        ? (types.inputNames.get(target) ?? types.names.get(target))
+        : types.names.get(target),
+    )
+    .filter((name): name is string => name !== undefined);
+  return [...new Set(names)].sort(compareNames);
+}
 export function aggregateModel(
   types: SchemaTypes,
   numbers: TextNumbers,
@@ -344,6 +361,7 @@ export function aggregateModel(
         `${where}.${command.name}`,
         'input',
       ),
+      bodyReferences: referencesOfRef(types, command.schema, 'input'),
       bodyOptional: emptyBody(types, bodySchema),
       ...(idProperty === undefined ? {} : { idProperty }),
       ...(idComputed ? { idComputed } : {}),
@@ -415,6 +433,7 @@ export function aggregateModel(
     idSource,
     snapshot: aggregate.snapshot?.enabled ?? true,
     stateType: typeOfRef(types, aggregate.state.schema, `${where} state`),
+    stateReferences: referencesOfRef(types, aggregate.state.schema),
     stateFields:
       stateSchema === undefined
         ? []
@@ -431,6 +450,7 @@ export function aggregateModel(
         formerWireNames,
         revision: event.revision ?? 1,
         type: typeOfRef(types, event.schema, `${where}.${event.name}`),
+        references: referencesOfRef(types, event.schema),
       };
     }),
     lifecycle,

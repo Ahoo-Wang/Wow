@@ -60,5 +60,5 @@ export function emitQueryClient(
   );
   module.imports.add(WOW_CLIENT, client.sort());
   module.imports.add('./aggregate.js', aggregateNames);
-  importTypes(module, outputDir, files, [state]);
+  importTypes(module, outputDir, files, aggregate.stateReferences);
 }

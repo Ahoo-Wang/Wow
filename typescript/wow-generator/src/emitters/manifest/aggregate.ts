@@ -72,7 +72,7 @@ export function emitAggregate(
     module,
     outputDir,
     files,
-    aggregate.events.map(event => event.type),
+    aggregate.events.flatMap(event => event.references),
   );
 }
 

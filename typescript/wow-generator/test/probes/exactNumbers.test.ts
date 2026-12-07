@@ -22,6 +22,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   BUNDLER_OPTIONS,
+  COMMAND_RESULT_JSON,
   removeDirectories,
   runGenerated,
   typeCheck,
@@ -151,7 +152,7 @@ describe('exact numbers through a generated client', () => {
   '/shop/price/p1/state': '{"version":1,"state":{"either":${DECIMAL},"tagged":{"kind":"count","amount":3},"shape":{"kind":"stack","count":${LONG},"top":{"kind":"circle","radius":${DECIMAL}}}}}',
   '/shop/price/p2/state': '{"version":1,"state":{"either":{"amount":${DECIMAL}},"tagged":{"amount":${DECIMAL},"kind":"decimal"},"shape":{"kind":"square","side":0.1}}}',
   '/shop/money': '{"amount":${LONG},"lines":[{"price":${DECIMAL}}]}',
-  '/shop/tree/t1/graft': '{"status":"succeeded"}',
+  '/shop/tree/t1/graft': ${JSON.stringify(COMMAND_RESULT_JSON)},
 };
 globalThis.fetch = async (url, init) => {
   requests.push({ url: String(url), body: init?.body ?? null });
