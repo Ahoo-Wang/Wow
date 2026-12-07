@@ -49,6 +49,7 @@ import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.state.StateReads
+import org.springframework.http.HttpMethod
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.web.reactive.function.server.RouterFunction
@@ -56,6 +57,7 @@ import org.springframework.web.reactive.function.server.ServerRequest
 import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.coRouter
+import java.util.Locale
 
 /**
  * The read routes of the services' peer reads, served on the internal port beside the call
@@ -134,13 +136,15 @@ fun peerReadRoutes(
                     val model = "$type.${query.model}"
                     val served = queries.gateway(type, query.model) != null
                     query.routes.forEach { route ->
-                        when (route.method) {
-                            QueryRoutes.GET -> GET(route.path) { request ->
+                        val httpMethod = HttpMethod.valueOf(route.method.uppercase(Locale.ROOT))
+                        if (httpMethod == HttpMethod.GET) {
+                            GET(route.path) { request ->
                                 roots.reading(request, model) {
                                     if (served) queryHandler.describe(request, target) else notServed(model)
                                 }
                             }
-                            else -> POST(route.path) { request ->
+                        } else {
+                            (method(httpMethod) and path(route.path)).invoke { request ->
                                 roots.reading(request, model) {
                                     if (served) queryHandler.query(request, target) else notServed(model)
                                 }

@@ -30,6 +30,7 @@ import me.ahoo.wow.openapi.OperationParts.WITHOUT_ID
 import me.ahoo.wow.openapi.OperationParts.events
 import me.ahoo.wow.openapi.OperationParts.json
 import me.ahoo.wow.openapi.OperationParts.streamEnd
+import java.util.Locale
 import me.ahoo.wow.openapi.WowHttpContract as Http
 
 /** The `paths` of the document: the framework's endpoints, then each aggregate's routes, in the Manifest's order. */
@@ -67,7 +68,7 @@ internal class OpenApiPaths(
         val missing = listOf(Http.SCOPE_HEADER, Http.SPACE_HEADER).map(OpenApiParameters::ref)
             .filterNot { parameters.orEmpty().contains(it) }
         val read = if (missing.isEmpty()) operation else operation + ("parameters" to parameters.orEmpty() + missing)
-        paths.getOrPut(path) { LinkedHashMap() }[method.lowercase()] = read
+        paths.getOrPut(path) { LinkedHashMap() }[method.lowercase(Locale.ROOT)] = read
     }
 
     private fun frameworkRoutes() {
@@ -274,7 +275,7 @@ internal class OpenApiPaths(
         query.routes.forEach { route ->
             // The snapshots' answers say whether they are being rebuilt.
             val rebuilt = query.model == QueryRoutes.SNAPSHOT
-            val operation = if (route.method == QueryRoutes.GET) {
+            val operation = if (route.method.equals(QueryRoutes.GET, ignoreCase = true)) {
                 describe("$operationId.describe", tag, emptyList(), dataset = false, rebuilt = rebuilt)
             } else {
                 query(
