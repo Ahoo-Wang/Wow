@@ -153,19 +153,17 @@ class SinkAutoConfiguration {
     }
 }
 
-/** The Sinks the node's providers opened, each its subscriptions' factory; closed with the context. */
+/**
+ * The Sinks the node's providers opened, each its subscriptions' factory; closed in reverse order of opening
+ * ([Closing.inReverse]) when the context closes (#8039).
+ */
 @InternalWowApi
 class ProvidedSinks internal constructor(private val opened: List<Pair<StreamSinks, PublishedSinks>>) : AutoCloseable {
     /** Each Sink's published streams, as the node takes them. */
     val sinks: List<PublishedSinks> get() = opened.map { it.second }
 
+    /** Closes the opened Sinks, each once, in reverse order of opening ([Closing.inReverse]). */
     override fun close() {
-        opened.forEach { (sinks, _) ->
-            runCatching { sinks.close() }.onFailure { logger.warn(it) { "Closing $sinks failed." } }
-        }
-    }
-
-    private companion object {
-        val logger = KotlinLogging.logger {}
+        Closing.inReverse(opened.map { it.first })
     }
 }

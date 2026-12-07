@@ -21,6 +21,7 @@ import me.ahoo.wow.spi.sink.SinkProvider
 import me.ahoo.wow.spi.sink.StreamSinks
 import me.ahoo.wow.spring.boot.WowProperties
 import me.ahoo.wow.spring.boot.store.HostBackends
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
@@ -54,6 +55,42 @@ class ProvidedSinksOpeningTest {
         }
         // Each closed exactly once.
         record.filter { it.startsWith("close:") }.assert().describedAs(case).isEqualTo(closed.map { "close:$it" })
+    }
+
+    /**
+     * At shutdown [ProvidedSinks.close] closes the opened Sinks in reverse order of opening, tries every one even when
+     * another fails, throws the first failure and suppresses the later ones on it (#8039).
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("closings")
+    fun `closing opened Sinks should close them in reverse order and throw the first failure`(
+        case: String,
+        closeFailing: Set<String>,
+        expectedFailure: String?,
+        expectedSuppressed: List<String>,
+    ) {
+        val record = mutableListOf<String>()
+        val providers = listOf("a", "b", "c").associateWith { type ->
+            RecordingProvider(type, fails = false, closeFails = type in closeFailing, record)
+        }
+        val opened = open(PortProviders(emptyMap(), providers))
+        record.assert().isEqualTo(listOf("open:a", "open:b", "open:c"))
+        val closing = runCatching { opened.close() }
+        if (expectedFailure == null) {
+            closing.getOrThrow()
+        } else {
+            val failure = closing.exceptionOrNull()!!
+            failure.assert().isInstanceOf(IllegalStateException::class.java)
+            failure.message.assert().isEqualTo(expectedFailure)
+            failure.suppressed.map { it.message }.assert().describedAs(case).isEqualTo(expectedSuppressed)
+        }
+        record.filter { it.startsWith("close:") }.assert().describedAs(case)
+            .isEqualTo(listOf("close:c", "close:b", "close:a"))
+    }
+
+    @Test
+    fun `closing with no opened Sinks should succeed`() {
+        open(PortProviders(emptyMap(), emptyMap())).close()
     }
 
     private fun open(providers: PortProviders): ProvidedSinks {
@@ -97,6 +134,23 @@ class ProvidedSinksOpeningTest {
     }
 
     companion object {
+        @JvmStatic
+        fun closings(): List<Arguments> = listOf(
+            Arguments.of("all close cleanly: reversed order", emptySet<String>(), null, emptyList<String>()),
+            Arguments.of(
+                "middle fails: all closed in reverse, failure thrown",
+                setOf("b"),
+                "b cannot close",
+                emptyList<String>(),
+            ),
+            Arguments.of(
+                "last-opened and first-opened fail: all closed in reverse, first thrown and second suppressed",
+                setOf("c", "a"),
+                "c cannot close",
+                listOf("a cannot close"),
+            ),
+        )
+
         @JvmStatic
         fun openings(): List<Arguments> = listOf(
             Arguments.of("all open: none closed", null, null, emptyList<String>()),
