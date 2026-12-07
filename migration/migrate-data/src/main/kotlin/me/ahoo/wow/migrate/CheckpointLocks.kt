@@ -244,7 +244,7 @@ internal class TargetCheckpointLeases(
         var seen: Lease? = null
         while (true) {
             tryAcquire(role, held)?.let { return it }
-            val current = store.owners(group).firstOrNull { it.partition == role.partition }
+            val current = storeCall { store.owners(group) }.firstOrNull { it.partition == role.partition }
             val renewed = current != null && seen != null &&
                 (current.owner != seen.owner || current.expiresAt > seen.expiresAt)
             if (renewed || clock() >= deadline) {
@@ -264,7 +264,7 @@ internal class TargetCheckpointLeases(
     private suspend fun tryAcquire(role: CheckpointRole, held: Held): Lease? {
         held.attempt(role)
         val acquired = try {
-            store.acquire(group, role.partition, holder.toString(), ttl)
+            storeCall { store.acquire(group, role.partition, holder.toString(), ttl) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (@Suppress("TooGenericExceptionCaught") failure: RuntimeException) {
@@ -358,3 +358,18 @@ internal class TargetCheckpointLeases(
 
 /** What a run of [role] is told when another holds it. */
 private fun inUse(role: CheckpointRole): String = "One ${role.commands} runs on a checkpoint at a time"
+
+/**
+ * Runs a target checkpoint lease or table store call, wrapping non-migration driver refusals into [MigrationException]
+ * with their original cause so `MigrateData` prints one `FAILED` line while transient failures remain [retryable]
+ * (`UNAVAILABLE`, #7623).
+ */
+internal inline fun <T> storeCall(block: () -> T): T = try {
+    block()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: MigrationException) {
+    throw failure
+} catch (@Suppress("TooGenericExceptionCaught") failure: Exception) {
+    throw MigrationException(failure.message ?: failure.javaClass.simpleName).apply { initCause(failure) }
+}

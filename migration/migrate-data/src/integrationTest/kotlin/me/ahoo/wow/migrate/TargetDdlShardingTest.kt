@@ -153,12 +153,11 @@ class TargetDdlShardingTest {
             .assert().isEqualTo(MigrateData.FAILED)
         err.toString().assert().contains("The collection wow_log__example__").contains("does not exist")
             .contains("ddl none")
-        // With the checkpoints kept in the target, it is the checkpoint lease's.
-        err.reset()
-        exitCodeOf(PrintStream(err, true)) {
-            run("import", "--config", config(empty, """{ "ddl": "none" }""", inTarget = true))
-        }.assert().isEqualTo(MigrateData.FAILED)
-        err.toString().assert().contains("The collection wow_lease does not exist").contains("lease_key")
+        // With the checkpoints kept in the target, the lease store's refusal ends the run with one FAILED line (#7623).
+        output.reset()
+        run("import", "--config", config(empty, """{ "ddl": "none" }""", inTarget = true))
+            .assert().isEqualTo(MigrateData.FAILED)
+        failed().assert().contains("The collection wow_lease does not exist").contains("lease_key")
         // No log collection of an aggregate, no format record, no index but the _id one, no shard key.
         val database = client.getDatabase(empty)
         val names = database.listCollectionNames().toList()

@@ -90,7 +90,8 @@ internal class TargetCheckpointRepository(
 ) : CheckpointRepository {
     private val fence = CheckpointFence(name, lock.epochs)
 
-    override suspend fun load(): ImportCheckpoints = blocking { table.load(name) }?.checkpoints ?: ImportCheckpoints()
+    override suspend fun load(): ImportCheckpoints =
+        blocking { storeCall { table.load(name) } }?.checkpoints ?: ImportCheckpoints()
 
     override suspend fun save(checkpoints: ImportCheckpoints) {
         update { checkpoints }
@@ -102,11 +103,11 @@ internal class TargetCheckpointRepository(
     private fun compareAndSet(change: (ImportCheckpoints) -> ImportCheckpoints): ImportCheckpoints {
         while (true) {
             lock.ensureHeld()
-            val stored = table.load(name)
+            val stored = storeCall { table.load(name) }
             val fences = stored?.fences.orEmpty()
             fence.admit(fences)
             val changed = change(stored?.checkpoints ?: ImportCheckpoints())
-            if (table.write(name, stored?.version ?: 0, changed, fence.merged(fences))) {
+            if (storeCall { table.write(name, stored?.version ?: 0, changed, fence.merged(fences)) }) {
                 return changed
             }
         }
@@ -131,7 +132,7 @@ internal class TargetImportedKeys(
         }
         blocking {
             lock.ensureHeld()
-            table.addKeys(checkpoint, keys, fence::admit)
+            storeCall { table.addKeys(checkpoint, keys, fence::admit) }
         }
     }
 
@@ -145,7 +146,7 @@ internal class TargetImportedKeys(
             if (forgotten.isNotEmpty()) {
                 blocking {
                     lock.ensureHeld()
-                    table.removeKeys(checkpoint, forgotten, fence::admit)
+                    storeCall { table.removeKeys(checkpoint, forgotten, fence::admit) }
                 }
             }
         }
@@ -154,7 +155,7 @@ internal class TargetImportedKeys(
     private suspend fun pages(prepareKey: String, action: suspend (List<RecordedKey>) -> Unit) {
         var after: String? = null
         do {
-            val page = blocking { table.keys(checkpoint, prepareKey, after, pageSize) }
+            val page = blocking { storeCall { table.keys(checkpoint, prepareKey, after, pageSize) } }
             action(page)
             after = page.lastOrNull()?.position
         } while (page.size == pageSize)

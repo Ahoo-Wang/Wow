@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
@@ -402,11 +403,93 @@ class CheckpointLocksTest {
                 return false
             }
         }
-        assertThrows<RuntimeException> {
+        assertThrows<MigrationException> {
             leases(failing, tail).holding(setOf(CheckpointRole.IMPORT)) { }
-        }.message.assert().contains("lease store unavailable")
+        }.also { failure ->
+            failure.message.assert().contains("lease store unavailable")
+            retryable(failure).assert().isFalse()
+        }
         released.assert().isEqualTo(0)
     }
+
+    @Test
+    fun `lease and checkpoint table refusals wrap as MigrationException while transient failures stay retryable`() =
+        runTest {
+            val transient = object : LeaseStore by InMemoryLeaseStore(virtualClock()) {
+                override suspend fun acquire(
+                    group: String,
+                    partition: Int,
+                    owner: String,
+                    ttl: kotlin.time.Duration,
+                ): me.ahoo.wow.spi.subscription.Lease? = throw StorageUnavailableException("lease backend down")
+            }
+            val leaseFailure = assertThrows<MigrationException> {
+                leases(transient, tail).holding(setOf(CheckpointRole.IMPORT)) { }
+            }
+            leaseFailure.message.assert().contains("lease backend down")
+            retryable(leaseFailure).assert().isTrue()
+
+            val ownersFailureStore = object : LeaseStore by InMemoryLeaseStore(virtualClock()) {
+                override suspend fun acquire(
+                    group: String,
+                    partition: Int,
+                    owner: String,
+                    ttl: kotlin.time.Duration,
+                ): me.ahoo.wow.spi.subscription.Lease? = null
+
+                override suspend fun owners(group: String): List<me.ahoo.wow.spi.subscription.Lease> =
+                    throw IllegalStateException("wow_lease missing index")
+            }
+            assertThrows<MigrationException> {
+                leases(ownersFailureStore, tail).holding(setOf(CheckpointRole.IMPORT)) { }
+            }.also { failure ->
+                failure.message.assert().contains("wow_lease missing index")
+                retryable(failure).assert().isFalse()
+            }
+
+            val refusedTable = object : CheckpointTable {
+                override fun load(name: String): StoredCheckpoints? = throw IllegalStateException("table load refused")
+                override fun write(
+                    name: String,
+                    version: Long,
+                    checkpoints: ImportCheckpoints,
+                    fences: Map<String, Long>,
+                ): Boolean = throw IllegalStateException("table write refused")
+
+                override fun addKeys(name: String, keys: List<ImportedKey>, admit: (Map<String, Long>) -> Unit) =
+                    throw IllegalStateException("table addKeys refused")
+
+                override fun keys(name: String, prepareKey: String, after: String?, limit: Int): List<RecordedKey> =
+                    throw StorageUnavailableException("table keys unavailable")
+
+                override fun removeKeys(name: String, positions: List<String>, admit: (Map<String, Long>) -> Unit) =
+                    throw IllegalStateException("table removeKeys refused")
+            }
+            val lock = held(CheckpointRole.IMPORT to 1)
+            val repo = TargetCheckpointRepository(refusedTable, "order-service", lock)
+            assertThrows<MigrationException> { repo.load() }.message.assert().contains("table load refused")
+            val writeRefusedTable = object : CheckpointTable by refusedTable {
+                override fun load(name: String): StoredCheckpoints? = null
+            }
+            assertThrows<MigrationException> {
+                TargetCheckpointRepository(writeRefusedTable, "order-service", lock).save(ImportCheckpoints())
+            }.message.assert().contains("table write refused")
+
+            val keys = TargetImportedKeys(refusedTable, "order-service", lock)
+            val addError = assertThrows<MigrationException> { keys.add(listOf(KEY)) }
+            addError.message.assert().contains("table addKeys refused")
+            assertThrows<MigrationException> { keys.forEach("order_no") {} }.also { failure ->
+                failure.message.assert().contains("table keys unavailable")
+                retryable(failure).assert().isTrue()
+            }
+            val removeRefusedTable = object : CheckpointTable by refusedTable {
+                override fun keys(name: String, prepareKey: String, after: String?, limit: Int): List<RecordedKey> =
+                    listOf(RecordedKey("1", KEY))
+            }
+            assertThrows<MigrationException> {
+                TargetImportedKeys(removeRefusedTable, "order-service", lock).retain("order_no") { false }
+            }.message.assert().contains("table removeKeys refused")
+        }
 
     private fun TestScope.virtualClock(): Clock = object : Clock() {
         override fun getZone(): ZoneId = ZoneOffset.UTC
