@@ -16,13 +16,15 @@ package me.ahoo.wow.runtime.access
 import kotlinx.coroutines.delay
 import me.ahoo.wow.spi.subscription.LeaseStore
 import kotlin.time.Duration
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
- * The walk lease [lease] a run of [node] holds in [leases] for [ttl] after each renewal, as [time] measures it: renewed
- * once a third of [ttl] has passed since the last renewal ([keep]), the pace's pauses included ([paused]), so a walk
- * that waits holds its lease as one that stamps does. Once a renewal answers nothing the lease is [lost]: another node
- * may hold it now, and the run stops, recording nothing more over that node's progress.
+ * The walk lease [lease] a run of [node] holds in [leases] for [ttl] after each acquisition or renewal's start, as
+ * [time] measures it: renewed once a third of [ttl] has passed since the last call started ([keep]), the pace's pauses
+ * included ([paused]), so a walk that waits or meets a slow lease store holds its lease as one that stamps does. Once
+ * a renewal answers nothing the lease is [lost]: another node may hold it now, and the run stops, recording nothing
+ * more over that node's progress.
  */
 internal class WalkLease(
     private val leases: LeaseStore,
@@ -30,14 +32,16 @@ internal class WalkLease(
     private val lease: String,
     private val ttl: Duration,
     private val time: TimeSource,
+    /** When the acquire call started: the store computes the lease's expiry from then (#8140). */
+    acquiredAt: TimeMark = time.markNow(),
 ) {
-    private var renewed = time.markNow()
+    private var renewed = acquiredAt
 
     /** Whether a renewal answered nothing: the run that held the lease stops. */
     var lost: Boolean = false
         private set
 
-    /** Renews the lease when a third of its TTL has passed since the last renewal; whether it is still held. */
+    /** Renews the lease when a third of its TTL has passed since the last call started; whether it is still held. */
     suspend fun keep(): Boolean {
         if (!lost && renewed.elapsedNow() >= ttl / RENEWALS) {
             renew()
@@ -45,10 +49,11 @@ internal class WalkLease(
         return !lost
     }
 
-    /** Renews the lease now; whether it is still held. */
+    /** Renews the lease now, counting its life from before the call; whether it is still held. */
     suspend fun renew(): Boolean {
+        val asked = time.markNow()
         lost = leases.renew(lease, listOf(0), node, ttl).isEmpty()
-        renewed = time.markNow()
+        renewed = asked
         return !lost
     }
 
@@ -56,7 +61,8 @@ internal class WalkLease(
     suspend fun paused(pause: Duration): Boolean {
         var left = pause
         while (left.isPositive() && keep()) {
-            val step = minOf(left, ttl / RENEWALS)
+            val untilRenew = (ttl / RENEWALS - renewed.elapsedNow()).coerceAtLeast(Duration.ZERO)
+            val step = minOf(left, if (untilRenew.isPositive()) untilRenew else ttl / RENEWALS)
             delay(step)
             left -= step
         }

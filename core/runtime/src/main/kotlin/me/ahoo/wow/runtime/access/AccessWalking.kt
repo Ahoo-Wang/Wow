@@ -121,7 +121,7 @@ class AccessWalking(
         this.models.filterKeys { walksOf(it) != null }.mapValues { (_, model) -> AccessSchema.of(model) }
 
     /** This node's membership in the context's walks, serving its schema of each type. */
-    private val membership = AccessMembership(group, node, schemas, leases, options.memberTtl, address)
+    private val membership = AccessMembership(group, node, schemas, leases, options.memberTtl, address, time)
 
     /** The claims and cached walks of each type, tracking schema crossings and absent stores. */
     private val claims = AccessWalkClaims(schemas, logOf, membership, ::walkChanged)
@@ -353,12 +353,13 @@ class AccessWalking(
      */
     private suspend fun walk(type: AggregateType, start: AccessWalk, deadline: TimeMark): Boolean {
         val lease = walkGroup(type)
+        val asked = time.markNow()
         leases.acquire(lease, 0, node, options.leaseTtl) ?: return false
         val walks = checkNotNull(walksOf(type))
         val model = models.getValue(type)
         val pace = paces.computeIfAbsent(type) { WalkPace(options.walkShare, options.walkRate, time) }
         var walk = start
-        val held = WalkLease(leases, node, lease, options.leaseTtl, time)
+        val held = WalkLease(leases, node, lease, options.leaseTtl, time, asked)
         while (!deadline.hasPassedNow()) {
             val page = walks.aggregates(type, walk.cursor, pace.pageOf(options.walkBatch, options.interval))
             var stamped = 0

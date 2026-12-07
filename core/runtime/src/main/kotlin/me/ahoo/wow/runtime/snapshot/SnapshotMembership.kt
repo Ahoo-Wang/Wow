@@ -23,6 +23,8 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.spi.subscription.LeaseStore
 import kotlin.time.Duration
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * This node's membership in its state revision of each snapshotted type, [revisions]: [node], reachable at [address],
@@ -39,18 +41,27 @@ internal class SnapshotMembership(
     private val leases: LeaseStore,
     private val ttl: Duration,
     private val address: () -> String,
+    private val time: TimeSource = TimeSource.Monotonic,
 ) {
     @Volatile
     private var kept: Job? = null
 
+    /** When the last heartbeat call started: the next runs a third of [ttl] after that mark (#8140). */
+    @Volatile
+    private var heartbeated: TimeMark? = null
+
     /**
-     * Heartbeats this node's memberships every third of [ttl] in [scope], [name] the loop, until [leave]; called once
-     * a node, as it is ready to join. A heartbeat that fails is logged and the next one comes a third of [ttl] later,
-     * so one failure in a row costs no membership.
+     * Heartbeats this node's memberships every third of [ttl] counted from the previous call's start in [scope],
+     * [name] the loop, until [leave]; called once a node, as it is ready to join. A heartbeat that fails is logged and
+     * the next one comes a third of [ttl] after it started, so one failure in a row costs no membership.
      */
     fun keep(scope: CoroutineScope, name: String) {
+        val interval = ttl / HEARTBEATS_PER_TTL
         kept = scope.launchLoop(name) {
-            delay(ttl / HEARTBEATS_PER_TTL)
+            val wait = (interval - (heartbeated?.elapsedNow() ?: Duration.ZERO)).coerceAtLeast(Duration.ZERO)
+            if (wait.isPositive()) {
+                delay(wait)
+            }
             try {
                 heartbeat()
             } catch (cancelled: CancellationException) {
@@ -66,13 +77,21 @@ internal class SnapshotMembership(
 
     /** Keeps this node a member of its revision of each type. */
     suspend fun heartbeat() {
-        revisions.forEach { (type, revision) ->
-            leases.heartbeat(
-                memberGroup(type, revision),
-                node,
-                address(),
-                ttl
-            )
+        if (revisions.isEmpty()) {
+            return
+        }
+        val asked = time.markNow()
+        try {
+            revisions.forEach { (type, revision) ->
+                leases.heartbeat(
+                    memberGroup(type, revision),
+                    node,
+                    address(),
+                    ttl
+                )
+            }
+        } finally {
+            heartbeated = asked
         }
     }
 
