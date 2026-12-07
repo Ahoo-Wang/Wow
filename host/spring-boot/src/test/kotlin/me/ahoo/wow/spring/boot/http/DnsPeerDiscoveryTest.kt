@@ -228,6 +228,9 @@ class DnsPeerDiscoveryTest {
                 "wow.peer.dns.namespaces.eshop-ordering-service",
                 "wow.peers.eshop-ordering.url",
             )
+        // A dotted context name uses Spring Boot's bracketed map key spelling (#8080).
+        assertThrows<Misuse.State> { runBlocking { nowhere.targetsOf("acme-billing", "acme.billing") } }
+            .message.assert().contains("wow.peers.[acme.billing].url")
     }
 
     @Test
@@ -400,6 +403,13 @@ class DnsPeerDiscoveryTest {
                 peers["mail"] = PeerTargetProperties()
             },
         ).message.assert().contains("static")
+        // A dotted context name uses Spring Boot's bracketed map key spelling (#8080).
+        refused(
+            WowProperties().apply {
+                peer.discovery = "static"
+                peers["acme.billing"] = PeerTargetProperties()
+            },
+        ).key.assert().isEqualTo("wow.peers.[acme.billing].url")
         refused(WowProperties().apply { peer.discovery = "consul" }).key.assert().isEqualTo("wow.peer.discovery")
         PeerDiscoveries.load(javaClass.classLoader).discoveries.keys.assert().contains("dns", "static")
         StaticPeerDiscovery.open(PeerDiscoveryConfig.of("static")).use { runBlocking { it.targetsOf("a", "a") } }

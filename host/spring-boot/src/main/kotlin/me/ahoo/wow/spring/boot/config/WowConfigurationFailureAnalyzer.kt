@@ -16,9 +16,18 @@ package me.ahoo.wow.spring.boot.config
 import me.ahoo.wow.spi.config.WowConfigurationException
 import org.springframework.boot.diagnostics.AbstractFailureAnalyzer
 import org.springframework.boot.diagnostics.FailureAnalysis
+import org.springframework.core.Ordered
 
-/** Reports a [WowConfigurationException] at startup: the key, its value, what is wrong, and what to change. */
-internal class WowConfigurationFailureAnalyzer : AbstractFailureAnalyzer<WowConfigurationException>() {
+/**
+ * Reports a [WowConfigurationException] at startup: the key, its value, what is wrong, and what to change. Runs ahead
+ * of [WowBindFailureAnalyzer] and Spring Boot's bind analyzer so a [WowConfigurationException] thrown during a bind is
+ * answered with its own key, value and fix (#8080).
+ */
+internal class WowConfigurationFailureAnalyzer :
+    AbstractFailureAnalyzer<WowConfigurationException>(),
+    Ordered {
+    override fun getOrder(): Int = Ordered.HIGHEST_PRECEDENCE
+
     override fun analyze(rootFailure: Throwable, cause: WowConfigurationException): FailureAnalysis =
         FailureAnalysis(
             buildString {

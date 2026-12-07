@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.config
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.config.WowConfigurationException
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
@@ -54,9 +55,44 @@ class WowBindFailureAnalyzerTest {
     fun `it should be asked before Spring Boot's analyzer, whichever comes first on the class path`() {
         val spring = Class.forName("org.springframework.boot.diagnostics.analyzer.BindFailureAnalyzer")
             .getDeclaredConstructor().apply { isAccessible = true }.newInstance() as FailureAnalyzer
-        val analyzers = mutableListOf(spring, WowBindFailureAnalyzer())
+        val analyzers = mutableListOf(spring, WowBindFailureAnalyzer(), WowConfigurationFailureAnalyzer())
         AnnotationAwareOrderComparator.sort(analyzers)
-        analyzers.first().assert().isInstanceOf(WowBindFailureAnalyzer::class.java)
+        analyzers.map<FailureAnalyzer, Class<*>> { it.javaClass }.assert().containsExactly(
+            WowConfigurationFailureAnalyzer::class.java,
+            WowBindFailureAnalyzer::class.java,
+            spring.javaClass,
+        )
+    }
+
+    /**
+     * A [WowConfigurationException] thrown during a `wow.*` bind is answered by [WowConfigurationFailureAnalyzer]
+     * with its own key, value and fix, not by [WowBindFailureAnalyzer] (#8080).
+     */
+    @Test
+    fun `a WowConfigurationException thrown inside a bind should be left to WowConfigurationFailureAnalyzer`() {
+        val configurationFailure = WowConfigurationException(
+            "wow.x",
+            "bad",
+            "wow.x is invalid.",
+            "Set wow.x to a valid value.",
+        )
+        val handler = object : BindHandler {
+            override fun onSuccess(
+                name: ConfigurationPropertyName,
+                target: Bindable<*>,
+                context: BindContext,
+                result: Any,
+            ): Any = throw configurationFailure
+        }
+        val refused = assertThrows<BindException> {
+            Binder(MapConfigurationPropertySource(mapOf("wow.x" to "bad")))
+                .bind("wow.x", Bindable.of(String::class.java), handler)
+        }
+        WowBindFailureAnalyzer().analyze(refused).assert().isNull()
+        val analysis = WowConfigurationFailureAnalyzer().analyze(refused)!!
+        analysis.description.assert().contains("wow.x is invalid.", "Property: wow.x", "Value: bad")
+        analysis.action.assert().isEqualTo("Set wow.x to a valid value.")
+        analysis.cause.assert().isSameAs(configurationFailure)
     }
 
     @Test

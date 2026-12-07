@@ -307,7 +307,7 @@ internal class DnsPeerTargets(
                     peer.warnOnce(Warning.NO_RECORD) {
                         "No SRV record of $name, the internal port of peer $service (context $context): set " +
                             "wow.peer.dns.namespaces.$service when it runs in another namespace, " +
-                            "wow.peers.$context.url, or wow.peer.dns.name-template to the records' name."
+                            "${peerUrlKey(context)}, or wow.peer.dns.name-template to the records' name."
                     }
                 }
             }
@@ -352,7 +352,7 @@ internal class DnsPeerTargets(
         checkUse(namespace != null) {
             "Peer $service (context $context) is looked up by the SRV name $template, and no namespace is known for " +
                 "its $NAMESPACE: set wow.peer.dns.namespace to the node's own (on Kubernetes, the pod's " +
-                "metadata.namespace), wow.peer.dns.namespaces.$service to the peer's, or wow.peers.$context.url."
+                "metadata.namespace), wow.peer.dns.namespaces.$service to the peer's, or ${peerUrlKey(context)}."
         }
         return name.replace(NAMESPACE, namespace)
     }
@@ -555,7 +555,7 @@ internal class PeerEndpoints(
             unlisted.forEach { context ->
                 configCheck(
                     discovers && serviceOf(context) != null,
-                    "wow.peers.$context.url",
+                    peerUrlKey(context),
                     null,
                     "Set it to the peer's internal port, http://host:port.",
                 ) {
@@ -580,3 +580,7 @@ internal class PeerEndpoints(
         }
     }
 }
+
+/** Spring Boot's map-binding spelling of a peer context's internal URL key: bracketed when [context] holds a dot. */
+private fun peerUrlKey(context: String): String =
+    if ('.' in context) "wow.peers.[$context].url" else "wow.peers.$context.url"

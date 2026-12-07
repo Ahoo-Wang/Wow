@@ -14,6 +14,7 @@
 package me.ahoo.wow.spring.boot.config
 
 import me.ahoo.wow.spi.causesOf
+import me.ahoo.wow.spi.config.WowConfigurationException
 import org.springframework.boot.context.properties.bind.BindException
 import org.springframework.boot.context.properties.bind.UnboundConfigurationPropertiesException
 import org.springframework.boot.context.properties.bind.validation.BindValidationException
@@ -42,10 +43,14 @@ import java.time.Period
 internal class WowBindFailureAnalyzer :
     AbstractFailureAnalyzer<BindException>(),
     Ordered {
-    override fun getOrder(): Int = Ordered.HIGHEST_PRECEDENCE
+    override fun getOrder(): Int = Ordered.HIGHEST_PRECEDENCE + 1
 
     override fun analyze(rootFailure: Throwable, cause: BindException): FailureAnalysis? {
         if (WOW != cause.name && !WOW.isAncestorOf(cause.name)) {
+            return null
+        }
+        // Leave a WowConfigurationException thrown during a bind to WowConfigurationFailureAnalyzer (#8080).
+        if (causesOf(cause).any { it is WowConfigurationException }) {
             return null
         }
         return when (val reason = cause.cause) {
