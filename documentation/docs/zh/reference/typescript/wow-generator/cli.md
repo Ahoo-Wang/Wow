@@ -16,7 +16,7 @@ description: '生成器 CLI — @ahoo-wang/wow-generator'
 | `-c, --config <file>`              | `./wow-generator.config.json` | 生成器配置，见[配置](./configuration)；显式指定的文件必须存在               |
 | `-H, --header <header>`            | 无；可重复                    | 输入或配置为 HTTP/HTTPS URL 时发送的 `Name: value` 请求头                   |
 | `--timeout <ms>`                   | `30000`                       | 获取 HTTP/HTTPS 输入或配置的超时毫秒数，超时即放弃                          |
-| `--schema-docs <mode>`             | `summary`                     | 模型文档注释的内容：`summary`（标题、描述、约束）或 `full`（另含 JSON schema） |
+| `--schema-docs <mode>`             | `summary`                     | OpenAPI 模型文档注释的内容：`summary`（标题、描述、约束）或 `full`（另含 JSON schema）；Manifest 输入下会被忽略 |
 | `--strict`                         | 关闭                          | 本次运行有警告时以退出码 4 结束                                             |
 | `--check`                          | 关闭                          | 什么也不写：输出目录与本次运行要写的不同时，列出这些文件并以退出码 6 结束 |
 | `--verbose`                        | 关闭                          | 输出每一步（带时间戳），失败时输出原因和堆栈                                |
@@ -141,7 +141,7 @@ node dist/cli.js generate -i "$PWD/test/manifests/eshop-ordering.json" -o /tmp/w
 | ------ | ---- | -------------------------------------------------------------------------------------- |
 | 0      | 成功 | 文件已写出；或已输出 `--help`、`help <command>`、`--version`                          |
 | 1      | 内部 | 意外错误，即生成器自身的缺陷；加 `--verbose` 重跑可看到堆栈                            |
-| 2      | 输入 | 输入读不到或取不到、既不是 JSON 也不是 YAML、不是 OpenAPI 3.x 文档；或命令行不合法：选项值无效（`--timeout abc`）、缺少必填选项或选项的值、未知选项或命令、没有给出命令 |
+| 2      | 输入 | 输入读不到或取不到、既不是 JSON 也不是 YAML、Wow Manifest 的 `format` 不受支持或含有未知的 `requires` 标记、不是 OpenAPI 3.x 文档；或命令行不合法：选项值无效（`--timeout abc`）、缺少必填选项或选项的值、未知选项或命令、没有给出命令 |
 | 3      | 配置 | 配置读不到、解析不了或校验不通过；配置先于文档读取                                     |
 | 4      | 规范 | 文档描述的代码无法生成：`$ref` 指向不存在的目标、循环引用或外部引用、两个 schema 生成同一个模型、两个操作生成同一个方法、Wow 元数据格式错误；或开启了 `--strict` 且本次运行有警告 |
 | 5      | 输出 | 输出目录无法按要求写入：清单 `.wow-generator.json` 解析不了、由更新版本的 wow-generator 写出或根本不是清单（见[输出所有权](./generated-output#所有权与失败)）、路径越出输出目录，或写入、删除文件失败 |

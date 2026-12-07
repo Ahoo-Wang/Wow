@@ -45,9 +45,10 @@ import { TextNumbers } from './textNumbers';
 /**
  * Decides what a Manifest generates: a `types.ts` per bounded context with
  * the types of the schemas its aggregates reach (a schema two contexts reach
- * is declared in the first), a `boundedContext.ts` with its error codes and
- * wait helpers, and for each aggregate its `aggregate.ts`,
- * `commandClient.ts` and `queryClient.ts`.
+ * is declared in the first), `contract.ts` with its error codes and wait
+ * helpers, `manifest.ts`, `client.ts`, `routes.ts` when it lists service
+ * routes, and for each aggregate its `aggregate.ts`, `commandClient.ts` and
+ * `queryClient.ts`.
  *
  * @param manifest - The Manifest
  * @returns The model and the warnings it raised

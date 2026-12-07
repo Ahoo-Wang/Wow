@@ -13,7 +13,7 @@ The packages of Wow 10 are published with every Wow 10 release, from CI and with
 
 A package of Wow 10 talks to a Wow 10 service, and generates from a Wow 10 Manifest. The routes, the headers, the waits, the problems and the query language changed from 9.x, so a 9.x service needs the 9.x packages, and a front end moves to 10 with its services ([Migrating from 9.x](../migrate/)).
 
-Within 10, use the packages of the version of the services a front end calls. A service that is newer adds what its Manifest adds: generate again to see it. A field the generated types do not name still arrives in the JSON, and the types ignore it.
+Within 10, use the packages of the version of the services a front end calls. A service that is newer adds what its Manifest adds: generate again to see it. Note that adding classes, aggregates, or contexts to a Manifest can rename an existing generated type (when a new class shares its simple name or an aggregate reserves that name, qualifying both by package) or move a shared type into an earlier-sorted context's `types.ts` (and out of another context's barrel), so review imports after regenerating ([Generated output](../reference/typescript/wow-generator/generated-output#from-a-manifest)). A field the generated types do not name still arrives in the JSON, and the types ignore it.
 
 ## Versions
 

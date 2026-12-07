@@ -14,7 +14,8 @@
 /**
  * What a generation failure is about, which decides the CLI's exit code.
  *
- * - `input`: the OpenAPI document cannot be read, fetched or parsed, or it is
+ * - `input`: the document cannot be read, fetched or parsed, is a Wow
+ *   Manifest with an unsupported `format` or unknown `requires` marker, or is
  *   not an OpenAPI 3 document.
  * - `configuration`: the generator configuration cannot be read, parsed or
  *   understood.

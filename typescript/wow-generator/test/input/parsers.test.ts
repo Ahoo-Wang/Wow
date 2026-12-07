@@ -109,7 +109,7 @@ describe('openAPIParser', () => {
       mockLoadResource.mockResolvedValue('invalid: content: [unbalanced');
 
       await expect(parseOpenAPI('test.unknown')).rejects.toThrow(
-        /^Cannot parse the OpenAPI document test\.unknown: /,
+        /^Cannot parse the document test\.unknown: /,
       );
     });
 
@@ -120,7 +120,7 @@ describe('openAPIParser', () => {
       expect(error).toBeInstanceOf(GeneratorError);
       expect(error.kind).toBe('input');
       expect(error.message).toBe(
-        'Cannot read the OpenAPI document http://x/v3/api-docs: HTTP 404 Not Found',
+        'Cannot read the document http://x/v3/api-docs: HTTP 404 Not Found',
       );
     });
 
