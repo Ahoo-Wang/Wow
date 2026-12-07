@@ -60,6 +60,9 @@ export function useAutoRun(
         },
         unread: () => setKept({ on: autoRun, against: preferences }),
       });
+      // Keep the saved value until the list's reload answers anew, so a failed
+      // reload does not fall back to the unsaid default (#8106).
+      setKept({ on, against: preferences });
       reload();
     },
     [engine, definitionId, reload, autoRun, preferences],

@@ -41,9 +41,10 @@ export interface OwnAnnouncer extends Announcer {
   /**
    * Empty the region: what it last said is no longer so. A query that was
    * 「running」 and failed is not still running, and a reader who reaches
-   * the region afterwards must not find that there (#3603).
+   * the region afterwards must not find that there (#3603). When `only` is
+   * given, clears only if the region still holds that sentence (#8106).
    */
-  clear(): void;
+  clear(only?: string): void;
 }
 
 /**
@@ -79,9 +80,11 @@ export function useAnnouncer(slot: string): OwnAnnouncer {
     [],
   );
   const clear = useCallback(
-    () =>
+    (only?: string) =>
       setSaid(last =>
-        last.message === '' ? last : { message: '', count: last.count },
+        last.message === '' || (only !== undefined && last.message !== only)
+          ? last
+          : { message: '', count: last.count },
       ),
     [],
   );
