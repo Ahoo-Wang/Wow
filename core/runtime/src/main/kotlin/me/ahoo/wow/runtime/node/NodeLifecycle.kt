@@ -22,9 +22,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
@@ -360,8 +362,12 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
     private val stepping =
         CoroutineScope(SupervisorJob() + Dispatchers.Default + assembly.fatals.contextOf(Component.NODE, "step-out"))
 
+    internal val isSteppingActive: Boolean get() = stepping.isActive
+
+    private val fatalListener: (NodeFatal) -> Unit = { fatal -> stepping.launch { stepOut(fatal) } }
+
     init {
-        assembly.fatals.listen { fatal -> stepping.launch { stepOut(fatal) } }
+        assembly.fatals.listen(fatalListener)
     }
 
     /**
@@ -471,6 +477,8 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
             steps.run(ServiceNode.Step.HANDED_OFF) { handOff() }
         }
         close(steps, waitsEnd)
+        assembly.fatals.unlisten(fatalListener)
+        stepping.cancel()
         state = ServiceNode.State.STOPPED
         logger.info { "Node $node of $service stopped." }
         steps.failure?.let { throw it }
@@ -501,14 +509,16 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         }
         steps.run(ServiceNode.Step.EXECUTORS_CLOSED) {
             // What still executes is cancelled first: the executors would otherwise wait for exactly those commands.
-            contexts.values.forEach { it.coordinator.close() }
-            coroutineScope {
-                contexts.values.forEach { launch { it.executor.close(options.cluster.drainTimeout) } }
-            }
+            stopInTurn(
+                { stopInTurn(*contexts.values.map { suspend { it.coordinator.close() } }.toTypedArray()) },
+                { stopEach(contexts.values.map { suspend { it.executor.close(options.cluster.drainTimeout) } }) },
+            )
         }
         steps.run(ServiceNode.Step.LOGS_CLOSED) {
-            timerLoop.close()
-            contexts.values.forEach { it.log.close() }
+            stopInTurn(
+                suspend { timerLoop.close() },
+                *contexts.values.map { suspend { it.log.close() } }.toTypedArray(),
+            )
         }
     }
 

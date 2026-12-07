@@ -90,6 +90,14 @@ class NodeFatals(
         first?.let { fatal -> if (listeners.remove(listener)) tell(listener, fatal) }
     }
 
+    /** Removes a previously registered fatal [listener] once its owner stops. */
+    internal fun unlisten(listener: (NodeFatal) -> Unit) {
+        listeners.remove(listener)
+    }
+
+    /** Number of registered fatal listeners; used in tests to verify cleanup on stop. */
+    internal val listenerCount: Int get() = listeners.size
+
     /**
      * Records [error], which [component]'s work on [name] (in [partition], when it runs one) met: the node is fatal from
      * now on. An error recorded already is not recorded again, and one that is not fatal ([isFatal]) not at all.

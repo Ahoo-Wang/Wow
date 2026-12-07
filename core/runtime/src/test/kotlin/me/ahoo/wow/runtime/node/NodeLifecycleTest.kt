@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.runtime.node
 
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -22,11 +26,17 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CommandBody
 import me.ahoo.wow.runtime.admission.ServerCommandRequest
 import me.ahoo.wow.runtime.cluster.Deposit
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.contract.ContractDirectory
+import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.log.PartitionAppendQueue
+import me.ahoo.wow.runtime.timer.TimerLoop
+import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
@@ -152,7 +162,101 @@ class NodeLifecycleTest {
         node.stop()
     }
 
+    @Test
+    fun `stop unregisters the fatal listener and cancels the stepping scope (#8336)`(): Unit = runBlocking {
+        val node = node()
+        // NodeLifecycle registers its fatal listener on construction and keeps stepping active until stop().
+        node.fatals.listenerCount.assert().isEqualTo(1)
+        node.isSteppingActive.assert().isTrue()
+
+        node.stop()
+
+        node.fatals.listenerCount.assert().isEqualTo(0)
+        node.isSteppingActive.assert().isFalse()
+        node.state.assert().isEqualTo(ServiceNode.State.STOPPED)
+    }
+
+    @Test
+    fun `EXECUTORS_CLOSED isolates failures across contexts and suppresses secondary failures (#8336)`(): Unit =
+        runBlocking {
+            val bankCoordinatorFailed = IllegalStateException("bank coordinator failed")
+            val bankExecutorFailed = IllegalStateException("bank executor failed")
+            val bank = mockedContext(
+                coordinator = mockk<WaitCoordinator>(relaxed = true) {
+                    every { close() } throws bankCoordinatorFailed
+                },
+                executor = mockk<Executor>(relaxed = true) {
+                    coEvery { close(any()) } throws bankExecutorFailed
+                },
+            )
+            val ledgerCoordinator = mockk<WaitCoordinator>(relaxed = true)
+            val ledgerExecutor = mockk<Executor>(relaxed = true)
+            val ledger = mockedContext(coordinator = ledgerCoordinator, executor = ledgerExecutor)
+            val lifecycle = mockedLifecycle(linkedMapOf(BANK to bank, LEDGER to ledger))
+
+            val thrown = assertThrows<IllegalStateException> { runBlocking { lifecycle.stop() } }
+
+            thrown.assert().isSameAs(bankCoordinatorFailed)
+            thrown.suppressedExceptions.assert().containsExactly(bankExecutorFailed)
+            coVerify(exactly = 1) { ledgerCoordinator.close() }
+            coVerify(exactly = 1) { ledgerExecutor.close(any()) }
+            lifecycle.state.assert().isEqualTo(ServiceNode.State.STOPPED)
+        }
+
+    @Test
+    fun `LOGS_CLOSED isolates failures across contexts and suppresses secondary failures (#8336)`(): Unit =
+        runBlocking {
+            val bankLogFailed = IllegalStateException("bank log failed")
+            val ledgerLogFailed = IllegalStateException("ledger log failed")
+            val bank = mockedContext(
+                log = mockk<PartitionAppendQueue>(relaxed = true) {
+                    coEvery { close() } throws bankLogFailed
+                },
+            )
+            val ledger = mockedContext(
+                log = mockk<PartitionAppendQueue>(relaxed = true) {
+                    coEvery { close() } throws ledgerLogFailed
+                },
+            )
+            val shippingLog = mockk<PartitionAppendQueue>(relaxed = true)
+            val shipping = mockedContext(log = shippingLog)
+            val lifecycle = mockedLifecycle(linkedMapOf(BANK to bank, LEDGER to ledger, SHIPPING to shipping))
+
+            val thrown = assertThrows<IllegalStateException> { runBlocking { lifecycle.stop() } }
+
+            thrown.assert().isSameAs(bankLogFailed)
+            thrown.suppressedExceptions.assert().containsExactly(ledgerLogFailed)
+            coVerify(exactly = 1) { shippingLog.close() }
+            lifecycle.state.assert().isEqualTo(ServiceNode.State.STOPPED)
+        }
+
+    private fun mockedContext(
+        coordinator: WaitCoordinator = mockk(relaxed = true),
+        executor: Executor = mockk(relaxed = true),
+        log: PartitionAppendQueue = mockk(relaxed = true),
+    ): ContextNode = mockk(relaxed = true) {
+        every { this@mockk.coordinator } returns coordinator
+        every { this@mockk.executor } returns executor
+        every { this@mockk.log } returns log
+    }
+
+    private fun mockedLifecycle(contexts: Map<String, ContextNode>): NodeLifecycle {
+        val fatals = NodeFatals("node-1")
+        val assembly = mockk<NodeAssembly>(relaxed = true) {
+            every { service } returns NODE_SERVICE
+            every { node } returns "node-1"
+            every { options } returns fastNodeOptions()
+            every { this@mockk.fatals } returns fatals
+            every { this@mockk.contexts } returns contexts
+            every { waits } returns WaitRegistry()
+            every { timerLoop } returns mockk<TimerLoop>(relaxed = true)
+        }
+        return NodeLifecycle(assembly) { steps += it }
+    }
+
     private companion object {
         const val BANK = "bank"
+        const val LEDGER = "ledger"
+        const val SHIPPING = "shipping"
     }
 }
