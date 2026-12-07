@@ -157,6 +157,10 @@ component_management:
     # The modules (documentation/designs/06-modules.md §4), named after their Gradle projects; none collides
     # with a TypeScript package's (wow-*). They read the `jvm-unit` and `integration` flags, so a module's coverage
     # counts its unit and container tests.
+    - component_id: annotations
+      name: annotations
+      paths:
+        - api/annotations/src/main/**
     - component_id: api
       name: api
       paths:
@@ -237,10 +241,6 @@ component_management:
       name: client
       paths:
         - edge/client/src/main/**
-    - component_id: client
-      name: client
-      paths:
-        - edge/client/src/main/**
     - component_id: cosec
       name: cosec
       paths:
@@ -257,6 +257,18 @@ component_management:
       name: cosid
       paths:
         - extensions/cosid/src/main/**
+    - component_id: cocache-api
+      name: cocache-api
+      paths:
+        - extensions/cocache-api/src/main/**
+    - component_id: cocache
+      name: cocache
+      paths:
+        - extensions/cocache/src/main/**
+    - component_id: spring-cloud
+      name: spring-cloud
+      paths:
+        - extensions/spring-cloud/src/main/**
     - component_id: models
       name: models
       paths:

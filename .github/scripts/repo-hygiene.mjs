@@ -248,6 +248,65 @@ export function retiredExamplePaths(files, read) {
   return found;
 }
 
+const CODECOV_EXEMPT_PREFIXES = [
+  'examples/',
+  'test/benchmarks/',
+  'test/migration-rehearsal',
+  'test/spi-consumer',
+  'test/routing-spike',
+  'test/lease-spike',
+];
+
+/**
+ * Duplicate `component_id`s in `codecov.yml` and Gradle modules in
+ * `settings.gradle.kts`'s `//region wow` with tracked `src/main/` files that
+ * lack a Codecov component entry.
+ */
+export function codecovComponentProblems(codecovYaml, settingsText, files) {
+  const problems = [];
+  const seen = new Set();
+  const ids = [...codecovYaml.matchAll(/^\s*-\s*component_id:\s*(\S+)/gm)].map(
+    ([, id]) => id,
+  );
+  for (const id of ids) {
+    if (seen.has(id)) {
+      problems.push({
+        entry: `component_id:${id}`,
+        why: 'duplicate Codecov component_id',
+      });
+    }
+    seen.add(id);
+  }
+  const region = /^\/\/region wow\b([\s\S]*?)^\/\/endregion/m.exec(
+    settingsText,
+  );
+  if (!region) return problems;
+  const dirs = new Map(
+    [
+      ...region[1].matchAll(
+        /project\(":([\w-]+)"\)\.projectDir\s*=\s*file\("([^"]+)"\)/g,
+      ),
+    ].map(([, name, dir]) => [name, dir]),
+  );
+  for (const [, name] of region[1].matchAll(/include\(\s*":?([\w-]+)"\s*\)/g)) {
+    const dir = dirs.get(name) ?? name;
+    if (
+      CODECOV_EXEMPT_PREFIXES.some(
+        prefix => dir === prefix || dir.startsWith(prefix),
+      )
+    )
+      continue;
+    if (!files.some(file => file.startsWith(`${dir}/src/main/`))) continue;
+    if (!seen.has(name)) {
+      problems.push({
+        entry: `component_id:${name}`,
+        why: `missing Codecov component for ${dir}/src/main/**`,
+      });
+    }
+  }
+  return problems;
+}
+
 export function hygieneProblems(cwd = ROOT, allowed = ALLOWED) {
   const files = trackedFiles(cwd);
   const read = file => readFileSync(join(cwd, file), 'utf8');
@@ -315,6 +374,17 @@ export function hygieneProblems(cwd = ROOT, allowed = ALLOWED) {
       `line ${line}`,
       'names a path under the retired example directory: the examples live in examples/',
     );
+  }
+  const codecov = 'codecov.yml';
+  const settings = 'settings.gradle.kts';
+  if (files.includes(codecov) && files.includes(settings)) {
+    for (const { entry, why } of codecovComponentProblems(
+      read(codecov),
+      read(settings),
+      files,
+    )) {
+      report(codecov, entry, why);
+    }
   }
   for (const [entry, owner] of allowed) {
     if (!found.has(entry))
