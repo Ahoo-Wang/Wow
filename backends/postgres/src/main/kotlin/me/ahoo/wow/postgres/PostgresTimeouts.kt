@@ -187,9 +187,13 @@ private class TimedDataSource(private val delegate: DataSource, timeout: Duratio
         delegate.getConnection(username, password).bounded()
 
     /** Bounded by [millis], unless the pool's driver already bounds it tighter (its own `socketTimeout`). */
-    private fun Connection.bounded(): Connection = also {
-        val current = it.networkTimeout
-        if (current == 0 || current > millis) it.setNetworkTimeout(PostgresTimeouts.DIRECT, millis)
+    private fun Connection.bounded(): Connection = try {
+        val current = networkTimeout
+        if (current == 0 || current > millis) setNetworkTimeout(PostgresTimeouts.DIRECT, millis)
+        this
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+        suppressCleanup(failure) { close() }
+        throw failure
     }
 
     override fun <T : Any?> unwrap(iface: Class<T>): T =
