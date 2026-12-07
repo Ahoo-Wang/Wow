@@ -13,13 +13,25 @@
 
 package me.ahoo.wow.models.tree.aggregate
 
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.models.tree.CategoryContext
+import me.ahoo.wow.models.tree.Flat
 import me.ahoo.wow.models.tree.command.CategoryCreated
 import me.ahoo.wow.models.tree.command.CategoryDeleted
 import me.ahoo.wow.models.tree.command.CategoryMoved
+import me.ahoo.wow.models.tree.command.CategoryUpdated
+import me.ahoo.wow.models.tree.command.Create
+import me.ahoo.wow.models.tree.command.DeleteCategory
+import me.ahoo.wow.models.tree.command.Move
 import me.ahoo.wow.models.tree.command.MoveCategory
+import me.ahoo.wow.models.tree.command.Update
 import me.ahoo.wow.test.aggregateSpec
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
@@ -49,6 +61,79 @@ class TreeMoveTest {
                 expectState { children.map { it.code to it.sortId }.assert().describedAs(case).isEqualTo(expected) }
             }
         }
+    }
+
+    @Test
+    fun `stored Moved events naming an unknown or duplicate code replay without throwing (#7972)`() =
+        aggregateSpec(categoryModel(CategoryContext.NAME)) {
+            given(l1, l11, CategoryMoved(codes = listOf("l11", "unknown", "l11", "l1")))
+            whenCommand(MoveCategory(listOf("l1", "l11"))) {
+                expectEvents(CategoryMoved(codes = listOf("l1", "l11")))
+                expectState {
+                    children.map { it.code to it.sortId }.assert().containsExactly("l1" to 0, "l11" to 1)
+                }
+            }
+        }
+
+    @Test
+    fun `toEvent implementations that alter codes, code, or sortId fail fast (#7972)`() {
+        val state = CategoryState("t1").apply {
+            onCreated(l1)
+            onCreated(l11)
+        }
+        val tree = object :
+            Tree<
+                CategoryState,
+                Create<CategoryCreated>,
+                Update<CategoryUpdated>,
+                DeleteCategory,
+                Move<CategoryMoved>,
+                >(state) {
+            override fun maxLevel(): Int = 3
+        }
+        val scope = mockk<DecideScope>(relaxed = true) {
+            every { ids.next() } returns "n1"
+        }
+
+        // Move.toEvent() altering the command's codes (filtering or reordering)
+        val tamperingMove = object : Move<CategoryMoved> {
+            override val codes: List<String> = listOf("l11", "l1")
+            override fun toEvent(): CategoryMoved = CategoryMoved(codes = listOf("l1"))
+        }
+        assertThrownBy<IllegalStateException> { tree.onMove(tamperingMove) }
+            .hasMessageContaining("Move.toEvent() must keep the command's codes [l11, l1], not [l1].")
+
+        // Create.toEvent() altering code or sortId
+        val wrongCreateCode = object : Create<CategoryCreated> {
+            override val name: String = "x"
+            override val parentCode: String = ""
+            override fun toEvent(code: String, sortId: Int) = CategoryCreated(name, "other", sortId)
+        }
+        assertThrownBy<IllegalStateException> { runBlocking { tree.onCreate(wrongCreateCode, scope) } }
+            .hasMessageContaining("Create.toEvent() must keep the code [n1] and sortId [2]")
+
+        val wrongCreateSortId = object : Create<CategoryCreated> {
+            override val name: String = "x"
+            override val parentCode: String = ""
+            override fun toEvent(code: String, sortId: Int) = CategoryCreated(name, code, sortId + 5)
+        }
+        assertThrownBy<IllegalStateException> { runBlocking { tree.onCreate(wrongCreateSortId, scope) } }
+            .hasMessageContaining("Create.toEvent() must keep the code [n1] and sortId [2]")
+
+        // Update.toEvent() altering code or sortId
+        val wrongUpdateCode = object : Update<CategoryUpdated> {
+            override val code: String = "l1"
+            override fun toEvent(previous: Flat) = CategoryUpdated("renamed", "l11", previous.sortId)
+        }
+        assertThrownBy<IllegalStateException> { runBlocking { tree.onUpdate(wrongUpdateCode, scope) } }
+            .hasMessageContaining("Update.toEvent() must keep the node's code [l1] and sortId [0]")
+
+        val wrongUpdateSortId = object : Update<CategoryUpdated> {
+            override val code: String = "l1"
+            override fun toEvent(previous: Flat) = CategoryUpdated("renamed", code, previous.sortId + 10)
+        }
+        assertThrownBy<IllegalStateException> { runBlocking { tree.onUpdate(wrongUpdateSortId, scope) } }
+            .hasMessageContaining("Update.toEvent() must keep the node's code [l1] and sortId [0]")
     }
 
     companion object {

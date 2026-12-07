@@ -23,6 +23,8 @@ export const PaymentAggregate = {
     },
   },
   Errors: {
+    /** 400: The payment's aggregate id does not match the order id. */
+    ORDER_ID_MISMATCH: 'eshop-payment.payment.order-id-mismatch',
     /** 409: The payment's status does not allow the command. */
     WRONG_STATUS: 'eshop-payment.payment.wrong-status',
   },

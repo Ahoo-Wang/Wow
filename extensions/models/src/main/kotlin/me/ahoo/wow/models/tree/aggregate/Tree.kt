@@ -111,8 +111,13 @@ abstract class Tree<T : TreeState<*, *, *, *, *>, C : Create<*>, U : Update<*>, 
         check(own.isNotEmpty() && CODE_DELIMITER !in own) {
             "generateCode() gave [$own]: a node's own code is not empty and holds no '$CODE_DELIMITER'."
         }
+        val code = parentCode.treeCode(own)
         val sortId = state.children.filter { parentCode.isDirectChild(it.code) }.maxOfOrNull { it.sortId + 1 } ?: 0
-        val event = command.toEvent(code = parentCode.treeCode(own), sortId = sortId)
+        val event = command.toEvent(code = code, sortId = sortId)
+        check(event.code == code && event.sortId == sortId) {
+            "Create.toEvent() must keep the code [$code] and sortId [$sortId] it was given, " +
+                "not [${event.code}] and [${event.sortId}]."
+        }
         if (event.level > maxLevel()) {
             return reject(
                 TreeRejections.MAX_LEVEL_EXCEEDED,
@@ -132,6 +137,10 @@ abstract class Tree<T : TreeState<*, *, *, *, *>, C : Create<*>, U : Update<*>, 
         val previous = state.children.firstOrNull { it.code == command.code }
             ?: return reject(TreeRejections.NODE_NOT_FOUND, nodeNotFoundErrorMessage(command), CODE to command.code)
         val event = command.toEvent(previous)
+        check(event.code == command.code && event.sortId == previous.sortId) {
+            "Update.toEvent() must keep the node's code [${command.code}] and sortId [${previous.sortId}], " +
+                "not [${event.code}] and [${event.sortId}]."
+        }
         if (event.name.isBlank()) {
             return reject(TreeRejections.NAME_BLANK, nameBlankErrorMessage(), CODE to command.code)
         }
@@ -166,7 +175,11 @@ abstract class Tree<T : TreeState<*, *, *, *, *>, C : Create<*>, U : Update<*>, 
         if (siblings == null || codes.size != siblings.size || codes.toSet() != siblings) {
             return reject(TreeRejections.INVALID_MOVE, invalidMoveErrorMessage(command), CODES to codes)
         }
-        return Decision.events(command.toEvent())
+        val event = command.toEvent()
+        check(event.codes == codes) {
+            "Move.toEvent() must keep the command's codes $codes, not ${event.codes}."
+        }
+        return Decision.events(event)
     }
 
     private fun reject(code: String, message: String, vararg extensions: Pair<String, Any?>): Decision =

@@ -25,7 +25,7 @@ interface Update<E : Updated> : TreeCoded {
     override val level: Int
         get() = super.level
 
-    /** The event of the update of [previous], the node as it was. */
+    /** The event of the update of [previous], the node as it was: it must keep [code] and [previous]'s `sortId`. */
     fun toEvent(previous: Flat): E
 }
 

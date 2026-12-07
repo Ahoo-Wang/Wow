@@ -102,6 +102,16 @@ class PaymentServerTest {
             it.code.assert().isEqualTo("positive")
         }
     }
+
+    @Test
+    fun `requesting a payment under another id or with no id should be rejected (#7999)`() {
+        val request = RequestPayment("order-mismatch", BigDecimal("19.00"))
+        val mismatched = assertRejected { server.commands(Caller.ANONYMOUS).wait(request, "wrong-id") }
+        mismatched.code.assert().isEqualTo("eshop-payment.payment.order-id-mismatch")
+
+        val generated = assertRejected { server.commands(Caller.ANONYMOUS).wait(request) }
+        generated.code.assert().isEqualTo("eshop-payment.payment.order-id-mismatch")
+    }
 }
 
 /**

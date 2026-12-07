@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { RecordKey, RecordRow } from "@ahoo-wang/wow-view-engine";
 import { Check, Copy } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -73,6 +73,18 @@ type Copied = { entry: RecordKey; value: string };
 function CopyButton({ entry, value }: { entry: RecordKey; value: string }) {
   const { t } = useI18n();
   const [shown, setCopied] = useState<Copied | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!shown) return;
+    const id = setTimeout(() => setCopied(null), 1500);
+    return () => clearTimeout(id);
+  }, [shown]);
   const copied = shown?.entry === entry && shown.value === value;
   return (
     <Button
@@ -83,12 +95,7 @@ function CopyButton({ entry, value }: { entry: RecordKey; value: string }) {
       title={t("copyCause")}
       onClick={() => {
         void navigator.clipboard?.writeText(value).then(() => {
-          const mark: Copied = { entry, value };
-          setCopied(mark);
-          setTimeout(
-            () => setCopied((last) => (last === mark ? null : last)),
-            1500,
-          );
+          if (mounted.current) setCopied({ entry, value });
         });
       }}
     >
