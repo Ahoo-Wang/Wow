@@ -74,8 +74,7 @@ internal class WrittenTypes(private val visit: (step: Step) -> Boolean) {
                 walk(type.contentType, "$path[]", property, listed = listed, format = format)
 
             type.isMapLikeType -> {
-                // A key is written as text whatever the property's format: Jackson applies none to it.
-                walk(type.keyType, "$path{key}", property, format = null)
+                // A key is written as text, never as a bean or with the property's format (#7840).
                 walk(type.contentType, "$path{}", property, listed = listed, format = format)
             }
 
