@@ -16,7 +16,7 @@ import type { EventStream } from "@ahoo-wang/wow-client";
 import type { RecordRow } from "@ahoo-wang/wow-view-engine";
 import { MemoryViewStore } from "@ahoo-wang/wow-view-engine";
 import { memorySource } from "@ahoo-wang/wow-view-engine/testing";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -269,6 +269,86 @@ describe("the parked entry's detail panel, stepping between entries", () => {
     );
     rerender(inEnglish(<ParkedReading row={to} />));
     expect(button().querySelector(".lucide-check") !== null).toBe(copied);
+  });
+
+  it("#8195 copy clears its timer on unmount, on a newer copy, and when unmounted before clipboard resolves", async () => {
+    vi.useFakeTimers();
+    try {
+      const pending = deferred<void>();
+      let calls = 0;
+      const writeText = vi.fn(() => {
+        calls += 1;
+        return calls === 4 ? pending.promise : Promise.resolve();
+      });
+      Object.defineProperty(navigator, "clipboard", {
+        value: { writeText },
+        configurable: true,
+      });
+
+      const view = render(
+        inEnglish(
+          <ParkedReading
+            row={rowOf(FIRST, "java.net.ConnectException: the first cause")}
+          />,
+        ),
+      );
+      const button = () =>
+        screen.getByRole("button", { name: "Copy the cause" });
+
+      // First copy starts a 1500 ms timer.
+      await act(async () => {
+        fireEvent.click(button());
+        await Promise.resolve();
+      });
+      expect(button().querySelector(".lucide-check")).not.toBeNull();
+      expect(vi.getTimerCount()).toBe(1);
+
+      // A newer copy at 1000 ms replaces the timer, so at 2000 ms the mark still stands and clears at 2500 ms.
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      await act(async () => {
+        fireEvent.click(button());
+        await Promise.resolve();
+      });
+      expect(vi.getTimerCount()).toBe(1);
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(button().querySelector(".lucide-check")).not.toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(button().querySelector(".lucide-check")).toBeNull();
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Unmounting while a copy timer is active clears it.
+      await act(async () => {
+        fireEvent.click(button());
+        await Promise.resolve();
+      });
+      expect(vi.getTimerCount()).toBe(1);
+      view.unmount();
+      expect(vi.getTimerCount()).toBe(0);
+
+      // Unmounting before clipboard resolves schedules no timer when it resolves later.
+      const secondView = render(
+        inEnglish(
+          <ParkedReading
+            row={rowOf(FIRST, "java.net.ConnectException: the first cause")}
+          />,
+        ),
+      );
+      fireEvent.click(button());
+      secondView.unmount();
+      await act(async () => {
+        pending.resolve();
+        await Promise.resolve();
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("#7917 through the panel's own step control, as an operator steps", async () => {
