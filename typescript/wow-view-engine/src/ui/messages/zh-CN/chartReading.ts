@@ -43,6 +43,10 @@ export const chartReadingZhCN = {
     '这条线要把各点加起来，这些却是不同币种的金额。',
   'label.chart.log-refused':
     '{axis}按线性刻度画：轴上有 0 或负数，对数刻度放不下。',
+  'label.chart.reference-outside':
+    '参考线「{name}」（{value}）没有画：超出了坐标轴范围（{min}～{max}）。',
+  'label.chart.reference-outside.unnamed':
+    '参考线（{value}）没有画：超出了坐标轴范围（{min}～{max}）。',
   'label.chart.crowded': '超过 {slots} 条，颜色会重复，建议改用热力图或表格。',
   'label.chart.other': '其他',
   'label.chart.series.of-field': '{field}：{value}',

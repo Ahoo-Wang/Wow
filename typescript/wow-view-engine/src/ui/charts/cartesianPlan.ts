@@ -266,6 +266,8 @@ export interface CartesianPlan {
   logOn(side: Side): boolean;
   /** The axes the spec asks a log scale of and whose numbers refuse it. */
   logRefused: Side[];
+  /** Constant reference lines whose value falls outside their axis bounds (#8123). */
+  linesOutside: PlacedLine[];
   /** Every value an axis carries: its series' and its reference lines'. */
   valuesOn(side: Side): number[];
   /** The reference lines, where the kernel placed them. */
@@ -606,6 +608,7 @@ export function cartesianPlan(
     sharesReach,
     logOn,
     logRefused: sides.filter(side => logAsked(side) && !logOn(side)),
+    linesOutside: linesOutsideOf(lines, cartesian?.yAxis, sharesOn, span),
     valuesOn,
     lines,
     derived,
@@ -679,4 +682,26 @@ function spanOf(
 function tenthBelow(value: number): number {
   // A float a hair over a tenth (1.1 as 1.1000000000000001) is that tenth.
   return exact(Math.floor(value * 10 + 1e-9) / 10) || 0;
+}
+
+/** Constant reference lines whose value falls outside their axis bounds (#8123). */
+function linesOutsideOf(
+  lines: readonly PlacedLine[],
+  yAxis: NonNullable<ChartSpec['cartesian']>['yAxis'],
+  sharesOn: (side: Side) => boolean,
+  span: (side: Side) => { min: number; max: number },
+): PlacedLine[] {
+  return lines.filter(line => {
+    if (line.statistic !== undefined) return false;
+    const side = axisId(line.axis);
+    if (sharesOn(side)) {
+      const { min, max } = span(side);
+      return line.value < min || line.value > max;
+    }
+    const axis = yAxis?.[side];
+    return (
+      (axis?.min !== undefined && line.value < axis.min) ||
+      (axis?.max !== undefined && line.value > axis.max)
+    );
+  });
 }

@@ -49,6 +49,11 @@ export const chartReadingMessages = {
   // Said over a chart whose saved log scale its values cannot take.
   'label.chart.log-refused':
     '{axis} is drawn on a linear scale: it holds 0 or a negative number, which a log scale has no place for.',
+  // Said over a chart when a constant reference line falls outside its axis bounds (#8123).
+  'label.chart.reference-outside':
+    'Reference line “{name}” ({value}) is not drawn: it falls outside the axis range ({min}–{max}).',
+  'label.chart.reference-outside.unnamed':
+    'Reference line ({value}) is not drawn: it falls outside the axis range ({min}–{max}).',
   // A split past the palette whose metric does not add up (D33 Q56).
   'label.chart.crowded':
     'More than {slots} series, so colours repeat. A heatmap or the table reads them better.',

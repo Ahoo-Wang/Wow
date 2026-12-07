@@ -1,4 +1,4 @@
-# Message keys — 2246.
+# Message keys — 2249.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface (README「Wording and language」, docs/design/decisions.md D29).
 analysis.alias.duplicate
@@ -877,7 +877,10 @@ label.chart.reference-kind.value
 label.chart.reference-label
 label.chart.reference-lines
 label.chart.reference-metric
+label.chart.reference-outside
+label.chart.reference-outside.unnamed
 label.chart.reference-row
+label.chart.reference-share-hint
 label.chart.reference-value
 label.chart.remove-reference-band
 label.chart.remove-reference-line

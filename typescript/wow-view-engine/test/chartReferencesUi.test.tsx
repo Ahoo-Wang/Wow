@@ -652,4 +652,90 @@ describe('the display page', () => {
       ]),
     );
   });
+
+  it('shows a share-scale hint in the panel and a chart note when a constant reference line falls outside a shares axis (#8123)', async () => {
+    await open(
+      {
+        type: 'bar',
+        cartesian: {
+          x: 'day',
+          splitBy: 'wh',
+          series: [{ metric: 'orders', stack: 'all' }],
+          percentStack: true,
+          referenceLines: [
+            { axis: 'left', value: 0.5, label: 'Target' },
+            { axis: 'left', value: 2, label: 'Count' },
+            { axis: 'left', value: -0.5 },
+          ],
+        },
+      },
+      {
+        groups: [
+          DAILY,
+          { type: AggregationGroupType.TERMS, field: 'warehouse', alias: 'wh' },
+        ],
+      },
+      [
+        { day: day(1), wh: 'CN', orders: 3 },
+        { day: day(1), wh: 'US', orders: 1 },
+      ],
+    );
+    const cards = panel().querySelectorAll<HTMLElement>(
+      '[data-slot="reference-line-card"]',
+    );
+    expect(cards).toHaveLength(3);
+    const valueInput = within(cards[0]!).getByLabelText(
+      'Value of the reference line',
+    );
+    expect(describedText(valueInput)).toBe('Enter a share (0.5 = 50%).');
+
+    const notes = [
+      ...document.querySelectorAll('[data-slot="chart-gap-note"]'),
+    ].map(node => node.textContent);
+    expect(notes).toContain(
+      'Reference line “Count” (2) is not drawn: it falls outside the axis range (0%–100%).',
+    );
+    expect(notes).toContain(
+      'Reference line (-0.5) is not drawn: it falls outside the axis range (0%–100%).',
+    );
+    expect(notes.some(note => note?.includes('Target'))).toBe(false);
+  });
+
+  it('says the out-of-bounds reference line note in Chinese too (#8123)', () => {
+    const cfg: AnalysisViewConfig = {
+      ...config(
+        {
+          splitBy: 'wh',
+          series: [{ metric: 'orders', stack: 'all' }],
+          percentStack: true,
+          referenceLines: [{ axis: 'left', value: 2, label: '目标' }],
+        },
+        'bar',
+      ),
+      groups: [
+        DAILY,
+        { type: AggregationGroupType.TERMS, field: 'warehouse', alias: 'wh' },
+      ],
+    };
+    const data = shapeChart(
+      cfg,
+      [
+        { day: day(1), wh: 'CN', orders: 3 },
+        { day: day(1), wh: 'US', orders: 1 },
+      ],
+      undefined,
+      { timeZone: 'UTC' },
+    ) as CartesianData;
+    render(
+      <ViewSurface messages={zhCN} locale="zh-CN">
+        <AnalysisChart data={data} spec={cfg.chart} />
+      </ViewSurface>,
+    );
+    const notes = [
+      ...document.querySelectorAll('[data-slot="chart-gap-note"]'),
+    ].map(node => node.textContent);
+    expect(notes).toContain(
+      '参考线「目标」（2）没有画：超出了坐标轴范围（0%～100%）。',
+    );
+  });
 });

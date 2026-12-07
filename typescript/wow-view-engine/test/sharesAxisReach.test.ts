@@ -404,6 +404,45 @@ describe('the bounds of an axis of shares, from one place', () => {
     expect(axis.max).toBe(1);
     expect(axis.min).toBeLessThanOrEqual(-1 / 6);
   });
+
+  it('flags constant reference lines that fall outside the axis bounds (#8123)', () => {
+    const onShares = cartesianPlan(
+      signed(),
+      context(
+        percent({
+          referenceLines: [
+            { value: 0.5, axis: 'left', label: 'Half' },
+            { value: 2, axis: 'left', label: 'Too high' },
+            { value: -0.5, axis: 'left' },
+          ],
+        }),
+      ),
+    );
+    expect(onShares.linesOutside.map(line => line.value)).toEqual([2, -0.5]);
+
+    const onBounded = cartesianPlan(
+      signed(),
+      context({
+        ...split,
+        yAxis: { left: { min: 0, max: 10 } },
+        referenceLines: [
+          { value: 5, axis: 'left' },
+          { value: 15, axis: 'left', label: 'Ceiling' },
+          { value: -1, axis: 'left' },
+        ],
+      }),
+    );
+    expect(onBounded.linesOutside.map(line => line.value)).toEqual([15, -1]);
+
+    const onUnbounded = cartesianPlan(
+      signed(),
+      context({
+        ...split,
+        referenceLines: [{ value: 200, axis: 'left' }],
+      }),
+    );
+    expect(onUnbounded.linesOutside).toEqual([]);
+  });
 });
 
 describe('a running share past 100%', () => {

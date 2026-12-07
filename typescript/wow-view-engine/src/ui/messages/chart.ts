@@ -191,6 +191,7 @@ export const chartMessages = {
   'label.chart.reference-axis': 'Axis of the reference line',
   'label.chart.reference-label': 'Caption',
   'label.chart.reference-value': 'Value of the reference line',
+  'label.chart.reference-share-hint': 'Enter a share (0.5 = 50%).',
   'label.chart.reference-kind': 'Stands at',
   'label.chart.reference-kind.value': 'A number',
   'label.chart.reference-kind.average': 'The average',

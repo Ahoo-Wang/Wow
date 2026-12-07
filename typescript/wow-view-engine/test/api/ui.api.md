@@ -2512,6 +2512,8 @@ const enCatalogue: {
     'label.chart.gap.none-measured': string;
     'label.chart.gap.statistic-not-additive': string;
     'label.chart.log-refused': string;
+    'label.chart.reference-outside': string;
+    'label.chart.reference-outside.unnamed': string;
     'label.chart.crowded': string;
     'label.chart.other': string;
     'label.chart.series.of-field': string;
@@ -2728,6 +2730,7 @@ const enCatalogue: {
     'label.chart.reference-axis': string;
     'label.chart.reference-label': string;
     'label.chart.reference-value': string;
+    'label.chart.reference-share-hint': string;
     'label.chart.reference-kind': string;
     'label.chart.reference-kind.value': string;
     'label.chart.reference-kind.average': string;

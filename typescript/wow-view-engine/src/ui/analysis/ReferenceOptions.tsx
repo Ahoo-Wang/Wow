@@ -18,9 +18,12 @@ import {
   stacks,
   type DerivedGap,
 } from '../../analysis/index.js';
+import { isRunning } from '../../analysis/derived.js';
 import {
   REFERENCE_STATISTICS,
   without,
+  type CartesianSpec,
+  type ChartSpec,
   type ReferenceBand,
   type ReferenceLine,
 } from '../../model/index.js';
@@ -76,6 +79,7 @@ function ReferenceLines(props: SpecProps) {
     item: '[data-slot="reference-line-card"]',
     add: '[data-slot="add-reference-line"]',
   });
+  const shareHintId = useId();
   const lines = spec.referenceLines ?? [];
   const metrics = drawnMetrics(props);
   const setLines = (referenceLines: ReferenceLine[]) =>
@@ -127,6 +131,8 @@ function ReferenceLines(props: SpecProps) {
       )}
       {lines.map((line, index) => {
         const kind: LineKind = line.statistic ?? 'value';
+        const onShares =
+          line.statistic === undefined && isSharesAxis(chart, spec, line.axis);
         // Switching what the line stands at keeps its axis and its caption;
         // a statistic starts on the first metric drawn on that axis.
         const toKind = (next: LineKind) => {
@@ -193,6 +199,7 @@ function ReferenceLines(props: SpecProps) {
                   chrome="box"
                   className="fve:w-20"
                   value={line.value}
+                  describedBy={onShares ? `${shareHintId}-${index}` : undefined}
                   onNumber={value => {
                     if (value !== null) setLine(index, { ...line, value });
                   }}
@@ -238,6 +245,15 @@ function ReferenceLines(props: SpecProps) {
             >
               <XIcon />
             </IconButton>
+            {onShares && (
+              <p
+                id={`${shareHintId}-${index}`}
+                data-slot="reference-share-hint"
+                className="fve:text-quiet-foreground fve:basis-full"
+              >
+                {messages.label('label.chart.reference-share-hint')}
+              </p>
+            )}
           </EditorCard>
         );
       })}
@@ -252,6 +268,34 @@ function ReferenceLines(props: SpecProps) {
         {messages.label('label.chart.add-reference-line')}
       </Button>
     </OptionsSection>
+  );
+}
+
+/**
+ * Whether `side` is drawn as an axis of shares — a 100% stack, or an
+ * otherwise empty axis holding only running shares (`CartesianPlan.sharesOn`,
+ * #8123) — so constant reference lines on it show a share-scale hint.
+ */
+function isSharesAxis(
+  chart: ChartSpec,
+  spec: CartesianSpec,
+  side: 'left' | 'right',
+): boolean {
+  const own = spec.series.filter(entry => (entry.axis ?? 'left') === side);
+  if (own.length > 0)
+    return (
+      isPercentStacked(spec, chart.type) &&
+      own.some(entry => entry.stack !== undefined && stacks(chart.type, entry))
+    );
+  const other: 'left' | 'right' = side === 'left' ? 'right' : 'left';
+  const derivedOnSide = (spec.derived ?? []).filter(entry => {
+    const metricAxis =
+      spec.series.find(s => s.metric === entry.metric)?.axis ?? 'left';
+    return isRunning(entry.kind) && metricAxis === other;
+  });
+  return (
+    derivedOnSide.length > 0 &&
+    derivedOnSide.every(entry => entry.kind === 'cumulative-share')
   );
 }
 
