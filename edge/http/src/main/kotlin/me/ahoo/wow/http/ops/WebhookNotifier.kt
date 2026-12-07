@@ -20,11 +20,16 @@ import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.runtime.node.ParkedView
 import me.ahoo.wow.runtime.subscription.ParkedNotice
 import me.ahoo.wow.runtime.subscription.ParkedNotifier
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.ByteBuffer
 import java.time.Instant
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.Flow
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
@@ -48,13 +53,17 @@ class WebhookNotifier(
     private val service: String? = null,
     private val headers: Map<String, String> = emptyMap(),
     private val timeout: Duration = DEFAULT_TIMEOUT,
-    private val client: HttpClient = HttpClient.newBuilder().connectTimeout(timeout.toJavaDuration()).build(),
-) : ParkedNotifier {
+    client: HttpClient? = null,
+) : ParkedNotifier, AutoCloseable {
+    private val ownsClient: Boolean = client == null
+    private val httpClient: HttpClient
+
     init {
-        require(uri.scheme == "http" || uri.scheme == "https") {
+        require((uri.scheme == "http" || uri.scheme == "https") && uri.host != null) {
             "A webhook is an http or https URL; it is not shown, as a URL may hold a credential."
         }
         require(timeout.isPositive()) { "A webhook's timeout is positive." }
+        httpClient = client ?: HttpClient.newBuilder().connectTimeout(timeout.toJavaDuration()).build()
     }
 
     override suspend fun notify(notice: ParkedNotice) {
@@ -64,10 +73,10 @@ class WebhookNotifier(
         val request = HttpRequest.newBuilder(uri)
             .timeout(timeout.toJavaDuration())
             .header("Content-Type", "application/json")
-            .apply { headers.forEach { (name, value) -> header(name, value) } }
+            .apply { headers.forEach { (name, value) -> setHeader(name, value) } }
             .POST(HttpRequest.BodyPublishers.ofByteArray(HttpJson.write(bodyOf(notice))))
             .build()
-        val response = client.sendAsync(request, HttpResponse.BodyHandlers.ofString()).await()
+        val response = httpClient.sendAsync(request, boundedStringHandler(MAX_RESPONSE_BYTES)).await()
         check(response.statusCode() in SUCCESS) {
             "The webhook answered ${response.statusCode()}: ${response.body().take(MAX_ANSWER)}"
         }
@@ -76,6 +85,12 @@ class WebhookNotifier(
             check(
                 code == null || code == 0
             ) { "The WeCom robot refused the message: ${response.body().take(MAX_ANSWER)}" }
+        }
+    }
+
+    override fun close() {
+        if (ownsClient) {
+            httpClient.close()
         }
     }
 
@@ -138,6 +153,48 @@ class WebhookNotifier(
         private const val ERRCODE = "errcode"
         private const val MAX_ANSWER = 200
         private const val MAX_REASON = 1_000
+        private const val MAX_RESPONSE_BYTES = 64 * 1024
+
+        /** Reads at most [maxBytes] UTF-8 bytes of a webhook response, cancelling the rest once the cap is reached. */
+        private fun boundedStringHandler(maxBytes: Int): HttpResponse.BodyHandler<String> =
+            HttpResponse.BodyHandler { BoundedStringSubscriber(maxBytes) }
+
+        private class BoundedStringSubscriber(private val maxBytes: Int) : HttpResponse.BodySubscriber<String> {
+            private val result = CompletableFuture<String>()
+            private val out = ByteArrayOutputStream()
+            private lateinit var subscription: Flow.Subscription
+
+            override fun getBody(): CompletionStage<String> = result
+
+            override fun onSubscribe(subscription: Flow.Subscription) {
+                this.subscription = subscription
+                subscription.request(1)
+            }
+
+            override fun onNext(items: List<ByteBuffer>) {
+                val iterator = items.iterator()
+                while (iterator.hasNext() && out.size() < maxBytes) {
+                    val buffer = iterator.next()
+                    val chunk = ByteArray(minOf(buffer.remaining(), maxBytes - out.size()))
+                    buffer.get(chunk)
+                    out.write(chunk)
+                }
+                if (out.size() >= maxBytes) {
+                    result.complete(out.toString(Charsets.UTF_8))
+                    subscription.cancel()
+                } else {
+                    subscription.request(1)
+                }
+            }
+
+            override fun onError(throwable: Throwable) {
+                result.completeExceptionally(throwable)
+            }
+
+            override fun onComplete() {
+                result.complete(out.toString(Charsets.UTF_8))
+            }
+        }
 
         /** What CommonMark reads as markup within a line: escapes, code, emphasis, links, autolinks and HTML. */
         private const val INLINE_MARKUP = "\\`*_~[]<"
@@ -161,10 +218,8 @@ class WebhookNotifier(
         }
 
         /** Scheme, host and explicit port of [uri] alone, leaving out user info, path, query and fragment (#8058). */
-        private fun targetOf(uri: URI): String {
-            val host = uri.host ?: return uri.scheme
-            return if (uri.port == -1) "${uri.scheme}://$host" else "${uri.scheme}://$host:${uri.port}"
-        }
+        private fun targetOf(uri: URI): String =
+            if (uri.port == -1) "${uri.scheme}://${uri.host}" else "${uri.scheme}://${uri.host}:${uri.port}"
 
         private const val LINE_SEPARATOR = '\u2028'
         private const val PARAGRAPH_SEPARATOR = '\u2029'

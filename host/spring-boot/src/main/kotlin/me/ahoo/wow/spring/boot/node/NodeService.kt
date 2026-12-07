@@ -276,7 +276,7 @@ internal class NodeService {
     }
 
     /** Tells `wow.ops.webhook.url` when an entry parks or spends its retries. */
-    @Bean
+    @Bean(destroyMethod = "close")
     @ConditionalOnProperty(prefix = "${WowProperties.PREFIX}.ops.webhook", name = ["url"])
     @InternalWowApi
     fun wowWebhookNotifier(properties: WowProperties, identity: NodeIdentity): WebhookNotifier {
