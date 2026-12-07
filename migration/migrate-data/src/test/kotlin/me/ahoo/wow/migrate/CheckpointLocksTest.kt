@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.migrate
 
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
@@ -31,6 +34,10 @@ import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Clock
@@ -72,6 +79,107 @@ class CheckpointLocksTest {
             Files.readString(directory.resolve("migrate-data.checkpoint.json.export.lock"))
                 .assert().startsWith("import on migrate-import-0 (pid 1, run run-b), since ")
         }
+
+    @Test
+    fun `file checkpoint locks release all remaining locks and channels without masking primary failure`(): Unit =
+        runBlocking {
+            val file = directory.resolve("migrate-data.checkpoint.json")
+            val released = mutableListOf<String>()
+            val releaseBoom = IOException("release failed")
+            val primaryBoom = IllegalStateException("block failed")
+            val locks = FileCheckpointLocks(file, tail) { lockPath ->
+                val label = lockPath.fileName.toString()
+                val channel = mockk<FileChannel>(relaxed = true)
+                val lock = mockk<FileLock>(relaxed = true)
+                every { channel.tryLock() } returns lock
+                every { lock.close() } answers {
+                    released += "lock:$label"
+                    if (label.endsWith(".export.lock")) throw releaseBoom
+                }
+                every { channel.close() } answers { released += "channel:$label" }
+                channel
+            }
+
+            val thrown = assertThrows<IllegalStateException> {
+                locks.holding(setOf(CheckpointRole.IMPORT, CheckpointRole.EXPORT)) {
+                    throw primaryBoom
+                }
+            }
+            thrown.assert().isSameAs(primaryBoom)
+            thrown.suppressed.map { it }.assert().containsExactly(releaseBoom)
+            released.assert().containsExactly(
+                "lock:migrate-data.checkpoint.json.export.lock",
+                "channel:migrate-data.checkpoint.json.export.lock",
+                "lock:migrate-data.checkpoint.json.import.lock",
+                "channel:migrate-data.checkpoint.json.import.lock",
+            )
+        }
+
+    @Test
+    fun `file checkpoint locks propagate cleanup failure when block succeeds and still close remaining locks`(): Unit =
+        runBlocking {
+            val file = directory.resolve("migrate-data.checkpoint.json")
+            val released = mutableListOf<String>()
+            val releaseBoom = IOException("release failed")
+            val locks = FileCheckpointLocks(file, tail) { lockPath ->
+                val label = lockPath.fileName.toString()
+                val channel = mockk<FileChannel>(relaxed = true)
+                val lock = mockk<FileLock>(relaxed = true)
+                every { channel.tryLock() } returns lock
+                every { lock.close() } answers {
+                    released += "lock:$label"
+                    if (label.endsWith(".export.lock")) throw releaseBoom
+                }
+                every { channel.close() } answers { released += "channel:$label" }
+                channel
+            }
+
+            val thrown = assertThrows<IOException> {
+                locks.holding(setOf(CheckpointRole.IMPORT, CheckpointRole.EXPORT)) { Unit }
+            }
+            thrown.message.assert().isEqualTo("release failed")
+            released.assert().containsExactly(
+                "lock:migrate-data.checkpoint.json.export.lock",
+                "channel:migrate-data.checkpoint.json.export.lock",
+                "lock:migrate-data.checkpoint.json.import.lock",
+                "channel:migrate-data.checkpoint.json.import.lock",
+            )
+        }
+
+    @Test
+    fun `file checkpoint lock closes channel if tryLock throws IOException`(): Unit = runBlocking {
+        val file = directory.resolve("migrate-data.checkpoint.json")
+        val channel = mockk<FileChannel>(relaxed = true)
+        val ioBoom = IOException("nfs lock failed")
+        every { channel.tryLock() } throws ioBoom
+        val locks = FileCheckpointLocks(file, tail) { channel }
+
+        val thrown = assertThrows<IOException> {
+            locks.holding(setOf(CheckpointRole.IMPORT)) { }
+        }
+        thrown.message.assert().isEqualTo("nfs lock failed")
+        verify(exactly = 1) { channel.close() }
+    }
+
+    @Test
+    fun `file checkpoint lock releases lock and closes channel if writing holder metadata fails`(): Unit = runBlocking {
+        val file = directory.resolve("migrate-data.checkpoint.json")
+        val events = mutableListOf<String>()
+        val channel = mockk<FileChannel>(relaxed = true)
+        val lock = mockk<FileLock>(relaxed = true)
+        val diskFull = IOException("no space left on device")
+        every { channel.tryLock() } returns lock
+        every { channel.write(any<ByteBuffer>(), any<Long>()) } throws diskFull
+        every { lock.close() } answers { events += "lock" }
+        every { channel.close() } answers { events += "channel" }
+        val locks = FileCheckpointLocks(file, tail) { channel }
+
+        val thrown = assertThrows<IOException> {
+            locks.holding(setOf(CheckpointRole.IMPORT)) { }
+        }
+        thrown.message.assert().isEqualTo("no space left on device")
+        events.assert().containsExactly("lock", "channel")
+    }
 
     @Test
     fun `a run should fail, naming the holder, while the holder renews its lease`() = runTest {

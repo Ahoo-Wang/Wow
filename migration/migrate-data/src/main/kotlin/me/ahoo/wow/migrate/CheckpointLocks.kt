@@ -22,6 +22,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -98,7 +99,13 @@ internal interface CheckpointLock {
  * system for the whole run, which frees it when the process ends however it ends, so a crashed run holds nothing. A
  * run that finds a role locked fails at once, naming the holder, which each run writes into the lock file it holds.
  */
-internal class FileCheckpointLocks(path: Path, private val holder: CheckpointHolder) {
+internal class FileCheckpointLocks(
+    path: Path,
+    private val holder: CheckpointHolder,
+    private val openChannel: (Path) -> FileChannel = {
+        FileChannel.open(it, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
+    },
+) {
     private val file: Path = path.toAbsolutePath().normalize()
 
     /**
@@ -109,36 +116,47 @@ internal class FileCheckpointLocks(path: Path, private val holder: CheckpointHol
         if (roles.isEmpty()) {
             return block(CheckpointLock.None)
         }
-        val held = mutableListOf<Pair<FileChannel, FileLock>>()
+        val held = mutableListOf<AutoCloseable>()
+        var primary: Throwable? = null
         try {
             // Kept in the block: a lock taken while the run is cancelled is still released below.
-            roles.sorted().forEach { role -> blocking { held += lock(role) } }
-            return block(CheckpointLock.None)
-        } finally {
-            withContext(NonCancellable) {
+            roles.sorted().forEach { role ->
                 blocking {
-                    held.forEach { (channel, lock) ->
-                        lock.release()
-                        channel.close()
-                    }
+                    val (channel, lock) = lock(role)
+                    held += channel
+                    held += lock
                 }
             }
+            return block(CheckpointLock.None)
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            withContext(NonCancellable) {
+                blocking { releaseAll(held, primary) }
+            }
+        }
+    }
+
+    private fun releaseAll(held: List<AutoCloseable>, primary: Throwable?) {
+        try {
+            Closing.inReverse(held)
+        } catch (@Suppress("TooGenericExceptionCaught") cleanup: Throwable) {
+            if (primary == null) throw cleanup
+            primary.addSuppressed(cleanup)
         }
     }
 
     private fun lock(role: CheckpointRole): Pair<FileChannel, FileLock> {
         val lockFile = file.resolveSibling("${file.fileName}.${role.label}.lock")
-        val channel = FileChannel.open(
-            lockFile,
-            StandardOpenOption.CREATE,
-            StandardOpenOption.READ,
-            StandardOpenOption.WRITE,
-        )
+        val channel = openChannel(lockFile)
         val lock = try {
             channel.tryLock()
         } catch (_: OverlappingFileLockException) {
             // Another run in this process holds it.
             null
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            Closing.onFailure(listOf(channel)) { throw failure }
         }
         if (lock == null) {
             channel.close()
@@ -148,10 +166,12 @@ internal class FileCheckpointLocks(path: Path, private val holder: CheckpointHol
                     "${inUse(role)}: stop that run, or wait for it to end.",
             )
         }
-        channel.truncate(0)
-        channel.write(ByteBuffer.wrap("$holder, since ${Instant.now()}\n".toByteArray(StandardCharsets.UTF_8)), 0)
-        channel.force(true)
-        return channel to lock
+        return Closing.onFailure(listOf(channel, lock)) {
+            channel.truncate(0)
+            channel.write(ByteBuffer.wrap("$holder, since ${Instant.now()}\n".toByteArray(StandardCharsets.UTF_8)), 0)
+            channel.force(true)
+            channel to lock
+        }
     }
 }
 
