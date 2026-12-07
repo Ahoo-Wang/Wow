@@ -159,7 +159,13 @@ class JoinEarlierIncarnationTest : TopicSubscriptionsFixtures() {
             subscriptions.awaitStarted()
             val after = (16 until 116).map { "o-$it" }.groupBy { partitionOf(it) }.values.map { it.first() }
             topics.publish(*after.map { orderRecord(it, 1) }.toTypedArray())
-            eventually { read.values.all { it.containsAll(after) } }
+            val ends = (0 until PARTITIONS).map { topics.offsets(ORDER_TOPIC, it).end }
+            // Wait for every subscription's contiguous watermark to pass `after`: `before` and `after` belong to
+            // different aggregates whose lanes run in parallel, so seeing `after` alone can race earlier lanes.
+            eventually {
+                val positions = subscriptions.runtime?.positions().orEmpty()
+                positions.size == read.size * PARTITIONS && positions.all { it.watermark >= ends[it.partition] }
+            }
 
             val inUncheckpointedPartitions = before.filter { partitionOf(it) >= 2 }
             // BOARD resumes from its saved B checkpoints on 0..1 and starts at beginning on 2..3.
