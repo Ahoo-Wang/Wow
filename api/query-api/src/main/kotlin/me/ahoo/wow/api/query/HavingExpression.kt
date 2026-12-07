@@ -33,7 +33,7 @@ sealed interface HavingExpression {
 
         override fun hashCode(): Int = valueFields().hashCode()
 
-        override fun toString(): String = "Condition(metric=$metric, operator=$operator, value=$value)"
+        override fun toString(): String = "Condition(metric=$metric, operator=$operator)"
 
         private fun valueFields(): List<kotlin.Any?> = listOf(metric, operator, value)
 
@@ -54,7 +54,7 @@ sealed interface HavingExpression {
 
         override fun hashCode(): Int = valueFields().hashCode()
 
-        override fun toString(): String = "Between(metric=$metric, lower=$lower, upper=$upper)"
+        override fun toString(): String = "Between(metric=$metric)"
 
         private fun valueFields(): List<kotlin.Any?> = listOf(metric, lower, upper)
 
@@ -77,7 +77,7 @@ sealed interface HavingExpression {
 
         override fun hashCode(): Int = valueFields().hashCode()
 
-        override fun toString(): String = "In(metric=$metric, values=$values)"
+        override fun toString(): String = "In(metric=$metric, size=${values.size})"
 
         private fun valueFields(): List<kotlin.Any?> = listOf(metric, values)
 

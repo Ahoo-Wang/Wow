@@ -50,7 +50,7 @@ class ExpressionFilter @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "ExpressionFilter(expression=$expression, comparison=$comparison, value=$value)"
+    override fun toString(): String = "ExpressionFilter(expression=$expression, comparison=$comparison)"
 
     private fun valueFields(): List<Any?> = listOf(expression, comparison, value)
 

@@ -29,7 +29,7 @@ class IdFilter @InternalWowApi constructor(val value: String) : FilterExpression
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "IdFilter(value=$value)"
+    override fun toString(): String = "IdFilter()"
 
     private fun valueFields(): List<Any?> = listOf(value)
 
@@ -61,7 +61,7 @@ class IdsFilter @InternalWowApi constructor(values: List<String>) : FilterExpres
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "IdsFilter(values=$values)"
+    override fun toString(): String = "IdsFilter(size=${values.size})"
 
     private fun valueFields(): List<Any?> = listOf(values)
 
@@ -86,7 +86,7 @@ class AggregateIdFilter @InternalWowApi constructor(val value: String) : FilterE
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "AggregateIdFilter(value=$value)"
+    override fun toString(): String = "AggregateIdFilter()"
 
     private fun valueFields(): List<Any?> = listOf(value)
 
@@ -118,7 +118,7 @@ class AggregateIdsFilter @InternalWowApi constructor(values: List<String>) : Fil
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "AggregateIdsFilter(values=$values)"
+    override fun toString(): String = "AggregateIdsFilter(size=${values.size})"
 
     private fun valueFields(): List<Any?> = listOf(values)
 
@@ -143,7 +143,7 @@ class TenantIdFilter @InternalWowApi constructor(val value: String) : FilterExpr
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "TenantIdFilter(value=$value)"
+    override fun toString(): String = "TenantIdFilter()"
 
     private fun valueFields(): List<Any?> = listOf(value)
 
@@ -168,7 +168,7 @@ class OwnerIdFilter @InternalWowApi constructor(val value: String) : FilterExpre
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "OwnerIdFilter(value=$value)"
+    override fun toString(): String = "OwnerIdFilter()"
 
     private fun valueFields(): List<Any?> = listOf(value)
 
@@ -193,7 +193,7 @@ class SpaceIdFilter @InternalWowApi constructor(val value: String) : FilterExpre
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "SpaceIdFilter(value=$value)"
+    override fun toString(): String = "SpaceIdFilter()"
 
     private fun valueFields(): List<Any?> = listOf(value)
 

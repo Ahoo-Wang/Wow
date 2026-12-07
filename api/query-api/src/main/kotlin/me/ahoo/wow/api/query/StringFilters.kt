@@ -29,7 +29,7 @@ class ContainsFilter @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "ContainsFilter(field=$field, value=$value, stringComparison=$stringComparison)"
+    override fun toString(): String = "ContainsFilter(field=$field, stringComparison=$stringComparison)"
 
     private fun valueFields(): List<Any?> = listOf(field, value, stringComparison)
 
@@ -59,7 +59,7 @@ class StartsWithFilter @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "StartsWithFilter(field=$field, value=$value, stringComparison=$stringComparison)"
+    override fun toString(): String = "StartsWithFilter(field=$field, stringComparison=$stringComparison)"
 
     private fun valueFields(): List<Any?> = listOf(field, value, stringComparison)
 
@@ -89,7 +89,7 @@ class EndsWithFilter @InternalWowApi constructor(
 
     override fun hashCode(): Int = valueFields().hashCode()
 
-    override fun toString(): String = "EndsWithFilter(field=$field, value=$value, stringComparison=$stringComparison)"
+    override fun toString(): String = "EndsWithFilter(field=$field, stringComparison=$stringComparison)"
 
     private fun valueFields(): List<Any?> = listOf(field, value, stringComparison)
 
