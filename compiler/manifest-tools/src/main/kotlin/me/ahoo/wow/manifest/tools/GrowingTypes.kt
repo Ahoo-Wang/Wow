@@ -135,6 +135,10 @@ internal class GrowingTypes(
         val description = attempt { reading.introspectBeanDescription(type) }
         val reads = (listOfNotNull(description) + listOfNotNull(description?.let(::builderOf)))
             .flatMap { keptOf(it, reading, forWriter = false) }
+            .filter {
+                it.couldDeserialize() ||
+                    it.hasGetter() && (it.primaryType.isCollectionLikeType || it.primaryType.isMapLikeType)
+            }
             .filterNot { isReadWhole(reading, it.primaryMember, it.primaryType) }
         (writes + reads).flatMap(::membersOf).forEach { (member, held) ->
             add(held)

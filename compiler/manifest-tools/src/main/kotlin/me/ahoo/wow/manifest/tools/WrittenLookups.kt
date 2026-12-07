@@ -72,23 +72,28 @@ internal class WrittenLookups(
     fun plainOf(type: JavaType): ValueSerializer<*>? = built { writing.findValueSerializer(type) }
 
     /** The reader's deserializer of a value of [type], as it reads one at the root. */
-    fun readerOf(type: JavaType): ValueDeserializer<*>? = built { reading.findContextualValueDeserializer(type, null) }
+    fun readerOf(type: JavaType): ValueDeserializer<*>? =
+        built(clearWriterOnException = false) { reading.findContextualValueDeserializer(type, null) }
 
     /**
      * What Jackson builds in [block], a serializer or a deserializer, or null where it refuses to: by an exception, or
      * by overflowing its own stack on a class that holds a type whose arguments grow ([GrowingTypes]), as it resolves
      * the serializers of a final class's properties and every property's deserializer at once, a level deeper each
-     * time. An overflow is counted ([overflows]) and both mappers' caches are cleared. The writer's, because Jackson
-     * caches a serializer before it resolves it and keeps it when the resolution fails, so a later walk would find it
-     * half built. The reader's, because without it a run of this module's tests, which overflows many times, ran out
-     * of its heap; Jackson's deserializer cache drops a half-built deserializer itself.
+     * time. A serializer build failure clears the writer's caches, because Jackson caches a serializer before it
+     * resolves it and keeps it when resolution fails (by exception or overflow, #8096 item 1), so a later walk would
+     * otherwise find it half built. An overflow is counted ([overflows]) and clears the reader's caches too, because
+     * without it a run of this module's tests, which overflows many times, ran out of its heap; Jackson's deserializer
+     * cache drops a half-built deserializer itself.
      */
     // The one error caught, at every call that builds, [GrowingTypes]' own serializers included. The walk itself never
     // recurses without end: it answers a type whose arguments grow ([GrowingTypes]) before it goes on to its
     // properties, so an overflow met here is Jackson's own.
-    @Suppress("SwallowedException")
-    fun <T> built(block: () -> T): T? = try {
-        attempt(block)
+    @Suppress("TooGenericExceptionCaught", "SwallowedException")
+    fun <T> built(clearWriterOnException: Boolean = true, block: () -> T): T? = try {
+        block()
+    } catch (refused: Exception) {
+        if (clearWriterOnException) writer.clearCaches()
+        null
     } catch (refused: StackOverflowError) {
         overflows++
         writer.clearCaches()

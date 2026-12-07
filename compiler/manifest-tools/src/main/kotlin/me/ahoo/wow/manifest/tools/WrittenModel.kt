@@ -232,7 +232,9 @@ internal sealed interface WrittenNode {
      * on the property, of its value or of its container's elements or values), whose leaves are among the branches
      * beside its type's own; [readAs] where its one branch is the class the reader reads an abstract type as
      * (`@JsonDeserialize(as = …)`), which no type id names: the writer writes each value as its own class, which may
-     * be another, so the branch says what the reader reads and needs, not what every value writes.
+     * be another, so the branch says what the reader reads and needs, not what every value writes; [readType] the
+     * concrete class the reader reads values of this union as (when `@JsonDeserialize(as = …)` applies, beside named
+     * subtypes or alone, #8096 item 2).
      */
     data class Union(
         override val type: JavaType,
@@ -240,6 +242,7 @@ internal sealed interface WrittenNode {
         val branches: List<Branch>,
         val listed: List<Class<*>> = emptyList(),
         val readAs: Boolean = false,
+        val readType: Class<*>? = null,
     ) : WrittenNode
 
     /** How a union writes its type id: where ([inclusion]), under which [property], and of which kind ([id]). */

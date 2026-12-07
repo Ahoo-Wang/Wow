@@ -108,12 +108,14 @@ internal object WrittenShapes {
         // Enumerations and values.
         "${SER}jdk.EnumSerializer" to Shape.ENUM,
         "${SER}jackson.JsonValueSerializer" to Shape.VALUE,
+        "${SER}jackson.RawSerializer" to Shape.VALUE,
         // A converter's: a value class, the Kotlin module's (kotlin.time.Duration's too, which Wow describes as a scalar).
         "${SER}std.StdConvertingSerializer" to Shape.VALUE,
         "${SER}jackson.JacksonSerializableSerializer" to Shape.TREE,
         "${SER}impl.UnknownSerializer" to Shape.UNKNOWN,
         // Containers and references.
         "${SER}jdk.CollectionSerializer" to Shape.CONTAINER,
+        "${SER}jdk.IndexedListSerializer" to Shape.CONTAINER,
         "${SER}jdk.StringCollectionSerializer" to Shape.CONTAINER,
         "${SER}jdk.IndexedStringListSerializer" to Shape.CONTAINER,
         "${SER}jdk.ObjectArraySerializer" to Shape.CONTAINER,

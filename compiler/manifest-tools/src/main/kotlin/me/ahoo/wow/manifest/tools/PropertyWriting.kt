@@ -13,16 +13,26 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.api.query.annotation.Sensitive
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.DeserializationContext
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.MapperFeature
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonSerialize
+import tools.jackson.databind.deser.CreatorProperty
+import tools.jackson.databind.deser.SettableBeanProperty
+import tools.jackson.databind.deser.impl.MethodProperty
+import tools.jackson.databind.deser.impl.SetterlessProperty
+import tools.jackson.databind.introspect.AnnotatedField
 import tools.jackson.databind.introspect.AnnotatedMember
+import tools.jackson.databind.introspect.BeanPropertyDefinition
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.ser.BeanPropertyWriter
+import tools.jackson.databind.ser.std.StdConvertingSerializer
+import me.ahoo.wow.manifest.tools.WrittenNode as Node
 
 /*
  * How a property's own annotations and the mapper's configuration make Jackson write or read the property's value at
@@ -32,8 +42,8 @@ import tools.jackson.databind.ser.BeanPropertyWriter
 
 /**
  * Whether [writing]'s writer writes the value of the property [accessor] reads by a serializer or converter of the
- * property's own, or each element of its container by the property's `contentUsing` or content converter, building none
- * of it. Not a reference's content: the walk reads it as the content's own type.
+ * property's own, or a container's element or a reference's content by the property's `contentUsing` or content
+ * converter, building none of it (#8096 item 6).
  */
 internal fun isWrittenWhole(writing: SerializationContext, accessor: AnnotatedMember?): Boolean = accessor != null &&
     attempt {
@@ -44,7 +54,7 @@ internal fun isWrittenWhole(writing: SerializationContext, accessor: AnnotatedMe
             ?: (
                 introspector.findContentSerializer(config, accessor)
                     ?: introspector.findSerializationContentConverter(config, accessor)
-                )?.takeIf { accessor.type.isContainerType }
+                )?.takeIf { accessor.type.isContainerType || accessor.type.isReferenceType }
     } != null
 
 /**
@@ -75,7 +85,10 @@ internal fun isReadWhole(reading: DeserializationContext, member: AnnotatedMembe
  */
 internal fun isStaticContent(writing: SerializationContext, property: BeanProperty?): Boolean {
     if (property !is BeanPropertyWriter) return false
-    if (property.serializationType != null) return true
+    val serialized = property.serializationType
+    if (serialized != null && (serialized.useStaticType() || serialized.contentType?.useStaticType() == true)) {
+        return true
+    }
     if (!writing.isEnabled(MapperFeature.USE_STATIC_TYPING)) return false
     if (!dynamicTypingLiftsStaticContent) return true
     val introspector = writing.annotationIntrospector
@@ -116,6 +129,52 @@ internal class DynamicTypingProbe(@get:JsonSerialize(typing = JsonSerialize.Typi
 }
 
 /**
+ * The serializer [writing] uses for a reference's content when [property] declares `contentUsing` or
+ * `contentConverter`, as `ReferenceTypeSerializer.createContextual` resolves it (#8096 item 6); null otherwise.
+ */
+internal fun referenceContentSerializer(writing: SerializationContext, property: BeanProperty?): ValueSerializer<*>? {
+    val member = property?.member ?: return null
+    val introspector = writing.annotationIntrospector
+    val config = writing.config
+    attempt { introspector.findContentSerializer(config, member) }?.let { serDef ->
+        return attempt {
+            writing.handleSecondaryContextualization(writing.serializerInstance(member, serDef), property)
+        }
+    }
+    val convDef = attempt { introspector.findSerializationContentConverter(config, member) } ?: return null
+    return attempt {
+        val converter = writing.converterInstance(member, convDef)
+        val outputType = converter.getOutputType(writing.typeFactory)
+        val delegate = if (outputType.isJavaLangObject) null else writing.findValueSerializer(outputType)
+        StdConvertingSerializer(converter, outputType, delegate, property)
+    }
+}
+
+/**
+ * Whether [writing]'s static typing for a reference holding non-final [content] at [property] depends on which holder
+ * Jackson serialized first (#8096 item 7): Jackson caches one `ReferenceTypeSerializer` per reference type, and
+ * `ReferenceTypeSerializer._useStatic` reads `referred.useStaticType()` before the property's own `typing`, ignoring
+ * class-level `@JsonSerialize(typing = STATIC)` once a plain holder cached the serializer first.
+ */
+internal fun isOrderDependentReferenceTyping(
+    writing: SerializationContext,
+    content: JavaType,
+    referred: JavaType,
+    property: BeanProperty?,
+): Boolean {
+    if (content.isFinal || content.isJavaLangObject) return false
+    val introspector = writing.annotationIntrospector
+    val propertyTyping = property?.member?.let { attempt { introspector.findSerializationTyping(writing.config, it) } }
+    val guaranteedStatic = propertyTyping == JsonSerialize.Typing.STATIC ||
+        propertyTyping != JsonSerialize.Typing.DYNAMIC && writing.isEnabled(MapperFeature.USE_STATIC_TYPING)
+    if (guaranteedStatic) return false
+    val classStatic = (property as? BeanPropertyWriter)?.serializationType?.let {
+        it.useStaticType() || it.referencedType?.useStaticType() == true
+    } == true
+    return classStatic || referred.useStaticType()
+}
+
+/**
  * Whether [writing]'s writer writes the content of a reference [property] writes as its declared type, as
  * `ReferenceTypeSerializer._useStatic` decides: where the type its serializer was built for, [referred], is static (an
  * `as`, a `typing`, as the writer resolved the reference's type first), where the property's own `typing` says so, else
@@ -126,4 +185,47 @@ internal fun isStaticReference(writing: SerializationContext, referred: JavaType
     val typing = property?.member?.let { attempt { introspector.findSerializationTyping(writing.config, it) } }
     return referred.useStaticType() || typing == JsonSerialize.Typing.STATIC ||
         typing != JsonSerialize.Typing.DYNAMIC && writing.isEnabled(MapperFeature.USE_STATIC_TYPING)
+}
+
+internal fun readKindOf(settable: SettableBeanProperty, builder: Boolean): Node.Read = when (settable) {
+    is CreatorProperty -> Node.Read.CREATOR
+    else -> if (builder) {
+        Node.Read.BUILDER
+    } else {
+        when (settable) {
+            // Jackson 3 sets a field and a setter by one class of property: the member tells them apart.
+            is MethodProperty -> if (settable.member is AnnotatedField) Node.Read.FIELD else Node.Read.SETTER
+            is SetterlessProperty -> Node.Read.SETTERLESS
+            else -> Node.Read.OTHER
+        }
+    }
+}
+
+internal fun readKindOf(definition: BeanPropertyDefinition): Node.Read? = when {
+    definition.hasConstructorParameter() -> Node.Read.CREATOR
+    definition.hasSetter() -> Node.Read.SETTER
+    definition.hasField() -> Node.Read.FIELD
+    else -> null
+}
+
+// Each accessor asked alone: Jackson refuses to choose among conflicting setters it never needs to write.
+internal fun membersOf(definition: BeanPropertyDefinition): List<AnnotatedMember> =
+    listOfNotNull(attempt { definition.field }, attempt { definition.getter }, attempt { definition.setter }) +
+        definition.constructorParameters.asSequence().toList()
+
+/** Whether `@Sensitive` stands on [member], on an annotation class it carries, or on its value's class [type]. */
+internal fun isSensitive(member: AnnotatedMember?, type: JavaType): Boolean {
+    val annotations = member?.annotations()?.toList().orEmpty()
+    return annotations.any { it is Sensitive || it.annotationClass.java.isAnnotationPresent(Sensitive::class.java) } ||
+        type.rawClass.isAnnotationPresent(Sensitive::class.java)
+}
+
+/** [block]'s answer, or null where Jackson refuses to build what it asks. */
+// An exception only: an error fails loudly. Jackson's stack ending as it builds is caught where it builds
+// (WrittenLookups.built), and nowhere else.
+@Suppress("TooGenericExceptionCaught", "SwallowedException")
+internal inline fun <T> attempt(block: () -> T): T? = try {
+    block()
+} catch (refused: Exception) {
+    null
 }
