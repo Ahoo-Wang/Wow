@@ -360,11 +360,11 @@ internal class SchemaIntrospector(
                     field
                 )
             }
-        // A computed property is read-only: Jackson writes it, and nothing reads it back. It is always written, so it is
-        // required unless its Kotlin type is nullable.
+        // A method-backed property is read-only unless Wow's JSON reads it back (e.g. a @JsonCreator, closed-range
+        // mix-in, or setter, #8048). Computed properties are required unless nullable; writable ones follow Jackson.
         builder.forMethods()
-            .withReadOnlyCheck { true }
-            .withRequiredCheck { KotlinMembers.typeOf(it)?.isMarkedNullable == false }
+            .withReadOnlyCheck(requiredness::readOnly)
+            .withRequiredCheck(requiredness::required)
             .withNullableCheck(requiredness::takesNull)
             .withCustomDefinitionProvider(overrides.members<MethodScope>())
             .withCustomDefinitionProvider(TypeArguments.Containers.of<MethodScope>(overrides::declares))

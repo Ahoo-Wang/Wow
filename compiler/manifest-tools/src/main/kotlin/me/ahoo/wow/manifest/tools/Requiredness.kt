@@ -15,7 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
-import me.ahoo.wow.spi.json.WowJson
+import com.github.victools.jsonschema.generator.MethodScope
 import tools.jackson.databind.BeanDescription
 import tools.jackson.databind.introspect.AnnotatedParameter
 import tools.jackson.databind.introspect.BeanPropertyDefinition
@@ -73,10 +73,36 @@ internal class Requiredness {
     fun required(field: FieldScope): Boolean {
         val property = propertyOf(field)
         val parameter = property.constructorParameter ?: return ofClassBody(field)
-        kotlinParameterOf(field, parameter)?.let {
+        return requiredParameter(field, property, parameter)
+    }
+
+    /**
+     * Whether Wow's JSON reads nothing back into the method-backed property [method]: a true computed getter is
+     * `readOnly`, whereas one read by a `@JsonCreator`, a mix-in creator (such as Kotlin's closed ranges) or a setter
+     * is not (#8048).
+     */
+    fun readOnly(method: MethodScope): Boolean = readPropertyOf(method) == null
+
+    /**
+     * Whether a body may not leave the method-backed property [method] out: a computed property (read-only) is always
+     * written, so required unless its Kotlin type is nullable; one Wow's JSON reads back follows its creator parameter
+     * when a creator takes it, and is optional when set only through a setter (#8048).
+     */
+    fun required(method: MethodScope): Boolean {
+        val property = readPropertyOf(method) ?: return KotlinMembers.typeOf(method)?.isMarkedNullable == false
+        val parameter = property.constructorParameter ?: return false
+        return requiredParameter(method, property, parameter)
+    }
+
+    private fun requiredParameter(
+        member: MemberScope<*, *>,
+        property: BeanPropertyDefinition,
+        parameter: AnnotatedParameter,
+    ): Boolean {
+        kotlinParameterOf(member, parameter)?.let {
             return property.isRequired && !it.isOptional && (it.type.isMarkedNullable || !parameter.type.isReferenceType)
         }
-        return property.isRequired || !takesNull(field)
+        return property.isRequired || !takesNull(member)
     }
 
     /**
@@ -99,7 +125,7 @@ internal class Requiredness {
     /** The property Jackson reads [field] as in the class being described, not the one that declares the field. */
     private fun propertyOf(field: FieldScope): BeanPropertyDefinition {
         val described = field.declarationDetails.schemaTargetType.erasedType
-        return reads.computeIfAbsent(described, ::readingOf).findProperties()
+        return reads.computeIfAbsent(described, JacksonReads::reading).findProperties()
             .firstOrNull { it.internalName == field.declaredName }
             ?: error(
                 "Wow's JSON reads no property of ${described.name} for its field ${field.declaredName}, which the " +
@@ -107,12 +133,10 @@ internal class Requiredness {
             )
     }
 
-    /** Jackson's description of [type] for reading it, from Wow's mapper: its creator and the properties it takes. */
-    private fun readingOf(type: Class<*>): BeanDescription {
-        val config = WowJson.mapper.deserializationConfig()
-        val introspector = config.classIntrospectorInstance()
-        val javaType = config.constructType(type)
-        return introspector.introspectForDeserialization(javaType, introspector.introspectClassAnnotations(javaType))
+    /** The property Wow's JSON reads for [method] in the class being described, matched by wire name; null if none. */
+    private fun readPropertyOf(method: MethodScope): BeanPropertyDefinition? {
+        val described = method.declarationDetails.schemaTargetType.erasedType
+        return JacksonReads.readPropertyByWireName(reads.computeIfAbsent(described, JacksonReads::reading), method.name)
     }
 
     /**
@@ -120,8 +144,8 @@ internal class Requiredness {
      * creator of a Kotlin class being described (the module reads a Kotlin class's creators alone), through the Kotlin
      * function the module maps it to. Null for a Java class's creator, which Jackson reads.
      */
-    private fun kotlinParameterOf(field: FieldScope, parameter: AnnotatedParameter): KParameter? {
-        val described = field.declarationDetails.schemaTargetType.erasedType
+    private fun kotlinParameterOf(member: MemberScope<*, *>, parameter: AnnotatedParameter): KParameter? {
+        val described = member.declarationDetails.schemaTargetType.erasedType
         if (!described.isKotlin()) return null
         // A creator is a constructor or a factory method, nothing else.
         val function = when (val creator = parameter.owner.member) {
@@ -129,7 +153,7 @@ internal class Requiredness {
             else -> (creator as Method).kotlinFunction
         }
         return function?.valueParameters?.getOrNull(parameter.index) ?: error(
-            "The Kotlin module maps the creator of ${described.name} that takes ${field.declaredName} " +
+            "The Kotlin module maps the creator of ${described.name} that takes ${member.declaredName} " +
                 "(${parameter.owner.member}) to no Kotlin parameter, so whether a body may leave it out cannot be " +
                 "told as Wow's JSON reads it.",
         )

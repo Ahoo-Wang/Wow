@@ -71,6 +71,22 @@ internal object JacksonReads {
     }
 
     /**
+     * The property of [description], one for reading, that Wow's JSON reads under the JSON wire [wireName] ([reads]
+     * and [kept]); null when Wow's JSON reads nothing back for that wire name (#8048).
+     */
+    fun readPropertyByWireName(
+        description: BeanDescription,
+        wireName: String,
+        mapper: JsonMapper = WowJson.mapper,
+    ): BeanPropertyDefinition? {
+        val config = mapper.deserializationConfig()
+        val ignored = config.getDefaultPropertyIgnorals(description.beanClass, description.classInfo)
+            ?.findIgnoredForDeserialization()
+        return description.findProperties()
+            .firstOrNull { it.name == wireName && reads(it) && kept(config, description, it, ignored) }
+    }
+
+    /**
      * Whether Wow's JSON writes the property of [description], one for writing, of the internal [name] ([writes]) that
      * the class's ignorals and inclusions leave ([kept]).
      */
