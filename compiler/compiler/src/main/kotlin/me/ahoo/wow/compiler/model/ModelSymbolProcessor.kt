@@ -14,6 +14,7 @@
 package me.ahoo.wow.compiler.model
 
 import com.google.devtools.ksp.KspExperimental
+import com.google.devtools.ksp.getAllSuperTypes
 import com.google.devtools.ksp.processing.CodeGenerator
 import com.google.devtools.ksp.processing.Dependencies
 import com.google.devtools.ksp.processing.KSPLogger
@@ -181,6 +182,9 @@ internal class ModelSymbolProcessor(
      */
     private val sources = mutableSetOf<KSFile>()
 
+    /** The files of the module's analyzed aggregates (roots, states and their supertypes), for subscription origins. */
+    private val aggregateFiles = mutableSetOf<KSFile>()
+
     /** Whether the module has `wow-query-api`, so each state gets its `<State>Properties` ([QueryPropertiesSource]). */
     private var queryApi: Boolean? = null
 
@@ -217,16 +221,46 @@ internal class ModelSymbolProcessor(
         }
         queryApi = queryApi ?: QueryPropertiesSource.available(resolver)
         reactor = reactor ?: reactorAvailable(resolver)
-        resolver.getSymbolsWithAnnotation(UpgradeResolver.UPGRADE).filterIsInstance<KSFunctionDeclaration>().forEach {
-            it.containingFile?.let { file -> sources += file }
-            upgrades += UpgradeResolver.read(it)
-        }
+        val deferredUpgrades = collectUpgrades(resolver)
         val deferredErrorCodes = processErrorCodes(resolver)
         val deferredMounted = collectMountedCommands(resolver)
         val roots = resolver.getSymbolsWithAnnotation(AGGREGATE_ROOT).filterIsInstance<KSClassDeclaration>().toList()
-        val deferred = roots.filterNot { it.isValid() }
-        val analyzed = roots.filter { it.isValid() }.map { root ->
-            root.containingFile?.let { sources += it }
+        val invalidRoots = roots.filterNot { it.isValid() }
+        val waitForAggregates = deferredUpgrades.isNotEmpty() || deferredMounted.isNotEmpty()
+        val deferredRoots = if (waitForAggregates) roots else invalidRoots
+        if (!waitForAggregates) {
+            analyzeRoots(roots.filter { it.isValid() })
+        }
+        val (invalidProcessors, deferredProcessors) = processSubscriptions(
+            resolver,
+            deferAll = deferredRoots.isNotEmpty(),
+        )
+        val deferredRoutes = processRoutes(resolver)
+        waiting = deferredUpgrades + deferredErrorCodes + deferredMounted + invalidRoots +
+            invalidProcessors + deferredRoutes
+        return (waiting + deferredRoots + deferredProcessors).distinct()
+    }
+
+    /** Collects the module's `@Upgrade` functions; the ones not yet valid are deferred. */
+    private fun collectUpgrades(resolver: Resolver): List<KSAnnotated> {
+        val functions = resolver.getSymbolsWithAnnotation(UpgradeResolver.UPGRADE)
+            .filterIsInstance<KSFunctionDeclaration>().toList()
+        functions.filter { it.isValid() }.forEach { function ->
+            // Read location in the round that created the symbol: KSP2 invalidates its session after new files land.
+            function.location
+            function.containingFile?.let { sources += it }
+            upgrades += UpgradeResolver.read(function)
+        }
+        return functions.filterNot { it.isValid() }
+    }
+
+    /** Analyzes each valid aggregate root and, in generate mode, emits its model, access and query properties. */
+    private fun analyzeRoots(roots: List<KSClassDeclaration>) {
+        val analyzed = roots.map { root ->
+            val state = RootStateResolver.stateOf(root)
+            val files = (declarationFiles(root) + declarationFiles(state)).distinct()
+            sources += files
+            aggregateFiles += files
             packages += root.packageName.asString()
             root to analyzer.analyze(root)
         }
@@ -250,14 +284,12 @@ internal class ModelSymbolProcessor(
                 }
             }
         }
-        if (deferred.isEmpty()) {
-            reportUnclaimedUpgrades()
-            reportUnclaimedMounted()
-        }
-        waiting = deferred + deferredErrorCodes + deferredMounted + processSubscriptions(resolver) +
-            processRoutes(resolver)
-        return waiting
     }
+
+    /** The files of [declaration] and of its supertypes compiled in this module. */
+    private fun declarationFiles(declaration: KSClassDeclaration): List<KSFile> =
+        (sequenceOf(declaration) + declaration.getAllSuperTypes().map { it.declaration })
+            .mapNotNull { it.containingFile }.distinct().toList()
 
     /**
      * Collects the module's `@ServiceRoute` functions; in generate mode, their problems fail the compilation, and so
@@ -287,6 +319,8 @@ internal class ModelSymbolProcessor(
         val declarations = resolver.getSymbolsWithAnnotation(MountedCommandResolver.MOUNTED_COMMAND)
             .filterIsInstance<KSClassDeclaration>().toList()
         declarations.filter { it.isValid() }.forEach { declaration ->
+            // Read location in the round that created the symbol: KSP2 invalidates its session after new files land.
+            declaration.location
             declaration.containingFile?.let { sources += it }
             mountedCommands += MountedCommandResolver.read(declaration) to declaration
         }
@@ -306,22 +340,25 @@ internal class ModelSymbolProcessor(
     }
 
     /** A `@MountedCommand` that names no aggregate of the module is mounted nowhere. */
-    private fun reportUnclaimedMounted() {
+    private fun reportUnclaimedMounted(): Boolean {
         if (mode != Mode.GENERATE) {
-            return
+            return false
         }
-        mountedCommands.filter { (binding, _) -> binding.command !in claimedMounted && binding.command !in reportedMounted }
-            .forEach { (binding, declaration) ->
-                reportedMounted += binding.command
-                binding.problems.forEach { logger.error(it, declaration) }
-                if (binding.aggregate.isNotBlank()) {
-                    logger.error(
-                        "mounted command ${binding.command} is mounted under ${binding.aggregate}, which is not an " +
-                            "aggregate of this module",
-                        declaration,
-                    )
-                }
+        val unclaimed = mountedCommands.filter { (binding, _) ->
+            binding.command !in claimedMounted && binding.command !in reportedMounted
+        }
+        unclaimed.forEach { (binding, declaration) ->
+            reportedMounted += binding.command
+            binding.problems.forEach { logger.error(it, declaration) }
+            if (binding.aggregate.isNotBlank()) {
+                logger.error(
+                    "mounted command ${binding.command} is mounted under ${binding.aggregate}, which is not an " +
+                        "aggregate of this module",
+                    declaration,
+                )
             }
+        }
+        return unclaimed.isNotEmpty()
     }
 
     /**
@@ -367,11 +404,12 @@ internal class ModelSymbolProcessor(
      * An `@Upgrade` of a class that is not an event of an aggregate of the module upgrades nothing; its own problems,
      * an argument of its annotation without a value among them, are reported with it.
      */
-    private fun reportUnclaimedUpgrades() {
+    private fun reportUnclaimedUpgrades(): Boolean {
         if (mode != Mode.GENERATE) {
-            return
+            return false
         }
-        (upgrades - claimedUpgrades - reportedUpgrades).forEach { upgrade ->
+        val unclaimed = upgrades - claimedUpgrades - reportedUpgrades
+        unclaimed.forEach { upgrade ->
             reportedUpgrades += upgrade
             upgrade.problems.forEach { logger.error(it, upgrade.declaration) }
             val event = upgrade.event ?: "an unresolved class"
@@ -380,9 +418,16 @@ internal class ModelSymbolProcessor(
                 upgrade.declaration,
             )
         }
+        return unclaimed.isNotEmpty()
     }
 
-    private fun processSubscriptions(resolver: Resolver): List<KSAnnotated> {
+    /** Reports upgrades and mounted commands no aggregate of the module claimed once all rounds have ended. */
+    private fun reportUnclaimed(): Boolean = reportUnclaimedUpgrades() or reportUnclaimedMounted()
+
+    private fun processSubscriptions(
+        resolver: Resolver,
+        deferAll: Boolean,
+    ): Pair<List<KSAnnotated>, List<KSAnnotated>> {
         // A class with an @OnSchedule job and no kind is a processor too, so its missing kind is refused (#6832).
         val handlerClasses = ProcessorHandler.entries.asSequence()
             .flatMap { resolver.getSymbolsWithAnnotation(it.annotation) }
@@ -395,7 +440,10 @@ internal class ModelSymbolProcessor(
                 .flatMap { resolver.getSymbolsWithAnnotation(it) }
                 .filterIsInstance<KSClassDeclaration>() + handlerClasses
             ).distinct().toList()
-        val deferred = processors.filterNot { it.isValid() }
+        val invalid = processors.filterNot { it.isValid() }
+        if (deferAll) {
+            return invalid to processors
+        }
         // The events of the module's aggregates, which a handler of each event of a type takes.
         val events = bindings.flatMap { aggregate ->
             aggregate.sourcing.mapNotNull { sourcing ->
@@ -406,7 +454,7 @@ internal class ModelSymbolProcessor(
         }
         processors.filter { it.isValid() }.forEach { processor ->
             unbound.bindProcessor(processor)
-            processor.containingFile?.let { sources += it }
+            sources += declarationFiles(processor)
             packages += processor.packageName.asString()
             val resolved = SubscriptionResolver.resolve(processor, REACTOR_TYPES, events)
             val publishers = resolved.handlers.filter { it.reactor }.map { it.function } +
@@ -422,7 +470,7 @@ internal class ModelSymbolProcessor(
                 }
             }
         }
-        return deferred
+        return invalid to invalid
     }
 
     @OptIn(KspExperimental::class)
@@ -444,14 +492,15 @@ internal class ModelSymbolProcessor(
         }
 
     /**
-     * The processor's `<Processor>Subscriptions`: an isolating output, whose origins are the [processor]'s file and the
-     * `@BoundedContext`s', since its subscriptions are named after the context.
+     * The processor's `<Processor>Subscriptions`: an aggregating output, whose origins are the [processor]'s file and
+     * its base classes', the module's event-source aggregates' files (for typed event handlers), and the
+     * `@BoundedContext`s'.
      */
     private fun generate(binding: SubscriptionBinding, processor: KSClassDeclaration) {
         codeGenerator.createNewFile(
             Dependencies(
-                aggregating = false,
-                sources = (listOfNotNull(processor.containingFile) + contexts.files).distinct().toTypedArray(),
+                aggregating = true,
+                sources = (declarationFiles(processor) + aggregateFiles + contexts.files).distinct().toTypedArray(),
             ),
             binding.packageName,
             "${binding.simpleNames.joinToString("")}Subscriptions",
@@ -469,6 +518,9 @@ internal class ModelSymbolProcessor(
             waiting.forEach { logger.error(it.neverValidated(), it) }
             return
         }
+        if (reportUnclaimed()) {
+            return
+        }
         if (mode == Mode.GENERATE) unbound.report(logger)
         val collected = listOf(bindings, subscriptions, errorCodes.values, routes)
         if (collected.all { it.isEmpty() }) {
@@ -483,6 +535,12 @@ internal class ModelSymbolProcessor(
             ).bufferedWriter().use { it.write(ModelReport.json(bindings, subscriptions)) }
         } else {
             writeManifestFragment()
+        }
+    }
+
+    override fun onError() {
+        if (contexts.unread.isEmpty() && waiting.isEmpty()) {
+            reportUnclaimed()
         }
     }
 
@@ -548,24 +606,28 @@ internal class ModelSymbolProcessor(
     }
 
     /**
-     * Generates the aggregate's `<Aggregate>Model`, `<State>Access` and `<State>Properties` isolating outputs.
+     * Generates the aggregate's `<Aggregate>Model` (aggregating over root, state, upgrades, mounted commands and
+     * contexts), `<State>Access` and `<State>Properties` outputs.
      */
     private fun generate(binding: AggregateBinding, root: KSClassDeclaration) {
+        val state = RootStateResolver.stateOf(root)
         val upgradeFiles = upgrades.filter { upgrade -> binding.upgrades.any { it.function == upgrade.name } }
             .mapNotNull { it.declaration.containingFile }
+        val mountedFiles = mountedCommands.filter { (mounted, _) -> mounted.aggregate == binding.aggregateName }
+            .mapNotNull { (_, declaration) -> declaration.containingFile }
         // Without a context the compilation fails at its end ([BoundedContexts.noContext]), so no model names none.
         contexts.context()?.let { context ->
             codeGenerator.createNewFile(
                 Dependencies(
-                    aggregating = false,
-                    sources = (listOfNotNull(root.containingFile) + upgradeFiles + contexts.files).distinct()
-                        .toTypedArray(),
+                    aggregating = true,
+                    sources = (
+                        declarationFiles(root) + declarationFiles(state) + upgradeFiles + mountedFiles + contexts.files
+                        ).distinct().toTypedArray(),
                 ),
                 binding.packageName,
                 "${binding.rootSimpleName}Model",
             ).bufferedWriter().use { it.write(ModelSource.render(binding, context)) }
         }
-        val state = RootStateResolver.stateOf(root)
         AccessSource.generate(codeGenerator, state, root, binding.access, binding.internal, accessOf)
         if (queryApi == true) {
             val language = manifest.language
