@@ -23,8 +23,8 @@ import me.ahoo.wow.compiler.model.symbol.JavaRecords
 import me.ahoo.wow.compiler.model.symbol.declarations
 import me.ahoo.wow.compiler.model.symbol.hierarchyProperties
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
-import me.ahoo.wow.compiler.model.symbol.wireName
 import me.ahoo.wow.compiler.model.symbol.wireNameAt
+import me.ahoo.wow.compiler.model.symbol.wireNameIn
 
 /**
  * The property of a command that holds when what it records happened: [property], its name in Kotlin, which the
@@ -49,7 +49,12 @@ internal object OccurredAtResolver {
     private const val OCCURRED_AT = "me.ahoo.wow.api.annotation.OccurredAt"
     private val LONGS = setOf("kotlin.Long", "java.lang.Long")
 
-    fun of(command: KSClassDeclaration, creation: String, problems: MutableList<String>): OccurredAtBinding? {
+    fun of(
+        command: KSClassDeclaration,
+        creation: String,
+        problems: MutableList<String>,
+        languageVersion: KotlinVersion,
+    ): OccurredAtBinding? {
         val name = command.simpleName.asString()
         val annotated = command.hierarchyProperties().filter { it.annotated() }.distinctBy { it.simpleName.asString() }.toList()
         // A Java record's component, which KSP shows as no property: read where its annotation stands (#6839).
@@ -73,7 +78,13 @@ internal object OccurredAtResolver {
             problems += "$where is not visible to the generated model: make it public or internal"
         }
         // Whether Wow's JSON writes and reads it is the Manifest generation's to ask, with the class loaded (#7672).
-        val wireName = property.wireName(problems, command.jsonNaming(problems))
+        val wireName = property.wireNameIn(
+            command,
+            problems,
+            command.jsonNaming(problems),
+            languageVersion,
+            inheritParameter = true,
+        )
         return OccurredAtBinding(propertyName, wireName, type.isMarkedNullable)
     }
 

@@ -79,6 +79,7 @@ internal class AggregateAnalyzer(
     private val claimedUpgrades: MutableSet<UpgradeFunction>,
     private val mountedOf: (String, List<CommandBinding>, MutableList<String>) -> List<MountedBinding>,
     private val context: () -> String?,
+    private val languageVersion: KotlinVersion,
 ) {
     fun analyze(root: KSClassDeclaration): AggregateBinding {
         val problems = mutableListOf<String>()
@@ -191,7 +192,7 @@ internal class AggregateAnalyzer(
                 .groupBy({ it.first }, { it.second })
                 .forEach { (command, handlers) ->
                     val creates = creationOf(command) != "NONE"
-                    AggregateIdResolver.unmarkedId(command, handlers, creates, problems)
+                    AggregateIdResolver.unmarkedId(command, handlers, creates, problems, languageVersion)
                         ?.let { if (creates) problems += it else warnings += it }
                 }
         }
@@ -356,8 +357,8 @@ internal class AggregateAnalyzer(
             creation = creation,
             unaddressed = unaddressed,
             internal = command.hasAnnotation(InternalCommand::class.java.name),
-            aggregateId = AggregateIdResolver.of(command, creation, unaddressed, problems),
-            occurredAt = OccurredAtResolver.of(command, creation, problems),
+            aggregateId = AggregateIdResolver.of(command, creation, unaddressed, problems, languageVersion),
+            occurredAt = OccurredAtResolver.of(command, creation, problems, languageVersion),
             type = command.binaryName(),
             yields = returned?.plus(producesListed)?.distinct() ?: producesListed.ifEmpty { null },
             declaredProduces = producesListed,

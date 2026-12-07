@@ -72,9 +72,10 @@ internal class JacksonNames(
         // and not by that very method: a class Kotlin compiles in its default mode (`-jvm-default=enable`)
         // repeats each default getter of its interfaces as a bridge, which the generator offers and Jackson
         // skips for the interface's getter.
-        val property = getBeanDescriptionForClass(method.declaringType).findProperties()
+        val described = method.declaringTypeMembers.allTypesAndOverrides().first().type
+        val property = getBeanDescriptionForClass(described).findProperties()
             .firstOrNull { it.getter?.name == raw.name } ?: return null
-        val declaring = method.declaringType.erasedType
+        val declaring = described.erasedType
         val backed = generateSequence(declaring) { it.superclass }.any { type ->
             type.declaredFields.any { it.name == property.internalName && !Modifier.isStatic(it.modifiers) }
         }
@@ -103,17 +104,19 @@ internal class JacksonNames(
         (member as? FieldScope)?.let(marks::writeOnly) ?: false
 
     override fun getPropertyNameOverrideBasedOnJsonPropertyAnnotation(member: MemberScope<*, *>): String? {
-        super.getPropertyNameOverrideBasedOnJsonPropertyAnnotation(member)?.let { return it }
-        // A computed property is named as Jackson writes it: `total` of `getTotal()`.
+        // Ask Jackson's BeanDescription of the concrete described type first, so later @JacksonAnnotationsInside
+        // bundles, subclass constructor parameter renames and subclass @JsonNaming strategies match Jackson (#7973).
         if (member is MethodScope) {
-            return computed(member)?.name
+            return computed(member)?.name ?: super.getPropertyNameOverrideBasedOnJsonPropertyAnnotation(member)
         }
-        if (member !is FieldScope) {
-            return null
+        if (member is FieldScope) {
+            val described = member.declaringTypeMembers.allTypesAndOverrides().first().type
+            val property = getBeanDescriptionForClass(described).findProperties()
+                .firstOrNull { it.internalName == member.declaredName || it.field?.name == member.declaredName }
+            if (property != null) {
+                return property.name.takeIf { it != member.declaredName }
+            }
         }
-        // A Kotlin constructor parameter's @JsonProperty is seen by Jackson, not on the field victools reads.
-        val property = getBeanDescriptionForClass(member.declaringType).findProperties()
-            .firstOrNull { it.internalName == member.declaredName }
-        return property?.name?.takeIf { it != member.declaredName }
+        return super.getPropertyNameOverrideBasedOnJsonPropertyAnnotation(member)
     }
 }

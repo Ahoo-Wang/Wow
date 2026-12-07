@@ -33,8 +33,8 @@ import me.ahoo.wow.compiler.model.symbol.jsonIgnored
 import me.ahoo.wow.compiler.model.symbol.jsonIgnoredProperties
 import me.ahoo.wow.compiler.model.symbol.jsonNaming
 import me.ahoo.wow.compiler.model.symbol.suppresses
-import me.ahoo.wow.compiler.model.symbol.wireName
 import me.ahoo.wow.compiler.model.symbol.wireNameAt
+import me.ahoo.wow.compiler.model.symbol.wireNameIn
 
 /**
  * The property of a command that holds its aggregate's id: [property], its name in Kotlin, which the generated
@@ -67,6 +67,7 @@ internal object AggregateIdResolver {
         creation: String,
         unaddressed: Boolean,
         problems: MutableList<String>,
+        languageVersion: KotlinVersion,
     ): AggregateIdBinding? {
         val name = command.simpleName.asString()
         val annotated = command.hierarchyProperties().filter { it.annotated() }.distinctBy { it.simpleName.asString() }.toList()
@@ -96,7 +97,13 @@ internal object AggregateIdResolver {
         }
         // Whether Wow's JSON writes and reads it is Jackson's to say, which the Manifest generation asks with the class
         // loaded (#7672): a mark here may be one Jackson does not apply, and one Jackson applies may stand elsewhere.
-        val wireName = property.wireName(problems, command.jsonNaming(problems))
+        val wireName = property.wireNameIn(
+            command,
+            problems,
+            command.jsonNaming(problems),
+            languageVersion,
+            inheritParameter = true,
+        )
         if (unaddressed) {
             problems += "command $name is @Unaddressed and has an @AggregateId property: a transformer finds an " +
                 "unaddressed command's aggregate, and the body names an @AggregateId command's"
@@ -178,6 +185,7 @@ internal object AggregateIdResolver {
         handlers: List<KSFunctionDeclaration>,
         creates: Boolean,
         problems: MutableList<String>,
+        languageVersion: KotlinVersion,
     ): String? {
         val suppressed = command.suppresses(UNMARKED_AGGREGATE_ID, problems) ||
             handlers.any { it.suppresses(UNMARKED_AGGREGATE_ID, problems) }
@@ -188,7 +196,9 @@ internal object AggregateIdResolver {
         val id = properties.firstOrNull {
             it.simpleName.asString() == ID && it.type.resolve().declaration.qualifiedName?.asString() in STRINGS
         }
-        val (clause, mark) = id?.let { unmarked(command, it, problems) } ?: recordUnmarked(command) ?: return null
+        val (clause, mark) = id?.let {
+            unmarked(command, it, problems, languageVersion)
+        } ?: recordUnmarked(command) ?: return null
         val name = command.simpleName.asString()
         val has = "has $clause and no @AggregateId property"
         val suppress = "suppress this with @Suppress(\"$UNMARKED_AGGREGATE_ID\") on the command class, or on its " +
@@ -214,12 +224,19 @@ internal object AggregateIdResolver {
         command: KSClassDeclaration,
         id: KSPropertyDeclaration,
         problems: MutableList<String>,
+        languageVersion: KotlinVersion,
     ): Pair<String, String> {
         val ignored = command.jsonIgnoredProperties(problems)
         val hindrance = when {
             !id.readable(command) -> "not visible to the generated model"
             id.jsonIgnored(problems) || ID in ignored ||
-                id.wireName(problems, command.jsonNaming(problems)) in ignored ->
+                id.wireNameIn(
+                    command,
+                    problems,
+                    command.jsonNaming(problems),
+                    languageVersion,
+                    inheritParameter = true,
+                ) in ignored ->
                 "marked @JsonIgnore or listed in @JsonIgnoreProperties"
             else -> null
         }

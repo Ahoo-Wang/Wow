@@ -147,6 +147,7 @@ internal object QueryPropertiesSource {
         root: KSClassDeclaration,
         generated: MutableSet<String>,
         leaves: QueryLeaves,
+        languageVersion: KotlinVersion = KotlinVersion.CURRENT,
     ): List<String> {
         if (!generated.add(state.qualifiedName!!.asString())) {
             return emptyList()
@@ -154,7 +155,7 @@ internal object QueryPropertiesSource {
         val problems = mutableListOf<String>()
         val origins = linkedSetOf<KSFile>()
         listOfNotNull(root.containingFile).forEach(origins::add)
-        val properties = properties(state, leaves, problems, origins)
+        val properties = properties(state, leaves, problems, origins, languageVersion)
         if (problems.isNotEmpty()) {
             return problems.distinct()
         }
@@ -181,11 +182,12 @@ internal object QueryPropertiesSource {
         leaves: QueryLeaves,
         problems: MutableList<String>,
         origins: MutableSet<KSFile>,
+        languageVersion: KotlinVersion,
     ): List<Property> {
         val properties = linkedMapOf<String, Property>()
         val qualified = state.qualifiedName!!.asString()
         if (QueryBeans.isBean(state, qualified, leaves, origins)) {
-            collect(state, STATE, listOf(qualified), leaves, properties, problems, origins)
+            collect(state, STATE, listOf(qualified), leaves, properties, problems, origins, languageVersion)
         }
         return properties.values.toList()
     }
@@ -219,11 +221,18 @@ internal object QueryPropertiesSource {
         properties: MutableMap<String, Property>,
         problems: MutableList<String>,
         origins: MutableSet<KSFile>,
+        languageVersion: KotlinVersion,
     ) {
         // Its own properties and its supertypes', each of a file of its own.
         (sequenceOf(owner) + owner.getAllSuperTypes().map { it.declaration })
             .mapNotNull { it.containingFile }.forEach(origins::add)
-        val written = Written(owner, owner.jsonIgnoredProperties(problems), owner.jsonNaming(problems), leaves)
+        val written = Written(
+            owner,
+            owner.jsonIgnoredProperties(problems),
+            owner.jsonNaming(problems),
+            leaves,
+            languageVersion,
+        )
         val members = fieldsOf(written, problems, origins) + gettersOf(written, problems, origins)
         // An any-getter function takes the place of the property of its name, whose key Jackson does not write.
         val anyGetters = owner.jsonAnyGetterNames(problems)
@@ -238,21 +247,22 @@ internal object QueryPropertiesSource {
             val nested = type.nestedClass(owner, wireName, leaves, problems, origins) ?: return@forEach
             val qualified = nested.qualifiedName!!.asString()
             if (qualified !in visited) {
-                collect(nested, childPath, visited + qualified, leaves, properties, problems, origins)
+                collect(nested, childPath, visited + qualified, leaves, properties, problems, origins, languageVersion)
             }
         }
     }
 
     /**
      * What a class's members are read against: its [owner], the names its `@JsonIgnoreProperties` lists ([ignored]),
-     * its [naming] strategy, the module's query [leaves], and the parameters Jackson may link to its properties as a
-     * creator's ([parameters]).
+     * its [naming] strategy, the module's query [leaves], the compilation's Kotlin [languageVersion], and the
+     * parameters Jackson may link to its properties as a creator's ([parameters]).
      */
     private class Written(
         val owner: KSClassDeclaration,
         val ignored: Set<String>,
         val naming: PropertyNamingStrategies.NamingBase?,
         val leaves: QueryLeaves,
+        val languageVersion: KotlinVersion,
     ) {
         val parameters = owner.parameterSites()
 
@@ -282,21 +292,22 @@ internal object QueryPropertiesSource {
             .mapNotNull { property ->
                 val name = property.simpleName.asString()
                 val getter = JavaBeans.getterOf(property, owner)
+                val getterChain = getter?.overriddenChain().orEmpty()
                 val wireName = if (getter == null) {
-                    property.wireNameIn(owner, problems, written.naming)
+                    property.wireNameIn(owner, problems, written.naming, written.languageVersion)
                 } else {
-                    wireNameAt(name, listOf(property, getter), problems, written.naming)
+                    wireNameAt(name, getterChain + property, problems, written.naming)
                 }
-                val getterIgnored = getter != null && jsonIgnoredAt(listOf(getter), problems)
+                val getterIgnored = getter != null && jsonIgnoredAt(getterChain, problems)
                 val setter = owner.beanSetter(name)?.overriddenChain().orEmpty()
                 val writeOnly = getter?.jsonWriteOnlyIn(owner, problems) ?: property.jsonWriteOnlyIn(owner, problems)
                 // The any-getter's entries are written in its property's place, and no key of it (#7761): a getter's
                 // under any name, a field's under its own alone.
                 val anyGetter = property.jsonAnyGetterByGetter(problems) ||
-                    getter != null && jsonAnyGetterAt(getter.overriddenChain(), problems) ||
+                    getter != null && jsonAnyGetterAt(getterChain, problems) ||
                     property.jsonAnyGetterByField(problems) && wireName == name
-                val sites = property.annotationSites(owner) +
-                    getter?.overriddenChain().orEmpty().map { it to AnnotationPlace.NAMED } +
+                val sites = property.annotationSites(owner, written.languageVersion) +
+                    getterChain.map { it to AnnotationPlace.NAMED } +
                     written.sitesOf(name, setter)
                 // A bean setter Jackson ignores drops the property, unless an accessor it reads names it explicitly.
                 val setterIgnored = jsonIgnoredAt(setter, problems) &&
@@ -319,8 +330,8 @@ internal object QueryPropertiesSource {
         val owner = written.owner
         val fields = owner.hierarchyProperties().mapTo(HashSet()) { it.simpleName.asString() }
         return JavaBeans.computed(owner, fields).mapNotNull { (name, getter) ->
-            val wireName = wireNameAt(name, listOf(getter), problems, written.naming)
             val chain = getter.overriddenChain()
+            val wireName = wireNameAt(name, chain, problems, written.naming)
             val setter = owner.beanSetter(name)?.overriddenChain().orEmpty()
             val declaring = chain.mapNotNull { it.parentDeclaration } + owner
             member(
@@ -332,7 +343,7 @@ internal object QueryPropertiesSource {
             )
                 ?.takeIf {
                     name !in written.ignored && wireName !in written.ignored &&
-                        !jsonIgnoredAt(listOf(getter), problems) &&
+                        !jsonIgnoredAt(chain, problems) &&
                         !(jsonIgnoredAt(setter, problems) && !jsonNamedExplicitlyAt(chain)) &&
                         getter.jsonWriteOnlyIn(owner, problems) == null && !jsonAnyGetterAt(chain, problems)
                 }

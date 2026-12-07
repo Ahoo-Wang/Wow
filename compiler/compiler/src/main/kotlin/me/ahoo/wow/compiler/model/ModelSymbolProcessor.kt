@@ -137,12 +137,12 @@ internal class ModelSymbolProcessor(
 ) : SymbolProcessor {
     enum class Mode { OFF, GENERATE, REPORT }
 
-    /**
-     * Where the Manifest fragment goes: [module] names it (`META-INF/wow/manifest/<module>.json`), and [context]
-     * names the bounded context the module's aggregates and subscriptions belong to. Without [context], the one
-     * `@BoundedContext` of the module names it; without [module], the context does.
-     */
-    internal data class ManifestOptions(val module: String?, val context: String?)
+    /** Manifest fragment options ([module] and [context]) and the compilation's Kotlin [language] version. */
+    internal data class ManifestOptions(
+        val module: String?,
+        val context: String?,
+        val language: KotlinVersion,
+    )
 
     private val bindings = mutableListOf<AggregateBinding>()
 
@@ -159,7 +159,8 @@ internal class ModelSymbolProcessor(
     private val contexts = BoundedContexts(mode == Mode.GENERATE, logger, manifest.context)
 
     /** Reads each aggregate root into its binding, claiming the upgrade functions it names. */
-    private val analyzer = AggregateAnalyzer(upgrades, claimedUpgrades, ::mountedOf, contexts::context)
+    private val analyzer =
+        AggregateAnalyzer(upgrades, claimedUpgrades, ::mountedOf, contexts::context, manifest.language)
 
     /** The module's handler functions, and those a model bound: the others are reported once KSP is done. */
     private val unbound = UnboundHandlers()
@@ -547,10 +548,7 @@ internal class ModelSymbolProcessor(
     }
 
     /**
-     * The aggregate's `<Aggregate>Model`, an isolating output whose origins are the [root]'s file, its upgrade
-     * functions' files and the `@BoundedContext`s', since the model names its context; and the state's `<State>Access`
-     * and `<State>Properties`, whose origins are the root's file and the state's ([AccessSource],
-     * [QueryPropertiesSource]).
+     * Generates the aggregate's `<Aggregate>Model`, `<State>Access` and `<State>Properties` isolating outputs.
      */
     private fun generate(binding: AggregateBinding, root: KSClassDeclaration) {
         val upgradeFiles = upgrades.filter { upgrade -> binding.upgrades.any { it.function == upgrade.name } }
@@ -570,7 +568,8 @@ internal class ModelSymbolProcessor(
         val state = RootStateResolver.stateOf(root)
         AccessSource.generate(codeGenerator, state, root, binding.access, binding.internal, accessOf)
         if (queryApi == true) {
-            QueryPropertiesSource.generate(codeGenerator, state, root, propertiesOf, queryLeaves)
+            val language = manifest.language
+            QueryPropertiesSource.generate(codeGenerator, state, root, propertiesOf, queryLeaves, language)
                 .forEach { logger.error("${binding.root}: $it", root) }
         }
     }
