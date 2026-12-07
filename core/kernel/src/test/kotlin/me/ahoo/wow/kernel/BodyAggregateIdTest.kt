@@ -92,6 +92,59 @@ class BodyAggregateIdTest {
     }
 
     @Test
+    fun `aggregateId records the JSON property name when given and refuses blank or unowned property names (#7861)`() {
+        val named = aggregate<Product>("test", "product") {
+            initial { Product(it.id) }
+            decide<Stock>(Creation.REQUIRED) { _, _ -> Decision.NoOp }
+            decide<Restock> { _, _ -> Decision.NoOp }
+            aggregateId<Stock>("product_id") { it.productId }
+            aggregateId<Restock> { it.productId }
+        }
+        named.idPropertyOf(Stock::class.java).assert().isEqualTo("product_id")
+        named.idPropertyOf(Restock::class.java).assert().isNull()
+        named.idPropertyOf(Note::class.java).assert().isNull()
+
+        assertThrownBy<IllegalArgumentException> {
+            aggregate<Product>("test", "product") {
+                initial { Product(it.id) }
+                decide<Restock> { _, _ -> Decision.NoOp }
+                aggregateId<Restock>("   ") { it.productId }
+            }
+        }.hasMessageContaining("blank aggregate id property")
+
+        assertThrownBy<IllegalArgumentException> {
+            AggregateModel(
+                type = AggregateType("test", "product"),
+                stateType = Product::class.java,
+                initial = { Product(it.id) },
+                deciders = mapOf(
+                    Restock::class.java to DecideFunction.Sync(Creation.NONE, false, null) { _, _ -> Decision.NoOp },
+                ),
+                evolvers = emptyMap(),
+                eventTypes = emptyList(),
+                commandTypes = listOf(CommandType("test.product.Restock", Restock::class.java)),
+                idProperties = mapOf(Restock::class.java to "productId"),
+            )
+        }.hasMessageContaining("without reading their aggregate ids")
+
+        assertThrownBy<IllegalArgumentException> {
+            AggregateModel(
+                type = AggregateType("test", "product"),
+                stateType = Product::class.java,
+                initial = { Product(it.id) },
+                deciders = mapOf(
+                    Restock::class.java to DecideFunction.Sync(Creation.NONE, false, null) { _, _ -> Decision.NoOp },
+                ),
+                evolvers = emptyMap(),
+                eventTypes = emptyList(),
+                commandTypes = listOf(CommandType("test.product.Restock", Restock::class.java)),
+                aggregateIds = mapOf(Restock::class.java to { (it as Restock).productId }),
+                idProperties = mapOf(Restock::class.java to " "),
+            )
+        }.hasMessageContaining("blank aggregate id property")
+    }
+
+    @Test
     fun `a scheduled command whose body names another aggregate than its target is the decide function's misuse`() =
         runTest {
             val names = object : CommandTypes {

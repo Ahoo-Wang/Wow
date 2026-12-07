@@ -518,4 +518,78 @@ class ManifestCheckTest {
         }
         ManifestCheck.differences(manifest, listOf(sourcing)).assert().isEmpty()
     }
+
+    @Test
+    fun `duplicate access attribute names in the Manifest are reported without dropping the first entry (#7861)`() {
+        val declaring = account {
+            access(AccessAttribute.single("regionCode", String::class.java)) { "east" }
+        }
+        val duplicated = changed { aggregate ->
+            aggregate.copyWith(
+                access = listOf(
+                    AccessAttributeManifest("regionCode", AccessAttributeManifest.Type.INTEGER),
+                    AccessAttributeManifest("regioncode", AccessAttributeManifest.Type.STRING),
+                ),
+            )
+        }
+        ManifestCheck.differences(duplicated, listOf(declaring)).assert().containsExactly(
+            "access attribute regioncode of bank.account is listed more than once in the Manifest",
+            "access attribute regionCode of bank.account holds one INTEGER value in the Manifest, one STRING value in the model",
+        )
+    }
+
+    @Test
+    fun `a command's id property name is compared with the model's named property or class properties (#7861)`() {
+        val named = account {
+            decide<Transfer> { _, _ -> Decision.NoOp }
+            aggregateId<Transfer>("account") { it.account }
+        }
+        val unnamed = account {
+            decide<Transfer> { _, _ -> Decision.NoOp }
+            aggregateId<Transfer> { it.account }
+        }
+        fun listing(idProperty: String) = changed { aggregate ->
+            aggregate.copyWith(
+                commands = aggregate.commands +
+                    CommandManifest("Transfer", schema = Manifest.schemaRef("Transfer"), idProperty = idProperty),
+            )
+        }
+        ManifestCheck.differences(listing("account"), listOf(named)).assert().isEmpty()
+        ManifestCheck.differences(listing("other"), listOf(named)).assert().containsExactly(
+            "command bank.account.Transfer names the id property other in the Manifest, account in the model",
+        )
+        ManifestCheck.differences(listing("account"), listOf(unnamed)).assert().isEmpty()
+        ManifestCheck.differences(listing("ghost"), listOf(unnamed)).assert().containsExactly(
+            "command bank.account.Transfer names the id property ghost in the Manifest, " +
+                "which ${Transfer::class.java.name} does not declare",
+        )
+    }
+
+    @Test
+    fun `a system command marked internal in the Manifest is refused on both aggregate and context (#7861)`() {
+        val internalSystem = manifest.copyWith(
+            contexts = manifest.contexts.map { context ->
+                context.copyWith(
+                    aggregates = context.aggregates.map { aggregate ->
+                        aggregate.copyWith(
+                            commands = aggregate.commands.map { command ->
+                                if (command.name == Lifecycle.DELETE_AGGREGATE) {
+                                    command.copyWith(internal = true)
+                                } else {
+                                    command
+                                }
+                            },
+                        )
+                    },
+                    commands = SystemCommands.jobs(context.name).mapIndexed { i, cmd ->
+                        if (i == 0) cmd.copyWith(internal = true) else cmd
+                    },
+                )
+            },
+        )
+        ManifestCheck.differences(internalSystem, listOf(accountModel("bank"))).assert().containsExactly(
+            "system command ${Lifecycle.DELETE_AGGREGATE} of bank.account is internal in the Manifest, which no system command is",
+            "system command ${SystemCommands.JOBS.first()} of context bank is internal in the Manifest, which no system command is",
+        )
+    }
 }

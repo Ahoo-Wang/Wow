@@ -411,16 +411,25 @@ object ManifestTree {
 
     /**
      * The access attributes of the aggregate [node], none when it lists none; null when the type of one is unknown to
-     * this reader. A name that breaks [AccessAttributeName] fails.
+     * this reader. A name that breaks [AccessAttributeName] or appears more than once (ignoring case) fails.
      */
-    private fun readAccess(node: Node): List<AccessAttributeManifest>? = node.objects("access").map { attribute ->
-        val name = attribute.string("name")
-        AccessAttributeName.problem(name)?.let { throw IllegalArgumentException(it) }
-        AccessAttributeManifest(
-            name,
-            attribute.enum("type", AccessAttributeManifest.Type.entries) ?: return null,
-            attribute.booleanOrNull("multiple") ?: false,
-        )
+    private fun readAccess(node: Node): List<AccessAttributeManifest>? {
+        val raw = node.objects("access")
+        val seen = HashSet<String>()
+        raw.forEach { attribute ->
+            val name = attribute.string("name")
+            AccessAttributeName.problem(name)?.let { throw IllegalArgumentException(it) }
+            require(seen.add(name.lowercase())) {
+                "aggregate ${node.string("name")} lists access attribute $name more than once (ignoring case)."
+            }
+        }
+        return raw.map { attribute ->
+            AccessAttributeManifest(
+                attribute.string("name"),
+                attribute.enum("type", AccessAttributeManifest.Type.entries) ?: return null,
+                attribute.booleanOrNull("multiple") ?: false,
+            )
+        }
     }
 
     /** A subscription's `retry`, each list read only when it is written. */

@@ -117,7 +117,7 @@ internal object ModelSource {
             appendLine("        occurredAt<${command.command}> { it.`${occurred.property}` }")
         }
         command.aggregateId?.let { id ->
-            appendLine("        aggregateId<${command.command}> { it.`${id.property}` }")
+            appendLine("        aggregateId<${command.command}>(\"${escape(id.json)}\") { it.`${id.property}` }")
         }
     }
 
@@ -227,4 +227,6 @@ internal object ModelSource {
 
     private fun receiver(binding: AggregateBinding): String =
         if (binding.rootIsState) "state" else "${binding.root}(state)"
+
+    private fun escape(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
 }

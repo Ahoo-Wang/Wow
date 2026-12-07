@@ -89,6 +89,7 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
     private var accessRevision: Int = 1
     private val retired = ArrayList<String>()
     private val aggregateIds = LinkedHashMap<Class<*>, (Any) -> String?>()
+    private val idProperties = LinkedHashMap<Class<*>, String>()
     private val occurredAts = LinkedHashMap<Class<*>, (Any) -> Long?>()
     private val access = LinkedHashMap<AccessAttribute<*, *>, (S) -> Any?>()
 
@@ -190,6 +191,23 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
         require(aggregateIds.putIfAbsent(commandType, read) == null) {
             "$type reads the aggregate id of ${commandType.name} twice."
         }
+    }
+
+    /**
+     * Reads the id of the aggregate a command of type [C] acts on from the JSON property [property] of its body
+     * (`@AggregateId`): its request need not name its aggregate. [read] gives null for a creation that leaves it out,
+     * which then gets an id. [C] is a command this model decides.
+     */
+    inline fun <reified C : Any> aggregateId(property: String, noinline read: (C) -> String?) {
+        @Suppress("UNCHECKED_CAST")
+        addAggregateId(C::class.java, property, read as (Any) -> String?)
+    }
+
+    /** Reads the aggregate id of a command of [commandType] from the JSON property [property]; see the reified overload. */
+    fun addAggregateId(commandType: Class<*>, property: String, read: (Any) -> String?) {
+        require(property.isNotBlank()) { "$type names a blank aggregate id property for ${commandType.name}." }
+        addAggregateId(commandType, read)
+        idProperties[commandType] = property
     }
 
     /**
@@ -511,6 +529,7 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
         access = access.toMap(),
         occurredAts = occurredAts.toMap(),
         accessRevision = accessRevision,
+        idProperties = idProperties.toMap(),
     )
 
     /**

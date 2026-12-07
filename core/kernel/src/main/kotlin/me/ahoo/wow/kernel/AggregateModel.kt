@@ -197,6 +197,8 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
      */
     private val occurredAts: Map<Class<*>, (Any) -> Long?> = emptyMap(),
     val accessRevision: Int = 1,
+    /** The JSON property name from which each command in [aggregateIds] reads its aggregate id, when known. */
+    private val idProperties: Map<Class<*>, String> = emptyMap(),
 ) {
     /** The stored names of the events this aggregate retired: their records are skipped. */
     val retiredEvents: Set<String> = retiredEvents.toSet()
@@ -335,6 +337,11 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
         require(undecided.isEmpty()) {
             "$type reads the aggregate id of ${undecided.map { it.name }} from their bodies, which it decides none of."
         }
+        val unownedProperties = idProperties.keys - aggregateIds.keys
+        require(unownedProperties.isEmpty()) {
+            "$type names id properties for ${unownedProperties.map { it.name }} without reading their aggregate ids."
+        }
+        require(idProperties.values.all { it.isNotBlank() }) { "$type names a blank aggregate id property." }
         occurredAts.keys.forEach { commandClass ->
             val creation = this.deciders[commandClass]?.creation
             require(creation == Creation.REQUIRED) {
@@ -376,6 +383,13 @@ class AggregateModel<S : Any> @InternalWowApi constructor(
     /** Whether a command of [commandType] holds the id of its aggregate in its body (`@AggregateId`). */
     @InternalWowApi
     fun idFromBody(commandType: Class<*>): Boolean = commandType in aggregateIds
+
+    /**
+     * The JSON property name from which [commandType] reads its aggregate id (`@AggregateId`), or null when the
+     * command does not read its id from its body or was registered without naming the property.
+     */
+    @InternalWowApi
+    fun idPropertyOf(commandType: Class<*>): String? = idProperties[commandType]
 
     /**
      * The id of the aggregate [command] acts on, as its body holds it (`@AggregateId`): null when its class holds none
