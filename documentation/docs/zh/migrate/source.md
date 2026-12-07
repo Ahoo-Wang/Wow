@@ -96,9 +96,9 @@ Error resolving plugin [id: 'com.google.devtools.ksp', version: '2.3.6']
 
 ```kotlin
 /**
- * Submits an order of [items]. The basket context sends it when its buyer checks out, with the order's id fixed by the
- * basket. The order belongs to the buyer: a saga's command carries the scope of the basket it is derived from, whose
- * owner is its buyer, and the order takes its owner from the command that creates it. An order has
+ * Submits an order of [items]. The basket context sends it when its buyer checks out, with no order id: the ordering
+ * numbers the order it creates. The order belongs to the buyer: a saga's command carries the scope of the basket it is
+ * derived from, whose owner is its buyer, and the order takes its owner from the command that creates it. An order has
  * items, each valid ([OrderItem]'s constraints): the gateway checks that before the order decides.
  */
 @CreateAggregate
