@@ -267,4 +267,38 @@ class CommandGatewayTest : CommandGatewayFixtures() {
         runCatching { ModelRegistry(listOf(model, model)) }.exceptionOrNull()
             .assert().isInstanceOf(IllegalArgumentException::class.java)
     }
+
+    @Test
+    fun `relaying commands to peers requires at least one wait coordinator (#8339)`(): Unit = runBlocking {
+        val emptyManifest = me.ahoo.wow.manifest.Manifest(service = me.ahoo.wow.manifest.ServiceInfo("relay"))
+        val peers = PeerCommands(me.ahoo.wow.runtime.contract.ContractDirectory.of(emptyManifest))
+        assertThrows<IllegalArgumentException> {
+            CommandGateway(ModelRegistry(emptyList()), emptyMap(), committed = CommittedRequests.NONE, peers = peers)
+        }.message.assert().contains("wait coordinator")
+
+        // Without peers, an empty gateway constructs cleanly and refuses commands as unhandled.
+        val empty = CommandGateway(ModelRegistry(emptyList()), emptyMap(), committed = CommittedRequests.NONE)
+        val unhandled = empty.execute(request(command = "OpenCart", body = "{}"))
+        unhandled.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+        unhandled.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
+
+        // A ServiceNode with no hosted models constructs cleanly and refuses commands as unhandled.
+        val node = me.ahoo.wow.runtime.node.ServiceNode(
+            service = "relay",
+            node = "n-1",
+            address = "127.0.0.1:9090",
+            models = emptyList(),
+            manifest = emptyManifest,
+            backends = { error("No context.") },
+            channel = me.ahoo.wow.runtime.cluster.LoopbackClusterChannel(),
+        )
+        node.start()
+        try {
+            val refused = node.gateway.execute(request(command = "OpenCart", body = "{}"))
+            refused.status.assert().isEqualTo(CommandResult.Status.REJECTED)
+            refused.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNHANDLED)
+        } finally {
+            node.stop()
+        }
+    }
 }

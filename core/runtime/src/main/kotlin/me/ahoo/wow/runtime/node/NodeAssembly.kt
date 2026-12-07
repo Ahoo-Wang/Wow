@@ -383,7 +383,7 @@ internal class NodeAssembly(
         tenants = admission.tenants,
         committed = CommittedRequests.of { type -> contexts[type.context]?.log },
         observer = observer,
-        peers = PeerCommands(contracts, sender),
+        peers = PeerCommands(contracts, sender).takeIf { contexts.isNotEmpty() },
         clock = clock,
         detachedContext = wiring.contextOf(Component.NODE, "gateway"),
         // Its ports may be up before it starts, the internal one first: nothing is admitted until the start (#7310).

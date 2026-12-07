@@ -31,7 +31,7 @@ import me.ahoo.wow.runtime.admission.AdmissionIdentity.headersOf
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.identityConflict
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.ownId
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
-import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.spi.json.BodyAggregateIds
 import me.ahoo.wow.spi.tenant.TenantPolicy
 
@@ -40,12 +40,12 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  * command topic ([admitPeer]); [CommandGateway] admits it in place of its own aggregates' commands.
  */
 internal class PeerAdmission(
-    private val peers: PeerCommands?,
+    private val peers: PeerCommands,
     private val tenants: TenantPolicy,
     private val validators: List<CommandValidator>,
     private val authorizer: CommandAuthorizer,
     private val bodies: CommandBodies,
-    private val coordinators: Map<String, WaitCoordinator>,
+    private val waitOptions: WaitOptions,
 ) {
     /**
      * Admits [request] for an aggregate this node does not serve: one of a peer context
@@ -80,7 +80,7 @@ internal class PeerAdmission(
     @Suppress("CyclomaticComplexMethod", "LongMethod")
     internal suspend fun admitPeer(request: ServerCommandRequest, facts: Facts): Admission {
         val type = facts.type
-        val aggregate = peers?.aggregateOf(type)
+        val aggregate = peers.aggregateOf(type)
             ?: return facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, "No aggregate $type is served here.")
         val peer = peers.resolve(type, aggregate, request.command)
             ?: return facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, "$type has no command ${request.command}.")
@@ -184,7 +184,7 @@ internal class PeerAdmission(
             return facts.refuse(FrameworkCodes.COMMAND_INVALID, "${peer.name} is invalid.", violations = violations)
         }
         // 7. The command.
-        val options = coordinators.values.first().options
+        val options = waitOptions
         val wait = request.wait
         peerPlanProblem(type, wait)?.let { return facts.refuse(FrameworkCodes.WAIT_INVALID, it) }
         val plan = if (wait == null || wait.isDefault) {

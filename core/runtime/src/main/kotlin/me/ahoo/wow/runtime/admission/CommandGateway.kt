@@ -198,11 +198,11 @@ class CommandGateway @InternalWowApi constructor(
     private val bodies = CommandBodies(mapper)
 
     private val coordinators: Map<String, WaitCoordinator> = coordinators.toMap()
+    private val peerCoordinator: WaitCoordinator? = this.coordinators.values.firstOrNull()
     private val detached = CoroutineScope(SupervisorJob() + detachedContext)
 
-    /** The admission of a peer context's command, sent to its command topic. */
-    private val peerAdmission =
-        PeerAdmission(peers, tenants, validators, this.authorizer, bodies, this.coordinators)
+    /** The admission of a peer context's command, sent to its command topic; null when no peers are configured. */
+    private val peerAdmission: PeerAdmission?
 
     /** Step 5: the transformers, and the command each makes of the one a request names. */
     private val transformations = Transformations(registry, transformers, tenants, this.authorizer)
@@ -216,6 +216,12 @@ class CommandGateway @InternalWowApi constructor(
     init {
         val missing = registry.contexts - this.coordinators.keys
         require(missing.isEmpty()) { "Contexts without a wait coordinator: $missing" }
+        require(peers == null || peerCoordinator != null) {
+            "Relaying commands to peers requires at least one wait coordinator."
+        }
+        peerAdmission = peers?.let {
+            PeerAdmission(it, tenants, validators, this.authorizer, bodies, peerCoordinator!!.options)
+        }
     }
 
     /**
@@ -294,7 +300,7 @@ class CommandGateway @InternalWowApi constructor(
             coordinators.getValue(it.command.ref.type.context).accept(it.model, it.command, detached)
         }
         is Admission.Relayed -> admission.takeIf { it.command.wait.isAcceptedOnly }?.let { (command, function, relay) ->
-            coordinators.values.first().acceptRelayed(command, function, relay)
+            peerCoordinator!!.acceptRelayed(command, function, relay)
         }
     }
 
@@ -327,7 +333,7 @@ class CommandGateway @InternalWowApi constructor(
         trace: CoroutineContext,
         emit: suspend (CommandResult) -> Unit,
     ) {
-        val coordinator = coordinators.values.first()
+        val coordinator = peerCoordinator!!
         val (command, function, relay) = admission
         when {
             streaming -> {
@@ -450,7 +456,8 @@ class CommandGateway @InternalWowApi constructor(
     private suspend fun admit(request: ServerCommandRequest, facts: Facts): Admission {
         gate.refusalOf(facts)?.let { return it }
         // 1. The command type.
-        val model = registry.find(facts.type) ?: return peerAdmission.admitPeer(request, facts)
+        val model = registry.find(facts.type) ?: return peerAdmission?.admitPeer(request, facts)
+            ?: facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, "No aggregate ${facts.type} is served here.")
         val unhandled = "${facts.type} has no command ${request.command}."
         val commandType = model.resolve(facts.type, request.command)
             ?: return facts.refuse(FrameworkCodes.COMMAND_UNHANDLED, unhandled)
