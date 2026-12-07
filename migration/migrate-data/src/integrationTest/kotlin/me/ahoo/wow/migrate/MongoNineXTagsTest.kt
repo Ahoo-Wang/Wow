@@ -104,6 +104,16 @@ class MongoNineXTagsTest {
         // At version 1, as the walk in memory finds an instance by its first stream.
         stream("integer-tags", "integer-order", 1, tagsEvent("e-i", integerTags))
             .replace("example-service", "integer-service"),
+        // Mixed-type equivalents and non-scalar values for MULTIPLE parity (#7971).
+        stream(
+            "mixed-tags",
+            "mixed-order",
+            1,
+            tagsEvent(
+                "e-m",
+                """{"intStr":[3,"3"],"longStr":[3,"3"],"boolStr":[true,"true"],"dateStr":[${DATE.time},"${DATE.time}"],"dblMatch":[3.0,"3.0"],"dblDiff":[3.0,"3"],"sameObj":[{"k":1},{"k":1}],"diffObj":[{"k":1},{"k":2}],"sameArr":[[1,2],[1,2]]}""",
+            ),
+        ).replace("example-service", "mixed-service"),
     )
 
     private val snapshotTexts = listOf(
@@ -111,6 +121,10 @@ class MongoNineXTagsTest {
         snapshot("z-tagged", """{"channel":["app"],"region":null}"""),
         snapshot("other-order", """{"region":["south","north"]}""").replace("example-service", "other-service"),
         snapshot("integer-order", integerTags).replace("example-service", "integer-service"),
+        snapshot(
+            "mixed-order",
+            """{"intStr":[3,"3"],"longStr":[3,"3"],"boolStr":[true,"true"],"dateStr":[${DATE.time},"${DATE.time}"],"dblMatch":[3.0,"3.0"],"dblDiff":[3.0,"3"],"sameObj":[{"k":1},{"k":1}],"diffObj":[{"k":1},{"k":2}],"sameArr":[[1,2],[1,2]]}""",
+        ).replace("example-service", "mixed-service"),
     )
 
     init {
@@ -123,6 +137,16 @@ class MongoNineXTagsTest {
             .updateOne(Filters.eq("_id", "integer-tags"), bson("body.0.body.tags"))
         database.getCollection("order${MongoNineXSnapshotSource.SUFFIX}")
             .updateOne(Filters.eq("_id", "integer-order"), bson("tags"))
+        fun mixedBson(path: String) = Updates.combine(
+            Updates.set("$path.longStr", listOf(3L, "3")),
+            Updates.set("$path.dateStr", listOf(DATE, DATE.time.toString())),
+            Updates.set("$path.dblMatch", listOf(3.0, "3.0")),
+            Updates.set("$path.dblDiff", listOf(3.0, "3")),
+        )
+        database.getCollection("order${MongoNineXEventSource.SUFFIX}")
+            .updateOne(Filters.eq("_id", "mixed-tags"), mixedBson("body.0.body.tags"))
+        database.getCollection("order${MongoNineXSnapshotSource.SUFFIX}")
+            .updateOne(Filters.eq("_id", "mixed-order"), mixedBson("tags"))
     }
 
     /** The same store in memory, whose tags the sources' own walk counts. */
@@ -201,6 +225,46 @@ class MongoNineXTagsTest {
         snapshots.tagSamples(order, "channel", TagValueProblem.NOT_BOOLEAN, 1).assert().containsExactly("tagged-order")
         streams.tagSamples(order, "a.b", TagValueProblem.MULTIPLE, 3).assert().isEmpty()
         snapshots.tagSamples(order, "\$a", TagValueProblem.MULTIPLE, 3).assert().isEmpty()
+        // Filtered event sampling matches the walk (including missing revision defaulting to 0.0.1).
+        val notedOnly = setOf(NineXEventType("order_noted", NineXStream.DEFAULT_REVISION))
+        streams.tagSamples(order, "level", TagValueProblem.NOT_BOOLEAN, 3, events = notedOnly).assert()
+            .containsExactly("tags-1")
+        inMemoryStreams.tagSamples(order, "level", TagValueProblem.NOT_BOOLEAN, 3, events = notedOnly).assert()
+            .containsExactly("tags-1")
+        val tagsV2Only = setOf(NineXEventType(MapDrafter.TAGS_EVENT, "0.0.2"))
+        streams.tagSamples(order, "level", TagValueProblem.NOT_BOOLEAN, 3, events = tagsV2Only).assert()
+            .containsExactly("tags-6")
+        inMemoryStreams.tagSamples(order, "level", TagValueProblem.NOT_BOOLEAN, 3, events = tagsV2Only).assert()
+            .containsExactly("tags-6")
+        streams.tagSamples(order, "level", TagValueProblem.NOT_BOOLEAN, 3, events = emptySet()).assert().isEmpty()
+    }
+
+    @Test
+    fun `MULTIPLE compares normalized strings as the walk does and handles non-scalar values without failing (#7971)`() {
+        val mixedOrder = NineXAggregate("mixed-service", "order")
+        val mongoStreamTags = streams.tags(mixedOrder)
+        val walkStreamTags = inMemoryStreams.tags(mixedOrder)
+        mongoStreamTags.assert().isEqualTo(walkStreamTags)
+        mongoStreamTags.applied.mapValues { it.value.multiple }.assert().isEqualTo(
+            mapOf(
+                "intStr" to 0L,
+                "longStr" to 0L,
+                "boolStr" to 0L,
+                "dateStr" to 0L,
+                "dblMatch" to 0L,
+                "dblDiff" to 1L,
+                "sameObj" to 0L,
+                "diffObj" to 1L,
+                "sameArr" to 0L,
+            ),
+        )
+        val mongoSnapshotTags = snapshots.tags(mixedOrder)
+        mongoSnapshotTags.assert().isEqualTo(inMemorySnapshots.tags(mixedOrder))
+        streams.tagSamples(mixedOrder, "intStr", TagValueProblem.MULTIPLE, 3).assert().isEmpty()
+        streams.tagSamples(mixedOrder, "dblDiff", TagValueProblem.MULTIPLE, 3).assert().containsExactly("mixed-tags")
+        streams.tagSamples(mixedOrder, "diffObj", TagValueProblem.MULTIPLE, 3).assert().containsExactly("mixed-tags")
+        snapshots.tagSamples(mixedOrder, "intStr", TagValueProblem.MULTIPLE, 3).assert().isEmpty()
+        snapshots.tagSamples(mixedOrder, "diffObj", TagValueProblem.MULTIPLE, 3).assert().containsExactly("mixed-order")
     }
 
     private companion object {

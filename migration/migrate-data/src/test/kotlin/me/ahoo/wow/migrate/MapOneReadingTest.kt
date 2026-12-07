@@ -379,6 +379,18 @@ internal class MapOneReadingTest {
                 listOf("conversion: converted"),
             ),
             row(
+                "the check and the conversion: an event of the user's holding tags, mapped plainly without \"tags\": true (#7971)",
+                {
+                    Tagging.checkedAndConverted(
+                        """{"cost_center": ["42"], "meta": {"by": "x"}}""",
+                        Tagging.NOTED,
+                        retagged = true,
+                        change = Tagging.noted(EventMapping(Tagging.NOTED, to = "OrderTagged")),
+                    )
+                },
+                listOf("conversion: converted"),
+            ),
+            row(
                 "the check and the conversion: an event holding tags that the map does not name",
                 { Tagging.checkedAndConverted("""{"region": ["east"]}""", Tagging.NOTED, retagged = true) { this } },
                 listOf(

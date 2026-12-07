@@ -109,6 +109,27 @@ internal class NineXNonFiniteNumbersTest : MigrateDataFixtures() {
         }
     }
 
+    @Test
+    fun `non-finite BSON doubles import as JSON strings and rollback export writes them back as BSON strings (#8147)`() {
+        val reverter = StreamReverter(NineXExample.plan) { _, _ -> listOf("0.0.1") }
+        listOf(
+            Double.NaN to "NaN",
+            Double.POSITIVE_INFINITY to "Infinity",
+            Double.NEGATIVE_INFINITY to "-Infinity",
+        ).forEach { (doubleValue, expectedText) ->
+            val document = Document.parse(NineXExample.resource(NineXExample.ORDER_STREAMS[PAID_VERSION - 1]))
+            document["id"] = "${document.getString("id")}-$INSTANCE"
+            document["aggregateId"] = INSTANCE
+            document.getList("body", Document::class.java).single().get("body", Document::class.java)["amount"] =
+                doubleValue
+            val imported = StreamConverter(NineXExample.plan).convert(NineXStream.parse(NineXBson.toNode(document)))
+            imported.events.single().body.assert().isEqualTo("""{"amount":"$expectedText","paid":true}""")
+            val reverted = reverter.revert(imported)
+            val bsonAmount = NineXBson.bsonOf(reverted.events.single().body.get("amount"))
+            bsonAmount.assert().isEqualTo(expectedText)
+        }
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
     fun `check --decode names an event a BigDecimal field refuses, and passes one it reads`(row: Row) {

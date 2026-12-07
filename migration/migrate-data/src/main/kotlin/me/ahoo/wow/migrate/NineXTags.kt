@@ -111,9 +111,26 @@ internal data class NineXTags(
     val applied: Map<String, TagValueStats> = emptyMap(),
     val events: Map<NineXEventType, Long> = emptyMap(),
     val snapshots: Map<String, TagValueStats> = emptyMap(),
+    val appliedByEvent: Map<NineXEventType, Map<String, TagValueStats>> = emptyMap(),
 ) {
+    /**
+     * The applied tag keys counted across events matching [include]; falls back to [applied] when per-event counts
+     * were not recorded.
+     */
+    fun appliedOf(include: (NineXEventType) -> Boolean): Map<String, TagValueStats> =
+        if (appliedByEvent.isEmpty()) applied else mergeApplied(appliedByEvent.filterKeys(include))
+
     companion object {
         val NONE = NineXTags()
+
+        /** Merges per-event applied tag counts into one map by tag key. */
+        fun mergeApplied(byEvent: Map<NineXEventType, Map<String, TagValueStats>>): Map<String, TagValueStats> {
+            val merged = LinkedHashMap<String, TagValueStats>()
+            byEvent.values.forEach { keys ->
+                keys.forEach { (key, stats) -> merged.merge(key, stats, TagValueStats::plus) }
+            }
+            return merged
+        }
 
         /** The tags of one 9.x payload, or of a snapshot: the `tags` object, its values as strings; null without one. */
         fun of(tags: JsonNode?): Map<String, List<String>>? {
@@ -233,9 +250,15 @@ internal interface TagReader {
 
     /**
      * A few ids of [aggregate]'s records whose values of [key] hold [problem]: its instances' snapshots when
-     * [fromSnapshots], its streams otherwise.
+     * [fromSnapshots], its streams otherwise (restricted to [events] when non-null).
      */
-    fun samples(aggregate: NineXAggregate, key: String, problem: TagValueProblem, fromSnapshots: Boolean): List<String>
+    fun samples(
+        aggregate: NineXAggregate,
+        key: String,
+        problem: TagValueProblem,
+        fromSnapshots: Boolean,
+        events: Set<NineXEventType>? = null,
+    ): List<String>
 
     companion object {
         /** The ids a problem names at most. */
@@ -245,8 +268,13 @@ internal interface TagReader {
         val NONE: TagReader = object : TagReader {
             override fun tags(aggregate: NineXAggregate): NineXTags = NineXTags.NONE
 
-            override fun samples(aggregate: NineXAggregate, key: String, problem: TagValueProblem, fromSnapshots: Boolean) =
-                emptyList<String>()
+            override fun samples(
+                aggregate: NineXAggregate,
+                key: String,
+                problem: TagValueProblem,
+                fromSnapshots: Boolean,
+                events: Set<NineXEventType>?,
+            ) = emptyList<String>()
         }
 
         /** The tags of the 9.x store whose streams [streams] and whose snapshots [snapshots] read. */
@@ -254,12 +282,17 @@ internal interface TagReader {
             override fun tags(aggregate: NineXAggregate): NineXTags =
                 streams.tags(aggregate).copy(snapshots = snapshots.tags(aggregate))
 
-            override fun samples(aggregate: NineXAggregate, key: String, problem: TagValueProblem, fromSnapshots: Boolean) =
-                if (fromSnapshots) {
-                    snapshots.tagSamples(aggregate, key, problem, SAMPLES)
-                } else {
-                    streams.tagSamples(aggregate, key, problem, SAMPLES)
-                }
+            override fun samples(
+                aggregate: NineXAggregate,
+                key: String,
+                problem: TagValueProblem,
+                fromSnapshots: Boolean,
+                events: Set<NineXEventType>?,
+            ) = if (fromSnapshots) {
+                snapshots.tagSamples(aggregate, key, problem, SAMPLES)
+            } else {
+                streams.tagSamples(aggregate, key, problem, SAMPLES, events)
+            }
         }
     }
 }
