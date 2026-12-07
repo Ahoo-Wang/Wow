@@ -436,7 +436,7 @@ internal class HttpTransport(
             if (except.isNotEmpty()) return targets
             checkUse(endpoints.reaches(context, mode.port)) {
                 "No URL calls context $context on its ${mode.port.name.lowercase()} port: set " +
-                    "wow.peers.$context.${if (mode.port == Port.PUBLIC) "public-url" else "url"}, " +
+                    "${peerContextKey(context)}.${if (mode.port == Port.PUBLIC) "public-url" else "url"}, " +
                     "or give the client an EndpointResolver that finds it."
             }
             return targets
