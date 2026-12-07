@@ -109,14 +109,20 @@ object PositiveRules {
                 LOGGING
             ),
         ),
-        // The typed clients on the JDK's HttpClient (decisions D257, D259): no Spring, Reactor, server or edge. The
-        // runtime, kernel and query packages it reads today narrow with R5.C-5's second step.
+        // The typed clients on the JDK's HttpClient: Wow's contracts and ports only, no kernel, runtime, query engine,
+        // Spring, Reactor, server or other edge.
         ImportAllowList(
-            "wow-client imports only Wow's contracts and core, coroutines, Jackson and logging",
+            "wow-client imports only Wow's contracts and ports, coroutines, Jackson and logging",
             listOf(CLIENT.dir),
             listOf(
-                "$WOW.api", "$WOW.spi", "$WOW.kernel", "$WOW.manifest", "$WOW.query", "$WOW.runtime",
-                "$WOW.client", COROUTINES, JACKSON, JACKSON_ANNOTATIONS, LOGGING
+                "$WOW.api",
+                "$WOW.spi",
+                "$WOW.manifest",
+                "$WOW.client",
+                COROUTINES,
+                JACKSON,
+                JACKSON_ANNOTATIONS,
+                LOGGING,
             ),
         ),
     )
@@ -199,11 +205,17 @@ object PositiveRules {
 
     /**
      * Where Wow 10's configuration files live: the modules, the examples, the platform services, the end-to-end
-     * benchmark's server and the migration rehearsal's host; not the 9.x inputs of the Skills' evaluations, nor the Axon
-     * benchmark, which is no Wow application.
+     * benchmark's servers and the migration rehearsal's host; not the 9.x inputs of the Skills' evaluations, nor the
+     * Axon benchmark, which is no Wow application.
      */
-    val CONFIG_DIRS: List<String> =
-        MODULES.map { it.dir } + listOf("examples", "platform", "test/benchmarks/server", "test/migration-rehearsal")
+    val CONFIG_DIRS: List<String> = MODULES.map { it.dir } + listOf(
+        "examples",
+        "platform",
+        "test/benchmarks/server",
+        "test/benchmarks/search-server",
+        "test/benchmarks/subscriptions-server",
+        "test/migration-rehearsal",
+    )
 
     private fun relaxed(key: String): String = key.lowercase().replace("-", "").replace("_", "")
 

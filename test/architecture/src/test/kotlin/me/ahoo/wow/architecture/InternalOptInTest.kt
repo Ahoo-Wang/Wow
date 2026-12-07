@@ -95,6 +95,23 @@ class InternalOptInTest {
         )
     }
 
+    @Test
+    fun `user projects should include every platform domain and catch opt-ins in analytics-catalog-domain`(
+        @TempDir root: File,
+    ) {
+        val platformDomains = ArchitectureRules.PLATFORM_MODULES.filter { it.name.endsWith("-domain") }
+        InternalOptInRules.USER_PROJECTS.assert().containsAll(platformDomains)
+        val domain = ArchitectureRules.ANALYTICS_CATALOG_DOMAIN.dir
+        root.writeSource(
+            domain,
+            "me/ahoo/wow/analytics/catalog/domain/Bad.kt",
+            "package me.ahoo.wow.analytics.catalog.domain\n\n@OptIn(InternalWowApi::class)\nfun bad() = Unit\n",
+        )
+        InternalOptInRules.internalOptIns(root).assert().containsExactly(
+            "$domain/src/main/kotlin/me/ahoo/wow/analytics/catalog/domain/Bad.kt:3: @OptIn(InternalWowApi::class)",
+        )
+    }
+
     private companion object {
         const val REPOSITORY_ROOT = "wow-test.repository.root"
         private const val CATALOG = "platform/analytics/catalog/server/src/main/kotlin/me/ahoo/wow/analytics/catalog/server/" +

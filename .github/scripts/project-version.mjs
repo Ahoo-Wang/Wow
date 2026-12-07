@@ -32,6 +32,7 @@ export const CHARTS = ['deploy/helm/wow-service/Chart.yaml'];
 const CHART_FIELD = /^(version|appVersion):[ \t]*(\S+)[ \t]*$/gm;
 
 const VERSION = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
+const NUMERIC_IDENTIFIER = /^\d+$/;
 
 /** Parses `x.y.z` or `x.y.z-pre`, with an optional leading `v`. */
 export function parseVersion(text) {
@@ -46,21 +47,38 @@ export function parseVersion(text) {
   };
 }
 
-/** Orders two parsed versions; a prerelease sorts before its release. */
+/** Compares two SemVer 2.0.0 pre-release strings (§11.4); `undefined` (release) sorts last. */
+function comparePrerelease(a, b) {
+  if (a === b) return 0;
+  if (a === undefined) return 1;
+  if (b === undefined) return -1;
+  const aParts = a.split('.');
+  const bParts = b.split('.');
+  const limit = Math.min(aParts.length, bParts.length);
+  for (let i = 0; i < limit; i++) {
+    const left = aParts[i];
+    const right = bParts[i];
+    if (left === right) continue;
+    const leftNumeric = NUMERIC_IDENTIFIER.test(left);
+    const rightNumeric = NUMERIC_IDENTIFIER.test(right);
+    if (leftNumeric && rightNumeric) {
+      const diff = BigInt(left) - BigInt(right);
+      if (diff !== 0n) return diff < 0n ? -1 : 1;
+      continue;
+    }
+    if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
+    return left < right ? -1 : 1;
+  }
+  return aParts.length - bParts.length;
+}
+
+/** Orders two parsed versions per SemVer 2.0.0 §11; a prerelease sorts before its release. */
 export function compareVersions(a, b) {
   return (
     a.major - b.major ||
     a.minor - b.minor ||
     a.patch - b.patch ||
-    (a.prerelease === b.prerelease
-      ? 0
-      : a.prerelease === undefined
-        ? 1
-        : b.prerelease === undefined
-          ? -1
-          : a.prerelease < b.prerelease
-            ? -1
-            : 1)
+    comparePrerelease(a.prerelease, b.prerelease)
   );
 }
 

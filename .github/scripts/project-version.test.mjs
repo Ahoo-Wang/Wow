@@ -144,6 +144,55 @@ test('versions parse strictly and order with prereleases first', () => {
   ]);
 });
 
+test('prerelease identifiers follow SemVer 2.0.0 precedence', () => {
+  const ordered = [
+    '10.0.0-1',
+    '10.0.0-2',
+    '10.0.0-10',
+    '10.0.0-1a',
+    '10.0.0-alpha',
+    '10.0.0-alpha.1',
+    '10.0.0-alpha.2',
+    '10.0.0-alpha.10',
+    '10.0.0-alpha.beta',
+    '10.0.0-beta',
+    '10.0.0-beta.2',
+    '10.0.0-beta.10',
+    '10.0.0-beta.11',
+    '10.0.0-beta.11.1',
+    '10.0.0-rc.1',
+    '10.0.0',
+  ];
+  const shuffled = [...ordered].reverse();
+  const sorted = shuffled
+    .map(parseVersion)
+    .sort(compareVersions)
+    .map(
+      ({ major, minor, patch, prerelease }) =>
+        [major, minor, patch].join('.') + (prerelease ? `-${prerelease}` : ''),
+    );
+  assert.deepEqual(sorted, ordered);
+  assert.ok(
+    compareVersions(
+      parseVersion('10.0.0-beta.10'),
+      parseVersion('10.0.0-beta.2'),
+    ) > 0,
+  );
+  assert.ok(
+    compareVersions(
+      parseVersion('10.0.0-alpha.10'),
+      parseVersion('10.0.0-alpha.2'),
+    ) > 0,
+  );
+  assert.equal(
+    compareVersions(
+      parseVersion('10.0.0-beta.10'),
+      parseVersion('10.0.0-beta.10'),
+    ),
+    0,
+  );
+});
+
 test("a chart's version and appVersion follow the project's", () => {
   assert.deepEqual(
     chartVersions('name: x\nversion: 1.0.0\nappVersion: 1.0.0-beta.1\n'),
