@@ -161,6 +161,39 @@ class WowBindFailureAnalyzerTest {
         messagesOf(analysis.cause).forEach { it.assert().doesNotContain("s3cret") }
     }
 
+    @Test
+    fun `a bind failure without a bound property or nested cause should still analyze without leaking values`() {
+        val failingStart = object : BindHandler {
+            override fun <T : Any> onStart(
+                name: ConfigurationPropertyName,
+                target: Bindable<T>,
+                context: BindContext,
+            ): Bindable<T> = throw IllegalStateException("refused with s3cret")
+        }
+        val withoutProperty = assertThrows<BindException> {
+            Binder(MapConfigurationPropertySource(mapOf("wow.x.port" to "9")))
+                .bind("wow.x", Bindable.of(Validated::class.java), failingStart)
+        }
+        withoutProperty.property.assert().isNull()
+        val propertyless = WowBindFailureAnalyzer().analyze(withoutProperty)!!
+        propertyless.description.assert()
+            .contains("java.lang.IllegalStateException", "the value is not shown")
+            .doesNotContain("Property:", "s3cret")
+        messagesOf(propertyless.cause).forEach { it.assert().doesNotContain("s3cret") }
+
+        val ctor = BindException::class.java.declaredConstructors.single().apply { isAccessible = true }
+        val withoutCause = ctor.newInstance(
+            ConfigurationPropertyName.of("wow.x"),
+            Bindable.of(Int::class.java),
+            null,
+            null,
+        ) as BindException
+        val causeless = WowBindFailureAnalyzer().analyze(withoutCause)!!
+        causeless.description.assert()
+            .contains(BindException::class.java.name, "the value is not shown")
+            .doesNotContain("Property:")
+    }
+
     /** A bean a validator refuses: Spring Boot's analysis prints each rejected value; Wow's, those of a shown type. */
     @Test
     fun `a failed validation should name each field and show no value that may hold a credential`() {

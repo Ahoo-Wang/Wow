@@ -17,6 +17,8 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.decide.Misuse
@@ -43,12 +45,15 @@ import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.support.StaticListableBeanFactory
 import org.springframework.context.support.StaticApplicationContext
 import org.springframework.mock.env.MockEnvironment
+import java.io.IOException
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
+import java.nio.file.FileSystem
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.spi.FileSystemProvider
 import java.util.concurrent.atomic.AtomicInteger
 import javax.naming.NamingException
 import kotlin.io.path.writeBytes
@@ -476,6 +481,22 @@ class DnsPeerDiscoveryTest {
         }
         badUtf8Warnings.assert().hasSize(1)
         badUtf8Warnings.single().assert().contains(badUtf8.toString(), "MalformedInputException")
+
+        // An IOException with a null or blank message still warns cleanly with its exception type alone.
+        listOf(IOException(), IOException("   ")).forEach { failure ->
+            val provider = mockk<FileSystemProvider>()
+            every { provider.newByteChannel(any(), any(), *anyVararg()) } throws failure
+            val fs = mockk<FileSystem>()
+            every { fs.provider() } returns provider
+            val unreadablePath = mockk<Path>()
+            every { unreadablePath.fileSystem } returns fs
+            every { unreadablePath.toString() } returns "/var/run/secrets/namespace"
+            val warnings = warningsOf(DnsPeerDiscovery::class.java) {
+                DnsPeerDiscovery.namespaceOf(unreadablePath).assert().isNull()
+            }
+            warnings.assert().hasSize(1)
+            warnings.single().assert().contains("/var/run/secrets/namespace", "(IOException)")
+        }
     }
 
     private fun warningsOf(type: Class<*>, block: () -> Unit): List<String> {
