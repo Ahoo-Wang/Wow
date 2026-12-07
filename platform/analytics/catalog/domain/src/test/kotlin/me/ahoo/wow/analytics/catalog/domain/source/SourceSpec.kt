@@ -464,4 +464,164 @@ class SourceSpec {
         }
         whenCommand(ReviseSource("owner")) { expectState { approved.assert().isFalse() } }
     }
+
+    @Test
+    fun `a Wow source review should refuse widening masks or clearing strategies, and allow tightening masks`() =
+        spec(STATE_ID) {
+            val custom = FieldSensitivity("state.token", SensitivityLevel.DISPLAY, strategy = "com.example.TokenMask")
+            catalog.rows += stateRow(sensitive = listOf(PHONE, CARD, custom))
+            adopted()
+            // Widening keepPrefix or keepSuffix at the same level is refused.
+            whenCommand(ReviewSourceSensitivity(listOf(PHONE.copy(keepPrefix = 4)))) {
+                expectRejected(SourceRejections.LOOSENING)
+            }
+            whenCommand(ReviewSourceSensitivity(listOf(PHONE.copy(keepSuffix = 5)))) {
+                expectRejected(SourceRejections.LOOSENING)
+            }
+            whenCommand(ReviewSourceSensitivity(listOf(CARD.copy(keepPrefix = 15)))) {
+                expectRejected(SourceRejections.LOOSENING)
+            }
+            // Raising level while widening mask is refused too.
+            val raisedWider = PHONE.copy(level = SensitivityLevel.CONFIDENTIAL, keepPrefix = 6)
+            whenCommand(ReviewSourceSensitivity(listOf(raisedWider))) {
+                expectRejected(SourceRejections.LOOSENING)
+            }
+            // Clearing or switching a custom strategy is refused, even at the same or higher level.
+            whenCommand(ReviewSourceSensitivity(listOf(custom.copy(strategy = null)))) {
+                expectRejected(SourceRejections.LOOSENING)
+            }
+            whenCommand(ReviewSourceSensitivity(listOf(custom.copy(strategy = null, keepPrefix = 4)))) {
+                expectRejected(SourceRejections.LOOSENING)
+            }
+            whenCommand(ReviewSourceSensitivity(listOf(custom.copy(strategy = "com.example.OtherMask")))) {
+                expectRejected(SourceRejections.LOOSENING)
+            }
+            // Raising level while keeping the same strategy is tightening.
+            val tighterCustom = custom.copy(level = SensitivityLevel.CONFIDENTIAL)
+            whenCommand(ReviewSourceSensitivity(listOf(tighterCustom))) {
+                expectEvents(SourceSensitivityReviewed(listOf(tighterCustom)))
+            }
+            // Tightening keepPrefix/keepSuffix at the same level is allowed.
+            val narrowerPhone = PHONE.copy(keepPrefix = 2, keepSuffix = 2)
+            whenCommand(ReviewSourceSensitivity(listOf(narrowerPhone))) {
+                expectEvents(SourceSensitivityReviewed(listOf(narrowerPhone)))
+            }
+            // Adding a custom strategy (full mask in datasets) is tightening when keepPrefix/keepSuffix stay 0.
+            val strategyPhone =
+                FieldSensitivity(PHONE.path, SensitivityLevel.DISPLAY, strategy = "com.example.PhoneMask")
+            whenCommand(ReviewSourceSensitivity(listOf(strategyPhone))) {
+                expectEvents(SourceSensitivityReviewed(listOf(strategyPhone)))
+            }
+            // Tightening a previously unprotected path (absent or level = null) is allowed, then widening is refused.
+            val openNote = FieldSensitivity("state.note")
+            whenCommand(ReviewSourceSensitivity(listOf(openNote))) {
+                expectEvents(SourceSensitivityReviewed(listOf(openNote)))
+            }
+            val note = FieldSensitivity("state.note", SensitivityLevel.DISPLAY, keepPrefix = 2)
+            whenCommand(ReviewSourceSensitivity(listOf(note))) {
+                expectEvents(SourceSensitivityReviewed(listOf(note)))
+            }
+            whenCommand(ReviewSourceSensitivity(listOf(note.copy(keepPrefix = 3)))) {
+                expectRejected(SourceRejections.LOOSENING)
+            }
+        }
+
+    @Test
+    fun `a sync should adopt tighter masks at the same level and hold widened or cleared strategies pending`() =
+        spec(STATE_ID) {
+            val custom =
+                FieldSensitivity("state.token", SensitivityLevel.CONFIDENTIAL, strategy = "com.example.TokenMask")
+            catalog.rows += stateRow(sensitive = listOf(PHONE, CARD, custom))
+            adopted()
+            // Tightening a mask at the same level (3/4 -> 1/2) is adopted automatically, with nothing pending.
+            val tighterPhone = PHONE.copy(keepPrefix = 1, keepSuffix = 2)
+            catalog.rows += stateRow(
+                sensitive = listOf(tighterPhone, CARD, custom),
+                fingerprint = "tighter-mask",
+                writtenAt = "2026-10-19 11:00:00.000",
+            )
+            whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+                expectEventTypes(WowEnrichmentAdopted::class)
+                expectState {
+                    sensitivityOf(PHONE.path).assert().isEqualTo(tighterPhone)
+                    pending.assert().isEmpty()
+                }
+            }
+            // Widening a mask, incomparable mask, and clearing strategy all hold pending without widening held masks.
+            val widerCard = CARD.copy(keepSuffix = 4)
+            val mixedPhone = PHONE.copy(keepPrefix = 0, keepSuffix = 3)
+            val clearedCustom = custom.copy(strategy = null)
+            catalog.rows += stateRow(
+                sensitive = listOf(mixedPhone, widerCard, clearedCustom),
+                fingerprint = "widened-masks",
+                writtenAt = "2026-10-19 12:00:00.000",
+            )
+            whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+                expectEventTypes(WowEnrichmentAdopted::class)
+                expectState {
+                    sensitivityOf(CARD.path).assert().isEqualTo(CARD)
+                    sensitivityOf(PHONE.path).assert().isEqualTo(PHONE.copy(keepPrefix = 0, keepSuffix = 2))
+                    sensitivityOf(custom.path).assert().isEqualTo(custom)
+                    pending.assert().containsExactlyInAnyOrder(CARD.path, PHONE.path, custom.path)
+                }
+            }
+            // Another sync with the same widened claims keeps them pending.
+            catalog.rows += stateRow(
+                sensitive = listOf(mixedPhone, widerCard, clearedCustom),
+                fingerprint = "widened-masks-2",
+                writtenAt = "2026-10-19 12:30:00.000",
+            )
+            whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+                expectEventTypes(WowEnrichmentAdopted::class)
+                expectState {
+                    pending.assert().containsExactlyInAnyOrder(CARD.path, PHONE.path, custom.path)
+                }
+            }
+        }
+
+    @Test
+    fun `a sync should combine raised level with held mask, adopt added strategies, and apply approved masks`() =
+        spec(STATE_ID) {
+            val custom =
+                FieldSensitivity("state.token", SensitivityLevel.CONFIDENTIAL, strategy = "com.example.TokenMask")
+            catalog.rows += stateRow(sensitive = listOf(PHONE, CARD, custom))
+            adopted()
+            // Raising level while widening mask adopts the higher level without widening the mask, keeping pending.
+            val raisedWiderPhone = PHONE.copy(level = SensitivityLevel.CONFIDENTIAL, keepPrefix = 5, keepSuffix = 4)
+            val strategyCard = CARD.copy(strategy = "com.example.CardMask")
+            catalog.rows += stateRow(
+                sensitive = listOf(raisedWiderPhone, strategyCard, custom),
+                fingerprint = "raised-and-strategy",
+                writtenAt = "2026-10-19 13:00:00.000",
+            )
+            whenCommand(SyncSource(FakeCatalog.DATABASE, STATE)) {
+                expectEventTypes(WowEnrichmentAdopted::class)
+                expectState {
+                    sensitivityOf(PHONE.path).assert().isEqualTo(
+                        PHONE.copy(level = SensitivityLevel.CONFIDENTIAL, keepPrefix = 3, keepSuffix = 4),
+                    )
+                    sensitivityOf(CARD.path).assert().isEqualTo(strategyCard)
+                    pending.assert().containsExactly(PHONE.path)
+                }
+            }
+            // Approving the pending change applies the claimed mask.
+            whenCommand(ApproveSensitivityChange(listOf(PHONE.path))) {
+                expectEventTypes(SensitivityChangeApproved::class)
+                expectState {
+                    sensitivityOf(PHONE.path).assert().isEqualTo(raisedWiderPhone)
+                    pending.assert().isEmpty()
+                }
+            }
+            // A non-sensitive analyst review is raised when a Wow row claims protection.
+            val openState = FieldSensitivity("state")
+            val claimed = FieldSensitivity("state", SensitivityLevel.DISPLAY)
+            val (adopted, pendingKeys) = SourceSensitivity.adopt(
+                current = listOf(openState),
+                previous = emptyList(),
+                claimed = listOf(claimed),
+                pending = emptyList(),
+            )
+            adopted.assert().containsExactly(claimed)
+            pendingKeys.assert().isEmpty()
+        }
 }
