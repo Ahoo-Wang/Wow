@@ -165,7 +165,8 @@ class ServiceRouteOpenApiTest {
                 "401" to "$shared.401",
                 "403" to "$shared.403",
                 "406" to "$shared.406",
-                // The server's own refusals, met before any route (#7063).
+                // The server's own refusals, met before any route or on a stalled body (#7063, #7997).
+                "408" to "$shared.408",
                 "414" to "$shared.414",
                 "431" to "$shared.431",
                 // An unexpected failure, which the answer says nothing of (#7317).
@@ -180,6 +181,7 @@ class ServiceRouteOpenApiTest {
                 "401" to "$shared.401",
                 "403" to "$shared.403",
                 "406" to "$shared.406",
+                "408" to "$shared.408",
                 "409" to "#/components/responses/shop.route.open.409",
                 "414" to "$shared.414",
                 "431" to "$shared.431",
@@ -199,7 +201,7 @@ class ServiceRouteOpenApiTest {
     @Test
     fun `a framework code a route lists should be listed at its status`() {
         val lookup = refusals("lookup")
-        lookup.keys.assert().containsExactly("400", "401", "403", "404", "406", "409", "414", "431", "500")
+        lookup.keys.assert().containsExactly("400", "401", "403", "404", "406", "408", "409", "414", "431", "500")
         component(lookup.getValue("404"))["x-wow-error-codes"].assert().isEqualTo(listOf("wow.aggregate.not-found"))
         lookup.getValue("409").assert().isEqualTo("#/components/responses/shop.route.lookup.409")
     }
@@ -217,7 +219,7 @@ class ServiceRouteOpenApiTest {
             OpenApiOptions(errorStatuses = mapOf("wow.aggregate.not-found" to 410)),
         )
         responses("hold", configured).keys.assert()
-            .containsExactly("204", "400", "401", "403", "406", "410", "414", "431", "500")
+            .containsExactly("204", "400", "401", "403", "406", "408", "410", "414", "431", "500")
     }
 
     @Test

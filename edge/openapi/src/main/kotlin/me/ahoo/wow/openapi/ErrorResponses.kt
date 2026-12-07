@@ -150,12 +150,13 @@ internal class ErrorResponses(
     }
 
     /**
-     * The statuses without a Wow code a route answers: 406, the server's own 414 and 431, met before any route reads
-     * the request, 413 and 415 when it reads a [body], 415 when it is [typed], a `POST` taking `application/json`
-     * with no body too (#7331), and the 500 of an [unexpected] failure, which says nothing of its cause (#7317).
+     * The statuses without a Wow code a route answers: 406, the server's own 408, 414 and 431, met before any route
+     * reads the request (or while its body stalls, `wow.http.read-timeout`), 413 and 415 when it reads a [body], 415
+     * when it is [typed], a `POST` taking `application/json` with no body too (#7331), and the 500 of an [unexpected]
+     * failure, which says nothing of its cause (#7317).
      */
     private fun http(body: Boolean, typed: Boolean, unexpected: Boolean): List<Pair<Int, String>> =
-        listOf(NOT_ACCEPTABLE, URI_TOO_LONG, HEADERS_TOO_LARGE) +
+        listOf(NOT_ACCEPTABLE, REQUEST_TIMEOUT, URI_TOO_LONG, HEADERS_TOO_LARGE) +
             (if (body) listOf(CONTENT_TOO_LARGE) else emptyList()) +
             (if (body || typed) listOf(UNSUPPORTED_MEDIA_TYPE) else emptyList()) +
             (if (unexpected) listOf(UNEXPECTED) else emptyList())
@@ -349,6 +350,13 @@ internal class ErrorResponses(
 
         /** A route that answers no type the request accepts. */
         val NOT_ACCEPTABLE: Pair<Int, String> = 406 to "Not Acceptable: the route answers in none of the types Accept names."
+
+        /** A request body that stalled longer than the server's read timeout (`wow.http.read-timeout`) (#7997). */
+        val REQUEST_TIMEOUT: Pair<Int, String> = 408 to REQUEST_TIMEOUT_TEXT
+
+        private const val REQUEST_TIMEOUT_TEXT =
+            "Request Timeout: nothing of the request's body was read within the server's read timeout " +
+                "(`wow.http.read-timeout`)."
 
         /** A request line longer than the server takes (`server.netty.max-initial-line-length`), before any route. */
         val URI_TOO_LONG: Pair<Int, String> = 414 to "URI Too Long: the request line is longer than this server takes."
