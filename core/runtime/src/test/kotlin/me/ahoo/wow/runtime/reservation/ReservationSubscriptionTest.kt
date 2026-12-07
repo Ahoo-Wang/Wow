@@ -30,6 +30,7 @@ import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.eventually
@@ -371,18 +372,26 @@ class ReservationSubscriptionTest {
 
     @Test
     fun `a key taken after its pending reservation expired stays with whoever took it`(): Unit = runBlocking {
-        register("u-1", "ahoo")
+        register("u-1", "secret-ahoo@example.com")
         clock.now += (TTL * 2).inWholeMilliseconds
-        reservations.reserve(SCOPE, "ahoo", user("someone-else"), "hold", TTL).assert().isNotNull()
+        reservations.reserve(SCOPE, "secret-ahoo@example.com", user("someone-else"), "hold", TTL).assert().isNotNull()
 
-        runtime().start(setOf(0, 1))
-        eventually { lost.isNotEmpty() }
-        find("ahoo")!!.owner.assert().isEqualTo(user("someone-else"))
-        lost.toList().assert().isEqualTo(listOf("shop"))
-        ledger.isParked(
-            SubscriptionId(model.type.context, SystemSubscriptions.RESERVATION),
-            user("u-1")
-        ).assert().isFalse()
+        LoggedEvents.of<ReservationSubscription>().use { logged ->
+            runtime().start(setOf(0, 1))
+            eventually { lost.isNotEmpty() }
+            find("secret-ahoo@example.com")!!.owner.assert().isEqualTo(user("someone-else"))
+            lost.toList().assert().isEqualTo(listOf("shop"))
+            ledger.isParked(
+                SubscriptionId(model.type.context, SystemSubscriptions.RESERVATION),
+                user("u-1")
+            ).assert().isFalse()
+            // The error log names the scope's namespace and owner, never the reserved key value (#8125).
+            val message = logged.messages.single { "lost its key" in it }
+            message.assert()
+                .contains(NAMES)
+                .contains("someone-else")
+                .doesNotContain("secret-ahoo@example.com")
+        }
     }
 
     @Test

@@ -16,6 +16,10 @@ package me.ahoo.wow.spi.log
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.ReservationKey
+import me.ahoo.wow.spi.reservation.ReservationScope
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -62,5 +66,40 @@ class EventStreamRecordTest {
         assertThrows<IllegalArgumentException> { stream(emptyMap()) }.message.assert().contains("owner and space")
         assertThrows<IllegalArgumentException> { stream(mapOf("owner" to "alice")) }
         assertThrows<IllegalArgumentException> { stream(mapOf("space" to "s1")) }
+    }
+
+    @Test
+    fun `reserved key values and encoded transport bytes do not appear in text representations (#8125)`() {
+        val secretEmail = "alice.secret@example.com"
+        val secretOld = "old.secret@example.com"
+        val reserved = ReservationKey.of("email", secretEmail)
+        val released = ReservationKey.of("email", secretOld, system = true)
+        val scope = ReservationScope.of(ref, reserved)
+        val reservation = Reservation.of(scope, secretEmail, ref, expiresAt = null, version = 1)
+        val taken = ConfirmOutcome.Taken.of(reservation)
+        val transport = Transport.of(reservations = listOf(reserved), releases = listOf(released))
+        val encoded = TransportCodec.encode(transport)
+        val entry = LogEntry.of(LogPosition(0, 1L), stream(null), encoded)
+        val entryNoTransport = LogEntry.of(LogPosition(0, 1L), stream(null), null)
+        val append = Append.of(stream(null), encoded)
+        val appendNoTransport = Append.of(stream(null), null)
+
+        listOf(
+            reserved.toString(),
+            released.toString(),
+            reservation.toString(),
+            taken.toString(),
+            transport.toString(),
+        ).forEach { text ->
+            text.assert().contains("email").doesNotContain(secretEmail).doesNotContain(secretOld)
+        }
+        listOf(entry.toString(), append.toString()).forEach { text ->
+            text.assert()
+                .contains("${encoded.size} bytes")
+                .doesNotContain(secretEmail)
+                .doesNotContain(secretOld)
+        }
+        entryNoTransport.toString().assert().contains("transport=null")
+        appendNoTransport.toString().assert().contains("transport=null")
     }
 }

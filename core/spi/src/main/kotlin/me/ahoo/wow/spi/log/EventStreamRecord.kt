@@ -310,8 +310,9 @@ class LogEntry @InternalWowApi constructor(
 
     override fun hashCode(): Int = 31 * (31 * position.hashCode() + stream.hashCode()) + transport.contentHashCode()
 
+    // The transport bytes may hold reserved keys: print their size, never their decoded text (#8125).
     override fun toString(): String =
-        "LogEntry(position=$position, stream=$stream, transport=${transport?.decodeToString()})"
+        "LogEntry(position=$position, stream=$stream, transport=${transport?.let { "${it.size} bytes" }})"
 
     companion object {
         /** A LogEntry of the given fields; parameters added later come last, with a default. */

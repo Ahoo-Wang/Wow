@@ -76,7 +76,7 @@ class ReservationSubscription(
             val outcome = store.confirm(scope, key.key, owner, entry.version)
             if (outcome is ConfirmOutcome.Taken) {
                 logger.error {
-                    "${entry.ref}@${entry.version} reserved ${key.key} in $scope, which ${outcome.by.owner} took " +
+                    "${entry.ref}@${entry.version} reserved a key in $scope, which ${outcome.by.owner} took " +
                         "after its pending reservation expired: the committed fact lost its key."
                 }
                 observer.observed(ObservedEvent.ReservationLost(context))
