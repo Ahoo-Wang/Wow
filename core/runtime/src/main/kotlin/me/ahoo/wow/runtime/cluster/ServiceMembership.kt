@@ -19,12 +19,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -129,8 +131,10 @@ class ServiceMembership(
             // Undone, so that a start that fails leaves no record of a group it does not take part in.
             joined.remove(group)
             reads -= read
-            runCatching { if (joined.isEmpty()) leaveService() else heartbeat() }
-                .onFailure { failure.addSuppressed(it) }
+            withContext(NonCancellable) {
+                runCatching { if (joined.isEmpty()) leaveService() else heartbeat() }
+                    .onFailure { failure.addSuppressed(it) }
+            }
             throw failure
         }
         if (running == null) {
