@@ -26,6 +26,7 @@ import {
   type IssuePath,
   type RuntimeLimits,
   AggregationExpressionTypes,
+  AggregationFunctions,
   AggregationMetricTypes,
 } from '../model/index.js';
 import {
@@ -53,6 +54,10 @@ import {
   metricFormats,
   momentMetrics,
 } from './metricFormat.js';
+
+const NUMERIC_FUNCTIONS: ReadonlySet<unknown> = new Set(
+  Object.values(AggregationFunctions),
+);
 
 export function validateMetrics(
   config: AnalysisViewConfig,
@@ -210,6 +215,8 @@ function metricTypeIssues(
               fn: metric.function,
             }),
           );
+      } else if (!NUMERIC_FUNCTIONS.has(metric.function)) {
+        issues.push(issue('analysis.config.malformed', [...path, 'function']));
       }
       break;
     }
