@@ -252,9 +252,7 @@ internal object DatasetBinder {
                 val lineageRank = SourceSensitivity.rank(lineage.level)
                 if (givenRank < lineageRank) {
                     approvals += "$what is given ${given.level ?: "no protection"}, lower than its lineage's ${lineage.level}."
-                } else if (givenRank == lineageRank &&
-                    (given.keepPrefix > lineage.keepPrefix || given.keepSuffix > lineage.keepSuffix)
-                ) {
+                } else if (given.keepPrefix > lineage.keepPrefix || given.keepSuffix > lineage.keepSuffix) {
                     approvals += "$what keeps more characters (${given.keepPrefix}/${given.keepSuffix}) " +
                         "than its lineage's (${lineage.keepPrefix}/${lineage.keepSuffix})."
                 }
