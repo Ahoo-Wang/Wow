@@ -49,10 +49,14 @@ import kotlin.reflect.jvm.kotlinFunction
 internal object MapKeys {
     /** Whether Wow's JSON writes a key of [type] as text that names a value of it, not by its `toString`. */
     fun isText(type: Class<*>): Boolean = when {
+        type in UNKEYED_SCALARS -> false
         type in WireTypes.SCALARS || isKeyedByAuthor(type) -> true
         // A reference, which [ReferenceTypes] stops on as a key, with its own way out.
         StateJson.mapper.typeFactory.constructType(type).isReferenceType -> true
-        else -> ValueMember.of(type)?.let { isText(it.rawType) } ?: type.isEnum
+        else -> ValueMember.of(type)?.let { member ->
+            val declared = (member.kotlinType?.classifier as? KClass<*>)?.java ?: member.rawType
+            isText(declared)
+        } ?: type.isEnum
     }
 
     /** Whether [type] says how it is written as a key: a `@JsonKey` member, or its class's key serializer. */
@@ -119,21 +123,44 @@ internal object MapKeys {
     }
 
     /**
-     * Why a map keyed by [key], a class Wow's JSON writes by its `toString`, stops the generation, and the ways out
-     * open to its author: a `@JsonKey` member only for a class of the application.
+     * Why a map keyed by [key], a class Wow's JSON does not write as its value's text, stops the generation, and the
+     * ways out open to its author: a `@JsonKey` member only for a class of the application.
      */
     private fun why(key: Class<*>): String {
         val own = PLATFORM_PACKAGES.none { key.name.startsWith(it) }
         val keyed = if (own) "give ${key.simpleName} a @JsonKey member or " else "give "
-        return "which Wow's JSON writes as a key by its toString, having no key serializer of ${key.simpleName}, so a " +
-            "key may hold any of its values, which no schema describes and no mask reaches: key the map by a String, a " +
-            "number, an enumeration or a value type written as one, ${keyed}the property or the any-getter a key " +
-            "serializer (@JsonSerialize(keyUsing = …)), or hold the entries as a list of objects, the key a property."
+        val reason = when (key) {
+            kotlin.time.Duration::class.java ->
+                "which Wow's JSON writes as a key using Kotlin's internal raw encoding instead of ISO-8601 text"
+            in WireTypes.BOUNDS ->
+                "which Wow's JSON writes as a key unboxed to a signed primitive, corrupting values above the signed " +
+                    "maximum"
+            else ->
+                "which Wow's JSON writes as a key by its toString, having no key serializer of ${key.simpleName}, " +
+                    "so a key may hold any of its values, which no schema describes and no mask reaches"
+        }
+        return "$reason: key the map by a String, a number, an enumeration or a value type written as one, " +
+            "${keyed}the property or the any-getter a key serializer (@JsonSerialize(keyUsing = …)), or hold the " +
+            "entries as a list of objects, the key a property."
     }
 
     /** What a key that is sensitive stops with: no mask reaches a name. */
     private const val UNMASKED = "and a key is a name no mask reaches: key the map by a value that is not sensitive, " +
         "or hold its entries as a list of objects, the value a property."
+
+    /**
+     * Scalars in [WireTypes.SCALARS] whose map key Wow's JSON does not write as the value's text (#7840):
+     * - [java.util.TimeZone] falls back to `toString()` and has no key deserializer;
+     * - [kotlin.time.Duration] is unboxed to Kotlin's internal raw `Long` encoding;
+     * - Kotlin's unsigned numbers (`UByte`, `UShort`, `UInt`, `ULong`) are unboxed to signed primitives and fail
+     *   round-trip deserialization for values above the signed maximum;
+     * - [Number] is abstract and has no key deserializer.
+     */
+    private val UNKEYED_SCALARS: Set<Class<*>> = setOf(
+        java.util.TimeZone::class.java,
+        kotlin.time.Duration::class.java,
+        Number::class.java,
+    ) + WireTypes.BOUNDS.keys
 
     private val PLATFORM_PACKAGES = WrittenShapes.PLATFORM_PACKAGES
 }
