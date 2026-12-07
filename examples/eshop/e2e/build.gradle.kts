@@ -190,6 +190,8 @@ tasks.register<Test>("soakTest") {
     testClassesDirs = soakTestSourceSet.output.classesDirs
     classpath = soakTestSourceSet.runtimeClasspath
     useJUnitPlatform()
+    // Raisable for multi-hour runs via `-Pwow-test.soak.maxHeap=2g` (#7188).
+    maxHeapSize = providers.gradleProperty("wow-test.soak.maxHeap").orElse("1g").get()
     servers.values.forEach { dependsOn(it) }
     eshopServers()
     val soakDir = layout.buildDirectory.dir("eshop-soak")
