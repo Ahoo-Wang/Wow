@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import com.fasterxml.jackson.annotation.JsonFormat
 import com.fasterxml.jackson.annotation.JsonKey
 import com.fasterxml.jackson.annotation.JsonUnwrapped
+import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
@@ -41,6 +42,8 @@ class MapKeyNumber(val sku: String, val byNum: Map<Number, String>)
 
 @JvmInline
 value class MapKeyDurationWrapper(val raw: kotlin.time.Duration)
+
+class MapKeyGenericJsonValue<T>(@get:JsonValue val value: T)
 
 class MapKeyWrappedKotlinDuration(val sku: String, val byTimeout: Map<MapKeyDurationWrapper, String>)
 
@@ -103,6 +106,8 @@ class ScalarMapKeysTest {
         assertThrownBy<IllegalStateException> {
             SchemaIntrospector(javaClass.classLoader).complete(stateFragment(MapKeyNumber::class.java))
         }.hasMessageContaining("keys a map by java.lang.Number", "key serializer")
+
+        MapKeys.isText(MapKeyGenericJsonValue::class.java).assert().isFalse()
     }
 
     @Test

@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
+import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY
 import com.fasterxml.jackson.annotation.JsonProperty.Access.READ_WRITE
@@ -61,6 +62,14 @@ class AccessReadOnlyBundledField(val sku: String) {
 
 class AccessJvmNameSplitWriteOnly(val sku: String) {
     @get:JvmName("getPin")
+    @set:JvmName("setPin")
+    @field:JsonProperty(access = WRITE_ONLY)
+    var secret: String = ""
+}
+
+class AccessJvmNameSplitIgnoredWriteOnly(val sku: String) {
+    @get:JvmName("getPin")
+    @get:JsonIgnore
     @set:JvmName("setPin")
     @field:JsonProperty(access = WRITE_ONLY)
     var secret: String = ""
@@ -155,6 +164,10 @@ class ReadAndWriteOnlyAccessTest {
             "${AccessJvmNameSplitWriteOnly::class.java.name}.secret",
             "while Wow's JSON writes it as 'pin'",
         )
+
+        val ignoredSplit = propertySchema(AccessJvmNameSplitIgnoredWriteOnly::class.java, "secret")
+        ignoredSplit["writeOnly"].assert().isEqualTo(true)
+        ignoredSplit.containsKey("readOnly").assert().isFalse()
 
         assertThrownBy<IllegalStateException> {
             SchemaIntrospector(javaClass.classLoader).complete(stateFragment(AccessInternalWriteOnly::class.java))
