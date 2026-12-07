@@ -21,7 +21,6 @@ import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Misuse
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.json.CommandBodyJson
-import me.ahoo.wow.spi.json.CommandTexts
 import tools.jackson.databind.JsonNode
 import java.util.ServiceLoader
 import kotlin.coroutines.AbstractCoroutineContextElement
@@ -75,31 +74,46 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
             if (index == calls.size) {
                 calls += call
             } else {
-                val first = calls[index]
-                if (!sameCall(first, call)) throw changed(index, first, call)
+                mismatch(index, calls[index], call)?.let { throw it }
             }
             index
         }
         return requestIdOf(ref.type, ref.tenantId, requestId, index)
     }
 
-    private fun changed(index: Int, first: CommandRequest<*>, call: CommandRequest<*>): Misuse.State {
+    /**
+     * The [Misuse.State] when [call] differs from [first] at [index], or null when they are the same call: same
+     * target, command class and body (equal or written as the same JSON by [CommandBodyJson]). Reports differing
+     * field paths only, never body values (#8114).
+     */
+    private fun mismatch(index: Int, first: CommandRequest<*>, call: CommandRequest<*>): Misuse.State? {
+        if (first.command.javaClass != call.command.javaClass || !sameTarget(first, call)) {
+            return changed(index, first, call, bodyDetail = "")
+        }
+        if (first.command == call.command) return null
+        val firstTree = treeOrNull(first.command) ?: return changed(index, first, call, bodyDetail = UNWRITABLE_DETAIL)
+        val callTree = treeOrNull(call.command) ?: return changed(index, first, call, bodyDetail = UNWRITABLE_DETAIL)
+        if (firstTree == callTree) return null
+        val paths = ArrayList<String>().also { collectDiffPaths("", firstTree, callTree, it) }
+        val listed = paths.take(MAX_DIFF_PATHS).joinToString()
+        val tail = if (paths.size > MAX_DIFF_PATHS) ", and ${paths.size - MAX_DIFF_PATHS} more" else ""
+        return changed(index, first, call, bodyDetail = " (differing at: $listed$tail)")
+    }
+
+    private fun changed(
+        index: Int,
+        first: CommandRequest<*>,
+        call: CommandRequest<*>,
+        bodyDetail: String,
+    ): Misuse.State {
         // Classes of one simple name, which would read alike, are named in full.
         val full = first.command.javaClass != call.command.javaClass &&
             first.command.javaClass.simpleName == call.command.javaClass.simpleName
         val sent = describe(call, full)
         val earlier = describe(first, full)
-        // Two calls that differ only in a write-only value, which the descriptions leave out, read alike; so do two
-        // whose bodies Wow's JSON cannot write, which are named by their class alone.
-        val hidden = when {
-            sent != earlier || treeOf(first.command) == treeOf(call.command) -> ""
-            CommandTexts.describe(call.command) == call.command.javaClass.name ->
-                " (the two differ in a body Wow's JSON cannot write, which is not shown)"
-            else -> " (the two differ in a write-only value, which is not shown)"
-        }
         return Misuse.State(
             "$ref, decided again for request $requestId, sent $sent as its call #${index + 1}, where an earlier " +
-                "attempt sent $earlier$hidden: a call decided again takes the same request id, and its target " +
+                "attempt sent $earlier$bodyDetail: a call decided again takes the same request id, and its target " +
                 "answers it with the first call's commit. Undo a call that may change in onAppendFailure and send " +
                 "it with requestId = attemptKey(), or give it a business request id.",
         )
@@ -118,6 +132,9 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
     @InternalWowApi
     companion object Key : CoroutineContext.Key<DecidingCommand> {
         private const val CALL = "call"
+        private const val MAX_DIFF_PATHS = 10
+        private const val ROOT_PATH = "(body)"
+        private const val UNWRITABLE_DETAIL = " (the two differ in a body Wow's JSON cannot write, which is not shown)"
 
         private val ON_THREAD = ThreadLocal<DecidingCommand?>()
 
@@ -144,26 +161,54 @@ class DecidingCommand(val ref: AggregateRef, val requestId: String) : AbstractCo
             DerivedIds.encoded(CALL, type.context, type.name, tenantId, requestId, index.toString()),
         )
 
-        /**
-         * Whether [call] asks what [first] asked: the same target (type, id, tenant and scope), command class and
-         * body, equal or written as the same JSON.
-         */
-        internal fun sameCall(first: CommandRequest<*>, call: CommandRequest<*>): Boolean =
-            first.command.javaClass == call.command.javaClass &&
-                first.type == call.type &&
-                first.aggregateId == call.aggregateId &&
-                first.targetScope == call.targetScope &&
-                (first.command == call.command || treeOf(first.command) == treeOf(call.command))
+        private fun sameTarget(first: CommandRequest<*>, call: CommandRequest<*>): Boolean =
+            first.type == call.type && first.aggregateId == call.aggregateId && first.targetScope == call.targetScope
 
-        /** [body] as its target reads it ([CommandBodyJson]): a write-only value counts, a computed one does not. */
-        private fun treeOf(body: Any): JsonNode = CommandBodyJson.tree(body)
+        /** [body] as its target reads it ([CommandBodyJson]), or null when it cannot be written as JSON. */
+        @Suppress("TooGenericExceptionCaught") // A custom serializer or getter may throw anything, an Error included.
+        private fun treeOrNull(body: Any): JsonNode? = try {
+            CommandBodyJson.tree(body)
+        } catch (failure: VirtualMachineError) {
+            throw failure
+        } catch (_: Throwable) {
+            null
+        }
+
+        /** Collects every field or index path where [first] and [second] differ, without recording any value (#8114). */
+        private fun collectDiffPaths(path: String, first: JsonNode, second: JsonNode, into: MutableList<String>) {
+            when {
+                first.isObject && second.isObject -> {
+                    val names = (first.propertyNames() + second.propertyNames()).distinct()
+                    names.forEach { name ->
+                        val safe = name.filterNot(Char::isISOControl)
+                        val at = if (path.isEmpty()) safe else "$path.$safe"
+                        if (!first.has(name) || !second.has(name)) {
+                            into += at
+                        } else {
+                            collectDiffPaths(at, first.get(name), second.get(name), into)
+                        }
+                    }
+                }
+                first.isArray && second.isArray -> {
+                    if (first.size() != second.size()) {
+                        into += path.ifEmpty { ROOT_PATH }
+                    }
+                    for (index in 0 until minOf(first.size(), second.size())) {
+                        collectDiffPaths("$path[$index]", first.get(index), second.get(index), into)
+                    }
+                }
+                first != second -> into += path.ifEmpty { ROOT_PATH }
+            }
+        }
 
         private fun describe(call: CommandRequest<*>, fullName: Boolean): String {
-            val target = call.type?.let { type -> call.aggregateId?.let { "$type/$it" } ?: "$type" }
+            val type = call.command.javaClass
+            val name = if (fullName) type.name else type.simpleName
+            val target = call.type?.let { aggregate -> call.aggregateId?.let { "$aggregate/$it" } ?: "$aggregate" }
                 ?: call.aggregateId
                 ?: "its aggregate"
             val scope = call.targetScope?.let { " in the target scope $it" }.orEmpty()
-            return "${CommandTexts.describe(call.command, fullName)} to $target$scope"
+            return "$name to $target$scope"
         }
     }
 }
