@@ -1,0 +1,174 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.elasticsearch.snapshot
+
+import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
+import co.elastic.clients.elasticsearch._types.ErrorResponse
+import co.elastic.clients.elasticsearch.core.GetRequest
+import co.elastic.clients.elasticsearch.core.GetResponse
+import co.elastic.clients.elasticsearch.core.IndexRequest
+import co.elastic.clients.elasticsearch.core.IndexResponse
+import co.elastic.clients.elasticsearch.indices.ElasticsearchIndicesAsyncClient
+import co.elastic.clients.elasticsearch.indices.GetIndexRequest
+import co.elastic.clients.elasticsearch.indices.GetIndexResponse
+import co.elastic.clients.util.ObjectBuilder
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.elasticsearch.ElasticsearchFailures
+import me.ahoo.wow.elasticsearch.ElasticsearchNames
+import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.snapshot.SnapshotFill
+import me.ahoo.wow.spi.snapshot.SnapshotTable
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.ObjectNode
+import java.util.concurrent.CompletableFuture
+import java.util.function.Function
+
+/**
+ * [ElasticsearchSnapshotTables.tableOf] reads every registry field strictly as stored, refusing missing or wrong-typed
+ * fields by record and field name, and [ElasticsearchSnapshotStore.removedUnder] bounds 409 retries to
+ * [ElasticsearchSnapshotStore.MAX_ATTEMPTS] (#7956).
+ */
+class ElasticsearchSnapshotTablesTest {
+    private val id = "wow_snapshot__shop__order"
+    private val index = "wow_snapshot_table"
+    private val storeName = "default"
+
+    private fun validRecord(): ObjectNode = JsonNodeFactory.instance.objectNode()
+        .put("revision", 2)
+        .put("rebuilding", true)
+        .put("backfilled", false)
+        .put("fill", "backfill")
+        .put("removed", false)
+        .put("generation", 3)
+
+    @Test
+    fun `tableOf reads a complete record and keeps unknown forward-compat fields allowed`() {
+        val source = validRecord().put("future_flag", "v2")
+        val table = ElasticsearchSnapshotTables.tableOf(source, id, index, storeName)
+        table.assert().isEqualTo(
+            SnapshotTable(
+                revision = 2,
+                rebuilding = true,
+                backfilled = false,
+                fill = SnapshotFill.BACKFILL,
+                removed = false,
+                generation = 3,
+            ),
+        )
+    }
+
+    @Test
+    fun `tableOf refuses any missing field, naming the record and the field`() {
+        listOf("revision", "rebuilding", "backfilled", "fill", "removed", "generation").forEach { field ->
+            val missing = validRecord().apply { remove(field) }
+            val failure = assertThrows<IllegalStateException> {
+                ElasticsearchSnapshotTables.tableOf(missing, id, index, storeName)
+            }
+            failure.message.assert()
+                .contains(id)
+                .contains(index)
+                .contains(storeName)
+                .contains(field)
+        }
+    }
+
+    @Test
+    fun `tableOf refuses wrong-typed or null fields, naming the record and the field`() {
+        val wrongTyped = listOf(
+            "revision" to validRecord().put("revision", "2"),
+            "revision" to validRecord().put("revision", 1.5),
+            "revision" to validRecord().putNull("revision"),
+            "generation" to validRecord().put("generation", "1"),
+            "generation" to validRecord().put("generation", Long.MAX_VALUE),
+            "rebuilding" to validRecord().put("rebuilding", "true"),
+            "backfilled" to validRecord().put("backfilled", 1),
+            "removed" to validRecord().put("removed", "false"),
+            "fill" to validRecord().put("fill", 1),
+        )
+        wrongTyped.forEach { (field, source) ->
+            val failure = assertThrows<IllegalStateException> {
+                ElasticsearchSnapshotTables.tableOf(source, id, index, storeName)
+            }
+            failure.message.assert()
+                .contains(id)
+                .contains(index)
+                .contains(field)
+        }
+    }
+
+    @Test
+    fun `removedUnder bounds 409 retries to MAX_ATTEMPTS and fails visibly`() {
+        val getResponse = mockk<GetResponse<ObjectNode>> {
+            every { found() } returns true
+            every { source() } returns validRecord()
+            every { seqNo() } returns 1L
+            every { primaryTerm() } returns 1L
+        }
+        val conflict = ElasticsearchException(
+            "index",
+            ErrorResponse.of {
+                it.status(ElasticsearchFailures.CONFLICT)
+                    .error { err ->
+                        err.type("version_conflict_engine_exception").reason("version conflict")
+                    }
+            },
+        )
+        val missingIndex = ElasticsearchException(
+            "indices.get",
+            ErrorResponse.of {
+                it.status(ElasticsearchFailures.NOT_FOUND)
+                    .error { err -> err.type("index_not_found_exception").reason("no such index") }
+            },
+        )
+        val indicesClient = mockk<ElasticsearchIndicesAsyncClient> {
+            every { get(any<Function<GetIndexRequest.Builder, ObjectBuilder<GetIndexRequest>>>()) } answers {
+                CompletableFuture.failedFuture<GetIndexResponse>(missingIndex)
+            }
+        }
+        val client = mockk<ElasticsearchAsyncClient> {
+            every { indices() } returns indicesClient
+            every { get(any<GetRequest>(), ObjectNode::class.java) } answers {
+                CompletableFuture.completedFuture(getResponse)
+            }
+            every { index(any<IndexRequest<ObjectNode>>()) } answers {
+                CompletableFuture.failedFuture<IndexResponse>(conflict)
+            }
+        }
+        val snapshotStore = ElasticsearchSnapshotStore(
+            client = client,
+            context = "shop",
+            names = ElasticsearchNames(),
+            ddl = Ddl.VALIDATE,
+            store = storeName,
+        )
+
+        val failure = assertThrows<IllegalStateException> {
+            runBlocking { snapshotStore.removedUnder("order") }
+        }
+        failure.message.assert()
+            .contains(id)
+            .contains(index)
+            .contains("${ElasticsearchSnapshotStore.MAX_ATTEMPTS}")
+        verify(exactly = ElasticsearchSnapshotStore.MAX_ATTEMPTS) {
+            client.index(any<IndexRequest<ObjectNode>>())
+        }
+    }
+}

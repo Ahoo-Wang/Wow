@@ -13,7 +13,12 @@
 
 package me.ahoo.wow.elasticsearch
 
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
+import co.elastic.clients.elasticsearch._types.ErrorCause
+import co.elastic.clients.elasticsearch._types.ErrorResponse
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
 
@@ -37,5 +42,61 @@ class ElasticsearchFailuresTest {
         ElasticsearchFailures.isMissingAlias(404, "document_missing_exception").assert().isFalse()
         ElasticsearchFailures.isMissingAlias(400, "index_not_found_exception").assert().isFalse()
         ElasticsearchFailures.isMissingAlias(404, null).assert().isFalse()
+    }
+
+    @Test
+    fun `a search refused past maxClauseCount is translated into storage-unsupported (#8042)`() {
+        val rootCauseFailure = ElasticsearchException(
+            "search",
+            ErrorResponse.of { response ->
+                response.status(400).error { error ->
+                    error.type("search_phase_execution_exception")
+                        .reason("all shards failed")
+                        .rootCause(
+                            ErrorCause.of { root ->
+                                root.type("query_shard_exception")
+                                    .reason("failed to create query: maxClauseCount is set to 1024")
+                            },
+                        )
+                }
+            },
+        )
+        val nestedCauseFailure = ElasticsearchException(
+            "search",
+            ErrorResponse.of { response ->
+                response.status(400).error { error ->
+                    error.type("search_phase_execution_exception")
+                        .reason("all shards failed")
+                        .causedBy(
+                            ErrorCause.of { cause ->
+                                cause.type("query_shard_exception")
+                                    .reason("failed to create query")
+                                    .causedBy(
+                                        ErrorCause.of { inner ->
+                                            inner.type("too_many_nested_clauses")
+                                                .reason("Query contains too many nested clauses")
+                                        },
+                                    )
+                            },
+                        )
+                }
+            },
+        )
+        listOf(rootCauseFailure, nestedCauseFailure).forEach { failure ->
+            val translated = ElasticsearchFailures.translate(failure)
+            translated.assert().isInstanceOf(QuerySchemaValidationException::class.java)
+            (translated as QuerySchemaValidationException).violation.assert()
+                .isInstanceOf(QueryViolation.StorageUnsupported::class.java)
+        }
+
+        val otherBadRequest = ElasticsearchException(
+            "search",
+            ErrorResponse.of { response ->
+                response.status(400).error { error ->
+                    error.type("parsing_exception").reason("unknown query [bad]")
+                }
+            },
+        )
+        ElasticsearchFailures.translate(otherBadRequest).assert().isSameAs(otherBadRequest)
     }
 }

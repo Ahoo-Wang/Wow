@@ -64,7 +64,13 @@ class KafkaTransportUnitTest {
     fun `the producer should be idempotent and acknowledged by all replicas, whatever the properties say`() {
         val options = KafkaOptions(
             "broker:9092",
-            mapOf("acks" to "1", "enable.idempotence" to "false", "client.id" to "shop", "group.id" to "ignored"),
+            mapOf(
+                "acks" to "1",
+                "enable.idempotence" to "false",
+                "client.id" to "shop",
+                "group.id" to "ignored",
+                "isolation.level" to "read_uncommitted",
+            ),
         )
         val producer = options.producerConfig()
         producer[ProducerConfig.ACKS_CONFIG].assert().isEqualTo("all")
@@ -76,6 +82,7 @@ class KafkaTransportUnitTest {
         consumer[ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG].assert().isEqualTo(false)
         consumer[ConsumerConfig.AUTO_OFFSET_RESET_CONFIG].assert().isEqualTo("none")
         consumer[ConsumerConfig.ALLOW_AUTO_CREATE_TOPICS_CONFIG].assert().isEqualTo(false)
+        consumer[ConsumerConfig.ISOLATION_LEVEL_CONFIG].assert().isEqualTo("read_committed")
         consumer[ConsumerConfig.METADATA_MAX_AGE_CONFIG].assert().isEqualTo(30_000L)
         KafkaOptions("broker:9092", mapOf("metadata.max.age.ms" to "1000")).consumerConfig()["metadata.max.age.ms"]
             .assert().isEqualTo("1000")

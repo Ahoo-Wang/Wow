@@ -751,7 +751,7 @@
   }, {
     "name" : "wow.kafka.offset-gap",
     "type" : "me.ahoo.wow.kafka.OffsetGapPolicy",
-    "description" : "What a read of another context's topic does when its partition no longer holds the offset to read from because the retention deleted it: fail fails the read, so the subscription stays where it is; earliest reads on from the earliest offset retained, and the skipped range is lost to that subscription. A partition that ends before the offset (the topic was created again, or truncated) ends the read whatever this says. Either way the gap is logged as an error and counted (wow.subscription.offset.gaps).",
+    "description" : "What a topic read — of another context's topic or of the node's own command and receipts topics — does when its partition no longer holds the offset to read from because the retention deleted it: fail fails the read, so the subscription or intake stays where it is; earliest reads on from the earliest offset retained, passing over the deleted range so those events or commands are lost to that reader. A partition that ends before the offset (the topic was created again, or truncated) ends the read whatever this says. Either way the gap is logged as an error and counted (wow.subscription.offset.gaps).",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider",
     "defaultValue" : "fail"
   }, {
@@ -763,17 +763,17 @@
   }, {
     "name" : "wow.kafka.properties",
     "type" : "java.util.Map<java.lang.String,java.lang.String>",
-    "description" : "Passed to every producer and consumer as they are (security.protocol, client.id, linger.ms, ...), except the settings the transport's guarantees rest on.",
+    "description" : "Passed to every producer and consumer as they are (security.protocol, client.id, linger.ms, ...), except the settings the transport's guarantees rest on (partitioner.class, partitioner.ignore.keys=true and transactional.id are refused).",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider"
   }, {
     "name" : "wow.kafka.topics.configs",
     "type" : "java.util.Map<java.lang.String,java.lang.String>",
-    "description" : "Other topic configs auto creates a topic with, such as retention.ms.",
+    "description" : "Other topic configs auto creates every topic with (command, receipts and state topics alike), such as retention.ms; cleanup.policy containing compact is refused because compacting a command or receipts topic drops unread messages without a gap.",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider"
   }, {
     "name" : "wow.kafka.topics.min-insync-replicas",
     "type" : "java.lang.Integer",
-    "description" : "The min.insync.replicas auto creates a topic with; the broker's default when not set. Above topics.replication-factor it refuses the start: every write that waits for all replicas would fail.",
+    "description" : "The min.insync.replicas auto creates a topic with; the broker's default when not set. Must be at least 1, and above topics.replication-factor it refuses the start: every write that waits for all replicas would fail.",
     "sourceType" : "me.ahoo.wow.kafka.KafkaTransportProvider"
   }, {
     "name" : "wow.kafka.topics.partition-refresh-interval",

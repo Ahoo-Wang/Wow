@@ -79,21 +79,76 @@ internal object ElasticsearchSnapshotTables {
             throw failure
         }
         val source = record.source()?.takeIf { record.found() } ?: return false
-        return tableOf(source).removed || !ElasticsearchIndices(client).exists(alias)
+        return tableOf(source, alias, names.snapshotTables).removed || !ElasticsearchIndices(client).exists(alias)
     }
 
-    fun tableOf(source: ObjectNode) = SnapshotTable(
-        revision = source.path(REVISION).intValue(),
-        rebuilding = source.path(REBUILDING).booleanValue(),
-        backfilled = source.path(BACKFILLED).booleanValue(),
-        fill = checkNotNull(WireNames.entryOf<SnapshotFill>(source.path(FILL).textValue())) {
-            // By its wire name; no case is added within 10.x (SnapshotFill), so one this version does not know is
-            // refused, naming it.
-            "A snapshot table's fill ${source.path(FILL).textValue()} is not one this version of Wow reads."
-        },
-        removed = source.path(REMOVED).asBoolean(false),
-        generation = source.path(GENERATION).asInt(1),
-    )
+    /**
+     * The table [source] of [index] records for [id], of the store named [store] (null where the caller does not know
+     * it): every field this version writes is read strictly as it is stored and refused, naming the record and the
+     * field, when missing or of another type (#7956).
+     */
+    fun tableOf(source: ObjectNode, id: String, index: String, store: String? = null): SnapshotTable {
+        val fill = source.requiredString(FILL, id, index, store)
+        return SnapshotTable(
+            revision = source.requiredInt(REVISION, id, index, store),
+            rebuilding = source.requiredBoolean(REBUILDING, id, index, store),
+            backfilled = source.requiredBoolean(BACKFILLED, id, index, store),
+            fill = checkNotNull(WireNames.entryOf<SnapshotFill>(fill)) {
+                // By its wire name; no case is added within 10.x (SnapshotFill), so one this version does not know is
+                // refused, naming it.
+                "${subject(id, index, store)} holds the fill $fill, which is not one this version of Wow reads."
+            },
+            removed = source.requiredBoolean(REMOVED, id, index, store),
+            generation = source.requiredInt(GENERATION, id, index, store),
+        )
+    }
+
+    private fun ObjectNode.requiredInt(field: String, id: String, index: String, store: String?): Int {
+        val node = get(field)
+        if (node == null || node.isNull || node.isMissingNode) {
+            throw IllegalStateException(unreadable(this, field, "Int", id, index, store, "has no"))
+        }
+        if (!node.isIntegralNumber || !node.canConvertToInt()) {
+            throw IllegalStateException(unreadable(this, field, "Int", id, index, store, "holds another"))
+        }
+        return node.intValue()
+    }
+
+    private fun ObjectNode.requiredBoolean(field: String, id: String, index: String, store: String?): Boolean {
+        val node = get(field)
+        if (node == null || node.isNull || node.isMissingNode) {
+            throw IllegalStateException(unreadable(this, field, "Boolean", id, index, store, "has no"))
+        }
+        if (!node.isBoolean) {
+            throw IllegalStateException(unreadable(this, field, "Boolean", id, index, store, "holds another"))
+        }
+        return node.booleanValue()
+    }
+
+    private fun ObjectNode.requiredString(field: String, id: String, index: String, store: String?): String {
+        val node = get(field)
+        if (node == null || node.isNull || node.isMissingNode) {
+            throw IllegalStateException(unreadable(this, field, "String", id, index, store, "has no"))
+        }
+        if (!node.isString) {
+            throw IllegalStateException(unreadable(this, field, "String", id, index, store, "holds another"))
+        }
+        return node.stringValue()
+    }
+
+    private fun unreadable(
+        source: ObjectNode,
+        field: String,
+        type: String,
+        id: String,
+        index: String,
+        store: String?,
+        has: String,
+    ): String = "${subject(id, index, store)} $has $field of the type this version of Wow writes ($type): it " +
+        "holds $source, not a record this version wrote."
+
+    private fun subject(id: String, index: String, store: String?): String =
+        "The record [$id] in [$index]" + (store?.let { " of the store $it" } ?: "")
 
     /**
      * The record to write for [table] in place of [stored], the record as read (null when there is none): [stored]'s

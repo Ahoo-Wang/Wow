@@ -24,6 +24,7 @@ import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.NewTopic
 import org.apache.kafka.common.Uuid
 import org.apache.kafka.common.config.ConfigResource
+import org.apache.kafka.common.config.TopicConfig
 import org.apache.kafka.common.errors.TopicExistsException
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException
 import org.slf4j.LoggerFactory
@@ -63,6 +64,9 @@ class KafkaTopicAdmin(
 
     init {
         require(replicationFactor == null || replicationFactor > 0) { "A topic has at least one replica." }
+        require(!isCompacting(configs[TopicConfig.CLEANUP_POLICY_CONFIG])) {
+            "A compacting ${TopicConfig.CLEANUP_POLICY_CONFIG} cannot be applied to every topic auto creates."
+        }
     }
 
     override suspend fun partitions(topics: Set<String>): Map<String, Int> {
@@ -166,6 +170,12 @@ class KafkaTopicAdmin(
 
     @InternalWowApi
     companion object {
+        /** Whether a topic `cleanup.policy` value enables log compaction. */
+        internal fun isCompacting(cleanupPolicy: String?): Boolean =
+            cleanupPolicy != null && cleanupPolicy.split(',').any {
+                it.trim().equals(TopicConfig.CLEANUP_POLICY_COMPACT, ignoreCase = true)
+            }
+
         /** The topic config an `acks=all` write waits for that many replicas by. */
         const val MIN_INSYNC_REPLICAS: String = "min.insync.replicas"
 

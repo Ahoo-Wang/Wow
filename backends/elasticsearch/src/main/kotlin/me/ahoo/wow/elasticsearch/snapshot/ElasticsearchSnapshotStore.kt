@@ -153,22 +153,27 @@ class ElasticsearchSnapshotStore internal constructor(
      * ([SnapshotTable.removed]): the record read first, then the index, in the order
      * [ElasticsearchSnapshotTables.removedUnder] gives the reason for. The store reads the record itself, so that the mark
      * is written guarded by the very read that was checked: it lands only on that record. Beaten by another write of it
-     * (a renewal, which makes the index before it resets the record, or another node's mark), it checks again.
+     * (a renewal, which makes the index before it resets the record, or another node's mark), it checks again, up to
+     * [MAX_ATTEMPTS] times (#7956).
      */
-    private suspend fun removedUnder(aggregate: String): Boolean {
+    internal suspend fun removedUnder(aggregate: String): Boolean {
         val index = names.snapshotTables
         val alias = names.snapshots(context, aggregate)
-        val checked = documents.read(index, alias) ?: return false
-        val table = ElasticsearchSnapshotTables.tableOf(checked.source)
-        if (table.removed) return true
-        if (ElasticsearchIndices(client).exists(alias)) return false
-        val marked = ElasticsearchSnapshotTables.document(checked, table.copyWith(removed = true))
-        if (!documents.write(index, alias, marked, checked)) return removedUnder(aggregate)
-        logger.warn {
-            "The Elasticsearch alias [$alias] of the store $store is missing under its table's record in [$index]: " +
-                "the snapshots it held were removed, and the store serves it no more."
+        repeat(MAX_ATTEMPTS) {
+            val checked = documents.read(index, alias) ?: return false
+            val table = ElasticsearchSnapshotTables.tableOf(checked.source, alias, index, store)
+            if (table.removed) return true
+            if (ElasticsearchIndices(client).exists(alias)) return false
+            val marked = ElasticsearchSnapshotTables.document(checked, table.copyWith(removed = true))
+            if (documents.write(index, alias, marked, checked)) {
+                logger.warn {
+                    "The Elasticsearch alias [$alias] of the store $store is missing under its table's record in " +
+                        "[$index]: the snapshots it held were removed, and the store serves it no more."
+                }
+                return true
+            }
         }
-        return true
+        error("The record [$alias] of [$index] kept changing over $MAX_ATTEMPTS attempts to mark it removed.")
     }
 
     override suspend fun save(snapshot: SnapshotRecord): Boolean {
@@ -447,8 +452,10 @@ class ElasticsearchSnapshotStore internal constructor(
 
     override suspend fun table(type: AggregateType): SnapshotTable? {
         require(type.context == context) { "$type is not in context $context." }
-        val stored = documents.read(indexes.tables(), names.snapshots(context, type.name)) ?: return null
-        val table = ElasticsearchSnapshotTables.tableOf(stored.source)
+        val index = indexes.tables()
+        val id = names.snapshots(context, type.name)
+        val stored = documents.read(index, id) ?: return null
+        val table = ElasticsearchSnapshotTables.tableOf(stored.source, id, index, store)
         // A record says removed whatever is behind the alias now: an index put back is not served.
         if (table.removed) {
             indexes.removed(type.name)
@@ -477,7 +484,7 @@ class ElasticsearchSnapshotStore internal constructor(
                     Decision.Write(ElasticsearchSnapshotTables.document(stored, created), true)
                 }
                 else -> {
-                    val claimed = ElasticsearchSnapshotTables.tableOf(stored.source)
+                    val claimed = ElasticsearchSnapshotTables.tableOf(stored.source, id, index, store)
                     val changes = if (lower) claimed.revision != revision else claimed.revision < revision
                     if (changes) {
                         val raised = claimed.copyWith(revision = revision, rebuilding = true)
@@ -488,7 +495,7 @@ class ElasticsearchSnapshotStore internal constructor(
                 }
             }
         }
-        return ElasticsearchSnapshotTables.tableOf(checkNotNull(documents.read(index, id)).source)
+        return ElasticsearchSnapshotTables.tableOf(checkNotNull(documents.read(index, id)).source, id, index, store)
     }
 
     /**
@@ -500,14 +507,16 @@ class ElasticsearchSnapshotStore internal constructor(
         require(type.context == context) { "$type is not in context $context." }
         val index = indexes.tables()
         val id = names.snapshots(context, type.name)
-        val recorded = documents.read(index, id)?.source?.let(ElasticsearchSnapshotTables::tableOf) ?: return null
+        val recorded = documents.read(index, id)?.source?.let {
+            ElasticsearchSnapshotTables.tableOf(it, id, index, store)
+        } ?: return null
         if (recorded.generation >= generation) {
             return recorded
         }
         // The index before the record, as at a first claim: a reset record never stands over a missing index.
         indexes.make(type.name)
         documents.decide(index, id) { stored ->
-            val table = stored?.source?.let(ElasticsearchSnapshotTables::tableOf)
+            val table = stored?.source?.let { ElasticsearchSnapshotTables.tableOf(it, id, index, store) }
             if (table == null || table.generation >= generation) {
                 Decision.Keep(true)
             } else {
@@ -521,7 +530,7 @@ class ElasticsearchSnapshotStore internal constructor(
             }
         }
         indexes.served(type.name)
-        return ElasticsearchSnapshotTables.tableOf(checkNotNull(documents.read(index, id)).source)
+        return ElasticsearchSnapshotTables.tableOf(checkNotNull(documents.read(index, id)).source, id, index, store)
     }
 
     /** Marks [type]'s table backfilled while its record is at [revision] and [generation], guarded by the read. */
@@ -531,7 +540,7 @@ class ElasticsearchSnapshotStore internal constructor(
         val id = names.snapshots(context, type.name)
         var marked: SnapshotTable? = null
         documents.decide(index, id) { stored ->
-            val claimed = stored?.source?.let(ElasticsearchSnapshotTables::tableOf)
+            val claimed = stored?.source?.let { ElasticsearchSnapshotTables.tableOf(it, id, index, store) }
             val changed = claimed?.takeIf { it.revision == revision && it.generation == generation }
                 ?.copyWith(backfilled = true)
             marked = changed
@@ -555,7 +564,7 @@ class ElasticsearchSnapshotStore internal constructor(
         val id = names.snapshots(context, type.name)
         var marked: SnapshotTable? = null
         documents.decide(index, id) { stored ->
-            val claimed = stored?.source?.let(ElasticsearchSnapshotTables::tableOf)
+            val claimed = stored?.source?.let { ElasticsearchSnapshotTables.tableOf(it, id, index, store) }
             if (claimed == null || claimed.revision != revision) {
                 marked = null
                 Decision.Keep(false)
