@@ -24,12 +24,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.InFlightLimit
 import me.ahoo.wow.runtime.health.launchWorker
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -252,23 +254,33 @@ class PartitionAppendQueue(
 
     /**
      * Queues the streams on their partitions' lanes, each aggregate's as one unit, grouped with what other callers
-     * queued, and awaits them all.
+     * queued, and awaits them all. Once any unit may have committed ([AppendOutcome.Committed] or
+     * [AppendOutcome.Unknown]), another unit's failure is answered [AppendOutcome.Unknown] for its streams rather than
+     * thrown, upholding [EventLog.appendAll]'s contract (#8109).
      */
     override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> {
         val units = streams.indices.groupBy { streams[it].stream.ref }.values.toList()
         val queued = ArrayList<Pending>(units.size)
+        var enqueueFailure: IllegalStateException? = null
         try {
             units.forEach { unit -> queued += enqueue(unit.map { streams[it] }) }
         } catch (failure: IllegalStateException) {
-            queued.forEach { it.withdraw() }
-            throw failure
+            var anyTaken = false
+            queued.forEach { if (!it.withdraw()) anyTaken = true }
+            if (!anyTaken) throw failure
+            enqueueFailure = failure
         } catch (cancelled: CancellationException) {
             queued.forEach { it.withdraw() }
             throw cancelled
         }
+        val unitOutcomes = if (enqueueFailure == null) {
+            await(queued)
+        } else {
+            awaitPartial(units, queued, enqueueFailure)
+        }
         val outcomes = arrayOfNulls<AppendOutcome>(streams.size)
-        units.zip(await(queued)).forEach { (unit, unitOutcomes) ->
-            unit.zip(unitOutcomes).forEach { (index, outcome) -> outcomes[index] = outcome }
+        units.zip(unitOutcomes).forEach { (unit, results) ->
+            unit.zip(results).forEach { (index, outcome) -> outcomes[index] = outcome }
         }
         return outcomes.map { checkNotNull(it) }
     }
@@ -292,11 +304,75 @@ class PartitionAppendQueue(
         return pending
     }
 
-    private suspend fun await(queued: List<Pending>): List<List<AppendOutcome>> = try {
-        queued.map { it.outcome.await() }
+    private suspend fun await(queued: List<Pending>): List<List<AppendOutcome>> {
+        if (queued.size == 1) {
+            return try {
+                listOf(queued.first().outcome.await())
+            } catch (cancelled: CancellationException) {
+                queued.first().withdraw()
+                throw cancelled
+            }
+        }
+        val settled = ArrayList<Result<List<AppendOutcome>>>(queued.size)
+        try {
+            queued.forEach { settled += awaitUnit(it) }
+        } catch (cancelled: CancellationException) {
+            queued.forEach { it.withdraw() }
+            throw cancelled
+        }
+        return settleUnits(queued.map { it.streams.size }, settled)
+    }
+
+    /**
+     * When [enqueue] threw [failure] after an earlier unit was already taken by its lane: awaits the taken units and
+     * returns outcomes if any may have committed, otherwise rethrows [failure].
+     */
+    private suspend fun awaitPartial(
+        units: List<List<Int>>,
+        queued: List<Pending>,
+        failure: IllegalStateException,
+    ): List<List<AppendOutcome>> {
+        val settled = ArrayList<Result<List<AppendOutcome>>>(units.size)
+        try {
+            queued.forEach { pending ->
+                settled += if (pending.withdrawn) Result.failure(failure) else awaitUnit(pending)
+            }
+        } catch (cancelled: CancellationException) {
+            queued.forEach { it.withdraw() }
+            throw cancelled
+        }
+        repeat(units.size - queued.size) { settled += Result.failure(failure) }
+        return settleUnits(units.map { it.size }, settled)
+    }
+
+    private suspend fun awaitUnit(pending: Pending): Result<List<AppendOutcome>> = try {
+        Result.success(pending.outcome.await())
     } catch (cancelled: CancellationException) {
-        queued.forEach { it.withdraw() }
-        throw cancelled
+        if (!currentCoroutineContext().isActive) throw cancelled
+        Result.failure(cancelled)
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Rethrown unless another unit may have committed (#8109).
+        failure: Throwable,
+    ) {
+        if (Fatals.isFatal(failure)) throw failure
+        Result.failure(failure)
+    }
+
+    private fun settleUnits(
+        sizes: List<Int>,
+        settled: List<Result<List<AppendOutcome>>>,
+    ): List<List<AppendOutcome>> {
+        val firstFailure = settled.firstNotNullOfOrNull { it.exceptionOrNull() }
+            ?: return settled.map { it.getOrThrow() }
+        val mayHaveCommitted = settled.any { result ->
+            result.getOrNull()?.any { it is AppendOutcome.Committed || it is AppendOutcome.Unknown } == true
+        }
+        if (!mayHaveCommitted) {
+            throw firstFailure
+        }
+        return sizes.zip(settled) { size, result ->
+            result.getOrElse { failure -> List(size) { AppendOutcome.Unknown(failure) } }
+        }
     }
 
     /** Stops taking appends, and returns once the queued ones are committed. */
@@ -416,6 +492,8 @@ class PartitionAppendQueue(
         val ref: AggregateRef = streams.first().stream.ref
         val outcome = CompletableDeferred<List<AppendOutcome>>()
         private val state = AtomicInteger(QUEUED)
+
+        val withdrawn: Boolean get() = state.get() == WITHDRAWN
 
         fun take(): Boolean = leave(TAKEN)
 
