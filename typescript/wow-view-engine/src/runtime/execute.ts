@@ -39,7 +39,7 @@ import {
   shareRefusals,
 } from '../analysis/shareCurrency.js';
 import { foldsSplit, splitWholeConfig } from '../analysis/splitOther.js';
-import { drawnAsTable, drawnChart } from '../analysis/drawnChart.js';
+import { drawnAnalysis, drawnAsTable } from '../analysis/drawnChart.js';
 import { metricReach } from '../analysis/metricWindow.js';
 import {
   issue,
@@ -581,35 +581,12 @@ export function drawnResultIssues(
     | null
     | undefined,
 ): readonly Issue[] {
-  const data = state?.result?.data;
-  const found = resultIssues(data);
-  const ran = state?.result?.config;
-  const draft = state?.draft;
-  if (
-    data?.kind !== 'analysis' ||
-    ran?.kind !== 'analysis' ||
-    draft?.kind !== 'analysis'
-  )
-    return found;
-  // The chart drawn over these rows, as the result block draws it: the
-  // draft's own, or refitted to the shape that ran while a dimension or a
-  // metric waits for Apply (`drawnChart`, #8028).
-  const columns = data.view.schema ?? data.view.columns;
-  const drawn = {
-    ...ran,
-    layout: draft.layout,
-    chart: drawnChart(
-      ran,
-      {
-        groups: draft.groups.map(group => group.alias),
-        metrics: draft.metrics.map(metric => metric.alias),
-        chart: draft.chart,
-      },
-      columns,
-    ),
-  };
+  const found = resultIssues(state?.result?.data);
+  const active = drawnAnalysis(state);
+  if (!active) return found;
+  const { view, ran, columns, drawn } = active;
   const asTable = drawnAsTable(drawn, columns);
-  const said = howDrawn(drawn, data.view, asTable);
+  const said = howDrawn(drawn, view, asTable);
   // That a split's rest could not be had is news only about a chart drawn
   // that folds it: drawn as the table, for its shape or its currencies, or
   // as a chart that folds nothing, it says nothing about the screen.
@@ -617,7 +594,7 @@ export function drawnResultIssues(
     drawn.layout === 'chart' &&
     !asTable &&
     !said.some(one => SHARE_REFUSAL_CODES.includes(one.code)) &&
-    foldsSplit(drawn, data.view.rows) &&
+    foldsSplit(drawn, view.rows) &&
     ran.chart.cartesian?.x === drawn.chart.cartesian?.x;
   // A shape the draft's own validation refuses already says so, as an
   // error about its metric: said again as a warning about the rows, it
