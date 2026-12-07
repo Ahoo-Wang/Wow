@@ -21,6 +21,9 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.AggregateIdFilter
+import me.ahoo.wow.api.query.AggregationElement
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CursorQuery
@@ -28,9 +31,12 @@ import me.ahoo.wow.api.query.EqualFilter
 import me.ahoo.wow.api.query.FilterExpression
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.IdFilter
+import me.ahoo.wow.api.query.InFilter
 import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.Pagination
 import me.ahoo.wow.api.query.QueryErrorCodes
@@ -53,6 +59,7 @@ import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
 import me.ahoo.wow.query.policy.QueryEntryPolicy
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
+import me.ahoo.wow.query.schema.EventsQuerySchemas
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QuerySchemaContext
@@ -302,5 +309,96 @@ class EventQueryGatewaysTest {
             .isEqualTo("""{"phone":"13812345678","secret":"**"}""")
         reader.read(record(), false) {}.path("events")[0].path("body").toString().assert()
             .isEqualTo("""{"phone":"138****5678","secret":"**"}""")
+    }
+
+    @Test
+    fun `an events aggregation metric filter on name expands event aliases to match historical records`(): Unit =
+        runBlocking {
+            val aliasGateway = aliasedEventsGateway()
+            val name = QueryField("name")
+            val added = "shop.cart.ItemAdded"
+            val row = aliasGateway.aggregate(
+                AggregationQuery(
+                    filter = AggregateIdFilter("c-alias"),
+                    elements = listOf(AggregationElement(QueryField("events"))),
+                    metrics = listOf(
+                        AggregationMetric.Count("all"),
+                        AggregationMetric.Count("eqAdded", filter = EqualFilter(name, added)),
+                        AggregationMetric.Count("neAdded", filter = NotEqualFilter(name, added)),
+                        AggregationMetric.Count("inAdded", filter = InFilter(name, listOf(added))),
+                        AggregationMetric.Count("notInAdded", filter = NotInFilter(name, listOf(added))),
+                        AggregationMetric.Count(
+                            "addedLarge",
+                            filter = AndFilter(
+                                listOf(EqualFilter(name, added), GreaterThanFilter(QueryField("body.n"), 1)),
+                            ),
+                        ),
+                    ),
+                ),
+                inProcess,
+            ).toList().single()
+            row["all"].asInt().assert().isEqualTo(4)
+            row["eqAdded"].asInt().assert().isEqualTo(3)
+            row["neAdded"].asInt().assert().isEqualTo(1)
+            row["inAdded"].asInt().assert().isEqualTo(3)
+            row["notInAdded"].asInt().assert().isEqualTo(1)
+            row["addedLarge"].asInt().assert().isEqualTo(2)
+        }
+
+    private fun aliasedEventsGateway(): QueryGateway {
+        val manifest = Manifest(
+            contexts = listOf(
+                ContextManifest(
+                    "shop",
+                    aggregates = listOf(
+                        AggregateManifest(
+                            "cart",
+                            state = StateManifest(Manifest.schemaRef("Cart")),
+                            events = listOf(
+                                EventManifest(
+                                    "ItemAdded",
+                                    aliases = listOf("ItemPut"),
+                                    schema = Manifest.schemaRef("ItemAdded"),
+                                ),
+                                EventManifest("ItemRemoved", schema = Manifest.schemaRef("ItemRemoved")),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            defs = mapOf(
+                "Cart" to mapOf("type" to "object"),
+                "ItemAdded" to mapOf("type" to "object", "properties" to mapOf("n" to mapOf("type" to "integer"))),
+                "ItemRemoved" to mapOf("type" to "object", "properties" to mapOf("n" to mapOf("type" to "integer"))),
+            ),
+        )
+        val history = listOf(
+            EventStreamRecord(
+                ref = type.ref(TENANT, "c-alias"),
+                version = 1,
+                commandId = "cmd-1",
+                requestId = "req-1",
+                commandType = "shop.cart.AddItem",
+                commitTime = 1000L,
+                events = listOf(
+                    EventRecord("shop.cart.ItemAdded", 1, """{"n":1}"""),
+                    EventRecord("ItemPut", 1, """{"n":2}"""),
+                    EventRecord("shop.cart.ItemPut", 1, """{"n":3}"""),
+                    EventRecord("shop.cart.ItemRemoved", 1, """{"n":4}"""),
+                ),
+                scope = Scope("alice", "s-1"),
+                access = AccessValues.ofStream(emptyMap(), Scope("alice", "s-1")),
+            ),
+        )
+        val aliasBinding = InMemoryEventQueryStorage({ history }).binding(type)
+        val aliasProvider = QueryModelCompiler.of(events = EventsQuerySchemas(manifest))
+            .compile(QuerySchemaContext(type, QueryModel.EVENTS), aliasBinding.storage)
+        return EventQueryGateways.create(
+            type,
+            aliasBinding.backend,
+            aliasProvider,
+            policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership { Ownership.OWNER })),
+            entryPolicy = QueryEntryPolicy(inProcessTimeout = null),
+        )
     }
 }
