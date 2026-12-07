@@ -722,15 +722,15 @@ class QueryPathShapesTest {
                 }
                 """,
                 listOf("state.id", "state.open"),
-                "a transient field has no constant, getter or not, as the schema has none; a public field has one",
-                absent = listOf("state.note", "state.cache"),
+                "a transient field has no constant, getter or not; a public field has one",
+                absent = listOf("state.cache"),
             ),
             Row(
                 "JavaTransientState",
                 "",
                 listOf("state.id"),
                 "Java's transient field is read as Kotlin's @Transient: no constant, getter or not",
-                absent = listOf("state.note", "state.cache"),
+                absent = listOf("state.cache"),
                 java = """
                 package sample;
 

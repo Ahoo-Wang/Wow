@@ -59,8 +59,9 @@ class CausesList(private val raw: List<String>) {
     fun list(): List<String> = raw
 }
 
+// A property Jackson writes through its getter while @JsonIgnoreProperties drops it from the schema.
+@JsonIgnoreProperties(value = ["memo"], allowGetters = true)
 class CausesLine(val code: String) {
-    @Transient
     var memo: String = "m"
 }
 
@@ -101,6 +102,7 @@ open class CausesParent {
 class CausesKid : CausesParent()
 
 // A state and the constants a compiler that knew none of these shapes would have generated for it.
+@JsonIgnoreProperties(value = ["note"], allowGetters = true)
 class CausesState(val id: String) {
     var text: CausesText = CausesText("t")
     var count: CausesCount = CausesCount(1)
@@ -111,7 +113,6 @@ class CausesState(val id: String) {
     var tree: JsonNode? = null
     var lines: List<CausesLine> = emptyList()
 
-    @Transient
     var note: String = "n"
 
     @get:JsonProperty("label")

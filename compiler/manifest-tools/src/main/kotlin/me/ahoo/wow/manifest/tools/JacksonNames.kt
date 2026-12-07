@@ -16,6 +16,7 @@ package me.ahoo.wow.manifest.tools
 import com.github.victools.jsonschema.generator.FieldScope
 import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.MethodScope
+import com.github.victools.jsonschema.generator.Option
 import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
 import com.github.victools.jsonschema.module.jackson.JacksonOption
 import com.github.victools.jsonschema.module.jackson.JacksonSchemaModule
@@ -39,10 +40,13 @@ internal class JacksonNames(
         val general = builder.forTypesInGeneral()
         general.withCustomDefinitionProvider(UnwrappedMembers(general))
         general.withCustomDefinitionProvider(EnumNamingSchemas(general))
+        // Keep transient fields in candidate scanning so one written through its public getter is described (#7961);
+        // super.applyToConfigBuilder still ignores transient fields Jackson omits from BeanDescription.findProperties().
+        builder.with(Option.TRANSIENT_FIELDS)
         super.applyToConfigBuilder(builder)
         builder.forMethods().withIgnoreCheck { computed(it) == null }
-        // The property whose place an any-getter's entries take, a key Wow's JSON never writes (#7761).
-        builder.forFields().withIgnoreCheck(::anyGetterPlace)
+        // Omit any-getter places (#7761) and properties of @JsonIgnoreType classes (#7961).
+        builder.forFields().withIgnoreCheck { anyGetterPlace(it) || ignorableType(it) }
         // A class Jackson writes more of than its properties is open ([OpenClasses]).
         builder.forTypesInGeneral().withTypeAttributeOverride { attributes, scope, _ ->
             if (OpenClasses.isObject(attributes)) {
@@ -95,6 +99,13 @@ internal class JacksonNames(
         return OpenClasses.isAnyGetterPlace(field.declaredName, getBeanDescriptionForClass(described)) {
             written.anyGetterPlace(described.erasedType)
         }
+    }
+
+    /** Whether Jackson ignores properties of [field]'s declared type (`@JsonIgnoreType`, direct, inherited or bundled). */
+    private fun ignorableType(field: FieldScope): Boolean {
+        val config = StateJson.mapper.serializationConfig()
+        val classInfo = getBeanDescriptionForClass(field.type).classInfo
+        return config.annotationIntrospector.isIgnorableType(config, classInfo) == true
     }
 
     /**
