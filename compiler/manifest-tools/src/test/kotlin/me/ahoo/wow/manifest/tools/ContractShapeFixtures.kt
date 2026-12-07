@@ -23,6 +23,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.annotation.JsonManagedReference
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonRawValue
 import com.fasterxml.jackson.annotation.JsonTypeInfo
 import com.fasterxml.jackson.annotation.JsonUnwrapped
 import com.fasterxml.jackson.annotation.JsonValue
@@ -73,6 +74,8 @@ class CsContainer(
     val ints: IntArray,
     val counts: Map<String, Int>,
 )
+
+class CsIndexedList(val items: ArrayList<CsBean>)
 
 class CsReference(val optional: Optional<String>, val atomic: AtomicReference<String>)
 
@@ -149,6 +152,8 @@ class CsWritten(@JsonValue val code: String)
 value class CsCode(val value: String)
 
 class CsValue(val written: CsWritten, val code: CsCode)
+
+class CsRawValue(@get:JsonRawValue val raw: String)
 
 @JsonIdentityInfo(generator = ObjectIdGenerators.IntSequenceGenerator::class)
 class CsObjectIdentity(val a: String)
