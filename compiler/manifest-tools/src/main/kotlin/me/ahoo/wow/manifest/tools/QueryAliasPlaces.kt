@@ -55,6 +55,7 @@ internal object QueryAliasPlaces {
     private const val PROPERTIES = "properties"
     private const val ITEMS = "items"
     private const val MAP_VALUES = "additionalProperties"
+    private const val DEPRECATED = "deprecated"
     private const val KEY = "{key}"
     internal val AT_PATH = SchemaDialect.keywords(Role.POSITION, Role.PART, Role.ALTERNATIVE)
     private const val EVENT_BODIES = "${EventStreamFields.EVENTS}.${EventFields.BODY}"
@@ -178,6 +179,13 @@ internal object QueryAliasPlaces {
             }
         }
 
+        fun deprecated(path: String, where: String?) {
+            if (KEY in path) {
+                val place = where?.let { "$path ($it)" } ?: path
+                others += "the deprecated field $place is under a map's values"
+            }
+        }
+
         fun problems(): List<String> = buildList {
             named.forEach { (alias, places) ->
                 if (places.size > 1) add("the alias [$alias] names ${places.values.joinToString(" and ")}")
@@ -198,6 +206,9 @@ internal object QueryAliasPlaces {
             aliases.field(path)
             (schema[QueryKeywords.ALIAS_KEYWORD] as? List<*>)?.forEach { alias ->
                 aliases.met(alias.toString(), path, where)
+            }
+            if (schema[DEPRECATED] == true) {
+                aliases.deprecated(path, where)
             }
             (schema[REF] as? String)?.takeIf(Manifest::isSchemaRef)?.let(Manifest::schemaKey)?.let { key ->
                 // Below a recursive reference the reader reads nothing.

@@ -337,4 +337,55 @@ class QueryAliasPlacesTest {
         )
         QueryAliasPlaces.problems(plan("Plan"), defs).assert().isEmpty()
     }
+
+    class DeprecatedOverrideValue(val oldCode: String)
+    class DeprecatedOverrideMapState(val id: String, val entries: Map<String, DeprecatedOverrideValue>)
+
+    @Test
+    fun `a deprecated field under a map's values is refused in state and events models (#8092)`() {
+        val entry = mapOf(
+            "type" to "object",
+            "properties" to mapOf(
+                "oldCode" to mapOf("type" to "string", "deprecated" to true),
+                "currentCode" to mapOf("type" to "string", "deprecated" to false),
+            ),
+        )
+        val defs = mapOf(
+            "Plan" to mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "legacy" to mapOf("type" to "string", "deprecated" to true),
+                    "entries" to mapOf("type" to "object", "additionalProperties" to entry),
+                ),
+            ),
+            "Empty" to mapOf("type" to "object", "properties" to emptyMap<String, Any?>()),
+        )
+        QueryAliasPlaces.problems(plan("Plan"), defs).assert().containsExactly(
+            "shop.plan state: the deprecated field state.entries.{key}.oldCode is under a map's values",
+        )
+
+        val eventsPlan = AggregateManifest(
+            "plan",
+            state = StateManifest(schemaRef("Empty")),
+            events = listOf(EventManifest("Changed", schema = schemaRef("Plan"))),
+        )
+        QueryAliasPlaces.problems(listOf(ContextManifest("shop", aggregates = listOf(eventsPlan))), defs)
+            .assert().containsExactly(
+                "shop.plan events: the deprecated field events.body.entries.{key}.oldCode (event Changed) " +
+                    "is under a map's values",
+            )
+
+        // End-to-end through SchemaIntrospector with a schema override declaring deprecated: true.
+        val override = """{"type":"object","properties":{"oldCode":{"type":"string","deprecated":true}}}"""
+        val introspector = SchemaIntrospector(
+            javaClass.classLoader,
+            schemaOverrides = mapOf(DeprecatedOverrideValue::class.java.name to override),
+        )
+        val error = org.junit.jupiter.api.assertThrows<IllegalStateException> {
+            introspector.complete(stateFragment(DeprecatedOverrideMapState::class.java))
+        }
+        error.message.assert().contains(
+            "the deprecated field state.entries.{key}.oldCode is under a map's values",
+        )
+    }
 }
