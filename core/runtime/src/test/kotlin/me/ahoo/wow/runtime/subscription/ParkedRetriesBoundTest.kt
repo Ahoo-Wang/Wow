@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.subscription
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -31,6 +32,7 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -56,11 +58,21 @@ class ParkedRetriesBoundTest {
 
     /** While set, a retry's read of the aggregate it names waits for it. */
     private val reads = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+    private val openedReads = ConcurrentHashMap.newKeySet<String>()
+    private val activeReads = AtomicInteger()
+    private val maxConcurrentReads = AtomicInteger()
 
     /** A retry reads its aggregate's entries with [EventLog.readEntries]: that read is the one held. */
     private val log = object : EventLog by inner {
         override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> =
-            inner.readEntries(ref, fromVersion, toVersion).onStart { reads[ref.id]?.await() }
+            inner.readEntries(ref, fromVersion, toVersion).onStart {
+                openedReads += ref.id
+                val current = activeReads.incrementAndGet()
+                maxConcurrentReads.accumulateAndGet(current, ::maxOf)
+                reads[ref.id]?.await()
+            }.onCompletion {
+                activeReads.decrementAndGet()
+            }
     }
     private val appender = Appender(log)
 
@@ -154,6 +166,55 @@ class ParkedRetriesBoundTest {
 
         reads.values.forEach { it.complete(Unit) }
         eventually { ledger.list(id).isEmpty() }
+    }
+
+    @Test
+    fun `replays of parkings resolved elsewhere should be bounded by retryPermits`(): Unit = runBlocking {
+        val ids = listOf("a", "b", "c", "d", "e")
+        ids.forEach { reads[it] = CompletableDeferred() }
+        parked(*ids.toTypedArray(), due = false)
+        // Resolve every entry behind the worker, then hold back a second entry for each so all 5 are due for replay.
+        ids.forEach { ledger.resolveAnywhere(id, cart(it)) }
+        ids.forEach { appender.append(it) }
+
+        eventually { openedReads.size == IN_FLIGHT }
+        // Multiple scans later, excess due aggregates wait for permits rather than fanning out all 5 reads at once.
+        repeat(SCANS) { delay(5) }
+        openedReads.size.assert().isEqualTo(IN_FLIGHT)
+        maxConcurrentReads.get().assert().isEqualTo(IN_FLIGHT)
+
+        // Release the first wave: the next wave takes up to IN_FLIGHT permits, still bounded.
+        openedReads.toList().forEach { reads.getValue(it).complete(Unit) }
+        eventually { openedReads.size == IN_FLIGHT * 2 }
+        repeat(SCANS) { delay(5) }
+        openedReads.size.assert().isEqualTo(IN_FLIGHT * 2)
+        maxConcurrentReads.get().assert().isLessThanOrEqualTo(IN_FLIGHT)
+
+        // Release everything: all 5 complete.
+        reads.values.forEach { it.complete(Unit) }
+        eventually { handled.containsAll(ids) }
+        maxConcurrentReads.get().assert().isLessThanOrEqualTo(IN_FLIGHT)
+    }
+
+    @Test
+    fun `a resolved-elsewhere replay should wait while scheduled retries hold all permits then run on the next scan`():
+        Unit = runBlocking {
+        reads["a"] = CompletableDeferred()
+        reads["b"] = CompletableDeferred()
+        parked("a", "b", "c", due = false)
+        // Resolve c behind the worker and hold back a second entry for c, while a and b hold all retry permits.
+        ledger.resolveAnywhere(id, cart("c"))
+        clock.advance(SPEC.initialBackoff)
+        eventually { retries("a") == 1 && retries("b") == 1 }
+        appender.append("c")
+
+        repeat(SCANS) { delay(5) }
+        ("c" in openedReads).assert().isFalse()
+
+        // Once a permit frees, c is replayed promptly (dueAgain kept it due for the next scan).
+        reads.getValue("a").complete(Unit)
+        reads.getValue("b").complete(Unit)
+        eventually { "c" in handled && ledger.list(id).isEmpty() }
     }
 
     private companion object {

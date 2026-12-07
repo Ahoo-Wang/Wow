@@ -512,11 +512,31 @@ internal class SubscriptionWorker(
      * behind this worker: by an old owner that stalled past its lease and finished a skip late (the ledger's resolve
      * is not fenced), or by hand. One ledger read for each, outside the monitor; a read that fails puts off its own
      * aggregate alone, to the next call. Each is replayed or cleared as [replaying] says.
+     *
+     * Concurrent replays share [retryPermits] with [ParkedRetries]: each check borrows a permit and hands it to the
+     * queued replay until it completes (or releases it when nothing is replayed). When no permit is free, the
+     * remaining due aggregates are marked due again for the next scan (#8216).
      */
-    @Suppress("TooGenericExceptionCaught") // Whatever the read throws, the other aggregates are read.
     suspend fun replayResolvedElsewhere() {
         val held = synchronized(this) { if (abandoned) emptyList() else parking.heldBack() }
-        held.forEach { aggregate ->
+        for (index in held.indices) {
+            if (!retryPermits.tryAcquire()) {
+                synchronized(this) {
+                    for (rest in index until held.size) {
+                        parking.dueAgain(held[rest].ref)
+                    }
+                }
+                return
+            }
+            replayIfGone(held[index])
+        }
+    }
+
+    /** Checks one due aggregate holding a [retryPermits] permit, handing the permit to its replay or releasing it. */
+    @Suppress("TooGenericExceptionCaught") // Whatever the read throws, the other aggregates are read.
+    private suspend fun replayIfGone(aggregate: ParkStates.Held) {
+        var handedOff = false
+        try {
             val gone = try {
                 ledger.parked(subscription.id, aggregate.ref) == null
             } catch (cancelled: CancellationException) {
@@ -526,7 +546,18 @@ internal class SubscriptionWorker(
                 logger.warn(failure) { "Failed to read the ledger entry of ${aggregate.ref}: checked next scan." }
                 false
             }
-            if (gone && synchronized(this) { !abandoned && replaying(aggregate) != null }) toldReplayed(aggregate)
+            if (gone) {
+                val result = synchronized(this) { if (abandoned) null else replaying(aggregate) }
+                if (result != null) {
+                    handedOff = true
+                    result.invokeOnCompletion { retryPermits.release() }
+                    toldReplayed(aggregate)
+                }
+            }
+        } finally {
+            if (!handedOff) {
+                retryPermits.release()
+            }
         }
     }
 
