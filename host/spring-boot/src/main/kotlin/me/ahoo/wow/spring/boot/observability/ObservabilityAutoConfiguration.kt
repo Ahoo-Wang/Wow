@@ -42,9 +42,10 @@ import org.springframework.beans.factory.config.BeanPostProcessor
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
-import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
+import org.springframework.core.env.Environment
 
 /**
  * Tracing and metrics (wow-observability), active when the application has wow-observability on its
@@ -69,8 +70,13 @@ import org.springframework.context.annotation.Bean
 @AutoConfiguration(after = [WowAutoConfiguration::class])
 @ConditionalOnClass(name = [OBSERVABILITY_MODULE])
 @ConditionalOnProperty(prefix = ObservabilityProperties.PREFIX, name = ["enabled"], matchIfMissing = true)
-@EnableConfigurationProperties(ObservabilityProperties::class)
 class ObservabilityAutoConfiguration {
+    @Bean
+    @ConditionalOnMissingBean
+    @InternalWowApi
+    fun wowObservabilityProperties(environment: Environment): ObservabilityProperties =
+        ObservabilityProperties.of(environment)
+
     @Bean
     @InternalWowApi
     fun wowObserver(

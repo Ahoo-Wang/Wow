@@ -18,6 +18,7 @@ import me.ahoo.wow.runtime.store.AggregatePlacement
 import me.ahoo.wow.runtime.store.StorePlacements
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spring.boot.config.ConfigurationKeys
+import me.ahoo.wow.spring.boot.config.WowPropertiesBinder
 import me.ahoo.wow.spring.boot.http.CallerPermitsProperties
 import me.ahoo.wow.spring.boot.http.HttpProperties
 import me.ahoo.wow.spring.boot.http.PeerProperties
@@ -47,10 +48,11 @@ import me.ahoo.wow.spring.boot.store.MemoryProperties
 import me.ahoo.wow.spring.boot.store.SnapshotProperties
 import me.ahoo.wow.spring.boot.store.StoreProperties
 import me.ahoo.wow.spring.boot.transport.TransportSelection
-import org.springframework.boot.context.properties.ConfigurationProperties
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.bind.BindException
-import org.springframework.boot.context.properties.bind.Bindable
-import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
 import org.springframework.core.env.Environment
 import java.time.Duration
 import kotlin.time.toKotlinDuration
@@ -66,7 +68,6 @@ import kotlin.time.toKotlinDuration
  * that no property of the host or of a module names is reported at startup ([ConfigurationKeys]).
  */
 @InternalWowApi
-@ConfigurationProperties(prefix = WowProperties.PREFIX)
 class WowProperties {
     /**
      * The service's name; `spring.application.name` when not set. Where Wow's Gradle plugin built the service, its
@@ -252,21 +253,14 @@ class WowProperties {
         const val PREFIX: String = "wow"
 
         /**
-         * The `wow.*` settings [environment] gives, bound before the beans are, for a condition or an environment
-         * post-processor: the properties' own defaults are the only ones, as the bean's. Bound as Spring binds the
-         * bean, it reads no value at `wow` itself, only the keys under it ([BIND_AS_THE_BEAN]), so a file's `wow:`
-         * with nothing after it hides no variable from either (#7663).
+         * The `wow.*` settings [environment] gives, bound with Spring Boot's conversions alone ([WowPropertiesBinder]),
+         * for the bean, conditions and environment post-processors alike: reads no value at `wow` itself, only the keys
+         * under it, so a file's `wow:` with nothing after it hides no variable (#7663, #7639).
          */
         fun of(environment: Environment): WowProperties =
-            Binder.get(environment).bindOrCreate(PREFIX, BIND_AS_THE_BEAN)
+            WowPropertiesBinder.bind(environment, ROOT, WowProperties::class.java)
 
-        /**
-         * How Spring binds the bean: the restriction its binder of a `@ConfigurationProperties` type adds to every
-         * target so annotated (`ConfigurationPropertiesBinder`'s handler), which here is the root alone, since none of
-         * the nested settings' types is annotated.
-         */
-        private val BIND_AS_THE_BEAN: Bindable<WowProperties> = Bindable.of(WowProperties::class.java)
-            .withBindRestrictions(Bindable.BindRestriction.NO_DIRECT_PROPERTY)
+        private val ROOT: ConfigurationPropertyName = ConfigurationPropertyName.of(PREFIX)
 
         /**
          * [of], for an environment post-processor, which runs before Spring Boot configures the application's logging:
@@ -295,4 +289,16 @@ class WowProperties {
         /** Off. */
         FALSE,
     }
+}
+
+/**
+ * Registers the host's [WowProperties] bean bound with Spring Boot's conversions alone ([WowProperties.of]).
+ * Imported by each auto-configuration that reads [WowProperties], so Spring deduplicates it when several load.
+ */
+@Configuration(proxyBeanMethods = false)
+internal class WowPropertiesConfiguration {
+    @Bean
+    @ConditionalOnMissingBean
+    @InternalWowApi
+    fun wowProperties(environment: Environment): WowProperties = WowProperties.of(environment)
 }

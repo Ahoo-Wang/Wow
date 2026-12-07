@@ -146,9 +146,11 @@ class ReadFacade(
      *    see the aggregate never waits, is never told how long a replay would be, and makes the node read at most one
      *    bounded catch-up beyond the latest state.
      * 3. A caller who may see a state below [minVersion] waits for it ([CommittedStates.committed] of a version), and
-     *    so does every caller of an aggregate with no commit yet, so the time a not-found takes tells a missing
-     *    aggregate from a hidden one. The caller is checked on the state the wait ends at, the one whose version it
-     *    is told: it is the answer, and below [minVersion] it is [MinVersionNotReachedException] with its version.
+     *    so does every caller of an aggregate with no commit yet, so the time a not-found takes (as well as bulkhead
+     *    or replay statuses) can distinguish a missing aggregate from a hidden one ([StateNotFoundException]: 404
+     *    promises no content disclosure, not timing or capacity side-channel resistance). The caller is checked on the
+     *    state the wait ends at, the one whose version it is told: it is the answer, and below [minVersion] it is
+     *    [MinVersionNotReachedException] with its version.
      *
      * A state not found, outside the caller's scope or hidden by its policies is [StateNotFoundException], for the
      * reason of its last check.
@@ -189,8 +191,9 @@ class ReadFacade(
      *    detail), never answered on the snapshot's word.
      *
      * A caller who may not see the aggregate makes the node read at most one bounded catch-up beyond the latest state.
-     * One case reaches no verdict at all: with no snapshot, the latest state is the log replayed, and a log longer than
-     * the node replays fails that read before any caller is checked, as a read of the latest state does (#7661).
+     * With no snapshot, the latest state is the log replayed, and a log longer than the node replays answers
+     * `400 replay-too-long` before any caller is checked, as a read of the latest state does ([StateNotFoundException]:
+     * 404 promises no content disclosure, not timing or capacity side-channel resistance).
      */
     suspend fun current(
         caller: QueryCaller,

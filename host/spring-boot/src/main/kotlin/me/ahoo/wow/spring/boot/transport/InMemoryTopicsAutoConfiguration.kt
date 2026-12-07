@@ -23,6 +23,7 @@ import me.ahoo.wow.runtime.sink.PublishedSinks
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.read.StateMasks
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.WowPropertiesConfiguration
 import me.ahoo.wow.spring.boot.config.DevelopmentMode
 import me.ahoo.wow.spring.boot.query.QueryProperties
 import org.springframework.boot.autoconfigure.AutoConfiguration
@@ -30,11 +31,11 @@ import org.springframework.boot.autoconfigure.condition.ConditionOutcome
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.SpringBootCondition
 import org.springframework.boot.context.event.ApplicationReadyEvent
-import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationListener
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.ConditionContext
 import org.springframework.context.annotation.Conditional
+import org.springframework.context.annotation.Import
 import org.springframework.core.env.Environment
 import org.springframework.core.type.AnnotatedTypeMetadata
 
@@ -53,7 +54,7 @@ import org.springframework.core.type.AnnotatedTypeMetadata
  */
 @AutoConfiguration
 @Conditional(InMemoryTopicsAutoConfiguration.OnMemory::class)
-@EnableConfigurationProperties(WowProperties::class)
+@Import(WowPropertiesConfiguration::class)
 @InternalWowApi
 class InMemoryTopicsAutoConfiguration(environment: Environment) {
     init {

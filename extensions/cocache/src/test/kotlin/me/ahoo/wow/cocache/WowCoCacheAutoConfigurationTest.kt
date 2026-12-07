@@ -33,8 +33,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
-import org.springframework.beans.factory.support.BeanDefinitionRegistry
-import org.springframework.beans.factory.support.RootBeanDefinition
 import org.springframework.boot.LazyInitializationBeanFactoryPostProcessor
 import org.springframework.boot.autoconfigure.AutoConfigurations
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
@@ -105,7 +103,7 @@ class WowCoCacheAutoConfigurationTest {
 
     @ParameterizedTest
     @EnumSource
-    fun `a miss should be read through the only or the primary query API, else the node's among several`(
+    fun `a miss should prefer the node's NodeQueryApi whenever present, falling back to an application QueryApi`(
         readers: Readers,
     ) {
         val node = mockk<NodeQueryApi>()
@@ -139,24 +137,6 @@ class WowCoCacheAutoConfigurationTest {
             context.startupFailure.assert().isNull()
             val caches = context.getBean(StateViewCaches::class.java)
             readerOf(caches, "o-1").assert().contains(readers.reads)
-            when (readers) {
-                // Spring keeps the bean it picked: a query API registered later reads no miss.
-                Readers.ONE_CLIENT -> {
-                    context.beanFactory.registerSingleton("wowQueryApi", node)
-                    readerOf(caches, "o-2").assert().contains(readers.reads)
-                }
-                // While Spring cannot pick, it picks again: a primary registered later reads the next miss.
-                Readers.CLIENT_AND_NODE -> {
-                    val late = mockk<QueryApi>()
-                    every { late.of(any()) } throws IllegalStateException("read by the late primary")
-                    (context.beanFactory as BeanDefinitionRegistry).registerBeanDefinition(
-                        "latePrimaryQueryApi",
-                        RootBeanDefinition(QueryApi::class.java) { late }.apply { isPrimary = true },
-                    )
-                    readerOf(caches, "o-2").assert().contains("read by the late primary")
-                }
-                else -> Unit
-            }
         }
     }
 
@@ -167,24 +147,24 @@ class WowCoCacheAutoConfigurationTest {
             .joinToString(" / ") { "${it.javaClass.simpleName}: ${it.message}" }
     }
 
-    /** The query APIs of the application, and what reads a miss among them. */
+    /** The query APIs of the application, and what reads a miss among them (#8036). */
     enum class Readers(val primary: Boolean, val reads: String) {
-        /** Its own client alone: it, as on `main`. */
+        /** Its own client alone (no NodeQueryApi): falls back to the application's QueryApi. */
         ONE_CLIENT(false, "read by the client"),
 
-        /** Its own client, primary, beside the node's: the primary, as on `main`. */
-        PRIMARY_CLIENT(true, "read by the client"),
+        /** Its own @Primary client beside the node's: prefers the node's NodeQueryApi (#8036). */
+        PRIMARY_CLIENT(true, "read by the node"),
 
-        /** Its own client beside the node's, neither primary: the node's; on `main`, no unique bean. */
+        /** Its own client beside the node's, neither primary: prefers the node's NodeQueryApi. */
         CLIENT_AND_NODE(false, "read by the node"),
 
-        /** Two clients of its own, neither primary, no node's: no unique bean, as on `main`. */
+        /** Two clients of its own, neither primary, no node's: no unique bean. */
         TWO_CLIENTS(false, "NoUniqueBeanDefinitionException"),
 
-        /** Its own client and another, both primary, beside the node's: the node's; on `main`, no unique bean. */
+        /** Its own client and another, both primary, beside the node's: prefers the node's NodeQueryApi. */
         TWO_PRIMARY(true, "read by the node"),
 
-        /** None: no bean, as on `main`. */
+        /** None: no bean. */
         NONE(false, "NoSuchBeanDefinitionException"),
     }
 

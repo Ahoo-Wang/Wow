@@ -79,7 +79,6 @@ import org.springframework.beans.factory.config.BeanFactoryPostProcessor
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.context.properties.ConfigurationProperties
-import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationContext
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
@@ -148,8 +147,8 @@ import tools.jackson.databind.json.JsonMapper
         "org.springframework.boot.validation.autoconfigure.ValidationAutoConfiguration",
     ],
 )
-@EnableConfigurationProperties(WowProperties::class)
 @Import(
+    WowPropertiesConfiguration::class,
     NodeClock::class,
     NodeModels::class,
     NodeStores::class,

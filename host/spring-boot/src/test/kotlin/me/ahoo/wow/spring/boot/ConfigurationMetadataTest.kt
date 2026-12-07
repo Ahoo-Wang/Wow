@@ -20,6 +20,7 @@ import me.ahoo.wow.spi.sink.SinkProvider
 import me.ahoo.wow.spi.store.StoreProvider
 import me.ahoo.wow.spi.transport.TransportProvider
 import me.ahoo.wow.spring.boot.config.ConfigurationKeys
+import me.ahoo.wow.spring.boot.config.WowPropertiesBinder
 import me.ahoo.wow.spring.boot.http.DnsPeerDiscovery
 import me.ahoo.wow.spring.boot.observability.ObservabilityProperties
 import me.ahoo.wow.spring.boot.query.QueryProperties
@@ -93,12 +94,11 @@ class ConfigurationMetadataTest {
         val scanner = ClassPathScanningCandidateComponentProvider(false).apply {
             addIncludeFilter(AnnotationTypeFilter(ConfigurationProperties::class.java))
         }
-        val bound = scanner.findCandidateComponents(WowProperties::class.java.packageName).map { definition ->
-            val type = Class.forName(definition.beanClassName)
-            val annotation = type.getAnnotation(ConfigurationProperties::class.java)
-            type to annotation.prefix.ifEmpty { annotation.value }
-        }
-        bound.toSet().assert().isEqualTo(ROOTS.toSet())
+        // None of the host's properties classes uses @ConfigurationProperties: all bind through Binder.get (#7639).
+        scanner.findCandidateComponents(WowProperties::class.java.packageName)
+            .map { it.beanClassName }
+            .assert().isEmpty()
+        WowPropertiesBinder.ROOTS.toSet().assert().isEqualTo(ROOTS.toSet())
     }
 
     @Test

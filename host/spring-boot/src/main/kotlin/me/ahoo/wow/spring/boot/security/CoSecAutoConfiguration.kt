@@ -33,6 +33,7 @@ import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spring.boot.WowAutoConfiguration
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.WowPropertiesConfiguration
 import org.springframework.beans.factory.ListableBeanFactory
 import org.springframework.beans.factory.SmartInitializingSingleton
 import org.springframework.beans.factory.config.BeanPostProcessor
@@ -41,11 +42,11 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
-import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Condition
 import org.springframework.context.annotation.ConditionContext
 import org.springframework.context.annotation.Conditional
+import org.springframework.context.annotation.Import
 import org.springframework.core.type.AnnotatedTypeMetadata
 import org.springframework.util.ClassUtils
 
@@ -80,7 +81,7 @@ import org.springframework.util.ClassUtils
 @ExperimentalWowApi
 @AutoConfiguration(before = [WowAutoConfiguration::class])
 @ConditionalOnClass(name = [COSEC_MODULE, COSEC_WEBFLUX])
-@EnableConfigurationProperties(WowProperties::class)
+@Import(WowPropertiesConfiguration::class)
 class CoSecAutoConfiguration {
     @Bean
     @Conditional(NoCallerResolver::class)
@@ -193,7 +194,7 @@ class CoSecAutoConfiguration {
 @ExperimentalWowApi
 @AutoConfiguration(after = [WowAutoConfiguration::class], afterName = [COSEC_PIPELINE_AUTO_CONFIGURATION])
 @ConditionalOnClass(name = [COSEC_MODULE, COSEC_WEBFLUX])
-@EnableConfigurationProperties(WowProperties::class)
+@Import(WowPropertiesConfiguration::class)
 class CoSecAuthorizersAutoConfiguration {
     @Bean
     @Conditional(CoSecAuthorizes::class)
