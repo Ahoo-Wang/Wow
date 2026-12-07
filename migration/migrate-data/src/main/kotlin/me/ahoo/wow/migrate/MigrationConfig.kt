@@ -37,6 +37,7 @@ import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.postgres.subscription.PostgresCheckpointStore
 import me.ahoo.wow.postgres.subscription.PostgresLeaseStore
 import me.ahoo.wow.runtime.manifest.ManifestLoader
+import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.FailureLedger
@@ -52,6 +53,7 @@ import java.net.URLClassLoader
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
+import javax.sql.DataSource
 
 /**
  * The configuration file of `wow-migrate-data`, JSON. Relative paths are relative to the file; a connection string
@@ -345,25 +347,31 @@ internal fun readManifests(paths: List<String>): Manifest {
  * whose state or event body the read side refuses (the tool's stores bring the query side onto its class path, whose
  * compile the node's start asks, #7725), or fragments that conflict, fail, naming the entry.
  */
-internal fun classpathManifests(classpath: List<String>, parent: ClassLoader): Manifest {
-    val loaders = classpath.ifEmpty { listOf(null) }.map { entry ->
-        entry to (entry?.let { MigrationModels.classLoaderOf(listOf(it), parent) } ?: parent)
-    }
-    val contexts = loaders.flatMap { (entry, loader) ->
-        // An entry's modules are those whose fragment it holds itself, not one of the tool's.
-        val own = entry?.let { loader as URLClassLoader }
-        val providers = ModelProvider.load(loader).filter { own == null || own.findResource(it.fragment) != null }
-        if (providers.isEmpty()) {
-            return@flatMap emptyList()
-        }
-        val service = ServiceInfo(entry?.let { Path.of(it).fileName.toString() } ?: "migrate-data")
+internal fun classpathManifests(
+    classpath: List<String>,
+    parent: ClassLoader,
+    loaderOf: (List<String>, ClassLoader) -> ClassLoader = MigrationModels::classLoaderOf,
+): Manifest {
+    val contexts = classpath.ifEmpty { listOf(null) }.flatMap { entry ->
+        val own = entry?.let { loaderOf(listOf(it), parent) as URLClassLoader }
+        val loader = own ?: parent
         try {
-            ManifestLoader(loader).load(service, providers).contexts
-        } catch (invalid: IllegalStateException) {
-            throw MigrationException(
-                "The Manifest fragments of the modules in ${entry ?: "the tool's class path"} do not assemble: " +
-                    invalid.message,
-            ).apply { initCause(invalid) }
+            // An entry's modules are those whose fragment it holds itself, not one of the tool's.
+            val providers = ModelProvider.load(loader).filter { own == null || own.findResource(it.fragment) != null }
+            if (providers.isEmpty()) {
+                return@flatMap emptyList()
+            }
+            val service = ServiceInfo(entry?.let { Path.of(it).fileName.toString() } ?: "migrate-data")
+            try {
+                ManifestLoader(loader).load(service, providers).contexts
+            } catch (invalid: IllegalStateException) {
+                throw MigrationException(
+                    "The Manifest fragments of the modules in ${entry ?: "the tool's class path"} do not assemble: " +
+                        invalid.message,
+                ).apply { initCause(invalid) }
+            }
+        } finally {
+            own?.close()
         }
     }
     return Manifest(contexts = contexts)
@@ -439,19 +447,27 @@ internal class ConfiguredConnections(
     configured: MigrationConfig,
     /** The V10 types the run's map imports into: a MongoDB target opens their collections with its stores. */
     private val types: Collection<AggregateType> = emptyList(),
+    private val mongoClient: (String) -> MongoClient = MongoClients::create,
+    private val openPostgresLeaseStore: (DataSource) -> LeaseStore = {
+        PostgresLeaseStore(it).also { store -> store.createSchema() }
+    },
     environment: (String) -> String? = System::getenv,
 ) : MigrationConnections {
     /** [configured] with its connection strings read from the environment where it says `env:NAME`: all it reads. */
     private val config: MigrationConfig = configured.resolved(environment)
-    private val sourceClient: MongoClient = MongoClients.create(config.source.uri)
+    private val sourceClient: MongoClient = mongoClient(config.source.uri)
+    private val targetClient: MongoClient? = Closing.onFailure(listOf(sourceClient)) {
+        config.target.uri?.takeIf { config.target.type == TargetConfig.MONGO }?.let(mongoClient)
+    }
+    private val compensationClient: MongoClient? = Closing.onFailure(listOfNotNull(sourceClient, targetClient)) {
+        config.compensation?.uri?.let(mongoClient)
+    }
     override val source: MongoNineXEventSource =
         MongoNineXEventSource(sourceClient.getDatabase(config.source.database))
     override val snapshots: NineXSnapshotSource =
         MongoNineXSnapshotSource(sourceClient.getDatabase(config.source.database))
     override val nineXTarget: NineXEventTarget =
         MongoNineXEventTarget(sourceClient.getDatabase(config.source.database))
-    private val targetClient: MongoClient? = config.target.uri?.takeIf { config.target.type == TargetConfig.MONGO }
-        ?.let { MongoClients.create(it) }
     private val dataSource = lazy {
         HikariDataSource().apply {
             jdbcUrl = config.target.jdbcUrl
@@ -573,14 +589,12 @@ internal class ConfiguredConnections(
             if (targetClient != null) {
                 MongoLeaseStore(targetClient, targetDatabase, ddl = ddl).also { it.createSchema() }
             } else {
-                PostgresLeaseStore(dataSource.value).also { it.createSchema() }
+                openPostgresLeaseStore(dataSource.value)
             }
         }
     }
 
     override suspend fun leaseStore(): LeaseStore = openedOnce(leaseStore)
-
-    private val compensationClient: MongoClient? = config.compensation?.uri?.let { MongoClients.create(it) }
 
     override val compensation: NineXCompensationSource? = config.compensation?.let {
         MongoNineXCompensationSource((compensationClient ?: sourceClient).getDatabase(it.database))
@@ -602,9 +616,15 @@ internal class ConfiguredConnections(
     override suspend fun failureLedger(): FailureLedger = openedOnce(failureLedger)
 
     override fun close() {
-        if (dataSource.isInitialized()) dataSource.value.close()
-        sourceClient.close()
-        compensationClient?.close()
-        targetClient?.close()
+        val closeables = buildList<AutoCloseable> {
+            add(sourceClient)
+            targetClient?.let(::add)
+            compensationClient?.let(::add)
+            if (dataSource.isInitialized()) add(dataSource.value)
+            if (leaseStore.isInitialized()) {
+                (leaseStore.value as? AutoCloseable)?.let(::add)
+            }
+        }
+        Closing.inReverse(closeables)
     }
 }
