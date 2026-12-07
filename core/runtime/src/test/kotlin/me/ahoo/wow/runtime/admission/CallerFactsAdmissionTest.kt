@@ -57,4 +57,62 @@ class CallerFactsAdmissionTest : CommandGatewayFixtures() {
         gateway().execute(request(headers = facts)).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
         commands.single().headers.assert().isEqualTo(facts)
     }
+
+    @Test
+    fun `a transformed command keeps its caller's application when the transformer gives no headers`(): Unit =
+        runBlocking {
+            val addItem = model.commandType(AddItem::class.java)
+            val transformer = object : CommandTransformer {
+                override val input = addItem
+                override suspend fun transform(input: CommandInput): CommandTarget =
+                    CommandTarget(addItem, input.body, input.aggregateId)
+            }
+            val gw = gateway(transformers = listOf(transformer))
+            gw.execute(request(caller = inApp, aggregateId = "cart-t1")).status.assert()
+                .isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.single().headers.assert().isEqualTo(
+                mapOf(
+                    CommandTransformer.TRANSFORMED_FROM to addItem.name,
+                    CommandTransformer.TRANSFORMED_FROM_ID to "cart-t1",
+                    RequestFacts.APP_ID to "app-a",
+                ),
+            )
+            log.read(model.type.ref(TENANT, "cart-t1"), 1, 1).let { flow ->
+                var recorded: Map<String, String>? = null
+                flow.collect { recorded = it.headers }
+                recorded.assert().isEqualTo(commands.single().headers)
+            }
+        }
+
+    @Test
+    fun `a transformer's own application header never stands in for its caller's`(): Unit = runBlocking {
+        val addItem = model.commandType(AddItem::class.java)
+        val transformer = object : CommandTransformer {
+            override val input = addItem
+            override suspend fun transform(input: CommandInput): CommandTarget = CommandTarget(
+                addItem,
+                input.body,
+                input.aggregateId,
+                headers = mapOf(RequestFacts.APP_ID to "transformer-app", "X-Transformed" to "yes"),
+            )
+        }
+        val gw = gateway(transformers = listOf(transformer))
+        gw.execute(request(caller = inApp, aggregateId = "cart-t2")).status.assert()
+            .isEqualTo(CommandResult.Status.SUCCEEDED)
+        gw.execute(request(caller = alice, aggregateId = "cart-t3")).status.assert()
+            .isEqualTo(CommandResult.Status.SUCCEEDED)
+        commands.map { it.headers }.assert().containsExactly(
+            mapOf(
+                "X-Transformed" to "yes",
+                CommandTransformer.TRANSFORMED_FROM to addItem.name,
+                CommandTransformer.TRANSFORMED_FROM_ID to "cart-t2",
+                RequestFacts.APP_ID to "app-a",
+            ),
+            mapOf(
+                "X-Transformed" to "yes",
+                CommandTransformer.TRANSFORMED_FROM to addItem.name,
+                CommandTransformer.TRANSFORMED_FROM_ID to "cart-t3",
+            ),
+        )
+    }
 }

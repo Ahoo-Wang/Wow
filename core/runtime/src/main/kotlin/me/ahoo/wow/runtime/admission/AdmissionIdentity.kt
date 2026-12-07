@@ -34,14 +34,18 @@ import me.ahoo.wow.spi.id.DerivedIds
  */
 internal object AdmissionIdentity {
     /**
-     * The request facts of [request]'s command, sent by the caller [origin] admits: the ones it carries, as the caller
-     * records them ([CallerAdmission.headersOf]). A service's synchronous call carries those of its root request that
-     * propagate ([CallContext.facts]) instead: its caller is the calling service, whose application is no fact of the
-     * request.
+     * The request facts [headers] of [request]'s command, sent by the caller [origin] admits: the ones [headers]
+     * carries, as the caller records them ([CallerAdmission.headersOf]). A service's synchronous call carries those of
+     * its root request that propagate ([CallContext.facts]) instead: its caller is the calling service, whose
+     * application is no fact of the request. Applied to a transformation's result headers too (#7762).
      */
-    fun headersOf(request: ServerCommandRequest, origin: CallerAdmission): Map<String, String> {
-        val call = request.call ?: return origin.headersOf(request.headers)
-        return request.headers.filterKeys { it !in RequestFacts.PROPAGATED } + call.facts
+    fun headersOf(
+        request: ServerCommandRequest,
+        origin: CallerAdmission,
+        headers: Map<String, String> = request.headers,
+    ): Map<String, String> {
+        val call = request.call ?: return origin.headersOf(headers)
+        return headers.filterKeys { it !in RequestFacts.PROPAGATED } + call.facts
     }
 
     /**

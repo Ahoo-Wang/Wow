@@ -559,7 +559,12 @@ class CommandGateway @InternalWowApi constructor(
             )
             command = when (transformed) {
                 is Admission.Refused -> return transformed
-                is Resolved -> transformed
+                is Resolved -> Resolved(
+                    transformed.model,
+                    transformed.type,
+                    transformed.body,
+                    headersOf(request, origin, transformed.headers),
+                )
             }
         }
         // 6. Validation.
