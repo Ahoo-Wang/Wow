@@ -195,7 +195,7 @@ export function AnalysisParts({
   const { region: announcement, ...voice } = useAnnouncer(
     'analysis-announcement',
   );
-  const autoRunSwitch = useAutoRunSwitch(workbench, runtime, voice.say);
+  const autoRunSwitch = useAutoRunSwitch(workbench, runtime, voice);
   const querying = state?.query.status === 'loading';
   // Without a dimension the answer is one row that is the whole range: no
   // groups to count, so neither the footer nor the announcement counts

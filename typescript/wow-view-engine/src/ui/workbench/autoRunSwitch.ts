@@ -11,9 +11,10 @@
  * limitations under the License.
  */
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { WorkbenchController } from '../../react/index.js';
 import { PreferencesUnread } from '../../react/writes.js';
+import type { OwnAnnouncer } from '../kit/Announcer.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 
 /** The tray's auto-run switch, as the tray draws it. */
@@ -48,17 +49,27 @@ export interface AutoRunSwitch {
 export function useAutoRunSwitch(
   host: Pick<WorkbenchController, 'autoRun' | 'setAutoRun'>,
   view: unknown,
-  say: (sentence: string) => void,
+  voice: Pick<OwnAnnouncer, 'say' | 'clear'>,
 ): AutoRunSwitch {
   const messages = useViewMessages();
+  const { say, clear } = voice;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<{ view: unknown; line: string } | null>(
     null,
   );
+  const shown = failed && failed.view === view ? failed.line : null;
+  const previous = useRef<string | null>(null);
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = shown;
+    // Empty the live region if it still holds a failure line that has left
+    // the screen (#8106), without disturbing a newer query announcement.
+    if (before !== null && shown === null) clear(before);
+  }, [shown, clear]);
   return {
     on: host.autoRun,
     busy,
-    failed: failed && failed.view === view ? failed.line : null,
+    failed: shown,
     set: on => {
       setFailed(null);
       setBusy(true);

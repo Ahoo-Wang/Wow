@@ -395,6 +395,55 @@ describe('the workbench: a failed auto-run write (#7919)', () => {
     await shows(false);
     expect(unhandled).toEqual([]);
   });
+
+  it('empties the analysis live region when the failure line leaves the screen (#8106)', async () => {
+    const { store, write } = await workbench('unavailable', true);
+    await pressAndFail(write);
+    await waitFor(() => expect(said()).toBe(UNSAVED));
+
+    // A second press succeeds and turns auto-run off (starting no query):
+    // both the visible line and the live region clear the old failure.
+    fireEvent.click(autoRunSwitch());
+    await shows(false);
+    expect(failure()).toBeNull();
+    await waitFor(() => expect(said()).toBe(''));
+
+    // If a newer query announcement replaced the failure before the next press,
+    // clearing the old failure leaves the query announcement intact.
+    const nextFail = failNextWrite(store, 'unavailable');
+    await pressAndFail(nextFail);
+    await waitFor(() => expect(said()).toBe(UNSAVED));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(said()).toMatch(/group/i));
+    const announced = said();
+    fireEvent.click(autoRunSwitch());
+    await shows(true);
+    expect(failure()).toBeNull();
+    expect(said()).toBe(announced);
+    expect(unhandled).toEqual([]);
+  });
+
+  it('keeps the newly saved setting when the list reload after a successful press fails (#8106)', async () => {
+    const { store, write } = await workbench('unavailable', true);
+    write.mockRestore();
+    const realWrite = store.setPreferences.bind(store);
+    const offline = () => new ViewStoreError('UNAVAILABLE', 'offline');
+    const writes = vi
+      .spyOn(store, 'setPreferences')
+      .mockImplementationOnce(async (definitionId, next, context) => {
+        const saved = await realWrite(definitionId, next, context);
+        // The write landed; the list's preferences reload after it fails.
+        vi.spyOn(store, 'getPreferences').mockRejectedValue(offline());
+        return saved;
+      });
+
+    fireEvent.click(autoRunSwitch());
+    await waitFor(() => expect(writes).toHaveBeenCalledTimes(1));
+    for (let turn = 0; turn < 10; turn++) await nextTask();
+    await shows(false);
+    expect(failure()).toBeNull();
+    expect(unhandled).toEqual([]);
+  });
 });
 
 /** The new-analysis dialog, open on Orders. */
