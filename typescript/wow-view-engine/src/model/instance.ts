@@ -144,12 +144,18 @@ export interface ViewInstanceSummary {
 /** What a list shows: an instance without the config it holds. */
 export function toSummary(instance: ViewInstance): ViewInstanceSummary {
   const { id, definitionId, title, scope, revision, config, stored } = instance;
+  // Guard against corrupt snapshot rows whose `config` is missing or not an
+  // object so listing never throws a TypeError (#8072).
+  const kind: ViewKind =
+    typeof config === 'object' && config !== null && !Array.isArray(config)
+      ? config.kind
+      : (undefined as unknown as ViewKind);
   return {
     id,
     definitionId,
     title,
     scope,
-    kind: config.kind,
+    kind,
     revision,
     ...(stored ? { stored } : {}),
   };

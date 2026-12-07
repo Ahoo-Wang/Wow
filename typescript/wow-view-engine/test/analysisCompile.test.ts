@@ -577,7 +577,7 @@ describe('metric filters', () => {
               { field: 'warehouse', operator: FilterOperator.EQ, value: 'x' },
             ],
           }
-        : { op: 'and', children: [deep(depth - 1)] };
+        : { op: 'nor', children: [deep(depth - 1)] };
 
     const overrides = {
       metrics: [

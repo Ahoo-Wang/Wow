@@ -20,7 +20,13 @@ import type {
 import { FilterOperators } from '../model/index.js';
 import { withoutBlankLeaves } from './compile.js';
 import type { FieldKindRegistry } from './fieldKind.js';
-import { isFilterGroup, isNegation, sameFilterTree } from './tree.js';
+import {
+  composedSidesOf,
+  isFilterGroup,
+  isNegation,
+  markComposedSides,
+  sameFilterTree,
+} from './tree.js';
 
 /**
  * The search a view keeps on hand: the text of the search condition on the
@@ -85,6 +91,7 @@ export function withRootSearch(
   text: string,
 ): FilterTree {
   if (text.trim().length === 0) return withoutRootSearch(tree, field);
+  const wrapped = tree.op !== FilterOperators.AND;
   const root = asAndRoot(tree);
   const at = searchAt(root, field);
   const leaf: FilterLeaf = {
@@ -96,7 +103,11 @@ export function withRootSearch(
     at < 0
       ? [...root.children, leaf]
       : root.children.map((node, i) => (i === at ? leaf : node));
-  return { ...root, children };
+  const next: FilterTree = { ...root, children };
+  const inherited = composedSidesOf(tree);
+  if (wrapped) return markComposedSides(next, [0]);
+  if (inherited) return markComposedSides(next, inherited);
+  return next;
 }
 
 /**
@@ -117,9 +128,17 @@ function withoutRootSearch(tree: FilterTree, field: string): FilterTree {
  */
 export function withoutSearchLeaf(tree: FilterTree, field: string): FilterTree {
   const at = tree.op === FilterOperators.AND ? searchAt(tree, field) : -1;
-  return at < 0
-    ? tree
-    : { ...tree, children: tree.children.filter((_, i) => i !== at) };
+  if (at < 0) return tree;
+  const next: FilterTree = {
+    ...tree,
+    children: tree.children.filter((_, i) => i !== at),
+  };
+  const inherited = composedSidesOf(tree);
+  if (!inherited) return next;
+  const shifted = [...inherited]
+    .filter(index => index !== at)
+    .map(index => (index > at ? index - 1 : index));
+  return markComposedSides(next, shifted);
 }
 
 /**

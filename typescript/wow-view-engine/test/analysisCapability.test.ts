@@ -574,7 +574,7 @@ describe('element scope', () => {
               { field: 'items.sku', operator: FilterOperator.EQ, value: 'x' },
             ],
           }
-        : { op: 'and', children: [deep(depth - 1)] };
+        : { op: 'nor', children: [deep(depth - 1)] };
     const overrides = { elements: [{ path: 'items', filter: deep(12) }] };
 
     expect(check(overrides)).toEqual(['filter.tree.too-deep']);

@@ -21,10 +21,12 @@
 import {
   filterTypeOf,
   FilterOperators,
+  TimeUnits,
   type DashboardField,
   type DashboardFilterType,
   type DashboardFilters,
   type DashboardViewConfig,
+  type DashboardViewPanel,
   type FieldDefinition,
   type FieldOption,
   type FilterLeaf,
@@ -174,12 +176,63 @@ export function isOneDayValue(value: FilterValue): boolean {
   );
 }
 
+/** Reads the field definitions of a board's view panel when known. */
+export type PanelFieldsOf = (
+  panel: DashboardViewPanel,
+) => readonly FieldDefinition[] | undefined;
+
+/**
+ * The effective field definition to validate a board filter's date window
+ * against: the finest stored grain among the panel fields it is wired to
+ * (`day` when every wired panel field is kept as whole days, `second` when
+ * none is finer than epoch seconds, else `instant` — including when unwired
+ * or when any wired panel's fields are not yet known, #8060).
+ */
+export function wiredFieldGrain(
+  config: DashboardViewConfig,
+  field: DashboardField,
+  fieldsOf?: PanelFieldsOf,
+): FieldDefinition {
+  const base = field as FieldDefinition;
+  if (filterTypeOf(field.kind) !== 'date' || !fieldsOf) return base;
+  let wired = 0;
+  let finest: 'day' | 'second' | 'instant' = 'day';
+  for (const panel of panelsOf(config)) {
+    if (!isViewPanel(panel)) continue;
+    for (const binding of bindingsOf(panel)) {
+      if (binding.dashboardField !== field.name) continue;
+      wired += 1;
+      const target = fieldsOf(panel)?.find(
+        entry => entry.name === binding.panelField,
+      );
+      if (!target) return base;
+      if (target.kind === 'date' && target.temporal?.type === 'date') continue;
+      if (
+        target.temporal?.type === 'epoch' &&
+        target.temporal.timeUnit === TimeUnits.SECONDS
+      ) {
+        finest = 'second';
+        continue;
+      }
+      return base;
+    }
+  }
+  if (wired === 0) return base;
+  if (finest === 'day')
+    return { ...base, kind: 'date', temporal: { type: 'date' } };
+  return {
+    ...base,
+    temporal: { type: 'epoch', timeUnit: TimeUnits.SECONDS },
+  };
+}
+
 export function filterValueIssues(
   field: DashboardField,
   value: FilterValue,
   kinds: FieldKindRegistry,
   path: IssuePath,
   limits?: RuntimeLimits,
+  judged?: FieldDefinition,
 ): Issue[] {
   const leaf = filterCondition(field, value, kinds);
   if (!leaf) return [];
@@ -188,7 +241,7 @@ export function filterValueIssues(
   if (field.oneDay === true && !isOneDayValue(value))
     return [issue('dashboard.field.not-one-day', path, { field: field.name })];
   const tree: FilterTree = { op: 'and', children: [leaf] };
-  return validateFilter([field as FieldDefinition], tree, kinds, {
+  return validateFilter([judged ?? (field as FieldDefinition)], tree, kinds, {
     limits,
   }).map(found => ({
     ...found,
@@ -215,6 +268,7 @@ export function admitFilters(
   config: DashboardViewConfig,
   wanted: DashboardFilters | null | undefined,
   kinds: FieldKindRegistry,
+  fieldsOf?: PanelFieldsOf,
 ): { filters: DashboardFilters; refused: Issue[] } {
   const defaults = defaultFilters(config);
   if (!wanted) return { filters: defaults, refused: [] };
@@ -229,7 +283,14 @@ export function admitFilters(
       refused.push(issue('dashboard.filter.unknown', path, { field: name }));
       continue;
     }
-    const wrong = filterValueIssues(field, value, kinds, path);
+    const wrong = filterValueIssues(
+      field,
+      value,
+      kinds,
+      path,
+      undefined,
+      wiredFieldGrain(config, field, fieldsOf),
+    );
     if (wrong.length > 0) refused.push(...wrong);
     else if (!isBlankFilterValue(field, value, kinds)) values[name] = value;
   }

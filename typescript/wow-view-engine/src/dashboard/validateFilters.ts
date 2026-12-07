@@ -28,7 +28,12 @@ import {
   isPlainObject,
   type FieldKindRegistry,
 } from '../filter/index.js';
-import { filterValueIssues, isBlankFilterValue } from './filters.js';
+import {
+  filterValueIssues,
+  isBlankFilterValue,
+  wiredFieldGrain,
+  type PanelFieldsOf,
+} from './filters.js';
 import { shape } from './shape.js';
 
 /**
@@ -41,6 +46,7 @@ export function validateFilterFields(
   config: DashboardViewConfig,
   kinds: FieldKindRegistry,
   limits: RuntimeLimits,
+  fieldsOf?: PanelFieldsOf,
 ): Issue[] {
   const issues: Issue[] = [];
   if (config.fields.length > MAX_DASHBOARD_FILTERS)
@@ -56,7 +62,7 @@ export function validateFilterFields(
     issues.push(...named);
     if (named.length > 0) return;
     issues.push(...validateMembers(field, path));
-    issues.push(...validateStart(field, path, kinds, limits));
+    issues.push(...validateStart(config, field, path, kinds, limits, fieldsOf));
   });
   return issues;
 }
@@ -111,10 +117,12 @@ function validateMembers(field: DashboardField, path: IssuePath): Issue[] {
 
 /** What the filter starts at, and that a required one starts somewhere. */
 function validateStart(
+  config: DashboardViewConfig,
   field: DashboardField,
   path: IssuePath,
   kinds: FieldKindRegistry,
   limits: RuntimeLimits,
+  fieldsOf?: PanelFieldsOf,
 ): Issue[] {
   const at: IssuePath = [...path, 'default'];
   const start = field.default;
@@ -126,7 +134,14 @@ function validateStart(
           }),
         ]
       : [];
-  return filterValueIssues(field, start, kinds, at, limits);
+  return filterValueIssues(
+    field,
+    start,
+    kinds,
+    at,
+    limits,
+    wiredFieldGrain(config, field, fieldsOf),
+  );
 }
 
 /**

@@ -291,12 +291,12 @@ describe('validateFilter', () => {
   });
 
   it('rejects an oversized tree before anything recurses over it', () => {
-    let deep: FilterTree = tree({
-      field: 'id',
-      operator: FilterOperator.EQ,
-      value: 'A',
-    });
-    for (let depth = 0; depth < 20; depth += 1) deep = tree(deep);
+    let deep: FilterTree = {
+      op: 'nor',
+      children: [{ field: 'id', operator: FilterOperator.EQ, value: 'A' }],
+    };
+    for (let depth = 0; depth < 20; depth += 1)
+      deep = { op: 'nor', children: [deep] };
 
     const issues = validateFilter(fields, deep, builtinFieldKindRegistry);
     expect(errors(issues)).toEqual(['filter.tree.too-deep']);
@@ -314,9 +314,15 @@ describe('validateFilter', () => {
   });
 
   it('honours limits supplied by the caller', () => {
-    const nested = tree(
-      tree({ field: 'id', operator: FilterOperator.EQ, value: 'A' }),
-    );
+    const nested: FilterTree = {
+      op: 'nor',
+      children: [
+        {
+          op: 'nor',
+          children: [{ field: 'id', operator: FilterOperator.EQ, value: 'A' }],
+        },
+      ],
+    };
     expect(
       errors(
         validateFilter(fields, nested, builtinFieldKindRegistry, {

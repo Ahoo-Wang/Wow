@@ -533,9 +533,9 @@ describe('useFilterEditor pending and applied', () => {
     const result = await openEditor();
     const filter = () => result.current.filter;
 
-    let nested: FilterTree = { op: 'and', children: [] };
+    let nested: FilterTree = { op: 'nor', children: [] };
     for (let level = 0; level < 12; level += 1)
-      nested = { op: 'and', children: [nested] };
+      nested = { op: 'nor', children: [nested] };
     act(() => result.current.opened.runtime?.edit({ filter: nested }));
 
     expect(filter().issues.map(found => found.code)).toContain(
@@ -604,9 +604,9 @@ describe('useFilterEditor pending and applied', () => {
     act(() => filter().submit());
     await waitFor(() => expect(filter().applied).toHaveLength(1));
 
-    let nested: FilterTree = { op: 'and', children: [] };
+    let nested: FilterTree = { op: 'nor', children: [] };
     for (let level = 0; level < 12; level += 1)
-      nested = { op: 'and', children: [nested] };
+      nested = { op: 'nor', children: [nested] };
     act(() => result.current.opened.runtime?.edit({ filter: nested }));
 
     expect(filter().issues.map(found => found.code)).toContain(

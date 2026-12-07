@@ -289,4 +289,61 @@ describe("MemoryViewStore answers the view store service's checks", () => {
       'UNAVAILABLE: The view store could not be reached: Left',
     );
   });
+
+  it('refuses invalid seeded configs and guards untrusted snapshot rows on read (#8072)', async () => {
+    const seeded = (id: string, config: unknown): ViewInstance => ({
+      id,
+      definitionId: 'orders',
+      title: 'Bad',
+      scope: 'personal',
+      revision: '1',
+      config: config as ViewConfig,
+    });
+    for (const bad of [null, undefined, 'record', [], {}, { kind: 'chart' }]) {
+      expect(
+        () => new MemoryViewStore({ instances: [seeded('bad-seed', bad)] }),
+        JSON.stringify(bad),
+      ).toThrow(RangeError);
+    }
+
+    const empty = new MemoryViewStore();
+    expect(
+      await refusalOf(create(empty, 'orders', null as unknown as ViewConfig)),
+    ).toBe(
+      "INVALID: A view's config kind must be one of [record, analysis, dashboard].",
+    );
+
+    const shown: ViewInstance = {
+      id: 'shown',
+      definitionId: 'orders',
+      title: 'Shown',
+      scope: 'shared',
+      revision: '1',
+      config: recordConfig(),
+    };
+    const corrupt: ViewInstance = {
+      id: 'corrupt',
+      definitionId: 'orders',
+      title: 'Corrupt',
+      scope: 'shared',
+      revision: '1',
+      config: null as unknown as ViewConfig,
+    };
+    let held = { instances: [shown, corrupt], preferences: {} };
+    const fromSnapshot = new MemoryViewStore({
+      snapshot: {
+        load: () => held,
+        save: next => {
+          held = next;
+        },
+      },
+    });
+    const page = await fromSnapshot.list('orders');
+    expect(page.items.map(item => item.id)).toEqual(['shown', 'corrupt']);
+    expect(page.items[1]?.kind).toBeUndefined();
+    expect(
+      (await fromSnapshot.changeAudience('shown', 'personal', '1', write()))
+        .scope,
+    ).toBe('personal');
+  });
 });

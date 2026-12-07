@@ -473,7 +473,7 @@ describe('the budget reaches into a predicate', () => {
       value: 'A',
     });
     for (let index = 0; index < 10; index += 1)
-      deep = { op: 'and', children: [deep] };
+      deep = { op: 'nor', children: [deep] };
 
     expect(
       errors(
@@ -545,7 +545,7 @@ describe('the budget reaches into a predicate', () => {
       value: 'A',
     });
     for (let index = 0; index < 10; index += 1)
-      deep = { op: 'and', children: [deep] };
+      deep = { op: 'nor', children: [deep] };
 
     expect(
       errors(

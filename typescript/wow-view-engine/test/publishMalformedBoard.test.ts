@@ -83,10 +83,19 @@ function engineOver(config: unknown) {
     revision: '1',
     config: config as ViewInstance['config'],
   };
-  // The seed path is the one way in that asks nothing of a config's shape,
-  // as a board from an older release or a hand-edited backend arrives.
-  const store = new MemoryViewStore({
+  // A snapshot brings in a corrupt row the way a hand-edited backend or an
+  // older release does, while `instances` seeding refuses invalid configs (#8072).
+  let held = {
     instances: [SYSTEM_ORDERS, SHARED_ORDERS, board],
+    preferences: {},
+  };
+  const store = new MemoryViewStore({
+    snapshot: {
+      load: () => held,
+      save: next => {
+        held = next;
+      },
+    },
     permissions: ADMIN,
   });
   const engine = new ViewEngine({

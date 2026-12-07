@@ -122,11 +122,12 @@ export interface MarkdownPanelProps {
 }
 
 /**
- * A link written in the markdown, on the same terms as every other link this
- * package draws: an unsafe destination costs the link and leaves the words,
- * and a safe one opens in its own tab without handing the opener over.
+ * Links and images written in the markdown, on the same terms as every other
+ * content panel: an unsafe destination costs the link or picture and leaves
+ * its words, a safe link opens in its own tab without handing the opener over,
+ * and a safe image sends no referrer.
  *
- * Markdown is the one content panel whose links are not listed anywhere a
+ * Markdown is the one content panel whose URLs are not listed anywhere a
  * config could be checked against — they are inside the prose — so this is
  * where that promise is kept.
  */
@@ -149,6 +150,20 @@ const MARKDOWN_COMPONENTS = {
       </a>
     ) : (
       <span title={title}>{children}</span>
+    );
+  },
+  img({ src, alt, title }: { src?: string; alt?: string; title?: string }) {
+    if (src === undefined || !isSafeContentUrl(src)) {
+      return alt ? <span title={title}>{alt}</span> : null;
+    }
+    return (
+      <img
+        src={src}
+        alt={alt ?? ''}
+        title={title}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+      />
     );
   },
 };

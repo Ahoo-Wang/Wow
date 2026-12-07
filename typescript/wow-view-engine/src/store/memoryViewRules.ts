@@ -146,6 +146,14 @@ export function titleRefusal(title: string): ViewStoreError | undefined {
   }
 }
 
+/** Whether `config` is a non-null plain object whose `kind` names a view kind. */
+export function isConfigObject(config: unknown): config is ViewConfig {
+  if (typeof config !== 'object' || config === null || Array.isArray(config))
+    return false;
+  const kind: unknown = (config as { kind?: unknown }).kind;
+  return (VIEW_KINDS as readonly unknown[]).includes(kind);
+}
+
 /**
  * A config the service refuses (`ViewConfigs.problemOf`): one whose `kind`
  * names no view kind, one larger than it keeps, and one whose panels it
@@ -153,8 +161,7 @@ export function titleRefusal(title: string): ViewStoreError | undefined {
  * reference that is no string of at most `MAX_VIEW_ID_LENGTH` characters).
  */
 export function configRefusal(config: ViewConfig): ViewStoreError | undefined {
-  const kind: unknown = (config as { kind?: unknown }).kind;
-  if (!(VIEW_KINDS as readonly unknown[]).includes(kind))
+  if (!isConfigObject(config))
     return invalid(
       `A view's config kind must be one of [${VIEW_KINDS.join(', ')}].`,
     );
@@ -348,17 +355,23 @@ export function preferencesRevisionRefusal(
 /**
  * Refuses, with a `RangeError` naming it, a seed this store could never
  * have written: a personal or shared view, or preferences, at a revision
- * that is no count. A stored or configured system view keeps any string.
+ * that is no count, or a view whose config is not an object carrying a known
+ * `kind`. A stored or configured system view keeps any revision string.
  */
 export function checkSeeds(
   instances: readonly ViewInstance[],
   preferences: Readonly<Record<string, ViewPreferences>>,
 ): void {
-  for (const instance of instances)
+  for (const instance of instances) {
     if (!isSystemScope(instance.scope) && !COUNT.test(instance.revision))
       throw new RangeError(
         `A ${instance.scope} view is seeded at a count ('0', '1', …): ${instance.id} is at ${instance.revision}.`,
       );
+    if (!isConfigObject(instance.config))
+      throw new RangeError(
+        `A view is seeded with a config whose kind is one of [${VIEW_KINDS.join(', ')}]: ${instance.id} has an invalid config.`,
+      );
+  }
   for (const [definitionId, held] of Object.entries(preferences))
     if (!COUNT.test(held.revision))
       throw new RangeError(

@@ -23,6 +23,7 @@ import {
   isFilterGroup,
   isFilterLeaf,
   isSimpleTree,
+  markComposedSides,
   resolveDateTimeRange,
   sameFilterTree,
 } from '../filter/index.js';
@@ -55,7 +56,10 @@ export function drillFilter(
   conditions: readonly FilterNode[],
 ): FilterTree {
   if (!isSimpleTree(applied))
-    return { op: 'and', children: [applied, ...conditions] };
+    return markComposedSides(
+      { op: 'and', children: [applied, ...conditions] },
+      [0, ...conditions.map((_, index) => index + 1)],
+    );
   const children: FilterNode[] = [...applied.children];
   const added: FilterNode[] = [];
   const nested = new Map<string, FilterNode[]>();

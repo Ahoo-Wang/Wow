@@ -187,6 +187,37 @@ describe('content panels', () => {
     ).toBe('Quarterly numbers');
   });
 
+  it('draws a safe markdown image lazily without referrer (#8349)', () => {
+    render(
+      <MarkdownPanel
+        content={'![Quarterly chart](https://example.com/chart.png "Q4")'}
+      />,
+    );
+
+    const img = screen.getByRole('img', { name: 'Quarterly chart' });
+    expect(img.getAttribute('src')).toBe('https://example.com/chart.png');
+    expect(img.getAttribute('title')).toBe('Q4');
+    expect(img.getAttribute('loading')).toBe('lazy');
+    expect(img.getAttribute('referrerpolicy')).toBe('no-referrer');
+  });
+
+  it('refuses an unsafe markdown image URL, keeping alt text or omitting it (#8349)', () => {
+    const { rerender, container } = render(
+      <MarkdownPanel
+        content={'![Tracker](//evil.example/pixel.png "External")'}
+      />,
+    );
+
+    expect(screen.queryByRole('img')).toBeNull();
+    const fallback = screen.getByText('Tracker');
+    expect(fallback.tagName.toLowerCase()).toBe('span');
+    expect(fallback.getAttribute('title')).toBe('External');
+
+    rerender(<MarkdownPanel content={'![](//evil.example/pixel.png)'} />);
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(container.querySelector('span')).toBeNull();
+  });
+
   it('shows a placeholder when an image fails to load', () => {
     render(<ImagePanel src="/missing.png" alt="Sales trend" />);
 
