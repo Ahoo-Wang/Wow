@@ -634,6 +634,35 @@ jobs:
         working-directory: typescript/wow-view-engine
         run: pnpm exec vitest run --coverage.enabled=false --shard=${{ matrix.shard }}/3
 
+  # The published view-engine bundle is built with the React Compiler
+  # (vite.config.ts), so pull requests and pushes run the suite under
+  # `--mode compiled` as well (vitest.config.ts) without coverage (#8205).
+  view-engine-compiled:
+    name: View engine / Compiled (${{ matrix.shard }}/3)
+    needs: scope
+    if: needs.scope.outputs.view-engine == 'true'
+    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.22.3
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build dependencies
+        run: pnpm --filter '@ahoo-wang/wow-view-engine^...' build
+      - name: Test shard
+        working-directory: typescript/wow-view-engine
+        run: pnpm exec vitest run --mode compiled --coverage.enabled=false --shard=${{ matrix.shard }}/3
+
   # Markdown alone under typescript/: check its formatting (quality does when
   # it runs) and, for view-engine, run the tests that read it instead of the
   # sharded suite (which runs them when it runs).
@@ -1629,6 +1658,7 @@ jobs:
         view-engine-shard,
         view-engine,
         view-engine-node22,
+        view-engine-compiled,
         package-docs,
         docs,
         workflow-lint,

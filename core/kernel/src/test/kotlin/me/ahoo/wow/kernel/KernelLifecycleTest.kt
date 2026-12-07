@@ -32,8 +32,15 @@ import me.ahoo.wow.api.lifecycle.SpaceTransferred
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.lifecycle.TransferSpace
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.schedule.CancelSchedule
+import me.ahoo.wow.api.schedule.ScheduleCancelled
+import me.ahoo.wow.api.schedule.ScheduleRule
+import me.ahoo.wow.api.schedule.ScheduleSet
+import me.ahoo.wow.api.schedule.Schedules
+import me.ahoo.wow.api.schedule.SetSchedule
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.module.kotlin.KotlinModule
@@ -317,6 +324,31 @@ class KernelLifecycleTest {
                 mapper.readValue(mapper.writeValueAsString(command), command.javaClass).assert().isEqualTo(command)
             }
     }
+
+    @Test
+    fun `a model's evolve functions for schedule system events take their system names by default (#7861)`(): Unit =
+        runTest {
+            val scheduled = aggregate<CartState>("example", "cart") {
+                initial { CartState(it.id) }
+                decide<CreateCart>(Creation.REQUIRED) { _, command -> Decision.events(CartCreated(command.owner)) }
+                decide<AddItem> { _, command -> Decision.events(ItemAdded(command.productId, command.quantity)) }
+                evolve<CartCreated> { owner = it.owner }
+                evolve<ItemAdded> { items[it.productId] = it.quantity }
+                evolve<ScheduleSet> { items[it.key] = 1 }
+                evolve<ScheduleCancelled> { items.remove(it.key) }
+            }
+            scheduled.eventType(ScheduleSet::class.java).name.assert().isEqualTo(Schedules.SCHEDULE_SET)
+            scheduled.eventType(ScheduleCancelled::class.java).name.assert().isEqualTo(Schedules.SCHEDULE_CANCELLED)
+            send(CreateCart("ahoo"), owned, model = scheduled).committed()
+            val body = WowJson.mapper.createObjectNode().put("productId", "apple").put("quantity", 1)
+            val set = send(
+                SetSchedule("restock", ScheduleRule.After(60), "example.cart.AddItem", body),
+                model = scheduled,
+            ).committed()
+            (set.state as CartState).items.assert().isEqualTo(mapOf("restock" to 1))
+            val cancelled = send(CancelSchedule("restock"), model = scheduled).committed()
+            (cancelled.state as CartState).items.assert().isEmpty()
+        }
 
     /** Remembers the last state the kernel cached. */
     private class RecordingCache : StateCache {

@@ -352,7 +352,7 @@ class ReadFacade(
          */
         fun event(type: AggregateType, name: String, revision: Int, body: JsonNode): JsonNode {
             val masked = this@ReadFacade.event(caller, type, name, revision, body)
-            trail?.met(masks.heldFields(name, masked).under(EventStreamRecords.BODIES))
+            trail?.met(masks.heldFields(type, name, masked).under(EventStreamRecords.BODIES))
             return masked
         }
     }

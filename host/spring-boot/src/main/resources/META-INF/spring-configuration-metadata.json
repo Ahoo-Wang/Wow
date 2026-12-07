@@ -492,7 +492,7 @@
   }, {
     "name" : "wow.cluster.reconcile-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long one reconcile may go without finishing a step for a partition before the node takes itself as stuck: it leaves the members and gives up its leases until the reconcile moves again, so the other nodes take the partitions it cannot run. Longer than `drain-timeout` and than `lease-ttl`, or the node does not start. One still running after `wow.health.liveness.stall-timeout` fails the node's liveness.",
+    "description" : "How long one reconcile may go without finishing a step for a partition before the node takes itself as stuck: it leaves the members and gives up its leases until the reconcile moves again, so the other nodes take the partitions it cannot run. Longer than `drain-timeout` and than `lease-ttl`, or the node does not start. One finishing no step for `wow.health.liveness.stall-timeout` fails the node's liveness.",
     "sourceType" : "me.ahoo.wow.spring.boot.node.ClusterProperties",
     "defaultValue" : "PT1M"
   }, {
@@ -612,7 +612,7 @@
   }, {
     "name" : "wow.health.liveness.stall-timeout",
     "type" : "java.time.Duration",
-    "description" : "How long the node's dispatcher or its backends' driver threads may not tick, one reconcile not end (in a start, finish no step), or commands in flight not finish while every log answers, before the node is not live; longer than `wow.cluster.reconcile-timeout`, so a stuck node leaves the members before it restarts.",
+    "description" : "How long the node's dispatcher or its backends' driver threads may not tick, one reconcile finish no step for a partition, or commands in flight not finish while every log answers, before the node is not live; longer than `wow.cluster.reconcile-timeout`, so a stuck node leaves the members before it restarts.",
     "sourceType" : "me.ahoo.wow.spring.boot.observability.HealthLivenessProperties",
     "defaultValue" : "PT3M"
   }, {

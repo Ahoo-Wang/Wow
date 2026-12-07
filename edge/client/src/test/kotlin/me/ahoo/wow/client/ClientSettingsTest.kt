@@ -55,6 +55,31 @@ class ClientSettingsTest {
     }
 
     @Test
+    fun `fixed endpoints should drop user info from static URLs while keeping paths and encoding`(): Unit = runBlocking {
+        val secret = "s3cret"
+        val endpoints = EndpointResolver.of(
+            publicUrls = mapOf(
+                "mail" to URI.create("http://user:$secret@mail:8080/api%20v1"),
+                "ipv6" to URI.create("https://user:p%40$secret@[::1]:8443/prefix?k=1#frag"),
+                "plain" to URI.create("http://mail:8080/plain"),
+            ),
+            internalUrls = mapOf(
+                "mail" to URI.create("http://user:$secret@mail:9090"),
+                "registry" to URI.create("http://user:$secret@bad_host:9090/p"),
+            ),
+        )
+        endpoints.resolve("mail", Port.PUBLIC).assert().isEqualTo(URI.create("http://mail:8080/api%20v1"))
+        endpoints.resolve("ipv6", Port.PUBLIC).assert().isEqualTo(URI.create("https://[::1]:8443/prefix?k=1#frag"))
+        endpoints.resolve("plain", Port.PUBLIC).assert().isEqualTo(URI.create("http://mail:8080/plain"))
+        endpoints.resolve("mail", Port.INTERNAL).assert().isEqualTo(URI.create("http://mail:9090"))
+        endpoints.resolve("registry", Port.INTERNAL).assert().isEqualTo(URI.create("http://bad_host:9090/p"))
+        listOf("mail", "ipv6", "registry").forEach { ctx ->
+            endpoints.resolveAll(ctx, Port.PUBLIC).joinToString().assert().doesNotContain(secret)
+            endpoints.resolveAll(ctx, Port.INTERNAL).joinToString().assert().doesNotContain(secret)
+        }
+    }
+
+    @Test
     fun `a service names itself, a user's credential is the request's headers forwarded`(): Unit = runBlocking {
         assertThrownBy<IllegalArgumentException> { WowClient.builder().service(" ") }
         UserCredential.NONE.headers(Caller.ANONYMOUS).assert().isEmpty()

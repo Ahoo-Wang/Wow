@@ -16,6 +16,7 @@ package me.ahoo.wow.compiler.model.aggregate
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.compiler.model.symbol.AnnotationArguments
+import me.ahoo.wow.compiler.model.symbol.ModelNames.SYSTEM_EVENTS
 
 /**
  * Reads and checks `@AggregateRoot(retiredEvents)`: the stored names of the events the aggregate no
@@ -56,7 +57,7 @@ internal object RetiredEvents {
         mounted: List<MountedBinding>,
     ): List<String> {
         fun key(value: String) = if ('.' in value) value else "${context ?: UNKNOWN_CONTEXT}.$aggregate.$value"
-        val named = sourcing.flatMap { event ->
+        val named = sourcing.filterNot { it.event in SYSTEM_EVENTS }.flatMap { event ->
             val simpleName = AliasCheck.simpleName(event.type)
             (listOf(event.eventName ?: simpleName) + event.aliases).map { key(it) to "event $simpleName" }
         } + commands.flatMap { command ->

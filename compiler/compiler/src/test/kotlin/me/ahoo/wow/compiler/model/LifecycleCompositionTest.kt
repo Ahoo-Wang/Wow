@@ -200,4 +200,175 @@ class LifecycleCompositionTest {
                 "it with @AfterCommand(include = [DeleteAggregate::class]), or decide a command of the aggregate",
         )
     }
+
+    @Test
+    fun `a state sourcing a lifecycle or schedule system event builds, evolves and omits system events from the Manifest (#7861)`() {
+        val options = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "desk")
+        val (compilation, result) = compileModel("generate", options, systemSourcingSource(), systemSourcingScenario())
+        result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+        result.classLoader.loadClass("sample.SystemSourcingScenarioKt").getMethod("run").invoke(null).assert()
+            .isEqualTo(
+                listOf(
+                    "wow.lifecycle.AggregateDeleted",
+                    "wow.schedule.ScheduleSet",
+                    "wow.schedule.ScheduleCancelled",
+                    "opened",
+                    "set:remind",
+                    "cancelled:remind",
+                    "closed",
+                    "deleted",
+                ),
+            )
+        val fragment = compilation.workingDir.walkTopDown()
+            .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
+        val context = ManifestTree.read(
+            jacksonObjectMapper().readValue(fragment, Map::class.java),
+            ManifestTree.REFUSE,
+        ).contexts.single()
+        val aggregate = context.aggregates.single()
+        aggregate.events.map { it.name }.assert().containsExactly("Closed", "Opened", "Touched")
+        aggregate.commands.single { it.name == "Close" }.produces.assert()
+            .isEqualTo(listOf("Closed", "wow.lifecycle.AggregateDeleted"))
+        context.subscriptions.single().source.events.assert().containsExactly("wow.lifecycle.AggregateDeleted")
+    }
+
+    private fun systemSourcingSource(): SourceFile = SourceFile.kotlin(
+        "SourcingSystemEvents.kt",
+        """
+        package sample
+
+        import me.ahoo.wow.api.annotation.AggregateRoot
+        import me.ahoo.wow.api.annotation.Alias
+        import me.ahoo.wow.api.annotation.CreateAggregate
+        import me.ahoo.wow.api.annotation.OnCommand
+        import me.ahoo.wow.api.annotation.OnEvent
+        import me.ahoo.wow.api.annotation.Projection
+        import me.ahoo.wow.api.decide.Decision
+        import me.ahoo.wow.api.lifecycle.AggregateDeleted
+        import me.ahoo.wow.api.schedule.ScheduleCancelled
+        import me.ahoo.wow.api.schedule.ScheduleSet
+        import me.ahoo.wow.api.subscribe.StateTypedEvent
+
+        @CreateAggregate
+        data class Open(@me.ahoo.wow.api.annotation.AggregateId val id: String)
+        data class Close(val reason: String)
+        data class Touch(val by: String)
+        data class Opened(val id: String)
+        @Alias("AggregateDeleted")
+        data class Closed(val reason: String)
+        data class Touched(val by: String)
+
+        @AggregateRoot(retiredEvents = ["ScheduleSet"])
+        class Ticket(private val state: TicketState) {
+            fun onCommand(command: Open): Opened = Opened(command.id)
+
+            @OnCommand(produces = [Closed::class, AggregateDeleted::class])
+            fun onCommand(command: Close): Decision = Decision.events(Closed(command.reason), AggregateDeleted())
+
+            fun onCommand(command: Touch): Touched = Touched(command.by)
+        }
+
+        class TicketState {
+            val log = mutableListOf<String>()
+            fun onSourcing(event: Opened) { log.add("opened") }
+            fun onSourcing(event: Closed) { log.add("closed") }
+            fun onSourcing(event: Touched) { log.add("touched") }
+            fun onSourcing(event: AggregateDeleted) { log.add("deleted") }
+            fun onSourcing(event: ScheduleSet) { log.add("set:" + event.key) }
+            fun onSourcing(event: ScheduleCancelled) { log.add("cancelled:" + event.key) }
+        }
+
+        @Projection
+        class DeletedTickets {
+            @OnEvent
+            fun onDeleted(event: StateTypedEvent<TicketState, AggregateDeleted>) = Unit
+        }
+        """.trimIndent(),
+    )
+
+    private fun systemSourcingScenario(): SourceFile = SourceFile.kotlin(
+        "SystemSourcingScenario.kt",
+        """
+        @file:OptIn(me.ahoo.wow.api.annotation.InternalWowApi::class)
+
+        package sample
+
+        import kotlinx.coroutines.runBlocking
+        import me.ahoo.wow.api.decide.Command
+        import me.ahoo.wow.api.lifecycle.AggregateDeleted
+        import me.ahoo.wow.api.schedule.CancelSchedule
+        import me.ahoo.wow.api.schedule.ScheduleCancelled
+        import me.ahoo.wow.api.schedule.ScheduleRule
+        import me.ahoo.wow.api.schedule.ScheduleSet
+        import me.ahoo.wow.api.schedule.SetSchedule
+        import me.ahoo.wow.kernel.CommandOutcome
+        import me.ahoo.wow.kernel.Kernel
+        import me.ahoo.wow.kernel.memory.InMemoryEventLog
+        import me.ahoo.wow.spi.json.WowJson
+
+        fun run(): List<String> = runBlocking {
+            val model = ticketModel("desk")
+            val names = listOf(
+                model.eventType(AggregateDeleted::class.java).name,
+                model.eventType(ScheduleSet::class.java).name,
+                model.eventType(ScheduleCancelled::class.java).name,
+            )
+            val kernel = Kernel(InMemoryEventLog())
+            val ref = model.type.ref("tenant", "ticket-1")
+            val body = WowJson.mapper.createObjectNode().put("by", "timer")
+            val commands = listOf(
+                Open("ticket-1"),
+                SetSchedule("remind", ScheduleRule.After(60), "desk.ticket.Touch", body),
+                CancelSchedule("remind"),
+                Close("done"),
+            )
+            var last: TicketState? = null
+            commands.forEachIndexed { index, command ->
+                val outcome = kernel.execute(model, Command("c" + index, "r" + index, ref, command))
+                last = (outcome as CommandOutcome.Committed).state as TicketState
+            }
+            names + last!!.log
+        }
+        """.trimIndent(),
+    )
+
+    @Test
+    fun `a sourcing function taking a non-system framework type is a compile error (#7861)`() {
+        val options = mapOf(ModelSymbolProcessorProvider.CONTEXT_OPTION to "desk")
+        listOf(
+            "me.ahoo.wow.api.lifecycle.DeleteAggregate",
+            "me.ahoo.wow.api.schedule.JobEnabled",
+            "me.ahoo.wow.api.aggregate.AggregateRef",
+        ).forEach { type ->
+            val source = SourceFile.kotlin(
+                "BadSourcing.kt",
+                """
+                package sample
+
+                import me.ahoo.wow.api.annotation.AggregateRoot
+                import me.ahoo.wow.api.annotation.CreateAggregate
+
+                @CreateAggregate
+                data class Open(@me.ahoo.wow.api.annotation.AggregateId val id: String)
+                data class Opened(val id: String)
+
+                @AggregateRoot
+                class Ticket(private val state: TicketState) {
+                    fun onCommand(command: Open): Opened = Opened(command.id)
+                }
+
+                class TicketState {
+                    fun onSourcing(event: Opened) = Unit
+                    fun onSourcing(event: $type) = Unit
+                }
+                """.trimIndent(),
+            )
+            val (_, result) = compileModel("generate", options, source)
+            result.exitCode.assert().isEqualTo(KotlinCompilation.ExitCode.COMPILATION_ERROR)
+            result.messages.assert().contains(
+                "sourcing function onSourcing takes $type: a sourcing function takes an event of the aggregate, " +
+                    "or a lifecycle or schedule system event",
+            )
+        }
+    }
 }
