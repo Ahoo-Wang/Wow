@@ -50,6 +50,19 @@ class PaymentSpec {
     }
 
     @Test
+    fun `requesting a payment under another id than the order it names should be rejected (#7999)`() {
+        aggregateSpec(paymentModel(), id = "other-id") {
+            whenCommand(RequestPayment(ORDER, AMOUNT)) {
+                expectRejected(Payment.Rejections.ORDER_ID_MISMATCH) {
+                    message.assert().isEqualTo(
+                        "The payment of order $ORDER is kept under its order's id, not other-id.",
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
     fun `a requested payment should be confirmed once`() {
         paymentSpec {
             given(PaymentRequested(ORDER, AMOUNT))

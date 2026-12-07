@@ -16,6 +16,7 @@ package me.ahoo.wow.example.eshop.payment.domain.payment
 import me.ahoo.wow.api.annotation.AggregateRoot
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.api.annotation.ErrorCode
+import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.reject
 import me.ahoo.wow.example.eshop.payment.api.payment.ConfirmPayment
 import me.ahoo.wow.example.eshop.payment.api.payment.FailPayment
@@ -46,7 +47,16 @@ import me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment
 @AggregateRoot
 @Description("The payment of an order through the payment gateway")
 class Payment(private val state: PaymentState) {
-    fun onCommand(command: RequestPayment): PaymentRequested = PaymentRequested(command.orderId, command.amount)
+    fun onCommand(command: Command<RequestPayment>): PaymentRequested {
+        val body = command.body
+        if (command.ref.id != body.orderId) {
+            reject(
+                Rejections.ORDER_ID_MISMATCH,
+                "The payment of order ${body.orderId} is kept under its order's id, not ${command.ref.id}.",
+            )
+        }
+        return PaymentRequested(body.orderId, body.amount)
+    }
 
     fun onCommand(command: ConfirmPayment): PaymentSucceeded? = when (state.status) {
         PaymentStatus.REQUESTED -> PaymentSucceeded(command.transactionId)
@@ -77,5 +87,8 @@ class Payment(private val state: PaymentState) {
     object Rejections {
         @ErrorCode(description = "The payment's status does not allow the command.", status = 409)
         const val WRONG_STATUS = "wrong-status"
+
+        @ErrorCode(description = "The payment's aggregate id does not match the order id.", status = 400)
+        const val ORDER_ID_MISMATCH = "order-id-mismatch"
     }
 }
