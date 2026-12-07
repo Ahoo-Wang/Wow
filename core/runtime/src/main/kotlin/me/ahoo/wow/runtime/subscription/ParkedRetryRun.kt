@@ -118,8 +118,9 @@ internal class ParkedRetryRun(
         position: Long?,
     ): ParkedAggregate = if (item.replay) {
         // A parking an operator sees, retried and requested as any, told as a live park is: the console may show the
-        // one before resolved.
-        val (parked, changed) = writes.park(entry, failure, from)
+        // one before resolved. Preserve `position` (`stopped.position`) so a state-topic replay keeps the lowest
+        // unhandled offset across buffered window entries (#8230).
+        val (parked, changed) = writes.park(entry, failure, from, position)
         if (changed) tellParked(parked)
         parked
     } else {

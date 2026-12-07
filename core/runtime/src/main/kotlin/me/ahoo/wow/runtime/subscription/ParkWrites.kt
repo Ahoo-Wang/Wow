@@ -52,8 +52,8 @@ internal class ParkWrites(
     private val backpressure: BackpressureOptions,
 ) {
     /**
-     * Parks [sourced]'s aggregate at [fromVersion] (its own, or the one a gap before it misses), and at its position in a
-     * topic, after [failure], once the partition
+     * Parks [sourced]'s aggregate at [fromVersion] (its own, or the one a gap before it misses), and at [fromPosition]
+     * in a topic (defaults to [sourced]'s own position), after [failure], once the partition
      * runs again ([PartitionPause]), retried until it is stored. Returns the entry, and whether the ledger changed
      * ([FailureLedger.park]): the worker then holds the aggregate back and tells of the parking.
      */
@@ -61,6 +61,7 @@ internal class ParkWrites(
         sourced: SourcedEntry,
         failure: Throwable,
         fromVersion: Int,
+        fromPosition: Long? = source.sourcePosition(sourced),
     ): Pair<ParkedAggregate, Boolean> {
         val stream = sourced.stream
         val kind = if (failure is HandlingRejectedException) {
@@ -79,7 +80,7 @@ internal class ParkWrites(
             fromVersion,
             classification.reasonOf(failure),
             clock.millis(),
-            source.sourcePosition(sourced),
+            fromPosition,
             // As 9.x records its RecoverableType: an unrecoverable failure is not retried automatically either.
             recoverable = if (unrecoverable) Recoverable.UNRECOVERABLE else Recoverable.UNKNOWN,
             fromIncarnation = source.incarnation,

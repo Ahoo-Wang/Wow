@@ -335,6 +335,33 @@ class TopicVersionGapTest : TopicSubscriptionsFixtures() {
         }
 
     @Test
+    fun `a replay of a parking resolved elsewhere that fails at a late record should park from the lowest unhandled offset`():
+        Unit = runBlocking {
+        // #8230: same out-of-order layout (version 6, then late 5, then 7), but the initial gap park is resolved
+        // behind the worker so the scan replays it (`item.replay == true`). Failing at late 5 must still record the
+        // offset of buffered 6, not the higher offset of 5.
+        val failing = AtomicBoolean(false)
+        val versions = Subscription(BOARD, SubscriptionFilter(ORDER.context, setOf(ORDER.name))) { entry ->
+            check(!(failing.get() && entry.version == 5)) { "o-1@5 fails" }
+            handled.record(entry)
+        }
+        val subscriptions = startRetrying(retries = 0, subscription = versions)
+        topics.publish(*(1..4).map { orderRecord("o-1", it) }.toTypedArray(), orderRecord("o-1", 6))
+        eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
+        failing.set(true)
+        ledger.resolveAnywhere(BOARD_ID, order("o-1"))
+        topics.publish(orderRecord("o-1", 5), orderRecord("o-1", 7))
+        eventually { ledger.parked(BOARD_ID, order("o-1"))?.reason?.contains("IllegalStateException") == true }
+        val reparked = ledger.parked(BOARD_ID, order("o-1"))!!
+        reparked.fromVersion.assert().isEqualTo(5)
+        reparked.fromPosition.assert().isEqualTo(offsetOf("o-1", 6))
+        failing.set(false)
+        subscriptions.retry(BOARD, order("o-1")).assert().isEqualTo(RetryOutcome.RESOLVED)
+        ledger.parked(BOARD_ID, order("o-1")).assert().isNull()
+        handled.versionsOf("o-1").assert().containsExactly(1, 2, 3, 4, 5, 6, 7)
+    }
+
+    @Test
     fun `an aggregate first seen above its first version should not park`(): Unit = runBlocking {
         start("node-1")
         topics.publish(orderRecord("o-1", 2), orderRecord("o-1", 3))
