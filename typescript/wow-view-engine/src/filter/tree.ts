@@ -70,15 +70,40 @@ export function clearFilter(): FilterTree {
 }
 
 /**
+ * Child indexes of an engine-composed top-level `and` root whose operands are
+ * independently rooted trees (search, scope, kanban lane, drill, dashboard
+ * global/panel filter composition): each marked side is judged from depth 1
+ * against `maxFilterDepth` while the combined tree is still judged as a whole
+ * against `maxFilterNodes` (#7991).
+ */
+const COMPOSED_SIDES = new WeakMap<FilterGroup, ReadonlySet<number>>();
+
+/** Marks child indexes of an engine-composed root `and` as independent depth sides. */
+export function markComposedSides(
+  tree: FilterTree,
+  sides: Iterable<number>,
+): FilterTree {
+  const indexes = new Set(sides);
+  if (indexes.size > 0) COMPOSED_SIDES.set(tree, indexes);
+  return tree;
+}
+
+/** The independently-rooted child indexes of an engine-composed root, if any. */
+export function composedSidesOf(
+  node: unknown,
+): ReadonlySet<number> | undefined {
+  return isFilterGroup(node) ? COMPOSED_SIDES.get(node) : undefined;
+}
+
+/**
  * ANDs several trees into one, dropping the empty ones. The first tree is
  * the base and keeps its shape: a plain AND group contributes its children
  * as they are, so a path into it still leads to the same node. Every later
  * tree is appended as one nested group, never flattened: a group holds one
  * condition per field, and an injected scope on a field the base already
  * asks about — a host narrowing to one region over a view saved for another
- * — is a second question, not a duplicate. It costs one level of depth for
- * the scope's own subtree, which a single condition does not even show on
- * the wire, since a group of one compiles to that one.
+ * — is a second question, not a duplicate. Each composed side keeps its own
+ * `maxFilterDepth` budget while the combined tree shares `maxFilterNodes`.
  *
  * The runtime uses it for `setScopeFilter`, and the dashboard kernel for the
  * global filter it maps onto each panel.
@@ -95,10 +120,25 @@ export function mergeFilters(
   // budget would run one level deeper than it was admitted at.
   if (present.length === 0) return base ?? emptyFilter();
   const children: FilterNode[] = [];
-  if (base && !isEmptyFilter(base))
-    children.push(...(base.op === 'and' ? base.children : [base]));
+  const sides = new Set<number>();
+  if (base && !isEmptyFilter(base)) {
+    if (base.op === 'and') {
+      const inherited = COMPOSED_SIDES.get(base);
+      if (inherited) {
+        for (const index of inherited) sides.add(index);
+      }
+      children.push(...base.children);
+    } else {
+      sides.add(0);
+      children.push(base);
+    }
+  }
+  const offset = children.length;
+  for (let index = 0; index < present.length; index += 1) {
+    sides.add(offset + index);
+  }
   children.push(...present);
-  return { op: 'and', children };
+  return markComposedSides({ op: 'and', children }, sides);
 }
 
 /**
@@ -365,18 +405,25 @@ export function* walkFilterShape(
   while (stack.length > 0) {
     const { value, path, depth } = stack.pop() as (typeof stack)[number];
     // A tree is a group; a leaf at the root is as malformed as a number.
-    if (!isFilterNode(value) || (depth === 1 && !isFilterGroup(value))) {
+    if (!isFilterNode(value) || (path.length === 0 && !isFilterGroup(value))) {
       yield { node: null, path, depth };
       continue;
     }
     yield { node: value, path, depth };
     if (!isFilterGroup(value)) continue;
     const children = value.children;
+    // A group of one child that is not `nor` collapses to that child at
+    // compile (`compileGroup`), so it costs no depth level. Each side of an
+    // engine-composed root `and` starts at depth 1 of its own (#7991).
+    const defaultStep =
+      children.length === 1 && value.op !== FilterOperators.NOR ? 0 : 1;
+    const sides = path.length === 0 ? COMPOSED_SIDES.get(value) : undefined;
     for (let index = children.length - 1; index >= 0; index -= 1) {
+      const step = sides?.has(index) ? 0 : defaultStep;
       stack.push({
         value: children[index],
         path: [...path, 'children', index],
-        depth: depth + 1,
+        depth: depth + step,
       });
     }
   }

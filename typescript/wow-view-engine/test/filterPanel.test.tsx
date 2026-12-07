@@ -1146,13 +1146,13 @@ describe('FilterPanel tree editing', () => {
     // A stored tree can exceed the depth budget; the validator reports it as
     // an error, and recursing into it anyway would build as many DOM nodes
     // as the store saw fit to save.
-    const deep: { op: 'and'; children: unknown[] } = {
-      op: 'and',
+    const deep: { op: 'nor'; children: unknown[] } = {
+      op: 'nor',
       children: [],
     };
     let node = deep;
     for (let depth = 0; depth < 5_000; depth += 1) {
-      const child = { op: 'and' as const, children: [] as unknown[] };
+      const child = { op: 'nor' as const, children: [] as unknown[] };
       node.children.push(child);
       node = child;
     }
@@ -1220,13 +1220,13 @@ describe('FilterPanel tree editing', () => {
   it('keeps Clear as the way out of an over-budget tree', () => {
     // Nine empty groups hit the depth budget; with no leaf, Clear would be
     // the only undo, and disabling it would leave the tree stuck.
-    const deep: { op: 'and'; children: unknown[] } = {
-      op: 'and',
+    const deep: { op: 'nor'; children: unknown[] } = {
+      op: 'nor',
       children: [],
     };
     let node = deep;
     for (let depth = 0; depth < 12; depth += 1) {
-      const child = { op: 'and' as const, children: [] as unknown[] };
+      const child = { op: 'nor' as const, children: [] as unknown[] };
       node.children.push(child);
       node = child;
     }

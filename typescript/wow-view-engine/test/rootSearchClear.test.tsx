@@ -35,8 +35,11 @@ import {
   type FilterTree,
   type RecordViewRuntime,
 } from '../src/index.js';
-import { withRootSearch } from '../src/filter/search.js';
+import { withRootSearch, withoutSearchLeaf } from '../src/filter/search.js';
+import { mergeFilters } from '../src/filter/tree.js';
 import { validateFilter } from '../src/filter/validate.js';
+import { drillFilter } from '../src/analysis/drillFilter.js';
+import { laneConfig } from '../src/record/kanban.js';
 import { lookedOnly } from '../src/runtime/navigation.js';
 import { useSearchBox } from '../src/react/useSearchBox.js';
 import { useFilterEditor } from '../src/react/index.js';
@@ -250,29 +253,29 @@ describe('a search is still read as looking, whoever built the and', () => {
   });
 });
 
-describe('the search box’s ✕ on a view whose root is an or', () => {
-  async function opened(filter: FilterTree) {
-    const engine = new ViewEngine({
-      resources: resourcesOf([definition()], () => testSource()),
-      store: new MemoryViewStore({
-        instances: [
-          {
-            id: 'mine',
-            definitionId: 'orders',
-            title: 'Mine',
-            scope: 'personal',
-            revision: '1',
-            config: recordConfig({ filter, filterMode: 'advanced' }),
-          },
-        ],
-      }),
-      environment: testEnvironment().environment,
-    });
-    const runtime = (await engine.open('mine')) as RecordViewRuntime;
-    await nextTask();
-    return runtime;
-  }
+async function opened(filter: FilterTree) {
+  const engine = new ViewEngine({
+    resources: resourcesOf([definition()], () => testSource()),
+    store: new MemoryViewStore({
+      instances: [
+        {
+          id: 'mine',
+          definitionId: 'orders',
+          title: 'Mine',
+          scope: 'personal',
+          revision: '1',
+          config: recordConfig({ filter, filterMode: 'advanced' }),
+        },
+      ],
+    }),
+    environment: testEnvironment().environment,
+  });
+  const runtime = (await engine.open('mine')) as RecordViewRuntime;
+  await nextTask();
+  return runtime;
+}
 
+describe('the search box’s ✕ on a view whose root is an or', () => {
   it('leaves the draft and the filter in force as they were (#7903)', async () => {
     const runtime = await opened(atTheBudget());
     const before = runtime.getSnapshot();
@@ -413,5 +416,95 @@ describe('the search box’s ✕ on a view whose root is an or', () => {
     expect(state.draft.filter).toEqual(EITHER);
     expect(waiting(runtime)).toBe(0);
     expect(state.dirty).toBe(false);
+  });
+});
+
+describe('filter depth and engine top-level composition (#7991)', () => {
+  /** A branching tree whose deepest leaf sits at `levels`, rooted in `rootOp`. */
+  function branching(levels: number, rootOp: 'and' | 'or' = 'or'): FilterTree {
+    // Each level has 2 children so no group collapses under single-child rules.
+    let node: FilterTree = group('or', PAID, IN_CN);
+    // `node` already has depth 2 (group at 1, leaves at 2).
+    for (let depth = 3; depth <= levels; depth += 1) {
+      const op = depth === levels ? rootOp : depth % 2 === 0 ? 'or' : 'and';
+      node = group(op, node, depth % 2 === 0 ? PAID : IN_CN);
+    }
+    return node;
+  }
+
+  it('charges no depth for single-child non-nor groups, while a single-child nor still costs a level', () => {
+    let wrapped: FilterTree = group('and', PAID);
+    for (let i = 0; i < 12; i += 1)
+      wrapped = group(i % 2 === 0 ? 'and' : 'or', wrapped);
+    expect(errors(wrapped)).toEqual([]);
+
+    let negated: FilterTree = group('nor', PAID);
+    for (let i = 0; i < 8; i += 1) negated = group('nor', negated);
+    expect(errors(negated)).toEqual(['filter.tree.too-deep']);
+  });
+
+  it('admits a branching max-depth or tree under search, scope, kanban lane, and drill', async () => {
+    const deepOr = branching(8, 'or');
+    const deepScope = branching(8, 'or');
+    expect(errors(deepOr)).toEqual([]);
+    // A user-authored depth-9 tree is still refused.
+    expect(errors(group('and', deepOr, PAID))).toEqual([
+      'filter.tree.too-deep',
+    ]);
+
+    // 1. Search on a max-depth `or` view succeeds through useSearchBox.
+    const searched = withRootSearch(deepOr, 'keyword', 'late');
+    expect(errors(searched)).toEqual([]);
+    // Updating the search text and taking the leaf out preserve the side mark.
+    expect(errors(withRootSearch(searched, 'keyword', 'later'))).toEqual([]);
+    expect(errors(withoutSearchLeaf(searched, 'keyword'))).toEqual([]);
+
+    const runtime = await opened(deepOr);
+    const { result } = renderHook(() => useSearchBox(runtime));
+    act(() => result.current!.set('late'));
+    act(() => result.current!.submit());
+    expect(runtime.getSnapshot().issues).toEqual([]);
+    expect(result.current!.applied).toBe('late');
+
+    // 2. Scope: each side within maxFilterDepth succeeds, depth-9 scope fails,
+    // and combined nodes over maxFilterNodes still fail.
+    expect(errors(mergeFilters(deepOr, deepScope))).toEqual([]);
+    expect(runtime.setScopeFilter(deepScope)).toEqual([]);
+    const tooDeepScope = branching(9, 'or');
+    expect(runtime.setScopeFilter(tooDeepScope).map(i => i.code)).toEqual([
+      'filter.tree.too-deep',
+    ]);
+    // An invalid depth-9 `and` base is NOT forgiven when merged with a scope.
+    const invalidAnd = branching(9, 'and');
+    expect(errors(mergeFilters(invalidAnd, group('and', PAID)))).toEqual([
+      'filter.tree.too-deep',
+    ]);
+    // Combined tree still enforces maxFilterNodes.
+    expect(
+      validateFilter(
+        definition().fields,
+        mergeFilters(deepOr, deepScope),
+        builtinFieldKindRegistry,
+        { limits: { maxFilterDepth: 8, maxFilterNodes: 10 } },
+      )
+        .filter(i => i.severity === 'error')
+        .map(i => i.code),
+    ).toEqual(['filter.tree.too-many-nodes']);
+
+    // 3. Kanban lane composition on a max-depth `or` view succeeds.
+    const kanban = laneConfig(
+      definition(),
+      recordConfig({ filter: deepOr, kanban: { lane: 'status' } }),
+      { id: 'option:"PAID"', value: 'PAID' },
+    );
+    expect(errors(kanban.filter)).toEqual([]);
+
+    // 4. Drill composition on a max-depth `or` or advanced `and` view succeeds.
+    expect(errors(drillFilter(deepOr, [PAID]))).toEqual([]);
+    expect(errors(drillFilter(branching(8, 'and'), [PAID]))).toEqual([]);
+    // A depth-9 side in drill is still refused.
+    expect(errors(drillFilter(branching(9, 'or'), [PAID]))).toEqual([
+      'filter.tree.too-deep',
+    ]);
   });
 });
