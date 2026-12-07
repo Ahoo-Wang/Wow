@@ -357,6 +357,10 @@ internal class QueryResolver(
         return normalizer.simplifyAnd(listOf(named, retired))
     }
 
+    /** [filter], in the `events` element scope, with each event-name comparison widened to its stored names. */
+    internal fun storedNames(filter: FilterExpression): FilterExpression =
+        storedNames(filter, schema.profile as EventsQueryModelProfile)
+
     /** The rule of the `events` model's body paths in [scope] ([DeclaredBodies]); `null` in any other scope or model. */
     internal fun declaredBodies(scope: Scope): DeclaredBodies? {
         val bodies = schema.eventBodies ?: return null

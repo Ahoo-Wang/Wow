@@ -123,13 +123,17 @@ internal class AggregationResolution(private val resolver: QueryResolver) {
     }
 
     /**
-     * A metric: its filter first, then its inputs; in the `events` scope, its filter then holds it to the events that
-     * declare the body paths it reads and filters on ([DeclaredBodies]).
+     * A metric: its filter first, then its inputs; in the `events` scope, its filter widens event names to their stored
+     * names (aliases) and holds body paths to the events that declare them ([DeclaredBodies]).
      */
     private fun metric(metric: AggregationMetric, scope: Scope): AggregationMetric {
         val resolved = inputs(metric, scope)
         val bodies = resolver.declaredBodies(scope) ?: return resolved
-        val own = if (resolved.filter === MatchAllFilter) resolved.filter else bodies.filter(resolved.filter)
+        val own = if (resolved.filter === MatchAllFilter) {
+            resolved.filter
+        } else {
+            bodies.filter(resolver.storedNames(resolved.filter))
+        }
         val filter = bodies.guard(resolved.reads())?.let { QueryResolver.normalizer.simplifyAnd(listOf(own, it)) } ?: own
         return if (filter === resolved.filter) resolved else resolved.withFilter(filter)
     }
