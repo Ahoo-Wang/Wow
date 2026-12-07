@@ -14,7 +14,9 @@
 package me.ahoo.wow.http.matrix
 
 import kotlinx.coroutines.runBlocking
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Command
@@ -124,12 +126,11 @@ private val SPEC_REFUSAL = Regex(
 )
 
 /**
- * The test DSL's aggregate specification sending [case]'s command as its caller, the target's tenant as the
- * specification's and its scope as `whenCommand`'s, which admits it by the kernel's rule (`CallerAdmission.admit`):
- * the cart model records the command it decides, so the answer is what the specification admitted. `whenCommand` takes
- * a scope alone, so a target that keeps the caller's own (a tenant alone, #7498) passes that scope, which means the
- * same.
+ * The test DSL's aggregate specification sending [case]'s command as its caller, reserving [RESERVED] and passing the
+ * target to `whenCommand`, which admits it by the kernel's rule (`CallerAdmission.admit`): the cart model records the
+ * command it decides, so the answer is what the specification admitted.
  */
+@OptIn(ExperimentalWowApi::class)
 fun aggregateSpecOf(case: EntryCase): EntryAnswer {
     val recorded = CopyOnWriteArrayList<Command<*>>()
     val target = case.target
@@ -141,7 +142,12 @@ fun aggregateSpecOf(case: EntryCase): EntryAnswer {
             fixedTenant = case.fixedTenant,
             tenantId = target?.tenantId ?: case.fixedTenant ?: case.sender.tenantId,
         ) {
-            whenCommand(AddItem("apple"), scope = target?.scopeFor(case.sender.scope)) {}
+            reserve(ReservedTargets.of(RESERVED))
+            if (target != null) {
+                whenCommand(AddItem("apple"), target = target) {}
+            } else {
+                whenCommand(AddItem("apple")) {}
+            }
         }
         EntryAnswer.admitted(recorded.single())
     } catch (refused: IllegalArgumentException) {
