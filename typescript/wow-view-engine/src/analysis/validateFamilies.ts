@@ -27,6 +27,7 @@ import {
   type ChartContext,
 } from './chartRefs.js';
 import { FIVE_NUMBER_SLOTS, isFiveNumberSet } from './boxplot.js';
+import { isPercentStacked, stacks } from './chartOptions.js';
 import { referenceIssues } from './validateReferences.js';
 import { isAdditiveMetric, readsOffSums } from './additive.js';
 
@@ -158,10 +159,18 @@ export function cartesianIssues(
   });
 
   // A share of a stack is a part of a sum, and only a metric that adds up
-  // has one: an average's 「占比」 is no share of anything.
-  if (spec.percentStack === true) {
+  // has one: an average's 「占比」 is no share of anything. Judge only the
+  // series the chart actually stacks to 100% — stacked bars or areas, never
+  // lines, unstacked series, or a combo (#8030).
+  if (
+    (config.chart.type === 'bar' || config.chart.type === 'area') &&
+    isPercentStacked(spec, config.chart.type)
+  ) {
     const alone = spec.series.find(
-      series => !isAdditiveMetric(context.metrics.get(series.metric)),
+      series =>
+        series.stack !== undefined &&
+        stacks(config.chart.type, series) &&
+        !isAdditiveMetric(context.metrics.get(series.metric)),
     );
     if (alone)
       issues.push(

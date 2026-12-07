@@ -150,7 +150,10 @@ const CASES: {
       type: 'bar',
       cartesian: {
         x: 'g_wh',
-        series: [{ metric: 'm_n' }, { metric: 'm_avg' }],
+        series: [
+          { metric: 'm_n', stack: 'all' },
+          { metric: 'm_avg', stack: 'all' },
+        ],
         percentStack: true,
       },
     }),
