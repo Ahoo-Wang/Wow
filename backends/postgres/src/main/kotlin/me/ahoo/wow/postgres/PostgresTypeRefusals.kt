@@ -98,7 +98,7 @@ internal class PostgresTypeRefusals(
                 val first = !rounds.remade
                 if (first) {
                     rounds.remade = true
-                    pending.forEach { catalog.forget(it.name, catalog.tableOf(connection, it)) }
+                    pending.forEach { catalog.forget(it.name) }
                     // Once a partition ran, a privilege the re-check lacks is thrown, as before: no new refusal.
                     refuseIn(connection, group, refusals, grants = !rounds.ran)
                 }
