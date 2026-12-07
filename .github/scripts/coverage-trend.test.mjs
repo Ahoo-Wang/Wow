@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { reportComplete } from './codecov-report.mjs';
 import {
   compareTotals,
   FLAG_DROP,
@@ -122,6 +123,93 @@ test('the report is waited for, at most 20 minutes', async () => {
     false,
   );
   assert.ok(at <= 20 * 60_000);
+});
+
+test('waitForReport waits until every flag has merged uploads and /totals/ sessions catch up', async () => {
+  const builds = { 'jvm-unit': 2, integration: 2 };
+  const mergedUploads = [
+    {
+      flags: ['jvm-unit'],
+      upload_type: 'uploaded',
+      state: 'merged',
+      name: 'jvm-unit-host',
+    },
+    {
+      flags: ['jvm-unit'],
+      upload_type: 'uploaded',
+      state: 'merged',
+      name: 'jvm-unit-rest',
+    },
+    {
+      flags: ['integration'],
+      upload_type: 'uploaded',
+      state: 'merged',
+      name: 'integration-a',
+    },
+    {
+      flags: ['integration'],
+      upload_type: 'uploaded',
+      state: 'merged',
+      name: 'integration-b',
+    },
+  ];
+  // Poll 1: one upload is still processing (totals must not even be queried).
+  // Poll 2: all uploads merged, but /totals/ for integration still lags at 1 session (#8261).
+  // Poll 3: /totals/ for integration catches up to 2 sessions.
+  const uploadPolls = [
+    mergedUploads.map(u =>
+      u.name === 'integration-b' ? { ...u, state: 'processing' } : u,
+    ),
+    mergedUploads,
+    mergedUploads,
+  ];
+  const integrationTotals = [
+    { coverage: 79.9, sessions: 1 },
+    { coverage: 83.11, sessions: 2 },
+  ];
+  let totalsCalls = 0;
+  let at = 0;
+  const done = await waitForReport({
+    complete: () =>
+      reportComplete({
+        sha: 'a'.repeat(40),
+        builds,
+        uploadsOf: async () => uploadPolls.shift(),
+        totalsWithSessionsOf: async (_sha, flag) => {
+          totalsCalls++;
+          if (flag === 'integration') return integrationTotals.shift();
+          return { coverage: 86.5, sessions: 2 };
+        },
+      }),
+    now: () => at,
+    sleep: async ms => {
+      at += ms;
+    },
+  });
+  assert.equal(done, true);
+  assert.equal(at, 60_000);
+  // Poll 1 short-circuited on uploads; Polls 2 and 3 queried 2 flags each.
+  assert.equal(totalsCalls, 4);
+
+  // Graceful fallback when a mock supplies only numeric totalsOf.
+  assert.equal(
+    await reportComplete({
+      sha: 'a'.repeat(40),
+      builds,
+      uploadsOf: async () => mergedUploads,
+      totalsOf: async () => 85.0,
+    }),
+    true,
+  );
+  assert.equal(
+    await reportComplete({
+      sha: 'a'.repeat(40),
+      builds,
+      uploadsOf: async () => mergedUploads,
+      totalsOf: async () => null,
+    }),
+    false,
+  );
 });
 
 test("ci.yml runs the trend on the nightly's full run on main only", () => {
