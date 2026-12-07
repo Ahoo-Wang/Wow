@@ -107,8 +107,8 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
     /** Resolves a reference's referent where no argument is it, its cache going with this generation. */
     private val resolver = TypeResolver()
 
-    /** The definition of a declared class, of a Wow enumeration, or none: the generator's own. */
-    val types: CustomDefinitionProviderV2 = CustomDefinitionProviderV2 { type, _ -> definitionOf(type) }
+    /** The definition of a declared class, a Wow mix-in polymorph, a Wow enumeration, or none: the generator's own. */
+    val types: CustomDefinitionProviderV2 = CustomDefinitionProviderV2 { type, context -> definitionOf(type, context) }
 
     /**
      * The definition of an enumeration whose `@JsonValue` member writes no scalar ([writtenByMember]): its declared
@@ -128,7 +128,7 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
     fun <M : MemberScope<*, *>> members(): CustomPropertyDefinitionProvider<M> =
         CustomPropertyDefinitionProvider { member, _: SchemaGenerationContext -> definitionOf(member) }
 
-    private fun definitionOf(type: ResolvedType): CustomDefinition? {
+    private fun definitionOf(type: ResolvedType, context: SchemaGenerationContext): CustomDefinition? {
         val rawClass = type.erasedType
         check(!isJackson2Tree(rawClass)) {
             "Wow's JSON is Jackson 3's, which writes ${rawClass.name}, a Jackson 2 tree, as a bean of its getters " +
@@ -136,6 +136,8 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
                 "ObjectNode or ArrayNode instead."
         }
         classes[rawClass.name]?.let { return CustomDefinition(it.deepCopy()) }
+        // A framework polymorphic type whose @JsonTypeInfo/@JsonSubTypes live on a WowJson mix-in (#8065).
+        WowMixInSchemas.WOW_JSON.definitionOf(type, context, types)?.let { return it }
         // Written as the JSON it holds: inline, and named by no class, as a free shape is.
         treeSchemaOf(rawClass)?.let {
             return CustomDefinition(it, CustomDefinition.DefinitionType.INLINE, CustomDefinition.AttributeInclusion.NO)
