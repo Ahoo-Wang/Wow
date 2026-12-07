@@ -812,25 +812,6 @@ val requireSignatures = providers.gradleProperty("wow.publication.signed").orNul
 val prebuiltPublication = providers.gradleProperty("wow.publication.prebuilt").orNull.toBoolean()
 val publicationProjects = releaseProjects + dependenciesProject
 
-fun runProcess(command: List<String>, stdin: String? = null): String {
-    val errors = File.createTempFile("wow-process", ".log")
-    try {
-        val process = try {
-            ProcessBuilder(command).redirectError(errors).start()
-        } catch (e: IOException) {
-            throw GradleException("Cannot run ${command.first()}: ${e.message}", e)
-        }
-        process.outputStream.use { input -> stdin?.let { input.write(it.toByteArray()) } }
-        val output = process.inputStream.bufferedReader().readText()
-        if (process.waitFor() != 0) {
-            throw GradleException("${command.joinToString(" ")} failed:\n${errors.readText()}")
-        }
-        return output
-    } finally {
-        errors.delete()
-    }
-}
-
 // A GnuPG home of its own (a short temporary path: gpg-agent's socket lives in it), so no check touches a keyring.
 class GnupgHome {
     val directory: File = Files.createTempDirectory("wow-gnupg").toFile()
@@ -844,18 +825,43 @@ class GnupgHome {
         runCatching { runProcess(listOf("gpgconf", "--homedir", directory.path, "--kill", "gpg-agent")) }
         directory.deleteRecursively()
     }
+
+    companion object {
+        fun runProcess(command: List<String>, stdin: String? = null): String {
+            val errors = File.createTempFile("wow-process", ".log")
+            try {
+                val process = try {
+                    ProcessBuilder(command).redirectError(errors).start()
+                } catch (e: IOException) {
+                    throw GradleException("Cannot run ${command.first()}: ${e.message}", e)
+                }
+                process.outputStream.use { input -> stdin?.let { input.write(it.toByteArray()) } }
+                val output = process.inputStream.bufferedReader().readText()
+                if (process.waitFor() != 0) {
+                    throw GradleException("${command.joinToString(" ")} failed:\n${errors.readText()}")
+                }
+                return output
+            } finally {
+                errors.delete()
+            }
+        }
+    }
 }
+
+fun runProcess(command: List<String>, stdin: String? = null): String = GnupgHome.runProcess(command, stdin)
 
 // Managed as a Gradle BuildService so gpg-agent and the temporary GnuPG directory are always cleaned up on build
 // finish, even when configuration or an earlier task fails before publicationCheck runs.
 abstract class ThrowawaySigningService : BuildService<BuildServiceParameters.None>, AutoCloseable {
-    val home: GnupgHome = GnupgHome().apply {
+    val home: GnupgHome = GnupgHome()
+    val secretKey: String = try {
         val unprotected = arrayOf("--pinentry-mode", "loopback", "--passphrase", "")
-        gpg(*unprotected, "--quick-gen-key", "Wow publicationCheck (throwaway)", "rsa3072", "sign", "1d")
+        home.gpg(*unprotected, "--quick-gen-key", "Wow publicationCheck (throwaway)", "rsa3072", "sign", "1d")
+        home.gpg(*unprotected, "--armor", "--export-secret-keys")
+    } catch (e: Throwable) {
+        home.close()
+        throw e
     }
-    val secretKey: String = home.gpg(
-        "--pinentry-mode", "loopback", "--passphrase", "", "--armor", "--export-secret-keys",
-    )
 
     override fun close() {
         home.close()
