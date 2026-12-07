@@ -96,6 +96,19 @@ class PositiveRulesTest {
     }
 
     @Test
+    fun `config dirs should cover every Wow benchmark server and exclude the Axon benchmark`() {
+        PositiveRules.CONFIG_DIRS.assert()
+            .containsAll(
+                listOf(
+                    "test/benchmarks/server",
+                    "test/benchmarks/search-server",
+                    "test/benchmarks/subscriptions-server",
+                ),
+            )
+            .doesNotContain("test/benchmarks/axon-server")
+    }
+
+    @Test
     fun `the declared-key rule should read the metadata, nested YAML and properties, and open maps and lists`(
         @TempDir root: File,
     ) {

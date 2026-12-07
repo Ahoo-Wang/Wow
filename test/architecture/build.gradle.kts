@@ -1,30 +1,18 @@
 description = "Wow V10 architecture rules: module graph, forbidden dependencies and compatibility markers"
 
-// The rules scan the build scripts and production sources of the V10 modules, and the settings and every build script
-// for the module graph; declare them as inputs so a change there re-runs the tests instead of reusing a cached result.
-val moduleDirs = listOf(
-    "api/annotations", "api/api", "api/manifest", "api/query-api", "core/spi", "core/kernel", "core/runtime",
-    "core/reactor", "query/query", "backends/postgres", "backends/mongo", "backends/kafka", "backends/clickhouse",
-    "backends/elasticsearch",
-    "edge/openapi", "edge/http", "edge/client", "edge/cosec", "edge/observability", "host/spring-boot", "extensions/spring-cloud", "extensions/cosid", "extensions/cocache-api", "extensions/cocache", "extensions/models", "migration/migrate-data", "compiler/compiler",
-    "compiler/gradle-plugin", "compiler/manifest-tools", "test/test-dsl", "test/test-query", "test/test-spring-boot", "test/tck", "query/query-tck", "test/tck-containers", "test/matrix",
-) + listOf("catalog", "basket", "ordering", "inventory", "payment").flatMap { context ->
-    listOf("api", "domain", "server").map { "examples/eshop/$context/$context-$it" }
-} + listOf("examples/eshop/e2e", "examples/quickstart", "examples/java-smoke", "test/benchmarks/server") +
-    // The migration rehearsal's host, whose configuration the 9.x-key rule reads too (review R5.C-10).
-    listOf("test/migration-rehearsal") +
-    // The third-party store, an application tool the user rules read.
-    listOf("test/spi-consumer") +
-    listOf("ops-api", "ops-domain", "ops-server").map { "platform/ops/$it" } +
-    listOf("api", "domain", "server").map { "platform/view-store/view-store-$it" } +
-    listOf("api", "domain", "server").map { "platform/analytics/catalog/$it" }
+// The rules scan the build scripts, production sources and ABI dumps of every included subproject, and the settings
+// and every build script for the module graph; derive them from rootProject.subprojects so a new project never misses
+// cache invalidation.
+val scannedProjects = rootProject.subprojects
+    .filter { it != project }
+    .sortedBy { it.path }
 tasks.named<Test>("test") {
     systemProperty("wow-test.repository.root", projectDir.toPath().relativize(rootDir.toPath()).toString())
     inputs.files(
-        moduleDirs.flatMap {
+        scannedProjects.flatMap { subproject ->
             listOf(
-                rootProject.layout.projectDirectory.dir("$it/src/main"),
-                rootProject.layout.projectDirectory.file("$it/build.gradle.kts"),
+                subproject.layout.projectDirectory.dir("src/main"),
+                subproject.layout.projectDirectory.file("build.gradle.kts"),
             )
         },
     ).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("moduleSources")
@@ -33,7 +21,7 @@ tasks.named<Test>("test") {
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("spiConsumerTests")
     // The ABI dumps: no data class in some (decisions D227, D228), no nested class without its outer one in any.
-    inputs.files(moduleDirs.map { rootProject.layout.projectDirectory.dir("$it/api") })
+    inputs.files(scannedProjects.map { it.layout.projectDirectory.dir("api") })
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("abiDumps")
     // The design-ID rule reads every production source and README of the repository, wherever its project lives, and
