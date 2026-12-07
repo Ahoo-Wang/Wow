@@ -1,0 +1,136 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.tck
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.emptyFlow
+import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.spi.log.Append
+import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.CreationClaim
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.LogPosition
+import me.ahoo.wow.tck.log.EventLogSpec
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+/**
+ * Verifies the [EventLogSpec] `unwritableType` contract case (#8172): a backend that answers [AppendOutcome.Unwritable]
+ * for a refused aggregate type in `appendAll` (alone and mixed with writable types) while throwing on single `append`
+ * passes, and one that throws on `appendAll` or answers `Unknown` fails.
+ */
+class UnwritableTypeTest {
+    private enum class Mode { CONTRACT, THROWS_ALL, UNKNOWN }
+
+    private class FakeLog(
+        override val partitions: Int,
+        private val unwritable: AggregateType,
+        private val mode: Mode,
+    ) : EventLog {
+        private val entries = mutableListOf<LogEntry>()
+        private val failure = IllegalStateException("Table for $unwritable is missing.")
+
+        override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+            if (stream.ref.type == unwritable) throw failure
+            val position = LogPosition(0, entries.size + 1L)
+            entries += LogEntry(position, stream, transport)
+            return AppendOutcome.Committed(position)
+        }
+
+        override suspend fun appendAll(streams: List<Append>): List<AppendOutcome> = when (mode) {
+            Mode.THROWS_ALL -> if (streams.any { it.stream.ref.type == unwritable }) {
+                throw failure
+            } else {
+                streams.map { append(it.stream, it.transport) }
+            }
+
+            Mode.UNKNOWN -> streams.map { entry ->
+                if (entry.stream.ref.type == unwritable) {
+                    AppendOutcome.Unknown(failure)
+                } else {
+                    append(entry.stream, entry.transport)
+                }
+            }
+
+            Mode.CONTRACT -> streams.map { entry ->
+                if (entry.stream.ref.type == unwritable) {
+                    AppendOutcome.Unwritable(failure)
+                } else {
+                    append(entry.stream, entry.transport)
+                }
+            }
+        }
+
+        override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
+            entries.filter { it.stream.ref == ref && it.stream.version in fromVersion..toVersion }
+                .map { it.stream }
+                .asFlow()
+
+        override fun readEntries(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<LogEntry> = emptyFlow()
+
+        override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? = null
+
+        override suspend fun findByRequestId(
+            type: AggregateType,
+            tenantId: String,
+            requestId: String,
+        ): EventStreamRecord? = null
+
+        override suspend fun claimCreation(
+            type: AggregateType,
+            tenantId: String,
+            requestId: String,
+            claim: CreationClaim,
+        ): CreationClaim = claim
+
+        override fun tail(partition: Int, after: Long?): Flow<LogEntry> =
+            entries.filter { it.position.partition == partition && (after == null || it.position.sequence > after) }
+                .asFlow()
+
+        override suspend fun head(partition: Int): Long? =
+            entries.lastOrNull { it.position.partition == partition }?.position?.sequence
+    }
+
+    private fun spec(mode: Mode): EventLogSpec = object : EventLogSpec() {
+        override fun createLog(context: String, partitions: Int): EventLog = error("Not used.")
+
+        override fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog =
+            FakeLog(partitions, unwritable, mode)
+    }
+
+    @Test
+    fun `the unwritable type case passes a compliant log and rejects throwing or Unknown logs (#8172)`() {
+        spec(Mode.CONTRACT)
+            .`a type the store cannot write is unwritable alone in appendAll and throws on append`()
+        assertThrows<IllegalStateException> {
+            spec(Mode.THROWS_ALL)
+                .`a type the store cannot write is unwritable alone in appendAll and throws on append`()
+        }
+        assertThrows<AssertionError> {
+            spec(Mode.UNKNOWN)
+                .`a type the store cannot write is unwritable alone in appendAll and throws on append`()
+        }
+        // Default unwritableType returns null and skips cleanly.
+        val defaultSpec = object : EventLogSpec() {
+            override fun createLog(context: String, partitions: Int): EventLog = error("Not used.")
+        }
+        assertThrows<org.opentest4j.TestAbortedException> {
+            defaultSpec.`a type the store cannot write is unwritable alone in appendAll and throws on append`()
+        }
+    }
+}

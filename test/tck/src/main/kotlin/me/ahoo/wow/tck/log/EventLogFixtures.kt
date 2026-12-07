@@ -40,8 +40,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The fixtures and hooks of the [EventLog] contract ([EventLogSpec], the class a backend's test extends): the backend's
- * hooks ([createLog], [refused], [failingReadAfterWrite], [opensOneStorePerContext], [createSnapshots],
- * [snapshotTailsOf]), the streams a test appends ([stream]) and the suite's constants.
+ * hooks ([createLog], [refused], [unwritableType], [failingReadAfterWrite], [opensOneStorePerContext],
+ * [createSnapshots], [snapshotTailsOf]), the streams a test appends ([stream]) and the suite's constants.
  *
  * The contract's cases come in families, one class each: [EventLogRecordCases], [EventLogAccessCases],
  * [EventLogEntryCases], [EventLogReadCases] and [EventLogBatchCases], then [EventLogSpec] with the uniqueness and
@@ -82,6 +82,14 @@ abstract class EventLogFixtures internal constructor() {
      * backend cannot store in an event. The record may gain fields in a minor release; this helper keeps them.
      */
     protected fun EventStreamRecord.withEvents(events: List<EventRecord>): EventStreamRecord = copyWith(events = events)
+
+    /**
+     * A log of [context] with [partitions] partitions whose store, as it now stands, cannot take [unwritable]
+     * ([AppendOutcome.Unwritable]), while still taking every other aggregate type of [context] (such as [type] when
+     * [unwritable] is [other]). Null, the default, for a backend that has no per-type write refusal, which skips the
+     * case (#8172).
+     */
+    protected open fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog? = null
 
     /**
      * A log of [context] with [partitions] partitions, on the store [createLog] opens, whose store fails once,

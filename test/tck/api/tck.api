@@ -157,6 +157,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogAccessCases : me/ahoo/wow/tck/
 public abstract class me/ahoo/wow/tck/log/EventLogBatchCases : me/ahoo/wow/tck/log/EventLogReadCases {
 	public final fun a read that fails after appendAll wrote keeps the outcomes the write gave ()V
 	public final fun a stream the backend refuses is rejected, and in appendAll fails alone ()V
+	public final fun a type the store cannot write is unwritable alone in appendAll and throws on append ()V
 	public final fun appendAll across partitions sequences each partition on its own, and one's conflict stops none of the others ()V
 	public final fun appendAll appends none of an aggregate's streams after its first conflicts ()V
 	public final fun appendAll commits a request id repeated in a group once, the repeat is a duplicate ()V
@@ -200,6 +201,7 @@ public abstract class me/ahoo/wow/tck/log/EventLogFixtures {
 	protected fun snapshotTailsOf (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/snapshot/SnapshotStore;)Lme/ahoo/wow/spi/log/SnapshotTailReader;
 	protected final fun stream (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public static synthetic fun stream$default (Lme/ahoo/wow/tck/log/EventLogFixtures;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	protected fun unwritableType (Ljava/lang/String;ILme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/spi/log/EventLog;
 	protected final fun withEvents (Lme/ahoo/wow/spi/log/EventStreamRecord;Ljava/util/List;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 }
 
