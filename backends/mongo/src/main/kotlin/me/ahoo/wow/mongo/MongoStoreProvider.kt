@@ -15,7 +15,6 @@ package me.ahoo.wow.mongo
 
 import com.mongodb.client.MongoClient
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.mongo.ledger.MongoFailureLedger
 import me.ahoo.wow.mongo.log.MongoEventLog
 import me.ahoo.wow.mongo.log.MongoEventLogOptions
@@ -218,7 +217,9 @@ internal class MongoStore(
 
     /** A `ping` of the store's database: the store answers. */
     override suspend fun probe() {
-        withContext(Dispatchers.IO) { client.getDatabase(database).runCommand(Document("ping", 1)) }
+        Dispatchers.IO.mongoRead {
+            MongoDatabases.of(client, database, operationTimeout).runCommand(Document("ping", 1))
+        }
     }
 
     private val queries = MongoQueries(this)
