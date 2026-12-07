@@ -315,8 +315,17 @@ internal class ManifestSchemaReader(
         resolving: Set<String>,
         nullable: Boolean?
     ): QueryFieldDeclaration {
-        val positions = schema.list(PREFIX_ITEMS).map { read(it.asSchema(field), field, resolving) } +
-            listOfNotNull((schema["items"] as? Map<*, *>)?.let { read(it, field, resolving) })
+        val prefix = schema.list(PREFIX_ITEMS).map { read(it.asSchema(field), field, resolving) }
+        val rest = when (val tail = schema["items"]) {
+            is Map<*, *> -> read(tail, field, resolving)
+            false -> null
+            // Absent, true, or null items allows any value after the prefix; when the sole prefix position removes a
+            // write-only name, add UNKNOWN so DeclaredOnly refuses the union instead of over-removing from later
+            // elements (#7747), leaving tuples without removals unchanged.
+            else -> QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.UNKNOWN))
+                .takeIf { prefix.size == 1 && prefix.single().removesAny() }
+        }
+        val positions = prefix + listOfNotNull(rest)
         val items = when (positions.size) {
             0 -> QueryFieldDeclaration(kind = DeclarationValue.Set(QueryValueKind.UNKNOWN))
             1 -> positions.single()
@@ -327,6 +336,17 @@ internal class ManifestSchemaReader(
             nullable = nullable?.let { DeclarationValue.Set(it) } ?: DeclarationValue.Unset,
             items = DeclarationValue.Set(items),
         )
+    }
+
+    private fun QueryFieldDeclaration.removesAny(): Boolean =
+        removed.isNotEmpty() || childDeclarations().any { it.removesAny() }
+
+    private fun QueryFieldDeclaration.childDeclarations(): List<QueryFieldDeclaration> = buildList {
+        addAll(properties.valueOr(emptyMap()).values)
+        addAll(unqueried.values)
+        items.valueOr(null)?.let(::add)
+        additionalProperties.valueOr(null)?.let(::add)
+        addAll(alternatives.valueOr(emptyList()))
     }
 
     /**
