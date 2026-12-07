@@ -26,6 +26,7 @@ import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.CommandRoutes
+import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SystemCommands
@@ -70,6 +71,10 @@ class OwnerIdRoutesTest {
                 Lifecycles.COMMANDS.filterValues { it != TransferOwner::class.java }.keys.sorted().map {
                     SystemCommands.lifecycle(CONTEXT, "basket", it, owned = true)
                 },
+            events = listOf(
+                EventManifest("BasketOpened", schema = Manifest.schemaRef("BasketOpened")),
+                EventManifest("ItemPut", schema = Manifest.schemaRef("ItemPut")),
+            ),
             idSource = AggregateIdSource.OWNER,
         )
         val context = manifest.contexts.single()

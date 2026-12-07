@@ -14,6 +14,7 @@
 package me.ahoo.wow.http
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.problem.ProblemMapper
 import me.ahoo.wow.http.query.HttpQueries
@@ -54,8 +55,8 @@ import tools.jackson.databind.JsonNode
 val cartType = AggregateType(CONTEXT, "cart")
 
 /** [cartManifest] with the cart's query models (decision D128) and its state schema. */
-fun queryManifest(): Manifest {
-    val manifest = cartManifest()
+fun queryManifest(ownership: Ownership = Ownership.OWNER): Manifest {
+    val manifest = cartManifest(ownership = ownership)
     return manifest.copyWith(
         contexts = manifest.contexts.map { context ->
             context.copyWith(
@@ -137,7 +138,9 @@ fun cartSnapshots(
         cartType,
         checkNotNull(storage.binding(cartType)).backend,
         catalog.provider(cartType, QueryModel.SNAPSHOT),
-        policies = listOf(ScopeQueryPolicy(tenants, crossTenant = crossTenant)) + policies,
+        policies = listOf(
+            ScopeQueryPolicy(tenants, ownerships = QueryOwnership.of(manifest), crossTenant = crossTenant),
+        ) + policies,
         entryPolicy = entryPolicy,
         authorizer = authorizer,
     )
@@ -170,10 +173,13 @@ class QueryNode(
     maxReplay: Int = KernelStateReads.DEFAULT_MAX_REPLAY,
     /** The application's read authorizer, asked of the cart's queries, descriptors and state reads. */
     readAuthorizer: ReadAuthorizer = ReadAuthorizer.ALLOW_ALL,
+    /** The cart model's ownership, matching [manifest]. */
+    ownership: Ownership = Ownership.OWNER,
 ) {
     private val cart = cartSnapshots(
         storage,
         entryPolicy,
+        tenants = tenants,
         policies = policies,
         manifest = manifest,
         crossTenant = crossTenant,
@@ -187,7 +193,9 @@ class QueryNode(
         SnapshotPolicyGateway(
             cartType,
             catalog.policyProvider(cartType),
-            listOf(ScopeQueryPolicy(TenantPolicy.CALLERS)) + policies,
+            listOf(
+                ScopeQueryPolicy(tenants, ownerships = QueryOwnership.of(manifest), crossTenant = crossTenant),
+            ) + policies,
             entryPolicy,
         )
     } else {
@@ -198,6 +206,7 @@ class QueryNode(
         tenants = tenants,
         mappers = mappers,
         maxReplay = maxReplay,
+        ownership = ownership,
     ) { log ->
         HttpQueries(
             snapshots = listOfNotNull(gateway),
@@ -205,6 +214,7 @@ class QueryNode(
                 cartEvents(
                     log,
                     entryPolicy = entryPolicy,
+                    tenants = tenants,
                     manifest = manifest,
                     masks = PayloadMasks(manifest),
                     crossTenant = crossTenant,

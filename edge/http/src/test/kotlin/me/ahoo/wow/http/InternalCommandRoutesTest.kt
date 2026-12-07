@@ -14,16 +14,21 @@
 package me.ahoo.wow.http
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.InternalCommand
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
+import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.CallHeader
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.kernel.CommandType
+import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.runtime.admission.CallRequest
@@ -40,8 +45,34 @@ import org.springframework.test.web.reactive.server.WebTestClient
  * it out.
  */
 class InternalCommandRoutesTest {
+    @InternalCommand
+    data class Checkout(val note: String = "")
+
+    private fun internalCart(commands: MutableList<Command<*>>, mounted: Boolean = false) =
+        aggregate<Cart>(CONTEXT, "cart") {
+            initial { Cart() }
+            decide<OpenCart>(Creation.REQUIRED) { _, body ->
+                commands += command
+                Decision.events(CartOpened(body.note))
+            }
+            decide<AddItem>(Creation.ALLOWED) { _, body ->
+                commands += command
+                Decision.events(ItemAdded(body.sku, body.quantity))
+            }
+            if (mounted) {
+                mount<ImportCart>()
+            }
+            decide<Checkout> { state, _ ->
+                commands += command
+                if (state.items == 0) Decision.reject(CART_EMPTY, "The cart is empty.") else Decision.NoOp
+            }
+            alias<Checkout>("$CONTEXT.cart.CloseCart")
+            evolve<CartOpened> { note = it.note }
+            evolve<ItemAdded> { items += it.quantity }
+        }
+
     private val manifest = cartManifest(internal = setOf("Checkout"))
-    private val node = HttpNode(manifest = manifest)
+    private val node = HttpNode(manifest = manifest, cart = { internalCart(it) })
     private val calls = callRoutes(manifest, node.gateway, DeclaredServices.resolver(TENANT))
     private val internal: WebTestClient = WebTestClient.bindToRouterFunction(calls).build()
 
@@ -139,7 +170,12 @@ class InternalCommandRoutesTest {
                 input.headers,
             )
         }
-        val mountedNode = HttpNode(manifest = mountedManifest, transformers = listOf(importer), mounted = true)
+        val mountedNode = HttpNode(
+            manifest = mountedManifest,
+            transformers = listOf(importer),
+            mounted = true,
+            cart = { internalCart(it, mounted = true) },
+        )
         val routes = WebTestClient
             .bindToRouterFunction(callRoutes(mountedManifest, mountedNode.gateway, DeclaredServices.resolver(TENANT)))
             .build()
@@ -203,7 +239,7 @@ class InternalCommandRoutesTest {
      */
     @Test
     fun `an older sender's root should be exempt from the public port's refusals`() {
-        val rebuilding = HttpNode(manifest = manifest, rebuilds = true)
+        val rebuilding = HttpNode(manifest = manifest, rebuilds = true, cart = { internalCart(it) })
         val permits = CallPermits(mapOf(SERVICE to listOf(SnapshotRebuilds.REBUILD_SNAPSHOT)))
         val routes = WebTestClient
             .bindToRouterFunction(

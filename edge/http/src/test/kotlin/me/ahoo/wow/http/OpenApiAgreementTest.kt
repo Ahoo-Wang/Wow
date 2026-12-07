@@ -48,6 +48,7 @@ import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.ErrorManifest
+import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.RouteManifest
@@ -820,10 +821,7 @@ class OpenApiAgreementTest {
             evolve<ItemPut> { items++ }
         }
 
-        /**
-         * The query Manifest of the cart, with a basket whose id is its owner's, as the compiler writes it, and two
-         * service routes: one without a body, one with.
-         */
+        /** The query Manifest of the cart, with an owner-id basket and two service routes (bodyless and bodied). */
         val MANIFEST: Manifest = queryManifest().let { manifest ->
             fun command(name: String, creation: Creation) = CommandManifest(
                 name = name,
@@ -838,6 +836,7 @@ class OpenApiAgreementTest {
                     Lifecycles.COMMANDS.filterValues { it != TransferOwner::class.java }.keys.sorted().map {
                         SystemCommands.lifecycle(CONTEXT, "basket", it, owned = true)
                     },
+                events = listOf("BasketOpened", "ItemPut").map { EventManifest(it, schema = Manifest.schemaRef(it)) },
                 idSource = AggregateIdSource.OWNER,
             )
             val context = manifest.contexts.single()
