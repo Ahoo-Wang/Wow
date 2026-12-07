@@ -120,6 +120,25 @@ class PolymorphicSchemaCompatibilityTest {
     }
 
     @Test
+    fun `an additive change inside a polymorphic state's subtype should be reported at its alternative's index`() {
+        val key = Payload::class.java.name
+
+        @Suppress("UNCHECKED_CAST")
+        val payload = manifest.defs.getValue(key) as Map<String, Any?>
+
+        @Suppress("UNCHECKED_CAST")
+        val properties = payload["properties"] as Map<String, Any?>
+        val withNote = payload + mapOf("properties" to (properties + ("note" to mapOf("type" to "string"))))
+        val updated = manifest.copyWith(defs = manifest.defs + (key to withNote))
+        val report = ManifestCompatibility.compare(manifest, updated)
+        report.breaking.assert().isEmpty()
+        report.changes.map { it.toString() }.assert().containsExactlyInAnyOrder(
+            "ADDITIVE contexts[poly].aggregates[choice].state.choice.anyOf[0].payload.note: optional field added",
+            "ADDITIVE contexts[poly].aggregates[choice].state.choice.anyOf[1].inner.anyOf[0].payload.note: optional field added",
+        )
+    }
+
+    @Test
     fun `a change to a recursive subtype's definition should break`() {
         val key = "${Inner.Node::class.java.name}-1"
 
