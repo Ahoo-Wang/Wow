@@ -32,6 +32,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.REF
 import me.ahoo.wow.manifest.tools.SchemaShapes.REQUIRED
 import me.ahoo.wow.manifest.tools.SchemaShapes.TYPE
 import me.ahoo.wow.manifest.tools.SchemaShapes.UPPER_BOUNDS
+import me.ahoo.wow.manifest.tools.SchemaShapes.additionalPairOf
 import me.ahoo.wow.manifest.tools.SchemaShapes.aliases
 import me.ahoo.wow.manifest.tools.SchemaShapes.covers
 import me.ahoo.wow.manifest.tools.SchemaShapes.discriminators
@@ -73,7 +74,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
  * | an output's alternative of `oneOf` removed or narrowed that another overlaps, so a value both took is produced | breaking |
  * | a member of `allOf` changed, each of its changes compared in place | as the change is |
  * | a member of `allOf` added / removed | breaking / additive |
- * | additional properties no longer accepted / now accepted | breaking / additive |
+ * | additional properties no longer accepted / now accepted (absent is closed on an object naming `x-wow-class` or `properties`) | breaking / additive |
  * | an `x-wow-alias` path removed / added | breaking / additive |
  * | a query semantics keyword (`x-wow-sensitive`, `x-wow-mask`, `x-wow-temporal`, …) changed | breaking |
  * | a lower bound (`minLength`, `minItems`, `minProperties`, `minimum`, `exclusiveMinimum`) raised / lowered | breaking / additive |
@@ -234,8 +235,8 @@ internal class SchemaCompatibility(
                 compareNumbers(path, old, new)
                 compareEnums(path, old, new)
                 compareProperties(path, old, new, queryPath)
-                compareChild("$path[]", old, new, ITEMS)
-                compareChild("$path{}", old, new, ADDITIONAL_PROPERTIES)
+                if (ITEMS in old || ITEMS in new) compare("$path[]", old[ITEMS] ?: true, new[ITEMS] ?: true, null)
+                additionalPairOf(old, new)?.let { (o, n) -> compare("$path{}", o, n, null) }
                 ALTERNATIVES.forEach { compareAlternatives(path, old, new, it) }
                 compareMembers(path, old, new, queryPath)
                 compareKeywords(path, old, new)
@@ -400,12 +401,6 @@ internal class SchemaCompatibility(
             val newAliases = aliases(new)
             (oldAliases - newAliases.toSet()).forEach { breaking(path, "query alias $it removed") }
             (newAliases - oldAliases.toSet()).forEach { additive(path, "query alias $it added") }
-        }
-
-        /** A sub-schema keyword (`items`, `additionalProperties`): absent accepts anything, `true` as well. */
-        private fun compareChild(path: String, old: Map<String, Any?>, new: Map<String, Any?>, keyword: String) {
-            if (keyword !in old && keyword !in new) return
-            compare(path, old[keyword] ?: true, new[keyword] ?: true, null)
         }
 
         /**

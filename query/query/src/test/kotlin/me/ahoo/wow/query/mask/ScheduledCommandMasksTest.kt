@@ -86,6 +86,7 @@ class ScheduledCommandMasksTest {
                         state = StateManifest(Manifest.schemaRef("Letter")),
                         commands = listOf(
                             CommandManifest("SendLetter", schema = Manifest.schemaRef("SendLetter")),
+                            CommandManifest("TextRecipient", schema = Manifest.schemaRef("TextRecipient")),
                             // Listed without its definition, as a contract may list a command.
                             CommandManifest("Forget", schema = Manifest.schemaRef("Forget")),
                         ),
@@ -93,7 +94,11 @@ class ScheduledCommandMasksTest {
                 ),
             ),
         ),
-        defs = mapOf("Letter" to mapOf("type" to "object"), "SendLetter" to sensitive("confidential")),
+        defs = mapOf(
+            "Letter" to mapOf("type" to "object"),
+            "SendLetter" to sensitive("confidential"),
+            "TextRecipient" to sensitive("display"),
+        ),
     )
 
     private val masks = PayloadMasks(manifest, ManifestFixtures.STRATEGIES, listOf(peer))
@@ -209,7 +214,7 @@ class ScheduledCommandMasksTest {
             read(body()).isNull.assert().isTrue()
             read(body(), revealsDisplay = true).isNull.assert().isTrue()
             published.written(body())["command"].isNull.assert().isTrue()
-            masks.heldFields(Schedules.SCHEDULE_SET, body()).masked.assert().isEmpty()
+            masks.heldFields(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, body()).masked.assert().isEmpty()
         }
     }
 
@@ -272,5 +277,47 @@ class ScheduledCommandMasksTest {
     fun `a schedule without a command is left as it is`() {
         val noCommand = WowJson.mapper.readTree("""{"key":"k","commandType":"shop.order.RemindBuyer"}""")
         masks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, noCommand).assert().isEqualTo(noCommand)
+    }
+
+    @Test
+    fun `a reveal covers only the revealing context's own scheduled commands, not another context's (#7830)`() {
+        val notice = AggregateType("notice", "letter")
+        val published =
+            checkNotNull(masks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay = true))
+        // Own context's DISPLAY command is still revealed on both read and published stream.
+        read(scheduleSet("shop.order.TextBuyer"), revealsDisplay = true)["phone"].asString().assert()
+            .isEqualTo("13812345678")
+        published.written(scheduleSet("shop.order.TextBuyer"))["command"]["phone"].asString().assert()
+            .isEqualTo("13812345678")
+        // A peer contract's DISPLAY command stays masked on both read and published stream.
+        read(scheduleSet("notice.letter.TextRecipient", notice), revealsDisplay = true)["phone"].asString().assert()
+            .isNotEqualTo("13812345678")
+        published.written(scheduleSet("notice.letter.TextRecipient", notice))["command"]["phone"].asString().assert()
+            .isNotEqualTo("13812345678")
+
+        // Another context hosted in the same service (source == 0, context != shop) also stays masked for shop's reveal.
+        val billing = AggregateType("billing", "payment")
+        val multiContext = Manifest(
+            contexts = manifest.contexts + ContextManifest(
+                name = billing.context,
+                aggregates = listOf(
+                    AggregateManifest(
+                        name = billing.name,
+                        state = StateManifest(Manifest.schemaRef("Payment")),
+                        commands = listOf(CommandManifest("Charge", schema = Manifest.schemaRef("Charge"))),
+                    ),
+                ),
+            ),
+            defs = manifest.defs + mapOf("Payment" to mapOf("type" to "object"), "Charge" to sensitive("display")),
+        )
+        val serviceMasks = PayloadMasks(multiContext, ManifestFixtures.STRATEGIES)
+        val charge = scheduleSet("billing.payment.Charge", billing)
+        serviceMasks.event(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, 1, charge.deepCopy(), revealsDisplay = true)
+            .get("command")["phone"].asString().assert().isNotEqualTo("13812345678")
+        checkNotNull(serviceMasks.eventMaskOf(ManifestFixtures.ORDER, Schedules.SCHEDULE_SET, revealsDisplay = true))
+            .written(charge.deepCopy())["command"]["phone"].asString().assert().isNotEqualTo("13812345678")
+        // Billing's own reveal still reveals billing's own DISPLAY command.
+        serviceMasks.event(billing, Schedules.SCHEDULE_SET, 1, charge.deepCopy(), revealsDisplay = true)
+            .get("command")["phone"].asString().assert().isEqualTo("13812345678")
     }
 }
