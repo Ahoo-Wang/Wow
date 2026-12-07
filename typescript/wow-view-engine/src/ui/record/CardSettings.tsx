@@ -18,6 +18,7 @@ import {
   type FieldDefinition,
   type RecordCardSpec,
 } from '../../model/index.js';
+import { cardPerRow } from '../../model/record.js';
 import type {
   RecordKanbanController,
   RecordTableController,
@@ -270,7 +271,7 @@ export function CardSettings({
                 {messages.label('label.card.per-row')}
               </FieldTitle>
               <ToggleGroup
-                value={[String(spec.perRow ?? 3)]}
+                value={[String(cardPerRow(spec.perRow))]}
                 onValueChange={value => {
                   const next = PER_ROW.find(
                     count => String(count) === value[0],

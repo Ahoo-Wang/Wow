@@ -76,6 +76,15 @@ export function columnHidden(value: unknown): boolean {
 }
 
 /**
+ * How many cards stand in one row. Anything outside the four widths reads as
+ * the default (`3`) — the same reading {@link columnPinned} gives untrusted
+ * stored flags, so a card layout never loses its grid columns (#7923).
+ */
+export function cardPerRow(value: unknown): 1 | 2 | 3 | 4 {
+  return value === 1 || value === 2 || value === 3 || value === 4 ? value : 3;
+}
+
+/**
  * One column of the table layout.
  *
  * A column the user switched off keeps its entry — `hidden: true` — rather

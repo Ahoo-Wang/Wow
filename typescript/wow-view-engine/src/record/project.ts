@@ -12,6 +12,7 @@
  */
 
 import type { CursorPage, PagedList } from '@ahoo-wang/wow-client/dsl';
+import { cardPerRow } from '../model/record.js';
 import { readPath } from './path.js';
 import {
   columnHidden,
@@ -322,7 +323,7 @@ function cardView(
       return field ? [cardField(field)] : [];
     }),
     ...(spec.image === undefined ? {} : { image: spec.image }),
-    ...(spec.perRow === undefined ? {} : { perRow: spec.perRow }),
+    ...(spec.perRow === undefined ? {} : { perRow: cardPerRow(spec.perRow) }),
   };
 }
 

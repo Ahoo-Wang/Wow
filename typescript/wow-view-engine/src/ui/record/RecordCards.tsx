@@ -27,6 +27,7 @@ import type { RecordCell } from './RecordTable.js';
 import { useViewMessages } from '../kit/MessagesProvider.js';
 import { STALE, staleProps } from '../kit/stale.js';
 import { cn } from 'cn';
+import { cardPerRow } from '../../model/record.js';
 
 /** Props of `RecordCards`. */
 export interface RecordCardsProps {
@@ -131,7 +132,7 @@ export function RecordCards({
         {...staleProps(stale)}
         className={cn(
           'fve:bg-canvas fve:grid fve:gap-3 fve:p-3',
-          GRID[card.perRow ?? 3],
+          GRID[cardPerRow(card.perRow)],
           STALE,
         )}
       >
