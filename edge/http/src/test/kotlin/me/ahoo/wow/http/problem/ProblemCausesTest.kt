@@ -49,11 +49,16 @@ class ProblemCausesTest {
     @Test
     fun `a known failure inside a loop of causes should still be answered as itself`() {
         val second = IllegalStateException("b")
-        val unavailable = StorageUnavailableException("The store is unavailable.", second)
+        val unavailable = StorageUnavailableException(
+            "The Elasticsearch index [wow_orders_v1] has no active primary shard yet.",
+            second,
+        )
         second.initCause(unavailable)
         val problem = within { Problem.ofFailure(IllegalStateException("a", second)) }
         problem.status.assert().isEqualTo(503)
         problem.code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
+        problem.detail.assert().isEqualTo("The storage is unavailable.")
+        problem.detail.assert().doesNotContain("wow_orders_v1")
 
         val tooLarge = loop(DataBufferLimitException("Exceeded limit on max bytes to buffer"), IllegalStateException())
         within { Problem.ofFailure(RuntimeException(tooLarge)) }.status.assert()

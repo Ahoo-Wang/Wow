@@ -77,6 +77,27 @@ class RelayedProblemRetryTest {
         application.assert().isEqualTo(relayed)
     }
 
+    @Test
+    fun `a peer's refusal of the calling service is answered 502 with fixed detail on service and application routes (#7791)`() {
+        val refusals = listOf(
+            WowProblemException(
+                "wow.call.command-forbidden",
+                403,
+                RetryAdvice.NONE,
+                null,
+                "Service checkout is not listed in wow.callers.checkout.commands.",
+            ),
+            WowProblemException("wow.auth.unauthenticated", 401, RetryAdvice.NONE, null, "No service identity."),
+        )
+        refusals.forEach { failure ->
+            listOf(node(failure).get("/shop/relayed"), ordinary(failure)).forEach { answer ->
+                answer.status.assert().isEqualTo(502)
+                answer.body!!["detail"].asString().assert().isEqualTo("A downstream service refused the request.")
+                answer.body.toString().assert().doesNotContain("wow.callers", "checkout", "No service identity")
+            }
+        }
+    }
+
     private fun ordinary(failure: WowProblemException): Answer {
         val routes = coRouter { GET("/relayed") { throw failure } }
         val http = WebHttpHandlerBuilder.webHandler(RouterFunctions.toWebHandler(routes))

@@ -223,19 +223,20 @@ class Problem @InternalWowApi constructor(
          * else a 500 that says nothing of its cause, which the route logs. Never Spring's bare error page.
          */
         fun ofFailure(failure: Throwable): Problem {
-            val unavailable = causesOf(failure).firstOrNull { it is StorageUnavailableException }
-            if (unavailable != null) {
+            if (causesOf(failure).any { it is StorageUnavailableException }) {
                 // The code's title, the same for every occurrence (RFC 9457), never the status's reason phrase.
                 return Problem(
                     HttpStatus.SERVICE_UNAVAILABLE.value(),
                     FrameworkErrors.TITLES.getValue(FrameworkCodes.STORAGE_UNAVAILABLE),
-                    unavailable.message,
+                    STORAGE_UNAVAILABLE,
                     FrameworkCodes.STORAGE_UNAVAILABLE,
                 )
             }
             return tooLargeProblem(failure)
                 ?: ofStatus(HttpStatus.INTERNAL_SERVER_ERROR, "The request failed with an unexpected error.")
         }
+
+        private const val STORAGE_UNAVAILABLE: String = "The storage is unavailable."
     }
 }
 
