@@ -149,7 +149,7 @@ fun wowRoutes(
     val ownerships = QueryOwnership.of(manifest)
     val states =
         StateHandler(reads, authenticator, headers, statuses, targets, ownerships::ownershipOf, queries, masks)
-    val serviceRoutes = ServiceRouteHandling(routes, authenticator, headers, statuses, targets)
+    val serviceRoutes = ServiceRouteHandling(routes, authenticator, headers, statuses, targets, options)
     // Which query parameters each route reads, as it is built: the public port's filter refuses the rest.
     val parameters = RouteParameters()
     return coRouter {
