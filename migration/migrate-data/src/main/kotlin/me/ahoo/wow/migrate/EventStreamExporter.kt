@@ -178,6 +178,10 @@ internal class EventStreamExporter(
                         firstRefused.merge(problem, entry.stream.commitTime, ::minOf)
                     }
                 }
+                stopIfAsked(running) {
+                    "scanning $context at sequence ${page.last().position.sequence} of partition $partition: " +
+                        "a scan records no checkpoint, so the next export scans from the first again"
+                }
             }
         }
         return ExportScan(
@@ -241,6 +245,10 @@ internal class EventStreamExporter(
     suspend fun verify(scan: ExportScan): List<ExportCount> = plan.aggregates.values
         .filter { it.target.context == scan.context }
         .map { aggregate ->
+            stopIfAsked(running) {
+                "verifying ${scan.context} before ${aggregate.source}: the streams are already exported, so the next " +
+                    "export skips what 9.x holds and verifies the counts again"
+            }
             val nineX = blocking { target.count(aggregate.source, plan.excludedIds(aggregate.source)) }
             ExportCount(aggregate.source, aggregate.target, scan.streams[aggregate.target] ?: 0, nineX)
         }

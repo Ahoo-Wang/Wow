@@ -325,9 +325,6 @@ class MappingCheckTest {
         )
         report.warnings.assert().contains("the 9.x store holds no PrepareKey order_code")
         report.render().assert().contains("  PrepareKey order_no: 3 keys")
-        val twice = NineXExample.map.order { copy(reservations = listOf(mapping, mapping)) }
-        MappingCheck(MigrationPlan(twice, NineXExample.manifest)).check(example, mapOf("order_no" to 3L))
-            .problems.assert().containsExactly("the 9.x PrepareKey order_no is mapped twice")
     }
 
     @Test
@@ -410,23 +407,16 @@ class MappingCheckTest {
     }
 
     @Test
-    fun `an entry both mapped and excluded, or excluded twice, should fail, and one the store lacks warn`() {
+    fun `an excluded entry the store lacks should warn`() {
         val mapping = ReservationMapping("order_no", "order.no", ownerId = "orderId")
         val map = NineXExample.map.order { copy(reservations = listOf(mapping)) }.copy(
             excluded = listOf(
-                Exclusion(aggregate = "example-service.order", reason = "Mapped too"),
-                Exclusion(prepareKey = "order_no", reason = "Mapped too"),
                 Exclusion(aggregate = "example-service.archive", reason = "Gone"),
-                Exclusion(aggregate = "example-service.archive", reason = "Gone, twice"),
                 Exclusion(prepareKey = "archive_no", reason = "Gone"),
             ),
         )
         val report = MappingCheck(MigrationPlan(map, NineXExample.manifest)).check(example, mapOf("order_no" to 3L))
-        report.problems.assert().containsExactly(
-            "the 9.x aggregate example-service.archive is excluded twice",
-            "the 9.x aggregate example-service.order is both mapped and excluded",
-            "the 9.x PrepareKey order_no is both mapped and excluded",
-        )
+        report.problems.assert().isEmpty()
         report.warnings.assert().contains(
             "the 9.x store holds no aggregate example-service.archive, which the map excludes",
             "the 9.x store holds no PrepareKey archive_no, which the map excludes",
@@ -489,11 +479,10 @@ class MappingCheckTest {
     }
 
     @Test
-    fun `an excluded stream should warn, whether the store holds it or not, and one excluded twice fail`() {
+    fun `an excluded stream should warn, whether the store holds it or not`() {
         val map = NineXExample.map.copy(
             excluded = listOf(
                 Exclusion(aggregate = "example-service.order", reason = "Corrupt", stream = "o-1"),
-                Exclusion(aggregate = "example-service.order", reason = "Corrupt, twice", stream = "o-1"),
                 Exclusion(aggregate = "example-service.order", reason = "Gone", stream = "o-9"),
                 Exclusion(aggregate = "example-service.order", reason = "No id", stream = RefusedIds.EMPTY),
                 Exclusion(aggregate = "example-service.payment", reason = "Not imported", stream = "p-1"),
@@ -502,7 +491,7 @@ class MappingCheckTest {
         val held = mapOf((order to "o-1") to listOf("t2", "t1", "t2"))
         val report = MappingCheck(MigrationPlan(map, NineXExample.manifest))
             .check(example, tenantsOf = { aggregate, id -> held[aggregate to id].orEmpty() })
-        report.problems.assert().containsExactly("the 9.x stream example-service.order \"o-1\" is excluded twice")
+        report.problems.assert().isEmpty()
         report.warnings.assert().contains(
             "the 9.x stream example-service.order \"o-1\" of the tenants [t1, t2] is excluded: Corrupt",
             "the 9.x store holds no stream example-service.order \"o-9\", which the map excludes",
@@ -513,10 +502,8 @@ class MappingCheckTest {
     }
 
     @Test
-    fun `a target aggregate missing from the Manifest, duplicates and shared targets fail it`() {
-        val map = NineXExample.map.order {
-            copy(events = events + events.first(), commands = commands + commands.first())
-        }.let { map ->
+    fun `a target aggregate missing from the Manifest and shared targets fail it`() {
+        val map = NineXExample.map.let { map ->
             map.copy(
                 aggregates = map.aggregates + AggregateMapping("example-service.legacy-order", "example.order") +
                     AggregateMapping("example-service.payment", "example.payment"),
@@ -524,8 +511,6 @@ class MappingCheckTest {
         }
         check(map).problems.assert().containsExactlyInAnyOrder(
             "[example-service.order, example-service.legacy-order] all map to example.order: their ids may collide",
-            "example-service.order -> example.order: the 9.x event order_created@0.0.1 is mapped twice",
-            "example-service.order -> example.order: the 9.x command create_order is mapped twice",
             "example-service.payment -> example.payment: the V10 aggregate example.payment is not in the Manifest",
         )
     }
@@ -572,18 +557,19 @@ class MappingCheckTest {
     }
 
     @Test
-    fun `a subscription missing from the Manifest or a processor mapped twice fails it, an unused mapping warns`() {
+    fun `a subscription missing from the Manifest fails it, an unused mapping warns`() {
         val map = MigrationMap.read(
             NineXCompensationExample.mapText(
-                NineXCompensationExample.SUBSCRIPTIONS + """,
-                { "from": "example-service.CartSaga", "to": "BasketSaga" },
+                NineXCompensationExample.SUBSCRIPTIONS.replace(
+                    """{ "from": "example-service.CartSaga" }""",
+                    """{ "from": "example-service.CartSaga", "to": "BasketSaga" }""",
+                ) + """,
                 { "from": "example-service.PaymentSaga", "functions": { "onPaid": "onOrderPaid" } },
                 { "from": "example-service.ShippingSaga" }""",
             ),
         )
         val report = checkCompensation(map)
         report.problems.assert().containsExactlyInAnyOrder(
-            "the 9.x processor example-service.CartSaga is mapped twice",
             "example-service.PaymentSaga: the V10 subscription PaymentSaga.onOrderPaid is not in the Manifest",
             "the 9.x processor function example-service.CartSaga.onOrderCreated (2 unresolved executions) maps to " +
                 "the V10 subscription BasketSaga.onOrderCreated, which is not in the Manifest",

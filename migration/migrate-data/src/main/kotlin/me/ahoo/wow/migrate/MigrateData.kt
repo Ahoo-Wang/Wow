@@ -134,7 +134,7 @@ internal class MigrateData(
                 val manifest = manifestOf(config, null)
                 connect(config, emptyList()).use { draftMap(config, manifest, it, options) }
             } else {
-                val map = MigrationMap.read(Files.readString(Path.of(config.map)))
+                val map = MigrationMap.read(Path.of(config.map))
                 val plan = MigrationPlan(map, manifestOf(config, map), config.tenants)
                 val line = (listOf(command) + options.filter { it.startsWith("--") && it != CONFIG }).joinToString(" ")
                 connect(config, plan.aggregates.values.map { it.target }.distinct()).use { connections ->

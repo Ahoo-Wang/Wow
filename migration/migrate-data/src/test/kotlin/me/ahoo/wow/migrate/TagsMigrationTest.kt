@@ -170,6 +170,10 @@ internal class TagsMigrationTest : TagsMigrationFixtures() {
             .isEqualTo(mapOf(TagValueProblem.MULTIPLE to 1L, TagValueProblem.NOT_INTEGER to 2L))
         NineXTags.of(json("""{"a": ["x", null], "b": "y", "c": null}""")).assert()
             .isEqualTo(mapOf("a" to listOf("x"), "b" to listOf("y"), "c" to emptyList()))
+        NineXTags.of(json("""{"obj": {"k": 1}, "nested": [[1, 2], {"k": 2}]}""")).assert()
+            .isEqualTo(mapOf("obj" to listOf("""{"k":1}"""), "nested" to listOf("[1,2]", """{"k":2}""")))
+        TagValueStats.of(NineXTags.of(json("""{"obj": {"k": 1}}"""))!!.getValue("obj")).assert()
+            .isEqualTo(TagValueStats(1, multiple = 0, notInteger = 1, notBoolean = 1))
         NineXTags.of(json("[]")).assert().isNull()
     }
 

@@ -158,7 +158,14 @@ internal class MongoNineXEventTarget(private val database: MongoDatabase) : Nine
                     .append(EVENT_NAME, event.name)
                     .append(EVENT_REVISION, event.revision)
                     .append(BODY_TYPE, types[NineXEventType(event.name, event.revision)] ?: event.name)
-                    .append(BODY, bsonOf(event.body))
+                    .append(
+                        BODY,
+                        bsonOf(
+                            event.body,
+                            context = "${stream.aggregate} ${stream.aggregateId} v${stream.version} " +
+                                "event ${event.name}@${event.revision}",
+                        ),
+                    )
             },
         )
         .append(CREATE_TIME, stream.createTime)

@@ -39,6 +39,36 @@ internal class MigrateDataConfigurationTest : MigrateDataFixtures() {
     }
 
     @Test
+    fun `an invalid or missing migration-map prints one FAILED line naming the file (#7971)`() {
+        val reservedHeaderMap = """{"format":1,"aggregates":[],"headers":{"x":"wow.migrate.owner"}}"""
+        val cfg = config(map = reservedHeaderMap)
+        run("tail", "--config", cfg.toString(), "--once").assert().isEqualTo(MigrateData.FAILED)
+        printed.assert()
+            .contains("FAILED ${directory.resolve("migration-map.json")} is not valid:")
+            .contains("reserved framework namespace")
+            .doesNotContain("JacksonException")
+        output.reset()
+        val duplicateKeyMap = """{"format":1,"aggregates":[],"headers":{"app_id":"a","app_id":"b"}}"""
+        val dupCfg = config(map = duplicateKeyMap)
+        run("check", "--config", dupCfg.toString()).assert().isEqualTo(MigrateData.FAILED)
+        printed.assert()
+            .contains("FAILED ${directory.resolve("migration-map.json")} is not valid:")
+            .contains("Duplicate Object property")
+        output.reset()
+        Files.delete(directory.resolve("migration-map.json"))
+        run("check", "--config", dupCfg.toString()).assert().isEqualTo(MigrateData.FAILED)
+        printed.assert().contains("FAILED Could not read ${directory.resolve("migration-map.json")}:")
+    }
+
+    @Test
+    fun `duplicate JSON keys in migrate-data configuration are refused (#7971)`() {
+        val path = config()
+        val dup = Files.readString(path).replace("\"pageSize\": 500", "\"pageSize\": 10, \"pageSize\": 20")
+        Files.writeString(path, dup)
+        assertThrows<Exception> { MigrationConfig.read(path) }.message.assert().contains("Duplicate Object property")
+    }
+
+    @Test
     fun `usage errors print the usage`() {
         run("--help").assert().isEqualTo(MigrateData.OK)
         printed.assert().startsWith("Usage: migrate-data <command> --config <file>").contains("--help    prints this")

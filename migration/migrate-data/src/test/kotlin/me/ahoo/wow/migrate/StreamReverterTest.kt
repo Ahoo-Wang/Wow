@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -154,5 +155,48 @@ class StreamReverterTest {
                 NineXHeaders.UPSTREAM_NAME to "example.order.RefundOrder"
             ),
         )
+    }
+
+    @Test
+    fun `a decimal Decimal128 cannot hold exactly is refused by event and field name instead of NumberFormatException`() {
+        val tooManyDigits = "12345678901234567890123456789012345.67"
+        val outOfRange = "1e7000"
+        val wideEvent = paid.copyWith(
+            events = listOf(
+                EventRecord(
+                    "example.order.OrderPaid",
+                    1,
+                    """{"amount":$tooManyDigits,"items":[{"rate":$outOfRange}],"count":42,"big":9223372036854775807}""",
+                ),
+            ),
+        )
+        val problems = reverter().problemsOf(wideEvent)
+        problems.size.assert().isEqualTo(2)
+        problems[0].assert().contains("example.order.OrderPaid@1", "at amount", "Decimal128")
+        problems[1].assert().contains("example.order.OrderPaid@1", "at items[0].rate", "Decimal128")
+        assertThrows<MigrationException> { reverter().revert(wideEvent) }
+            .message.assert().contains("example.order.OrderPaid@1", "at amount", "Decimal128")
+
+        val rootWide = paid.copyWith(
+            events = listOf(EventRecord("example.order.OrderPaid", 1, tooManyDigits)),
+        )
+        reverter().problemsOf(rootWide).single().assert().contains("example.order.OrderPaid@1", "Decimal128")
+
+        assertThrows<MigrationException> {
+            NineXBson.bsonOf(
+                WowJson.mapper.readTree("""{"items":[{"amount":$tooManyDigits}]}"""),
+                context = "example.order v3 event OrderPaid@1",
+            )
+        }.also { failure ->
+            failure.message.assert().contains(
+                "example.order v3 event OrderPaid@1",
+                "field items[0].amount",
+                "Decimal128",
+            )
+            failure.cause.assert().isInstanceOf(NumberFormatException::class.java)
+        }
+        assertThrows<MigrationException> {
+            NineXBson.bsonOf(WowJson.mapper.readTree(outOfRange))
+        }.message.assert().contains("Cannot write value as BSON Decimal128")
     }
 }

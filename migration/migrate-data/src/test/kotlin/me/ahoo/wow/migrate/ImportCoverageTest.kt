@@ -169,6 +169,68 @@ class ImportCoverageTest {
     }
 
     @Test
+    fun `an instance spanning pages is checked only at its true latest version (#7986)`() = runTest {
+        tailed()
+        val id = streams.first().aggregateId
+        val sixth = fifth.copy(
+            id = "stream-6",
+            version = 6,
+            commandId = "command-6",
+            requestId = "command-6",
+            createTime = START + 1_800,
+        )
+        // Both v5 and v6 are missing from the log and fall on different pages when pageSize = 1.
+        source.add(fifth.copy(createTime = START + 1_200))
+        source.add(sixth)
+        coverage(CoverageOptions(pageSize = 1, lookbackMillis = LOOKBACK, marginMillis = 0, restart = true))
+            .check(order).also {
+                it.passed.assert().isFalse()
+                it.instances.assert().isEqualTo(1)
+                it.missing.assert().isEqualTo(1)
+            }
+        printed.filter { it.startsWith("MISSING ") }.assert().containsExactly(
+            "MISSING example-service.order $id v6: 9.x stream stream-6 (command command-6), committed at " +
+                "${at(START + 1_800)}, is not in the log, which holds v4",
+        )
+    }
+
+    @Test
+    fun `a mismatch at an older version on an earlier page does not flag an instance whose latest matches (#7986)`() =
+        runTest {
+            tailed()
+            val v3Mismatched = streams[2].copy(commandId = "different-v3-command")
+            val target = InMemoryNineXEventSource(listOf(streams[0], streams[1], v3Mismatched, streams[3]))
+            val options = CoverageOptions(pageSize = 1, lookbackMillis = LOOKBACK, marginMillis = 0, restart = true)
+            ImportCoverage(target, NineXExample.plan, { log }, checkpoints, options, { printed += it })
+                .check(order).also {
+                    it.passed.assert().isTrue()
+                    it.instances.assert().isEqualTo(1)
+                    it.missing.assert().isEqualTo(0)
+                }
+            printed.none { it.startsWith("MISSING ") }.assert().isTrue()
+        }
+
+    @Test
+    fun `the log check honours the stop signal between batches (#7986)`() = runTest {
+        tailed()
+        val id = streams.first().aggregateId
+        val other = NineXAggregateId("order-other", id.tenantId)
+        source.add(streams.first().copy(id = "other-1", aggregateId = other, createTime = START + 1_500))
+        val options = CoverageOptions(pageSize = 1, lookbackMillis = LOOKBACK, marginMillis = 0, restart = true)
+        var checks = 0
+        // 3 streams in window -> 3 stops while paging source (pageSize = 1), 4th stop fires between log-check batches.
+        val stopped = runCatching {
+            ImportCoverage(source, NineXExample.plan, { log }, checkpoints, options, { printed += it }) {
+                checks++
+                checks < 4
+            }.check(order)
+        }.exceptionOrNull()
+        stopped.assert().isInstanceOf(RunStopped::class.java)
+        stopped!!.message.assert().contains("checking the latest streams of example-service.order in the log")
+        checkpoints.load().coverageOf(order).assert().isNull()
+    }
+
+    @Test
     fun `options refuse impossible values`() {
         assertThrows<IllegalArgumentException> { CoverageOptions(pageSize = 0) }
         assertThrows<IllegalArgumentException> { CoverageOptions(concurrency = 0) }

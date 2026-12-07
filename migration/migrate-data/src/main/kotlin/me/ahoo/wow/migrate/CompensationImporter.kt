@@ -43,7 +43,7 @@ internal class CompensationPlan(
     /** The entry excluding an instance of a 9.x aggregate by its id ([MigrationPlan.exclusionOf]). */
     private val exclusionOf: (NineXAggregate, String) -> Exclusion?,
 ) {
-    /** The mapping of each 9.x processor; one mapped twice keeps its last mapping here (the check reports it). */
+    /** The mapping of each 9.x processor. */
     val processors: Map<NineXProcessor, SubscriptionMapping> = mappings.associateBy { it.source() }
 
     /** The 9.x contexts whose executions this run imports. */
@@ -321,7 +321,12 @@ internal class CompensationImporter(
     private suspend fun converge(): Long {
         val ledger = ledger()
         var resolved = 0L
-        plan.compensation.importedEntries(ledger, source, options.pageSize) { entry, execution ->
+        val onPageEnd = {
+            stopIfAsked(running) {
+                "converging 9.x compensation, " + importResumes(options.dryRun, options.restart)
+            }
+        }
+        plan.compensation.importedEntries(ledger, source, options.pageSize, onPageEnd) { entry, execution ->
             ledger.resolveAnywhere(entry.subscription, entry.ref)
             report(
                 "RESOLVED ${entry.subscription.name} ${entry.ref} from v${entry.fromVersion}: the 9.x execution " +
@@ -428,7 +433,13 @@ internal class CompensationComparison(
             }
         } while (page.isNotEmpty())
         var stale = 0L
-        plan.compensation.importedEntries(ledger(), source, pageSize) { entry, execution ->
+        val onPageEnd = {
+            stopIfAsked(running) {
+                "comparing imported 9.x compensation entries: its comparison records no position, so the next " +
+                    "compare compares it again from the first execution"
+            }
+        }
+        plan.compensation.importedEntries(ledger(), source, pageSize, onPageEnd) { entry, execution ->
             report(
                 "DIFFERS V10 ${entry.subscription.name} ${entry.ref} parked from v${entry.fromVersion}: the 9.x execution " +
                     "${execution ?: CompensationPlan.originOf(entry.reason)} it was imported for is " +
@@ -471,6 +482,7 @@ private suspend fun CompensationPlan.importedEntries(
     ledger: FailureLedger,
     source: NineXCompensationSource,
     pageSize: Int,
+    onPageEnd: () -> Unit,
     stale: suspend (ParkedAggregate, NineXExecutionFailed?) -> Unit,
 ) {
     subscriptions.forEach { subscription ->
@@ -486,6 +498,9 @@ private suspend fun CompensationPlan.importedEntries(
                 }
             }
             after = page.lastOrNull()?.ref
+            if (page.isNotEmpty()) {
+                onPageEnd()
+            }
         } while (page.size == pageSize)
     }
 }
