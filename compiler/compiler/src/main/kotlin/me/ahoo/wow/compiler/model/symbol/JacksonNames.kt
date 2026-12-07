@@ -30,7 +30,6 @@ import com.google.devtools.ksp.symbol.KSFunctionDeclaration
 import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSValueParameter
 import com.google.devtools.ksp.symbol.Modifier
-import com.google.devtools.ksp.symbol.Origin
 import tools.jackson.databind.PropertyNamingStrategies
 import tools.jackson.databind.PropertyNamingStrategy
 import tools.jackson.databind.annotation.JsonNaming
@@ -56,11 +55,19 @@ internal fun KSPropertyDeclaration.wireNameIn(
     owner: KSClassDeclaration,
     problems: MutableList<String>,
     naming: PropertyNamingStrategies.NamingBase?,
-): String = wireNameAt(simpleName.asString(), namedHoldersIn(owner), problems, naming)
+    languageVersion: KotlinVersion,
+    inheritParameter: Boolean = false,
+): String = wireNameAt(
+    simpleName.asString(),
+    namedHoldersIn(owner, languageVersion, inheritParameter),
+    problems,
+    naming,
+)
 
 /**
- * The name Jackson writes the member [name], whose annotations stand at [sites] (nearest first), under: the first
- * `@JsonProperty` value there, else [name] as the [naming] strategy translates it. A record component's sites are its
+ * The name Jackson writes the member [name], whose annotations stand at [sites] (nearest first), under: the last
+ * `@JsonProperty` value (direct or via `@JacksonAnnotationsInside` bundle) at each site, taking the first non-empty
+ * name across sites, else [name] as the [naming] strategy translates it. A record component's sites are its
  * constructor parameter and its accessor (#6839).
  */
 internal fun wireNameAt(
@@ -68,7 +75,7 @@ internal fun wireNameAt(
     sites: List<KSAnnotated>,
     problems: MutableList<String>,
     naming: PropertyNamingStrategies.NamingBase?,
-): String = sites.mapNotNull { it.argumentsOf(JsonProperty::class, problems)?.string(AnnotationArguments.VALUE) }
+): String = sites.mapNotNull { it.lastJsonProperty(problems) { args -> args.string(AnnotationArguments.VALUE) } }
     .firstOrNull(String::isNotEmpty)
     // A NamingBase translates every name alike, whatever the mapper and the member.
     ?: naming?.nameForField(null, null, name) ?: name
@@ -352,14 +359,17 @@ private val OBJECTS = setOf("kotlin.Any", "java.lang.Object")
  */
 internal fun KSPropertyDeclaration.annotationSites(
     owner: KSClassDeclaration,
+    languageVersion: KotlinVersion,
 ): List<Pair<KSAnnotated, AnnotationPlace>> {
-    val named = namedHoldersIn(owner)
+    val named = namedHoldersIn(owner, languageVersion)
     val name = simpleName.asString()
     val fieldParameters = fieldDeclarations().mapNotNull { declaration ->
-        (declaration.parentDeclaration as? KSClassDeclaration)?.constructorParameter(name)
+        (declaration.parentDeclaration as? KSClassDeclaration)?.constructorParameter(name)?.let { declaration to it }
     }
-    val parameters = fieldParameters.filterNot { it in named }.map { ParameterMarks(it, onField = false) } +
-        listOfNotNull(owner.constructorParameter(name)?.takeIf { it !in named && it !in fieldParameters })
+    val parameterDecls = fieldParameters.mapTo(HashSet()) { it.second }
+    val parameters = fieldParameters.filterNot { (_, param) -> param in named }
+        .map { (declaration, param) -> ParameterMarks(param, onField = false, languageVersion, declaration) } +
+        listOfNotNull(owner.constructorParameter(name)?.takeIf { it !in named && it !in parameterDecls })
     return named.map { it to AnnotationPlace.NAMED } +
         parameters.map { it to AnnotationPlace.PARAMETER } +
         declarations().flatMap { declaration ->
@@ -372,42 +382,27 @@ internal fun KSPropertyDeclaration.annotationSites(
  * declaration, as Jackson reads a method with those it overrides; the field of those declarations whose field it is,
  * up to the nearest that declares one, a field declared anew hiding a supertype's and its mark, with the marks their
  * class's primary constructor parameter compiles onto that field ([ParameterMarks]); and [owner]'s primary constructor
- * parameter of its name, all its marks, when [owner] declares the property and takes that constructor as its creator,
- * marking no other `@JsonCreator`.
+ * parameter of its name, all its marks, when [owner] takes that constructor as its creator (marking no other
+ * `@JsonCreator`) and either declares the property or [inheritParameter] is true.
  */
-private fun KSPropertyDeclaration.namedHoldersIn(owner: KSClassDeclaration): List<KSAnnotated> {
+private fun KSPropertyDeclaration.namedHoldersIn(
+    owner: KSClassDeclaration,
+    languageVersion: KotlinVersion,
+    inheritParameter: Boolean = false,
+): List<KSAnnotated> {
     val chain = declarations().toList()
     val fields = fieldDeclarations()
     val name = simpleName.asString()
     val own = chain.first().let { it.parentDeclaration == owner && (it.findOverridee() == null || it.declaresField()) }
-    val parameter = owner.constructorParameter(name)?.takeIf { own && !owner.marksOtherCreator() }
+    val parameter = owner.constructorParameter(name)?.takeIf { (inheritParameter || own) && !owner.marksOtherCreator() }
     return chain.flatMap { declaration ->
         val field = declaration.takeIf { it in fields }
-        val fieldMarks = field?.let { (it.parentDeclaration as? KSClassDeclaration)?.constructorParameter(name) }
+        val fieldParam = field?.let { (it.parentDeclaration as? KSClassDeclaration)?.constructorParameter(name) }
             ?.takeIf { it != parameter }
-            ?.let { ParameterMarks(it, onField = true) }
-        listOfNotNull(field, declaration.getter, parameter.takeIf { declaration == chain.first() }, fieldMarks)
+        val fieldSite = field?.fieldSite(fieldParam, languageVersion)
+        val fieldMarks = fieldParam?.let { ParameterMarks(it, onField = true, languageVersion, field) }
+        listOfNotNull(parameter.takeIf { declaration == chain.first() }, fieldSite, declaration.getter, fieldMarks)
     }
-}
-
-/**
- * The marks of a primary constructor parameter that the compiler compiles onto the property's field ([onField]), which
- * Jackson reads with the field, or the others, which reach the property only where Jackson links the parameter: those
- * with no use-site target on a Kotlin `val` or `var` parameter (Kotlin 2.4 puts them on the parameter and the field),
- * against a `@param:` one, a plain parameter's or a Java constructor's. A library's carry no target either way.
- */
-internal class ParameterMarks(
-    val parameter: KSValueParameter,
-    private val onField: Boolean,
-) : KSAnnotated by parameter {
-    override val annotations: Sequence<KSAnnotation>
-        get() = parameter.annotations.filter { parameter.compilesOntoField(it) == onField }
-}
-
-private fun KSValueParameter.compilesOntoField(annotation: KSAnnotation): Boolean = when (origin) {
-    Origin.KOTLIN -> (isVal || isVar) && annotation.useSiteTarget == null
-    Origin.KOTLIN_LIB -> annotation.useSiteTarget == null
-    else -> false
 }
 
 /**
@@ -474,25 +469,38 @@ private fun <T> List<T>.accessMark(
  * the rename's); null when there is none.
  */
 private fun KSAnnotated.accessMark(problems: MutableList<String>): String? =
-    annotations.lastAccess(this, problems, emptySet())
+    lastJsonProperty(problems) { it.enumName(ACCESS) }
 
-/** The `access` of the last `@JsonProperty` among these annotations of [holder], [seen] the bundles on the way. */
-private fun Sequence<KSAnnotation>.lastAccess(
+/**
+ * The result of [read] on the last `@JsonProperty` at this declaration, descending into `@JacksonAnnotationsInside`
+ * bundles in declaration order (matching Jackson's annotation collector); null when there is none.
+ */
+private fun KSAnnotated.lastJsonProperty(
+    problems: MutableList<String>,
+    read: (AnnotationArguments) -> String?,
+): String? = annotations.lastJsonProperty(this, problems, emptySet(), read)
+
+/** The result of [read] on the last `@JsonProperty` among these annotations of [holder], [seen] bundles on the way. */
+private fun Sequence<KSAnnotation>.lastJsonProperty(
     holder: KSAnnotated,
     problems: MutableList<String>,
     seen: Set<KSDeclaration>,
-): String? = fold(null as String?) { mark, annotation -> annotation.accessOf(holder, problems, seen) ?: mark }
+    read: (AnnotationArguments) -> String?,
+): String? = fold(null as String?) { mark, annotation ->
+    annotation.jsonPropertyOf(holder, problems, seen, read) ?: mark
+}
 
-/** The `access` this annotation of [holder] says: a `@JsonProperty`'s, or the last one it bundles; null for none. */
-private fun KSAnnotation.accessOf(
+/** The result of [read] on this `@JsonProperty` of [holder], or the last one it bundles; null for none. */
+private fun KSAnnotation.jsonPropertyOf(
     holder: KSAnnotated,
     problems: MutableList<String>,
     seen: Set<KSDeclaration>,
+    read: (AnnotationArguments) -> String?,
 ): String? {
-    if (isOf(JsonProperty::class.java.name)) return holder.argumentsOf(JsonProperty::class, problems)?.enumName(ACCESS)
+    if (isOf(JsonProperty::class.java.name)) return holder.argumentsOf(JsonProperty::class, problems)?.let(read)
     val bundle = annotationClass()
     if (bundle in seen || bundle.annotations.none { it.isOf(JacksonAnnotationsInside::class.java.name) }) return null
-    return bundle.annotations.lastAccess(bundle, problems, seen + bundle)
+    return bundle.annotations.lastJsonProperty(bundle, problems, seen + bundle, read)
 }
 
 /**

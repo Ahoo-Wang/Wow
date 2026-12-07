@@ -272,13 +272,17 @@ class MongoTailReadsConfirmTest {
         )
     }
 
-    private fun iterableOf(docs: List<Document>): AggregateIterable<Document> = mockk {
-        every { iterator() } answers {
+    private fun iterableOf(docs: List<Document>): AggregateIterable<Document> {
+        fun cursor(): MongoCursor<Document> {
             val inner = docs.iterator()
-            mockk<MongoCursor<Document>>(relaxed = true) {
+            return mockk(relaxed = true) {
                 every { hasNext() } answers { inner.hasNext() }
                 every { next() } answers { inner.next() }
             }
+        }
+        return mockk {
+            every { iterator() } answers { cursor() }
+            every { (this@mockk as Iterable<Document>).iterator() } answers { cursor() }
         }
     }
 }

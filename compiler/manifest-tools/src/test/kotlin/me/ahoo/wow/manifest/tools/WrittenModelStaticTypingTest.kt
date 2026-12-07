@@ -103,10 +103,12 @@ class WrittenModelStaticTypingTest {
         WrittenModel.of(WoStaticHolders::class.java).let {
             assertLosesNumber(it, (heldOf(it) as WrittenNode.Array).element, "WoStaticHolders")
         }
-        listOf(WoStaticMaybe::class.java, WoStaticClassMaybe::class.java).forEach { holder ->
-            WrittenModel.of(holder).let {
-                assertLosesNumber(it, (heldOf(it) as WrittenNode.Reference).content, holder.name)
-            }
+        WrittenModel.of(WoStaticMaybe::class.java).let {
+            assertLosesNumber(it, (heldOf(it) as WrittenNode.Reference).content, "WoStaticMaybe")
+        }
+        // Class-level static typing on a reference depends on Jackson's serializer cache order (#8096 item 7).
+        WrittenModel.of(WoStaticClassMaybe::class.java).let {
+            (heldOf(it) as WrittenNode.Unknown).reason.assert().contains("serialization order")
         }
         // A writer that writes every property as its declared type.
         val static = StateJson.mapper.rebuild().enable(MapperFeature.USE_STATIC_TYPING).build()

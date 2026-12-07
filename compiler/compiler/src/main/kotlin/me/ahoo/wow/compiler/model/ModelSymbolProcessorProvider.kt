@@ -39,6 +39,7 @@ class ModelSymbolProcessorProvider : SymbolProcessorProvider {
         val manifest = ModelSymbolProcessor.ManifestOptions(
             module = environment.options[MODULE_OPTION]?.ifBlank { null },
             context = environment.options[CONTEXT_OPTION]?.ifBlank { null },
+            language = environment.kotlinVersion,
         )
         val leaves = QueryLeaves.parse(environment.options[QUERY_LEAVES_OPTION])
         return ModelSymbolProcessor(mode, environment.codeGenerator, environment.logger, manifest, leaves)

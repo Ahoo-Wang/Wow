@@ -124,10 +124,14 @@ class AccessWalking(
     private val membership = AccessMembership(group, node, schemas, leases, options.memberTtl, address)
 
     /** The claims and cached walks of each type, tracking schema crossings and absent stores. */
-    private val claims = AccessWalkClaims(schemas, logOf, membership)
+    private val claims = AccessWalkClaims(schemas, logOf, membership, ::walkChanged)
 
     /** The other stores of each type's history ([target]): the indices of its streams. */
     private val targets = ConcurrentHashMap<AggregateType, MutableList<AccessStamps>>()
+
+    /** Listeners notified when a type's walk state changes or an aggregate's history is stamped. */
+    private val onTypeChanged = CopyOnWriteArrayList<(AggregateType) -> Unit>()
+    private val onRefStamped = CopyOnWriteArrayList<(AggregateRef) -> Unit>()
 
     /** The writer-subscription checkpoint barrier each walk waits on before stamping. */
     private val writers = AccessWalkWriters(progressOf)
@@ -165,8 +169,23 @@ class AccessWalking(
     fun target(type: AggregateType, stamps: AccessStamps, subscription: String? = null) {
         if (type in models) {
             targets.computeIfAbsent(type) { CopyOnWriteArrayList() } += stamps
+            stamps.observeWalk { pending(type) }
             subscription?.let { writers.register(type, it) }
         }
+    }
+
+    /**
+     * Registers listeners notified when a type's walk changes ([onType]: claimed, crossed, advancing, or completed) or
+     * when [stampCurrent] re-stamps an aggregate's history ([onRef]), so followers evict stale attribute memory.
+     */
+    internal fun onInvalidated(onType: (AggregateType) -> Unit, onRef: (AggregateRef) -> Unit) {
+        onTypeChanged += onType
+        onRefStamped += onRef
+    }
+
+    private fun walkChanged(type: AggregateType) {
+        onTypeChanged.forEach { it(type) }
+        targets[type]?.forEach { it.forget(type) }
     }
 
     /** Whether a store besides the log stamps [type]'s history ([target]): a Sink that indexes its streams. */
@@ -295,6 +314,7 @@ class AccessWalking(
         }
         val (access, state) = (if (walked) replaying(ref, replay) else replay()) ?: return null
         val head = streams.last().version
+        onRefStamped.forEach { it(ref) }
         val written = stamps.stampIn(ref, access, head, 1, head + 1, options.stampBatch)
         targets[ref.type]?.forEach { it.stampIn(ref, access, head, 1, head + 1, options.stampBatch) }
         rewrites.rewrite(ref, streams, state)

@@ -63,8 +63,9 @@ internal fun KSFunctionDeclaration.jsonPropertiesIn(
     }
     explicitName?.let { name ->
         declared.filter { property ->
-            property.wireNameIn(owner, problems, naming) == name ||
-                property.simpleName.asString() == name && property.wireNameIn(owner, problems, null) == name
+            property.wireNameIn(owner, problems, naming, KotlinVersion.CURRENT) == name ||
+                property.simpleName.asString() == name &&
+                property.wireNameIn(owner, problems, null, KotlinVersion.CURRENT) == name
         }.forEach(matches::add)
     }
     if (bareExplicit) {
