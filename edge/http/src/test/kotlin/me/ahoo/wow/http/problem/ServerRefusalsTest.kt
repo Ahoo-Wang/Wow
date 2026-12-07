@@ -30,7 +30,12 @@ import io.netty.handler.codec.http.TooLongHttpHeaderException
 import io.netty.handler.codec.http.TooLongHttpLineException
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import reactor.netty.Connection
+import reactor.netty.ConnectionObserver
+import reactor.netty.NettyInbound
+import reactor.netty.NettyOutbound
 import reactor.netty.NettyPipeline
+import reactor.netty.channel.ChannelOperations
 
 /**
  * [ServerRefusals] rewrites the answer Reactor Netty's traffic handler writes to a request whose decoding failed, and
@@ -164,6 +169,64 @@ class ServerRefusalsTest {
         val other = EmbeddedChannel()
         ServerRefusals.install(other, limits)
         other.pipeline().get(ServerRefusals.NAME).assert().isNull()
+    }
+
+    @Test
+    fun `a decoding failure swallowed when a previous keep-alive operation terminates still answers and closes (#8204)`() {
+        listOf(
+            TooLongHttpHeaderException("too large") to 431,
+            TooLongHttpLineException("too long") to 414,
+            RuntimeException(IllegalArgumentException("bad header")) to 400,
+        ).forEach { (cause, expectedStatus) ->
+            val channel = EmbeddedChannel()
+            val raw = Connection.from(channel)
+            channel.pipeline()
+                .addLast(ServerRefusals.NAME, ServerRefusals(limits))
+                .addLast(
+                    NettyPipeline.HttpTrafficHandler,
+                    object : ChannelInboundHandlerAdapter() {
+                        override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
+                            (msg as DefaultFullHttpRequest).release()
+                            // Mimics Reactor Netty 1.3.7 HttpServerOperations.sendDecodingFailures when a completed
+                            // previous HttpServerOperations is still attached: terminates/rebinds without writing.
+                            raw.bind()
+                        }
+                    },
+                )
+            ChannelOperations<NettyInbound, NettyOutbound>(raw, ConnectionObserver.emptyListener()).bind()
+            channel.writeInbound(failed(cause))
+            val answer = channel.readOutbound<FullHttpResponse>()
+            answer.assert().isNotNull()
+            answer.status().code().assert().isEqualTo(expectedStatus)
+            answer.headers()[HttpHeaderNames.CONTENT_TYPE].assert().isEqualTo("application/problem+json")
+            answer.headers()[HttpHeaderNames.CONNECTION].assert().isEqualTo("close")
+            answer.headers().getInt(HttpHeaderNames.CONTENT_LENGTH).assert().isEqualTo(answer.content().readableBytes())
+            answer.release()
+            channel.isActive.assert().isFalse()
+            channel.finishAndReleaseAll()
+        }
+    }
+
+    @Test
+    fun `a failed request buffered while an active operation is still bound writes no premature refusal (#8204)`() {
+        val channel = EmbeddedChannel()
+        channel.pipeline()
+            .addLast(ServerRefusals.NAME, ServerRefusals(limits))
+            .addLast(
+                NettyPipeline.HttpTrafficHandler,
+                object : ChannelInboundHandlerAdapter() {
+                    override fun channelRead(ctx: ChannelHandlerContext, msg: Any) {
+                        (msg as DefaultFullHttpRequest).release()
+                        // Previous operation stays attached (pipelined request buffered).
+                    }
+                },
+            )
+        ChannelOperations<NettyInbound, NettyOutbound>(Connection.from(channel), ConnectionObserver.emptyListener())
+            .bind()
+        channel.writeInbound(failed(TooLongHttpHeaderException("too large")))
+        channel.readOutbound<Any>().assert().isNull()
+        channel.isActive.assert().isTrue()
+        channel.finishAndReleaseAll()
     }
 
     private companion object {
