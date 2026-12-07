@@ -22,6 +22,7 @@ import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.ProcessorBinding
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.runtime.binding.SubscriptionBindings
 import me.ahoo.wow.runtime.cluster.LeaseGroup
@@ -70,6 +71,7 @@ abstract class CommandIntakeFixtures {
         options: ServiceNodeOptions = fastNodeOptions(),
         observer: Observer = Observer.NONE,
         models: List<AggregateModel<*>> = listOf(stock.model),
+        manifest: Manifest = stockManifest(),
         admin: TopicAdmin? = null,
         intake: Boolean = true,
         failureClassifiers: List<FailureClassifier> = emptyList(),
@@ -78,12 +80,12 @@ abstract class CommandIntakeFixtures {
         name,
         "$name.internal:9090",
         models,
-        stockManifest(),
+        manifest,
         backends,
         channel,
         options = options,
         observer = observer,
-        contracts = ContractDirectory(stockManifest()),
+        contracts = ContractDirectory(manifest),
         topics = SourceTopics(topics, PREFIX, producer, intake = intake, admin = admin),
         failureClassifiers = failureClassifiers,
     ).also {

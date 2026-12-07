@@ -16,6 +16,7 @@ import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.Unaddressed
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.RequestFacts
@@ -110,6 +111,9 @@ internal object AdmissionIdentity {
             (ownId(null, command.scope, command.caller) as? OwnId.Refused)?.let { ErrorInfo(it.code, it.message) }
 
         creates(model, command.body.javaClass) -> null
+        command.body.javaClass.isAnnotationPresent(Unaddressed::class.java) ->
+            ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, needsIdOrPort(model.commandType(command.body.javaClass).name))
+
         else -> ErrorInfo(FrameworkCodes.COMMAND_MALFORMED, needsId(model.commandType(command.body.javaClass).name))
     }
 
@@ -122,6 +126,15 @@ internal object AdmissionIdentity {
 
     /** Why a request of [command], which names no aggregate and does not create one, is refused. */
     fun needsId(command: String): String = "$command needs an aggregate id."
+
+    /**
+     * Why an `@Unaddressed` [command] that names no aggregate is refused off the HTTP port (the command topic's
+     * intake, a saga, or a timer, none of which run transformers): it names no aggregate id and its transformer runs
+     * on the service's HTTP port (#7998).
+     */
+    fun needsIdOrPort(command: String): String =
+        "$command needs an aggregate id: its transformer derives the id on the service's HTTP port, not on a " +
+            "command topic; send it over HTTP or address the aggregate by its id."
 
     /** The id [ownId] resolves, or why it refuses the request. */
     sealed interface OwnId {
