@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -269,7 +270,7 @@ class SnapshotMaintenance(
      * left as its record says. A stop cut short before it leaves heartbeats no more, so the memberships expire.
      */
     suspend fun stop() {
-        loop?.cancel()
+        loop?.cancelAndJoin()
         loop = null
         membership.endHeartbeats()
         tables.forEach { (key, table) ->
@@ -278,6 +279,10 @@ class SnapshotMaintenance(
                 rebuildsOf(store).mark(type, table.revision, rebuilding = true)
             }
         }
+        placed.forEach { (store, types) ->
+            types.forEach { type -> leases.release(rebuildGroup(store, type), 0, node) }
+        }
+        rebuilds.clear()
         membership.leave()
     }
 

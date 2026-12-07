@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.access
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -155,5 +156,54 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
             delay(defaults.memberTtl / 2)
             leases.heartbeats.get().assert().isEqualTo(2)
             leases.nodes().assert().isEmpty()
+        }
+
+    @Test
+    fun `a stop joins an in-flight maintain loop before releasing walk leases (#8326)`() =
+        runTest(timeout = 1.minutes) {
+            val inner = leases()
+            val entered = CompletableDeferred<Unit>()
+            val releaseGate = CompletableDeferred<Unit>()
+            val events = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val hooked = object : LeaseStore by inner {
+                override suspend fun acquire(
+                    group: String,
+                    partition: Int,
+                    owner: String,
+                    ttl: Duration,
+                ): me.ahoo.wow.spi.subscription.Lease? {
+                    if (group.contains("#access-walk/")) {
+                        entered.complete(Unit)
+                        return kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                            releaseGate.await()
+                            inner.acquire(group, partition, owner, ttl).also {
+                                events += "acquire-done"
+                            }
+                        }
+                    }
+                    return inner.acquire(group, partition, owner, ttl)
+                }
+
+                override suspend fun release(group: String, partition: Int, owner: String): Boolean {
+                    if (group.contains("#access-walk/")) {
+                        events += "release"
+                    }
+                    return inner.release(group, partition, owner)
+                }
+            }
+            val log = InMemoryEventLog()
+            unstamped(log, listOf("d-1"), "sales")
+            val walking = node(log, model, "n-1", hooked)
+            walking.enter(backgroundScope)
+            walking.start(backgroundScope)
+            entered.await()
+            val stopping = async { walking.stop() }
+            kotlinx.coroutines.yield()
+            // stop() has not released leases yet because the in-flight maintain() loop has not joined.
+            events.assert().isEmpty()
+            releaseGate.complete(Unit)
+            stopping.await()
+            events.assert().containsExactly("acquire-done", "release")
+            inner.acquire("service/office#access-walk/${type.name}", 0, "n-2", defaults.leaseTtl).assert().isNotNull()
         }
 }
