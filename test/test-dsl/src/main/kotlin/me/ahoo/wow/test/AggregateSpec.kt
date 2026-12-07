@@ -114,8 +114,9 @@ class AggregateSpec<S : Any> private constructor(
 
     /**
      * Reserves [targets] for the specification, as the service declares them ([ReservedTargets], #7333): a command
-     * sent in one is admitted from a caller that does not act across scopes. Each is the target a command's `scope`
-     * gives, in the specification's aggregate's tenant.
+     * sent in one is admitted from a caller that does not act across scopes, whether named through `target` or
+     * through `scope` (without a tenant when the aggregate type's tenant is fixed, and in the aggregate's tenant
+     * otherwise).
      */
     @ExperimentalWowApi
     fun reserve(targets: ReservedTargets) {
@@ -361,13 +362,41 @@ class AggregateSpec<S : Any> private constructor(
         expect: Expectations<S>.() -> Unit,
     ) = step("whenCommand(${command.javaClass.simpleName})") {
         val commandId = "command-${++sequence}"
-        val sent = commandOf(commandId, requestId, command, expectedVersion, scope, headers, operator, caller)
+        val sent = commandOf(commandId, requestId, command, expectedVersion, targetOf(scope), headers, operator, caller)
         verify(send(sent), "whenCommand(${command.javaClass.simpleName})", commandId, expect)
     }
 
     /**
+     * Sends [command] acting in [target] (as `Wow-Scope` names a tenant, a scope, or both: a target without a tenant
+     * names none, as a reserved target without a tenant or a command to a fixed-tenant aggregate does) and checks its
+     * outcome in [expect], by the same admission rules as [whenCommand].
+     */
+    fun whenCommand(
+        command: Any,
+        target: TargetScope,
+        requestId: String = "request-${++sequence}",
+        expectedVersion: Int? = null,
+        headers: Map<String, String> = emptyMap(),
+        operator: Operator? = null,
+        caller: Caller? = null,
+        expect: Expectations<S>.() -> Unit,
+    ) = step("whenCommand(${command.javaClass.simpleName})") {
+        val commandId = "command-${++sequence}"
+        val sent = commandOf(commandId, requestId, command, expectedVersion, target, headers, operator, caller)
+        verify(send(sent), "whenCommand(${command.javaClass.simpleName})", commandId, expect)
+    }
+
+    /**
+     * The target a `scope` parameter names: in the specification's tenant when the type has no fixed tenant, and
+     * without a tenant when the type's tenant is fixed (so a reserved target without a tenant or the caller's own
+     * scope is not rewritten into the fixed tenant).
+     */
+    private fun targetOf(scope: Scope?): TargetScope? =
+        scope?.let { TargetScope.of(ref.tenantId.takeIf { tenants.fixedTenant(ref.type) == null }, it) }
+
+    /**
      * The command [commandId] of [body], sent by [caller] or the specification's, as [whenCommand] describes: its scope,
-     * operator and request facts are the caller's admission ([CallerAdmission]), [scope] and [operator]
+     * operator and request facts are the caller's admission ([CallerAdmission]), [target] and [operator]
      * overriding them, and [headers] adding to them, refused when they name one of the caller's ([callerFactIn]).
      */
     private fun commandOf(
@@ -375,7 +404,7 @@ class AggregateSpec<S : Any> private constructor(
         requestId: String,
         body: Any,
         expectedVersion: Int?,
-        scope: Scope?,
+        target: TargetScope?,
         headers: Map<String, String>,
         operator: Operator?,
         caller: Caller?,
@@ -393,9 +422,8 @@ class AggregateSpec<S : Any> private constructor(
             )
         }
         val sender = caller ?: this.caller
-        // The scope a sender names is a target in the specification's tenant, as `Wow-Scope` names one. A request
-        // without a caller is the anonymous caller's (Caller.ANONYMOUS), which the gateway refuses a scope it names.
-        val target = scope?.let { TargetScope.of(ref.tenantId, it) }
+        // A request without a caller is the anonymous caller's (Caller.ANONYMOUS), which the gateway refuses a target
+        // it names unless the service reserves it.
         val origin = (sender ?: Caller.ANONYMOUS.takeIf { target != null })?.let { admitted(body, it, target) }
         val commandScope = origin?.scope ?: Scope.NONE
         // As the gateway refuses it: a request id the framework gives its own commands, which no caller may claim.
@@ -460,12 +488,32 @@ class AggregateSpec<S : Any> private constructor(
         headers: Map<String, String> = emptyMap(),
         operator: Operator? = null,
         caller: Caller? = null,
+    ) = sendGivenCommands(commands, targetOf(scope), headers, operator, caller)
+
+    /**
+     * Sends [commands] in order acting in [target], as [whenCommand] with [target] sends one, as the setup of a
+     * scenario.
+     */
+    fun givenCommands(
+        vararg commands: Any,
+        target: TargetScope,
+        headers: Map<String, String> = emptyMap(),
+        operator: Operator? = null,
+        caller: Caller? = null,
+    ) = sendGivenCommands(commands, target, headers, operator, caller)
+
+    private fun sendGivenCommands(
+        commands: Array<out Any>,
+        target: TargetScope?,
+        headers: Map<String, String>,
+        operator: Operator?,
+        caller: Caller?,
     ) {
         require(commands.isNotEmpty()) { "givenCommands needs at least one command." }
         commands.forEach { body ->
             val commandId = "command-${++sequence}"
             val where = "givenCommands(${body.javaClass.simpleName}) ($commandId)"
-            val command = commandOf(commandId, "request-$sequence", body, null, scope, headers, operator, caller)
+            val command = commandOf(commandId, "request-$sequence", body, null, target, headers, operator, caller)
             val outcome = send(command).getOrElse { throw located(AssertionError("It threw $it.", it), where) }
             // A rejection with events commits them, but the setup expected the command to be taken.
             val taken = outcome is CommandOutcome.Committed && outcome.rejection == null ||

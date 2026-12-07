@@ -157,26 +157,80 @@ class SoakDatabase(private val connection: Connection, val context: String) {
 
     /** The snapshot states of [table]'s aggregate type: aggregate id to its state. */
     fun snapshotStates(table: String): Map<String, JsonNode> =
-        query("SELECT aggregate_id, state FROM \"${table.replaceFirst("wow_log__", "wow_snapshot__")}\"") { row ->
+        query("SELECT aggregate_id, state FROM \"${snapshotTable(table)}\"") { row ->
             row.getString(1) to json.readTree(row.getString(2))
         }.toMap()
 
+    /** The snapshot `status` field of each aggregate of [table], without parsing full snapshot trees. */
+    fun snapshotStatuses(table: String): Map<String, String?> =
+        query("SELECT aggregate_id, state ->> 'status' FROM \"${snapshotTable(table)}\"") { row ->
+            row.getString(1) to row.getString(2)
+        }.toMap()
+
+    /** The aggregate ids of [table]'s snapshots, in sorted order. */
+    fun snapshotIds(table: String): List<String> =
+        query("SELECT aggregate_id FROM \"${snapshotTable(table)}\" ORDER BY aggregate_id") { it.getString(1) }
+
+    /** The snapshot state of a single aggregate [aggregateId] of [table], or null if absent. */
+    fun snapshotState(table: String, aggregateId: String): JsonNode? =
+        query("SELECT state FROM \"${snapshotTable(table)}\" WHERE aggregate_id = ?", aggregateId) { row ->
+            json.readTree(row.getString(1))
+        }.singleOrNull()
+
     /** The owner (`owner_id`) of each aggregate of [table]'s snapshots, by id: an order's buyer. */
     fun snapshotOwners(table: String): Map<String, String?> =
-        query("SELECT aggregate_id, owner_id FROM \"${table.replaceFirst("wow_log__", "wow_snapshot__")}\"") { row ->
+        query("SELECT aggregate_id, owner_id FROM \"${snapshotTable(table)}\"") { row ->
             row.getString(1) to row.getString(2)
         }.toMap()
 
     /** Every commit of [table], by aggregate in version order. */
-    fun commits(table: String): Map<String, List<Commit>> = query(
-        "SELECT aggregate_id, version, request_id, events FROM \"$table\" ORDER BY aggregate_id, version",
-    ) { row ->
-        val events = json.readTree(row.getString(4)).values().map { event ->
-            val name = event["name"].asString()
-            Event(name.substringAfterLast('.'), event["body"], system = name.startsWith(SYSTEM_PREFIX))
+    fun commits(table: String): Map<String, List<Commit>> {
+        val grouped = LinkedHashMap<String, List<Commit>>()
+        forEachAggregateCommits(table) { id, commits -> grouped[id] = commits.toList() }
+        return grouped
+    }
+
+    /**
+     * Streams every commit of [table] in `(aggregate_id, version)` order through a server-side JDBC cursor
+     * (`autoCommit = false` + `fetchSize`) so long runs do not buffer the whole log in the test JVM (#7188).
+     */
+    fun forEachCommit(table: String, onCommit: (Commit) -> Unit) {
+        stream(
+            "SELECT aggregate_id, version, request_id, events FROM \"$table\" ORDER BY aggregate_id, version",
+        ) { row ->
+            onCommit(readCommit(row))
         }
-        Commit(row.getString(1), row.getInt(2), row.getString(3), events)
-    }.groupBy { it.aggregateId }
+    }
+
+    /**
+     * Streams [table] one aggregate at a time in version order, invoking [onAggregate] with each aggregate's commits
+     * before advancing to the next aggregate so only one aggregate's commits are held in memory at a time (#7188).
+     */
+    fun forEachAggregateCommits(table: String, onAggregate: (String, List<Commit>) -> Unit) {
+        var currentId: String? = null
+        val group = ArrayList<Commit>()
+        forEachCommit(table) { commit ->
+            val previous = currentId
+            if (previous != null && commit.aggregateId != previous) {
+                onAggregate(previous, group)
+                group.clear()
+            }
+            currentId = commit.aggregateId
+            group.add(commit)
+        }
+        currentId?.let { onAggregate(it, group) }
+    }
+
+    /** Every commit of a single aggregate [aggregateId] in [table], in version order. */
+    fun commitsOfAggregate(table: String, aggregateId: String): List<Commit> = query(
+        "SELECT aggregate_id, version, request_id, events FROM \"$table\" WHERE aggregate_id = ? ORDER BY version",
+        aggregateId,
+    ) { readCommit(it) }
+
+    /** Every request id of [table] with how many times it was committed, aggregated in SQL. */
+    fun requestCounts(table: String): Map<String, Int> = query(
+        "SELECT request_id, count(*) FROM \"$table\" GROUP BY request_id",
+    ) { it.getString(1) to it.getInt(2) }.toMap()
 
     /** The request ids of [table] that match [pattern] (`LIKE`), with how many times each is there. */
     fun requestIds(table: String, pattern: String): Map<String, Int> = query(
@@ -184,12 +238,49 @@ class SoakDatabase(private val connection: Connection, val context: String) {
         pattern,
     ) { it.getString(1) to it.getInt(2) }.toMap()
 
+    private fun snapshotTable(logTable: String): String = logTable.replaceFirst("wow_log__", "wow_snapshot__")
+
+    private fun readCommit(row: ResultSet): Commit {
+        val events = json.readTree(row.getString(4)).values().map { event ->
+            val name = event["name"].asString()
+            Event(name.substringAfterLast('.'), event["body"], system = name.startsWith(SYSTEM_PREFIX))
+        }
+        return Commit(row.getString(1), row.getInt(2), row.getString(3), events)
+    }
+
     private fun <T> query(sql: String, vararg parameters: Any, row: (ResultSet) -> T): List<T> {
         if (!tablesExist(sql)) return emptyList()
         return connection.prepareStatement(sql).use { statement ->
             parameters.forEachIndexed { index, parameter -> statement.setObject(index + 1, parameter) }
             statement.executeQuery().use { rows ->
                 buildList { while (rows.next()) add(row(rows)) }
+            }
+        }
+    }
+
+    /**
+     * Streams [sql] using a forward-only cursor with [FETCH_SIZE] rows per round-trip. PostgreSQL JDBC honors
+     * `fetchSize` only inside a transaction (`autoCommit = false`), so auto-commit is temporarily disabled when set
+     * and restored afterwards.
+     */
+    private fun stream(sql: String, vararg parameters: Any, onRow: (ResultSet) -> Unit) {
+        if (!tablesExist(sql)) return
+        val restoreAutoCommit = connection.autoCommit
+        if (restoreAutoCommit) {
+            connection.autoCommit = false
+        }
+        try {
+            connection.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY).use { statement ->
+                statement.fetchSize = FETCH_SIZE
+                parameters.forEachIndexed { index, parameter -> statement.setObject(index + 1, parameter) }
+                statement.executeQuery().use { rows ->
+                    while (rows.next()) onRow(rows)
+                }
+            }
+        } finally {
+            if (restoreAutoCommit) {
+                runCatching { connection.commit() }
+                connection.autoCommit = true
             }
         }
     }
@@ -213,6 +304,7 @@ class SoakDatabase(private val connection: Connection, val context: String) {
 
     private companion object {
         const val REASON = 500
+        const val FETCH_SIZE = 500
 
         /** The prefix of the system events the kernel commits beside the domain's (decision D198). */
         const val SYSTEM_PREFIX = "wow."

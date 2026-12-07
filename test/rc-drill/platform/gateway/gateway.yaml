@@ -118,8 +118,10 @@ data:
         remote-ip:
           max-trusted-index: 0
         snapshot:
-          # Ready once the shop's tenant document is installed too, not the platform document alone.
-          prewarm-tenants: ["(0)"]
+          # Ready once the shop's tenant document is installed too, not the platform document alone, and the
+          # platform's tenant's, where the ops operators are (#7510). gateway() substitutes the installed version's
+          # list from its .github/ga-e2e/gateway/gateway.yaml so an earlier version without (platform) still starts.
+          prewarm-tenants: ["(0)", "(platform)"]
       # What a service behind it reads: the identity alone (tenant, principal, app, space, roles, the token's id and
       # expiry), no token claims and no Authorization header, since no service verifies a token.
       gateway:
@@ -146,6 +148,9 @@ spec:
       labels:
         app.kubernetes.io/name: cosec-gateway
         app.kubernetes.io/component: gateway
+      annotations:
+        # Triggers a rolling update when prewarm-tenants changes even if the gateway image digest is unchanged.
+        rc-drill/prewarm-sha: DRILL_GATEWAY_PREWARM_SHA
     spec:
       # No service environment variables: this Service would give the pod COSEC_GATEWAY_* variables, which Spring reads
       # as cosec.gateway.* keys, and CoSec refuses keys it does not read.
@@ -176,7 +181,7 @@ spec:
               containerPort: 8080
           # Spring Boot's probe groups on the gateway's own port, /livez and /readyz (the image's defaults since CoSec
           # 8.0.0-beta.6, as the GA run's): the actuator is on its management port, 8081, where /actuator/health/*
-          # answers instead. Readiness refuses traffic until the platform document and the prewarmed tenant's are
+          # answers instead. Readiness refuses traffic until the platform document and the prewarmed tenants' are
           # installed.
           startupProbe:
             httpGet:

@@ -14,6 +14,8 @@
 package me.ahoo.wow.http.matrix
 
 import kotlinx.coroutines.runBlocking
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.problem.WowProblemException
@@ -115,13 +117,13 @@ private fun nodeClient(case: EntryCase): EntryAnswer {
     }
 }
 
+@OptIn(ExperimentalWowApi::class)
 private fun routeCallOf(case: EntryCase): EntryAnswer {
     val commands = answeringCommandClient { it.committed(ref = cartModel.type.ref(case.sender.tenantId, CART)) }
-    val target = case.target
     val call = routeCall(
         caller = case.sender,
-        tenantId = target?.tenantId ?: case.sender.tenantId,
-        scope = target?.scope ?: case.sender.scope,
+        target = case.target,
+        reserved = ReservedTargets.of(RESERVED),
         commands = commands,
     )
     runBlocking { call.commands.wait(CommandRequest.of(AddItem("apple"), CART)) }

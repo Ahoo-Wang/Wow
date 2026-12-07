@@ -13,13 +13,10 @@
 
 package me.ahoo.wow.example.eshop.e2e.soak
 
-import me.ahoo.wow.example.eshop.e2e.json
-import tools.jackson.databind.JsonNode
 import java.io.File
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
-import kotlin.random.Random
 
 /**
  * The soak's checks: [sample]s while the soak runs (the checkpoints, the parked ledger and, every few samples, the
@@ -258,7 +255,7 @@ class SoakChecks(
     }
 
     private fun orderStatuses(): Map<String, String?> = stack.connect(SoakStack.DATABASES.getValue("ordering")).use {
-        SoakDatabase(it, "ordering").snapshotStates(ORDER_TABLE).mapValues { (_, state) -> state["status"]?.asString() }
+        SoakDatabase(it, "ordering").snapshotStatuses(ORDER_TABLE)
     }
 
     /**
@@ -292,11 +289,9 @@ class SoakChecks(
         }
     }
 
-    /** The checks at the end, once settled: every invariant over the whole run. */
+    /** The checks at the end, once settled: every invariant over the whole run, streamed so heap stays bounded (#7188). */
     fun finalChecks(load: SoakLoad) {
-        val orders = load.orders.toList()
-        checkWaits(orders)
-        val data = SoakConfig.CONTEXTS.associateWith { context ->
+        val tablesByContext = SoakConfig.CONTEXTS.associateWith { context ->
             stack.connect(SoakStack.DATABASES.getValue(context)).use { connection ->
                 val database = SoakDatabase(connection, context)
                 checkContiguity(database)
@@ -306,38 +301,11 @@ class SoakChecks(
                     invariants.readModelsConverge.check(database.aggregateCount(table))
                     database.snapshotsBehind(table).forEach { invariants.readModelsConverge.violate(it) }
                 }
-                ContextData(
-                    tables.mapValues { (_, table) -> database.commits(table) },
-                    tables.mapValues { (_, table) -> database.snapshotStates(table) },
-                )
+                tables
             }
         }
         checkParked()
-        checkExactlyOnce(orders, data)
-        checkFlows(orders, data)
-        checkReplays(data)
-    }
-
-    private fun checkWaits(orders: List<SoakOrder>) {
-        orders.flatMap { order -> order.requests.toList() }.forEach { request ->
-            request.attempts.toList().forEach { attempt ->
-                invariants.waitsAnswered.check()
-                val hung = attempt.outcome == Outcome.HUNG
-                if (hung || (attempt.outcome == Outcome.TIMEOUT && attempt.hop == null)) {
-                    invariants.waitsAnswered.violate(
-                        linkedMapOf(
-                            "requestId" to request.requestId,
-                            "outcome" to attempt.outcome.name,
-                            "node" to attempt.node,
-                            "at" to attempt.at,
-                            "millis" to attempt.millis,
-                            "detail" to attempt.detail,
-                            "fault" to faultAround(attempt.at),
-                        ),
-                    )
-                }
-            }
-        }
+        SoakFinalChecks(stack, config, invariants, ::faultAround).run(load.orders.toList(), tablesByContext)
     }
 
     private fun checkParked() {
@@ -347,272 +315,10 @@ class SoakChecks(
         }
     }
 
-    /** Commands committed exactly once by request id; the log holds no request id of the soak no client sent. */
-    private fun checkExactlyOnce(orders: List<SoakOrder>, data: Map<String, ContextData>) {
-        val logged = mapOf(
-            "basket" to requestCounts(data.getValue("basket")),
-            "ordering" to requestCounts(data.getValue("ordering")),
-        )
-        val sent = mutableSetOf<String>()
-        orders.flatMap { it.requests.toList() }.forEach { request ->
-            sent += request.requestId
-            val count = logged[request.context]?.get(request.requestId) ?: 0
-            invariants.exactlyOnce.check()
-            val answeredCommitted = request.committed
-            if (count > 1 || (answeredCommitted && count != 1)) {
-                invariants.exactlyOnce.violate(
-                    linkedMapOf(
-                        "requestId" to request.requestId,
-                        "context" to request.context,
-                        "inLog" to count,
-                        "answers" to request.attempts.map { "${it.outcome}${it.code?.let { code -> " $code" } ?: ""}" },
-                    ),
-                )
-            }
-        }
-        logged.forEach { (context, counts) ->
-            counts.keys.filter { it.startsWith("c") && ':' in it && it !in sent }.forEach { requestId ->
-                invariants.exactlyOnce.violate(
-                    linkedMapOf("requestId" to requestId, "context" to context, "sent" to false)
-                )
-            }
-        }
-    }
-
-    private fun requestCounts(data: ContextData): Map<String, Int> =
-        data.commits.values.flatMap { it.values.flatten() }.groupingBy { it.requestId }.eachCount()
-
-    /** Each order's events, its payment's and its stock's, as its scenario calls for; the stock adds up. */
-    private fun checkFlows(orders: List<SoakOrder>, data: Map<String, ContextData>) {
-        val baskets = data.getValue("basket").commits["basket"].orEmpty()
-        val ordersLog = data.getValue("ordering").commits["order"].orEmpty()
-        val orderStates = data.getValue("ordering").snapshots["order"].orEmpty()
-        val payments = data.getValue("payment").commits["payment"].orEmpty()
-        val stocks = data.getValue("inventory").commits["stock"].orEmpty()
-        val stockByOrder = stocks.values.flatten().flatMap { commit ->
-            commit.events.mapNotNull { event ->
-                event.payload["orderId"]?.asString()?.let { it to "${commit.aggregateId}:${event.name}" }
-            }
-        }.groupBy({ it.first }, { it.second })
-        var shippedA = 0
-        orders.forEach { order ->
-            invariants.noDuplicateEffects.check()
-            val basket = baskets[order.buyer].orEmpty()
-            val checkedOut = basket.any { commit -> commit.events.any { it.name == "BasketCheckedOut" } }
-            if (basket.isNotEmpty()) {
-                val expectedBasket = listOf("BasketItemAdded") + if (checkedOut) listOf("BasketCheckedOut") else emptyList()
-                expect(order, "basket", names(basket), expectedBasket)
-            }
-            // An order with no number yet has nothing in the ordering's or the payment's logs: "" names none.
-            val id = order.orderId.orEmpty()
-            val events = names(ordersLog[id].orEmpty())
-            val payment = names(payments[id].orEmpty())
-            val stock = stockByOrder[id].orEmpty()
-            if (!checkedOut) {
-                expect(order, "order", events, emptyList())
-                return@forEach
-            }
-            invariants.flowsComplete.check()
-            val status = orderStates[id]?.get("status")?.asString()
-            val (expectedOrder, expectedPayment, expectedStock) = expected(order)
-            if (status != expectedOrder.second) {
-                invariants.flowsComplete.violate(
-                    linkedMapOf(
-                        "order" to order.orderId,
-                        "scenario" to order.scenario.name,
-                        "status" to status,
-                        "expected" to expectedOrder.second,
-                        "events" to events,
-                        "payment" to payment,
-                        "stock" to stock,
-                    ),
-                )
-            }
-            expect(order, "order", events, expectedOrder.first)
-            // A settled order leaves no schedule behind: paying or cancelling it cancels its grace period.
-            val pending = pendingSchedules(ordersLog[id].orEmpty())
-            if (status == expectedOrder.second && pending.isNotEmpty()) {
-                invariants.flowsComplete.violate(
-                    linkedMapOf("order" to order.orderId, "status" to status, "pendingSchedules" to pending),
-                )
-            }
-            expect(order, "payment", payment, expectedPayment)
-            expect(order, "stock", stock, expectedStock)
-            if (order.scenario == Scenario.PAID && "OrderShipped" in events) shippedA += order.quantity
-        }
-        checkStock(data.getValue("inventory"), shippedA)
-    }
-
-    private fun expected(order: SoakOrder): Triple<Pair<List<String>, String>, List<String>, List<String>> {
-        val validated = listOf("OrderSubmitted", "OrderAwaitingValidation")
-        val confirmed = validated + listOf("OrderStockItemConfirmed", "OrderStockConfirmed")
-        val product = order.scenario.product
-        return when (order.scenario) {
-            Scenario.PAID -> Triple(
-                confirmed + listOf("OrderPaid", "OrderShipped") to "SHIPPED",
-                listOf("PaymentRequested", "PaymentSucceeded"),
-                listOf("$product:StockReserved", "$product:ReservationCommitted"),
-            )
-
-            Scenario.SHORT_STOCK -> Triple(validated + "OrderCancelled" to "CANCELLED", emptyList(), emptyList())
-            Scenario.DECLINED -> Triple(
-                confirmed + "OrderCancelled" to "CANCELLED",
-                listOf("PaymentRequested", "PaymentFailed"),
-                listOf("$product:StockReserved", "$product:ReservationReleased"),
-            )
-        }
-    }
-
-    private fun expect(order: SoakOrder, what: String, actual: List<String>, expected: List<String>) {
-        if (actual == expected) return
-        val repeated = actual.size > expected.size && actual.toSet() == expected.toSet()
-        // A flow that did not settle shows as a prefix: flows.complete reports it; anything else is a wrong effect.
-        val prefix = actual.size < expected.size && expected.take(actual.size) == actual
-        if (prefix) return
-        invariants.noDuplicateEffects.violate(
-            linkedMapOf(
-                "order" to order.orderId,
-                "scenario" to order.scenario.name,
-                "aggregate" to what,
-                "events" to actual,
-                "expected" to expected,
-                "repeated" to repeated,
-                "requests" to order.requests.map { request ->
-                    "${request.requestId}: ${request.attempts.joinToString { "${it.outcome}@${it.at}" }}"
-                },
-            ),
-        )
-    }
-
-    private fun checkStock(inventory: ContextData, shippedA: Int) {
-        val states = inventory.snapshots["stock"].orEmpty()
-        val expectations = mapOf(
-            SoakLoad.PRODUCT_A to SEED_STOCK - shippedA,
-            SoakLoad.PRODUCT_B to SEED_STOCK,
-            SoakLoad.PRODUCT_SHORT to SHORT_STOCK,
-        )
-        expectations.forEach { (product, onHand) ->
-            invariants.flowsComplete.check()
-            val state = states[product]
-            val actualOnHand = state?.get("onHand")?.asInt()
-            val available = state?.get("available")?.asInt()
-            val reservations = state?.get("reservations")?.let { if (it.isObject) it.size() else it.size() } ?: 0
-            if (actualOnHand != onHand || available != onHand || reservations != 0) {
-                invariants.flowsComplete.violate(
-                    linkedMapOf(
-                        "stock" to product,
-                        "onHand" to actualOnHand,
-                        "available" to available,
-                        "reservations" to state?.get("reservations")?.toString()?.take(MAX_TEXT),
-                        "expectedOnHand" to onHand,
-                    ),
-                )
-            }
-        }
-    }
-
-    /**
-     * A sample of each type's snapshots, and every stock, compared with a replay of their log through the trace: the
-     * types each context's Manifest declares, the application's. Wow's built-in aggregates (a context's `schedule`)
-     * are in its log and snapshots too, but the Manifest declares none of them and no trace route serves them.
-     */
-    private fun checkReplays(data: Map<String, ContextData>) {
-        val random = Random(config.seed)
-        data.forEach { (context, contextData) ->
-            val declared = declaredAggregates(context) ?: return@forEach
-            contextData.snapshots.filterKeys { it in declared }.forEach { (aggregate, snapshots) ->
-                val ids = snapshots.keys.sorted().let { ids ->
-                    if (aggregate == "stock" || ids.size <= config.replaySample) {
-                        ids
-                    } else {
-                        ids.shuffled(
-                            random
-                        ).take(config.replaySample)
-                    }
-                }
-                ids.forEach { id -> compareReplay(context, aggregate, id, snapshots.getValue(id)) }
-            }
-        }
-    }
-
-    /**
-     * The aggregate types the Manifest of [context]'s service declares, as a node of it serves the Manifest to the
-     * cluster's services on its internal port; null, recorded as a violation, when none answers it.
-     */
-    private fun declaredAggregates(context: String): Set<String>? {
-        val read = stack.nodes(context).firstOrNull()?.let { node -> runCatching { node.service.manifest() } }
-        val manifest = read?.getOrNull()
-        if (manifest == null) {
-            invariants.readModelsConverge.violate(
-                linkedMapOf("context" to context, "manifest" to "${read?.exceptionOrNull()?.message?.take(MAX_TEXT)}"),
-            )
-            return null
-        }
-        return manifest.contexts.filter { it.name == "eshop-$context" }
-            .flatMap { it.aggregates.map { aggregate -> aggregate.name } }
-            .toSet()
-    }
-
-    private fun compareReplay(context: String, aggregate: String, id: String, snapshot: JsonNode) {
-        invariants.readModelsConverge.check()
-        val node = stack.nodes(context).firstOrNull() ?: return
-        val path = "/eshop-$context/$aggregate/$id/state/trace"
-        var from = 1
-        var last: JsonNode? = null
-        while (true) {
-            val answer = runCatching { node.service.get("$path?from=$from&limit=$TRACE_PAGE") }.getOrNull()
-            if (answer == null || answer.status != OK) {
-                invariants.readModelsConverge.violate(
-                    linkedMapOf(
-                        "aggregate" to "$context.$aggregate",
-                        "id" to id,
-                        "trace" to "${answer?.status} ${answer?.body?.take(MAX_TEXT)}"
-                    ),
-                )
-                return
-            }
-            val commits = json.readTree(answer.body)["commits"].values().toList()
-            last = commits.lastOrNull() ?: last
-            if (commits.size < TRACE_PAGE) break
-            from = commits.last()["version"].asInt() + 1
-        }
-        val replayed = last?.get("state")
-        if (replayed != snapshot) {
-            invariants.readModelsConverge.violate(
-                linkedMapOf(
-                    "aggregate" to "$context.$aggregate",
-                    "id" to id,
-                    "replayedVersion" to last?.get("version")?.asInt(),
-                    "replayed" to replayed?.toString()?.take(MAX_TEXT),
-                    "snapshot" to snapshot.toString().take(MAX_TEXT),
-                ),
-            )
-        }
-    }
-
-    /** The domain events of [commits], in order: the system events (schedules) are checked apart. */
-    private fun names(commits: List<SoakDatabase.Commit>): List<String> =
-        commits.flatMap { commit -> commit.events.filterNot { it.system }.map { it.name } }
-
-    /** The keys of the schedules [commits] set and did not cancel (`wow.schedule.ScheduleSet`, `wow.schedule.ScheduleCancelled`). */
-    private fun pendingSchedules(commits: List<SoakDatabase.Commit>): List<String> {
-        val last = LinkedHashMap<String, String>()
-        commits.flatMap { it.events }.filter { it.system }.forEach { event ->
-            event.payload["key"]?.asString()?.let { key -> last[key] = event.name }
-        }
-        return last.filterValues { it == "ScheduleSet" }.keys.toList()
-    }
-
     /** The fault whose window holds [at] (from its start to a minute after its recovery), if any. */
     fun faultAround(at: Long): String? = faults.timeline.lastOrNull { event ->
         event.began <= at && at <= (event.recovered ?: event.injected ?: Long.MAX_VALUE) + FAULT_TAIL.toMillis()
     }?.let { "${it.kind}@${it.began}" }
-
-    /** A context's commits and snapshots, by aggregate type. */
-    class ContextData(
-        val commits: Map<String, Map<String, List<SoakDatabase.Commit>>>,
-        val snapshots: Map<String, Map<String, JsonNode>>,
-    )
 
     companion object {
         const val SEED_STOCK = 1_000_000
@@ -622,9 +328,6 @@ class SoakChecks(
         private const val CONTIGUITY_EVERY = 6
         private const val LOG_FAILED_EVERY = 10
         private const val MAX_LISTED = 50
-        private const val MAX_TEXT = 2000
-        private const val TRACE_PAGE = 1000
-        private const val OK = 200
         private val SETTLE_POLL: Duration = Duration.ofSeconds(5)
         private val SNAPSHOT_DEADLINE: Duration = Duration.ofSeconds(60)
         private val FAULT_TAIL: Duration = Duration.ofMinutes(1)

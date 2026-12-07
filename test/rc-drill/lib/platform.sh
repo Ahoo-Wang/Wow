@@ -155,26 +155,54 @@ platform() {
   k get pods -o wide
 }
 
-# The gateway at a version: the CoSec gateway's image the version's own GA end-to-end run deploys
-# (.github/ga-e2e/gateway/gateway.yaml of its source, pinned by digest there), in the drill's shape (gateway.yaml), two
-# replicas, rolled out. CoSec names the order: the services in gateway mode first, then the gateway.
+# The gateway at a version: the CoSec gateway's image and prewarm-tenants list the version's own GA end-to-end run
+# deploys (.github/ga-e2e/gateway/gateway.yaml of its source, pinned by digest there), in the drill's shape
+# (gateway.yaml), two replicas, rolled out. CoSec names the order: the services in gateway mode first, then the gateway.
 gateway() {
-  local version=$1 src image
+  local version=$1 src image prewarm prewarm_sha
   src=$(checkout "$version")
   image=$(sed -n 's|^ *image: *\(ghcr.io/ahoo-wang/cosec-gateway:[^ ]*\).*|\1|p' "$src/.github/ga-e2e/gateway/gateway.yaml")
   [ -n "$image" ] || fail "no CoSec gateway image in $version's .github/ga-e2e/gateway/gateway.yaml"
-  log "gateway $version: $image"
-  sed "s|DRILL_GATEWAY_IMAGE|$image|" "$here/platform/gateway/gateway.yaml" | k apply -f -
+  prewarm=$(sed -n 's|^ *prewarm-tenants: *\([^#]*[^ #]\).*|\1|p' "$src/.github/ga-e2e/gateway/gateway.yaml" | head -1)
+  [ -n "$prewarm" ] || fail "no prewarm-tenants in $version's .github/ga-e2e/gateway/gateway.yaml"
+  prewarm_sha=$(printf '%s' "$prewarm" | shasum -a 256 | cut -d' ' -f1)
+  log "gateway $version: $image (prewarm-tenants: $prewarm)"
+  sed -e "s|DRILL_GATEWAY_IMAGE|$image|" \
+    -e "s|prewarm-tenants: .*|prewarm-tenants: $prewarm|" \
+    -e "s|DRILL_GATEWAY_PREWARM_SHA|$prewarm_sha|" \
+    "$here/platform/gateway/gateway.yaml" | k apply -f -
   # Its two replicas, whatever scaled it before (the quiesce upgrade scales it to none).
   k scale deployment/cosec-gateway --replicas=2
   k rollout status deployment/cosec-gateway --timeout=600s
+}
+
+# A gateway document path under .github/ga-e2e/gateway/documents (platform.json, apps/<encoded>.json,
+# tenants/<encoded>.json) mapped to cosec-migrate's --document key (platform, app:<id>, tenant:<id>).
+document_key() {
+  local rel=$1 base decoded
+  case "$rel" in
+    platform.json) echo "platform" ;;
+    apps/*.json)
+      base=${rel#apps/}
+      base=${base%.json}
+      decoded=$(printf '%b' "${base//%/\\x}")
+      echo "app:$decoded"
+      ;;
+    tenants/*.json)
+      base=${rel#tenants/}
+      base=${base%.json}
+      decoded=$(printf '%b' "${base//%/\\x}")
+      echo "tenant:$decoded"
+      ;;
+    *) fail "unexpected gateway document path: $rel" || return 1 ;;
+  esac
 }
 
 # The gateway's documents (.github/ga-e2e/gateway/documents of the version's source) published into its Redis by
 # `cosec-migrate publish` of the CoSec the version names, through a port-forward, as the GA end-to-end run publishes
 # them (.github/ga-e2e/cluster.sh documents).
 documents() {
-  local version=$1 src dir forward file sums='{}'
+  local version=$1 src dir forward file sums='{}' status=0
   src=$(checkout "$version")
   dir=$(mktemp -d)
   cp -R "$src/.github/ga-e2e/gateway/documents/." "$dir/"
@@ -189,8 +217,72 @@ documents() {
     sleep 1
   done
   "$src/gradlew" -p "$src" --quiet :eshop-e2e:cosecMigrate \
-    --args="publish --to-redis redis://127.0.0.1:16379 --in $dir" || { kill "$forward"; return 1; }
+    --args="publish --to-redis redis://127.0.0.1:16379 --in $dir" || status=$?
   kill "$forward" 2>/dev/null || true
+  rm -rf "$dir"
+  return "$status"
+}
+
+# Publishes any gateway documents added or changed between [from] and [to] into the existing Redis (#7824): each
+# document in publish order (platform, apps, tenants). A document already in Redis is written as a new revision via
+# `cosec-migrate restore --file ... --confirm <head>`; one not yet in Redis is published as revision 1 via
+# `cosec-migrate publish --file ... --document ...`. No-op when the two versions' documents are identical.
+documents_upgrade() {
+  local from=$1 to=$2 from_src to_src from_dir to_dir dir forward rel doc plan head status=0
+  local ordered=() todo=()
+  from_src=$(checkout "$from")
+  to_src=$(checkout "$to")
+  from_dir="$from_src/.github/ga-e2e/gateway/documents"
+  to_dir="$to_src/.github/ga-e2e/gateway/documents"
+  [ -f "$to_dir/platform.json" ] && ordered+=("platform.json")
+  while IFS= read -r rel; do
+    [ -n "$rel" ] && ordered+=("$rel")
+  done < <(cd "$to_dir" && for sub in apps tenants; do [ -d "$sub" ] && find "$sub" -type f -name '*.json'; done | sort)
+  for rel in ${ordered[@]+"${ordered[@]}"}; do
+    if [ ! -f "$from_dir/$rel" ] || ! cmp -s "$from_dir/$rel" "$to_dir/$rel"; then
+      todo+=("$rel")
+    fi
+  done
+  if [ "${#todo[@]}" -eq 0 ]; then
+    log "gateway documents $from -> $to: unchanged"
+    return 0
+  fi
+  dir=$(mktemp -d)
+  cp -R "$to_dir/." "$dir/"
+  "$kubectl" --context "kind-$cluster" -n "$namespace" port-forward service/redis 16379:6379 >/dev/null 2>&1 &
+  forward=$!
+  for _ in $(seq 1 30); do
+    if (exec 3<>/dev/tcp/127.0.0.1/16379) 2>/dev/null; then break; fi
+    sleep 1
+  done
+  for rel in "${todo[@]}"; do
+    doc=$(document_key "$rel") || { status=1; break; }
+    if plan=$("$to_src/gradlew" -p "$to_src" --quiet :eshop-e2e:cosecMigrate \
+      --args="restore --to-redis redis://127.0.0.1:16379 --document $doc --file $dir/$rel" 2>/dev/null); then
+      head=$(sed -n 's/.*--confirm \([0-9][0-9]*\).*/\1/p' <<<"$plan" | tail -1)
+      if [ -z "$head" ]; then
+        log "gateway document $doc: could not read head revision from restore plan"
+        status=1
+        break
+      fi
+      log "gateway document $doc: publishing new revision from $to (head was $head)"
+      "$to_src/gradlew" -p "$to_src" --quiet :eshop-e2e:cosecMigrate \
+        --args="restore --to-redis redis://127.0.0.1:16379 --document $doc --file $dir/$rel --confirm $head" || {
+        status=$?
+        break
+      }
+    else
+      log "gateway document $doc: publishing first revision from $to"
+      "$to_src/gradlew" -p "$to_src" --quiet :eshop-e2e:cosecMigrate \
+        --args="publish --to-redis redis://127.0.0.1:16379 --file $dir/$rel --document $doc" || {
+        status=$?
+        break
+      }
+    fi
+  done
+  kill "$forward" 2>/dev/null || true
+  rm -rf "$dir"
+  return "$status"
 }
 
 teardown() {

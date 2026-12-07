@@ -47,7 +47,8 @@ class EshopSoakTest {
         log("config ${config.describe()}")
         val begun = System.currentTimeMillis()
         val report = linkedMapOf<String, Any?>("config" to config.describe(), "began" to begun)
-        var violations: Long
+        var violations = 0L
+        var checkFailure: Throwable? = null
         val logs = File(config.dir, "logs-$stamp")
         SoakStack(config, ::log).use { stack ->
             stack.start()
@@ -69,17 +70,11 @@ class EshopSoakTest {
             faults.stop()
             load.stop()
             val loadEnded = System.currentTimeMillis()
-            log("load stopped after ${load.orders.size} orders; awaiting the stack healthy")
-            check(stack.awaitHealthy()) { "The stack is not healthy after the load." }
-            checks.settle(load)
-            checks.stopSampling()
-            checks.finalChecks(load)
             report["load"] = mapOf("began" to loadBegan, "ended" to loadEnded, "millis" to loadEnded - loadBegan)
-            resources.stop()
-            resources.writeCurves(File(config.dir, "resources-$stamp.jsonl")) { json.writeValueAsString(it) }
-            report["resources"] = resources.summary()
-            violations = record(report, load, faults, checks)
-            writeRequests(File(config.dir, "requests-$stamp.jsonl"), load.orders.toList())
+            log("load stopped after ${load.orders.size} orders; awaiting the stack healthy")
+            val finalized = finalizeRun(config, stamp, report, stack, resources, faults, checks, load)
+            violations = finalized.first
+            checkFailure = finalized.second
         }
         // Every node's last signals line (the nodes have stopped, so each wrote its last), summed per service.
         @Suppress("UNCHECKED_CAST")
@@ -91,7 +86,49 @@ class EshopSoakTest {
         (report["invariants"] as List<Map<String, Any?>>).forEach {
             log("invariant ${it["name"]}: ok=${it["ok"]} checked=${it["checked"]} violations=${it["violations"]}")
         }
+        checkFailure?.let { throw it }
         violations.assert().describedAs("violations, see ${file.absolutePath}").isZero()
+    }
+
+    /**
+     * Settles and runs final checks, always recording measured counts, faults, resources and request log even if the
+     * checks fail (#7188). Returns `(violations, checkFailure)`.
+     */
+    @Suppress("LongParameterList")
+    private fun finalizeRun(
+        config: SoakConfig,
+        stamp: String,
+        report: MutableMap<String, Any?>,
+        stack: SoakStack,
+        resources: SoakResources,
+        faults: FaultInjector,
+        checks: SoakChecks,
+        load: SoakLoad,
+    ): Pair<Long, Throwable?> {
+        var violations = 0L
+        var checkFailure: Throwable? = null
+        try {
+            check(stack.awaitHealthy()) { "The stack is not healthy after the load." }
+            checks.settle(load)
+            checks.stopSampling()
+            checks.finalChecks(load)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") failure: Throwable,
+        ) {
+            checkFailure = failure
+            report["failure"] = "${failure::class.qualifiedName}: ${failure.message}"
+            log("soak checks failed: $failure")
+        } finally {
+            runCatching { checks.stopSampling() }
+            runCatching {
+                resources.stop()
+                resources.writeCurves(File(config.dir, "resources-$stamp.jsonl")) { json.writeValueAsString(it) }
+                report["resources"] = resources.summary()
+            }
+            violations = record(report, load, faults, checks)
+            runCatching { writeRequests(File(config.dir, "requests-$stamp.jsonl"), load.orders.toList()) }
+        }
+        return violations to checkFailure
     }
 
     /** Puts what the run found into [report]; the violations found. */

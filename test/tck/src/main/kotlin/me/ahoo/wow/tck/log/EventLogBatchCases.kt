@@ -80,6 +80,43 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
     }
 
     @Test
+    fun `a type the store cannot write is unwritable alone in appendAll and throws on append`(): Unit = runBlocking {
+        val probe = unwritableType(context, partitions = 4, unwritable = other)
+        Assumptions.assumeTrue(probe != null, "This backend has no per-type write refusal.")
+        val log = checkNotNull(probe)
+        val ids = idsInPartitionZero(4, 4)
+        val before = ids[0]
+        val refusedFirst = stream(ids[1], 1, aggregate = other)
+        val refusedSecond = stream(ids[2], 1, aggregate = other)
+        val after = ids[3]
+        // Single append of the unwritable type throws, writing nothing.
+        assertThrows<RuntimeException> { log.append(refusedFirst) }
+        log.head(0).assert().isNull()
+        // A group of the unwritable type alone answers Unwritable for every stream, never throwing.
+        val alone = log.appendAll(listOf(Append.of(refusedFirst), Append.of(refusedSecond)))
+        alone.size.assert().isEqualTo(2)
+        alone.forEach { it.assert().isInstanceOf(AppendOutcome.Unwritable::class.java) }
+        log.head(0).assert().isNull()
+        // Mixed with writable types, each unwritable stream is Unwritable and the other types commit.
+        val outcomes = log.appendAll(
+            listOf(
+                Append.of(stream(before, 1, aggregate = type)),
+                Append.of(refusedFirst),
+                Append.of(refusedSecond),
+                Append.of(stream(after, 1, aggregate = type)),
+            ),
+        )
+        outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        outcomes[1].assert().isInstanceOf(AppendOutcome.Unwritable::class.java)
+        outcomes[2].assert().isInstanceOf(AppendOutcome.Unwritable::class.java)
+        outcomes[3].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        log.read(refusedFirst.ref).toList().assert().isEmpty()
+        log.read(refusedSecond.ref).toList().assert().isEmpty()
+        withTimeout(tailTimeout) { log.tail(0).take(2).toList() }.map { it.stream.ref.id }
+            .assert().containsExactlyInAnyOrder(before, after)
+    }
+
+    @Test
     fun `a read that fails after appendAll wrote keeps the outcomes the write gave`(): Unit = runBlocking {
         val probe = failingReadAfterWrite(context, partitions = 4)
         Assumptions.assumeTrue(probe != null, "This backend's appendAll reads nothing after it writes.")

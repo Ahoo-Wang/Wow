@@ -322,7 +322,7 @@ install() {
 upgrade() {
   local from=$1 to=$2 mode=$3
   case "$mode" in
-    rolling) under_load upgrade PT60S roll "$to" ;;
+    rolling) under_load upgrade PT60S roll "$from" "$to" ;;
     restart) under_load restart PT60S roll_restart ;;
     *) fail "upgrade mode: rolling or restart" ;;
   esac
@@ -367,6 +367,7 @@ quiesce() {
       k rollout status "deployment/$name-service" --timeout=900s
     done
   done
+  documents_upgrade "$from" "$to"
   gateway "$to"
   caught_up 900
   # What the catalog's search holds after the delete. In the rehearsal the snapshot copy was back behind its alias by
@@ -487,15 +488,18 @@ search_layout() {
 }
 
 # The rolling upgrade itself: each wave's services upgraded to the release's chart and images, one service at a time,
-# each until its rollout is done (maxSurge 1, maxUnavailable 0: the old pods end once the new are ready).
+# each until its rollout is done (maxSurge 1, maxUnavailable 0: the old pods end once the new are ready), then any
+# added or changed gateway documents and the gateway at the new version.
 roll() {
-  local version=$1 wave name
+  local from=$1 to=$2 wave name
   for wave in "${WAVES[@]}"; do
     for name in $wave; do
-      service "$name" "$version" >/dev/null
+      service "$name" "$to" >/dev/null
       k rollout status "deployment/$name-service" --timeout=900s
     done
   done
+  documents_upgrade "$from" "$to"
+  gateway "$to"
 }
 
 # The same version, rolled: a fresh install of the new release cannot take its rolling upgrade, so the rolling
