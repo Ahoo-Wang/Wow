@@ -197,9 +197,14 @@ internal class MongoLogCollections(
 
     /**
      * The log collection of [aggregate] as it is, neither created nor registered: what a check of the account's grant
-     * on it addresses before the collection's first append ([MongoLogAccess.verifyWalkGrant]).
+     * on it addresses before the collection's first append ([MongoLogAccess.verifyWalkGrant]); refuses a name that
+     * takes the partition counters collection's.
      */
-    fun unensuredLogOf(aggregate: String): MongoCollection<Document> = database.getCollection(logNameOf(aggregate))
+    fun unensuredLogOf(aggregate: String): MongoCollection<Document> {
+        val name = logNameOf(aggregate)
+        require(name != countersName) { countersClash(aggregate, name) }
+        return database.getCollection(name)
+    }
 
     /**
      * The collection of [type] when it exists: one this log made sure of, or one the registry lists, read again when

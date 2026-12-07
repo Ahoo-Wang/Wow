@@ -222,4 +222,49 @@ class ModelNameRuleTest {
         refused(cart(localCode = "-")).assert()
             .contains("error code \"-\" of sample.Cart.Errors.LOCAL is not a code: its segment \"-\" is not one")
     }
+
+    @Test
+    fun `an aggregate named partition in any case should be refused at compile time`() {
+        val partitionSource = """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.CreateAggregate
+            import me.ahoo.wow.api.decide.Decision
+
+            @CreateAggregate
+            data class OpenPartition(@me.ahoo.wow.api.annotation.AggregateId val id: String)
+            data class PartitionOpened(val id: String)
+
+            @AggregateRoot
+            class Partition {
+                fun onCommand(command: OpenPartition): Decision = Decision.events(PartitionOpened(command.id))
+                fun onSourcing(event: PartitionOpened) = Unit
+            }
+        """.trimIndent()
+        refused(SourceFile.kotlin("Partition.kt", partitionSource)).assert()
+            .contains("Partition.kt:")
+            .contains(
+                "aggregate Partition is named \"partition\" after its class, which takes the reserved name " +
+                    "\"partition\" (used by the log's partition counters). Give it another name with @Name.",
+            )
+        listOf("partition", "Partition", "PARTITION").forEach { declared ->
+            refused(cart(aggregate = declared)).assert()
+                .contains("Cart.kt:")
+                .contains(
+                    "@Name(\"$declared\") of aggregate Cart takes the reserved name \"partition\" " +
+                        "(used by the log's partition counters). Write another name.",
+                )
+        }
+        // Renaming the Partition class with @Name compiles cleanly.
+        val renamed = SourceFile.kotlin(
+            "Partition.kt",
+            partitionSource.replace(
+                "@AggregateRoot",
+                "@AggregateRoot\n@me.ahoo.wow.api.annotation.Name(\"shard\")",
+            ),
+        )
+        val (_, ok) = compileModel("generate", context, renamed)
+        ok.exitCode.assert().withFailMessage { ok.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
+    }
 }

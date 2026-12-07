@@ -31,7 +31,9 @@ import me.ahoo.wow.api.naming.TypeNames
 internal fun KSClassDeclaration.toName(problems: MutableList<String>): String {
     val declared = declaredName(problems)
     val derived = TypeNames.aggregateName(simpleName.asString(), null)
-    ModelNameCheck.problem("aggregate ${simpleName.asString()}", declared, derived)?.let { problems += it }
+    val subject = "aggregate ${simpleName.asString()}"
+    ModelNameCheck.problem(subject, declared, derived)?.let { problems += it }
+    ModelNameCheck.reservedAggregateProblem(subject, declared, derived)?.let { problems += it }
     return declared ?: derived
 }
 

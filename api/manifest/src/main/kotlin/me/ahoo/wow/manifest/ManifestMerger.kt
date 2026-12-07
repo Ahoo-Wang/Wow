@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest
 
 import me.ahoo.wow.api.aggregate.AggregateIdLimits
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.api.naming.NameRules
 import me.ahoo.wow.api.result.FrameworkCodes
 
 /**
@@ -170,6 +171,9 @@ object ManifestMerger {
             add("subscription $it of context ${context.name} is declared twice in $source")
         }
         context.aggregates.forEach { aggregate ->
+            NameRules.reservedAggregateProblem(aggregate.name)?.let { problem ->
+                add("aggregate ${context.name}.${aggregate.name} of $source $problem")
+            }
             aggregate.queries.groupBy { it.model }.filterValues { it.size > 1 }.keys.forEach {
                 add("query model $it of aggregate ${context.name}.${aggregate.name} is declared twice in $source")
             }

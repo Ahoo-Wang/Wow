@@ -46,6 +46,19 @@ internal object ModelNameCheck {
         }
     }
 
+    /**
+     * The problem when an aggregate's name — its `@Name` [declared], else [derived] from its class — is reserved by
+     * the framework ([NameRules.reservedAggregateProblem]); null otherwise.
+     */
+    fun reservedAggregateProblem(what: String, declared: String?, derived: String): String? {
+        val problem = NameRules.reservedAggregateProblem(declared ?: derived) ?: return null
+        return if (declared != null) {
+            "@Name(\"$declared\") of $what $problem. Write another name."
+        } else {
+            "$what is named \"$derived\" after its class, which $problem. Give it another name with @Name."
+        }
+    }
+
     /** The problems of the names of an aggregate's [commands] and of the events of its [sourcing] functions. */
     fun problems(commands: List<CommandBinding>, sourcing: List<SourcingBinding>): List<String> =
         commands.mapNotNull { typeProblem("command", it.commandName, it.type) } +

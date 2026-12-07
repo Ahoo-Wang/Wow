@@ -183,6 +183,21 @@ class ManifestMergerTest {
         )
     }
 
+    @Test
+    fun `an aggregate named partition in any case should be refused at merge time`() {
+        listOf("partition", "Partition", "PARTITION").forEach { name ->
+            val aggregate = Manifests.cart().copyWith(name = name)
+            val fragment = Manifests.fragment(aggregates = listOf(aggregate))
+            val conflicts = assertThrows<ManifestConflictException> {
+                ManifestMerger.merge(listOf(ManifestFragment("a.json", fragment)))
+            }.conflicts
+            conflicts.assert().describedAs(name).containsExactly(
+                "aggregate shop.$name of a.json takes the reserved name \"partition\" " +
+                    "(used by the log's partition counters)",
+            )
+        }
+    }
+
     private fun conflictsOf(fragment: Manifest): List<String> = runCatching {
         ManifestMerger.merge(listOf(ManifestFragment("a.json", fragment)))
     }.exceptionOrNull()?.let { (it as ManifestConflictException).conflicts }.orEmpty()
