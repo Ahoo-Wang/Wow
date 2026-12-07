@@ -27,6 +27,7 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.replaying
+import me.ahoo.wow.runtime.snapshot.LogProgress
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageTimeoutException
@@ -110,6 +111,8 @@ class AccessWalking(
     private val time: TimeSource = TimeSource.Monotonic,
     /** Where the walks park the aggregates they cannot read; none: a failure of one stops the run. */
     val skips: MaintenanceSkips? = null,
+    /** Where each type's log group keeps its subscriptions' checkpoints; none: the walk stamps without waiting. */
+    progressOf: (AggregateType) -> LogProgress? = { null },
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
 
@@ -125,6 +128,9 @@ class AccessWalking(
 
     /** The other stores of each type's history ([target]): the indices of its streams. */
     private val targets = ConcurrentHashMap<AggregateType, MutableList<AccessStamps>>()
+
+    /** The writer-subscription checkpoint barrier each walk waits on before stamping. */
+    private val writers = AccessWalkWriters(progressOf)
 
     /** While no walk of a type is recorded: the head of a partition read before the last read found none. */
     private val unclaimed = ConcurrentHashMap<Pair<AggregateType, Int>, Long>()
@@ -165,11 +171,13 @@ class AccessWalking(
 
     /**
      * Adds [stamps], another store of [type]'s history (an index of its streams, which a sink writes and follows the
-     * changes of itself), to what [stampCurrent] stamps: a walk reaches what it wrote before.
+     * changes of itself), to what [stampCurrent] stamps: a walk reaches what it wrote before, and waits for its
+     * [subscription] to pass the walk's heads when named.
      */
-    fun target(type: AggregateType, stamps: AccessStamps) {
+    fun target(type: AggregateType, stamps: AccessStamps, subscription: String? = null) {
         if (type in models) {
             targets.computeIfAbsent(type) { CopyOnWriteArrayList() } += stamps
+            subscription?.let { writers.register(type, it) }
         }
     }
 
@@ -242,6 +250,9 @@ class AccessWalking(
             val walk = walked[type]?.takeIf { it.schema == schema && !it.completed } ?: continue
             if (deadline.hasPassedNow()) {
                 break
+            }
+            if (!writers.ready(type, walk)) {
+                continue
             }
             walking = walk(type, walk, deadline) || walking
         }
