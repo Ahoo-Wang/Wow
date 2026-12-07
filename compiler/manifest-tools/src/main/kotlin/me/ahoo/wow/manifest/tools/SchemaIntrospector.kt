@@ -14,10 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import com.fasterxml.classmate.ResolvedType
-import com.github.victools.jsonschema.generator.CustomDefinition
-import com.github.victools.jsonschema.generator.CustomDefinitionProviderV2
 import com.github.victools.jsonschema.generator.FieldScope
-import com.github.victools.jsonschema.generator.MemberScope
 import com.github.victools.jsonschema.generator.MethodScope
 import com.github.victools.jsonschema.generator.Option
 import com.github.victools.jsonschema.generator.OptionPreset
@@ -311,11 +308,10 @@ internal class SchemaIntrospector(
         marks: WriteOnlyMarks,
     ): SchemaGenerator {
         val builder = SchemaGeneratorConfigBuilder(mapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
-        val polymorphic = Polymorphic(schemaOverrides.keys)
         // A reference Wow's JSON writes as its referent is described as it, ahead of every other target.
         ReferenceTypes.applyTo(builder, overrides)
-        // A polymorphic type is [Polymorphic]'s, as a property and as a definition, ahead of the Jackson module's.
-        polymorphic.applyTo(builder)
+        // A polymorphic type is [PolymorphicTypes]'s, as a property and as a definition, ahead of the Jackson module's.
+        PolymorphicTypes.applyTo(builder, schemaOverrides.keys, WireFormats::classOf)
         // Ahead of the Jackson module's enumerations by their @JsonValue values, which would call one whose value is no
         // scalar a string ([SchemaOverrides.enums]).
         builder.forTypesInGeneral().withCustomDefinitionProvider(overrides.enums)
@@ -466,74 +462,6 @@ internal class SchemaIntrospector(
         fun classOf(type: ResolvedType): String =
             WireTypes.binaryName(type.erasedType) + type.typeParameters.let { parameters ->
                 if (parameters.isEmpty()) "" else parameters.joinToString(",", "(", ")") { BinaryNames.name(it) }
-            }
-    }
-
-    /**
-     * A polymorphic type (`@JsonTypeInfo`) as the generator writes it, the alternatives of the classes Wow's JSON writes
-     * its values as ([PolymorphicTypes]: those `@JsonSubTypes` lists, or a sealed type's subclasses), each with its
-     * discriminator (`anyOf`, `allOf` of one), and the `x-wow-class` of the base class, which the generator leaves out
-     * of a polymorphic node: a reader of the schema names the type that holds them all, a state view the base class on
-     * the api's class path.
-     */
-    private class Polymorphic(private val declared: Set<String>) : CustomDefinitionProviderV2 {
-        /**
-         * Whether Jackson writes [type] as one of its subtypes, it lists them or it is a sealed type of a type id, and
-         * the module declares no schema of it ([declared], the keys of `wow { schemaOverrides }`).
-         */
-        fun isPolymorphic(type: Class<*>): Boolean = type.name !in declared &&
-            (PolymorphicTypes.listsSubtypes(type) || PolymorphicTypes.sealedAlternatives(type) != null)
-
-        /** The type of [member] as its own target when it is polymorphic, so its definition is [Polymorphic]'s. */
-        fun declared(member: MemberScope<*, *>): List<ResolvedType>? =
-            listOf(member.type).takeIf { isPolymorphic(member.type.erasedType) }
-
-        /**
-         * Registers this with [builder], ahead of the Jackson module's own resolution: a polymorphic property is its
-         * type's definition, not alternatives the generator writes per property, which name no base class; and the
-         * definition is this, ahead of the module's subtype definitions, which would take a sealed type of a type id
-         * for a subtype of its own: its alternatives are this one's.
-         */
-        fun applyTo(builder: SchemaGeneratorConfigBuilder) {
-            builder.forFields().withTargetTypeOverridesResolver { declared(it) }
-            builder.forMethods().withTargetTypeOverridesResolver { declared(it) }
-            builder.forTypesInGeneral().withCustomDefinitionProvider(this)
-        }
-
-        override fun provideCustomSchemaDefinition(type: ResolvedType, context: SchemaGenerationContext): CustomDefinition? {
-            if (!isPolymorphic(type.erasedType)) {
-                return null
-            }
-            // A sealed type's subclasses are no subtypes the generator finds: its alternatives are written here, as it
-            // writes those of `@JsonSubTypes`, each subclass then given its discriminator by the Jackson module.
-            val alternatives = PolymorphicTypes.sealedAlternatives(type.erasedType)
-            val definition = if (alternatives == null) {
-                context.createStandardDefinition(type, this)
-            } else {
-                context.generatorConfig.createObjectNode().apply {
-                    putArray(if (alternatives.size == 1) "allOf" else "anyOf").apply {
-                        alternatives.forEach { add(context.createDefinitionReference(subtypeOf(type, it, context))) }
-                    }
-                }
-            }
-            definition.put(WireTypes.CLASS_KEYWORD, WireFormats.classOf(type))
-            return CustomDefinition(
-                definition,
-                CustomDefinition.DefinitionType.STANDARD,
-                CustomDefinition.AttributeInclusion.NO
-            )
-        }
-
-        /**
-         * The [subclass] of [type] with [type]'s arguments bound, as the Jackson module resolves a listed subtype: a
-         * `Result<Money>` is an `Ok<Money>`, not an `Ok<T>` erased; a subclass whose declaration fixes them, a
-         * `Failed : Result<Nothing>`, as it is declared.
-         */
-        private fun subtypeOf(type: ResolvedType, subclass: Class<*>, context: SchemaGenerationContext): ResolvedType =
-            try {
-                context.typeContext.resolveSubtype(type, subclass)
-            } catch (_: IllegalArgumentException) {
-                context.typeContext.resolve(subclass)
             }
     }
 
