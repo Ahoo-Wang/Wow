@@ -121,6 +121,7 @@ API 只是升级要保持兼容的三样东西之一。在同一个主版本内�
 | `me.ahoo.wow.spring.cloud.WowRegistrationMetadata` | class | `wow-spring-cloud` |
 | `me.ahoo.wow.spring.cloud.WowSpringCloudAutoConfiguration` | class | `wow-spring-cloud` |
 | `me.ahoo.wow.test.AggregateSpec.reserve` | fun | `wow-test` |
+| `me.ahoo.wow.test.routeCall` | fun | `wow-test` |
 
 ## SPI 声明 {#spi-declarations}
 

@@ -121,6 +121,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spring.cloud.WowRegistrationMetadata` | class | `wow-spring-cloud` |
 | `me.ahoo.wow.spring.cloud.WowSpringCloudAutoConfiguration` | class | `wow-spring-cloud` |
 | `me.ahoo.wow.test.AggregateSpec.reserve` | fun | `wow-test` |
+| `me.ahoo.wow.test.routeCall` | fun | `wow-test` |
 
 ## SPI declarations
 
