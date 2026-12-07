@@ -240,4 +240,34 @@ class InternalPortTest {
                 port.stop()
             }
         }
+
+    @Test
+    fun `a malformed internal body logs where decoding failed, never values from the body (#8115)`() {
+        val secret = "secret-12a4"
+        val handler = ClusterChannelHandler { ForwardReply.refused(Refusal.NOT_OWNER) }
+        val port = InternalPort.of(InternalPortSettings(port = 0, bindHost = "127.0.0.1"), internalRoutes(handler, {}))
+        val logger = org.slf4j.LoggerFactory.getLogger("me.ahoo.wow.http.internal") as ch.qos.logback.classic.Logger
+        val previousLevel = logger.level
+        val appender = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().apply { start() }
+        logger.level = ch.qos.logback.classic.Level.DEBUG
+        logger.addAppender(appender)
+        port.start()
+        try {
+            val client = InternalHttp.client()
+            val uri = URI.create("http://127.0.0.1:${port.boundPort}${InternalHttp.FORWARD_PATH}")
+            val answer = client.send(
+                HttpRequest.newBuilder(uri).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("""{"format":"$secret"}""")).build(),
+                HttpResponse.BodyHandlers.ofByteArray(),
+            )
+            ClusterCodec.decodeReply(answer.body()).refused.assert().isEqualTo(Refusal.MALFORMED)
+        } finally {
+            port.stop()
+            logger.detachAppender(appender)
+            logger.level = previousLevel
+        }
+        val logged = appender.list.single { it.formattedMessage.contains("Malformed body on") }
+        logged.formattedMessage.assert().contains("format").doesNotContain(secret)
+        logged.throwableProxy.assert().isNull()
+    }
 }

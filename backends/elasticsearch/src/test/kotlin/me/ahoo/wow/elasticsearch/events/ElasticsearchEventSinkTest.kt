@@ -170,6 +170,31 @@ class ElasticsearchEventSinkTest {
     }
 
     @Test
+    fun `a bulk error names Elasticsearch's error type, never its free-form reason preview (#8115)`() {
+        val secret = "secret-12a4"
+        val preview = "failed to parse field [pin] of type [long]. Preview of field's value: '$secret'"
+        val refusedItem = BulkResponseItem.of {
+            it.operationType(OperationType.Create).index(sink.index).id("6:tenant:o1@1").status(400)
+                .error(ErrorCause.of { cause -> cause.type("mapper_parsing_exception").reason(preview) })
+        }
+        answer(refusedItem)
+        val refused = org.junit.jupiter.api.assertThrows<StorageRefusedException> {
+            runBlocking { sink.write(listOf(record("o1", 1))) }
+        }
+        refused.message.assert().contains("mapper_parsing_exception").doesNotContain(secret, "Preview of field's value")
+
+        val conflictItem = BulkResponseItem.of {
+            it.operationType(OperationType.Update).index(sink.index).id("6:tenant:o1@1").status(409)
+                .error(ErrorCause.of { cause -> cause.type("version_conflict_engine_exception").reason(preview) })
+        }
+        answer(conflictItem)
+        val conflict = org.junit.jupiter.api.assertThrows<StorageUnavailableException> {
+            runBlocking { sink.stamp(type.ref("tenant", "o1"), mapOf("owner" to "u"), asOf = 2, from = 1, until = 2) }
+        }
+        conflict.message.assert().contains("version_conflict_engine_exception").doesNotContain(secret)
+    }
+
+    @Test
     fun `a record the cluster fails otherwise fails the write`() {
         answer(item("6:tenant:o1@1", 500, "exception"))
         assertThrownBy<IllegalStateException> { runBlocking { sink.write(listOf(record("o1", 1))) } }

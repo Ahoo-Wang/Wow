@@ -67,4 +67,37 @@ class ExactBsonTest {
         (streamed is IllegalArgumentException).assert().isEqualTo(tree is IllegalArgumentException)
         (streamed is JacksonException).assert().isEqualTo(tree is JacksonException)
     }
+
+    @org.junit.jupiter.api.Test
+    fun `exact decimal refusals name the field path, never the numeric value (#8115)`() {
+        val longDecimal = "1.234567890123456789012345678901234567890"
+        val longInt = "12345678901234567890123456789012345678"
+        val hugeExp = "1E+9999"
+        val clampedExp = "1E-6177"
+        val cases = listOf(
+            """{"decimal":$longDecimal}""" to ("Field 'decimal'" to longDecimal),
+            """{"nested":{"items":[{"amount":$longInt}]}}""" to ("Field 'nested.items[0].amount'" to longInt),
+            """{"nested":{"rate":$hugeExp}}""" to ("Field 'nested.rate'" to "9999"),
+            """{"tiny":$clampedExp}""" to ("Field 'tiny'" to "6177"),
+        )
+        cases.forEach { (json, expected) ->
+            val (pathLabel, secret) = expected
+            listOf(
+                runCatching { ExactBson.document(json) }.exceptionOrNull()!!,
+                runCatching { ExactBson.bson(json) }.exceptionOrNull()!!,
+            ).forEach { error ->
+                error.assert().isInstanceOf(IllegalArgumentException::class.java)
+                error.message.assert().contains(pathLabel).doesNotContain(secret)
+                val refusal = MongoFailures.refusalOf("the snapshot", error as Exception)!!
+                refusal.message.assert().contains(pathLabel).doesNotContain(secret)
+            }
+        }
+        // Empty path default ("A number"):
+        val bare = runCatching { ExactBson.decimal128(java.math.BigDecimal(longDecimal)) }.exceptionOrNull()!!
+        bare.message.assert().startsWith("A number has ").doesNotContain(longDecimal)
+        val bareExp = runCatching { ExactBson.decimal128(java.math.BigDecimal(hugeExp)) }.exceptionOrNull()!!
+        bareExp.message.assert().isEqualTo("A number is beyond what MongoDB stores exactly.")
+        val bareClamped = runCatching { ExactBson.decimal128(java.math.BigDecimal(clampedExp)) }.exceptionOrNull()!!
+        bareClamped.message.assert().isEqualTo("A number is beyond what MongoDB stores exactly.")
+    }
 }

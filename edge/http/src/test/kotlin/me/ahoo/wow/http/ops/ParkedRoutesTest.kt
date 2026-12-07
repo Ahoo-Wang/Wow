@@ -631,6 +631,32 @@ class ParkedRoutesTest {
         answer.headers.getFirst("Retry-After").assert().isEqualTo("1")
     }
 
+    @Test
+    fun `malformed parked request bodies never echo raw tokens in problem detail (#8115)`() {
+        val secret = "secret12a4"
+        val runtime = SubscriptionRuntime("group", log, InMemoryCheckpointStore(), ledger, listOf(failing), options)
+        val routes = parkedRoutes(ParkedOps.of(listOf(runtime)), cartManifest(), authorizer, headerCallers)
+        val client = WebTestClient.bindToRouterFunction(routes).build()
+        val badJson = client.post().uri("${OpsPaths.PARKED}/${OpsPaths.LIST}")
+            .headers {
+                it.set("X-User", "alice")
+                it.set("X-Tenant", TENANT)
+                it.set("Content-Type", "application/json")
+            }.bodyValue("""{$secret""").answer()
+        badJson.assertMalformed()
+        badJson.body!!["detail"].asString().assert().contains("The body is not JSON").doesNotContain(secret)
+
+        val nonString = client.post().uri("${OpsPaths.PARKED}/${OpsPaths.LIST}")
+            .headers {
+                it.set("X-User", "alice")
+                it.set("X-Tenant", TENANT)
+                it.set("Content-Type", "application/json")
+            }.bodyValue("""{"subscription":{"secret":"$secret"}}""").answer()
+        nonString.assertMalformed()
+        nonString.body!!["detail"].asString().assert().isEqualTo("subscription must be a string.")
+            .doesNotContain(secret)
+    }
+
     private fun Answer.assertMalformed() {
         status.assert().isEqualTo(400)
         body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)

@@ -374,6 +374,18 @@ class LedgerCommandsTest {
             .assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
         commands.execute(wire(Ledger.RETRY_PARKED, ClusterCodec.mapper.createObjectNode()))!!.code
             .assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        val secret = "secret-12a4"
+        val badBody = ClusterCodec.mapper.createObjectNode().apply {
+            put("subscription", NAME)
+            put("context", X1.type.context)
+            put("aggregate", X1.type.name)
+            put("tenantId", X1.tenantId)
+            put("id", X1.id)
+            put("failedAt", secret)
+        }
+        val badError = commands.execute(wire(Ledger.SKIP_PARKED, badBody))!!
+        badError.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        badError.message.assert().contains("failedAt").doesNotContain(secret)
         val blank = ClusterCodec.mapper.valueToTree<JsonNode>(
             RetryParked.of(NAME, X1.type.context, X1.type.name, X1.tenantId, " ")
         )

@@ -441,7 +441,7 @@ internal class QueryHandler(
     private fun problemOf(failure: Throwable, context: String?): Problem {
         // From a backend primitive through the core, or from a read of the log (the events model).
         if (failure is QueryStorageUnavailableException || failure is StorageUnavailableException) {
-            logger.warn(failure) { "A query failed: its storage is unavailable." }
+            logger.warn(failure.redacted()) { "A query failed: its storage is unavailable." }
             return statuses.problemOf(QueryErrors.STORAGE_UNAVAILABLE, QUERY_STORAGE_UNAVAILABLE, context)
         }
         if (failure !is QueryError) {
@@ -451,7 +451,12 @@ internal class QueryHandler(
             }
         }
         if (failure.errorCode == FrameworkCodes.QUERY_FAILED) {
-            logger.error(failure) { "A query failed: ${failure.message}" }
+            val cause = failure.cause
+            if (cause == null) {
+                logger.error { "A query failed: ${failure.message}" }
+            } else {
+                logger.error(cause.redacted()) { "A query failed: ${failure.message}" }
+            }
         }
         return statuses.problemOf(failure.errorCode, failure.message, context).copyWith(
             violations = failure.violations,
@@ -488,9 +493,23 @@ internal class QueryHandler(
         const val RESUMABLE: String = "resumable"
 
         private const val NOT_MODIFIED = 304
+        private const val MAX_REDACTED_CAUSES = 16
         private const val QUERY_STORAGE_UNAVAILABLE = "Query storage is unavailable; retry later."
         private const val NODE_STOPPING = "The node is stopping; stream from another node."
         private val logger = KotlinLogging.logger {}
+
+        /**
+         * A message-free copy of a backend failure's cause chain: keeps class names and stack traces while stripping
+         * driver text that may echo query filter operands (#8131).
+         */
+        private fun Throwable.redacted(depth: Int = 0): Throwable {
+            val next = cause?.takeIf { it !== this && depth < MAX_REDACTED_CAUSES }
+            return RedactedCause(javaClass.name, next?.redacted(depth + 1)).also { copy ->
+                copy.stackTrace = stackTrace
+            }
+        }
+
+        private class RedactedCause(type: String, cause: Throwable?) : RuntimeException(type, cause, false, true)
 
         /** The path of the query route of the dataset [name]: `/wow/dataset/{context}/{dataset}/query`. */
         fun datasetPath(name: AggregateType): String =

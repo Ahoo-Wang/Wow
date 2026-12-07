@@ -204,10 +204,16 @@ internal fun <S : Any> EventCodec.fitting(model: AggregateModel<S>, snapshot: Sn
     return try {
         decodeState(model, snapshot.state)
     } catch (failure: JacksonException) {
-        logger.warn(failure) { "The snapshot of ${snapshot.ref} does not decode; replaying its log." }
+        logger.warn {
+            "The snapshot of ${snapshot.ref} does not decode (${FailureReasons.DEFAULT.reasonOf(failure)}); " +
+                "replaying its log."
+        }
         null
     } catch (failure: IllegalArgumentException) {
-        logger.warn(failure) { "The snapshot of ${snapshot.ref} does not decode whole; replaying its log." }
+        logger.warn {
+            "The snapshot of ${snapshot.ref} does not decode whole (${FailureReasons.DEFAULT.reasonOf(failure)}); " +
+                "replaying its log."
+        }
         null
     }
 }

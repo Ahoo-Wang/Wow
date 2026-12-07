@@ -38,6 +38,7 @@ import me.ahoo.wow.http.problem.Problem
 import me.ahoo.wow.http.problem.ProblemException
 import me.ahoo.wow.http.problem.tooLargeProblem
 import me.ahoo.wow.kernel.CommandType
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.CommandAction
@@ -399,7 +400,7 @@ private class ParkedHandler(
         val node = try {
             HttpJson.mapper.readTree(bytes)
         } catch (malformed: JacksonException) {
-            throw badRequest("The body is not JSON: ${malformed.originalMessage}")
+            throw badRequest("The body is not JSON: ${FailureReasons.DEFAULT.reasonOf(malformed)}")
         }
         if (!node.isObject) {
             throw badRequest("The body is a JSON object.")
@@ -410,7 +411,7 @@ private class ParkedHandler(
     /** [body]'s member [name], a string; null when it has none. */
     private fun textOf(body: JsonNode, name: String): String? {
         val node = body.get(name)?.takeUnless { it.isNull } ?: return null
-        return node.takeIf { it.isString }?.asString() ?: throw badRequest("$name is a string: '$node'.")
+        return node.takeIf { it.isString }?.asString() ?: throw badRequest("$name must be a string.")
     }
 
     /** [body]'s member [name], which names the entry: `subscription`, `context`, `aggregate`, `tenantId` or `id`. */

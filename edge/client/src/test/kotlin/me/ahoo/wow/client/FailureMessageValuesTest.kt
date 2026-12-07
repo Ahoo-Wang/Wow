@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.problem.WowProblemException
@@ -138,6 +139,31 @@ class FailureMessageValuesTest {
         val failure = IOException("$SECRET reset")
         Exchange.entries.forEach { kind ->
             kind.unanswered(request, failure).detail.assert().describedAs("$kind").doesNotContain(SECRET)
+        }
+    }
+
+    @Test
+    fun `a 2xx answer that does not decode names Jackson's class, never body values (#8115)`() {
+        val peer = FakePeer()
+        try {
+            peer.reply(
+                Reply(200, mapOf("Content-Type" to "application/json"), """{"version":"$SECRET"}""".toByteArray()),
+            )
+            val client = WowClient.builder()
+                .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
+                .service("basket-service")
+                .contracts(contractOf(box, HttpCommandClientTest.DeliverItems::class.java))
+                .build()
+                .commands
+            val problem = runCatching {
+                runBlocking {
+                    client.wait(CommandRequest.to(box.ref("t", "b-1"), HttpCommandClientTest.DeliverItems(emptyList())))
+                }
+            }.exceptionOrNull() as WowProblemException
+            problem.message.assert().contains("MismatchedInputException").doesNotContain(SECRET)
+            FailureReasons.DEFAULT.reasonOf(problem).assert().doesNotContain(SECRET)
+        } finally {
+            peer.close()
         }
     }
 

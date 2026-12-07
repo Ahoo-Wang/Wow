@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.PartitionLineage
+import me.ahoo.wow.spi.log.notAppendedAfter
 
 /**
  * The log of a context whose aggregates are in several log groups, as its kernel and its readers by
@@ -35,8 +36,9 @@ import me.ahoo.wow.spi.log.PartitionLineage
  *
  * Every group has the context's partitions; an append of streams of several groups appends each group's streams to
  * its own log, and the outcomes come back in the order of the streams. A group's log that throws once another group's
- * share may have committed does not throw the call: its streams and those of the groups after it, which are not tried,
- * are [AppendOutcome.Unknown] ([EventLog.appendAll]).
+ * share may have committed does not throw the call: each aggregate's first untried stream in that group and in any
+ * later untried group is [AppendOutcome.Unknown], and any later stream of the same aggregate is the
+ * [AppendOutcome.Conflict] behind it ([notAppendedAfter], [EventLog.appendAll]).
  */
 internal class LogGroupRouter(
     private val default: EventLog,
@@ -71,8 +73,9 @@ internal class LogGroupRouter(
         var written = false
         var stopped: Exception? = null
         byLog.forEach { (log, indices) ->
-            val share = stopped?.let { failure -> indices.map { AppendOutcome.Unknown(failure) } } ?: try {
-                log.appendAll(indices.map { streams[it] })
+            val group = indices.map { streams[it] }
+            val share = stopped?.let { failure -> untriedOutcomes(group, failure) } ?: try {
+                log.appendAll(group)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (
@@ -81,12 +84,26 @@ internal class LogGroupRouter(
             ) {
                 if (!written) throw failure
                 stopped = failure
-                indices.map { AppendOutcome.Unknown(failure) }
+                untriedOutcomes(group, failure)
             }
             written = written || share.any { it is AppendOutcome.Committed || it is AppendOutcome.Unknown }
             share.forEachIndexed { at, outcome -> outcomes[indices[at]] = outcome }
         }
         return outcomes.map { checkNotNull(it) }
+    }
+
+    /**
+     * Untried outcomes for [share] after [failure]: each aggregate's first untried stream is [AppendOutcome.Unknown],
+     * and any later stream of the same aggregate is the [AppendOutcome.Conflict] behind it ([notAppendedAfter], #8112).
+     */
+    private fun untriedOutcomes(share: List<Append>, failure: Exception): List<AppendOutcome> {
+        val failed = HashMap<AggregateRef, AppendOutcome.Conflict>()
+        return share.map { append ->
+            val stream = append.stream
+            failed[stream.ref] ?: AppendOutcome.Unknown(failure).also {
+                failed[stream.ref] = notAppendedAfter(stream, it)
+            }
+        }
     }
 
     override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =

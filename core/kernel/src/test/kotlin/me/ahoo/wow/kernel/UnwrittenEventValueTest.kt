@@ -100,4 +100,28 @@ class UnwrittenEventValueTest {
         val reloaded = Kernel(log).replayed(model, ref, listOf(stream))!!.state as Box
         reloaded.tag.assert().isEqualTo("none")
     }
+
+    @Test
+    fun `an unreadable event exception names the path and expected type, never the event's value (#8115)`() {
+        data class PinChanged(val pin: Int)
+        val secret = "12a4-secret-pin"
+        val jackson = assertThrows<RuntimeException> {
+            me.ahoo.wow.spi.json.WowJson.mapper.readValue("""{"pin":"$secret"}""", PinChanged::class.java)
+        }
+        val ref = me.ahoo.wow.api.aggregate.AggregateType("probe", "box").ref("t", "b-1")
+        val fromJackson = UnreadableEventException(ref, 2, "probe.box.PinChanged", 1, jackson)
+        fromJackson.message.assert()
+            .contains("probe.box.PinChanged@1 does not read:", "pin", "int")
+            .doesNotContain(secret)
+        val fromValidation = UnreadableEventException(
+            ref,
+            2,
+            "probe.box.PinChanged",
+            1,
+            IllegalArgumentException("bad value $secret"),
+        )
+        fromValidation.message.assert()
+            .contains("IllegalArgumentException")
+            .doesNotContain(secret)
+    }
 }

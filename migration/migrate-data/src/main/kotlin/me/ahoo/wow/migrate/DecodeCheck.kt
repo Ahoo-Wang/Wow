@@ -20,6 +20,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.FailureReasons
+import me.ahoo.wow.kernel.UnreadableEventException
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.log.EventRecord
 import tools.jackson.core.JacksonException
@@ -202,12 +204,16 @@ internal class DecodeCheck(
 }
 
 /**
- * Why [failure] happened, on one line: its message's first line, and the path into the JSON where Jackson failed,
- * when it did; the failure's class when it has no message.
+ * Why [failure] happened, on one line: when Jackson failed to decode a document (directly or as a cause), described
+ * through [FailureReasons] (path and expected type, never a value from the event); otherwise its message's first line,
+ * or the failure's class when it has no message.
  */
 internal fun reasonOf(failure: Throwable): String {
-    val line = failure.message?.lineSequence()?.first() ?: failure.javaClass.name
-    val path = causesOf(failure).filterIsInstance<JacksonException>().firstOrNull()
-        ?.pathReference?.takeIf { it.isNotEmpty() }
-    return if (path == null) line else "$line (at $path)"
+    if (failure is UnreadableEventException) {
+        return checkNotNull(failure.message)
+    }
+    if (causesOf(failure).any { it is JacksonException }) {
+        return FailureReasons.DEFAULT.reasonOf(failure)
+    }
+    return failure.message?.lineSequence()?.first() ?: failure.javaClass.name
 }

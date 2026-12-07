@@ -54,7 +54,9 @@ sealed interface AccessPredicate {
             require(attribute.multiple == operator.multiple) {
                 "$operator compares ${if (operator.multiple) "several values" else "one value"}, not ${attribute.name}."
             }
-            require(values.isNotEmpty() == operator.compares) { "$operator of ${attribute.name} takes $values." }
+            require(values.isNotEmpty() == operator.compares) {
+                "$operator of ${attribute.name} takes ${if (operator.compares) "at least one value" else "no values"}."
+            }
         }
 
         override fun equals(other: Any?): Boolean =
@@ -64,7 +66,8 @@ sealed interface AccessPredicate {
 
         override fun hashCode(): Int = listOf(attribute, operator, values).hashCode()
 
-        override fun toString(): String = "${attribute.name} $operator $values"
+        // Values may come from caller claims: name the attribute, operator and value count alone (#8131).
+        override fun toString(): String = "${attribute.name} $operator (${values.size})"
     }
 
     /** Holds when [predicate] does not, for a present value (see [AccessPredicate]). */

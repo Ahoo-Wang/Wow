@@ -162,7 +162,9 @@ class ClickHouseDatasetStorageParsingTest {
             val refused = assertThrows<QuerySchemaValidationException> { subnormal.sqlLiteral() }
             refused.violation.assert().isInstanceOf(QueryViolation.StorageUnsupported::class.java)
             refused.violation!!.code.assert().isEqualTo(QueryErrorCodes.STORAGE_UNSUPPORTED)
-            refused.violation!!.message.assert().contains("subnormal double constant $subnormal")
+            refused.violation!!.message.assert()
+                .contains("a subnormal double constant")
+                .doesNotContain(subnormal.toString())
         }
         java.lang.Double.MIN_NORMAL.sqlLiteral().assert().startsWith("toFloat64(0.0000")
         0.0.sqlLiteral().assert().isEqualTo("toFloat64(0.0)")

@@ -178,7 +178,8 @@ class FailureClassificationTest {
         // A classifier matching the cause still matches.
         val unavailable = StorageUnavailableException("The store is unavailable; retry later.")
         classification.classify(unreadable(unavailable), null).assert().isEqualTo(FailureClass.SYSTEMIC)
-        unreadable(decoding).message.assert()
-            .isEqualTo("${cart("c-1")} v3: the event shop.cart.ItemsAdded@1 does not read: no kind")
+        unreadable(decoding).message.assert().isEqualTo(
+            "${cart("c-1")} v3: the event shop.cart.ItemsAdded@1 does not read: java.lang.IllegalArgumentException",
+        )
     }
 }

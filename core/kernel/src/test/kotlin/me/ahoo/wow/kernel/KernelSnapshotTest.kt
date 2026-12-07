@@ -219,11 +219,34 @@ class KernelSnapshotTest {
     @Test
     fun `a snapshot that does not decode is ignored`() = runTest {
         history()
-        snapshots.save(snapshots.load(ref)!!.copyWith(version = 4, state = """{"items": "not a map"}"""))
+        val secret = "secret-12a4"
+        snapshots.save(snapshots.load(ref)!!.copyWith(version = 4, state = """{"items": "$secret"}"""))
         log.streamsRead = 0
-        send(kernel, AddItem("apple", 10)).cart().items.assert().isEqualTo(mapOf("apple" to 14, "pear" to 6))
+        val logger = LoggerFactory.getLogger("me.ahoo.wow.kernel") as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            send(kernel, AddItem("apple", 10)).cart().items.assert().isEqualTo(mapOf("apple" to 14, "pear" to 6))
+            // Also cover IllegalArgumentException from incomplete/non-round-tripping snapshot state.
+            val unwhole = snapshots.load(ref)!!.copyWith(
+                version = 5,
+                state = """{"id":"cart-1","owner":"ahoo","items":{},"extra":"$secret"}""",
+            )
+            codec.fitting(cartModel, unwhole).assert().isNull()
+        } finally {
+            logger.detachAppender(appender)
+        }
         // Read with the snapshot (D268), the tail from version 4 comes before the snapshot is found not to fit.
         log.streamsRead.assert().isEqualTo(2 + 5)
+        val decodeWarnings = appender.list.filter {
+            it.level == Level.WARN && it.formattedMessage.contains("does not decode")
+        }
+        decodeWarnings.size.assert().isEqualTo(2)
+        decodeWarnings.forEach { event ->
+            event.formattedMessage.assert().doesNotContain(secret)
+            event.throwableProxy.assert().isNull()
+        }
+        decodeWarnings.first().formattedMessage.assert().contains("items")
     }
 
     @Test

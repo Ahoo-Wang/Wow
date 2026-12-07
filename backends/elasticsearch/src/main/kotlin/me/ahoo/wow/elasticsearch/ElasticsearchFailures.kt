@@ -111,13 +111,14 @@ internal object ElasticsearchFailures {
     }
 
     /**
-     * The failure of one item of a `_bulk` request, [what] it wrote, answered [status] with [reason]: a
+     * The failure of one item of a `_bulk` request, [what] it wrote, answered [status] with error [type] (never
+     * Elasticsearch's free-form `reason`, which for mapper errors carries a preview of the field's value): a
      * [StorageUnavailableException] when the cluster cannot take it now ([isTransient]), a
      * [StorageRefusedException] when Elasticsearch refused the document ([BAD_REQUEST]), else an
      * [IllegalStateException].
      */
-    fun itemFailure(status: Int, what: String, reason: String?): RuntimeException {
-        val message = "Elasticsearch answered $status for $what: $reason"
+    fun itemFailure(status: Int, what: String, type: String?): RuntimeException {
+        val message = "Elasticsearch answered $status for $what: $type"
         return when {
             status == TOO_MANY_REQUESTS -> StorageBusyException(message)
             isTransient(status) -> StorageUnavailableException(message)

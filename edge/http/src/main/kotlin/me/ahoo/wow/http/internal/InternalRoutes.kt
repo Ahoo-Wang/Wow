@@ -26,6 +26,7 @@ import me.ahoo.wow.http.HttpJson
 import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.http.problem.Problem
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ForwardCommand
@@ -201,7 +202,7 @@ private suspend fun <T : Any> ServerRequest.decode(decode: (ByteArray) -> T): T?
     return try {
         decode(bytes)
     } catch (malformed: JacksonException) {
-        logger.debug { "Malformed body on ${path()}: ${malformed.originalMessage}" }
+        logger.debug { "Malformed body on ${path()}: ${FailureReasons.DEFAULT.reasonOf(malformed)}" }
         null
     } catch (_: NullPointerException) {
         logger.debug { "A null body on ${path()}." }

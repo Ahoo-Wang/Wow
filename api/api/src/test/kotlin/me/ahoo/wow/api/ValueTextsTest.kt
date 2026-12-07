@@ -87,9 +87,13 @@ class ValueTextsTest {
         val snapshot = Snapshot.of(ref, 1, Scope.NONE, emptyMap(), false, null, 1, 2, Locker("l-1", secret))
         listOf(stream, snapshot, Positioned.of(snapshot, "p-1")).map { it.toString() }.forEach { it.holdsNoValue() }
         snapshot.toString().assert().contains("state=${Locker::class.java.name}")
-        // A dataset's or a dynamic query's row, any type, named by its class.
+        // A dataset's or a dynamic query's row, any type, named by its class; cursor token omitted (#8124).
         val row = mapOf("pin" to secret)
-        Positioned.of(row, "p-1").toString().assert().isEqualTo("Positioned(row=${row.javaClass.name}, position=p-1)")
+        Positioned.of(row, "secret-cursor-token").toString().assert()
+            .isEqualTo("Positioned(row=${row.javaClass.name}, position=19 chars)")
+            .doesNotContain("secret-cursor-token")
+        Positioned.of(row, null).toString().assert()
+            .isEqualTo("Positioned(row=${row.javaClass.name}, position=null)")
         // Equal by every member still: the text alone changed.
         val other = Locker("l-1", "4321")
         PublishedEvent.of("locked", 1, "{}").assert().isNotEqualTo(PublishedEvent.of("locked", 1, """{"pin":1}"""))

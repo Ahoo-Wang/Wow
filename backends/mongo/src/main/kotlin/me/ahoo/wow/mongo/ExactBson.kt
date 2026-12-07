@@ -83,20 +83,21 @@ internal object ExactBson {
     }
 
     /** The object [parser] is at the start of, through its end. */
-    private fun documentOf(parser: JsonParser): BsonDocument = BsonDocument().apply {
+    private fun documentOf(parser: JsonParser, path: String = ""): BsonDocument = BsonDocument().apply {
         while (parser.nextToken() == JsonToken.PROPERTY_NAME) {
             val name = parser.currentName()
             require(NUL !in name) { "The key ${name.replace(NUL, '?')} holds \\u0000, which a BSON key cannot." }
             parser.nextToken()
-            put(name, valueOf(parser))
+            put(name, valueOf(parser, child(path, name)))
         }
     }
 
-    private fun valueOf(parser: JsonParser): BsonValue = when (val token = parser.currentToken()) {
-        JsonToken.START_OBJECT -> documentOf(parser)
+    private fun valueOf(parser: JsonParser, path: String): BsonValue = when (val token = parser.currentToken()) {
+        JsonToken.START_OBJECT -> documentOf(parser, path)
         JsonToken.START_ARRAY -> BsonArray().apply {
+            var index = 0
             while (parser.nextToken() != JsonToken.END_ARRAY) {
-                add(valueOf(parser))
+                add(valueOf(parser, element(path, index++)))
             }
         }
 
@@ -104,35 +105,35 @@ internal object ExactBson {
         JsonToken.VALUE_TRUE -> BsonBoolean.TRUE
         JsonToken.VALUE_FALSE -> BsonBoolean.FALSE
         JsonToken.VALUE_NULL -> BsonNull.VALUE
-        JsonToken.VALUE_NUMBER_INT -> integerOf(parser)
-        JsonToken.VALUE_NUMBER_FLOAT -> BsonDecimal128(decimal128(parser.decimalValue))
+        JsonToken.VALUE_NUMBER_INT -> integerOf(parser, path)
+        JsonToken.VALUE_NUMBER_FLOAT -> BsonDecimal128(decimal128(parser.decimalValue, path))
         else -> throw IllegalArgumentException("A stored JSON document holds no $token.")
     }
 
     /** The integer [parser] is at: an int32 or an int64 as it fits, beyond int64 a Decimal128 of scale 0. */
-    private fun integerOf(parser: JsonParser): BsonValue = when (parser.numberType) {
+    private fun integerOf(parser: JsonParser, path: String): BsonValue = when (parser.numberType) {
         JsonParser.NumberType.INT -> BsonInt32(parser.intValue)
         JsonParser.NumberType.LONG -> BsonInt64(parser.longValue)
-        else -> BsonDecimal128(decimal128(BigDecimal(parser.bigIntegerValue)))
+        else -> BsonDecimal128(decimal128(BigDecimal(parser.bigIntegerValue), path))
     }
 
     /** The BSON [document] as JSON text, its decimals as written. */
     fun json(document: Document): String = mapper.writeValueAsString(node(document))
 
-    private fun document(node: ObjectNode): Document = Document().apply {
+    private fun document(node: ObjectNode, path: String = ""): Document = Document().apply {
         for ((name, value) in node.properties()) {
             // A BSON key is a C string: refused here, as a value, not by the driver as it writes.
             require(NUL !in name) { "The key ${name.replace(NUL, '?')} holds \\u0000, which a BSON key cannot." }
-            put(name, value(value))
+            put(name, value(value, child(path, name)))
         }
     }
 
-    private fun value(node: JsonNode): Any? = when {
-        node is ObjectNode -> document(node)
+    private fun value(node: JsonNode, path: String): Any? = when {
+        node is ObjectNode -> document(node, path)
         node is ArrayNode -> ArrayList<Any?>(node.size()).apply {
             // ArrayNode has a map member of its own, so iterate rather than map.
-            for (element in node) {
-                add(value(element))
+            for ((index, item) in node.withIndex()) {
+                add(value(item, element(path, index)))
             }
         }
 
@@ -141,23 +142,31 @@ internal object ExactBson {
         node.isNull -> null
         node.isInt -> node.intValue()
         node.isLong -> node.longValue()
-        node.isBigInteger -> decimal128(BigDecimal(node.bigIntegerValue()))
+        node.isBigInteger -> decimal128(BigDecimal(node.bigIntegerValue()), path)
         // What Wow's mapper reads besides the nodes above is a decimal.
-        else -> decimal128(node.decimalValue())
+        else -> decimal128(node.decimalValue(), path)
     }
 
-    /** [value] as a Decimal128 of the same digits and scale; refused when it has no such Decimal128. */
-    fun decimal128(value: BigDecimal): Decimal128 {
+    private fun child(path: String, name: String): String = if (path.isEmpty()) name else "$path.$name"
+
+    private fun element(path: String, index: Int): String = "$path[$index]"
+
+    /**
+     * [value] at [path] as a Decimal128 of the same digits and scale; refused when it has no such Decimal128, naming
+     * [path] and never [value].
+     */
+    fun decimal128(value: BigDecimal, path: String = ""): Decimal128 {
+        val subject = if (path.isEmpty()) "A number" else "Field '$path'"
         require(value.precision() <= DECIMAL128_DIGITS) {
-            "$value has ${value.precision()} significant digits; MongoDB stores at most $DECIMAL128_DIGITS exactly."
+            "$subject has ${value.precision()} significant digits; MongoDB stores at most $DECIMAL128_DIGITS exactly."
         }
         val decimal = try {
             Decimal128(value)
         } catch (e: NumberFormatException) {
-            throw IllegalArgumentException("$value is beyond what MongoDB stores exactly: ${e.message}", e)
+            throw IllegalArgumentException("$subject is beyond what MongoDB stores exactly.", e)
         }
         // Decimal128 clamps an exponent out of its range by padding or dropping zeros, which would change the scale.
-        require(decimal.bigDecimalValue() == value) { "$value is beyond what MongoDB stores exactly." }
+        require(decimal.bigDecimalValue() == value) { "$subject is beyond what MongoDB stores exactly." }
         return decimal
     }
 

@@ -39,7 +39,7 @@ object CallWires {
         val wire = try {
             WowJson.reader.readValue(bytes, CallWire::class.java)
         } catch (invalid: JacksonException) {
-            throw IllegalArgumentException("Wow-Call is not a call: ${invalid.originalMessage}", invalid)
+            throw IllegalArgumentException("Wow-Call is not a call (${invalid.javaClass.simpleName}).", invalid)
         }
         require(wire.format == CallWire.FORMAT) {
             "Wow-Call is of format ${wire.format}; this node reads format ${CallWire.FORMAT}."

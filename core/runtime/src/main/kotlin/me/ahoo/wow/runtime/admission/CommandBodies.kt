@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.JsonReadFailures
@@ -73,7 +74,8 @@ internal class CommandBodies(private val mapper: JsonMapper, private val unknown
             is CommandBody.Value -> try {
                 AdmissionLimits.holdsNul(CommandBodyJson.tree(body.command))
             } catch (failure: JacksonException) {
-                return "The command ${body.command.javaClass.name} is not written as JSON: ${failure.originalMessage}"
+                return "The command ${body.command.javaClass.name} is not written as JSON: " +
+                    FailureReasons.DEFAULT.reasonOf(failure)
             }
         }
         return if (nul) "The body writes \\u0000 in a string, which no store keeps." else null
@@ -81,7 +83,7 @@ internal class CommandBodies(private val mapper: JsonMapper, private val unknown
 
     /**
      * [body] read as [type], or why it does not decode to one: the property, by its path, and the reason in Wow's
-     * words, while Jackson's message, which can name the application's classes, goes to the log. A command object
+     * words, while the failure's path and expected type (never a value from the body) go to the log. A command object
      * ([CommandBody.Value]) is taken as it is when it is one.
      */
     fun decode(body: CommandBody, type: Class<*>): BodyRead = try {
@@ -91,7 +93,7 @@ internal class CommandBodies(private val mapper: JsonMapper, private val unknown
             is CommandBody.Value -> body.command.takeIf { type.isInstance(it) }
         }?.let(::Decoded) ?: Undecodable(emptyList())
     } catch (failure: JacksonException) {
-        logger.debug(failure) { "The body is not a ${type.name}: ${failure.originalMessage}" }
+        logger.debug { "The body is not a ${type.name}: ${FailureReasons.DEFAULT.reasonOf(failure)}" }
         Undecodable(listOfNotNull(violationOf(body, type, failure)))
     }
 

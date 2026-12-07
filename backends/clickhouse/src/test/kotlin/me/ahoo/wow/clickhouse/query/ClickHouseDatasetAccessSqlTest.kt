@@ -169,6 +169,17 @@ class ClickHouseDatasetAccessSqlTest {
             .message.assert().contains("[quantity]")
     }
 
+    @Test
+    fun `an unsupported access restriction operand names its type and never its value (#8131)`() {
+        val secret = java.math.BigDecimal("98765.4321")
+        assertThrows<QuerySchemaValidationException> {
+            sql(EqualFilter(QueryField("department"), secret))
+        }.message.assert().contains("BigDecimal").doesNotContain("98765.4321")
+        assertThrows<QuerySchemaValidationException> {
+            sql(EqualFilter(QueryField("department"), null))
+        }.message.assert().contains("[null]")
+    }
+
     private fun sql(
         predicate: FilterExpression,
         root: FilterExpression = MatchAllFilter,

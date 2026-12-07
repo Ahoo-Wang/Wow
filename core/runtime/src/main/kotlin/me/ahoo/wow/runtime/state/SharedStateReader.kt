@@ -20,6 +20,7 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -189,10 +190,16 @@ class SharedStateReader(
             view.schedules,
         )
     } catch (failure: IllegalArgumentException) {
-        logger.debug(failure) { "The view of ${model.type}@${view.version} does not decode whole; not using it." }
+        logger.debug {
+            "The view of ${model.type}@${view.version} does not decode whole " +
+                "(${FailureReasons.DEFAULT.reasonOf(failure)}); not using it."
+        }
         null
     } catch (failure: JacksonException) {
-        logger.debug(failure) { "The view of ${model.type}@${view.version} does not decode; not using it." }
+        logger.debug {
+            "The view of ${model.type}@${view.version} does not decode " +
+                "(${FailureReasons.DEFAULT.reasonOf(failure)}); not using it."
+        }
         null
     }
 

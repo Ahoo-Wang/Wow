@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.notAppendedAfter
 import me.ahoo.wow.spi.log.readSnapshotTailApart
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
@@ -44,16 +45,24 @@ class LogGroupRouterTest {
     private val grouped = InMemoryEventLog(PARTITIONS)
     private val router = LogGroupRouter(default, mapOf(invoices to grouped))
 
-    private fun stream(ref: AggregateRef, requestId: String = "${ref.id}-1", commitTime: Long = 1L) = EventStreamRecord(
-        ref = ref,
-        version = 1,
-        commandId = "command-$requestId",
-        requestId = requestId,
-        commandType = "${ref.type}.Act",
-        commitTime = commitTime,
-        events = listOf(EventRecord("${ref.type}.Acted", 1, "{}")),
-        scope = Scope.NONE,
-    )
+    private fun stream(
+        ref: AggregateRef,
+        requestId: String? = null,
+        commitTime: Long = 1L,
+        version: Int = 1,
+    ): EventStreamRecord {
+        val resolvedRequestId = requestId ?: "${ref.id}-$version"
+        return EventStreamRecord(
+            ref = ref,
+            version = version,
+            commandId = "command-$resolvedRequestId",
+            requestId = resolvedRequestId,
+            commandType = "${ref.type}.Act",
+            commitTime = commitTime,
+            events = listOf(EventRecord("${ref.type}.Acted", 1, "{}")),
+            scope = Scope.NONE,
+        )
+    }
 
     @Test
     fun `a hand-off reaches each group's log once`(): Unit = runBlocking {
@@ -141,6 +150,25 @@ class LogGroupRouterTest {
             afterUnknown.appendAll(shares).map { (it as AppendOutcome.Unknown).cause }.assert()
                 .containsExactly(timedOut, lost)
         }
+
+    @Test
+    fun `an aggregate's later untried stream in a failing or skipped group is a conflict behind its first (#8112)`():
+        Unit = runBlocking {
+        val lost = IllegalStateException("The pool timed out.")
+        val third = InMemoryEventLog(PARTITIONS)
+        val router = LogGroupRouter(default, mapOf(invoices to failing(lost), receipts to third))
+        val i1 = stream(invoices.ref("t", "i-1"), version = 1)
+        val i2 = stream(invoices.ref("t", "i-1"), version = 2)
+        val r1 = stream(receipts.ref("t", "r-1"), version = 1)
+        val r2 = stream(receipts.ref("t", "r-1"), version = 2)
+        val streams = listOf(stream(orders.ref("t", "o-1")), i1, i2, r1, r2)
+        val outcomes = router.appendAll(streams.map { Append.of(it) })
+        outcomes[0].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        (outcomes[1] as AppendOutcome.Unknown).cause.assert().isSameAs(lost)
+        outcomes[2].assert().isEqualTo(notAppendedAfter(i1, outcomes[1]))
+        (outcomes[3] as AppendOutcome.Unknown).cause.assert().isSameAs(lost)
+        outcomes[4].assert().isEqualTo(notAppendedAfter(r1, outcomes[3]))
+    }
 
     @Test
     fun `a group's log that fails while no other share may have committed is thrown, as is a cancellation`(): Unit =
