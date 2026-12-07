@@ -27,9 +27,9 @@ import java.lang.reflect.Method
  * method, a property's getter or its field) beside them, or the attributes and virtual properties of `@JsonAppend`,
  * which a writer supplies. Its schema allows additional properties of any value (`additionalProperties: true`),
  * whether or not it declares properties, where it says nothing yet of them: a value schema a map subclass's schema or a
- * declared one holds stays ([describe]). Wow reads a class's schema without it as closed (`ManifestSchemaReader` of
- * `wow-query`), which a masked read answers only the properties of, while JSON Schema reads it as it reads their
- * absence, so the compatibility gate sees no change.
+ * declared one holds stays ([describe]). Wow reads a class's schema without it as closed (`SensitiveSchemas.closes`,
+ * `ManifestSchemaReader` of `wow-query`, and [SchemaCompatibility]), so a class that stops being open breaks inputs
+ * and stored records, and one that becomes open breaks output readers.
  *
  * The property whose place the any-getter's entries take in what Wow's JSON writes ([WrittenProperties.anyGetterPlace]),
  * a key it never writes, is no property of the schema ([isAnyGetterPlace], #7761), and a query mark on it or on the
