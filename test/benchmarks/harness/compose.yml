@@ -5,7 +5,7 @@ name: wow-e2e-bench
 
 services:
   mongo:
-    image: mongo:7.0
+    image: mongo:8.0.38
     container_name: wow-e2e-bench-mongo
     # WiredTiger's cache: 2 GB unless bench.sh --mongo-cache-gb says. At 1 GB it ran 88-94% full with heavy eviction
     # under 100,000 accounts' traffic; a deployment sizes it to hold its indexes and hot documents.

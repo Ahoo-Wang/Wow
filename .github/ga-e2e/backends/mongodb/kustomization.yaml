@@ -8,7 +8,7 @@ resources:
   - shell.yaml
 images:
   - name: mongo
-    newTag: 7.0@sha256:c53852c00c23ca9f23fc39690350ffa9a80e3642fe8f96879726d8da0abe80a7
+    newTag: 8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
 patches:
   - target:
       kind: StatefulSet

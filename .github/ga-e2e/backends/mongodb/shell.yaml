@@ -11,7 +11,7 @@ metadata:
 spec:
   containers:
     - name: shell
-      image: mongo:7.0
+      image: mongo:8.0.38
       command: ["sleep", "infinity"]
       resources:
         requests:

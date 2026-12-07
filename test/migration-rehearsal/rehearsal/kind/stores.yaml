@@ -19,7 +19,7 @@ spec:
     spec:
       containers:
         - name: mongo
-          image: mongo:7.0
+          image: mongo:8.0.38
           args: ["mongod", "--bind_ip_all", "--wiredTigerCacheSizeGB", "1"]
           ports:
             - name: mongodb

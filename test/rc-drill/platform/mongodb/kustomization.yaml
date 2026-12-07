@@ -12,7 +12,7 @@ resources:
   - shell.yaml
 images:
   - name: mongo
-    newTag: 7.0@sha256:c53852c00c23ca9f23fc39690350ffa9a80e3642fe8f96879726d8da0abe80a7
+    newTag: 8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
 configMapGenerator:
   - name: mongodb-init-users
     files:
@@ -54,7 +54,7 @@ patches:
         path: /spec/template/spec/initContainers
         value:
           - name: keyfile
-            image: mongo:7.0
+            image: mongo:8.0.38
             command: ["sh", "-c", "cp /keyfile-secret/keyfile /keyfile/keyfile && chown 999:999 /keyfile/keyfile && chmod 400 /keyfile/keyfile"]
             volumeMounts:
               - name: keyfile-secret
