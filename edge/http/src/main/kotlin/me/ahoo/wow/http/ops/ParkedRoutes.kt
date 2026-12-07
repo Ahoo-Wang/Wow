@@ -240,7 +240,8 @@ private class ParkedHandler(
     }
 
     suspend fun get(request: ServerRequest): ServerResponse {
-        val (subscription, ref) = authorized(request, body(request), OpsPaths.READ)
+        val caller = authenticate(request)
+        val (subscription, ref) = authorized(caller, body(request), OpsPaths.READ)
         return ok(viewOf(ops.get(subscription, ref) ?: throw notParked(subscription, ref)))
     }
 
@@ -267,8 +268,9 @@ private class ParkedHandler(
         command: String,
         action: suspend (SubscriptionId, AggregateRef, Long?) -> ParkedOps.Outcome,
     ): ServerResponse {
+        val caller = authenticate(request)
         val body = body(request)
-        val (subscription, ref) = authorized(request, body, command)
+        val (subscription, ref) = authorized(caller, body, command)
         val failedAt = failedAtOf(body)
         val outcome = action(subscription, ref, failedAt)
         if (outcome == ParkedOps.Outcome.NOT_PARKED) {
@@ -286,8 +288,9 @@ private class ParkedHandler(
     }
 
     suspend fun markRecoverable(request: ServerRequest): ServerResponse {
+        val caller = authenticate(request)
         val body = body(request)
-        val (subscription, ref) = authorized(request, body, OpsCommands.MARK_RECOVERABLE)
+        val (subscription, ref) = authorized(caller, body, OpsCommands.MARK_RECOVERABLE)
         val failedAt = failedAtOf(body)
         val view = ops.markRecoverable(subscription, ref, recoverableOf(body), failedAt)
             ?: throw missed(subscription, ref, failedAt)
@@ -321,8 +324,9 @@ private class ParkedHandler(
     }
 
     suspend fun applyRetrySpec(request: ServerRequest): ServerResponse {
+        val caller = authenticate(request)
         val body = body(request)
-        val (subscription, ref) = authorized(request, body, OpsCommands.APPLY_RETRY_SPEC)
+        val (subscription, ref) = authorized(caller, body, OpsCommands.APPLY_RETRY_SPEC)
         val current = ops.get(subscription, ref)?.spec ?: throw notParked(subscription, ref)
         val failedAt = failedAtOf(body)
         val view = ops.applyRetrySpec(subscription, ref, specOf(body, current), failedAt)
@@ -352,13 +356,12 @@ private class ParkedHandler(
         return caller
     }
 
-    /** The entry [body] names, once [command] on its aggregate is authorized for [request]'s caller. */
+    /** The entry [body] names, once [command] on its aggregate is authorized for [caller]. */
     private suspend fun authorized(
-        request: ServerRequest,
+        caller: Caller,
         body: JsonNode,
         command: String,
     ): Pair<SubscriptionId, AggregateRef> {
-        val caller = authenticate(request)
         val target = target(body, caller)
         authorize(caller, command, target.second)
         return target
@@ -395,7 +398,7 @@ private class ParkedHandler(
     private fun Caller.sees(ref: AggregateRef): Boolean = TenantPolicy.reaches(this, ref.tenantId)
 
     private suspend fun body(request: ServerRequest): JsonNode {
-        Negotiation.checkJsonBody(request, "The body")
+        Negotiation.checkJsonBody(request, "The body", typeRequired = true)
         val bytes = request.awaitBytesOrNull()?.takeIf { it.isNotEmpty() } ?: return EMPTY
         val node = try {
             HttpJson.mapper.readTree(bytes)

@@ -657,6 +657,26 @@ class ParkedRoutesTest {
             .doesNotContain(secret)
     }
 
+    @Test
+    fun `unauthenticated parked routes should refuse with 401 before checking content type or parsing body`() {
+        val client = client(other)
+        listOf(
+            OpsPaths.LIST,
+            OpsPaths.ENTRY,
+            OpsPaths.RETRY,
+            OpsPaths.SKIP,
+            OpsPaths.MARK_RECOVERABLE,
+            OpsPaths.APPLY_RETRY_SPEC,
+        ).forEach { action ->
+            val path = "${OpsPaths.PARKED}/$action"
+            client.post(path, "{not-json", user = null, json = false).status.assert().isEqualTo(401)
+            client.post(path, "{not-json", user = null, untyped = true).status.assert().isEqualTo(401)
+            client.post(path, "{not-json", user = null, json = true).status.assert().isEqualTo(401)
+        }
+        // Authenticated empty-body POST without Content-Type is still refused with 415 to require CORS preflight.
+        client.post("${OpsPaths.PARKED}/${OpsPaths.LIST}", body = null, untyped = true).status.assert().isEqualTo(415)
+    }
+
     private fun Answer.assertMalformed() {
         status.assert().isEqualTo(400)
         body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
