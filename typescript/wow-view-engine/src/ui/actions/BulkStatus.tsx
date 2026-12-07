@@ -231,7 +231,7 @@ function one(
       'info',
       outcome.done === undefined
         ? messages.label('label.bulk.one-done', { record })
-        : sayWith(outcome.done, { count: 1, record }),
+        : sayWith(outcome.done, { count: 1, record }, { single: true }),
     ];
   }
   if (failed.length > 0)

@@ -288,7 +288,18 @@ export interface MessageFormatters {
 const PLURAL_FORMS = ['zero', 'one', 'two', 'few', 'many'] as const;
 
 /** A host's words with numbers and words put into them; see `useSayWith`. */
-export type SayWith = (value: string, params?: Issue['params']) => string;
+export type SayWith = (
+  value: string,
+  params?: Issue['params'],
+  options?: {
+    /**
+     * Prefer `<key>-one` when the catalogue defines it, regardless of whether
+     * `Intl.PluralRules` has a `one` category for the active locale (for
+     * one-record sentences that name `{record}` in every language).
+     */
+    single?: boolean;
+  },
+) => string;
 
 /**
  * How a host's words with numbers and words in them are said here — a
@@ -307,7 +318,7 @@ export function useSayWith(messages?: ViewMessages, locale?: string): SayWith {
   const start = useContext(StartingWordsContext);
   return useMemo(() => {
     const said = sayIn(merged, start);
-    return (value, params) => {
+    return (value, params, options) => {
       const key = textKeyOf(value);
       if (key === null)
         return said(formatMessage({ value }, 'value', params, language));
@@ -320,7 +331,11 @@ export function useSayWith(messages?: ViewMessages, locale?: string): SayWith {
         const found = lookup(`${key}-${form}`);
         if (found !== undefined) catalogue[`${key}-${form}`] = found;
       }
-      return said(formatMessage(catalogue, key, params, language));
+      const chosen =
+        options?.single && catalogue[`${key}-one`] !== undefined
+          ? `${key}-one`
+          : key;
+      return said(formatMessage(catalogue, chosen, params, language));
     };
   }, [merged, language, start]);
 }

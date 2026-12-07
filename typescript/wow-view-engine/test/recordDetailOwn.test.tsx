@@ -75,12 +75,15 @@ function retry(
 
 async function workbench(
   declared: RecordActions,
-  { zh = false }: { zh?: boolean } = {},
+  {
+    zh = false,
+    words = WORDS,
+  }: { zh?: boolean; words?: Record<string, string> } = {},
 ) {
   const harness = setup();
   render(
     <MessagesProvider
-      messages={zh ? { ...zhCN, ...WORDS } : WORDS}
+      messages={zh ? { ...zhCN, ...words } : words}
       {...(zh ? { locale: 'zh-CN' } : {})}
     >
       <DataWorkbench
@@ -146,18 +149,59 @@ describe('the detail’s command line', () => {
   });
 
   it('is not said under the next record where the wording has no one form to name the record by', async () => {
-    // zh has no `one` plural: the line reads 「1 …」, which under another
+    // Without a `-one` form, the line reads 「1 …」, which under another
     // record would say that record was sent.
-    await workbench(actions([retry()]), { zh: true });
+    await workbench(actions([retry()]), {
+      zh: true,
+      words: {
+        'orders.retry': '重试',
+        'orders.sent': '{count} 项已发往仓库',
+      },
+    });
     const panel = await opened('o-1');
-    await userEvent.click(within(panel).getByRole('button', { name: 'Retry' }));
+    await userEvent.click(within(panel).getByRole('button', { name: '重试' }));
     await waitFor(() =>
-      expect(lineIn(panel)?.textContent).toContain('1 sent to the warehouse'),
+      expect(lineIn(panel)?.textContent).toContain('1 项已发往仓库'),
     );
 
     await step(panel, 'j', 'o-2');
 
     expect(lineIn(panel)).toBeNull();
+  });
+
+  it('names the record in zh-CN when a one-record form is given, including in the spoken outcome (#8106)', async () => {
+    const sent = deferred<void>();
+    await workbench(actions([retry(() => sent.promise)]), {
+      zh: true,
+      words: {
+        'orders.retry': '重试',
+        'orders.sent': '{count} 项已发往仓库',
+        'orders.sent-one': '{record} 已发往仓库',
+      },
+    });
+    const panel = await opened('o-1');
+    await userEvent.click(within(panel).getByRole('button', { name: '重试' }));
+    await waitFor(() =>
+      expect(lineIn(panel)?.getAttribute('data-state')).toBe('running'),
+    );
+
+    // Step to record B while record A's command is still in flight; when A's
+    // command settles, the spoken voice must name o-1 rather than 「1 项…」.
+    await step(panel, 'j', 'o-2');
+    await act(async () => {
+      sent.resolve();
+      await sent.promise;
+    });
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-slot="record-announcement"]')
+          ?.textContent,
+      ).toContain('重试 · o-1 已发往仓库'),
+    );
+    expect(lineIn(panel)).toBeNull();
+
+    await step(panel, 'k', 'o-1');
+    expect(lineIn(panel)?.textContent).toContain('重试 · o-1 已发往仓库');
   });
 
   it('is the whole command’s line under every record of its selection, and under no other', async () => {
