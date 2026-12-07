@@ -27,6 +27,8 @@ import me.ahoo.wow.query.backend.aggregate
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
+import me.ahoo.wow.query.resolve.MAX_OPERAND_INTEGER_DIGITS
+import me.ahoo.wow.query.resolve.MAX_OPERAND_SCALE
 import me.ahoo.wow.query.schema.QueryModel
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -102,6 +104,34 @@ class CursorPositionsTest {
         assertThrownBy<IllegalArgumentException> { codec.decode("[1]".toByteArray(), 2) }
         assertThrownBy<IllegalArgumentException> { codec.decode("[{}]".toByteArray(), 1) }
         assertThrownBy<IllegalArgumentException> { codec.decode("{}".toByteArray(), 1) }
+    }
+
+    @Test
+    fun `the exact codec refuses cursor numbers whose digits exceed stored limits`() {
+        val codec = CursorPositionCodec.EXACT
+        // Values at the bounds round-trip cleanly.
+        val atScale = BigDecimal.ONE.movePointLeft(MAX_OPERAND_SCALE)
+        val atInt = BigDecimal.valueOf(1L, -(MAX_OPERAND_INTEGER_DIGITS - 1))
+        codec.decode(codec.encode(CursorPosition(listOf(atScale, atInt))), 2).values.assert()
+            .containsExactly(atScale, atInt)
+        // Huge exponents and out-of-range scales are rejected as invalid cursors before reaching any store.
+        listOf(
+            "[1e-${MAX_OPERAND_SCALE + 1}]",
+            "[1e$MAX_OPERAND_INTEGER_DIGITS]",
+            "[1e-500000000]",
+            "[1e500000000]",
+            "[1e2147483647]",
+            "[1234567890e2147483640]",
+        ).forEach { raw ->
+            assertThrownBy<IllegalArgumentException> { codec.decode(raw.toByteArray(), 1) }
+            val prefix = Base64.getUrlDecoder().decode(
+                CursorTokens.encode(CursorPosition(listOf(1)), aggregate, schema, sort, codec),
+            ).copyOf(17)
+            val forged = Base64.getUrlEncoder().withoutPadding().encodeToString(prefix + raw.toByteArray())
+            assertThrows<QueryRequestException> {
+                CursorTokens.decode(forged, aggregate, schema, sort, codec)
+            }.code.assert().isEqualTo(QueryErrorCodes.INVALID_CURSOR)
+        }
     }
 
     @Test
