@@ -78,7 +78,11 @@ internal class WrittenModel(val root: WrittenNode, val objects: List<WrittenNode
          * share one walk of each through [WrittenModels].
          */
         fun of(root: Class<*>, writer: JsonMapper = StateJson.mapper, reader: JsonMapper = writer): WrittenModel =
-            WrittenModelWalk(writer, reader).model(writer.constructType(root))
+            of(writer.constructType(root), writer, reader)
+
+        /** The model of [root], a type with its arguments bound (`Box<Knock>`), as [of] walks a class. */
+        fun of(root: JavaType, writer: JsonMapper, reader: JsonMapper): WrittenModel =
+            WrittenModelWalk(writer, reader).model(root)
     }
 }
 
@@ -93,10 +97,14 @@ internal class WrittenModels {
 
     /** [root]'s model as [writer] writes it and [reader] reads it, walked once in this run. */
     fun of(root: Class<*>, writer: JsonMapper = StateJson.mapper, reader: JsonMapper = writer): WrittenModel =
+        of(writer.constructType(root), writer, reader)
+
+    /** [root]'s model, a type with its arguments bound, walked once in this run. */
+    fun of(root: JavaType, writer: JsonMapper, reader: JsonMapper): WrittenModel =
         models.computeIfAbsent(Walked(root, writer, reader)) { WrittenModel.of(root, writer, reader) }
 
     /** A root and its mappers; `JsonMapper` keeps `Object`'s equality, so its mappers are equal as the same instances. */
-    private data class Walked(val root: Class<*>, val writer: JsonMapper, val reader: JsonMapper)
+    private data class Walked(val root: JavaType, val writer: JsonMapper, val reader: JsonMapper)
 }
 
 /** A node of what Wow's JSON writes, of its [type]. */
@@ -105,8 +113,9 @@ internal sealed interface WrittenNode {
 
     /**
      * A bean written as an object of its [properties], those written and those only read, in the order the writer
-     * writes them, the read ones last. [open] says what it writes beside its properties; [anySetter] whether it reads
-     * names it has no property of; [readsProperties] whether its reader reads it property by property (false for a
+     * writes them, the read ones last. [open] says what it writes beside its properties; [anySetter] the class whose
+     * `@JsonAnySetter` reads the names it has no property of (the class its reader reads, or that class's builder; null
+     * for none); [readsProperties] whether its reader reads it property by property (false for a
      * deserializer, a converter or a delegating creator of its own, which reads it whole); [shapes] the shapes its
      * writer's or reader's state shows that no node kind tells: an object identity, a filter, an array shape, a
      * managed reference's back side.
@@ -115,7 +124,7 @@ internal sealed interface WrittenNode {
         override val type: JavaType,
         val properties: List<Property>,
         val open: Open?,
-        val anySetter: Boolean,
+        val anySetter: Class<*>?,
         val readsProperties: Boolean,
         val shapes: Set<Shape>,
     ) : WrittenNode {
@@ -125,21 +134,25 @@ internal sealed interface WrittenNode {
 
     /**
      * A property of an [Object]: the [name] it is written under (read under, when it is not written), Jackson's
-     * [internalName] of it, the class [declaring] the member that writes it (that reads it, when none writes it), and
-     * the [node] of its value. [written] whether the writer writes it, [read] how the reader reads it (null for not at
-     * all) and [required] whether the reader requires it; [suppressed] the values it is not written for; [unwrapped]
-     * the prefix and suffix its `@JsonUnwrapped` gives, when it is unwrapped, its [node] then the object written in its
-     * owner's place under the names written there ([WrittenModel.writtenOf] places them), or, for a value only read,
-     * read there (a write-only one, which nothing places); [ownSerializer] the class
-     * of the serializer it is written by when that is not the one its value's type has (a property's `@JsonSerialize` or `@JsonFormat`, a module's choice);
-     * [sensitive] whether it carries `@Sensitive`, itself, through an annotation class or on its value's class;
-     * [writeOnlyMark] whether a member Jackson holds for it says `WRITE_ONLY`; [shapes] the shapes its writer's or
-     * reader's state shows: a rename, an inclusion, an access, a view, a managed reference.
+     * [internalName] of it, the class [declaring] the member that writes it (that reads it, when none writes it), the
+     * class [reading] the reader's member that reads it (an unwrapped constructor parameter's constructor; null for
+     * none: not read, read as an unwrapped value no member of the reader reads, or a custom `ValueInstantiator` creator
+     * property with no backing member), and the [node] of its value.
+     * [written] whether the writer writes it, [read] how the reader reads it (null for not at all) and [required]
+     * whether the reader requires it; [suppressed] the values it is not written for; [unwrapped] the prefix and suffix
+     * its `@JsonUnwrapped` gives, when it is unwrapped, its [node] then the object written in its owner's place under
+     * the names written there ([WrittenModel.writtenOf] places them), or, for a value only read, read there (a
+     * write-only one, which nothing places); [ownSerializer] the class of the serializer it is written by when that is
+     * not the one its value's type has (a property's `@JsonSerialize` or `@JsonFormat`, a module's choice); [sensitive]
+     * whether it carries `@Sensitive`, itself, through an annotation class or on its value's class; [writeOnlyMark]
+     * whether a member Jackson holds for it says `WRITE_ONLY`; [shapes] the shapes its writer's or reader's state
+     * shows: a rename, an inclusion, an access, a view, a managed reference.
      */
     data class Property(
         val name: String,
         val internalName: String,
         val declaring: Class<*>?,
+        val reading: Class<*>?,
         val node: WrittenNode,
         val written: Boolean,
         val read: Read?,
@@ -215,14 +228,17 @@ internal sealed interface WrittenNode {
 
     /**
      * A polymorphic value: its [typeId] (null for a sealed type with none, written as its subclass without an id) and
-     * the [branches] a value is written as; [readAs] where its one branch is the class the reader reads an abstract type
-     * as (`@JsonDeserialize(as = …)`), which no type id names: the writer writes each value as its own class, which may
+     * the [branches] a value is written as; [listed] the subtypes the property holding it lists itself (`@JsonSubTypes`
+     * on the property, of its value or of its container's elements or values), whose leaves are among the branches
+     * beside its type's own; [readAs] where its one branch is the class the reader reads an abstract type as
+     * (`@JsonDeserialize(as = …)`), which no type id names: the writer writes each value as its own class, which may
      * be another, so the branch says what the reader reads and needs, not what every value writes.
      */
     data class Union(
         override val type: JavaType,
         val typeId: TypeId?,
         val branches: List<Branch>,
+        val listed: List<Class<*>> = emptyList(),
         val readAs: Boolean = false,
     ) : WrittenNode
 

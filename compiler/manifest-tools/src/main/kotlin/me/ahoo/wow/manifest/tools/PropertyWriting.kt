@@ -49,7 +49,8 @@ internal fun isWrittenWhole(writing: SerializationContext, accessor: AnnotatedMe
 
 /**
  * Whether [reading]'s reader reads a value of [type] that the property [member] sets by a deserializer or converter of
- * the property's own, or each element of its container by the property's `contentUsing` or content converter.
+ * the property's own, or a container's element or a reference's content by the property's `contentUsing` or content
+ * converter.
  */
 internal fun isReadWhole(reading: DeserializationContext, member: AnnotatedMember?, type: JavaType): Boolean =
     member != null && attempt {
@@ -60,7 +61,7 @@ internal fun isReadWhole(reading: DeserializationContext, member: AnnotatedMembe
             ?: (
                 introspector.findContentDeserializer(config, member)
                     ?: introspector.findDeserializationContentConverter(config, member)
-                )?.takeIf { type.isContainerType }
+                )?.takeIf { type.isContainerType || type.isReferenceType }
     } != null
 
 /**
