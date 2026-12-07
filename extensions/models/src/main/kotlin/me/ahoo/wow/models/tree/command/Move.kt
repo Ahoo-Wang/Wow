@@ -26,6 +26,7 @@ import me.ahoo.wow.api.annotation.Summary
 interface Move<E : Moved> {
     val codes: List<String>
 
+    /** The event of this move: its [Moved.codes] must equal this command's [codes] in the same order. */
     fun toEvent(): E
 }
 

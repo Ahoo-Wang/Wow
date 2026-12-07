@@ -56,10 +56,15 @@ abstract class TreeState<F : CopySortIdFlat<F>, C : Created, U : Updated, D : De
         children.removeIf { it.code == event.code }
     }
 
+    /**
+     * Reorders the children named by [event] to match its list. Stored events from before [Tree.onMove]'s full-list
+     * check may name an unknown or duplicate code: any code not currently in [children] is skipped so historical
+     * streams replay without throwing.
+     */
     @OnSourcing
     open fun onMoved(event: M) {
-        val moved = event.codes.mapIndexed { index, code ->
-            val flat = children.first { it.code == code }
+        val moved = event.codes.mapIndexedNotNull { index, code ->
+            val flat = children.firstOrNull { it.code == code } ?: return@mapIndexedNotNull null
             children.remove(flat)
             flat.withSortId(sortId = index)
         }

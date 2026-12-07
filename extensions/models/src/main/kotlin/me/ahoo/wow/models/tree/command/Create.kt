@@ -35,7 +35,7 @@ import me.ahoo.wow.models.tree.Flat
 interface Create<E : Created> : NameCapable {
     val parentCode: String
 
-    /** The event of the node created with [code] at [sortId]. */
+    /** The event of the node created with [code] at [sortId]: it must keep both [code] and [sortId] as given. */
     fun toEvent(code: String, sortId: Int): E
 }
 
