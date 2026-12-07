@@ -174,18 +174,39 @@ abstract class FailureLedgerSpec {
 
     @Test
     fun `a subscription's parked aggregates are listed in pages, in aggregate order`(): Unit = runBlocking {
-        val refs = listOf(ref("b"), ref("a", tenant = "u2"), ref("a"), ref("c"), ref("a", tenant = "u1"))
+        // Park the supplementary-plane id (U+1F600) before U+FF21: by code point U+FF21 precedes U+1F600, whereas
+        // UTF-16 code units put the surrogate pair first.
+        val refs = listOf(
+            ref("b"),
+            ref("a", tenant = "u2"),
+            ref("a"),
+            ref("c"),
+            ref("a", tenant = "u1"),
+            ref("\uD83D\uDE00", tenant = "u2"),
+            ref("\uFF21", tenant = "u2"),
+        )
         refs.forEach { ledger.park(entry(it, 1)) }
         ledger.park(entry(ref("z"), 1, subscription = another))
-        val expected = listOf(ref("a"), ref("b"), ref("c"), ref("a", tenant = "u1"), ref("a", tenant = "u2"))
+        val expected = listOf(
+            ref("a"),
+            ref("b"),
+            ref("c"),
+            ref("a", tenant = "u1"),
+            ref("a", tenant = "u2"),
+            ref("\uFF21", tenant = "u2"),
+            ref("\uD83D\uDE00", tenant = "u2"),
+        )
         val first = ledger.list(subscription, limit = 2)
         first.map { it.ref }.assert().isEqualTo(expected.take(2))
         val second = ledger.list(subscription, after = first.last().ref, limit = 2)
         second.map { it.ref }.assert().isEqualTo(expected.subList(2, 4))
         val third = ledger.list(subscription, after = second.last().ref, limit = 2)
-        third.map { it.ref }.assert().isEqualTo(expected.drop(4))
-        ledger.list(subscription, after = third.last().ref, limit = 2).assert().isEmpty()
+        third.map { it.ref }.assert().isEqualTo(expected.subList(4, 6))
+        val fourth = ledger.list(subscription, after = third.last().ref, limit = 2)
+        fourth.map { it.ref }.assert().isEqualTo(expected.drop(6))
+        ledger.list(subscription, after = fourth.last().ref, limit = 2).assert().isEmpty()
         ledger.list(subscription).map { it.ref }.assert().isEqualTo(expected)
+        ledger.due(subscription, listOf(0), ParkedAggregate.NEVER).map { it.ref }.assert().isEqualTo(expected)
         ledger.list(SubscriptionId(CONTEXT, "${subscription.name}-none")).assert().isEmpty()
     }
 
