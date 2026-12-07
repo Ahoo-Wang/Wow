@@ -131,7 +131,8 @@ object PostgresQueryIndexes {
         tieBreakers: List<String>,
         predicate: (key: String) -> String,
     ): List<PostgresQueryIndex> = plan.indexes.map { index ->
-        val name = PostgresIdentifiers.limited(base + "_" + index.name)
+        val name = PostgresIdentifiers.limited(base + "_" + PostgresIdentifiers.part(index.name))
+        val quoted = quoteIdentifier(name)
         val many = index.keys.singleOrNull()?.takeIf { it.cardinality == QueryCardinality.MANY }
         val (columns, first) = if (many != null) {
             val node = expressions.node(many.physicalField)
@@ -150,7 +151,7 @@ object PostgresQueryIndexes {
         PostgresQueryIndex(
             name,
             table,
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS \"$name\" ON $table $columns WHERE ${predicate(first)}",
+            "CREATE INDEX CONCURRENTLY IF NOT EXISTS $quoted ON $table $columns WHERE ${predicate(first)}",
         )
     }
 
@@ -207,11 +208,12 @@ object PostgresQueryIndexes {
                     if (validity(connection, table, listOf(index))[index.name] != true) {
                         log.info("Creating the query index {} on {}.", index.name, table)
                         PostgresSchema.boundSessionLockWaits(connection, wait) {
+                            val quoted = quoteIdentifier(index.name)
                             connection.createStatement().use { statement ->
-                                statement.execute("DROP INDEX CONCURRENTLY IF EXISTS \"${index.name}\"")
+                                statement.execute("DROP INDEX CONCURRENTLY IF EXISTS $quoted")
                                 statement.execute(index.ddl)
                                 // A node stopped before this leaves no fingerprint: the next start rebuilds the index.
-                                statement.execute("COMMENT ON INDEX \"${index.name}\" IS '${index.fingerprint}'")
+                                statement.execute("COMMENT ON INDEX $quoted IS '${index.fingerprint}'")
                             }
                         }
                     }
@@ -251,4 +253,7 @@ object PostgresQueryIndexes {
             }
         }
     }
+
+    /** Quotes [identifier] for PostgreSQL DDL, doubling any embedded double quotes. */
+    internal fun quoteIdentifier(identifier: String): String = "\"${identifier.replace("\"", "\"\"")}\""
 }

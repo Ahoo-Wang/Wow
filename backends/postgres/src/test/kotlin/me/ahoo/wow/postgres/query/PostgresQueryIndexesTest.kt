@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.postgres.query
 
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
@@ -34,6 +36,11 @@ import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.spi.Ddl
 import org.junit.jupiter.api.Test
+import java.sql.Connection
+import java.sql.PreparedStatement
+import java.sql.ResultSet
+import java.sql.Statement
+import javax.sql.DataSource
 
 class PostgresQueryIndexesTest {
     private val schema = QueryTestSchemas.SCHEMA
@@ -187,5 +194,47 @@ class PostgresQueryIndexesTest {
     fun `the options default to managing the indexes`() {
         PostgresQueryOptions().indexDdl.assert().isEqualTo(Ddl.AUTO)
         assertThrownBy<IllegalArgumentException> { PostgresQueryOptions(fetchSize = 0) }
+    }
+
+    @Test
+    fun `index names are normalized through PostgresIdentifiers part and quoted safely (#8343)`() {
+        val index = PostgresQueryIndexes.plan(
+            "shop",
+            "order",
+            QueryIndexPlan.of(schema, listOf(QueryIndexDeclaration("Access_SharedWith", listOf("state.name")))),
+        ).single()
+        index.name.assert().isEqualTo("wow_snapshot__shop__order_access_sharedwith")
+        index.ddl.assert().contains("IF NOT EXISTS \"wow_snapshot__shop__order_access_sharedwith\"")
+        PostgresQueryIndexes.quoteIdentifier("ix\"quoted").assert().isEqualTo("\"ix\"\"quoted\"")
+
+        val executedSql = mutableListOf<String>()
+        val emptyRows = mockk<ResultSet>(relaxed = true) { every { next() } returns false }
+        val lockRows = mockk<ResultSet>(relaxed = true) {
+            every { next() } returns true
+            every { getBoolean(1) } returns true
+        }
+        val validityQuery = mockk<PreparedStatement>(relaxed = true) { every { executeQuery() } returns emptyRows }
+        val lockQuery = mockk<PreparedStatement>(relaxed = true) { every { executeQuery() } returns lockRows }
+        val ddlStatement = mockk<Statement>(relaxed = true) {
+            every { execute(any()) } answers {
+                executedSql += firstArg<String>()
+                false
+            }
+        }
+        val connection = mockk<Connection>(relaxed = true) {
+            every { autoCommit } returns true
+            every { prepareStatement(match { it.contains("pg_index") }) } returns validityQuery
+            every {
+                prepareStatement(match { it.contains("pg_try_advisory_lock") || it.contains("pg_advisory_unlock") })
+            } returns lockQuery
+            every { createStatement() } returns ddlStatement
+        }
+        val dataSource = mockk<DataSource> { every { this@mockk.connection } returns connection }
+
+        val custom = PostgresQueryIndex("ix\"quoted", index.table, index.ddl)
+        PostgresQueryIndexes.manage(dataSource, Ddl.AUTO, listOf(custom))
+
+        executedSql.assert().contains("DROP INDEX CONCURRENTLY IF EXISTS \"ix\"\"quoted\"")
+        executedSql.assert().contains("COMMENT ON INDEX \"ix\"\"quoted\" IS '${custom.fingerprint}'")
     }
 }
