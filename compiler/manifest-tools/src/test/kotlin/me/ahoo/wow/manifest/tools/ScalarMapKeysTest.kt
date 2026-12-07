@@ -108,6 +108,8 @@ class ScalarMapKeysTest {
         }.hasMessageContaining("keys a map by java.lang.Number", "key serializer")
 
         MapKeys.isText(MapKeyGenericJsonValue::class.java).assert().isFalse()
+        MapKeys.isText(JavaCode::class.java).assert().isTrue()
+        MapKeys.isText(JavaCardValue::class.java).assert().isFalse()
     }
 
     @Test

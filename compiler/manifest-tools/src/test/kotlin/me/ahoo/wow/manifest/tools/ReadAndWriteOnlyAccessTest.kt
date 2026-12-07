@@ -13,12 +13,19 @@
 
 package me.ahoo.wow.manifest.tools
 
+import com.fasterxml.classmate.ResolvedType
+import com.fasterxml.classmate.members.ResolvedField
 import com.fasterxml.jackson.annotation.JacksonAnnotationsInside
 import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY
 import com.fasterxml.jackson.annotation.JsonProperty.Access.READ_WRITE
 import com.fasterxml.jackson.annotation.JsonProperty.Access.WRITE_ONLY
+import com.github.victools.jsonschema.generator.MemberScope
+import com.github.victools.jsonschema.generator.OptionPreset
+import com.github.victools.jsonschema.generator.SchemaGeneratorConfigBuilder
+import com.github.victools.jsonschema.generator.SchemaVersion
+import com.github.victools.jsonschema.generator.impl.TypeContextFactory
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.defOf
@@ -26,6 +33,8 @@ import me.ahoo.wow.manifest.tools.SchemaIntrospectorFixtures.stateFragment
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
+import java.lang.reflect.Field
+import java.util.function.Predicate
 
 @JacksonAnnotationsInside
 @JsonProperty(access = READ_ONLY)
@@ -70,6 +79,14 @@ class AccessJvmNameSplitWriteOnly(val sku: String) {
 class AccessJvmNameSplitIgnoredWriteOnly(val sku: String) {
     @get:JvmName("getPin")
     @get:JsonIgnore
+    @set:JvmName("setPin")
+    @field:JsonProperty(access = WRITE_ONLY)
+    var secret: String = ""
+}
+
+class AccessJvmNameSplitWriteOnlyGetter(val sku: String) {
+    @get:JvmName("getPin")
+    @get:JsonProperty(access = WRITE_ONLY)
     @set:JvmName("setPin")
     @field:JsonProperty(access = WRITE_ONLY)
     var secret: String = ""
@@ -169,6 +186,10 @@ class ReadAndWriteOnlyAccessTest {
         ignoredSplit["writeOnly"].assert().isEqualTo(true)
         ignoredSplit.containsKey("readOnly").assert().isFalse()
 
+        val writeOnlySplit = propertySchema(AccessJvmNameSplitWriteOnlyGetter::class.java, "secret")
+        writeOnlySplit["writeOnly"].assert().isEqualTo(true)
+        writeOnlySplit.containsKey("readOnly").assert().isFalse()
+
         assertThrownBy<IllegalStateException> {
             SchemaIntrospector(javaClass.classLoader).complete(stateFragment(AccessInternalWriteOnly::class.java))
         }.hasMessageContaining(
@@ -197,5 +218,53 @@ class ReadAndWriteOnlyAccessTest {
             "${AccessComputedWriteOnlyCreator::class.java.name}.pin",
             "parameter 1 of the constructor",
         )
+    }
+
+    @Test
+    fun `JacksonNames getWriteOnlyCheck ignores non-computed methods and non-field non-method members`() {
+        val marks = WriteOnlyMarks()
+        val anyGetters = AnyGetterValues(QueryFieldKeywords(emptySet()), SchemaOverrides(emptyMap(), WowJson.mapper))
+        val jacksonNames = JacksonNames(anyGetters, marks)
+        SchemaGeneratorConfigBuilder(WowJson.mapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
+            .with(jacksonNames)
+            .build()
+        val writeOnlyCheck = JacksonNames::class.java
+            .getDeclaredMethod("getWriteOnlyCheck", MemberScope::class.java)
+            .apply { isAccessible = true }
+
+        val context = TypeContextFactory.createDefaultTypeContext()
+        val type = context.resolve(AccessComputedWriteOnlySetter::class.java)
+        val members = context.resolveWithMembers(type)
+        val details = MemberScope.DeclarationDetails(type, members)
+        val setterMethod = members.memberMethods.first { it.name == "setPin" }
+        val methodScope = context.createMethodScope(setterMethod, details)
+        writeOnlyCheck.invoke(jacksonNames, methodScope).assert().isEqualTo(false)
+
+        val field = members.memberFields.first { it.name == "sku" }
+        val customMember = object : MemberScope<ResolvedField, Field>(field, details, null, context) {
+            override fun withOverriddenType(overriddenType: ResolvedType): MemberScope<ResolvedField, Field> = this
+
+            override fun withOverriddenName(overriddenName: String?): MemberScope<ResolvedField, Field> = this
+
+            override fun doGetSchemaPropertyName(): String = field.name
+
+            override fun <A : Annotation> getAnnotationConsideringFieldAndGetter(
+                annotationClass: Class<A>,
+                metaAnnotationPredicate: Predicate<Annotation>,
+            ): A? = null
+
+            override fun <A : Annotation> getContainerItemAnnotation(
+                annotationClass: Class<A>,
+                metaAnnotationPredicate: Predicate<Annotation>,
+            ): A? = null
+
+            override fun <A : Annotation> getContainerItemAnnotationConsideringFieldAndGetter(
+                annotationClass: Class<A>,
+                metaAnnotationPredicate: Predicate<Annotation>,
+            ): A? = null
+
+            override fun isFakeContainerItemScope(): Boolean = false
+        }
+        writeOnlyCheck.invoke(jacksonNames, customMember).assert().isEqualTo(false)
     }
 }
