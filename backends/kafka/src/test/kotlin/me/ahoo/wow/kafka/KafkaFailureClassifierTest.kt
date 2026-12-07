@@ -1,0 +1,169 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.kafka
+
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.subscription.FailureClass
+import me.ahoo.wow.spi.subscription.FailureClassifier
+import me.ahoo.wow.spi.transport.TransportUnavailableException
+import org.apache.kafka.clients.admin.Admin
+import org.apache.kafka.clients.admin.Config
+import org.apache.kafka.clients.admin.DescribeConfigsResult
+import org.apache.kafka.clients.admin.DescribeTopicsResult
+import org.apache.kafka.clients.admin.TopicDescription
+import org.apache.kafka.clients.consumer.Consumer
+import org.apache.kafka.common.KafkaFuture
+import org.apache.kafka.common.Node
+import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.TopicPartitionInfo
+import org.apache.kafka.common.config.ConfigResource
+import org.apache.kafka.common.errors.DisconnectException
+import org.apache.kafka.common.errors.InvalidTopicException
+import org.apache.kafka.common.errors.RecordTooLargeException
+import org.apache.kafka.common.errors.SaslAuthenticationException
+import org.apache.kafka.common.errors.TimeoutException
+import org.apache.kafka.common.errors.TopicAuthorizationException
+import org.apache.kafka.common.internals.KafkaFutureImpl
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.time.Duration
+import java.util.ServiceLoader
+import kotlin.time.Duration.Companion.milliseconds
+
+/**
+ * Verifies [KafkaFailureClassifier] SPI registration and [KafkaFailures.translate] coverage across consumer paths and
+ * [KafkaTopicAdmin.durability] `describeConfigs` (#8345).
+ */
+class KafkaFailureClassifierTest {
+    @Test
+    fun `KafkaFailureClassifier is registered via ServiceLoader and classifies Kafka failures`() {
+        val loaded = ServiceLoader.load(FailureClassifier::class.java).toList()
+        val classifier = loaded.filterIsInstance<KafkaFailureClassifier>().single()
+
+        classifier.classify(DisconnectException("gone")).assert().isEqualTo(FailureClass.SYSTEMIC)
+        classifier.classify(TimeoutException("timed out")).assert().isEqualTo(FailureClass.SYSTEMIC)
+        classifier.classify(SaslAuthenticationException("bad auth")).assert().isEqualTo(FailureClass.SYSTEMIC)
+        classifier.classify(TopicAuthorizationException("denied")).assert().isEqualTo(FailureClass.SYSTEMIC)
+        classifier.classify(RecordTooLargeException("too large")).assert().isEqualTo(FailureClass.UNRECOVERABLE)
+        classifier.classify(InvalidTopicException("bad topic")).assert().isEqualTo(FailureClass.UNRECOVERABLE)
+        classifier.classify(IllegalStateException("other")).assert().isNull()
+    }
+
+    @Test
+    fun `consumer metadata, bounded poll, readAt, and shared tail translate Kafka failures`(): Unit = runBlocking {
+        val disconnect = DisconnectException("broker down")
+        val authFailure = SaslAuthenticationException("bad credentials")
+        val target = TopicPartition("orders", 0)
+
+        // 1. Metadata path (partitions)
+        val metadataConsumer = mockk<Consumer<String, ByteArray>>(relaxed = true) {
+            every { partitionsFor("orders") } throws disconnect
+        }
+        KafkaPartitionedSource({ metadataConsumer }, 50.milliseconds, Dispatchers.Unconfined).use { source ->
+            val error = assertThrows<TransportUnavailableException> { source.partitions("orders") }
+            error.cause.assert().isSameAs(disconnect)
+        }
+
+        // 2. Bounded poll path
+        val pollConsumer = mockk<Consumer<String, ByteArray>>(relaxed = true) {
+            every { beginningOffsets(listOf(target)) } returns mapOf(target to 0L)
+            every { endOffsets(listOf(target)) } returns mapOf(target to 5L)
+            every { poll(any<Duration>()) } throws authFailure
+        }
+        KafkaPartitionedSource({ pollConsumer }, 50.milliseconds, Dispatchers.Unconfined).use { source ->
+            val error = assertThrows<TransportUnavailableException> { source.read("orders", 0, 0L, 5L).toList() }
+            error.cause.assert().isSameAs(authFailure)
+        }
+
+        // 3. readAt path
+        val readAtConsumer = mockk<Consumer<String, ByteArray>>(relaxed = true) {
+            every { beginningOffsets(listOf(target)) } throws disconnect
+        }
+        KafkaPartitionedSource({ readAtConsumer }, 50.milliseconds, Dispatchers.Unconfined).use { source ->
+            val error = assertThrows<TransportUnavailableException> { source.readAt("orders", 0, listOf(1L)) }
+            error.cause.assert().isSameAs(disconnect)
+        }
+
+        // 4. SharedTopicConsumer path (unbounded read)
+        val sharedConsumer = mockk<Consumer<String, ByteArray>>(relaxed = true) {
+            every { beginningOffsets(any()) } throws authFailure
+            every { poll(any<Duration>()) } throws authFailure
+        }
+        KafkaPartitionedSource({ sharedConsumer }, 50.milliseconds, Dispatchers.Default).use { source ->
+            val error = assertThrows<TransportUnavailableException> { source.read("orders", 0, 0L).toList() }
+            error.message.assert().contains("SaslAuthenticationException")
+        }
+    }
+
+    @Test
+    fun `KafkaTopicAdmin durability translates ExecutionException from describeConfigs`(): Unit = runBlocking {
+        val node = Node(1, "localhost", 9092)
+        val description = TopicDescription(
+            "orders",
+            false,
+            listOf(TopicPartitionInfo(0, node, listOf(node), listOf(node))),
+        )
+        val topicFuture = KafkaFuture.completedFuture(description)
+        val describeTopicsResult = mockk<DescribeTopicsResult> {
+            every { topicNameValues() } returns mapOf("orders" to topicFuture)
+        }
+        val authError = TopicAuthorizationException("cannot describe configs")
+        val failedConfigs = KafkaFutureImpl<Map<ConfigResource, Config>>().apply {
+            completeExceptionally(authError)
+        }
+        val describeConfigsResult = mockk<DescribeConfigsResult> {
+            every { all() } returns failedConfigs
+        }
+        val admin = mockk<Admin>(relaxed = true) {
+            every { describeTopics(setOf("orders")) } returns describeTopicsResult
+            every { describeConfigs(any()) } returns describeConfigsResult
+        }
+
+        val topicAdmin = KafkaTopicAdmin(admin, dispatcher = Dispatchers.Unconfined)
+        val error = assertThrows<TransportUnavailableException> { topicAdmin.durability(setOf("orders")) }
+        error.cause.assert().isSameAs(authError)
+
+        // ExecutionException with null cause falls back to translating the ExecutionException itself.
+        val nullCauseExec = java.util.concurrent.ExecutionException(null)
+        val nullCauseFuture = mockk<KafkaFuture<Map<ConfigResource, Config>>> {
+            every { get() } throws nullCauseExec
+        }
+        every { admin.describeConfigs(any()) } returns mockk {
+            every { all() } returns nullCauseFuture
+        }
+        val rethrown = assertThrows<java.util.concurrent.ExecutionException> { topicAdmin.durability(setOf("orders")) }
+        (rethrown as Throwable).assert().isSameAs(nullCauseExec)
+
+        // Successful describeConfigs and unknown topic (empty resources) paths.
+        val resource = ConfigResource(ConfigResource.Type.TOPIC, "orders")
+        val okConfigs = mockk<DescribeConfigsResult> {
+            every { all() } returns KafkaFuture.completedFuture(mapOf(resource to Config(emptyList())))
+        }
+        every { admin.describeConfigs(any()) } returns okConfigs
+        topicAdmin.durability(setOf("orders"))["orders"]!!.replicationFactor.assert().isEqualTo(1)
+
+        val unknownFuture = KafkaFutureImpl<TopicDescription>().apply {
+            completeExceptionally(org.apache.kafka.common.errors.UnknownTopicOrPartitionException("missing"))
+        }
+        every { admin.describeTopics(setOf("missing")) } returns mockk {
+            every { topicNameValues() } returns mapOf("missing" to unknownFuture)
+        }
+        topicAdmin.durability(setOf("missing")).assert().isEmpty()
+    }
+}

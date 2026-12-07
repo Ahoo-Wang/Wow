@@ -149,14 +149,15 @@ internal class PostgresCheckpointTable(
     private fun <T> transaction(block: (Connection) -> T): T = dataSource.connection.use { connection ->
         val autoCommit = connection.autoCommit
         connection.autoCommit = false
-        try {
+        val result = try {
             block(connection).also { connection.commit() }
         } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
-            connection.rollback()
+            runCatching { connection.rollback() }.exceptionOrNull()?.let(failure::addSuppressed)
+            runCatching { connection.autoCommit = autoCommit }.exceptionOrNull()?.let(failure::addSuppressed)
             throw failure
-        } finally {
-            connection.autoCommit = autoCommit
         }
+        connection.autoCommit = autoCommit
+        result
     }
 
     companion object {

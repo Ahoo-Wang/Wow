@@ -29,6 +29,9 @@ import me.ahoo.wow.spi.json.query.SnapshotFields
 class QueryIndexDeclaration @InternalWowApi constructor(val name: String, val keys: List<String>) {
     init {
         require(name.isNotEmpty()) { "An index needs a name." }
+        require(NAME_PATTERN.matches(name)) {
+            "Index name [$name] must contain only ASCII letters, digits, and underscores ([A-Za-z0-9_]+)."
+        }
         require(keys.isNotEmpty()) { "Index [$name] needs at least one key." }
     }
 
@@ -88,3 +91,6 @@ class QueryIndexDeclaration @InternalWowApi constructor(val name: String, val ke
 
     private fun valueFields(): List<Any?> = listOf(name, keys)
 }
+
+/** Valid characters for an index declaration name: ASCII letters, digits, and underscores. */
+private val NAME_PATTERN = Regex("[A-Za-z0-9_]+")

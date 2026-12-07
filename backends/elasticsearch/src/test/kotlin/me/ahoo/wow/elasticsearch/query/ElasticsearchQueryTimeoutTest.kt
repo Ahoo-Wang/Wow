@@ -1,0 +1,390 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.elasticsearch.query
+
+import co.elastic.clients.elasticsearch.ElasticsearchAsyncClient
+import co.elastic.clients.elasticsearch._types.ElasticsearchException
+import co.elastic.clients.elasticsearch._types.ErrorResponse
+import co.elastic.clients.elasticsearch._types.FieldValue
+import co.elastic.clients.elasticsearch._types.SortOrder
+import co.elastic.clients.elasticsearch._types.aggregations.Aggregate
+import co.elastic.clients.elasticsearch._types.aggregations.CompositeAggregationSource
+import co.elastic.clients.elasticsearch._types.aggregations.CompositeBucket
+import co.elastic.clients.elasticsearch._types.query_dsl.Query
+import co.elastic.clients.elasticsearch.core.ClosePointInTimeRequest
+import co.elastic.clients.elasticsearch.core.ClosePointInTimeResponse
+import co.elastic.clients.elasticsearch.core.CountRequest
+import co.elastic.clients.elasticsearch.core.CountResponse
+import co.elastic.clients.elasticsearch.core.OpenPointInTimeRequest
+import co.elastic.clients.elasticsearch.core.OpenPointInTimeResponse
+import co.elastic.clients.elasticsearch.core.SearchRequest
+import co.elastic.clients.elasticsearch.core.SearchResponse
+import co.elastic.clients.elasticsearch.core.search.TotalHitsRelation
+import co.elastic.clients.util.NamedValue
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.AggregationMetric
+import me.ahoo.wow.api.query.AggregationQuery
+import me.ahoo.wow.api.query.CountQuery
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationElement
+import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationMetric
+import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationPager
+import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationPlan
+import me.ahoo.wow.elasticsearch.query.aggregation.GROUP_AGGREGATION
+import me.ahoo.wow.elasticsearch.query.aggregation.ROOT_AGGREGATION
+import me.ahoo.wow.elasticsearch.query.aggregation.filterAggregationName
+import me.ahoo.wow.elasticsearch.query.aggregation.nestedAggregationName
+import me.ahoo.wow.query.admission.QueryAdmission
+import me.ahoo.wow.query.backend.GroupWindow
+import me.ahoo.wow.query.backend.PageWindow
+import me.ahoo.wow.spi.StorageTimeoutException
+import me.ahoo.wow.spi.StorageUnavailableException
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import tools.jackson.databind.node.ObjectNode
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.time.Duration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeoutException
+
+/**
+ * Verifies [ElasticsearchQueryBackend] propagates [me.ahoo.wow.query.admission.AdmittedQuery.timeout] to all search,
+ * count, aggregate, and PIT pagination requests, and maps server `timedOut()` and transport-level timeouts to
+ * [StorageTimeoutException] (#8329).
+ */
+internal class ElasticsearchQueryTimeoutTest {
+    private val documents = object : ElasticsearchQueryDocuments {
+        override val tieBreakers = listOf("aggregateId")
+        override val storeFields = emptyList<String>()
+        override fun record(source: ObjectNode): ObjectNode = source
+    }
+
+    private fun emptySearchResponse(timedOut: Boolean = false, pitId: String? = null): SearchResponse<ObjectNode> =
+        SearchResponse.of { response ->
+            response.took(0).timedOut(timedOut)
+                .shards { it.total(1).successful(1).failed(0) }
+                .hits { it.hits(emptyList()).total { total -> total.value(5).relation(TotalHitsRelation.Eq) } }
+                .apply { pitId?.let(::pitId) }
+        }
+
+    private fun summaryAggResponse(timedOut: Boolean = false): SearchResponse<Map<*, *>> =
+        SearchResponse.of { response ->
+            response.took(0).timedOut(timedOut)
+                .shards { it.total(1).successful(1).failed(0) }
+                .hits { it.hits(emptyList()) }
+                .aggregations(
+                    ROOT_AGGREGATION,
+                    Aggregate.of { agg -> agg.filter { it.docCount(3L) } },
+                )
+        }
+
+    private fun mockClient(
+        captured: MutableList<SearchRequest>,
+        searchResponse: () -> CompletableFuture<SearchResponse<ObjectNode>> = {
+            CompletableFuture.completedFuture(emptySearchResponse())
+        },
+        aggResponse: () -> CompletableFuture<SearchResponse<Map<*, *>>> = {
+            CompletableFuture.completedFuture(summaryAggResponse())
+        },
+        countResponse: () -> CompletableFuture<CountResponse> = {
+            CompletableFuture.completedFuture(
+                CountResponse.of { it.count(7L).shards { s -> s.total(1).successful(1).failed(0) } },
+            )
+        },
+    ): ElasticsearchAsyncClient = mockk {
+        every { search(any<SearchRequest>(), ObjectNode::class.java) } answers {
+            captured += firstArg<SearchRequest>()
+            searchResponse()
+        }
+        every { search(any<SearchRequest>(), Map::class.java) } answers {
+            captured += firstArg<SearchRequest>()
+            aggResponse()
+        }
+        every { count(any<CountRequest>()) } answers { countResponse() }
+        every { openPointInTime(any<OpenPointInTimeRequest>()) } returns CompletableFuture.completedFuture(
+            OpenPointInTimeResponse.of { it.id("pit-1").shards { s -> s.total(1).successful(1).failed(0) } },
+        )
+        every { closePointInTime(any<ClosePointInTimeRequest>()) } returns CompletableFuture.completedFuture(
+            ClosePointInTimeResponse.of { it.succeeded(true).numFreed(1) },
+        )
+    }
+
+    @Test
+    fun `timeoutValue rounds sub-millisecond durations up to at least 1ms`() {
+        timeoutValue(Duration.ofNanos(1)).assert().isEqualTo("1ms")
+        timeoutValue(Duration.ofMillis(0)).assert().isEqualTo("1ms")
+        timeoutValue(Duration.ofNanos(1_500_000)).assert().isEqualTo("2ms")
+        timeoutValue(Duration.ofMillis(250)).assert().isEqualTo("250ms")
+        timeoutValue(Duration.ofSeconds(3)).assert().isEqualTo("3000ms")
+    }
+
+    @Test
+    fun `search, PIT stream, offset page, keyset page, count, and aggregate propagate query timeout`(): Unit =
+        runBlocking {
+            val captured = mutableListOf<SearchRequest>()
+            val client = mockClient(captured)
+            val backend = ElasticsearchQueryBackend(AggregateType("shop", "cart"), client, "index", documents)
+            val timeout = Duration.ofMillis(1500)
+
+            // 1. Bounded stream (direct search)
+            val boundedList = QueryAdmission.Trusted.list(ListQuery(limit = 10), nativeSchema()).withTimeout(timeout)
+            backend.stream(boundedList).toList().assert().isEmpty()
+
+            // 2. Unbounded stream (PIT pager)
+            val pitList = QueryAdmission.Trusted.list(ListQuery(), nativeSchema()).withTimeout(timeout)
+            backend.stream(pitList).toList().assert().isEmpty()
+
+            // 3. Offset page
+            backend.page(boundedList, PageWindow.Offset(0, 10, withTotal = false))
+
+            // 4. Keyset page
+            backend.page(boundedList, PageWindow.Keyset(after = null, limit = 10))
+
+            // 5. Unbounded count with timeout (uses _search size=0 with timeout)
+            val timedCount = QueryAdmission.Trusted.count(CountQuery(), nativeSchema()).withTimeout(timeout)
+            backend.count(timedCount).assert().isEqualTo(5L)
+
+            // 6. Bounded count with timeout
+            val boundedTimedCount =
+                QueryAdmission.Trusted.count(CountQuery(limit = 100), nativeSchema()).withTimeout(timeout)
+            backend.count(boundedTimedCount).assert().isEqualTo(5L)
+
+            // 7. Aggregate (summary)
+            val agg = QueryAdmission.Trusted.aggregate(
+                AggregationQuery(metrics = listOf(AggregationMetric.Count(alias = "total"))),
+                nativeSchema(),
+            ).withTimeout(timeout)
+            backend.aggregate(agg, GroupWindow.All).toList().size.assert().isEqualTo(1)
+
+            captured.size.assert().isEqualTo(7)
+            captured.forEach { request -> request.timeout().assert().isEqualTo("1500ms") }
+            // Unbounded timed count tracks all hits; bounded timed count tracks limit + 1.
+            captured[4].trackTotalHits()!!.enabled().assert().isTrue()
+            captured[5].trackTotalHits()!!.count().assert().isEqualTo(101)
+
+            // 8. Unbounded untimed count still uses _count directly
+            val untimedCount = QueryAdmission.Trusted.count(CountQuery(), nativeSchema())
+            backend.count(untimedCount).assert().isEqualTo(7L)
+        }
+
+    @Test
+    fun `response timedOut maps to StorageTimeoutException with query timeout or ZERO when untimed`(): Unit =
+        runBlocking {
+            val captured = mutableListOf<SearchRequest>()
+            val client = mockClient(
+                captured,
+                searchResponse = { CompletableFuture.completedFuture(emptySearchResponse(timedOut = true)) },
+                aggResponse = { CompletableFuture.completedFuture(summaryAggResponse(timedOut = true)) },
+            )
+            val backend = ElasticsearchQueryBackend(AggregateType("shop", "cart"), client, "index", documents)
+            val timeout = Duration.ofSeconds(2)
+
+            val timedQuery = QueryAdmission.Trusted.list(ListQuery(limit = 5), nativeSchema()).withTimeout(timeout)
+            val timedError = assertThrows<StorageTimeoutException> { backend.stream(timedQuery).toList() }
+            timedError.timeout.assert().isEqualTo(timeout)
+
+            val pitTimedQuery = QueryAdmission.Trusted.list(ListQuery(), nativeSchema()).withTimeout(timeout)
+            val pitError = assertThrows<StorageTimeoutException> { backend.stream(pitTimedQuery).toList() }
+            pitError.timeout.assert().isEqualTo(timeout)
+
+            val untimedQuery = QueryAdmission.Trusted.list(ListQuery(limit = 5), nativeSchema())
+            val untimedError = assertThrows<StorageTimeoutException> { backend.stream(untimedQuery).toList() }
+            untimedError.timeout.assert().isEqualTo(Duration.ZERO)
+
+            val aggQuery = QueryAdmission.Trusted.aggregate(
+                AggregationQuery(metrics = listOf(AggregationMetric.Count(alias = "total"))),
+                nativeSchema(),
+            ).withTimeout(timeout)
+            val aggError =
+                assertThrows<StorageTimeoutException> { backend.aggregate(aggQuery, GroupWindow.All).toList() }
+            aggError.timeout.assert().isEqualTo(timeout)
+        }
+
+    @Test
+    fun `transport and HTTP timeout exceptions map to StorageTimeoutException under query timeout`(): Unit =
+        runBlocking {
+            val timeout = Duration.ofMillis(750)
+            val socketTimeout = SocketTimeoutException("read timed out")
+            val wrappedSocket = IOException("transport failed", socketTimeout)
+            val concurrentTimeout = TimeoutException("timed out")
+            val wrappedTimeout = IOException("wrapped timeout", concurrentTimeout)
+            val http408 = ElasticsearchException(
+                "search",
+                ErrorResponse.of { it.status(408).error { e -> e.type("timeout_exception").reason("timed out") } },
+            )
+            val http504 = ElasticsearchException(
+                "search",
+                ErrorResponse.of {
+                    it.status(
+                        504
+                    ).error { e -> e.type("timeout_exception").reason("gateway timeout") }
+                },
+            )
+            val http503 = ElasticsearchException(
+                "search",
+                ErrorResponse.of {
+                    it.status(
+                        503
+                    ).error { e -> e.type("unavailable_shards_exception").reason("down") }
+                },
+            )
+            val plainIo = IOException("connection reset")
+
+            listOf(socketTimeout, wrappedSocket, wrappedTimeout, concurrentTimeout, http408, http504).forEach { cause ->
+                val error = assertThrows<StorageTimeoutException> {
+                    CompletableFuture.failedFuture<String>(cause).awaitElasticsearchQuery(timeout)
+                }
+                error.timeout.assert().isEqualTo(timeout)
+                error.cause.assert().isSameAs(cause)
+            }
+
+            // Without a query timeout budget, SocketTimeoutException and 504 remain StorageUnavailableException.
+            assertThrows<StorageUnavailableException> {
+                CompletableFuture.failedFuture<String>(socketTimeout).awaitElasticsearchQuery(null)
+            }
+            assertThrows<StorageUnavailableException> {
+                CompletableFuture.failedFuture<String>(http504).awaitElasticsearchQuery(null)
+            }
+            // Non-timeout IO/ES errors remain StorageUnavailableException even with a query timeout.
+            assertThrows<StorageUnavailableException> {
+                CompletableFuture.failedFuture<String>(http503).awaitElasticsearchQuery(timeout)
+            }
+            assertThrows<StorageUnavailableException> {
+                CompletableFuture.failedFuture<String>(plainIo).awaitElasticsearchQuery(timeout)
+            }
+            // Direct TimeoutException without budget still maps to StorageTimeoutException(Duration.ZERO).
+            val noBudgetTimeout = assertThrows<StorageTimeoutException> {
+                CompletableFuture.failedFuture<String>(concurrentTimeout).awaitElasticsearchQuery(null)
+            }
+            noBudgetTimeout.timeout.assert().isEqualTo(Duration.ZERO)
+        }
+
+    @Test
+    fun `aggregation pager propagates timeout across grouped, multi-page PIT, top-N, and root-group plans`(): Unit =
+        runBlocking {
+            val captured = mutableListOf<SearchRequest>()
+            val termSource = CompositeAggregationSource.of {
+                it.terms { terms -> terms.field("state.product").order(SortOrder.Asc) }
+            }
+            val timeout = Duration.ofMillis(900)
+            val oneBucket = listOf(CompositeBucket.of { it.key("product", FieldValue.of("a")).docCount(1L) })
+            val rootBucket = listOf(
+                CompositeBucket.of { bucket ->
+                    bucket.key("product", FieldValue.of("a")).docCount(1L).aggregations(
+                        nestedAggregationName(0),
+                        Aggregate.of { agg ->
+                            agg.nested { nested ->
+                                nested.docCount(1L).aggregations(
+                                    filterAggregationName(0),
+                                    Aggregate.of { f -> f.filter { it.docCount(1L) } },
+                                )
+                            }
+                        },
+                    )
+                },
+            )
+            val afterA = mapOf("product" to FieldValue.of("a"))
+            val responses = ArrayDeque(
+                listOf(
+                    compositeAggResponse(oneBucket, emptyMap()),
+                    compositeAggResponse(oneBucket, afterA),
+                    compositeAggResponse(emptyList(), emptyMap()),
+                    topNAggResponse(),
+                    compositeAggResponse(rootBucket, afterA),
+                    compositeAggResponse(emptyList(), emptyMap()),
+                ),
+            )
+            val client = mockClient(
+                captured,
+                aggResponse = { CompletableFuture.completedFuture(responses.removeFirst()) },
+            )
+            val pager = ElasticsearchAggregationPager(client, "index")
+
+            val groupedPlan = aggPlan(groupSources = listOf(NamedValue.of("product", termSource)))
+            pager.execute(groupedPlan, GroupWindow.First(5), timeout).toList().size.assert().isEqualTo(1)
+            pager.execute(groupedPlan, GroupWindow.All, timeout).toList().size.assert().isEqualTo(1)
+
+            val topNPlan = aggPlan(
+                groupSources = listOf(NamedValue.of("product", termSource)),
+                metricOrder = listOf(NamedValue.of("_count", SortOrder.Desc)),
+            )
+            pager.execute(topNPlan, GroupWindow.First(3), timeout).toList().assert().isEmpty()
+
+            val rootPlan = aggPlan(
+                elements = listOf(ElasticsearchAggregationElement("body", Query.of { it.matchAll { all -> all } })),
+                rootSources = listOf(NamedValue.of("product", termSource)),
+            )
+            pager.execute(rootPlan, GroupWindow.All, timeout).toList().size.assert().isEqualTo(1)
+
+            captured.size.assert().isEqualTo(6)
+            captured.forEach { request -> request.timeout().assert().isEqualTo("900ms") }
+        }
+
+    private fun aggPlan(
+        elements: List<ElasticsearchAggregationElement> = emptyList(),
+        groupSources: List<NamedValue<CompositeAggregationSource>> = emptyList(),
+        metricOrder: List<NamedValue<SortOrder>> = emptyList(),
+        rootSources: List<NamedValue<CompositeAggregationSource>> = emptyList(),
+    ) = ElasticsearchAggregationPlan(
+        rootQuery = Query.of { it.matchAll { all -> all } },
+        elements = elements,
+        groupSources = groupSources,
+        metrics = listOf(ElasticsearchAggregationMetric.Count("count")),
+        runtimeMappings = emptyMap(),
+        effectiveSort = emptyList(),
+        metricOrder = metricOrder,
+        rootSources = rootSources,
+    )
+
+    private fun compositeAggResponse(
+        buckets: List<CompositeBucket>,
+        afterKey: Map<String, FieldValue>,
+    ): SearchResponse<Map<*, *>> = SearchResponse.of { response ->
+        response.took(0).timedOut(false)
+            .shards { it.total(1).successful(1).failed(0) }
+            .hits { it.hits(emptyList()) }
+            .aggregations(
+                ROOT_AGGREGATION,
+                Aggregate.of { agg ->
+                    agg.composite { comp ->
+                        comp.buckets { b -> b.array(buckets) }
+                            .apply { if (afterKey.isNotEmpty()) afterKey(afterKey) }
+                    }
+                },
+            )
+    }
+
+    private fun topNAggResponse(): SearchResponse<Map<*, *>> = SearchResponse.of { response ->
+        response.took(0).timedOut(false)
+            .shards { it.total(1).successful(1).failed(0) }
+            .hits { it.hits(emptyList()) }
+            .aggregations(
+                ROOT_AGGREGATION,
+                Aggregate.of { root ->
+                    root.filter { filter ->
+                        filter.docCount(0L).aggregations(
+                            GROUP_AGGREGATION,
+                            Aggregate.of { group -> group.sterms { it.buckets { b -> b.array(emptyList()) } } },
+                        )
+                    }
+                },
+            )
+    }
+}

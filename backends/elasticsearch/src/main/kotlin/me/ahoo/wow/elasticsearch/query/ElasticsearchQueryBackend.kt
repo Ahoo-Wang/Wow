@@ -37,7 +37,6 @@ import me.ahoo.wow.api.query.Queryable
 import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.query.isEmpty
 import me.ahoo.wow.elasticsearch.ElasticsearchFailures
-import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationCompiler
 import me.ahoo.wow.elasticsearch.query.aggregation.ElasticsearchAggregationPager
 import me.ahoo.wow.query.admission.AdmittedQuery
@@ -108,12 +107,13 @@ internal class ElasticsearchQueryBackend(
                 query = ElasticsearchFilterCompiler.compile(listQuery.filter, query),
                 sourceFilter = sourceFilter(listQuery.projection, query),
                 sort = totalSort(query) + SHARD_DOC_SORT,
+                timeout = query.timeout,
             ).collect { emit(it.record(query)) }
         } else {
             val request = searchRequest(query, listQuery, totalSort(query)) {
                 it.from(0).size(limit).trackTotalHits { trackHits -> trackHits.enabled(false) }
             }
-            search(request).hits().hits().forEach { emit(it.record(query)) }
+            search(request, query.timeout).hits().hits().forEach { emit(it.record(query)) }
         }
     }.orMissing(query)
 
@@ -135,7 +135,7 @@ internal class ElasticsearchQueryBackend(
                 }
             }
         }
-        val hits = search(request).hits()
+        val hits = search(request, query.timeout).hits()
         val rows = hits.hits().map { it.record(query) }
         return if (window.withTotal) BackendPage(rows, hits.total()?.value() ?: 0) else BackendPage(rows)
     }
@@ -149,7 +149,7 @@ internal class ElasticsearchQueryBackend(
             window.after?.let { after -> it.searchAfter(after.values as List<FieldValue>) }
             it
         }
-        val hits = search(request).hits().hits()
+        val hits = search(request, query.timeout).hits().hits()
         checkExecution(hits.all { it.sort().size == queryable.sort.size }) {
             "Elasticsearch hit sort values must match the sort."
         }
@@ -159,27 +159,33 @@ internal class ElasticsearchQueryBackend(
     override suspend fun count(query: AdmittedQuery<CountQuery>): Long = orMissing(query, { 0L }) {
         val filter = ElasticsearchFilterCompiler.compile(query.query.filter, query)
         val limit = query.query.limit
-        if (limit == null) {
-            client.count(CountRequest.of { it.index(indexName).query(filter) }).awaitElasticsearch()
+        val timeout = query.timeout
+        if (limit == null && timeout == null) {
+            client.count(CountRequest.of { it.index(indexName).query(filter) }).awaitElasticsearchQuery(null)
                 .requireComplete().count()
         } else {
-            // A bounded count stops at `limit + 1` matches: the core reads more as "at least".
+            // Elasticsearch's `_count` endpoint accepts no `timeout`, and a bounded count stops at `limit + 1`
+            // matches: use `_search` with `size = 0` so both bounds run server-side.
             val request = SearchRequest.of {
                 it.index(indexName).query(filter).size(0).allowPartialSearchResults(false)
-                    .trackTotalHits { trackHits -> trackHits.pastLimit(limit) }
+                    .trackTotalHits { trackHits ->
+                        if (limit != null) trackHits.pastLimit(limit) else trackHits.enabled(true)
+                    }
+                    .withTimeout(timeout)
             }
-            search(request).hits().total()?.value() ?: 0L
+            search(request, timeout).hits().total()?.value() ?: 0L
         }
     }
 
     /** A missing index has no groups; without any, the core emits the empty summary, as it does over no records. */
     override fun aggregate(query: AdmittedQuery<AggregationQuery>, window: GroupWindow): Flow<ObjectNode> = flow {
-        aggregationPager.execute(ElasticsearchAggregationCompiler.compile(query), window).collect { emit(it) }
+        aggregationPager.execute(ElasticsearchAggregationCompiler.compile(query), window, query.timeout)
+            .collect { emit(it) }
     }.orMissing(query)
 
     /**
      * A search of [queryable] over this index: the invariants every search request carries (the index, no partial
-     * results, the compiled filter, [sort] and the source filter), then the caller's window.
+     * results, the compiled filter, [sort], the source filter and the query's timeout), then the caller's window.
      */
     private fun searchRequest(
         admitted: AdmittedQuery<*>,
@@ -190,6 +196,7 @@ internal class ElasticsearchQueryBackend(
         it.index(indexName)
             .allowPartialSearchResults(false)
             .query(ElasticsearchFilterCompiler.compile(queryable.filter, admitted))
+            .withTimeout(admitted.timeout)
         if (sort.isNotEmpty()) it.sort(sort)
         sourceFilter(queryable.projection, admitted)?.let { sourceFilter ->
             it.source { source -> source.filter(sourceFilter) }
@@ -229,8 +236,8 @@ internal class ElasticsearchQueryBackend(
     private fun TrackHits.Builder.pastLimit(limit: Int): ObjectBuilder<TrackHits> =
         if (limit == Int.MAX_VALUE) enabled(true) else count(limit + 1)
 
-    private suspend fun search(request: SearchRequest) =
-        client.search(request, ObjectNode::class.java).awaitElasticsearch().requireComplete()
+    private suspend fun search(request: SearchRequest, timeout: Duration?) =
+        client.search(request, ObjectNode::class.java).awaitElasticsearchQuery(timeout).requireComplete(timeout)
 
     /** The record of this hit, with only what [query]'s projection keeps. */
     private fun Hit<ObjectNode>.record(

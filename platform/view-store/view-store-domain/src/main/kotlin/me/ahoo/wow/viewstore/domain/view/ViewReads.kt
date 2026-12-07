@@ -31,6 +31,12 @@ interface ViewReads {
     /** System view [id] of [tenantId] and [appId]: the stored one, else the configured one; null when neither is. */
     suspend fun systemView(tenantId: String, appId: String, id: String): SystemView?
 
-    /** The saved views [id] of [tenantId] and [appId] that one of [owners] owns, not deleted. */
-    suspend fun savedViews(tenantId: String, appId: String, id: String, owners: Set<String>): List<ViewEntry>
+    /** The saved views [id] of [tenantId] and [appId] that one of [owners] owns in [spaceId] when given, not deleted. */
+    suspend fun savedViews(
+        tenantId: String,
+        appId: String,
+        id: String,
+        owners: Set<String>,
+        spaceId: String?,
+    ): List<ViewEntry>
 }

@@ -89,5 +89,15 @@ class QueryIndexesTest {
     fun `a declaration is named and has a key`() {
         assertThrownBy<IllegalArgumentException> { QueryIndexDeclaration("", listOf("state.name")) }
         assertThrownBy<IllegalArgumentException> { QueryIndexDeclaration("ix", emptyList()) }
+        listOf(
+            "bad\"name",
+            "bad; DROP TABLE x",
+            "bad-name",
+            "bad name",
+            "bad.name",
+            "索引",
+        ).forEach { invalid ->
+            assertThrownBy<IllegalArgumentException> { QueryIndexDeclaration(invalid, listOf("state.name")) }
+        }
     }
 }

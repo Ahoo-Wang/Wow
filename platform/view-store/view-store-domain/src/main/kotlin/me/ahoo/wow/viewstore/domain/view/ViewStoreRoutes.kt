@@ -22,6 +22,7 @@ import me.ahoo.wow.viewstore.api.SystemView
 import me.ahoo.wow.viewstore.api.ViewAudience
 import me.ahoo.wow.viewstore.api.ViewEntry
 import me.ahoo.wow.viewstore.api.ViewStoreContext
+import me.ahoo.wow.viewstore.domain.ViewApps
 import me.ahoo.wow.viewstore.domain.ViewStoreRejections
 
 /**
@@ -62,13 +63,17 @@ class ViewStoreRoutes(private val reads: ViewReads) {
             owner == ViewStoreContext.SHARED_OWNER_ID -> setOf(owner)
             else -> emptySet()
         }
-        val saved = if (owners.isEmpty()) emptyList() else reads.savedViews(call.tenantId, appId, id, owners)
+        val saved = if (owners.isEmpty()) {
+            emptyList()
+        } else {
+            reads.savedViews(call.tenantId, appId, id, owners, call.scope.spaceId)
+        }
         return PRECEDENCE.firstNotNullOfOrNull { scope -> saved.firstOrNull { it.scope == scope } }
             ?: reads.systemView(call.tenantId, appId, id)?.toEntry()
             ?: throw RouteRefusal(ViewStoreRejections.NOT_FOUND, "View [$id] is not found.")
     }
 
-    private fun RouteCall.appId(): String = caller.app?.trim() ?: throw RouteRefusal(
+    private fun RouteCall.appId(): String = ViewApps.appOf(caller) ?: throw RouteRefusal(
         ViewStoreRejections.APP_REQUIRED,
         "The request's CoSec scope has no application.",
     )

@@ -38,12 +38,22 @@ class ViewStoreAppsTest {
     )
 
     @Test
-    fun `a caller with an application reads, and one without is refused as malformed`(): Unit = runBlocking {
-        val apps = ViewStoreApps()
-        apps.authorize(Caller.of(subject = "alice", attributes = mapOf(Caller.APP to listOf("console"))), read)
-            .assert().isEqualTo(ReadAuthorization.Allowed)
-        val refused = apps.authorize(Caller.of(subject = "alice"), read) as ReadAuthorization.Denied
-        refused.code.assert().isEqualTo(FrameworkCodes.QUERY_MALFORMED)
-        refused.message.assert().contains("no application")
-    }
+    fun `a caller with an application reads, and one without or with blank app is refused as malformed`(): Unit =
+        runBlocking {
+            val apps = ViewStoreApps()
+            apps.authorize(Caller.of(subject = "alice", attributes = mapOf(Caller.APP to listOf("console"))), read)
+                .assert().isEqualTo(ReadAuthorization.Allowed)
+            apps.authorize(Caller.of(subject = "alice", attributes = mapOf(Caller.APP to listOf(" console "))), read)
+                .assert().isEqualTo(ReadAuthorization.Allowed)
+            listOf(
+                Caller.of(subject = "alice"),
+                Caller.of(subject = "alice", attributes = mapOf(Caller.APP to listOf(""))),
+                Caller.of(subject = "alice", attributes = mapOf(Caller.APP to listOf("   "))),
+                Caller.of(subject = "alice", attributes = mapOf(Caller.APP to listOf("\t\n"))),
+            ).forEach { caller ->
+                val refused = apps.authorize(caller, read) as ReadAuthorization.Denied
+                refused.code.assert().isEqualTo(FrameworkCodes.QUERY_MALFORMED)
+                refused.message.assert().contains("no application")
+            }
+        }
 }

@@ -144,10 +144,14 @@ internal object PostgresSchema {
      */
     fun <T> boundSessionLockWaits(connection: Connection, wait: LockWait, block: () -> T): T {
         connection.createStatement().use { it.execute("SET lock_timeout = '${wait.timeout.inWholeMilliseconds}ms'") }
+        var primary: Throwable? = null
         try {
             return block()
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            primary = failure
+            throw failure
         } finally {
-            connection.createStatement().use { it.execute("RESET lock_timeout") }
+            runCleanup(primary) { connection.createStatement().use { it.execute("RESET lock_timeout") } }
         }
     }
 

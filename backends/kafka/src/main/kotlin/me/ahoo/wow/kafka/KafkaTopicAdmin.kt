@@ -141,7 +141,15 @@ class KafkaTopicAdmin(
                 }
             }.toMap()
             val resources = replicas.keys.map { ConfigResource(ConfigResource.Type.TOPIC, it) }
-            val configs = if (resources.isEmpty()) emptyMap() else admin.describeConfigs(resources).all().get()
+            val configs = if (resources.isEmpty()) {
+                emptyMap()
+            } else {
+                try {
+                    admin.describeConfigs(resources).all().get()
+                } catch (failure: ExecutionException) {
+                    throw KafkaFailures.translate(failure.cause ?: failure)
+                }
+            }
             replicas.mapValues { (topic, factor) ->
                 val minInsync = configs[ConfigResource(ConfigResource.Type.TOPIC, topic)]
                     ?.get(MIN_INSYNC_REPLICAS)?.value()?.toIntOrNull()

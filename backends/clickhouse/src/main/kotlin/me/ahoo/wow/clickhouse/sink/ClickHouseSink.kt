@@ -14,6 +14,7 @@
 package me.ahoo.wow.clickhouse.sink
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.annotation.InternalWowApi
@@ -176,6 +177,8 @@ class ClickHouseSink internal constructor(
                 )
                 described = text
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (
             @Suppress("TooGenericExceptionCaught") // The catalog never fails the Sink's writes.
             failure: Exception,

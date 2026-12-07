@@ -21,7 +21,6 @@ import co.elastic.clients.elasticsearch.core.SearchRequest
 import co.elastic.clients.elasticsearch.core.search.Hit
 import co.elastic.clients.elasticsearch.core.search.SourceFilter
 import kotlinx.coroutines.flow.Flow
-import me.ahoo.wow.elasticsearch.awaitElasticsearch
 import tools.jackson.databind.node.ObjectNode
 import java.time.Duration
 import kotlin.math.min
@@ -53,10 +52,11 @@ internal class ElasticsearchQueryPager(
         query: Query,
         sourceFilter: SourceFilter?,
         sort: List<SortOptions>,
+        timeout: Duration?,
     ): Flow<Hit<ObjectNode>> {
         require(limit == null || limit >= 1) { "limit must be at least 1." }
         require(sort.isNotEmpty()) { "sort must not be empty when using search_after." }
-        return pointInTime.use { pit ->
+        return pointInTime.use(timeout) { pit ->
             var fetched = 0L
             var searchAfter: List<FieldValue> = emptyList()
             while (true) {
@@ -72,13 +72,14 @@ internal class ElasticsearchQueryPager(
                             ).keepAlive { time -> time.time(pointInTime.keepAliveValue) }
                         }
                         .sort(sort)
+                        .withTimeout(timeout)
                     if (searchAfter.isNotEmpty()) it.searchAfter(searchAfter)
                     if (sourceFilter != null) it.source { source -> source.filter(sourceFilter) }
                     it
                 }
-                val response = client.search(request, ObjectNode::class.java).awaitElasticsearch()
+                val response = client.search(request, ObjectNode::class.java).awaitElasticsearchQuery(timeout)
                 pit.update(response.pitId())
-                response.requireComplete()
+                response.requireComplete(timeout)
                 val hits = response.hits().hits()
                 hits.forEach { emit(it) }
                 fetched += hits.size

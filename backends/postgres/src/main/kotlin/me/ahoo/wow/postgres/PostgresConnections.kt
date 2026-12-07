@@ -36,11 +36,15 @@ internal inline fun <T> DataSource.autoCommitted(block: (Connection) -> T): T = 
     if (!original) {
         connection.autoCommit = true
     }
+    var primary: Throwable? = null
     try {
         block(connection)
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+        primary = failure
+        throw failure
     } finally {
         if (!original) {
-            connection.autoCommit = false
+            runCleanup(primary) { connection.autoCommit = false }
         }
     }
 }
@@ -63,16 +67,50 @@ internal inline fun <T> inTransaction(
     val original = connection.autoCommit
     connection.autoCommit = false
     var committed = false
+    var primary: Throwable? = null
     try {
         val bound = PostgresTimeouts.transactionBound(connection, statementMillis, readOnly, asynchronous)
         return block(if (bound == null) connection else BoundConnection(connection, bound)).also {
             connection.commit()
             committed = true
         }
+    } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+        primary = failure
+        throw failure
     } finally {
-        if (!committed) {
-            connection.rollback()
-        }
-        connection.autoCommit = original
+        finishTransaction(connection, committed, original, primary)
+    }
+}
+
+/** Rolls back when uncommitted and restores [original] autocommit, suppressing secondary failures on [primary]. */
+internal fun finishTransaction(connection: Connection, committed: Boolean, original: Boolean, primary: Throwable?) {
+    var failure = primary
+    if (!committed) {
+        failure = suppressCleanup(failure) { connection.rollback() }
+    }
+    failure = suppressCleanup(failure) { connection.autoCommit = original }
+    if (primary == null && failure != null) {
+        throw failure
+    }
+}
+
+/** Runs cleanup [action], attaching any thrown failure to [primary] as suppressed or rethrowing when none exists. */
+internal fun runCleanup(primary: Throwable?, action: () -> Unit) {
+    val failure = suppressCleanup(primary, action)
+    if (primary == null && failure != null) {
+        throw failure
+    }
+}
+
+/** Runs cleanup [action], attaching any thrown failure to [current] as suppressed or returning it when none exists. */
+internal fun suppressCleanup(current: Throwable?, action: () -> Unit): Throwable? = try {
+    action()
+    current
+} catch (@Suppress("TooGenericExceptionCaught") secondary: Throwable) {
+    if (current != null) {
+        current.addSuppressed(secondary)
+        current
+    } else {
+        secondary
     }
 }
