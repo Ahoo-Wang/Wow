@@ -1856,6 +1856,7 @@ interface FieldSpec {
     elements?: Readonly<Record<string, FieldSpec | string>>;
     // (undocumented)
     elementTitle?: string;
+    hidden?: boolean;
     kind?: FieldKindId;
     label?: string;
     more?: Partial<Pick<FieldDefinition, 'numberFormat' | 'numeric' | 'temporal' | 'remote' | 'stringComparison'>>;

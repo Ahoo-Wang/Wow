@@ -93,6 +93,7 @@ export function buildFields(
     }
     const spec: FieldSpec =
       typeof given === 'string' ? { label: given } : given;
+    if (spec.hidden === true) return [];
     const built = buildField(key, spec, scope, build);
     return built ? [built] : [];
   });

@@ -89,6 +89,7 @@ One field: what the host says of it, over what its path is.
 | Member | Role |
 |---|---|
 | `label` | The word a reader knows it by. Left out, the descriptor's title, else its description, else the path — and admission says so (`definition.field.unlabelled`, a note) |
+| `hidden` | `true` hides the field from the derived definition while keeping the rest of its spec (label, narrowing, options) in place so showing it again restores them |
 | `kind` | The kind, where the descriptor leaves a choice: copyable reference ids, a string read as a category. Left out, the descriptor's value type decides |
 | `cell` | How a cell reads it: `string`, `number`, `boolean`, `date`, `datetime`, `enum`, `status`, `tags`, `link`, `text`, `copyable` |
 | `operators` | The comparisons offered, a subset of the path's; asking more is the warning `definition.field.operator-wider` |
@@ -109,6 +110,7 @@ export interface FieldSpec {
   deprecated?: { message?: string };
   elements?: Readonly<Record<string, FieldSpec | string>>;
   elementTitle?: string;
+  hidden?: boolean;
   kind?: FieldKindId;
   label?: string;
   more?: Partial<Pick<FieldDefinition, 'numberFormat' | 'numeric' | 'temporal' | 'remote' | 'stringComparison'>>;
