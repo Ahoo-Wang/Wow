@@ -257,4 +257,89 @@ class QueryBulkheadHandOverTest {
         outcome.await().exceptionOrNull().assert().isInstanceOf(QueryBusyException::class.java)
         bulkhead.admitsAtOnce()
     }
+
+    @ParameterizedTest
+    @EnumSource(PermitPath::class)
+    fun `a permit returned by a timed-out waiter pays an owed lowered limit before admitting a new query (#7628)`(
+        path: PermitPath,
+    ): Unit = runBlocking {
+        // Test both arrival orders for C: before and after the timed-out waiter's finally block runs.
+        listOf(true, false).forEach { arriveBeforeFinally ->
+            val bulkhead = bulkhead(limit = 2)
+            // A and B run at limit 2; W waits.
+            bulkhead.acquire()
+            val dispatcher = QueuedDispatcher()
+            val waiterOutcome = CompletableDeferred<Result<String>>()
+            launch(dispatcher) { waiterOutcome.complete(runCatching { path.read(bulkhead) { bulkhead.acquire() } }) }
+            dispatcher.runQueued()
+            bulkhead.running.assert().isEqualTo(2)
+            bulkhead.queued.assert().isEqualTo(1)
+
+            // A finishes and hands its permit to W (queued); limit lowers to 1 (owes 1); W's wait times out.
+            bulkhead.release()
+            dispatcher.pending.assert().isTrue()
+            bulkhead.limit(1)
+            dispatcher.timeOut()
+            if (!arriveBeforeFinally) {
+                dispatcher.runQueued()
+                waiterOutcome.await().exceptionOrNull().assert().isInstanceOf(QueryBusyException::class.java)
+            }
+
+            // C arrives while B is still running at limit 1: C must wait, never running beside B.
+            val next = CompletableDeferred<Result<String>>()
+            launch(HandOver()) { next.complete(runCatching { bulkhead.run { "next" } }) }
+            if (arriveBeforeFinally) {
+                dispatcher.runQueued()
+                waiterOutcome.await().exceptionOrNull().assert().isInstanceOf(QueryBusyException::class.java)
+            }
+            bulkhead.running.assert().isEqualTo(1)
+            bulkhead.queued.assert().isEqualTo(1)
+            next.isCompleted.assert().isFalse()
+
+            // Once B ends, C runs and completes.
+            bulkhead.release()
+            next.await().getOrThrow().assert().isEqualTo("next")
+            bulkhead.running.assert().isZero()
+            bulkhead.queued.assert().isZero()
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(PermitPath::class)
+    fun `a permit handed from a timed-out waiter to a second waiter still pays an owed lowered limit (#7628)`(
+        path: PermitPath,
+    ): Unit = runBlocking {
+        val bulkhead = bulkhead(limit = 2)
+        // A and B run; W1 and W2 wait in FIFO order.
+        bulkhead.acquire()
+        val dispatcher = QueuedDispatcher()
+        val firstOutcome = CompletableDeferred<Result<String>>()
+        launch(dispatcher) { firstOutcome.complete(runCatching { path.read(bulkhead) { bulkhead.acquire() } }) }
+        dispatcher.runQueued()
+        val secondOutcome = CompletableDeferred<Result<String>>()
+        val secondDispatcher = QueuedDispatcher()
+        launch(secondDispatcher) { secondOutcome.complete(runCatching { bulkhead.run { "second" } }) }
+        secondDispatcher.runQueued()
+        bulkhead.running.assert().isEqualTo(2)
+        bulkhead.queued.assert().isEqualTo(2)
+
+        // A hands its permit to W1; limit lowers to 1; W1 times out and Semaphore hands the permit directly to W2.
+        bulkhead.release()
+        bulkhead.limit(1)
+        dispatcher.timeOut()
+        dispatcher.runQueued()
+        firstOutcome.await().exceptionOrNull().assert().isInstanceOf(QueryBusyException::class.java)
+        // W2 resumes, pays the owed permit, and keeps waiting while B runs at limit 1.
+        secondDispatcher.runQueued()
+        bulkhead.running.assert().isEqualTo(1)
+        bulkhead.queued.assert().isEqualTo(1)
+        secondOutcome.isCompleted.assert().isFalse()
+
+        // Once B ends, W2 runs and completes.
+        bulkhead.release()
+        secondDispatcher.runQueued()
+        secondOutcome.await().getOrThrow().assert().isEqualTo("second")
+        bulkhead.running.assert().isZero()
+        bulkhead.queued.assert().isZero()
+    }
 }

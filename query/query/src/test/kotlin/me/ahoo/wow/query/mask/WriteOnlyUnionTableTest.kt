@@ -35,10 +35,10 @@ import org.junit.jupiter.api.Test
  * union's alternatives, refusing where it compiles the payload's model. This table holds the two together, one row a
  * shape: the generated shapes, the shapes the reviews named of a union or a null alternative, and the probes'. Where
  * they differ, the row says which way and why it is closed. No row reads "the build accepts, the read answers the
- * value", and none the build accepts loses a readable value; the rows that do are ones the build refuses (a tuple of no
- * `items`, of `items: true` or of `items: null`), which the reader reads as its prefix alone: the read side's half of
- * those rows is #7747. One shape a review named is not here: a typed map beside a property whose name no query path
- * takes (#7746), which is no union and which `WriteOnlyUnqueriedNamesTest` shows.
+ * value", and none loses a readable value (a one-position tuple of no `items`, `items: true` or `items: null` whose
+ * prefix removes a write-only property is refused on the read side too, #7747). One shape a review named is not here:
+ * a typed map beside a property whose name no query path takes (#7746), which is no union and which
+ * `WriteOnlyUnqueriedNamesTest` shows.
  *
  * A stored value holds write-only values `W…` and readable ones `R…`: a read decides a removal when it answers no `W`
  * and every `R`, through the read's mask and the writer's.
@@ -201,6 +201,9 @@ class WriteOnlyUnionTableTest {
     private fun spellings(): Map<String, Row> {
         val stored = listOf("""{"number":"W1","last4":"R1"}""", "null")
         val tuple = listOf("""[{"number":"W1","last4":"R1"}]""")
+        val tupleRest = listOf("""[{"number":"W1","last4":"R1"},{"number":"R2"}]""")
+        fun refusedTuple(schema: Map<String, Any?>, values: List<String> = tupleRest) =
+            Row(schema, values, Build.REFUSES, Read.REFUSES)
         return mapOf(
             "a null alternative written as a type list" to
                 Row(oneOf(card, mapOf("type" to listOf("null"))), stored, Build.ACCEPTS, Read.DECIDES),
@@ -210,36 +213,24 @@ class WriteOnlyUnionTableTest {
             "a null alternative as a part" to
                 Row(oneOf(card, mapOf("allOf" to listOf(mapOf("type" to "null")))), stored, Build.REFUSES, Read.DECIDES),
             "a tuple whose items are false" to
-                Row(mapOf("type" to "array", "prefixItems" to listOf(card), "items" to false), tuple, Build.ACCEPTS, Read.DECIDES),
-            // The reader reads `items: true` as no items, so a later position is pruned by the first one's schema: the
-            // build refuses it, and a read of a Manifest that holds it anyway removes a readable value (reported).
-            // No `items` allows any value after the prefix, as `items: true` does: the build counts it as one more position.
-            "a tuple of no items" to Row(
-                mapOf("type" to "array", "prefixItems" to listOf(card)),
-                listOf("""[{"number":"W1","last4":"R1"},{"number":"R2"}]"""),
-                Build.REFUSES,
-                Read.OVER_REMOVES,
-            ),
+                Row(tuple(card) + ("items" to false), tuple, Build.ACCEPTS, Read.DECIDES),
+            // No `items`, `items: null`, or `items: true` allows any value after the prefix: when the sole prefix
+            // removes a write-only name, the read side refuses the union rather than over-removing later elements (#7747).
+            "a tuple of no items" to refusedTuple(tuple(card)),
             // An `items` of JSON null, the key present, is read as an absent one: any value after the prefix.
-            "a tuple whose items are null" to Row(
-                mapOf("type" to "array", "prefixItems" to listOf(card), "items" to null),
-                listOf("""[{"number":"W1","last4":"R1"},{"number":"R2"}]"""),
-                Build.REFUSES,
-                Read.OVER_REMOVES,
-            ),
+            "a tuple whose items are null" to refusedTuple(tuple(card) + ("items" to null)),
             // A property write-only in its one alternative not null, by either spelling of null: removed by its name.
-            "a write-only alternative beside a null written as a type list" to Row(
-                oneOf(pin, mapOf("type" to listOf("null"))),
-                listOf(""""W1"""", "null"),
-                Build.ACCEPTS,
-                Read.DECIDES,
-            ),
-            "a tuple whose items are true" to Row(
-                mapOf("type" to "array", "prefixItems" to listOf(card), "items" to true),
-                listOf("""[{"number":"W1","last4":"R1"},{"number":"R2"}]"""),
-                Build.REFUSES,
-                Read.OVER_REMOVES,
-            ),
+            "a write-only alternative beside a null written as a type list" to
+                Row(oneOf(pin, mapOf("type" to listOf("null"))), listOf(""""W1"""", "null"), Build.ACCEPTS, Read.DECIDES),
+            "a tuple whose items are true" to refusedTuple(tuple(card) + ("items" to true)),
+            "a tuple of no items with nested removal in property" to
+                refusedTuple(tuple(cls("ByCard", "card" to card)), listOf("""[{"card":{"number":"W1"}},{"card":{"number":"R2"}}]""")),
+            "a tuple of no items with nested removal in list" to
+                refusedTuple(tuple(list(card)), listOf("""[[{"number":"W1"}],[{"number":"R2"}]]""")),
+            "a tuple of no items with nested removal in map" to
+                refusedTuple(tuple(map(card)), listOf("""[{"k":{"number":"W1"}},{"k":{"number":"R2"}}]""")),
+            "a tuple of no items without any removal stays an array of that position" to
+                Row(tuple(note), listOf("""[{"number":"R1","text":"R2"}]"""), Build.ACCEPTS, Read.DECIDES),
         )
     }
 
@@ -422,6 +413,8 @@ class WriteOnlyUnionTableTest {
     fun `a scheduled command is answered null where the read side does not decide its removal, as it reads it`() {
         val tuple = mapOf("type" to "array", "prefixItems" to listOf(card), "items" to note)
         scheduled(tuple, """[{"number":"W1","last4":"R1"}]""").assert().containsOnly("null")
+        val openTuple = mapOf("type" to "array", "prefixItems" to listOf(card))
+        scheduled(openTuple, """[{"number":"W1","last4":"R1"},{"number":"R2"}]""").assert().containsOnly("null")
         val parts = mapOf("anyOf" to listOf(card), "oneOf" to listOf(cls("K", "k" to string)))
         scheduled(parts, """{"number":"W1","last4":"R1","k":"R2"}""").assert()
             .containsOnly("""{"v":{"last4":"R1","k":"R2"}}""")

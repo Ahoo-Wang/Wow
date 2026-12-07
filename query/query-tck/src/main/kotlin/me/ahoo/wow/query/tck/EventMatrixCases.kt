@@ -69,6 +69,18 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
                             "not-exists $name ${fixture.keys(NotExistsFilter(field))}",
                             "nor-exists $name ${fixture.keys(NorFilter(listOf(ExistsFilter(field))))}",
                             "or $name ${fixture.keys(OrFilter(listOf(NotExistsFilter(field), EqualFilter(ID, "all"))))}",
+                            "metric-exists $name ${
+                                fixture.aggregate(
+                                    AggregationQuery(metrics = listOf(AggregationMetric.Count("c", ExistsFilter(field)))),
+                                ).map(::canonical)
+                            }",
+                            "metric-not-exists $name ${
+                                fixture.aggregate(
+                                    AggregationQuery(
+                                        metrics = listOf(AggregationMetric.Count("c", NotExistsFilter(field))),
+                                    ),
+                                ).map(::canonical)
+                            }",
                         )
                     } + listOf(
                         // The field is checked first: one the model lacks, and one inside an event, are refused.
@@ -143,7 +155,14 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
         val EXPECTED: Map<String, QueryAnswer> = mapOf(
             STREAM_FIELDS.key to QueryAnswer.Rows(
                 FIELDS.flatMap {
-                    listOf("exists $it [all@1, none@1]", "not-exists $it []", "nor-exists $it []", "or $it [all@1]")
+                    listOf(
+                        "exists $it [all@1, none@1]",
+                        "not-exists $it []",
+                        "nor-exists $it []",
+                        "or $it [all@1]",
+                        "metric-exists $it [{c:2}]",
+                        "metric-not-exists $it [{c:0}]",
+                    )
                 } + REFUSED_FIELDS,
             ),
             // a (the other tenant's) before b: ANY and FIRST answer a's command, LAST b's at its greater version.

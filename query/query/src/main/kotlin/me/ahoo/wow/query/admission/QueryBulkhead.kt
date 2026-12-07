@@ -104,6 +104,7 @@ class QueryBulkhead(
     private var reserved = ceiling - maxConcurrent
 
     /** The permits above the [limit] still held by running queries, kept back as they end; guarded by [lock]. */
+    @Volatile
     private var owed = 0
 
     /** How many queries the store runs at once now. */
@@ -126,14 +127,12 @@ class QueryBulkhead(
         var released = 0
         synchronized(lock) {
             limit = to
+            settleOwed()
             val target = ceiling - to
             val current = reserved + owed
             if (target > current) {
                 owed += target - current
-                while (owed > 0 && permits.tryAcquire()) {
-                    owed--
-                    reserved++
-                }
+                settleOwed()
             } else if (target < current) {
                 val forgiven = minOf(owed, current - target)
                 owed -= forgiven
@@ -176,13 +175,25 @@ class QueryBulkhead(
      * may give it back between two and take it again, so a lowered [limit] applies to it from its next chunk.
      */
     suspend fun acquire() {
-        if (permits.tryAcquire()) {
+        if (tryTake()) {
             admittedAtOnce()
             return
         }
         contended.incrementAndGet()
         if (maxWait == Duration.ZERO || !enqueue()) throw busy()
         awaitPermit()
+    }
+
+    /**
+     * Takes a free permit, paying any [owed] permits first so a permit returned raw by a cancelled waiter never
+     * lets a query run over a lowered limit (#7628). Lock-free when no permit is owed.
+     */
+    private fun tryTake(): Boolean {
+        if (owed == 0) return permits.tryAcquire()
+        return synchronized(lock) {
+            settleOwed()
+            permits.tryAcquire()
+        }
     }
 
     /**
@@ -196,16 +207,41 @@ class QueryBulkhead(
         var taken = false
         try {
             withTimeoutOrNull(maxWait) {
-                permits.acquire()
-                taken = true
+                while (true) {
+                    permits.acquire()
+                    // A permit handed over by a cancelled waiter's raw semaphore release still owes a lowered limit (#7628).
+                    if (payOwed()) continue
+                    taken = true
+                    break
+                }
             }
         } catch (cancelled: CancellationException) {
             if (taken) release()
             throw cancelled
         } finally {
+            if (!taken) synchronized(lock) { settleOwed() }
             waiting.decrementAndGet()
         }
         if (!taken) throw busy()
+    }
+
+    /** Claims free semaphore permits to pay [owed] permits; must be called holding [lock]. */
+    private fun settleOwed() {
+        while (owed > 0 && permits.tryAcquire()) {
+            owed--
+            reserved++
+        }
+    }
+
+    /** Pays one [owed] permit with a permit just acquired from [permits], returning true if it was kept back. */
+    private fun payOwed(): Boolean = synchronized(lock) {
+        if (owed > 0) {
+            owed--
+            reserved++
+            true
+        } else {
+            false
+        }
     }
 
     /** Gives a permit [acquire] took back, or keeps it back when the [limit] was lowered below the running queries. */

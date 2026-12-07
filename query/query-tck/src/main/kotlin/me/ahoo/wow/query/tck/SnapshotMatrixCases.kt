@@ -14,7 +14,9 @@
 package me.ahoo.wow.query.tck
 
 import kotlinx.coroutines.flow.toList
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.query.AfterNowFilter
 import me.ahoo.wow.api.query.AggregationElement
 import me.ahoo.wow.api.query.AggregationExpression
@@ -30,8 +32,10 @@ import me.ahoo.wow.api.query.ContainsAllFilter
 import me.ahoo.wow.api.query.ContainsFilter
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.DerivedExpression
+import me.ahoo.wow.api.query.ElementMatchFilter
 import me.ahoo.wow.api.query.EndsWithFilter
 import me.ahoo.wow.api.query.EqualFilter
+import me.ahoo.wow.api.query.ExistsFilter
 import me.ahoo.wow.api.query.GreaterThanFilter
 import me.ahoo.wow.api.query.GreaterThanOrEqualFilter
 import me.ahoo.wow.api.query.HavingExpression
@@ -41,7 +45,9 @@ import me.ahoo.wow.api.query.LessThanFilter
 import me.ahoo.wow.api.query.LessThanOrEqualFilter
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.NorFilter
 import me.ahoo.wow.api.query.NotEqualFilter
+import me.ahoo.wow.api.query.NotExistsFilter
 import me.ahoo.wow.api.query.NotInFilter
 import me.ahoo.wow.api.query.OrFilter
 import me.ahoo.wow.api.query.QueryField
@@ -61,6 +67,7 @@ import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.tck.SnapshotAggregationCases.Companion.EXACT_PLAIN_AGGREGATE
 import me.ahoo.wow.spi.StorageRefusedException
+import me.ahoo.wow.spi.json.query.SnapshotFields
 import org.junit.jupiter.api.Test
 
 /**
@@ -584,6 +591,53 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         val row = SnapshotMatrixKnown.OFFSET_PAST_CLOCK
         val query = ListQuery(AfterNowFilter(QueryField("state.createdAt"), "P400000000000D"), limit = LIMIT)
         cell(row, answer = ids(gateway, query))
+    }
+
+    @Test
+    fun `matrix - exists and not-exists of a snapshot's owner, space, access and operators`() = blocking {
+        val fixture = given(
+            listOf(
+                snapshot("none", """{"name":"None"}""", scope = Scope.NONE),
+                snapshot(
+                    "all",
+                    """{"name":"All"}""",
+                    scope = Scope("owner-1", "space-1"),
+                    access = mapOf("region" to "east"),
+                    operator = Operator("user-1", QueryBackendSpec.TENANT, false),
+                    firstOperator = Operator("user-0", QueryBackendSpec.TENANT, false),
+                ),
+            ),
+        )
+        val id = QueryField(SnapshotFields.AGGREGATE_ID)
+        cell(SnapshotMatrixKnown.SNAPSHOT_FIELDS) {
+            SnapshotMatrixKnown.SNAPSHOT_EXISTENCE_FIELDS.flatMap { name ->
+                val field = QueryField(name)
+                listOf(
+                    "exists $name ${fixture.ids(ExistsFilter(field)).sorted()}",
+                    "not-exists $name ${fixture.ids(NotExistsFilter(field)).sorted()}",
+                    "nor-exists $name ${fixture.ids(NorFilter(listOf(ExistsFilter(field)))).sorted()}",
+                    "or $name ${fixture.ids(OrFilter(listOf(NotExistsFilter(field), EqualFilter(id, "all")))).sorted()}",
+                    "metric-exists $name ${
+                        fixture.aggregate(
+                            AggregationQuery(metrics = listOf(AggregationMetric.Count("c", ExistsFilter(field)))),
+                        ).map(::canonical)
+                    }",
+                    "metric-not-exists $name ${
+                        fixture.aggregate(
+                            AggregationQuery(metrics = listOf(AggregationMetric.Count("c", NotExistsFilter(field)))),
+                        ).map(::canonical)
+                    }",
+                )
+            } + listOf(
+                "unknown " + outcome(answerOf { fixture.ids(ExistsFilter(QueryField("nosuch"))) }),
+                "in-lines " + outcome(
+                    answerOf {
+                        val owner = ExistsFilter(QueryField(SnapshotFields.OWNER_ID))
+                        fixture.ids(ElementMatchFilter(QueryField("state.lines"), owner))
+                    },
+                ),
+            )
+        }
     }
 
     private fun names(vararg names: String) =

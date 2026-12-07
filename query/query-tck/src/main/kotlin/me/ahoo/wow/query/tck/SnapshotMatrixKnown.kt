@@ -16,6 +16,7 @@ package me.ahoo.wow.query.tck
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.query.StringComparison
 import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.spi.json.query.SnapshotFields
 import me.ahoo.wow.test.matrix.KnownDifference
 
 /**
@@ -93,6 +94,17 @@ internal object SnapshotMatrixKnown {
     /** S-F3 (#7572): an `after-now` offset past the clock's range, a refusal, never a store failure. */
     val OFFSET_PAST_CLOCK = QueryMatrixRow("after-now-past-clock")
 
+    /** #8033: every snapshot record holds owner, space, access and operators, null where it has none. */
+    val SNAPSHOT_FIELDS = QueryMatrixRow("snapshot-fields-exists")
+
+    val SNAPSHOT_EXISTENCE_FIELDS: List<String> = listOf(
+        SnapshotFields.OWNER_ID,
+        SnapshotFields.SPACE_ID,
+        SnapshotFields.ACCESS,
+        SnapshotFields.OPERATOR,
+        SnapshotFields.FIRST_OPERATOR,
+    )
+
     val ROWS: List<QueryMatrixRow> = listOf(
         ELEMENT_EXPANSION,
         NULL_GROUP,
@@ -113,6 +125,7 @@ internal object SnapshotMatrixKnown {
         UNINDEXED_SORT,
         EQ_NULL,
         OFFSET_PAST_CLOCK,
+        SNAPSHOT_FIELDS,
     )
 
     /** A search where the schema grants no full-text terms: refused at admission. */
@@ -238,6 +251,21 @@ internal object SnapshotMatrixKnown {
         UNINDEXED_SORT.key to rows("alpha", "beta"),
         EQ_NULL.key to EXPENSIVE,
         OFFSET_PAST_CLOCK.key to QueryAnswer.Refused(QueryErrors.INVALID, QueryErrorCodes.VALUE_MISMATCH),
+        SNAPSHOT_FIELDS.key to QueryAnswer.Rows(
+            SNAPSHOT_EXISTENCE_FIELDS.flatMap {
+                listOf(
+                    "exists $it [all, none]",
+                    "not-exists $it []",
+                    "nor-exists $it []",
+                    "or $it [all]",
+                    "metric-exists $it [{c:2}]",
+                    "metric-not-exists $it [{c:0}]",
+                )
+            } + listOf(
+                "unknown refused ${QueryErrorCodes.UNKNOWN_FIELD}",
+                "in-lines refused ${QueryErrorCodes.UNKNOWN_FIELD}",
+            ),
+        ),
     )
 
     /**
