@@ -247,22 +247,35 @@ class OrderingServerTest {
     /**
      * What the contract generates and what the node accepts, decided by the contract generator and by the runtime's
      * wait chain, held to each other: every hop of the generated `EshopOrderingContract.Wait` is one this node's
-     * admission accepts. The order-process saga has `@OnEvent`, `@OnCommitted` and `@OnRejected` handlers.
+     * admission accepts (the `@OnCommitted` receipt handler after its saga hop, and refused as a root hop).
+     * The order-process saga has `@OnEvent`, `@OnCommitted` and `@OnRejected` handlers.
      */
     @Test
     fun `every hop the contract generates should be one the node waits for`() {
         val hops = EshopOrderingContract.Wait::class.java.fields
             .filter { it.type == Hop::class.java }
             .associate { it.name to it.get(null) as Hop }
+        val receiptHops = setOf("ORDER_PROCESS_SAGA__ON_RESERVE_COMMITTED")
+        val sagaHop = EshopOrderingContract.Wait.ORDER_PROCESS_SAGA__ON_ORDER_SUBMITTED
         val refused = hops.mapNotNull { (name, hop) ->
+            val plan = if (name in receiptHops) WaitPlan.of(sagaHop, hop) else WaitPlan.of(hop)
             val first = runBlocking {
                 orders().stream(SubmitOrder(listOf(MUGS)), "hop-${UUID.randomUUID()}") {
-                    wait(WaitPlan.of(hop).within(Duration.ofMillis(HOP_TIMEOUT)))
+                    wait(plan.within(Duration.ofMillis(HOP_TIMEOUT)))
                 }.first()
             }
             "$name: ${first.error?.message}".takeIf { first.error?.code == FrameworkCodes.WAIT_INVALID }
         }
         refused.assert().isEmpty()
+        val standaloneReceipt = runBlocking {
+            orders().stream(SubmitOrder(listOf(MUGS)), "hop-${UUID.randomUUID()}") {
+                wait(
+                    WaitPlan.of(EshopOrderingContract.Wait.ORDER_PROCESS_SAGA__ON_RESERVE_COMMITTED)
+                        .within(Duration.ofMillis(HOP_TIMEOUT)),
+                )
+            }.first()
+        }
+        standaloneReceipt.error?.code.assert().isEqualTo(FrameworkCodes.WAIT_INVALID)
     }
 
     private fun orders(caller: Caller = Caller.ANONYMOUS): CommandClient = server.commands(caller)
