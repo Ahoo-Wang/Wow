@@ -195,16 +195,17 @@ class PostgresStoreDdlTest {
 
             // Once an operator creates cart's table without a registry record, its next use records and caches it.
             PostgresEventLog(dataSource, context, PARTITIONS).createTable("cart")
-            deleteRecords(PostgresEventLogTables.REGISTRY, context)
+            deleteRecords(PostgresEventLogTables.REGISTRY, context, aggregate = "cart")
             val cartStream = stream(cartRef)
             log.append(cartStream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            records(PostgresEventLogTables.REGISTRY, context).assert().containsExactly("cart")
+            records(PostgresEventLogTables.REGISTRY, context).assert().containsExactly("cart", "order")
             val warmCart = counted.begin()
             log.append(stream(cartRef.type.ref("tenant", "c-2")))
                 .assert().isInstanceOf(AppendOutcome.Committed::class.java)
             counted.since(warmCart).count { "to_regclass" in it }.assert().isZero()
             val partition = Partitioner.partitionOf(cartStream.ref, PARTITIONS)
-            withTimeout(TAIL_TIMEOUT_MS) { log.tail(partition).first() }.stream.ref.assert().isEqualTo(cartStream.ref)
+            withTimeout(TAIL_TIMEOUT_MS) { log.tail(partition).first { it.stream.ref == cartStream.ref } }
+                .stream.ref.assert().isEqualTo(cartStream.ref)
         }
 
     @Test
@@ -367,11 +368,17 @@ class PostgresStoreDdlTest {
         }
     }
 
-    /** Deletes [context]'s records from [registry], as a schema-only copy of the database leaves the registry. */
-    private fun deleteRecords(registry: String, context: String) {
+    /** Deletes [context]'s records (or [aggregate]'s alone) from [registry]. */
+    private fun deleteRecords(registry: String, context: String, aggregate: String? = null) {
+        val sql = if (aggregate == null) {
+            "DELETE FROM $registry WHERE context = ?"
+        } else {
+            "DELETE FROM $registry WHERE context = ? AND aggregate = ?"
+        }
         dataSource.connection.use { connection ->
-            connection.prepareStatement("DELETE FROM $registry WHERE context = ?").use {
+            connection.prepareStatement(sql).use {
                 it.setString(1, context)
+                if (aggregate != null) it.setString(2, aggregate)
                 it.executeUpdate().assert().isPositive()
             }
         }
