@@ -114,8 +114,8 @@ class OpenApiPathsTest {
     fun `a command should answer its result as JSON or as server-sent events, and every error as a problem`() {
         val responses = responses(operation("post", "/shop/cart/{id}/put-item"))
         responses.keys.assert().containsExactly(
-            "200", "202", "400", "401", "403", "404", "406", "409", "410", "412", "413", "414", "415", "422", "429",
-            "431", "500", "503", "504",
+            "200", "202", "400", "401", "403", "404", "406", "408", "409", "410", "412", "413", "414", "415", "422",
+            "429", "431", "500", "503", "504",
         )
         val ok = response("wow.command.200")
         content(ok).keys.assert().containsExactly("application/json", "text/event-stream")
@@ -279,7 +279,9 @@ class OpenApiPathsTest {
         responses(
             state
         ).keys.assert()
-            .containsExactly("200", "304", "400", "401", "403", "404", "406", "409", "414", "429", "431", "500", "503")
+            .containsExactly(
+                "200", "304", "400", "401", "403", "404", "406", "408", "409", "414", "429", "431", "500", "503",
+            )
         val trace = operation("get", "/shop/cart/{id}/state/trace")
         parameters(trace).assert().containsExactly("readId", "from", "to", "limit", "Wow-Scope", "Wow-Space")
         // A read takes no body: neither 413 nor 415.
@@ -384,7 +386,7 @@ class OpenApiPathsTest {
         // 429 is the store's query bulkhead (review R3.4-2), `wow.query.busy`.
         responses(events).keys.assert()
             .containsExactly(
-                "200", "400", "401", "403", "404", "406", "413", "414", "415", "429", "431", "500", "503", "504",
+                "200", "400", "401", "403", "404", "406", "408", "413", "414", "415", "429", "431", "500", "503", "504",
             )
     }
 
@@ -429,7 +431,11 @@ class OpenApiPathsTest {
         operations.forEach { (name, operation) ->
             parameters(operation).assert().describedAs(name).contains("Wow-Space")
             val listed = responses(operation)
-            listed.keys.assert().describedAs(name).contains("400", "401", "403", "406")
+            listed.keys.assert().describedAs(name).contains("400", "401", "403", "406", "408", "414", "431")
+            val timeoutName = (listed["408"] as Map<*, *>)["\$ref"].toString().substringAfterLast('/')
+            response(timeoutName)["description"].toString().assert().describedAs(name)
+                .isEqualTo(ErrorResponses.REQUEST_TIMEOUT.second)
+                .contains("wow.http.read-timeout")
             codes(listed["400"]).assert().describedAs(name).contains(FrameworkCodes.REQUEST_MALFORMED)
             codes(listed["401"]).assert().describedAs(name).contains(FrameworkCodes.AUTH_UNAUTHENTICATED)
             codes(listed["403"]).assert().describedAs(name).contains(FrameworkCodes.AUTH_FORBIDDEN)

@@ -41,6 +41,9 @@
           "406" : {
             "$ref" : "#/components/responses/wow.framework.406"
           },
+          "408" : {
+            "$ref" : "#/components/responses/wow.framework.408"
+          },
           "414" : {
             "$ref" : "#/components/responses/wow.framework.414"
           },
@@ -82,6 +85,9 @@
           },
           "406" : {
             "$ref" : "#/components/responses/wow.framework.406"
+          },
+          "408" : {
+            "$ref" : "#/components/responses/wow.framework.408"
           },
           "414" : {
             "$ref" : "#/components/responses/wow.framework.414"
@@ -132,6 +138,9 @@
           },
           "406" : {
             "$ref" : "#/components/responses/wow.datasets.406"
+          },
+          "408" : {
+            "$ref" : "#/components/responses/wow.datasets.408"
           },
           "414" : {
             "$ref" : "#/components/responses/wow.datasets.414"
@@ -255,6 +264,9 @@
           "406" : {
             "$ref" : "#/components/responses/wow.dataset-query.406"
           },
+          "408" : {
+            "$ref" : "#/components/responses/wow.dataset-query.408"
+          },
           "409" : {
             "$ref" : "#/components/responses/wow.dataset-query.409"
           },
@@ -344,6 +356,9 @@
           "406" : {
             "$ref" : "#/components/responses/wow.dataset-descriptor.406"
           },
+          "408" : {
+            "$ref" : "#/components/responses/wow.dataset-descriptor.408"
+          },
           "409" : {
             "$ref" : "#/components/responses/wow.dataset-descriptor.409"
           },
@@ -421,6 +436,9 @@
           },
           "406" : {
             "$ref" : "#/components/responses/eshop-ordering.command.406"
+          },
+          "408" : {
+            "$ref" : "#/components/responses/eshop-ordering.command.408"
           },
           "409" : {
             "$ref" : "#/components/responses/eshop-ordering.command.409"
@@ -526,6 +544,9 @@
           "406" : {
             "$ref" : "#/components/responses/eshop-ordering.command.406"
           },
+          "408" : {
+            "$ref" : "#/components/responses/eshop-ordering.command.408"
+          },
           "409" : {
             "$ref" : "#/components/responses/eshop-ordering.command.409"
           },
@@ -629,6 +650,9 @@
           },
           "406" : {
             "$ref" : "#/components/responses/eshop-ordering.command.406"
+          },
+          "408" : {
+            "$ref" : "#/components/responses/eshop-ordering.command.408"
           },
           "409" : {
             "$ref" : "#/components/responses/eshop-ordering.command.409"
@@ -734,6 +758,9 @@
           "406" : {
             "$ref" : "#/components/responses/eshop-ordering.command.406"
           },
+          "408" : {
+            "$ref" : "#/components/responses/eshop-ordering.command.408"
+          },
           "409" : {
             "$ref" : "#/components/responses/eshop-ordering.command.409"
           },
@@ -837,6 +864,9 @@
           },
           "406" : {
             "$ref" : "#/components/responses/eshop-ordering.command.406"
+          },
+          "408" : {
+            "$ref" : "#/components/responses/eshop-ordering.command.408"
           },
           "409" : {
             "$ref" : "#/components/responses/eshop-ordering.command.409"
@@ -942,6 +972,9 @@
           "406" : {
             "$ref" : "#/components/responses/eshop-ordering.command.406"
           },
+          "408" : {
+            "$ref" : "#/components/responses/eshop-ordering.command.408"
+          },
           "409" : {
             "$ref" : "#/components/responses/eshop-ordering.command.409"
           },
@@ -1043,6 +1076,9 @@
           },
           "406" : {
             "$ref" : "#/components/responses/eshop-ordering.command.406"
+          },
+          "408" : {
+            "$ref" : "#/components/responses/eshop-ordering.command.408"
           },
           "409" : {
             "$ref" : "#/components/responses/eshop-ordering.command.409"
@@ -1148,6 +1184,9 @@
           "406" : {
             "$ref" : "#/components/responses/wow.command.406"
           },
+          "408" : {
+            "$ref" : "#/components/responses/wow.command.408"
+          },
           "409" : {
             "$ref" : "#/components/responses/wow.command.409"
           },
@@ -1243,6 +1282,9 @@
           },
           "406" : {
             "$ref" : "#/components/responses/wow.command.406"
+          },
+          "408" : {
+            "$ref" : "#/components/responses/wow.command.408"
           },
           "409" : {
             "$ref" : "#/components/responses/wow.command.409"
@@ -1340,6 +1382,9 @@
           "406" : {
             "$ref" : "#/components/responses/wow.command.406"
           },
+          "408" : {
+            "$ref" : "#/components/responses/wow.command.408"
+          },
           "409" : {
             "$ref" : "#/components/responses/wow.command.409"
           },
@@ -1436,6 +1481,9 @@
           "406" : {
             "$ref" : "#/components/responses/wow.command.406"
           },
+          "408" : {
+            "$ref" : "#/components/responses/wow.command.408"
+          },
           "409" : {
             "$ref" : "#/components/responses/wow.command.409"
           },
@@ -1529,6 +1577,9 @@
           },
           "406" : {
             "$ref" : "#/components/responses/wow.command.406"
+          },
+          "408" : {
+            "$ref" : "#/components/responses/wow.command.408"
           },
           "409" : {
             "$ref" : "#/components/responses/wow.command.409"
@@ -1637,6 +1688,9 @@
           "406" : {
             "$ref" : "#/components/responses/wow.state.406"
           },
+          "408" : {
+            "$ref" : "#/components/responses/wow.state.408"
+          },
           "409" : {
             "$ref" : "#/components/responses/wow.state.409"
           },
@@ -1714,6 +1768,9 @@
           },
           "406" : {
             "$ref" : "#/components/responses/wow.state.406"
+          },
+          "408" : {
+            "$ref" : "#/components/responses/wow.state.408"
           },
           "414" : {
             "$ref" : "#/components/responses/wow.state.414"
@@ -1872,6 +1929,9 @@
           "406" : {
             "$ref" : "#/components/responses/wow.query.406"
           },
+          "408" : {
+            "$ref" : "#/components/responses/wow.query.408"
+          },
           "409" : {
             "$ref" : "#/components/responses/wow.query.409"
           },
@@ -1959,6 +2019,9 @@
           },
           "406" : {
             "$ref" : "#/components/responses/wow.descriptor.406"
+          },
+          "408" : {
+            "$ref" : "#/components/responses/wow.descriptor.408"
           },
           "414" : {
             "$ref" : "#/components/responses/wow.descriptor.414"
@@ -2084,6 +2147,9 @@
           "406" : {
             "$ref" : "#/components/responses/wow.query.406"
           },
+          "408" : {
+            "$ref" : "#/components/responses/wow.query.408"
+          },
           "413" : {
             "$ref" : "#/components/responses/wow.query.413"
           },
@@ -2162,6 +2228,9 @@
           },
           "406" : {
             "$ref" : "#/components/responses/wow.descriptor.406"
+          },
+          "408" : {
+            "$ref" : "#/components/responses/wow.descriptor.408"
           },
           "414" : {
             "$ref" : "#/components/responses/wow.descriptor.414"
@@ -3863,6 +3932,16 @@
           }
         }
       },
+      "wow.framework.408" : {
+        "description" : "Request Timeout: nothing of the request's body was read within the server's read timeout (`wow.http.read-timeout`).",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        }
+      },
       "wow.framework.414" : {
         "description" : "URI Too Long: the request line is longer than this server takes.",
         "content" : {
@@ -3918,6 +3997,16 @@
       },
       "wow.datasets.406" : {
         "description" : "Not Acceptable: the route answers in none of the types Accept names.",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        }
+      },
+      "wow.datasets.408" : {
+        "description" : "Request Timeout: nothing of the request's body was read within the server's read timeout (`wow.http.read-timeout`).",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -3992,6 +4081,16 @@
       },
       "wow.dataset-query.406" : {
         "description" : "Not Acceptable: the route answers in none of the types Accept names.",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        }
+      },
+      "wow.dataset-query.408" : {
+        "description" : "Request Timeout: nothing of the request's body was read within the server's read timeout (`wow.http.read-timeout`).",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -4159,6 +4258,16 @@
           }
         }
       },
+      "wow.dataset-descriptor.408" : {
+        "description" : "Request Timeout: nothing of the request's body was read within the server's read timeout (`wow.http.read-timeout`).",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        }
+      },
       "wow.dataset-descriptor.409" : {
         "description" : "`wow.query.dataset-unavailable`: The dataset is served but cannot be queried now, for the reason the problem names: it needs revision, or its snapshots were removed from their store.",
         "content" : {
@@ -4308,6 +4417,16 @@
       },
       "eshop-ordering.command.406" : {
         "description" : "Not Acceptable: the route answers in none of the types Accept names.",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        }
+      },
+      "eshop-ordering.command.408" : {
+        "description" : "Request Timeout: nothing of the request's body was read within the server's read timeout (`wow.http.read-timeout`).",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -4518,6 +4637,16 @@
           }
         }
       },
+      "wow.command.408" : {
+        "description" : "Request Timeout: nothing of the request's body was read within the server's read timeout (`wow.http.read-timeout`).",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        }
+      },
       "wow.command.409" : {
         "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.",
         "headers" : {
@@ -4709,6 +4838,16 @@
           }
         }
       },
+      "wow.state.408" : {
+        "description" : "Request Timeout: nothing of the request's body was read within the server's read timeout (`wow.http.read-timeout`).",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        }
+      },
       "wow.state.409" : {
         "description" : "`wow.query.min-version-not-reached`: The state read asked for a version the aggregate has not reached within the wait; the problem carries its current version: retry later.",
         "headers" : {
@@ -4833,6 +4972,16 @@
       },
       "wow.query.406" : {
         "description" : "Not Acceptable: the route answers in none of the types Accept names.",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        }
+      },
+      "wow.query.408" : {
+        "description" : "Request Timeout: nothing of the request's body was read within the server's read timeout (`wow.http.read-timeout`).",
         "content" : {
           "application/problem+json" : {
             "schema" : {
@@ -4981,6 +5130,16 @@
       },
       "wow.descriptor.406" : {
         "description" : "Not Acceptable: the route answers in none of the types Accept names.",
+        "content" : {
+          "application/problem+json" : {
+            "schema" : {
+              "$ref" : "#/components/schemas/wow.Problem"
+            }
+          }
+        }
+      },
+      "wow.descriptor.408" : {
+        "description" : "Request Timeout: nothing of the request's body was read within the server's read timeout (`wow.http.read-timeout`).",
         "content" : {
           "application/problem+json" : {
             "schema" : {
