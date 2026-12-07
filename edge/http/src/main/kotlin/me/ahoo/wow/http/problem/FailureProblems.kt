@@ -121,9 +121,11 @@ class FailureProblems(
     }
 
     /**
-     * The problem for a [WowProblemException] thrown on a route: a peer's refusal of this calling service (401, or
-     * 403 `wow.call.*` / `wow.auth.*`) is answered as 502 with a fixed detail and logged, never exposing internal
-     * service or configuration details or relaying a 401 (#7791); every other problem stays as it is.
+     * The problem for a [WowProblemException] thrown on a route: a peer's refusal of this calling service (401,
+     * 403 `wow.call.*`, or 403 `wow.auth.*` without a command's rejection result) is answered as 502 with a fixed detail
+     * and logged, never exposing internal service or configuration details or relaying a 401 (#7791); a relayed command's
+     * own `wow.auth.*` rejection (which carries its [WowProblemException.result]) and every other problem stay as they
+     * are.
      */
     private fun relayed(failure: WowProblemException, context: String?, log: Boolean): Problem {
         if (!isPeerRefusal(failure)) return statuses.problemOf(failure, context)
@@ -258,7 +260,10 @@ class FailureProblems(
         private fun isPeerRefusal(failure: WowProblemException): Boolean =
             failure.status == UNAUTHORIZED ||
                 failure.status == FORBIDDEN &&
-                (failure.code.startsWith(CALL_PREFIX) || failure.code.startsWith(AUTH_PREFIX))
+                (
+                    failure.code.startsWith(CALL_PREFIX) ||
+                        failure.code.startsWith(AUTH_PREFIX) && failure.result == null
+                    )
 
         /**
          * The step of the routes of [manifest], with the application's [mappers]: a mapped code is looked up among

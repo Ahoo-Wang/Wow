@@ -329,6 +329,51 @@ class FailureProblemsTest {
     }
 
     @Test
+    fun `a relayed command's 403 wow auth forbidden passes through while wow call stays 502 (#7791)`() {
+        val problems = problems()
+        val callerForbiddenResult = CommandResult(
+            commandId = "c",
+            requestId = "r",
+            correlationId = "c",
+            ref = cartType.ref(TENANT, "c-1"),
+            hop = Hop.committed(CONTEXT),
+            function = FunctionInfo(FunctionKind.COMMAND, CONTEXT, "cart", "Checkout"),
+            status = CommandResult.Status.REJECTED,
+            error = ErrorInfo(FrameworkCodes.AUTH_FORBIDDEN, "mary may not check out."),
+            signalTime = 1,
+        )
+        val callerForbidden = problems.problemOf(
+            WowProblemException(
+                FrameworkCodes.AUTH_FORBIDDEN,
+                403,
+                RetryAdvice.NONE,
+                null,
+                "mary may not check out.",
+                callerForbiddenResult,
+            ),
+            CONTEXT,
+        )
+        callerForbidden.status.assert().isEqualTo(403)
+        callerForbidden.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        callerForbidden.detail.assert().isEqualTo("mary may not check out.")
+        callerForbidden.result.assert().isEqualTo(callerForbiddenResult)
+        val callForbiddenWithResult = problems.problemOf(
+            WowProblemException(
+                FrameworkCodes.CALL_COMMAND_FORBIDDEN,
+                403,
+                RetryAdvice.NONE,
+                null,
+                "Service basket may not call Checkout.",
+                callerForbiddenResult,
+            ),
+            CONTEXT,
+        )
+        callForbiddenWithResult.status.assert().isEqualTo(502)
+        callForbiddenWithResult.code.assert().isNull()
+        callForbiddenWithResult.detail.assert().isEqualTo("A downstream service refused the request.")
+    }
+
+    @Test
     fun `the application's own exception that wraps a Wow problem is mapped by the outer one`() {
         val problem = problems(upstream()).problemOf(
             UpstreamException(WowProblemException(IDP_DOWN, 503, RetryAdvice.NONE, null, "Down.")),
