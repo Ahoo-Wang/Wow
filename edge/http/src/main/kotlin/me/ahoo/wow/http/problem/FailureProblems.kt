@@ -21,6 +21,8 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Violation
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.spi.Fatals
+import me.ahoo.wow.spi.RepeatedWarnings
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
 import org.springframework.core.codec.CodecException
@@ -55,8 +57,9 @@ import kotlin.coroutines.cancellation.CancellationException
  *    one of the framework's own (the kinds of 1. it answers by themselves, `frameworkOf`): a mapper never sees one,
  *    even wrapped. The first problem one gives is the answer, as the host configures its code's status, once it
  *    passes the checks a mapped problem must ([ProblemMapper]); one that fails them is answered as no mapper's,
- *    logged once by the mapper and code. A mapper that throws is taken as one that does not know the failure, its
- *    failure logged.
+ *    logged once by the mapper and code. A mapper that throws a non-fatal [Throwable] (an [Error] such as
+ *    [NotImplementedError] included, [Fatals.isFatal]) is taken as one that does not know the failure, warned of
+ *    value-free at most once a minute per mapper class ([RepeatedWarnings], #8180).
  * 3. Else the branch's answer to an unexpected failure: by default a 500 that says nothing of its cause, which is
  *    logged.
  *
@@ -69,6 +72,7 @@ class FailureProblems(
     private val statuses: ErrorStatuses,
     private val mappers: List<ProblemMapper> = emptyList(),
     private val catalog: Set<String> = emptySet(),
+    private val mapperWarnings: RepeatedWarnings = RepeatedWarnings(),
 ) {
     private val refused = OnceSet<Pair<String, String>>(MAX_LOGGED) {
         logger.error { "More than $MAX_LOGGED problem mappers' codes were refused: further ones are not logged." }
@@ -159,22 +163,39 @@ class FailureProblems(
                 return@forEach
             }
             mappers.forEach { mapper ->
-                val mapped = ask(mapper, cause, failure)
+                val mapped = ask(mapper, cause)
                 if (mapped != null) return answer(mapper, mapped, failure, context)
             }
         }
         return null
     }
 
-    @Suppress("TooGenericExceptionCaught") // A mapper that throws is one that does not know the failure.
-    private fun ask(mapper: ProblemMapper, cause: Exception, failure: Throwable): WowProblemException? = try {
+    @Suppress("TooGenericExceptionCaught") // A mapper's non-fatal failure is its no opinion, an Error's too (#8180).
+    private fun ask(mapper: ProblemMapper, cause: Exception): WowProblemException? = try {
         mapper.problemOf(cause)
-    } catch (broken: Exception) {
-        broken.addSuppressed(failure)
-        logger.error(broken) {
-            "The problem mapper ${mapper.javaClass.name} failed; the failure is answered without it."
+    } catch (broken: Throwable) {
+        if (Fatals.isFatal(broken)) {
+            throw broken
         }
+        warnMapper(mapper, broken)
         null
+    }
+
+    /**
+     * Logs a failing [mapper] under the same rule as node extensions (#8180, #8175): value-free at WARN (naming the
+     * mapper class, failure class and throwing frame, never a message) at most once a minute per mapper class
+     * ([RepeatedWarnings]), and the throwable in full at DEBUG for an operator who enables it.
+     */
+    private fun warnMapper(mapper: ProblemMapper, broken: Throwable) {
+        val type = mapper.javaClass
+        logger.debug(broken) { "The problem mapper ${type.name} failed; the failure is answered without it." }
+        val held = mapperWarnings.due(type) ?: return
+        val frame = broken.stackTrace.firstOrNull()?.let { " at $it" }.orEmpty()
+        val since = if (held > 0) " ($held more since the last warning)" else ""
+        logger.warn {
+            "The problem mapper ${type.name} failed with ${broken.javaClass.name}$frame; the failure is answered " +
+                "without it$since."
+        }
     }
 
     /** [mapped], the problem [mapper] gave for [failure], as answered; null when it is not one a mapper may give. */

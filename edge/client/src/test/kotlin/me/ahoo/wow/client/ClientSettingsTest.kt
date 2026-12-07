@@ -52,6 +52,35 @@ class ClientSettingsTest {
         endpoints.resolve("box", Port.PUBLIC).assert().isNull()
         EndpointResolver.NONE.resolve("mail", Port.PUBLIC).assert().isNull()
         assertThrownBy<IllegalArgumentException> { EndpointResolver.of(mapOf("mail" to URI.create("ftp://mail"))) }
+            .hasMessageContaining("(wow.peers.mail.public-url)")
+        // A dotted context name uses Spring Boot's bracketed map key spelling (#8080).
+        assertThrownBy<IllegalArgumentException> {
+            EndpointResolver.of(mapOf("acme.billing" to URI.create("ftp://billing")))
+        }.hasMessageContaining("(wow.peers.[acme.billing].public-url)")
+        assertThrownBy<IllegalArgumentException> {
+            EndpointResolver.of(emptyMap(), mapOf("acme.billing" to URI.create("ftp://billing")))
+        }.hasMessageContaining("(wow.peers.[acme.billing].url)")
+        val http = HttpCommandCaller.client()
+        try {
+            val serviceTransport =
+                HttpTransport(EndpointResolver.NONE, ClientMode.Service("shop"), http, 1.seconds, RetryPolicy.NONE)
+            assertThrownBy<IllegalStateException> {
+                runBlocking { serviceTransport.targetsOf("acme.billing") }
+            }.hasMessageContaining("set wow.peers.[acme.billing].url,")
+            val userTransport =
+                HttpTransport(
+                    EndpointResolver.NONE,
+                    ClientMode.User(UserCredential.NONE),
+                    http,
+                    1.seconds,
+                    RetryPolicy.NONE,
+                )
+            assertThrownBy<IllegalStateException> {
+                runBlocking { userTransport.targetsOf("acme.billing") }
+            }.hasMessageContaining("set wow.peers.[acme.billing].public-url,")
+        } finally {
+            http.close()
+        }
     }
 
     @Test

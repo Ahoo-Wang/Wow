@@ -451,6 +451,68 @@ class PeerReadsTest {
         }
     }
 
+    /**
+     * Peer-read routes refuse what the public routes refuse with the same problem: matrix parameters answer 400
+     * `wow.request.malformed`, and query parameters on query/descriptor/manifest routes are refused (#7789).
+     */
+    @Test
+    fun `peer read routes should refuse matrix parameters and unexpected query parameters`() {
+        val routes = org.springframework.test.web.reactive.server.WebTestClient
+            .bindToRouterFunction(peerRoutes())
+            .build()
+        val call = CallHeaders.format(
+            CallContext.of("c", TENANT, Scope("alice"), me.ahoo.wow.api.decide.Causation("c", "c")),
+        )
+        val body = """{"kind":"list","filter":{"op":"match-all"}}"""
+        fun post(path: String) = routes.post().uri(path)
+            .headers {
+                it.set(WowHeaders.SERVICE, SERVICE)
+                it.set(WowHeaders.CALL, call)
+            }
+            .header("Content-Type", "application/json")
+            .bodyValue(body)
+            .answer()
+
+        fun get(path: String) = routes.get().uri(path)
+            .headers {
+                it.set(WowHeaders.SERVICE, SERVICE)
+                it.set(WowHeaders.CALL, call)
+            }
+            .answer()
+
+        // Matrix parameters refused as 400 wow.request.malformed, as on the public port and call routes.
+        post("/shop/cart/events/query;x=y").let { matrix ->
+            matrix.status.assert().isEqualTo(400)
+            matrix.problemCode().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+        }
+        get("/shop/cart/c-1;x=y/state").let { matrix ->
+            matrix.status.assert().isEqualTo(400)
+            matrix.problemCode().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+        }
+
+        // Query parameters refused on query/descriptor/manifest routes, matching the public port.
+        post("/shop/cart/events/query").status.assert().isEqualTo(200)
+        post("/shop/cart/events/query?limit=10").let { refused ->
+            refused.status.assert().isEqualTo(400)
+            refused.problemCode().assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
+        }
+        get("/shop/cart/events/query?limit=10").let { refused ->
+            refused.status.assert().isEqualTo(400)
+            refused.problemCode().assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
+        }
+        get("/wow/manifest?foo=1").let { refused ->
+            refused.status.assert().isEqualTo(400)
+            refused.problemCode().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+        }
+        // State reads still handle their own query parameters (version/at/minVersion) and refuse unknown ones.
+        node.http.post("/shop/cart/c-1/add-item", """{"sku":"apple"}""").status.assert().isEqualTo(200)
+        get("/shop/cart/c-1/state?version=1").status.assert().isEqualTo(200)
+        get("/shop/cart/c-1/state?unknown=1").let { refused ->
+            refused.status.assert().isEqualTo(400)
+            refused.problemCode().assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
+        }
+    }
+
     private fun Answer.problemCode(): String? = body?.get("code")?.asString()
 
     private companion object {

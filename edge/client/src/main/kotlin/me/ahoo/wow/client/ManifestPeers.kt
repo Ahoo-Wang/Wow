@@ -14,6 +14,8 @@
 package me.ahoo.wow.client
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Misuse
@@ -40,9 +42,13 @@ internal class ManifestPeers(
     private val ttl: Duration = DEFAULT_TTL,
     private val time: TimeSource = TimeSource.Monotonic,
 ) {
-    private class Read(val manifest: Manifest, val at: TimeMark)
+    private class Read(val manifest: Manifest, val at: TimeMark) {
+        @Volatile
+        var missed: Boolean = false
+    }
 
     private val reads = ConcurrentHashMap<String, Read>()
+    private val locks = ConcurrentHashMap<String, Mutex>()
 
     /** Whether [context] is a peer described by its Manifest. */
     fun describes(context: String): Boolean = context in contexts
@@ -52,7 +58,7 @@ internal class ManifestPeers(
         requireUse(describes(context)) {
             "$context is not described by its Manifest: list it in wow.peers with contract: manifest."
         }
-        return reads[context]?.takeIf { it.at.elapsedNow() < ttl }?.manifest ?: fetch(context, caller, call)
+        return (reads[context]?.takeIf { it.at.elapsedNow() < ttl } ?: fetch(context, caller, call)).manifest
     }
 
     /**
@@ -70,11 +76,18 @@ internal class ManifestPeers(
         }
         val context = type.context
         val fresh = reads[context]?.takeIf { it.at.elapsedNow() < ttl }
-        val manifest = fresh?.manifest ?: fetch(context, caller, call)
-        // A Manifest kept from before may not know a command the peer was deployed with since: read it again once.
-        return declared(manifest, command, type)
-            ?: fresh?.let { declared(fetch(context, caller, call), command, type) }
-            ?: throw Misuse.Argument("The Manifest of $context does not declare the command ${command.name} of $type.")
+        val read = fresh ?: fetch(context, caller, call)
+        declared(read.manifest, command, type)?.let { return it }
+        // A Manifest kept from before may not know a command the peer was deployed with since: read it again at most
+        // once per TTL window, sharing concurrent refreshes across callers (#7997).
+        if (fresh != null && !fresh.missed) {
+            val refreshed = fetch(context, caller, call, replacing = fresh)
+            declared(refreshed.manifest, command, type)?.let { return it }
+            refreshed.missed = true
+        } else {
+            read.missed = true
+        }
+        throw Misuse.Argument("The Manifest of $context does not declare the command ${command.name} of $type.")
     }
 
     private fun declared(manifest: Manifest, command: NamedCommand, type: AggregateType): CommandManifest? =
@@ -82,14 +95,26 @@ internal class ManifestPeers(
             ?.aggregates?.firstOrNull { it.name == type.name }
             ?.commands?.firstOrNull { it.name == command.name || command.name in it.aliases || command.type in it.aliases }
 
-    private suspend fun fetch(context: String, caller: Caller, call: CallWire?): Manifest {
-        val request = PeerRequest(context = context, path = MANIFEST_PATH, caller = caller, call = call)
-        return when (val answer = transport.exchange(request, Exchange.QUERY)) {
-            is Answer.Ok -> ManifestTree.read(ClientJson.mapper.readValue(answer.value, Map::class.java)) {
-                peersLogger.warn { "The Manifest of $context: $it" }
+    private suspend fun fetch(
+        context: String,
+        caller: Caller,
+        call: CallWire?,
+        replacing: Read? = null,
+    ): Read {
+        val lock = locks.computeIfAbsent(context) { Mutex() }
+        return lock.withLock {
+            val current = reads[context]
+            if (current != null && current !== replacing && current.at.elapsedNow() < ttl) {
+                return@withLock current
             }
-                .also { reads[context] = Read(it, time.markNow()) }
-            is Answer.Problem -> throw answer.problem.exception("The Manifest of $context")
+            val request = PeerRequest(context = context, path = MANIFEST_PATH, caller = caller, call = call)
+            val manifest = when (val answer = transport.exchange(request, Exchange.QUERY)) {
+                is Answer.Ok -> ManifestTree.read(ClientJson.mapper.readValue(answer.value, Map::class.java)) {
+                    peersLogger.warn { "The Manifest of $context: $it" }
+                }
+                is Answer.Problem -> throw answer.problem.exception("The Manifest of $context")
+            }
+            Read(manifest, time.markNow()).also { reads[context] = it }
         }
     }
 

@@ -28,12 +28,14 @@ import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.route.RouteRefusal
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.HttpJson
+import me.ahoo.wow.http.WowHttpOptions
 import me.ahoo.wow.http.awaitBytesOrNull
 import me.ahoo.wow.http.caller.Authenticator
 import me.ahoo.wow.http.command.Negotiation
 import me.ahoo.wow.http.command.RequestHeaders
 import me.ahoo.wow.http.problem.ErrorStatuses
 import me.ahoo.wow.http.problem.ProblemException
+import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.route.MalformedRouteRequestException
 import me.ahoo.wow.kernel.route.RouteCallCommands
 import me.ahoo.wow.kernel.route.RouteCallQueries
@@ -48,6 +50,8 @@ import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.RouteAction
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
+import me.ahoo.wow.spi.id.DerivedIds
+import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.JsonReadFailures
 import org.springframework.http.HttpMethod
 import org.springframework.http.MediaType
@@ -58,7 +62,6 @@ import org.springframework.web.reactive.function.server.buildAndAwait
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectReader
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.KClass
 import kotlin.reflect.KType
@@ -173,6 +176,8 @@ internal class ServiceRouteHandling(
     private val headers: RequestHeaders,
     private val statuses: ErrorStatuses,
     private val targets: QueryTargets,
+    private val options: WowHttpOptions = WowHttpOptions(),
+    private val ids: GlobalIdGenerator = GlobalIdGenerator.UUID_V7,
 ) {
     private val authorizer = ServiceRouteAuthorizer.allOf(routes.authorizers)
     private val undeclared = ConcurrentHashMap.newKeySet<Pair<String, String>>()
@@ -200,12 +205,13 @@ internal class ServiceRouteHandling(
                 typeRequired = post,
             )
         }
+        val requestId = requestIdOf(request)
         val body = if (route.request != null) request.awaitBytesOrNull() else null
         val call = Call(
             caller = caller,
             acting = acting,
             target = target,
-            requestId = headers.requestId(request) ?: UUID.randomUUID().toString(),
+            requestId = requestId,
             client = routes.commands,
             queryApi = routes.queries,
         )
@@ -273,6 +279,25 @@ internal class ServiceRouteHandling(
         if (request.headers().firstHeader(WowHeaders.CALL) != null) {
             throw problem(FrameworkCodes.AUTH_FORBIDDEN, "A service's call (Wow-Call) is not taken on the public port.")
         }
+    }
+
+    /**
+     * Reads [request]'s id from `Wow-Request-Id` or the configured [requestIdHeaders], validating it as command
+     * admission does (never blank, never over-long, never under the framework's `wow:` prefix), or generates a new
+     * time-ordered UUIDv7 (#7790).
+     */
+    private fun requestIdOf(request: ServerRequest): String {
+        val id = headers.requestId(request, options.requestIdHeaders) ?: return ids.next()
+        val invalid = when {
+            id.isBlank() -> "A request id, when given, is not blank."
+            DerivedIds.isFrameworkRequestId(id) ->
+                "A request id never starts with ${DerivedIds.PREFIX}: the framework gives those to its own commands."
+            else -> AggregateIds.oversized("request id", id)
+        }
+        if (invalid != null) {
+            throw problem(FrameworkCodes.REQUEST_MALFORMED, invalid)
+        }
+        return id
     }
 
     /** What [handle] answers, its refusal and its malformed parameter turned into their problems. */

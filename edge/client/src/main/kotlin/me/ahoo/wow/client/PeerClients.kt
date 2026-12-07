@@ -150,9 +150,7 @@ class PeerClients(
                 ""
             } else {
                 " Write " + peers.entries.joinToString(", ") { (entry, contexts) ->
-                    contexts.joinToString(" or ", "$entry as ") { context ->
-                        if ('.' in context) "wow.peers.[$context]" else "wow.peers.$context"
-                    }
+                    contexts.joinToString(" or ", "$entry as ") { context -> peerContextKey(context) }
                 } + " in the application's file, where a variable then overrides its settings, every dash of the key " +
                     "an underscore, the entry's and the setting's; an entry whose name holds a dot is set in the " +
                     "configuration alone."

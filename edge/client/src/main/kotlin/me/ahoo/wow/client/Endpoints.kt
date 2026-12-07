@@ -83,8 +83,8 @@ fun interface EndpointResolver {
         private fun checked(urls: Map<String, URI>, what: String, key: String): Map<String, URI> =
             urls.mapValues { (context, uri) ->
                 require(uri.scheme == "http" || uri.scheme == "https") {
-                    "The $what of context $context (wow.peers.$context.$key) is not an http or https URL; it is not " +
-                        "shown, as a URL may hold a credential."
+                    "The $what of context $context (${peerContextKey(context)}.$key) is not an http or https URL; " +
+                        "it is not shown, as a URL may hold a credential."
                 }
                 withoutUserInfo(uri)
             }
@@ -130,3 +130,10 @@ internal fun shownTarget(target: String): String {
 }
 
 private const val SCHEME_SEPARATOR_LENGTH = 3
+
+/**
+ * Spring Boot's map-binding key for peer [context]: `wow.peers.[<context>]` when [context] holds a dot,
+ * `wow.peers.<context>` otherwise (#8080).
+ */
+internal fun peerContextKey(context: String): String =
+    if ('.' in context) "wow.peers.[$context]" else "wow.peers.$context"

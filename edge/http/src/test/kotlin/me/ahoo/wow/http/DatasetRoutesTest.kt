@@ -422,6 +422,74 @@ class DatasetRoutesTest {
         plain.get(SALES, "alice").status.assert().isEqualTo(404)
     }
 
+    /**
+     * On the internal peer-read dataset routes, a blank dataset segment checks the caller first (403 when missing) and
+     * answers 404 `wow.query.dataset-not-found` once authenticated (never an unhandled 500), matrix parameters answer
+     * 400 `wow.request.malformed`, and query parameters answer 400 `wow.query.invalid` (#7789).
+     */
+    @Test
+    fun `peer read dataset routes should refuse blank segments after auth, matrix params and query params`() {
+        val services = DeclaredServices.resolver(TENANT)
+        val client = WebTestClient.bindToRouterFunction(
+            peerReadRoutes(node.manifest, node.gateway, services, node.httpQueries),
+        ).build()
+        val call = CallHeaders.format(CallContext.of("c", TENANT, Scope("alice"), Causation("c", "c")))
+        val body = """{"kind":"list","filter":{"op":"match-all"}}"""
+
+        // Blank dataset segment without caller headers -> 403 (caller checked first, never 500).
+        client.post().uri("/wow/dataset/%20/x/query")
+            .header("Content-Type", "application/json")
+            .bodyValue(body)
+            .answer().let { refused ->
+                refused.status.assert().isEqualTo(403)
+                refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            }
+        // Blank dataset segment with caller headers -> 404 wow.query.dataset-not-found (same as public port).
+        client.post().uri("/wow/dataset/%20/x/query")
+            .header(WowHeaders.SERVICE, SERVICE)
+            .header(WowHeaders.CALL, call)
+            .header("Content-Type", "application/json")
+            .bodyValue(body)
+            .answer().let { notFound ->
+                notFound.status.assert().isEqualTo(404)
+                notFound.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_DATASET_NOT_FOUND)
+            }
+        client.get().uri("/wow/dataset/%20/x/query")
+            .header(WowHeaders.SERVICE, SERVICE)
+            .header(WowHeaders.CALL, call)
+            .answer().let { notFound ->
+                notFound.status.assert().isEqualTo(404)
+                notFound.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_DATASET_NOT_FOUND)
+            }
+        // Matrix parameter on dataset peer-read route -> 400 wow.request.malformed.
+        client.post().uri("/wow/dataset/shop/sales;x=y/query")
+            .header(WowHeaders.SERVICE, SERVICE)
+            .header(WowHeaders.CALL, call)
+            .header("Content-Type", "application/json")
+            .bodyValue(body)
+            .answer().let { matrix ->
+                matrix.status.assert().isEqualTo(400)
+                matrix.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+            }
+        // Query parameter on dataset peer-read route -> 400 wow.query.invalid.
+        client.post().uri("$SALES?limit=10")
+            .header(WowHeaders.SERVICE, SERVICE)
+            .header(WowHeaders.CALL, call)
+            .header("Content-Type", "application/json")
+            .bodyValue(body)
+            .answer().let { refused ->
+                refused.status.assert().isEqualTo(400)
+                refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
+            }
+        client.get().uri("$SALES?limit=10")
+            .header(WowHeaders.SERVICE, SERVICE)
+            .header(WowHeaders.CALL, call)
+            .answer().let { refused ->
+                refused.status.assert().isEqualTo(400)
+                refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.QUERY_INVALID)
+            }
+    }
+
     private companion object {
         const val SALES = "/wow/dataset/shop/sales/query"
         const val SERVICE = "basket-service"

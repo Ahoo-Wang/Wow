@@ -34,8 +34,10 @@ import me.ahoo.wow.http.CONTEXT
 import me.ahoo.wow.http.TENANT
 import me.ahoo.wow.http.cartManifest
 import me.ahoo.wow.http.cartType
+import me.ahoo.wow.spi.RepeatedWarnings
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.slf4j.LoggerFactory
 import org.springframework.core.DefaultParameterNameDiscoverer
 import org.springframework.core.MethodParameter
@@ -50,7 +52,9 @@ import org.springframework.web.server.ServerWebInputException
 import reactor.netty.channel.AbortedException
 import java.util.concurrent.CompletionException
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /**
  * #6510: the one step the routes take for a failure that is none of their own: what the framework knows, then the
@@ -117,6 +121,54 @@ class FailureProblemsTest {
             "other:UpstreamException",
             "$UPSTREAM:UpstreamException",
         )
+    }
+
+    /**
+     * A mapper throwing a non-fatal [Error] gives no opinion so the next mapper or default problem answers; a fatal
+     * [OutOfMemoryError] escapes; WARN logs are value-free and rate-limited per mapper class (#8180).
+     */
+    @Test
+    fun `a mapper throwing a non-fatal Error gives no opinion while fatal Errors escape`() {
+        val nonFatals = listOf<Throwable>(
+            NotImplementedError("mapper-secret-todo"),
+            StackOverflowError("mapper-secret-stack"),
+            LinkageError("mapper-secret-linkage"),
+        )
+        nonFatals.forEach { err ->
+            val erring = mapper("erring") { throw err }
+            val problem = problems(erring, upstream()).problemOf(UpstreamException())
+            problem.status.assert().isEqualTo(502)
+            problem.code.assert().isEqualTo(UPSTREAM)
+        }
+        val fatal = mapper("fatal") { throw OutOfMemoryError("heap") }
+        assertThrows<OutOfMemoryError> { problems(fatal, upstream()).problemOf(UpstreamException()) }
+    }
+
+    @Test
+    fun `a failing mapper logs value-free and rate-limited warnings per mapper class (#8180)`() {
+        val clock = TestTimeSource()
+        val failingMapper = ProblemMapper { throw IllegalStateException("mapper-secret-value") }
+        val rateLimited = FailureProblems(
+            statuses,
+            listOf(failingMapper, upstream()),
+            setOf(UPSTREAM),
+            RepeatedWarnings(1.minutes, clock),
+        )
+        val secretFailure = IllegalStateException("original-secret-value", UpstreamException())
+        val events = logged {
+            repeat(4) { rateLimited.problemOf(secretFailure).code.assert().isEqualTo(UPSTREAM) }
+            clock += 1.minutes
+            rateLimited.problemOf(secretFailure).code.assert().isEqualTo(UPSTREAM)
+        }
+        val warns = events.filter { it.level == Level.WARN && "failed with" in it.formattedMessage }
+        warns.assert().hasSize(2)
+        warns.forEach { event ->
+            event.formattedMessage.assert()
+                .contains(failingMapper.javaClass.name, IllegalStateException::class.java.name, " at ")
+                .doesNotContain("mapper-secret-value", "original-secret-value")
+        }
+        // 4 calls x 2 causes (outer + UpstreamException) = 8 failures before window elapsed: 1 logged, 7 held back.
+        warns.last().formattedMessage.assert().contains("(7 more since the last warning)")
     }
 
     @Test

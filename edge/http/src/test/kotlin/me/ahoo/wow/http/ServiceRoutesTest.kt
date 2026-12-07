@@ -29,6 +29,7 @@ import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.route.RouteRefusal
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.route.ServiceRoutes
+import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.route.MalformedRouteRequestException
 import me.ahoo.wow.kernel.route.RouteRequest
 import me.ahoo.wow.kernel.route.ServiceRouteHandler
@@ -43,6 +44,7 @@ import me.ahoo.wow.runtime.admission.RouteAction
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.UUID
 import kotlin.reflect.typeOf
 
 /**
@@ -135,7 +137,13 @@ class ServiceRoutesTest {
                     mapOf("day" to day, "violations" to "none", "requestId" to "r-1"),
                 )
                 "odd" -> throw RouteRefusal("shop.summary.odd", "Not listed.")
-                else -> mapOf("day" to day, "limit" to limit, "tenant" to call.tenantId, "owner" to call.scope.ownerId)
+                else -> mapOf(
+                    "day" to day,
+                    "limit" to limit,
+                    "tenant" to call.tenantId,
+                    "owner" to call.scope.ownerId,
+                    "requestId" to call.requestId,
+                )
             }
         },
         handler("kinds") { _, request ->
@@ -402,6 +410,61 @@ class ServiceRoutesTest {
         assertThrows<IllegalStateException> {
             HttpNode(manifest = manifest, serviceRoutes = ServiceRoutes(handlers + handlers.first()))
         }.message.assert().contains("service route $CONTEXT.summary has two handlers")
+    }
+
+    /**
+     * A service route reads `RouteCall.requestId` from `Wow-Request-Id` or configured `requestIdHeaders`, refuses a
+     * blank, `wow:`-prefixed or over-long id as `wow.request.malformed`, and generates a time-ordered UUIDv7 when
+     * omitted (#7790).
+     */
+    @Test
+    fun `a service route should read configured request-id headers, refuse invalid ids, and generate UUIDv7`() {
+        val withCustomHeader = HttpNode(
+            manifest = manifest,
+            options = WowHttpOptions(requestIdHeaders = listOf(WowHeaders.REQUEST_ID, "X-Request-Id")),
+            serviceRoutes = ServiceRoutes(handlers, listOf(denyBob), client, queryApi),
+        )
+        // Without any request-id header: generated id is a time-ordered UUIDv7.
+        val generated = withCustomHeader.get("/$CONTEXT/summaries/mon?limit=1")
+        generated.status.assert().isEqualTo(200)
+        UUID.fromString(generated.body!!["requestId"].asString()).version().assert().isEqualTo(7)
+
+        // Configured fallback header X-Request-Id is read; Wow-Request-Id takes precedence over it.
+        val fromFallback = withCustomHeader.get(
+            "/$CONTEXT/summaries/mon?limit=1",
+            headers = mapOf("X-Request-Id" to "req-from-proxy"),
+        )
+        fromFallback.status.assert().isEqualTo(200)
+        fromFallback.body!!["requestId"].asString().assert().isEqualTo("req-from-proxy")
+
+        val fromWowHeader = withCustomHeader.get(
+            "/$CONTEXT/summaries/mon?limit=1",
+            headers = mapOf(WowHeaders.REQUEST_ID to "req-wow", "X-Request-Id" to "req-from-proxy"),
+        )
+        fromWowHeader.status.assert().isEqualTo(200)
+        fromWowHeader.body!!["requestId"].asString().assert().isEqualTo("req-wow")
+
+        // A blank fallback header is ignored and falls back to a generated UUIDv7, matching command routes.
+        val blankFallback = withCustomHeader.get(
+            "/$CONTEXT/summaries/mon?limit=1",
+            headers = mapOf("X-Request-Id" to "   "),
+        )
+        blankFallback.status.assert().isEqualTo(200)
+        UUID.fromString(blankFallback.body!!["requestId"].asString()).version().assert().isEqualTo(7)
+
+        // Blank, wow:-prefixed, and over-long Wow-Request-Id / X-Request-Id are refused with 400 wow.request.malformed.
+        val tooLong = "x".repeat(AggregateIds.MAX_LENGTH + 1)
+        listOf(
+            mapOf(WowHeaders.REQUEST_ID to "   ") to "not blank",
+            mapOf(WowHeaders.REQUEST_ID to "wow:derived") to "never starts with wow:",
+            mapOf(WowHeaders.REQUEST_ID to tooLong) to "at most ${AggregateIds.MAX_LENGTH} characters",
+            mapOf("X-Request-Id" to tooLong) to "at most ${AggregateIds.MAX_LENGTH} characters",
+        ).forEach { (headers, expectedDetail) ->
+            val refused = withCustomHeader.get("/$CONTEXT/summaries/mon?limit=1", headers = headers)
+            refused.status.assert().isEqualTo(400)
+            refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.REQUEST_MALFORMED)
+            refused.body["detail"].asString().assert().contains(expectedDetail)
+        }
     }
 
     private companion object {

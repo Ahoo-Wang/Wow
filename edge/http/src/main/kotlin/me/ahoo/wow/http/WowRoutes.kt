@@ -73,6 +73,7 @@ import org.springframework.web.reactive.function.server.ServerResponse
 import org.springframework.web.reactive.function.server.bodyValueAndAwait
 import org.springframework.web.reactive.function.server.coRouter
 import reactor.core.publisher.Mono
+import java.util.Locale
 
 /**
  * The routes of the public port (.2; –), materialized from
@@ -148,7 +149,7 @@ fun wowRoutes(
     val ownerships = QueryOwnership.of(manifest)
     val states =
         StateHandler(reads, authenticator, headers, statuses, targets, ownerships::ownershipOf, queries, masks)
-    val serviceRoutes = ServiceRouteHandling(routes, authenticator, headers, statuses, targets)
+    val serviceRoutes = ServiceRouteHandling(routes, authenticator, headers, statuses, targets, options)
     // Which query parameters each route reads, as it is built: the public port's filter refuses the rest.
     val parameters = RouteParameters()
     return coRouter {
@@ -463,7 +464,7 @@ private fun CoRouterFunctionDsl.route(
     parameters: RouteParameters?,
 ) {
     parameters?.own(route.path)
-    (method(HttpMethod.valueOf(route.method)) and path(route.path)).invoke { request ->
+    (method(HttpMethod.valueOf(route.method.uppercase(Locale.ROOT))) and path(route.path)).invoke { request ->
         problems.answering { handler.handle(request, target) }
     }
 }
@@ -516,9 +517,11 @@ private fun CoRouterFunctionDsl.queryRoutes(
         val target = QueryTarget(type, query.model)
         query.routes.forEach { route ->
             parameters.read(route.path)
-            when (route.method) {
-                QueryRoutes.GET -> GET(route.path) { request -> handler.describe(request, target) }
-                else -> POST(route.path) { request -> handler.query(request, target) }
+            val httpMethod = HttpMethod.valueOf(route.method.uppercase(Locale.ROOT))
+            if (httpMethod == HttpMethod.GET) {
+                GET(route.path) { request -> handler.describe(request, target) }
+            } else {
+                (method(httpMethod) and path(route.path)).invoke { request -> handler.query(request, target) }
             }
         }
     }

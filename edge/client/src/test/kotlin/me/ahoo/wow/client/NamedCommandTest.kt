@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.client
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
@@ -37,6 +39,8 @@ import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.wire.CallWires
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /** Commands named by their type, to a peer described by its Manifest alone (decision D257). */
 class NamedCommandTest {
@@ -126,7 +130,81 @@ class NamedCommandTest {
             "/mail/box/b-1/deliver-items",
             "/wow/manifest",
         )
+        // Repeated sends of undeclared commands within the TTL must not re-fetch the Manifest (#7997).
+        repeat(3) { index ->
+            assertThrownBy<Misuse.Argument> {
+                runBlocking {
+                    commands.wait(
+                        CommandRequest.to(ref, NamedCommand("mail.box.Burn$index", WowJson.mapper.readTree("{}")))
+                    )
+                }
+            }.hasMessageContaining("does not declare the command Burn$index")
+        }
+        peer.taken.count { it.path == "/wow/manifest" }.assert().isEqualTo(2)
     }
+
+    @Test
+    fun `concurrent and repeated undeclared sends should share one Manifest fetch until TTL elapses`(): Unit =
+        runBlocking {
+            val clock = TestTimeSource()
+            val http = HttpCommandCaller.client()
+            try {
+                val transport = HttpTransport(
+                    EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+                    ClientMode.Service(SERVICE),
+                    http,
+                    5.seconds,
+                    RetryPolicy.NONE,
+                )
+                val peers = ManifestPeers(setOf("mail"), transport, ttl = ManifestPeers.DEFAULT_TTL, time = clock)
+                peer.reply(Reply.json(ManifestTree.write(MANIFEST)), Reply.json(ManifestTree.write(MANIFEST)))
+                // Concurrent cold fetches share one HTTP call.
+                val concurrent = (1..6).map {
+                    async { peers.manifestOf("mail", alice, null) }
+                }.awaitAll()
+                concurrent.forEach { it.assert().isEqualTo(MANIFEST) }
+                peer.taken.count { it.path == "/wow/manifest" }.assert().isEqualTo(1)
+                // Concurrent undeclared misses refresh once, not once per caller or per request.
+                val burn = NamedCommand("mail.box.Burn", WowJson.mapper.readTree("{}"))
+                val misses = (1..6).map {
+                    async { runCatching { peers.commandOf(burn, BOX, alice, null) }.exceptionOrNull() }
+                }.awaitAll()
+                misses.forEach { it.assert().isInstanceOf(Misuse.Argument::class.java) }
+                peer.taken.count { it.path == "/wow/manifest" }.assert().isEqualTo(2)
+                // Further undeclared sends within TTL trigger zero additional fetches.
+                assertThrownBy<Misuse.Argument> {
+                    runBlocking { peers.commandOf(burn, BOX, alice, null) }
+                }
+                peer.taken.count { it.path == "/wow/manifest" }.assert().isEqualTo(2)
+                // Once TTL elapses, a newly deployed Manifest is fetched again.
+                clock += ManifestPeers.DEFAULT_TTL
+                val upgraded = Manifest(
+                    contexts = listOf(
+                        ContextManifest(
+                            name = "mail",
+                            aggregates = listOf(
+                                AggregateManifest(
+                                    name = "box",
+                                    state = StateManifest("#/\$defs/mail.BoxState"),
+                                    commands = listOf(
+                                        CommandManifest(
+                                            name = "Burn",
+                                            schema = "#/\$defs/mail.Burn",
+                                            routes = CommandRoutes.of("mail", "box", "Burn", Creation.NONE),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                )
+                peer.reply(Reply.json(ManifestTree.write(upgraded)))
+                peers.commandOf(burn, BOX, alice, null).name.assert().isEqualTo("Burn")
+                peer.taken.count { it.path == "/wow/manifest" }.assert().isEqualTo(3)
+            } finally {
+                http.close()
+            }
+        }
 
     @Test
     fun `a user-mode command should forward the end user's credential, and its refusal should pass through`(): Unit =
