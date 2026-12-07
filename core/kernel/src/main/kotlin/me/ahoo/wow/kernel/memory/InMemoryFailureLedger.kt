@@ -113,12 +113,12 @@ class InMemoryFailureLedger : FailureLedger {
         }
 
     private companion object {
-        /** The ledger's aggregate order: context, aggregate name, tenant, id. */
-        val REF_ORDER: Comparator<AggregateRef> = compareBy<AggregateRef>(
-            { it.type.context },
-            { it.type.name },
-            { it.tenantId },
-            { it.id },
-        )
+        /** The ledger's aggregate order: context, aggregate name, tenant, id, each by code point (#7893). */
+        val REF_ORDER: Comparator<AggregateRef> = Comparator { left, right ->
+            compareCodePoints(left.type.context, right.type.context).takeIf { it != 0 }
+                ?: compareCodePoints(left.type.name, right.type.name).takeIf { it != 0 }
+                ?: compareCodePoints(left.tenantId, right.tenantId).takeIf { it != 0 }
+                ?: compareCodePoints(left.id, right.id)
+        }
     }
 }

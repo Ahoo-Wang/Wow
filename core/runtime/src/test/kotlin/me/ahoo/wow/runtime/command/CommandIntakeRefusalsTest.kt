@@ -18,14 +18,21 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.Unaddressed
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
+import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.manifest.CommandManifest
+import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.subscription.RetryOutcome
@@ -140,6 +147,54 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
             rejected.commandId.assert().isEqualTo("c-n")
             rejected.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
             rejected.error.message.assert().isEqualTo("${Lifecycle.DELETE_AGGREGATE} needs an aggregate id.")
+            eventually { checkpoint(node, lane) == 1L }
+            stockBackends.backends(STOCK).ledger.isParked(INTAKE, lane).assert().isFalse()
+        }
+
+    @Unaddressed
+    class ClearItem
+
+    @Test
+    fun `an @Unaddressed command without an id on the topic should say to send it over the HTTP port`(): Unit =
+        runBlocking {
+            // #7998: an @Unaddressed command's transformer runs on the service's HTTP port, not on a command topic.
+            val model = aggregate<ItemState>(STOCK, "item") {
+                initial { ItemState() }
+                decide<Reserve>(Creation.ALLOWED) { _, body -> Decision.events(Reserved(body.quantity)) }
+                decide<Restock> { _, body -> Decision.events(Reserved(-body.quantity)) }
+                aggregateId<Restock> { it.item }
+                decide<ClearItem> { _, _ -> Decision.events(Reserved(0)) }
+                evolve<Reserved> { reserved += it.quantity }
+            }
+            val base = stockManifest()
+            val manifest = base.copyWith(
+                contexts = base.contexts.map { ctx ->
+                    ctx.copyWith(
+                        aggregates = ctx.aggregates.map { agg ->
+                            agg.copyWith(
+                                commands = agg.commands + CommandManifest(
+                                    "ClearItem",
+                                    schema = Manifest.schemaRef(ClearItem::class.java.name),
+                                ),
+                            )
+                        },
+                    )
+                },
+            )
+            val node = stockNode(models = listOf(model), manifest = manifest).also { it.start() }
+            val unaddressed = Command("c-unaddr", "r-c-unaddr", ITEM.unassigned(TENANT), ClearItem())
+            val lane = ITEM.ref(TENANT, "(none):r-c-unaddr")
+            val replyTo = ReplyTo(SALES, "OrderSaga.onOrderPlaced", ORDER.ref(TENANT, "o-unaddr"), 1)
+            val wire = ClusterCodec.wire("stock.item.ClearItem", unaddressed, replyTo)
+            topics.send(COMMANDS, CommandMessages.command(wire, Partitioner.partitionOf(lane, PARTITIONS)))
+            eventually { topics.messages(RECEIPTS).isNotEmpty() }
+            val rejected = CommandMessages.rejectedOf(EnvelopeCodec.decode(topics.messages(RECEIPTS).single().value))
+            rejected.commandId.assert().isEqualTo("c-unaddr")
+            rejected.error.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            rejected.error.message.assert()
+                .contains("stock.item.ClearItem needs an aggregate id")
+                .contains("HTTP port")
+                .contains("transformer")
             eventually { checkpoint(node, lane) == 1L }
             stockBackends.backends(STOCK).ledger.isParked(INTAKE, lane).assert().isFalse()
         }

@@ -195,6 +195,36 @@ class StoreSpiTest {
     }
 
     @Test
+    fun `a port that does not close is refused once the store is closed, and its schema is not registered`() {
+        // #7932: the closed check must apply to non-AutoCloseable ports too (such as the memory store's ports).
+        val schemas = mutableListOf<String>()
+        val store = object : Store(StoreConfig.of("mem", "memory", ddl = Ddl.AUTO)) {
+            override val location: Any = Any()
+
+            override fun openCheckpoints(): Opened<CheckpointStore> =
+                Opened.of(mockk<CheckpointStore>()) { schemas += "checkpoints" }
+
+            override fun openLeases(): Opened<LeaseStore> = error("unused")
+
+            override fun openLedger(): Opened<FailureLedger> = error("unused")
+
+            override fun openReservations(): Opened<ReservationStore> = error("unused")
+
+            override fun openLog(context: String, partitions: Int): Opened<EventLog> =
+                Opened.of(mockk<EventLog>()) { schemas += "log:$context" }
+
+            override fun openSnapshots(context: String): Opened<SnapshotStore> = error("unused")
+
+            override fun openTimers(context: String, partitions: Int): Opened<TimerStore> = error("unused")
+        }
+        store.close()
+        assertThrows<IllegalStateException> { store.checkpoints }.message.assert().contains("opens no port")
+        assertThrows<IllegalStateException> { store.log("shop", 4) }.message.assert().contains("opens no port")
+        store.createSchemas()
+        schemas.assert().isEmpty()
+    }
+
+    @Test
     fun `tail polling is a value, and paces the tails of a log`() {
         val polling = TailPolling(20.milliseconds, 2.seconds)
         polling.assert().isEqualTo(TailPolling(20.milliseconds, 2.seconds)).isNotEqualTo(TailPolling.DEFAULT)
