@@ -230,8 +230,9 @@ class QueryManifest @InternalWowApi constructor(val model: String, val routes: L
  *
  * A [mounted] command (`@MountedCommand`) is decided by no aggregate: a transformer of the service turns
  * it into a command that is, at admission. It creates nothing itself ([creation] is [Creation.NONE]) and produces
- * nothing ([produces] is null); [transformsTo] lists, by full type name, the commands it becomes, as
- * `@MountedCommand(transformsTo)` declares them; null when it declares none.
+ * nothing ([produces] is null); [transformsTo] lists the commands it becomes, as `@MountedCommand(transformsTo)`
+ * declares them (by full type name where the writer can name it, else the schema reference of its class, whose schema
+ * the document keeps); null when it declares none.
  *
  * [description] is what the command's class says it does: its `@Description`, else the summary of its KDoc; null when
  * it says nothing. It documents the command for a client, and is no part of the contract.
