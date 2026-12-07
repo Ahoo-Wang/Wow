@@ -308,7 +308,15 @@ export class TextNumbers {
             shape: { ...shape, number: undefined },
           });
         }
-        rest = this.merge(rest, shape, '');
+        try {
+          rest = this.merge(rest, shape, '');
+        } catch (restError) {
+          if (!(restError instanceof Disagreement)) throw restError;
+          throw new GeneratorError(
+            'specification',
+            `The alternatives of ${where} without \`${name}\` disagree at ${restError.path || 'their root'}: ${restError.detail}, and no member with a constant value tells them apart. Give those alternatives a \`${name}\`, or the same number format.`,
+          );
+        }
       });
       return all([
         rest?.number ? { number: rest.number } : undefined,

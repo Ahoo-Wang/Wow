@@ -40,10 +40,12 @@ import { FAMILY_VIEWS } from '../src/ui/charts/familyViews.js';
 import { analysisConfig } from './fixtures.js';
 import {
   AggregationDateUnit,
+  AggregationExpressionOperator,
   AggregationExpressionType,
   AggregationFunction,
   AggregationGroupType,
   AggregationMetricType,
+  DerivedExpressionType,
 } from '@ahoo-wang/wow-client/dsl';
 
 const terms = (alias: string): AnalysisGroup => ({
@@ -72,6 +74,28 @@ const average: AnalysisMetric = {
   alias: 'avg',
   function: AggregationFunction.AVG,
   expression: { type: AggregationExpressionType.FIELD, field: 'amount' },
+};
+/** A derived metric of constants alone: `readsOffSums`, yet not additive (#7906). */
+const constantDerived: AnalysisMetric = {
+  type: AggregationMetricType.DERIVED,
+  alias: 'constant',
+  expression: {
+    type: DerivedExpressionType.BINARY,
+    operator: AggregationExpressionOperator.DIVIDE,
+    left: { type: DerivedExpressionType.CONSTANT, value: 5 },
+    right: { type: DerivedExpressionType.CONSTANT, value: 2 },
+  },
+};
+/** A derived metric of an average: neither additive nor `readsOffSums`. */
+const avgScaled: AnalysisMetric = {
+  type: AggregationMetricType.DERIVED,
+  alias: 'avgScaled',
+  expression: {
+    type: DerivedExpressionType.BINARY,
+    operator: AggregationExpressionOperator.MULTIPLY,
+    left: { type: DerivedExpressionType.METRIC_REF, metric: average.alias },
+    right: { type: DerivedExpressionType.CONSTANT, value: 2 },
+  },
 };
 /** The latest of a date: a moment, which no mark measures. */
 const latest: AnalysisMetric = {
@@ -168,6 +192,9 @@ const METRICS: AnalysisMetric[][] = [
   // second (`chart.funnel.not-additive`).
   [average, count],
   [average, sum, latest],
+  // A derived metric of constants alone (#7906), and one over a non-additive metric.
+  [constantDerived],
+  [average, avgScaled],
   // A box's five numbers, alone and beside a count; four of them are no box.
   five,
   [count, ...five],

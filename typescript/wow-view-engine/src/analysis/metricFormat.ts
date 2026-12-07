@@ -136,30 +136,42 @@ function derivedNumberFormat(
   }
 }
 
+type FormatUnit =
+  { kind: 'pure' } | { kind: 'currency'; code: string } | { kind: 'mixed' };
+
 /**
- * What a derived metric's operands share, as far as a format goes: the one
- * currency every operand in a currency is in — GMV ÷ orders is in GMV's, a
- * count being in none — or nothing, when none is or two differ. `formatOf`
- * answers an operand metric's own format by alias.
+ * The currency a derived expression's value is in (D532 ③, #8024): amounts
+ * in one currency added or subtracted, or scaled by a pure number, keep that
+ * currency; two amounts in one currency divided yield a pure number (no
+ * currency); differing currencies or none yield nothing. `formatOf` answers an
+ * operand metric's own format by alias.
  */
 export function derivedOperandFormat(
   expression: AnalysisDerivedExpression,
   formatOf: (alias: string) => NumberFormat | undefined,
 ): NumberFormat | undefined {
-  const currencies = new Set<string>();
-  const walk = (node: AnalysisDerivedExpression): void => {
+  const walk = (node: AnalysisDerivedExpression): FormatUnit => {
     if (node.type === DerivedExpressionTypes.METRIC_REF) {
       const format = formatOf(node.metric);
-      if (format?.style === 'currency' && format.currency)
-        currencies.add(format.currency.toUpperCase());
-    } else if (node.type === DerivedExpressionTypes.BINARY) {
-      walk(node.left);
-      walk(node.right);
+      return format?.style === 'currency' && format.currency
+        ? { kind: 'currency', code: format.currency.toUpperCase() }
+        : { kind: 'pure' };
     }
+    if (node.type !== DerivedExpressionTypes.BINARY) return { kind: 'pure' };
+    const left = walk(node.left);
+    const right = walk(node.right);
+    if (left.kind === 'mixed' || right.kind === 'mixed')
+      return { kind: 'mixed' };
+    if (left.kind === 'pure') return right;
+    if (right.kind === 'pure') return left;
+    if (left.code !== right.code) return { kind: 'mixed' };
+    return node.operator === AggregationExpressionOperators.DIVIDE
+      ? { kind: 'pure' }
+      : left;
   };
-  walk(expression);
-  return currencies.size === 1
-    ? { style: 'currency', currency: [...currencies][0] }
+  const unit = walk(expression);
+  return unit.kind === 'currency'
+    ? { style: 'currency', currency: unit.code }
     : undefined;
 }
 
