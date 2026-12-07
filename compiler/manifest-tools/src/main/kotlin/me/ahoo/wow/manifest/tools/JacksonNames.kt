@@ -35,8 +35,10 @@ internal class JacksonNames(
     vararg options: JacksonOption,
 ) : JacksonSchemaModule(*options) {
     override fun applyToConfigBuilder(builder: SchemaGeneratorConfigBuilder) {
-        // A class's unwrapped members with their names as Jackson writes them, ahead of the module's own.
-        builder.forTypesInGeneral().withCustomDefinitionProvider(UnwrappedMembers(builder.forTypesInGeneral()))
+        // A class's unwrapped members and @EnumNaming enumerations as Jackson writes them, ahead of the module's own.
+        val general = builder.forTypesInGeneral()
+        general.withCustomDefinitionProvider(UnwrappedMembers(general))
+        general.withCustomDefinitionProvider(EnumNamingSchemas(general))
         super.applyToConfigBuilder(builder)
         builder.forMethods().withIgnoreCheck { computed(it) == null }
         // The property whose place an any-getter's entries take, a key Wow's JSON never writes (#7761).
