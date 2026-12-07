@@ -331,4 +331,48 @@ describe('holdFilters', () => {
       .find(query => query.includes('"value"'));
     expect(asked).toContain('"SHIPPED"');
   });
+
+  it('keeps held filters and held grouping intact when setFilters updates reader filters', async () => {
+    const { runtime } = await harness();
+    runtime.holdFilters({
+      values: { region: ['CN'] },
+      unit: AggregationDateUnit.WEEK,
+    });
+
+    // Omitting held filters (as reader-only URL sync does) leaves them in place.
+    expect(runtime.setFilters({ values: { status: ['SHIPPED'] } })).toEqual([]);
+    expect(runtime.getSnapshot().filters).toEqual({
+      values: { region: ['CN'], status: ['SHIPPED'] },
+      unit: AggregationDateUnit.WEEK,
+    });
+
+    // Explicitly passing a held filter or held unit keeps what the page holds
+    // and reports the held filter refusal while applying the reader's own change.
+    expect(
+      runtime.setFilters({
+        values: { region: ['EU'], status: ['PENDING'] },
+        from: { region: 'chart' },
+        unit: AggregationDateUnit.DAY,
+      }),
+    ).toEqual([
+      expect.objectContaining({
+        code: 'dashboard.filter.held',
+        path: ['filters', 'region'],
+      }),
+    ]);
+    expect(runtime.getSnapshot().filters).toEqual({
+      values: { region: ['CN'], status: ['PENDING'] },
+      unit: AggregationDateUnit.WEEK,
+    });
+
+    // A held filter pinned to null (unset) cannot be filled by setFilters either.
+    runtime.holdFilters({ values: { region: null } });
+    expect(runtime.setFilters({ values: { region: ['EU'] } })).toEqual([
+      expect.objectContaining({
+        code: 'dashboard.filter.held',
+        path: ['filters', 'region'],
+      }),
+    ]);
+    expect(runtime.getSnapshot().filters.values.region).toBeUndefined();
+  });
 });
