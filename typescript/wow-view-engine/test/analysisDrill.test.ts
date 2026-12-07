@@ -350,6 +350,40 @@ describe('drillConditions', () => {
     ]);
   });
 
+  it('reads a wall-clock DATE_HISTOGRAM key in the bucket zone rather than UTC midnight (#8061)', () => {
+    const config = analysisConfig({
+      groups: [
+        {
+          alias: 'day',
+          field: 'createdAt',
+          type: AggregationGroupType.DATE_HISTOGRAM,
+          unit: AggregationDateUnit.DAY,
+        },
+      ],
+    });
+    expect(
+      drillConditions(
+        config,
+        FIELDS,
+        builtinFieldKindRegistry,
+        { day: '2026-01-10' },
+        { timeZone: 'America/Los_Angeles' },
+      ),
+    ).toEqual([
+      {
+        field: 'createdAt',
+        operator: FilterOperator.BETWEEN,
+        value: {
+          type: 'absolute',
+          // 2026-01-10 00:00:00..23:59:59.999 in America/Los_Angeles (UTC-8), not Jan 9.
+          from: '2026-01-10T08:00:00.000Z',
+          to: '2026-01-11T07:59:59.999Z',
+          timeZone: 'America/Los_Angeles',
+        },
+      },
+    ]);
+  });
+
   it('turns a HISTOGRAM group into its half-open interval', () => {
     const config = analysisConfig({
       groups: [

@@ -11,7 +11,13 @@
  * limitations under the License.
  */
 
-import type { AnalysisViewConfig, ChartSpec } from '../model/index.js';
+import { issue } from '../filter/index.js';
+import type {
+  AnalysisViewConfig,
+  ChartSpec,
+  Issue,
+  ViewConfig,
+} from '../model/index.js';
 import { fitChartSlots } from './chartSlots.js';
 import {
   measureColumns,
@@ -60,17 +66,107 @@ export function drawnChart(
 }
 
 /**
+ * Why a chart drawn over these rows cannot draw their shape (`chartUnfit`,
+ * read off the result's columns as `drawnChart` reads it), or `null` when it
+ * fits or the table layout is chosen.
+ */
+export function drawnUnfit(
+  config: Pick<AnalysisViewConfig, 'groups' | 'metrics' | 'chart' | 'layout'>,
+  columns: readonly AnalysisColumnView[],
+): string | null {
+  return config.layout === 'chart'
+    ? chartUnfit(config, momentColumns(columns))
+    : null;
+}
+
+/**
  * Whether a chart drawn over these rows cannot draw their shape at all
- * (`chartUnfit`, read off the result's columns as `drawnChart` reads it):
- * then it is drawn as the table, the draft says why (`chart.as-table`), and
- * nothing else is said about the chart it is not drawing.
+ * (`drawnUnfit`): then it is drawn as the table, the screen says why
+ * (`chart.as-table`), and nothing else is said about the chart it is not
+ * drawing.
  */
 export function drawnAsTable(
   config: Pick<AnalysisViewConfig, 'groups' | 'metrics' | 'chart' | 'layout'>,
   columns: readonly AnalysisColumnView[],
 ): boolean {
-  return (
-    config.layout === 'chart' &&
-    chartUnfit(config, momentColumns(columns)) !== null
-  );
+  return drawnUnfit(config, columns) !== null;
+}
+
+export interface DrawnAnalysisState<
+  TView extends {
+    schema?: readonly AnalysisColumnView[];
+    columns: readonly AnalysisColumnView[];
+  },
+> {
+  draft: ViewConfig;
+  result: {
+    config: ViewConfig;
+    data: { kind: 'analysis'; view: TView } | { kind: string };
+  } | null;
+}
+
+/** The chart drawn over the rows that ran, when an analysis result has landed. */
+export function drawnAnalysis<
+  TView extends {
+    schema?: readonly AnalysisColumnView[];
+    columns: readonly AnalysisColumnView[];
+  },
+>(state: DrawnAnalysisState<TView> | null | undefined) {
+  const data = state?.result?.data;
+  const ran = state?.result?.config;
+  const draft = state?.draft;
+  if (
+    !data ||
+    data.kind !== 'analysis' ||
+    !('view' in data) ||
+    ran?.kind !== 'analysis' ||
+    draft?.kind !== 'analysis'
+  )
+    return null;
+  // The chart drawn over these rows, as the result block draws it: the
+  // draft's own, or refitted to the shape that ran while a dimension or a
+  // metric waits for Apply (`drawnChart`, #8028).
+  const columns = data.view.schema ?? data.view.columns;
+  const drawn: AnalysisViewConfig = {
+    ...ran,
+    layout: draft.layout,
+    chart: drawnChart(
+      ran,
+      {
+        groups: draft.groups.map(group => group.alias),
+        metrics: draft.metrics.map(metric => metric.alias),
+        chart: draft.chart,
+      },
+      columns,
+    ),
+  };
+  return { view: data.view, ran, columns, drawn };
+}
+
+/**
+ * The `chart.as-table` note for the chart actually drawn over the rows that
+ * ran, rather than the draft's own shape (#8066): `undefined` while no
+ * analysis result has landed (so the caller keeps the draft's note), `null`
+ * when the drawn chart fits or the table layout is chosen, or the note for the
+ * unfit drawn chart.
+ */
+export function drawnAsTableNote<
+  TView extends {
+    schema?: readonly AnalysisColumnView[];
+    columns: readonly AnalysisColumnView[];
+  },
+>(
+  state: DrawnAnalysisState<TView> | null | undefined,
+): Issue | null | undefined {
+  const active = drawnAnalysis(state);
+  if (!active) return undefined;
+  const reason = drawnUnfit(active.drawn, active.columns);
+  return reason === null
+    ? null
+    : issue(
+        'chart.as-table',
+        ['chart', 'type'],
+        { type: active.drawn.chart.type, reason },
+        'note',
+      );
 }

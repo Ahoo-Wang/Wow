@@ -684,3 +684,130 @@ describe('a follow-up over a span of the time axis (D33 Q52)', () => {
     });
   });
 });
+
+describe('swapping x and splitBy on a folded split (#8056)', () => {
+  it('re-asks the split whole by the new axis and never reads the old axis whole under the new one', async () => {
+    const DAY = 86_400_000;
+    const BASE = Date.UTC(2026, 0, 1);
+    const days = Array.from({ length: 9 }, (_, i) => BASE + i * DAY);
+    const shops = Array.from({ length: 9 }, (_, i) => `S${i + 1}`);
+    const grid = days.flatMap((day, d) =>
+      shops.map((warehouse, s) => ({
+        day,
+        warehouse,
+        orders: (d + 1) * 10 + (s + 1),
+      })),
+    );
+    const wholeByDay = days.map((day, d) => ({
+      day,
+      orders: shops.reduce((sum, _, s) => sum + (d + 1) * 10 + (s + 1), 0),
+    }));
+    const wholeByShop = shops.map((warehouse, s) => ({
+      warehouse,
+      orders: days.reduce((sum, _, d) => sum + (d + 1) * 10 + (s + 1), 0),
+    }));
+    const aggregate = vi.fn((query: { groupBy?: { alias?: string }[] }) => {
+      const aliases = (query.groupBy ?? []).map(group => group.alias);
+      if (aliases.length === 1 && aliases[0] === 'day')
+        return Promise.resolve(wholeByDay);
+      if (aliases.length === 1 && aliases[0] === 'warehouse')
+        return Promise.resolve(wholeByShop);
+      return Promise.resolve(grid);
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([dailyOrdersDefinition()], () =>
+        testSource({ aggregate }),
+      ),
+      store: new MemoryViewStore({
+        instances: [
+          {
+            id: 'split-swap',
+            definitionId: 'orders',
+            title: 'Split swap',
+            scope: 'personal',
+            revision: '1',
+            config: analysisConfig({
+              layout: 'chart',
+              groups: [
+                {
+                  alias: 'day',
+                  field: 'createdAt',
+                  type: AggregationGroupType.DATE_HISTOGRAM,
+                  unit: AggregationDateUnit.DAY,
+                },
+                {
+                  alias: 'warehouse',
+                  field: 'warehouse',
+                  type: AggregationGroupType.TERMS,
+                },
+              ],
+              chart: {
+                type: 'bar',
+                cartesian: {
+                  x: 'day',
+                  splitBy: 'warehouse',
+                  series: [{ metric: 'orders' }],
+                },
+              },
+            }),
+          },
+        ],
+      }),
+    });
+    const hook = renderHook(() => {
+      const open = useOpenView(engine, 'split-swap');
+      const runtime = open.runtime as ViewRuntime<AnalysisViewConfig> | null;
+      const state = useViewRuntime(runtime);
+      const analysis = useAnalysisEditor(runtime);
+      const result = useAnalysisResult(runtime, {
+        analysis,
+        workbench: {
+          state,
+          canDrill: false,
+          drill: () => undefined,
+          follow: () => undefined,
+        },
+      });
+      return { runtime, analysis, result };
+    });
+
+    await waitFor(() => expect(aggregate).toHaveBeenCalledTimes(2));
+    const initial = hook.result.current.result.chartData;
+    expect(initial?.type).toBe('cartesian');
+    if (initial?.type !== 'cartesian') throw new Error('expected cartesian');
+    const initialOther = initial.series.find(entry => entry.other);
+    expect(initialOther).toBeDefined();
+    expect(initial.points[0]?.values[initialOther!.key]).toBeTypeOf('number');
+
+    // Swap x and splitBy in the draft: both fold past the 8-colour palette,
+    // so useAnalysisResult must re-ask the whole grouped by `warehouse`.
+    act(() => {
+      hook.result.current.runtime!.edit({
+        chart: {
+          type: 'bar',
+          cartesian: {
+            x: 'warehouse',
+            splitBy: 'day',
+            series: [{ metric: 'orders' }],
+          },
+        },
+      });
+    });
+
+    await waitFor(() => expect(aggregate).toHaveBeenCalledTimes(4));
+    const lastWhole = aggregate.mock.calls[3]?.[0] as {
+      groupBy?: { alias?: string }[];
+    };
+    expect(lastWhole.groupBy?.map(group => group.alias)).toEqual(['warehouse']);
+    await waitFor(() => {
+      const swapped = hook.result.current.result.chartData;
+      expect(swapped?.type).toBe('cartesian');
+      if (swapped?.type !== 'cartesian') throw new Error('expected cartesian');
+      const swappedOther = swapped.series.find(entry => entry.other);
+      expect(swappedOther).toBeDefined();
+      // Every point's "Other" value is computed from the warehouse whole, never null.
+      for (const point of swapped.points)
+        expect(point.values[swappedOther!.key]).toBeTypeOf('number');
+    });
+  });
+});

@@ -32,6 +32,7 @@ import {
   isSimpleTree,
   operatorsOf,
   readInstant,
+  resolveDateTimeRange,
   type FieldKind,
   type FieldKindRegistry,
 } from '../filter/index.js';
@@ -359,9 +360,22 @@ function conditionsOf(
       ];
     }
     case AggregationGroupTypes.DATE_HISTOGRAM: {
-      const start = readInstant(value)?.ms;
-      if (start === undefined) return null;
+      const instant = readInstant(value);
+      if (!instant) return null;
       const timeZone = group.timeZone ?? context.timeZone;
+      // A wall-clock bucket key ('2026-01-10', '2026-01-10T00:00') names a
+      // moment in `timeZone`, not UTC midnight (#8061): read it on that
+      // zone's clock as `timeAxis` does, rather than at UTC where west-of-UTC
+      // zones roll back to the previous day.
+      const start = instant.wallClock
+        ? Date.parse(
+            resolveDateTimeRange(
+              { type: 'absolute', from: String(value).trim(), timeZone },
+              new Date(0),
+              timeZone,
+            ).from,
+          )
+        : instant.ms;
       const range = bucketRange(group.unit, start, timeZone);
       // `BETWEEN` closes both ends and the bucket is half-open, so the upper
       // bound is the last millisecond inside it (K1). A `LT` on a datetime

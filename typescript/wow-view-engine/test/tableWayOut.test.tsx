@@ -19,8 +19,15 @@
  */
 
 import { AggregationGroupType } from '@ahoo-wang/wow-client/dsl';
-import { renderHook, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
@@ -31,12 +38,14 @@ import {
   type DataViewDefinition,
   type ViewRuntime,
 } from '../src/index.js';
+import { drawnAsTableNote } from '../src/analysis/drawnChart.js';
 import {
   useAnalysisEditor,
   useAnalysisResult,
   useOpenView,
   useViewRuntime,
 } from '../src/react/index.js';
+import { DataWorkbench } from '../src/ui/index.js';
 import {
   analysisConfig,
   ordersDefinition,
@@ -301,5 +310,124 @@ describe('three dimensions in the workbench', () => {
     );
     expect(result.current.result.picked).toBe('bar');
     expect(result.current.analysis.issues).toEqual([]);
+  });
+
+  afterEach(cleanup);
+
+  it('judges the screen chart.as-table note over the shape that ran, not an unapplied draft (#8066)', async () => {
+    const store = new MemoryViewStore({
+      instances: [
+        {
+          id: 'two-way',
+          definitionId: 'orders',
+          title: 'Two way',
+          scope: 'personal',
+          revision: '1',
+          config: analysisConfig({
+            groups: THREE_GROUPS.slice(0, 2),
+            layout: 'chart',
+            chart: {
+              type: 'bar',
+              cartesian: {
+                x: 'warehouse',
+                splitBy: 'status',
+                series: [{ metric: 'orders' }],
+              },
+            },
+          }),
+        },
+        {
+          id: 'three-way',
+          definitionId: 'orders',
+          title: 'Three way',
+          scope: 'personal',
+          revision: '1',
+          config: threeWay('chart'),
+        },
+      ],
+    });
+    await store.setPreferences(
+      'orders',
+      { order: [], defaultInstanceId: null, autoRun: false, revision: '0' },
+      { requestId: 'p0' },
+    );
+    const source = testSource({
+      aggregate: vi.fn(() => Promise.resolve(ROWS)),
+    });
+    const engine = new ViewEngine({
+      resources: resourcesOf([threeDimensions()], () => source),
+      store,
+    });
+    const opened: Awaited<ReturnType<ViewEngine['open']>>[] = [];
+    const realOpen = engine.open.bind(engine);
+    vi.spyOn(engine, 'open').mockImplementation(async request => {
+      const runtime = await realOpen(request);
+      opened.push(runtime);
+      return runtime;
+    });
+
+    // Case 1: 2-dim bars ran; adding a 3rd dim without Apply gives the draft
+    // `chart.as-table`, yet the screen still draws 2-dim bars so no note shows.
+    const view = render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="two-way"
+        viewKinds={['analysis']}
+      />,
+    );
+    const runtimeTwo = await waitFor(() => {
+      const found = opened.find(
+        v => v.kind === 'analysis' && v.getSnapshot().saved?.id === 'two-way',
+      );
+      expect(found?.getSnapshot().query.status).toBe('success');
+      return found!;
+    });
+    act(() => {
+      runtimeTwo.edit({ groups: THREE_GROUPS });
+    });
+    expect(runtimeTwo.getSnapshot().issues.map(found => found.code)).toContain(
+      'chart.as-table',
+    );
+    expect(drawnAsTableNote(runtimeTwo.getSnapshot())).toBeNull();
+    expect(screen.queryByText(/shows as a table/i)).toBeNull();
+
+    // Case 2: 3-dim bars ran (shown as table); removing the 3rd dim without
+    // Apply clears the draft's note, yet the screen still shows the table note.
+    view.unmount();
+    render(
+      <DataWorkbench
+        engine={engine}
+        definitionId="orders"
+        instanceId="three-way"
+        viewKinds={['analysis']}
+      />,
+    );
+    const runtimeThree = await waitFor(() => {
+      const found = opened.find(
+        v => v.kind === 'analysis' && v.getSnapshot().saved?.id === 'three-way',
+      );
+      expect(found?.getSnapshot().query.status).toBe('success');
+      return found!;
+    });
+    await waitFor(() =>
+      expect(screen.getByText(/shows as a table/i)).toBeTruthy(),
+    );
+    act(() => {
+      runtimeThree.edit({ groups: THREE_GROUPS.slice(0, 2) });
+    });
+    expect(runtimeThree.getSnapshot().issues).toEqual([]);
+    expect(drawnAsTableNote(runtimeThree.getSnapshot())).toMatchObject({
+      code: 'chart.as-table',
+      params: { type: 'bar', reason: 'chart.fit.too-many-dimensions' },
+    });
+    expect(screen.getByText(/shows as a table/i)).toBeTruthy();
+
+    // Switching layout to table removes the drawn note immediately.
+    act(() => {
+      runtimeThree.edit({ layout: 'table' });
+    });
+    expect(drawnAsTableNote(runtimeThree.getSnapshot())).toBeNull();
+    expect(screen.queryByText(/shows as a table/i)).toBeNull();
   });
 });

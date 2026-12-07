@@ -171,26 +171,71 @@ describe('a 100% stack in the kernel', () => {
     ).toBe('gap');
   });
 
-  it('is refused over a metric that does not add up', () => {
-    const codes = (cartesian: CartesianSpec, metrics: AnalysisMetric[]) =>
+  it('is refused over a stacked metric that does not add up, and ignores unstacked series and combos (#8030)', () => {
+    const codes = (
+      cartesian: CartesianSpec,
+      metrics: AnalysisMetric[],
+      type: ChartSpec['type'] = 'bar',
+    ) =>
       validateChart(
         analysisKernelConfig({
           groups: [WAREHOUSE],
           metrics: metrics as AnalysisViewConfig['metrics'],
-          chart: chart(cartesian),
+          chart: { type, cartesian },
           sort: [],
           table: { columns: [] },
         }),
       ).map(issue => [issue.code, issue.params?.metric]);
     expect(
       codes(
-        {
-          ...spec({ series: [{ metric: 'orders' }, { metric: 'average' }] }),
-          percentStack: true,
-        },
+        withPercentStack(
+          spec({ series: [{ metric: 'orders' }, { metric: 'average' }] }),
+          true,
+          'bar',
+        ),
         [COUNT, AVERAGE],
       ),
     ).toEqual([['chart.cartesian.percent-not-additive', 'average']]);
+    expect(
+      codes(
+        withPercentStack(
+          spec({ series: [{ metric: 'orders' }, { metric: 'average' }] }),
+          true,
+          'area',
+        ),
+        [COUNT, AVERAGE],
+        'area',
+      ),
+    ).toEqual([['chart.cartesian.percent-not-additive', 'average']]);
+    // A combo never draws to 100%, and its line is never stacked (#8030).
+    expect(
+      codes(
+        {
+          ...spec({
+            series: [
+              { metric: 'orders', type: 'bar', stack: 'all' },
+              { metric: 'average', type: 'line' },
+            ],
+          }),
+          percentStack: true,
+        },
+        [COUNT, AVERAGE],
+        'combo',
+      ),
+    ).toEqual([]);
+    // An unstacked series on a bar chart is not in any 100% stack (#8030).
+    expect(
+      codes(
+        {
+          ...spec({
+            series: [{ metric: 'orders', stack: 'all' }, { metric: 'average' }],
+          }),
+          percentStack: true,
+        },
+        [COUNT, AVERAGE],
+        'bar',
+      ),
+    ).toEqual([]);
     expect(
       codes(withPercentStack(spec(), true, 'bar'), [COUNT, TOTAL]),
     ).toEqual([]);
