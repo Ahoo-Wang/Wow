@@ -186,6 +186,7 @@ internal class PostgresLogGroupAppender(
                 return appendTaken(connection, parts, group, refusals, marks, grants = !rounds.ran, sending)
             } catch (failure: AfterCommits) {
                 rounds.ran = true
+                rounds.ranTypes += failure.ranTypes
                 if (!typeRefusals.refusedAgain(connection, group, refusals, failure.refused, rounds)) throw failure
             } catch (failure: PSQLException) {
                 if (!typeRefusals.refusedAgain(connection, group, refusals, failure, rounds)) throw failure
@@ -344,15 +345,16 @@ internal class PostgresLogGroupAppender(
     }
 
     /**
-     * Throws [failure] of an array append of [streams] when its statement did not bind
-     * ([PostgresBatches.INVALID_PARAMETER_VALUE]), logged and counted: never a refusal to append again a partition at a
-     * time. Returns otherwise.
+     * Throws an [IllegalStateException] wrapping [failure] of an array append of [streams] when its statement did not
+     * bind ([PostgresBatches.INVALID_PARAMETER_VALUE]), logged and counted: never a refusal to append again a partition
+     * at a time, and never answered [AppendOutcome.Rejected] (which would misreport already-committed streams after a
+     * retry round, #8202). Returns otherwise.
      */
     private fun unbound(failure: PSQLException, streams: Int) {
         if (failure.sqlState != PostgresBatches.INVALID_PARAMETER_VALUE) return
         failedBinds.incrementAndGet()
         logger.error("An append of {} streams as arrays did not bind; it is failed whole.", streams, failure)
-        throw failure
+        throw IllegalStateException("An append of $streams streams as arrays did not bind.", failure)
     }
 
     /** [runGroup] of [PostgresEventLogTables.appendGroupAcrossArrays]: each column of the group as one array. */
@@ -389,7 +391,7 @@ internal class PostgresLogGroupAppender(
         grants: Boolean,
     ): List<AppendOutcome> {
         val outcomes = arrayOfNulls<AppendOutcome>(group.size)
-        var ran = false
+        val ranTypes = HashSet<AggregateType>()
         group.indices.groupBy { parts[it] }.values.forEach { indexes ->
             val partition = indexes.map { group[it] }
             // Told sent already, before the group's statements a partition at a time.
@@ -397,10 +399,10 @@ internal class PostgresLogGroupAppender(
                 appendGroupsIn(connection, indexes.map { parts[it] }, partition, marks, grants) {}
             } catch (failure: PSQLException) {
                 val refusal = failure.sqlState == INSUFFICIENT_PRIVILEGE || failure.sqlState == UNDEFINED_TABLE
-                if (ran && refusal) throw AfterCommits(failure)
+                if (ranTypes.isNotEmpty() && refusal) throw AfterCommits(failure, ranTypes)
                 throw failure
             }
-            ran = true
+            partition.forEach { ranTypes += it.stream.ref.type }
             appended.forEachIndexed { at, outcome -> outcomes[indexes[at]] = outcome }
         }
         return outcomes.map { checkNotNull(it) }
@@ -408,10 +410,13 @@ internal class PostgresLogGroupAppender(
 
     /**
      * [refused], a partition's statement refused for a privilege or a table gone after an earlier partition's statement
-     * of its chunk ran ([appendByPartition]). It carries no SQLSTATE of its own, so that only [appendRefusing], which
-     * knows it, reads [refused]'s; anything else answers it unknown.
+     * of its chunk ran ([appendByPartition]), with [ranTypes] that ran in earlier partitions. It carries no SQLSTATE of
+     * its own, so that only [appendRefusing], which knows it, reads [refused]'s; anything else answers it unknown.
      */
-    private class AfterCommits(val refused: PSQLException) : SQLException(refused.message, null, refused)
+    private class AfterCommits(
+        val refused: PSQLException,
+        val ranTypes: Set<AggregateType>,
+    ) : SQLException(refused.message, null, refused)
 
     /**
      * [group] appended one by one, after its statement aborted for one of them: an aggregate's later streams are not
