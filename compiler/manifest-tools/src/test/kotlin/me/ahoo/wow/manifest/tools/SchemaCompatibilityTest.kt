@@ -446,6 +446,24 @@ class SchemaCompatibilityTest {
     }
 
     @Test
+    fun `an output's matched alternative should report its own changes at its index`() {
+        val oldAnyOf = mapOf("anyOf" to listOf(STRING, obj("a" to STRING, "b" to STRING)))
+        val newAnyOf = mapOf("anyOf" to listOf(STRING, obj("a" to STRING)))
+        SchemaCompatibility(mapOf("t" to oldAnyOf), mapOf("t" to newAnyOf))
+            .compare("s", "#/\$defs/t", "#/\$defs/t", direction = SchemaDirection.OUTPUT).map { it.toString() }
+            .assert().containsExactly("ADDITIVE s.anyOf[1].b: optional field removed")
+
+        val oldOneOf = mapOf("oneOf" to listOf(STRING, obj("a" to STRING, "b" to STRING)))
+        val newOneOf = mapOf("oneOf" to listOf(STRING, obj("a" to STRING, "c" to STRING)))
+        SchemaCompatibility(mapOf("t" to oldOneOf), mapOf("t" to newOneOf))
+            .compare("s", "#/\$defs/t", "#/\$defs/t", direction = SchemaDirection.OUTPUT).map { it.toString() }
+            .assert().containsExactlyInAnyOrder(
+                "ADDITIVE s.oneOf[1].b: optional field removed",
+                "ADDITIVE s.oneOf[1].c: optional field added",
+            )
+    }
+
+    @Test
     fun `an alternative of oneOf that may match a value another matches should break what is read`() {
         val integer = mapOf("type" to "integer", "format" to "int32") // An Int, which a number (a Double) holds.
         fun alternatives(keyword: String, vararg types: String) =

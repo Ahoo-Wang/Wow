@@ -14,6 +14,7 @@
 package me.ahoo.wow.compiler.model.aggregate
 
 import me.ahoo.wow.compiler.model.symbol.ModelNames.SYSTEM_EVENTS
+import me.ahoo.wow.manifest.CommandRoutes
 
 /**
  * Checks `@Alias` values. A value without a dot is a former name within the aggregate, one with
@@ -46,6 +47,8 @@ internal object AliasCheck {
                     "$where(\"$alias\") has exactly one dot: a former name within the aggregate has none, and a " +
                         "full type name is context.aggregate.Name"
                 alias == name || alias == current -> "$where(\"$alias\") is the type's current name"
+                alias.startsWith(CommandRoutes.SYSTEM_SEGMENT_PREFIX) ->
+                    "$where(\"$alias\") takes a name the framework reserves (${CommandRoutes.SYSTEM_SEGMENT_PREFIX}*)"
                 else -> null
             }
         }

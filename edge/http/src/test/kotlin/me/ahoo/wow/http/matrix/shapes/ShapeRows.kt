@@ -24,19 +24,7 @@ object ShapeRows {
 
 /** The cells of the shape matrix that answer otherwise on `main`, by the issue that holds each. */
 object ShapeKnownDifferences {
-    val ALL: List<KnownDifference<ShapeAnswer>> =
-        // A `$defs` value that is no object: the build's merge holds a fragment to its references alone, which count
-        // the key as held; the start refuses it by the read side's compile (#7725), which the merge cannot ask (#7764).
-        listOf(
-            KnownDifference(
-                FragmentRows.NON_OBJECT_DEFINITION.key,
-                ShapeColumn.BUILD.key,
-                NON_OBJECT_MERGED,
-                ShapeAnswer.Accepted,
-            ),
-        ) + allowGetters()
-
-    private const val NON_OBJECT_MERGED = 7764
+    val ALL: List<KnownDifference<ShapeAnswer>> = allowGetters()
 
     /**
      * #7717: the state schema leaves out a property `@JsonIgnoreProperties(allowGetters = true)` names, which Wow's

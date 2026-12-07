@@ -463,8 +463,8 @@ internal class SchemaCompatibility(
                 }
             }
             if (direction == SchemaDirection.OUTPUT) {
-                compareProduced("$path.$keyword", keyword == ONE_OF, oldAlternatives, newAlternatives) { old, new ->
-                    trial(path, old, new)?.changes
+                compareProduced("$path.$keyword", keyword == ONE_OF, oldAlternatives, newAlternatives) { at, old, new ->
+                    trial(at, old, new)?.changes
                 }
                 return
             }
@@ -505,22 +505,25 @@ internal class SchemaCompatibility(
             exclusive: Boolean,
             oldAlternatives: List<*>,
             newAlternatives: List<*>,
-            trial: (Any?, Any?) -> List<ManifestChange>?,
+            trial: (String, Any?, Any?) -> List<ManifestChange>?,
         ) {
             val matched = mutableSetOf<Int>()
             newAlternatives.forEachIndexed { index, alternative ->
+                val at = "$path[$index]"
                 val candidates = oldAlternatives.indices.mapNotNull { old ->
-                    trial(oldAlternatives[old], alternative)?.let { old to it.isEmpty() }
+                    trial(at, oldAlternatives[old], alternative)?.let { old to it }
                 }
-                val match = (candidates.firstOrNull { (_, unchanged) -> unchanged } ?: candidates.firstOrNull())?.first
+                val match = candidates.firstOrNull { (_, found) -> found.isEmpty() } ?: candidates.firstOrNull()
                 if (match == null) {
-                    breaking("$path[$index]", "alternative added")
+                    breaking(at, "alternative added")
                     return@forEachIndexed
                 }
-                matched += match
+                val (matchedOld, matchedChanges) = match
+                matched += matchedOld
+                changes += matchedChanges
                 if (!exclusive) return@forEachIndexed
                 oldAlternatives.indices.filter { old ->
-                    old != match && overlap(
+                    old != matchedOld && overlap(
                         oldAlternatives[old],
                         baselineDefs,
                         baselineSource,
@@ -528,11 +531,11 @@ internal class SchemaCompatibility(
                         alternative,
                         currentDefs,
                         currentSource,
-                        "$path[$index]",
+                        at,
                     ) &&
                         newAlternatives.indices.none { it != index && taken(path, oldAlternatives[old], newAlternatives[it]) }
                 }.forEach { old ->
-                    breaking("$path[$index]", "alternative produces a value old alternative $old accepts too: refused")
+                    breaking(at, "alternative produces a value old alternative $old accepts too: refused")
                 }
             }
             (oldAlternatives.indices - matched).forEach { additive("$path[$it]", "alternative no longer produced") }

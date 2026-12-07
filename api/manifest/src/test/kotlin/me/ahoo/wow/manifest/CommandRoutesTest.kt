@@ -109,10 +109,30 @@ class CommandRoutesTest {
     fun `the framework's segments should be reserved`() {
         CommandRoutes.isReserved("query").assert().isTrue()
         CommandRoutes.isReserved("state").assert().isTrue()
+        CommandRoutes.isReserved("trace").assert().isTrue()
         CommandRoutes.isReserved("wow.lifecycle.restore-aggregate").assert().isTrue()
         CommandRoutes.isReserved("wow.anything").assert().isTrue()
         CommandRoutes.isReserved("query-orders").assert().isFalse()
+        CommandRoutes.isReserved("trace-order").assert().isFalse()
         CommandRoutes.isReserved("wow").assert().isFalse()
         CommandRoutes.RESERVED_CONTEXT.assert().isEqualTo("wow")
+    }
+
+    @Test
+    fun `idVariable, routeOf and pathOf should recognise any id variable name (#7931)`() {
+        CommandRoutes.idVariable("/shop/cart/{id}/open-cart").assert().isEqualTo("id")
+        CommandRoutes.idVariable("/shop/cart/{cartId}/open-cart").assert().isEqualTo("cartId")
+        CommandRoutes.idVariable("/shop/cart/{id}/items/{itemId}").assert().isEqualTo("id")
+        CommandRoutes.idVariable("/shop/cart/open-cart").assert().isNull()
+
+        val byId = RouteManifest("POST", "/shop/cart/{cartId}/open-cart")
+        val unaddressed = RouteManifest("POST", "/shop/cart/open-cart")
+        val routes = listOf(byId, unaddressed)
+        CommandRoutes.routeOf(routes, byId = true).assert().isEqualTo(byId)
+        CommandRoutes.routeOf(routes, byId = false).assert().isEqualTo(unaddressed)
+
+        CommandRoutes.pathOf(byId, "c-1").assert().isEqualTo("/shop/cart/c-1/open-cart")
+        CommandRoutes.pathOf(byId, null).assert().isEqualTo("/shop/cart/{cartId}/open-cart")
+        CommandRoutes.pathOf(unaddressed, "c-1").assert().isEqualTo("/shop/cart/open-cart")
     }
 }

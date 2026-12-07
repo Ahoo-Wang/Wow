@@ -105,18 +105,13 @@ object FragmentRows {
     }
 
     /**
-     * F5: a `$defs` value that is no object, the state's and the event's own schema: the start refuses it by the read
-     * side's own compile, which takes it as no schema (#7725); the build's merge should refuse it too.
+     * F5: a `$defs` value that is no object, the state's and the event's own schema: both the build's merge and the
+     * start refuse it via [me.ahoo.wow.manifest.SensitiveSchemas.unfollowedFrom] (#7725, #7764).
      */
-    val NON_OBJECT_DEFINITION = ShapeCase(
+    val NON_OBJECT_DEFINITION = refused(
         "fragment-non-object-definition",
-        declaration = null,
-        fragment = fragmentOf(STATE, EVENT, mapOf(STATE to "oops", EVENT to "oops")),
-        stored = stored,
-        expected = mapOf(
-            ShapeColumn.BUILD to Refused(ShapePhrases.ANY),
-            ShapeColumn.START to Refused(ShapePhrases.UNFOLLOWED_REFERENCE),
-        ) + ShapeColumn.READS.associateWith { NotStarted },
+        fragmentOf(STATE, EVENT, mapOf(STATE to "oops", EVENT to "oops")),
+        ShapePhrases.UNFOLLOWED_REFERENCE,
     )
 
     val ALL: List<ShapeCase> =

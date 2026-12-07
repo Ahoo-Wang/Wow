@@ -59,14 +59,15 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The command a route sends: [command] of [aggregate] in [context], to the aggregate of the path's id when [byId], or
- * to the aggregate [id] when the route names it (a built-in aggregate's instance, such as the snapshot rebuild's).
+ * The command a route sends: [command] of [aggregate] in [context], to the aggregate of the path variable
+ * [idVariable] when non-null, or to the aggregate [id] when the route names it (a built-in aggregate's instance, such
+ * as the snapshot rebuild's).
  */
 internal data class CommandTarget(
     val context: String,
     val aggregate: String,
     val command: String,
-    val byId: Boolean,
+    val idVariable: String? = null,
     val id: String? = null,
     /** Whether the command always creates its aggregate ([me.ahoo.wow.api.aggregate.Creation.REQUIRED]). */
     val creates: Boolean = false,
@@ -174,7 +175,7 @@ internal class CommandHandler(
             command = target.command,
             body = CommandBody.Bytes(request.awaitBytesOrNull()?.takeIf { it.isNotEmpty() } ?: EMPTY_BODY),
             caller = caller,
-            aggregateId = target.id ?: if (target.byId) request.pathVariable(ID) else null,
+            aggregateId = target.id ?: target.idVariable?.let(request::pathVariable),
             targetScope = headers.target(request),
             requestId = headers.requestId(request, options.requestIdHeaders),
             expectedVersion = expectedVersion,

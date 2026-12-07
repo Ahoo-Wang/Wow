@@ -242,20 +242,7 @@ object ManifestMerger {
         val commandRoutes = commands.flatMap { (command, owner, source) ->
             command.routes.map { it to "$owner.${command.name} ($source)" }
         }
-        val names = commands.mapNotNull { (command, owner, source) ->
-            val reservedName = command.name.startsWith(CommandRoutes.SYSTEM_SEGMENT_PREFIX)
-            when {
-                command.system && !reservedName ->
-                    "system command $owner.${command.name} of $source is not named in the system namespace " +
-                        "(${CommandRoutes.SYSTEM_SEGMENT_PREFIX}*)"
-
-                !command.system && reservedName ->
-                    "command $owner.${command.name} of $source takes a name the framework reserves " +
-                        "(${CommandRoutes.SYSTEM_SEGMENT_PREFIX}*)"
-
-                else -> null
-            }
-        }
+        val names = commandNamespaceConflicts(commands)
         val queryRoutes = contexts.flatMap { (source, context) ->
             context.aggregates.flatMap { aggregate ->
                 aggregate.queries.flatMap { query ->
@@ -277,6 +264,41 @@ object ManifestMerger {
             .map { (_, declared) -> shared(declared) }
         return names + reserved + reservedServiceRoutes(contexts) + shared
     }
+
+    /**
+     * System-namespace conflicts for every command's name and aliases (#7912): a domain command never takes a system
+     * name (`wow.*`), nor a system command a domain name, counting former names (`@Alias`) as names.
+     */
+    private fun commandNamespaceConflicts(commands: List<Triple<CommandManifest, String, String>>): List<String> =
+        commands.flatMap { (command, owner, source) ->
+            val prefix = CommandRoutes.SYSTEM_SEGMENT_PREFIX
+            val own = command.name.startsWith(prefix).let { reservedName ->
+                when {
+                    command.system && !reservedName ->
+                        "system command $owner.${command.name} of $source is not named in the system namespace ($prefix*)"
+
+                    !command.system && reservedName ->
+                        "command $owner.${command.name} of $source takes a name the framework reserves ($prefix*)"
+
+                    else -> null
+                }
+            }
+            val aliasConflicts = command.aliases.mapNotNull { alias ->
+                val reservedAlias = alias.startsWith(prefix)
+                when {
+                    command.system && !reservedAlias ->
+                        "system command $owner.${command.name} of $source has alias $alias not in the system " +
+                            "namespace ($prefix*)"
+
+                    !command.system && reservedAlias ->
+                        "command $owner.${command.name} of $source has alias $alias in the namespace the framework " +
+                            "reserves ($prefix*)"
+
+                    else -> null
+                }
+            }
+            listOfNotNull(own) + aliasConflicts
+        }
 
     /**
      * The service routes whose path breaks the rule of where a route lies, every problem of each one:
@@ -315,14 +337,21 @@ object ManifestMerger {
         }
 
     /**
-     * The routes by id: each command's route with `{id}`, and the longest the framework serves of each aggregate, the
-     * trace of its state ([CommandRoutes.tracePath]).
+     * The routes by id: each command's route with an id variable, and the longest the framework serves of each
+     * aggregate, the trace of its state ([CommandRoutes.tracePath]).
      */
     private fun routesById(contexts: List<Pair<String, ContextManifest>>): List<LongRoute> =
         contexts.flatMap { (source, context) ->
             val jobs = context.commands.flatMap { command ->
-                command.routes.map { route ->
-                    LongRoute(route, "${context.name}.${command.name} ($source)", listOf("context" to context.name))
+                command.routes.mapNotNull { route ->
+                    CommandRoutes.idVariable(route.path)?.let { variable ->
+                        LongRoute(
+                            route,
+                            "${context.name}.${command.name} ($source)",
+                            listOf("context" to context.name),
+                            variable,
+                        )
+                    }
                 }
             }
             jobs + context.aggregates.flatMap { aggregate ->
@@ -331,10 +360,14 @@ object ManifestMerger {
                 val trace = RouteManifest("GET", CommandRoutes.tracePath(context.name, aggregate.name))
                 aggregate.commands.flatMap { command ->
                     val named = if (command.system) names else names + ("command" to command.name)
-                    command.routes.map { LongRoute(it, "$owner.${command.name} ($source)", named) }
-                } + LongRoute(trace, "the state read of $owner ($source)", names)
+                    command.routes.mapNotNull { route ->
+                        CommandRoutes.idVariable(route.path)?.let { variable ->
+                            LongRoute(route, "$owner.${command.name} ($source)", named, variable)
+                        }
+                    }
+                } + LongRoute(trace, "the state read of $owner ($source)", names, "id")
             }
-        }.filter { CommandRoutes.ID in it.route.path }
+        }
 
     /**
      * The routes by id whose other segments take more than [AggregateIdLimits.MAX_ROUTE_REST] characters
@@ -342,7 +375,7 @@ object ManifestMerger {
      * takes ([AggregateIdLimits.MAX_PATH_LENGTH]). Each names the longest of its names, the one to shorten.
      */
     private fun routeLengthConflicts(byId: List<LongRoute>): List<String> = byId.mapNotNull { long ->
-        val rest = AggregateIdLimits.encodedLength(long.route.path.replace(CommandRoutes.ID, ""))
+        val rest = AggregateIdLimits.encodedLength(long.route.path.replace("{${long.variable}}", ""))
         if (rest <= AggregateIdLimits.MAX_ROUTE_REST) return@mapNotNull null
         val (kind, name) = long.names.maxBy { (_, name) -> AggregateIdLimits.encodedLength(name) }
         "route ${long.route.method} ${long.route.path} of ${long.owner} takes $rest characters percent-encoded " +
@@ -351,13 +384,14 @@ object ManifestMerger {
     }.distinct()
 
     /**
-     * The segments of the routes by id, `{id}` aside, longer than [AggregateIdLimits.MAX_LENGTH] characters (UTF-16
-     * code units, as a gateway counts a segment decoded), which a gateway refuses whatever the id. Each names the
-     * segment's name: its context's, its aggregate's or its command's, or the segment itself where a hand-written
+     * The segments of the routes by id, its id variable aside, longer than [AggregateIdLimits.MAX_LENGTH] characters
+     * (UTF-16 code units, as a gateway counts a segment decoded), which a gateway refuses whatever the id. Each names
+     * the segment's name: its context's, its aggregate's or its command's, or the segment itself where a hand-written
      * route spells none of them.
      */
     private fun segmentLengthConflicts(byId: List<LongRoute>): List<String> = byId.flatMap { long ->
-        long.route.path.split('/').filter { it != CommandRoutes.ID && it.length > AggregateIdLimits.MAX_LENGTH }
+        val placeholder = "{${long.variable}}"
+        long.route.path.split('/').filter { it != placeholder && it.length > AggregateIdLimits.MAX_LENGTH }
             .map { segment ->
                 val (kind, name) = long.names.firstOrNull { (_, name) ->
                     segment == name || segment == CommandRoutes.segment(name)
@@ -369,7 +403,12 @@ object ManifestMerger {
     }.distinct()
 
     /** A route by id of [owner], and the names its path is made of that its owner may shorten, by kind. */
-    private class LongRoute(val route: RouteManifest, val owner: String, val names: List<Pair<String, String>>)
+    private class LongRoute(
+        val route: RouteManifest,
+        val owner: String,
+        val names: List<Pair<String, String>>,
+        val variable: String,
+    )
 
     /** The conflict of routes [declared] by their owners that match the same requests. */
     private fun shared(declared: List<Pair<RouteManifest, String>>): String {

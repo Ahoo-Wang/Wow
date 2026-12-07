@@ -216,7 +216,8 @@ private fun Changes.compareCommand(path: String, baseline: CommandManifest, curr
         )
     }
     // The route is a parameter, not a receiver: an extension's `path` would read this function's.
-    fun isOwn(route: RouteManifest, others: List<RouteManifest>) = CommandRoutes.ID !in route.path && route !in others
+    fun isOwn(route: RouteManifest, others: List<RouteManifest>) =
+        CommandRoutes.idVariable(route.path) == null && route !in others
     compareRoutes(
         "$path.routes",
         if (owned == Side.BASELINE) baseline.routes.filterNot { isOwn(it, current.routes) } else baseline.routes,
