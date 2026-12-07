@@ -21,6 +21,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandRejectedException
 import me.ahoo.wow.api.client.CommandRequest
@@ -28,7 +29,10 @@ import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.result.CommandResult
+import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.spi.read.TenantQueryApi
+import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -174,6 +178,75 @@ class RouteCallsTest {
         every { node.of(ops, ops.copyWith(tenantId = "t2", scope = bob), TargetScope.of("t2", bob)) } returns inTarget
         routeCall(caller = ops, tenantId = "t2", scope = bob, queries = node).queries.assert().isSameAs(inTarget)
     }
+
+    @Test
+    fun `a route call with a target and reserved targets follows the node's target rule (#7632)`(): Unit =
+        runBlocking {
+            val shared = Scope("(shared)")
+            val team = Scope("(team)")
+            val reserved = ReservedTargets.of(TargetScope.of(scope = shared), TargetScope.of("acme", team))
+            val fixed = TenantPolicy.fixed(mapOf(stock to "warehouse")).withReserved(reserved.targets)
+            val alice = Caller.of("acme", Scope("alice"), subject = "alice")
+            val admin = Caller.of("acme", Scope("admin"), subject = "admin", crossScope = true)
+            val viewer = Caller.of("acme", shared, subject = "viewer")
+            val teamer = Caller.of("acme", team, subject = "teamer")
+
+            suspend fun sentTarget(caller: Caller, target: TargetScope?): TargetScope? {
+                val commands = answeringCommandClient { it.committed() }
+                val call = routeCall(caller = caller, target = target, reserved = reserved, commands = commands)
+                call.tenantId.assert().isEqualTo(target?.tenantId ?: caller.tenantId)
+                call.scope.assert().isEqualTo(target?.scope ?: caller.scope)
+                call.commands.wait(CommandRequest.of(Reserve("mug"), "mug", type = stock))
+                return commands.calls.single().request.targetScope
+            }
+
+            // A scope-only target keeps no tenant, so a fixed-tenant aggregate admits it.
+            val ownerOnly = sentTarget(admin, TargetScope.of(scope = Scope("bob")))
+            ownerOnly.assert().isEqualTo(TargetScope.of(scope = Scope("bob")))
+            (CallerAdmission.admit(stock, admin, ownerOnly, null, fixed) as CallerAdmission).also {
+                it.tenantId.assert().isEqualTo("warehouse")
+                it.scope.assert().isEqualTo(Scope("bob"))
+                it.operator?.actedElsewhere.assert().isEqualTo(true)
+            }
+
+            // A tenant-less reserved target stays tenant-less and admits a caller without reach into a fixed tenant.
+            val sharedTarget = sentTarget(alice, TargetScope.of(scope = shared))
+            sharedTarget.assert().isEqualTo(TargetScope.of(scope = shared))
+            (CallerAdmission.admit(stock, alice, sharedTarget, null, fixed) as CallerAdmission).also {
+                it.tenantId.assert().isEqualTo("warehouse")
+                it.scope.assert().isEqualTo(shared)
+                it.operator?.actedElsewhere.assert().isEqualTo(true)
+            }
+
+            // Exact reserved target stays a target even when it is the caller's own tenant and scope.
+            sentTarget(viewer, TargetScope.of(scope = shared)).assert().isEqualTo(TargetScope.of(scope = shared))
+            sentTarget(teamer, TargetScope.of("acme", team)).assert().isEqualTo(TargetScope.of("acme", team))
+            (CallerAdmission.admit(stock, teamer, TargetScope.of("acme", team), null, fixed) as CallerAdmission.Refused)
+                .code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+
+            // The caller's own place written otherwise than as reserved drops to null.
+            sentTarget(viewer, TargetScope.of("acme", shared)).assert().isNull()
+            sentTarget(teamer, TargetScope.of(scope = team)).assert().isNull()
+            sentTarget(alice, null).assert().isNull()
+
+            // A tenant-named reserved target named without tenant resolves with the caller's tenant.
+            sentTarget(admin, TargetScope.of(scope = team)).assert().isEqualTo(TargetScope.of("acme", team))
+
+            // Queries read in the kept reserved target too.
+            val inTarget: Queries = mockk()
+            val node: TenantQueryApi = mockk()
+            val reservedTarget = TargetScope.of(scope = shared)
+            every { node.of(viewer, viewer, reservedTarget) } returns inTarget
+            routeCall(caller = viewer, target = reservedTarget, reserved = reserved, queries = node)
+                .queries.assert().isSameAs(inTarget)
+
+            // Defaults: anonymous caller and no reserved targets.
+            val anonCommands = answeringCommandClient { it.committed() }
+            val anonCall = routeCall(target = TargetScope.of(scope = Scope("bob")), commands = anonCommands)
+            anonCall.caller.assert().isEqualTo(Caller.ANONYMOUS)
+            anonCall.tenantId.assert().isEqualTo(Caller.DEFAULT_TENANT)
+            anonCall.scope.assert().isEqualTo(Scope("bob"))
+        }
 
     @Test
     fun `a command a handler sends through its call is sent as the call's caller, as a node sends it`(): Unit =

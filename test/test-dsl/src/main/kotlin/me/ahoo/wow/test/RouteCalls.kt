@@ -18,7 +18,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRejectedException
@@ -33,6 +35,7 @@ import me.ahoo.wow.kernel.CommandCalls
 import me.ahoo.wow.kernel.route.RouteCallCommands
 import me.ahoo.wow.kernel.route.RouteCallQueries
 import me.ahoo.wow.spi.call.requestIdOf
+import me.ahoo.wow.spi.tenant.TenantPolicy
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -57,21 +60,56 @@ fun routeCall(
     queries: QueryApi? = null,
     commands: CommandClient? = null,
     requestId: String = "request-1",
-): RouteCall = TestRouteCall(caller, tenantId, scope, queries, commands, requestId)
+): RouteCall = TestRouteCall(
+    caller = caller,
+    givenTarget = TargetScope.of(tenantId, scope),
+    tenants = TenantPolicy.CALLERS,
+    givenQueries = queries,
+    givenCommands = commands,
+    requestId = requestId,
+)
+
+/**
+ * A call of a service route acting in [target] (null for [caller]'s own tenant and scope), with [reserved] as the
+ * targets the service reserves ([ReservedTargets]): the call's target is decided by the node's own rule
+ * ([TenantPolicy.targetOf]), so a target that names no tenant keeps none on the commands it sends (landing in a
+ * type's fixed tenant), and a target named exactly as [reserved] stays a target even when it is [caller]'s own tenant
+ * and scope.
+ */
+@ExperimentalWowApi
+fun routeCall(
+    caller: Caller = Caller.ANONYMOUS,
+    target: TargetScope?,
+    reserved: ReservedTargets = ReservedTargets.of(),
+    queries: QueryApi? = null,
+    commands: CommandClient? = null,
+    requestId: String = "request-1",
+): RouteCall = TestRouteCall(
+    caller = caller,
+    givenTarget = target,
+    tenants = TenantPolicy.CALLERS.withReserved(reserved.targets),
+    givenQueries = queries,
+    givenCommands = commands,
+    requestId = requestId,
+)
 
 private class TestRouteCall(
     override val caller: Caller,
-    override val tenantId: String,
-    override val scope: Scope,
+    givenTarget: TargetScope?,
+    tenants: TenantPolicy,
     private val givenQueries: QueryApi?,
     private val givenCommands: CommandClient?,
     override val requestId: String,
 ) : RouteCall {
     /**
-     * Where the call acts, as a `Wow-Scope` naming it would put it, when that is not where its caller is: a target of
-     * the caller's own tenant and scope is none ([TargetScope.elsewhereFor]).
+     * Where the call acts, as a `Wow-Scope` naming it would put it, by the node's own rule ([TenantPolicy.targetOf]):
+     * none when it acts in the caller's own tenant and scope without being named exactly as reserved.
      */
-    private val target: TargetScope? = TargetScope.of(tenantId, scope).elsewhereFor(caller)
+    private val target: TargetScope? = tenants.targetOf(caller, givenTarget)
+
+    override val tenantId: String = target?.tenantId ?: caller.tenantId
+
+    override val scope: Scope = target?.scope ?: caller.scope
 
     override val queries: Queries
         get() = RouteCallQueries.of(
