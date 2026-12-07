@@ -271,17 +271,5 @@ internal object SnapshotMatrixKnown {
         // Elasticsearch's ANY inside elements is the value most elements hold, the same on every run: a nested document
         // holds only its element's fields, so no sort reaches the record's key.
         KnownDifference(ANY_IN_ELEMENTS.key, WowColumns.ELASTICSEARCH, 8007, rows("{any:\"P\"}")),
-        // Elasticsearch's node fails a contains-all past its maxClauseCount, which no bound before the request knows.
-        KnownDifference(
-            LONG_LISTS.key,
-            WowColumns.ELASTICSEARCH,
-            8042,
-            rows(
-                "in refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}",
-                "ids refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}",
-                "tags-in refused ${QueryErrorCodes.STORAGE_UNSUPPORTED}",
-                "contains-all failed ${QueryErrors.FAILED}",
-            ),
-        ),
     )
 }

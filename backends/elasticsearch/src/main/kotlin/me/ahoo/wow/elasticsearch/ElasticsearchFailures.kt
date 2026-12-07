@@ -14,10 +14,12 @@
 package me.ahoo.wow.elasticsearch
 
 import co.elastic.clients.elasticsearch._types.ElasticsearchException
+import co.elastic.clients.elasticsearch._types.ErrorCause
 import co.elastic.clients.transport.TransportException
 import co.elastic.clients.transport.rest5_client.low_level.ResponseException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.future.await
+import me.ahoo.wow.query.schema.QueryViolation
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageRefusedException
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -67,13 +69,45 @@ internal object ElasticsearchFailures {
 
     /**
      * [failure] as a [StorageBusyException] when it is a `429`, as a [StorageUnavailableException] when it
-     * [isTransient], else as it is.
+     * [isTransient], as a [QueryViolation.StorageUnsupported] rejection when Elasticsearch refused the query for
+     * exceeding its `maxClauseCount` ([isTooManyClauses], #8042), else as it is.
      */
     fun translate(failure: Throwable): Throwable = when {
         hasStatus(failure, TOO_MANY_REQUESTS) ->
             StorageBusyException("Elasticsearch is at its capacity; retry later.", failure)
         isTransient(failure) -> StorageUnavailableException("Elasticsearch is unavailable; retry later.", failure)
+        isTooManyClauses(failure) -> QueryViolation.StorageUnsupported(TOO_MANY_CLAUSES).rejection()
         else -> failure
+    }
+
+    /**
+     * Whether [failure] is Elasticsearch refusing a query that exceeded the node's `maxClauseCount` (`400` with
+     * `too_many_clauses` / `too_many_nested_clauses` or a cause whose reason names `maxClauseCount is set to`, #8042).
+     */
+    fun isTooManyClauses(failure: Throwable): Boolean =
+        failure is ElasticsearchException && failure.status() == BAD_REQUEST && hasTooManyClauses(failure.error())
+
+    private fun hasTooManyClauses(root: ErrorCause): Boolean {
+        val pending = ArrayDeque<ErrorCause>()
+        pending.add(root)
+        var visited = 0
+        while (pending.isNotEmpty() && visited < MAX_ERROR_CAUSES) {
+            visited++
+            val current = pending.removeFirst()
+            if (current.type() in TOO_MANY_CLAUSES_TYPES || current.reason()?.contains(MAX_CLAUSE_COUNT) == true) {
+                return true
+            }
+            val shards = current.metadata()["failed_shards"]?.toJson()?.toString()
+            if (shards != null &&
+                (MAX_CLAUSE_COUNT in shards || TOO_MANY_CLAUSES_TYPES.any { "\"$it\"" in shards })
+            ) {
+                return true
+            }
+            current.causedBy()?.let(pending::addLast)
+            current.rootCause().forEach(pending::addLast)
+            current.suppressed().forEach(pending::addLast)
+        }
+        return false
     }
 
     /**
@@ -142,6 +176,10 @@ internal object ElasticsearchFailures {
 
     private const val INDEX_NOT_FOUND = "index_not_found_exception"
     private const val MAX_CAUSE_DEPTH = 8
+    private const val MAX_ERROR_CAUSES = 64
+    private const val MAX_CLAUSE_COUNT = "maxClauseCount is set to"
+    private const val TOO_MANY_CLAUSES = "a query with more clauses than the Elasticsearch node's maxClauseCount"
+    private val TOO_MANY_CLAUSES_TYPES = setOf("too_many_clauses", "too_many_nested_clauses")
 }
 
 /**
