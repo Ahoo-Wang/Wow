@@ -28,6 +28,7 @@ import me.ahoo.wow.compiler.model.symbol.Descriptions
 import me.ahoo.wow.compiler.model.symbol.argumentsOf
 import me.ahoo.wow.compiler.model.symbol.binaryName
 import me.ahoo.wow.compiler.model.symbol.classOf
+import me.ahoo.wow.compiler.model.symbol.isOf
 import me.ahoo.wow.compiler.model.symbol.render
 import me.ahoo.wow.compiler.model.symbol.renderInFull
 import me.ahoo.wow.compiler.model.symbol.sourceName
@@ -168,9 +169,7 @@ internal object ServiceRouteResolver {
             responseOptional = answer?.isMarkedNullable == true,
             errors = route.strings(ERRORS),
             description = Descriptions.of(function, reading.problems),
-            deprecated = function.annotations.any {
-                it.annotationType.resolve().declaration.qualifiedName?.asString() == "kotlin.Deprecated"
-            },
+            deprecated = function.annotations.any { it.isOf("kotlin.Deprecated") },
             problems = reading.problems,
         )
     }
@@ -227,9 +226,7 @@ internal object ServiceRouteResolver {
         fun argument(parameter: KSValueParameter): RouteArgument {
             val parameterName = parameter.name?.asString() ?: ""
             val type = parameter.type.resolve()
-            val query = parameter.annotations.firstOrNull {
-                it.annotationType.resolve().declaration.qualifiedName?.asString() == ROUTE_QUERY
-            }
+            val query = parameter.annotations.firstOrNull { it.isOf(ROUTE_QUERY) }
             val argument = when {
                 type.declaration.qualifiedName?.asString() == ROUTE_CALL -> RouteArgument.Call
                 query != null -> {

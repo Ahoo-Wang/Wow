@@ -232,11 +232,11 @@ private fun bundledAndRenamed2() = listOf(
         supertypes = "(@param:WO xCoord: String = \"\")",
         members = "@Access val xCoord: String get() = department",
     ),
-    // The compiler's rows of a function returning a write-only field's value, which Jackson makes no getter of:
-    // `gettable`, which the processor takes as the getter of `table`, and a synthetic `getVault`.
+    // Functions returning a write-only field's value that Jackson makes no getter of: `gettable` (lowercase after `get`,
+    // matching Jackson 3's FirstCharBasedValidator so it builds, #7862), and a synthetic `getVault`.
     Row(
         "gettable",
-        PROCESSOR,
+        BUILDS,
         "gettable",
         "function gettable",
         "@field:WO private var table: String = \"\"\n@Access fun gettable(): String = table",
