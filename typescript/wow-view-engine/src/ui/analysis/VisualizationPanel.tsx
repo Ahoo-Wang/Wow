@@ -12,8 +12,9 @@
  */
 
 import { useEffect, useRef, type ReactElement, type RefObject } from 'react';
+import { companionAliases } from '../../analysis/currency.js';
 import { draftGap, movingWindow } from '../../analysis/derived.js';
-import { yearAgoGap } from '../../analysis/serverLines.js';
+import { hiddenMetricRoom, yearAgoGap } from '../../analysis/serverLines.js';
 import type { ChartSpec, RecordData } from '../../model/index.js';
 import { WindowFunctions } from '../../model/index.js';
 import type { AnalysisResultController } from '../../react/index.js';
@@ -103,8 +104,10 @@ interface VisualizationPanelProps {
   onBack?(): void;
   /** What that way back is called (`ChartPickerProps.backLabel`). */
   backLabel?: string;
-  /** The window functions the source computes (D87–D88); none when absent. */
+  /** The window functions the source computes; none when absent. */
   windows?: readonly string[];
+  /** The source's declared `maxMetrics` limit, when present. */
+  maxMetrics?: number;
 }
 
 /**
@@ -131,6 +134,7 @@ export function visualizationPanel({
   onBack,
   backLabel,
   windows = NO_WINDOWS,
+  maxMetrics,
 }: VisualizationPanelProps): ReactElement | null {
   const question = result.question;
   if (level === 'picker')
@@ -156,6 +160,15 @@ export function visualizationPanel({
     const view = result.view;
     const cutShort =
       view !== null && (view.truncated || view.atLimit !== undefined);
+    const rows = view?.rows ?? NO_ROWS;
+    const money = new Set(
+      drafted.metrics
+        .map(metric => metric.alias)
+        .filter(alias =>
+          rows.some(row => companionAliases(alias).count in row),
+        ),
+    );
+    const room = hiddenMetricRoom(drafted, money.size, maxMetrics);
     const gapOf: OptionsPageProps['gapOf'] =
       data &&
       (derived => {
@@ -165,8 +178,9 @@ export function visualizationPanel({
           derived,
           cutShort,
           windows,
-          view?.rows ?? NO_ROWS,
+          rows,
           view?.overall,
+          maxMetrics,
         );
         return gap && { gap, limit: drafted.limit };
       });
@@ -191,7 +205,7 @@ export function visualizationPanel({
         result.chart.metric?.trend?.against === 'previous-year'
           ? {
               yearAgoGapOf: (metric: string) =>
-                yearAgoGap(windows, drafted, metric),
+                yearAgoGap(windows, drafted, metric, undefined, money, room),
             }
           : {})}
         {...(result.chartData ? { data: result.chartData } : {})}

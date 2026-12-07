@@ -76,7 +76,7 @@ import {
 import { limitBounds } from './limitBounds.js';
 import { movingWindow } from './derived.js';
 import { momentMetrics } from './metricFormat.js';
-import { hiddenMetrics } from './serverLines.js';
+import { hiddenMetricRoom, hiddenMetrics } from './serverLines.js';
 import { topRankMetric, withTopHaving } from './top.js';
 
 /** How `compileAnalysis` compiles a config, beside the config itself. */
@@ -105,14 +105,21 @@ export function compileAnalysis(
   const scope = scopeOf(definition, config);
   const query = baseQuery(definition, scope, config, kinds, context);
   const inner = innerPrefix(scope);
-  // The lines the source computes over every group (D87–D88), and a
-  // metric card's same period a year earlier (D90).
+  // The lines the source computes over every group, and a metric card's same
+  // period a year earlier, fitted into the remaining `maxMetrics` room (#8014).
+  const money = checkedMoney(definition, config);
+  const room = hiddenMetricRoom(
+    config,
+    money.size,
+    definition.analysis?.limits?.maxMetrics,
+  );
   const lines = hiddenMetrics(
     definition.analysis?.windows ?? [],
     config,
     line => movingWindow(config, line),
     momentMetrics(config.metrics, scope.fields),
-    checkedMoney(definition, config),
+    money,
+    room,
   );
   // The per-group top N's rank (D89), kept by the having beside 「只保留」.
   const top = config.top;

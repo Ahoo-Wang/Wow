@@ -76,13 +76,35 @@ const NEEDS = {
 } as const;
 
 /**
+ * How many hidden metrics `compileAnalysis` may still add without exceeding
+ * the query's `maxMetrics` ceiling (the capability's limit and Wow's own
+ * `MAX_METRICS`), after the config's own metrics, the currency companions,
+ * and a per-group top-N rank metric are counted (#8014).
+ */
+export function hiddenMetricRoom(
+  config: Pick<AnalysisViewConfig, 'metrics' | 'top'>,
+  companionCount: number,
+  maxMetrics?: number,
+): number {
+  const ceiling = Math.min(
+    maxMetrics ?? Number.POSITIVE_INFINITY,
+    AGGREGATION_LIMITS.MAX_METRICS,
+  );
+  return Math.max(
+    0,
+    ceiling - config.metrics.length - companionCount * 2 - (config.top ? 1 : 0),
+  );
+}
+
+/**
  * The hidden metrics `compileAnalysis` adds for the chart's derived lines
  * the source computes. A line gets none — and is computed over the rows, as
  * before — when the source lacks the window, when the chart's shape greys
  * it out anyway (a split, a moving average along categories, a running
  * line along categories the result is not sorted by), when its metric is
  * not one a window reads, when its alias is taken, or past Wow's
- * `MAX_WINDOWS`. `offeredWindows` are the functions the source lists
+ * `MAX_WINDOWS` or the query's remaining `maxMetrics` (`room`, #8014).
+ * `offeredWindows` are the functions the source lists
  * (`AnalysisCapability.windows`); `windowOf` is the moving average's window
  * (`movingWindow`).
  *
@@ -90,17 +112,18 @@ const NEEDS = {
  * metrics with currency companions) is asked with its companion's earlier
  * period beside it (`previousCompanion`): the bucket it reads lies outside
  * the rows the companions were asked over, and a bucket of several
- * currencies is no amount. The companion spends a window of its own, in
- * the one count below; where the two would pass `MAX_WINDOWS`, the line is
- * asked for neither, and reads as one the source does not compute. The
- * lines are counted in the order the chart lists them: a line that would
- * pass the limit is left out, and the ones after it still count.
+ * currencies is no amount. The companion spends a window and a metric of its
+ * own, in the counts below; where the two would pass `MAX_WINDOWS` or `room`,
+ * the line is asked for neither, and reads as one the source does not
+ * compute. The lines are counted in the order the chart lists them: a line
+ * that would pass a limit is left out, and the ones after it still count.
  */
 export function serverLineMetrics(
   offeredWindows: readonly string[],
   config: AnalysisViewConfig,
   windowOf: (line: DerivedSeries) => number,
   money: ReadonlySet<string> = new Set(),
+  room: number = Number.POSITIVE_INFINITY,
 ): AggregationMetric[] {
   const offered = new Set<string>(offeredWindows);
   const spec = config.chart.cartesian;
@@ -128,6 +151,7 @@ export function serverLineMetrics(
       isPrevious(line.kind) && money.has(line.metric)
         ? previousCompanion(alias)
         : undefined;
+    const adds = 1 + (companion ? 1 : 0);
     const spends = needs.length + (companion ? 1 : 0);
     const order = orderOf(config, line, time);
     const reads =
@@ -140,7 +164,8 @@ export function serverLineMetrics(
       !needs.every(fn => offered.has(fn)) ||
       taken.has(alias) ||
       (companion !== undefined && taken.has(companion)) ||
-      windows + spends > AGGREGATION_LIMITS.MAX_WINDOWS
+      windows + spends > AGGREGATION_LIMITS.MAX_WINDOWS ||
+      metrics.length + adds > room
     )
       continue;
     taken.add(alias);
@@ -185,14 +210,17 @@ export function yearAgoGap(
   config: AnalysisViewConfig,
   metric: string,
   moments: ReadonlySet<string> = new Set(),
+  money: ReadonlySet<string> = new Set(),
+  room: number = Number.POSITIVE_INFINITY,
 ): YearAgoGap | undefined {
   if (!offeredWindows.includes(WindowFunctions.PREVIOUS)) return 'unsupported';
   const x = config.chart.metric?.trend?.x;
   if (timeGroup(config, x)?.unit === AggregationDateUnits.WEEK) return 'week';
   const measured = config.metrics.find(one => one.alias === metric);
-  return measured && WINDOWED.has(measured.type) && !moments.has(metric)
-    ? undefined
-    : 'not-measured';
+  if (!measured || !WINDOWED.has(measured.type) || moments.has(metric))
+    return 'not-measured';
+  const needed = money.has(metric) ? 2 : 1;
+  return needed > room ? 'unsupported' : undefined;
 }
 
 /** The hidden metric a card's same period a year earlier is read off. */
@@ -213,6 +241,7 @@ export function cardLineMetrics(
   config: AnalysisViewConfig,
   moments: ReadonlySet<string> = new Set(),
   money: ReadonlySet<string> = new Set(),
+  room: number = Number.POSITIVE_INFINITY,
 ): AggregationMetric[] {
   const spec = config.chart.type === 'metric' ? config.chart.metric : undefined;
   const trend = spec?.trend;
@@ -222,7 +251,8 @@ export function cardLineMetrics(
     trend.against !== 'previous-year' ||
     trend.headline === 'whole' ||
     timeGroup(config, trend.x) === undefined ||
-    yearAgoGap(offeredWindows, config, spec.metric, moments) !== undefined
+    yearAgoGap(offeredWindows, config, spec.metric, moments, money, room) !==
+      undefined
   )
     return [];
   const alias = yearAgoAlias(spec.metric);
@@ -238,6 +268,7 @@ export function cardLineMetrics(
       ]
     : [{ metric: spec.metric, alias }];
   if (
+    asked.length > room ||
     asked.some(
       one =>
         config.groups.some(group => group.alias === one.alias) ||
@@ -266,11 +297,23 @@ export function hiddenMetrics(
   windowOf: (line: DerivedSeries) => number,
   moments: ReadonlySet<string> = new Set(),
   money: ReadonlySet<string> = new Set(),
+  room: number = Number.POSITIVE_INFINITY,
 ): AggregationMetric[] {
-  return [
-    ...serverLineMetrics(offeredWindows, config, windowOf, money),
-    ...cardLineMetrics(offeredWindows, config, moments, money),
-  ];
+  const lines = serverLineMetrics(
+    offeredWindows,
+    config,
+    windowOf,
+    money,
+    room,
+  );
+  const card = cardLineMetrics(
+    offeredWindows,
+    config,
+    moments,
+    money,
+    Math.max(0, room - lines.length),
+  );
+  return [...lines, ...card];
 }
 
 /** Whether a derived kind is an earlier period's value of the metric. */

@@ -351,6 +351,7 @@ export function AnalysisParts({
       },
       onChange: next => analysis.updateChart(next),
       windows: analysis.windows,
+      maxMetrics: runtime?.definition.analysis?.limits?.maxMetrics,
       onLevel: setPanel,
       onBack: () => setPanel(null),
       ...(visualizationBack === undefined

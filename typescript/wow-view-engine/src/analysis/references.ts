@@ -20,6 +20,7 @@ import type {
 } from '../model/index.js';
 import type { CartesianData } from './cartesian.js';
 import { isPercentStacked } from './chartOptions.js';
+import { seriesKey } from './chartRows.js';
 import { currenciesAcross } from './currency.js';
 import type { CartesianGap } from './derived.js';
 
@@ -80,10 +81,12 @@ export function statistic(
  * chart of shares, one over a metric with nothing measured, and an average
  * over `rows` in different currencies, money whose currency each record
  * holds (`currenciesAcross`): a mean adds its points, and a yen day beside
- * a dollar day does not add. The median stays: it is one of the amounts,
- * compared the way the marks beside it are. Each says why in `gaps`. A
- * line with neither a value nor a statistic is not drawn (validation
- * refuses it).
+ * a dollar day does not add. An odd-count median stays — it is one of the
+ * amounts — and an even-count median stays whenever its two middle points
+ * share a currency; only an even-count median whose two middle points are in
+ * different currencies averages unlike amounts and is withheld with the same
+ * `not-additive` gap. Each says why in `gaps`. A line with neither a value
+ * nor a statistic is not drawn (validation refuses it).
  */
 export function placeLines(
   spec: CartesianSpec,
@@ -110,21 +113,52 @@ export function placeLines(
       gaps.push({ kind: line.statistic, metric, gap: 'shares' });
       continue;
     }
-    const values = measured(data, metric).map(point => point.value);
-    if (values.length === 0) {
+    const points = measured(data, metric);
+    if (points.length === 0) {
       gaps.push({ kind: line.statistic, metric, gap: 'none-measured' });
       continue;
     }
-    if (
-      line.statistic === 'average' &&
-      currenciesAcross(metric, config, rows)
-    ) {
+    const crosses =
+      line.statistic === 'average'
+        ? currenciesAcross(metric, config, rows)
+        : medianCrosses(spec, data, points, metric, config, rows);
+    if (crosses) {
       gaps.push({ kind: line.statistic, metric, gap: 'not-additive' });
       continue;
     }
-    lines.push({ ...line, value: statistic(values, line.statistic) });
+    lines.push({
+      ...line,
+      value: statistic(
+        points.map(point => point.value),
+        line.statistic,
+      ),
+    });
   }
   return { lines, gaps };
+}
+
+/**
+ * Whether an even-count median averages two middle points in different
+ * currencies: an odd count picks one amount, and an even count whose middle
+ * pair shares a currency averages like amounts (#8008).
+ */
+function medianCrosses(
+  spec: CartesianSpec,
+  data: CartesianData,
+  points: readonly { index: number; value: number }[],
+  metric: string,
+  config: Pick<AnalysisViewConfig, 'metrics'>,
+  rows: readonly RecordData[],
+): boolean {
+  if (points.length < 2 || points.length % 2 !== 0) return false;
+  const byX = new Map(rows.map(row => [seriesKey(row[spec.x]), row]));
+  const sorted = [...points].sort((a, b) => a.value - b.value);
+  const middle = sorted.length / 2;
+  const pair = [sorted[middle - 1], sorted[middle]].flatMap(point => {
+    const row = byX.get(seriesKey(data.points[point.index].x));
+    return row === undefined ? [] : [row];
+  });
+  return currenciesAcross(metric, config, pair);
 }
 
 /**
