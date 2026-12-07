@@ -125,10 +125,11 @@ internal interface EntrySource {
     fun sourcePosition(entry: SourcedEntry): Long?
 
     /**
-     * The entries of [parked]'s aggregate from where it is parked on, as they stand now, for a retry: read by version
-     * from the log, or by re-scanning the topic's partition from its position. It completes. Throws an
-     * [UnrecoverableException] when the source no longer holds them, or holds them in another partition than the one
-     * the entry is parked in ([partitionsGrow]).
+     * The entries of [parked]'s aggregate from where it is parked on, as they stand now, for a retry: streamed by
+     * version page from the log, or by re-scanning the topic's partition from its position. It completes, and its
+     * collector handles entries as they arrive and stops early on failure rather than materializing the flow
+     * ([RetryWalk]). Throws an [UnrecoverableException] when the source no longer holds them, or holds them in another
+     * partition than the one the entry is parked in ([partitionsGrow]).
      */
     suspend fun retryEntries(parked: ParkedAggregate): Flow<SourcedEntry>
 
