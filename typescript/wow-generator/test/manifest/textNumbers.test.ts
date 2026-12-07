@@ -327,4 +327,56 @@ describe('the exact numbers of a schema', () => {
       }).marks(ref('Tree'), 'Tree'),
     ).toThrow('one is `Tree`, a recursive type not yet read');
   });
+
+  it('refuses disagreeing bare alternatives beside discriminated cases as a specification error (#7905)', () => {
+    const derived = numbers({
+      Mixed: {
+        anyOf: [
+          object({ kind: { const: 'a' } }),
+          object({ kind: { const: 'b' } }),
+          long,
+          { type: 'integer' },
+        ],
+      },
+    });
+    let thrown: unknown;
+    try {
+      derived.marks(ref('Mixed'), 'Mixed');
+    } catch (caught) {
+      thrown = caught;
+    }
+    expect(thrown).toBeInstanceOf(GeneratorError);
+    expect((thrown as GeneratorError).kind).toBe('specification');
+    expect((thrown as GeneratorError).message).toContain('Mixed');
+    expect((thrown as GeneratorError).message).toContain('`kind`');
+    expect((thrown as GeneratorError).message).toContain('`int64`');
+    expect((thrown as GeneratorError).message).toContain('`integer`');
+  });
+
+  it('refuses an unread recursive reference beside discriminated cases as a specification error (#7905)', () => {
+    const derived = numbers({
+      Node: object({
+        child: {
+          anyOf: [
+            object({ kind: { const: 'a' } }),
+            object({ kind: { const: 'b' } }),
+            ref('Node'),
+            long,
+          ],
+        },
+        amount: long,
+      }),
+    });
+    let thrown: unknown;
+    try {
+      derived.marks(ref('Node'), 'Node');
+    } catch (caught) {
+      thrown = caught;
+    }
+    expect(thrown).toBeInstanceOf(GeneratorError);
+    expect((thrown as GeneratorError).kind).toBe('specification');
+    expect((thrown as GeneratorError).message).toContain(
+      'one is `Node`, a recursive type not yet read',
+    );
+  });
 });
