@@ -14,16 +14,24 @@
 package me.ahoo.wow.spi.call
 
 import com.fasterxml.jackson.annotation.JsonProperty
+import com.fasterxml.jackson.annotation.JsonValue
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.decide.Misuse
+import me.ahoo.wow.api.query.annotation.Sensitive
+import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import org.junit.jupiter.api.Test
+import tools.jackson.core.JsonGenerator
+import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.ValueSerializer
+import tools.jackson.databind.annotation.JsonSerialize
 
 /**
  * The request ids of the calls a decision sends while deciding (decision D314 ④, as #6734 amended it): derived from
@@ -38,6 +46,35 @@ class DecidingCommandTest {
 
     /** A body with a write-only value, which its target reads and no read answers (#7574). */
     class Pinned(val sku: String, @param:JsonProperty(access = JsonProperty.Access.WRITE_ONLY) val pin: String)
+
+    /** A body holding a @Sensitive value (#8114). */
+    data class Register(val name: String, @field:Sensitive(SensitivityLevel.CONFIDENTIAL) val phone: String)
+
+    data class Line(val sku: String, val qty: Int)
+
+    data class Order(val lines: List<Line>, val meta: Map<String, Any> = emptyMap())
+
+    class Token(@JsonValue val value: String)
+
+    class Tags(@JsonValue val items: List<String>)
+
+    @JsonSerialize(using = FailingSerializer::class)
+    class FailingBody(val secret: String, val fail: Boolean = true)
+
+    class FailingSerializer : ValueSerializer<FailingBody>() {
+        override fun serialize(value: FailingBody, gen: JsonGenerator, ctxt: SerializationContext) {
+            if (value.fail) error("boom-${value.secret}")
+            gen.writeString(value.secret)
+        }
+    }
+
+    @JsonSerialize(using = OomSerializer::class)
+    class OomBody(val label: String)
+
+    class OomSerializer : ValueSerializer<OomBody>() {
+        override fun serialize(value: OomBody, gen: JsonGenerator, ctxt: SerializationContext): Unit =
+            throw OutOfMemoryError("exhausted")
+    }
 
     private val ref = AggregateType("shop", "order").ref("t", "o-1")
     private val stock = AggregateType("stock", "item")
@@ -113,12 +150,14 @@ class DecidingCommandTest {
             deciding.nextAttempt()
             val failure = runCatching { deciding.nextRequestId(changed) }.exceptionOrNull()
             failure.assert().describedAs("$changed").isInstanceOf(Misuse.State::class.java)
-            failure!!.message.assert().contains("shop.order", "r-1", "call #1", "attemptKey()")
+            failure!!.message.assert()
+                .contains("shop.order", "r-1", "call #1", "attemptKey()")
+                .doesNotContain("sku-1")
         }
     }
 
     @Test
-    fun `a call decided again with another write-only value is another call, its message keeping the values out`() {
+    fun `a call decided again with another write-only value is another call, its message keeping values out`() {
         val deciding = deciding()
         deciding.nextRequestId(CommandRequest.of(Pinned("sku-1", "1234"), "i-1", stock))
         deciding.nextAttempt()
@@ -127,8 +166,108 @@ class DecidingCommandTest {
             .exceptionOrNull()
 
         failure.assert().isInstanceOf(Misuse.State::class.java)
-        failure!!.message.assert().contains("sku-1").doesNotContain("1234").doesNotContain("5678")
-            .contains("the two differ in a write-only value, which is not shown")
+        failure!!.message.assert()
+            .contains("differing at: pin")
+            .doesNotContain("sku-1", "1234", "5678")
+    }
+
+    @Test
+    fun `a call decided again with another sensitive value names the differing path and no body value`() {
+        val deciding = deciding()
+        deciding.nextRequestId(CommandRequest.of(Register("ann", "555-0100"), "i-1", stock))
+        deciding.nextAttempt()
+
+        val failure = runCatching {
+            deciding.nextRequestId(CommandRequest.of(Register("ann", "555-0199"), "i-1", stock))
+        }.exceptionOrNull()
+
+        failure.assert().isInstanceOf(Misuse.State::class.java)
+        failure!!.message.assert()
+            .contains("Register to stock.item/i-1", "differing at: phone")
+            .doesNotContain("ann", "555-0100", "555-0199")
+    }
+
+    @Test
+    fun `differing bodies report nested, array and sanitized map key paths without values`() {
+        val secret = "s3cret"
+        // Nested array element path: lines[2].sku
+        run {
+            val deciding = deciding()
+            val lines = listOf(Line("a", 1), Line("b", 2), Line("c-$secret", 3))
+            deciding.nextRequestId(CommandRequest.of(Order(lines), "i-1", stock))
+            deciding.nextAttempt()
+            val changed = listOf(Line("a", 1), Line("b", 2), Line("d-$secret", 3))
+            val failure = runCatching { deciding.nextRequestId(CommandRequest.of(Order(changed), "i-1", stock)) }
+                .exceptionOrNull()
+            failure.assert().isInstanceOf(Misuse.State::class.java)
+            failure!!.message.assert().contains("differing at: lines[2].sku").doesNotContain(secret)
+        }
+        // Array size mismatch, missing/added map keys, and control-character sanitization in key names
+        run {
+            val deciding = deciding()
+            deciding.nextRequestId(
+                CommandRequest.of(Order(listOf(Line("a", 1)), mapOf("gone" to secret)), "i-1", stock),
+            )
+            deciding.nextAttempt()
+            val next = Order(listOf(Line("a", 1), Line("b", 2)), mapOf("bad\nkey" to secret))
+            val failure = runCatching { deciding.nextRequestId(CommandRequest.of(next, "i-1", stock)) }
+                .exceptionOrNull()
+            failure.assert().isInstanceOf(Misuse.State::class.java)
+            failure!!.message.assert()
+                .contains("differing at: lines, meta.gone, meta.badkey")
+                .doesNotContain(secret, "\n")
+        }
+        // Shape changes (object -> scalar, array -> scalar) name the differing field without values
+        run {
+            val deciding = deciding()
+            val first = Order(emptyList(), mapOf("obj" to mapOf("k" to secret), "arr" to listOf(secret)))
+            val second = Order(emptyList(), mapOf("obj" to "flat-$secret", "arr" to "flat-$secret"))
+            deciding.nextRequestId(CommandRequest.of(first, "i-1", stock))
+            deciding.nextAttempt()
+            val failure = runCatching { deciding.nextRequestId(CommandRequest.of(second, "i-1", stock)) }
+                .exceptionOrNull()
+            failure.assert().isInstanceOf(Misuse.State::class.java)
+            failure!!.message.assert().contains("differing at: meta.obj, meta.arr").doesNotContain(secret)
+        }
+    }
+
+    @Test
+    fun `differing bodies report root-level JsonValue and cap paths beyond ten without values`() {
+        val secret = "s3cret"
+        // Scalar and array @JsonValue roots report (body) without values
+        run {
+            val deciding = deciding()
+            deciding.nextRequestId(CommandRequest.of(Token("t1-$secret"), "i-1", stock))
+            deciding.nextAttempt()
+            val failure = runCatching { deciding.nextRequestId(CommandRequest.of(Token("t2-$secret"), "i-1", stock)) }
+                .exceptionOrNull()
+            failure.assert().isInstanceOf(Misuse.State::class.java)
+            failure!!.message.assert().contains("differing at: (body)").doesNotContain(secret)
+        }
+        run {
+            val deciding = deciding()
+            deciding.nextRequestId(CommandRequest.of(Tags(listOf("a-$secret")), "i-1", stock))
+            deciding.nextAttempt()
+            val failure = runCatching {
+                deciding.nextRequestId(CommandRequest.of(Tags(listOf("a-$secret", "b-$secret")), "i-1", stock))
+            }.exceptionOrNull()
+            failure.assert().isInstanceOf(Misuse.State::class.java)
+            failure!!.message.assert().contains("differing at: (body)").doesNotContain(secret)
+        }
+        // More than 10 differing paths are capped with a count of omitted paths
+        run {
+            val deciding = deciding()
+            val first = Order(emptyList(), (1..12).associate { "k$it" to "v1-$secret" })
+            val second = Order(emptyList(), (1..12).associate { "k$it" to "v2-$secret" })
+            deciding.nextRequestId(CommandRequest.of(first, "i-1", stock))
+            deciding.nextAttempt()
+            val failure = runCatching { deciding.nextRequestId(CommandRequest.of(second, "i-1", stock)) }
+                .exceptionOrNull()
+            failure.assert().isInstanceOf(Misuse.State::class.java)
+            failure!!.message.assert()
+                .contains("differing at: meta.k1", "meta.k10", "and 2 more")
+                .doesNotContain("meta.k11", secret)
+        }
     }
 
     /** A body Wow's JSON cannot write: its getter throws. */
@@ -138,7 +277,7 @@ class DecidingCommandTest {
     }
 
     @Test
-    fun `a call decided again as a body Wow's JSON cannot write fails, naming its class`() {
+    fun `a call decided again as another class or target with an unwritable body fails, naming its class`() {
         listOf(
             reserve() to CommandRequest.of(Unwritable(), "i-1", stock),
             CommandRequest.of(Unwritable(), "i-1", stock) to CommandRequest.of(Unwritable(), "i-2", stock),
@@ -148,8 +287,34 @@ class DecidingCommandTest {
             deciding.nextAttempt()
             val failure = runCatching { deciding.nextRequestId(changed) }.exceptionOrNull()
             failure.assert().describedAs("$changed").isInstanceOf(Misuse.State::class.java)
-            failure!!.message.assert().contains("sent ${Unwritable::class.java.name} to stock.item/i-")
+            failure!!.message.assert().contains("sent Unwritable to stock.item/i-").doesNotContain("sku-1")
         }
+    }
+
+    @Test
+    fun `two calls of a body CommandBodyJson cannot write fail without leaking values or exception text`() {
+        val secret = "s3cret"
+        listOf(
+            FailingBody("a-$secret", fail = true) to FailingBody("b-$secret", fail = true),
+            FailingBody("a-$secret", fail = false) to FailingBody("b-$secret", fail = true),
+        ).forEach { (first, second) ->
+            val deciding = deciding()
+            deciding.nextRequestId(CommandRequest.of(first, "i-1", stock))
+            deciding.nextAttempt()
+            val failure = runCatching { deciding.nextRequestId(CommandRequest.of(second, "i-1", stock)) }
+                .exceptionOrNull()
+            failure.assert().isInstanceOf(Misuse.State::class.java)
+            failure!!.message.assert()
+                .contains("the two differ in a body Wow's JSON cannot write, which is not shown")
+                .doesNotContain(secret, "boom-")
+        }
+
+        val oomDeciding = deciding()
+        oomDeciding.nextRequestId(CommandRequest.of(OomBody("a"), "i-1", stock))
+        oomDeciding.nextAttempt()
+        assertThrownBy<OutOfMemoryError> {
+            oomDeciding.nextRequestId(CommandRequest.of(OomBody("b"), "i-1", stock))
+        }.hasMessage("exhausted")
     }
 
     /** A body its target reads (a computed value is left out of that) and Wow's JSON cannot write. */
@@ -159,7 +324,7 @@ class DecidingCommandTest {
     }
 
     @Test
-    fun `two calls named by their class alone, differing in a plain value, are said to differ in what is not shown`() {
+    fun `two calls with a throwing computed getter still name the differing read path without values`() {
         val deciding = deciding()
         deciding.nextRequestId(CommandRequest.of(Priced("sku-1", 1), "i-1", stock))
         deciding.nextAttempt()
@@ -168,9 +333,9 @@ class DecidingCommandTest {
             .exceptionOrNull()
 
         failure.assert().isInstanceOf(Misuse.State::class.java)
-        failure!!.message.assert().contains("sent ${Priced::class.java.name} to stock.item/i-1 as its call #1")
-            .contains("the two differ in a body Wow's JSON cannot write, which is not shown")
-            .doesNotContain("write-only")
+        failure!!.message.assert()
+            .contains("sent Priced to stock.item/i-1 as its call #1", "differing at: quantity")
+            .doesNotContain("sku-1", "no price", "write-only")
     }
 
     /** Another class of [Note]'s simple name, written as the same JSON. */

@@ -49,15 +49,17 @@ class AccessAttributeLayersTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
     fun `an access attribute that is a write-only value is refused by the processor or by the generation`(row: Row) {
-        val (layer, words) = run(row)
+        val pkg = packageOf(row)
+        val state = "$pkg.DocumentState"
+        val (layer, words) = run(row, pkg)
         layer.assert().describedAs("$row: $words").isEqualTo(row.layer)
         when (row.layer) {
             PROCESSOR -> words.assert().contains("@Access ${row.member} ", "write-only")
             ATTRIBUTE -> words.assert().contains(
-                "$STATE's @Access ${row.member}, which Wow's JSON reads as ${row.property} and writes under none of " +
+                "$state's @Access ${row.member}, which Wow's JSON reads as ${row.property} and writes under none of " +
                     "its names",
             )
-            MARKS -> words.assert().contains("Write-only marks Wow's JSON does not take: $STATE.${row.property}")
+            MARKS -> words.assert().contains("Write-only marks Wow's JSON does not take: $state.${row.property}")
             QUERY_FIELDS -> words.assert().contains("DocumentStateProperties.${row.property}")
             BUILDS -> words.assert().isEmpty()
         }
@@ -91,12 +93,12 @@ class AccessAttributeLayersTest {
         override fun toString(): String = "$name $attribute: $layer"
     }
 
-    private fun run(row: Row): Pair<Layer, String> {
+    private fun run(row: Row, pkg: String): Pair<Layer, String> {
         val libraries = listOfNotNull(row.library?.let(::compileLibrary))
         val compilation = KotlinCompilation().apply {
             inheritClassPath = true
             classpaths = libraries
-            sources = listOf(SourceFile.kotlin("Document.kt", document(row)))
+            sources = listOf(SourceFile.kotlin("Document.kt", document(row, pkg)))
             configureKsp {
                 symbolProcessorProviders += ModelSymbolProcessorProvider()
                 processorOptions["wow.model"] = "generate"
@@ -138,7 +140,13 @@ class AccessAttributeLayersTest {
     }
 
     companion object {
-        private const val STATE = "sample.DocumentState"
+        private val NON_IDENTIFIER = Regex("[^A-Za-z0-9]+")
+
+        /**
+         * Distinct package per row so sibling child URLClassLoaders never reuse a value-class FQN under the `'app'`
+         * loader's `ValueClassBoxConverter` (`MethodHandles.lookup().findStatic` loader constraint, #7862 item 6).
+         */
+        private fun packageOf(row: Row): String = "sample.r_${row.name.replace(NON_IDENTIFIER, "_")}"
 
         /** A row's Kotlin, `WO` and `J.` written out. */
         private fun kotlin(source: String): String = source
@@ -146,9 +154,9 @@ class AccessAttributeLayersTest {
             .replace(Regex("""\bJ\."""), "com.fasterxml.jackson.annotation.")
 
         /** The document of [row]: an aggregate of a context, its command and event, and its state. */
-        private fun document(row: Row): String = kotlin(
+        private fun document(row: Row, pkg: String): String = kotlin(
             """
-            package sample
+            package $pkg
 
             import com.fasterxml.jackson.annotation.JsonProperty
             import me.ahoo.wow.api.annotation.Access
