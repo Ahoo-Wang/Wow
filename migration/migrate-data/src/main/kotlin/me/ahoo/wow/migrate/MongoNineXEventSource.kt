@@ -291,17 +291,19 @@ internal class MongoNineXEventSource(private val database: MongoDatabase) : Nine
                             ),
                         ),
                     )
-                        .append("keys", MongoTags.counts("\$$TAGS")),
+                        .append("keys", MongoTags.countsByEvent("\$$TAGS")),
                 ),
             ),
         ).first()!! // A $facet stage answers one document, of empty facets when nothing matches.
+        val appliedByEvent = MongoTags.statsByEvent(facets.getList("keys", Document::class.java))
         return NineXTags(
-            applied = MongoTags.stats(facets.getList("keys", Document::class.java)),
+            applied = NineXTags.mergeApplied(appliedByEvent),
             events = facets.getList("events", Document::class.java).associate {
                 val id = it.get("_id", Document::class.java)
                 val revision = id.getString(EVENT_REVISION) ?: NineXStream.DEFAULT_REVISION
                 NineXEventType(id.getString("name"), revision) to (it.get("count") as Number).toLong()
             },
+            appliedByEvent = appliedByEvent,
         )
     }
 
@@ -310,14 +312,41 @@ internal class MongoNineXEventSource(private val database: MongoDatabase) : Nine
         aggregate: NineXAggregate,
         key: String,
         problem: TagValueProblem,
-        limit: Int
+        limit: Int,
+        events: Set<NineXEventType>?,
     ): List<String> {
+        if (events != null && events.isEmpty()) {
+            return emptyList()
+        }
         val holding = MongoTags.holding("$BODY.$BODY.$TAGS", key, problem) ?: return emptyList()
+        val eventMatch = events?.let {
+            listOf(
+                Document(
+                    "\$match",
+                    Document(
+                        "\$expr",
+                        Document(
+                            "\$in",
+                            listOf(
+                                Document("name", "\$$BODY.$EVENT_NAME").append(
+                                    EVENT_REVISION,
+                                    Document(
+                                        "\$ifNull",
+                                        listOf("\$$BODY.$EVENT_REVISION", NineXStream.DEFAULT_REVISION)
+                                    ),
+                                ),
+                                it.map { type -> Document("name", type.name).append(EVENT_REVISION, type.revision) },
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        }.orEmpty()
         return collectionOf(aggregate).aggregate(
             listOf(
                 Document("\$match", Document(CONTEXT_NAME, aggregate.context).append("$BODY.$BODY.$TAGS.$key", Document("\$exists", true))),
                 Document("\$unwind", "\$$BODY"),
-            ) + holding + listOf(
+            ) + eventMatch + holding + listOf(
                 Document("\$group", Document(ID, "\$$ID")),
                 Document("\$sort", Document(ID, 1)),
                 Document("\$limit", limit),

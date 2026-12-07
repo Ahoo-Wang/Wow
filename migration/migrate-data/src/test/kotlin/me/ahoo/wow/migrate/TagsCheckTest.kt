@@ -14,6 +14,7 @@
 package me.ahoo.wow.migrate
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.copyWith
 import org.junit.jupiter.api.Test
 
 internal class TagsCheckTest : TagsMigrationFixtures() {
@@ -141,11 +142,21 @@ internal class TagsCheckTest : TagsMigrationFixtures() {
                 stream.copy(events = listOf(stream.events.single().copy(name = "order_labelled")))
             },
         )
+        source.add(
+            tagged(
+                1,
+                """{"plain_only": ["x"], "region": ["east", "west"], "channel": ["web"]}""",
+                id = "order-plain",
+            ).let { stream ->
+                stream.copy(events = listOf(stream.events.single().copy(name = "order_noted")))
+            },
+        )
         val typed = manifestOf(listOf(region, teams, level, channel, flag, scores))
         val dropped = map {
             copy(
                 events = events.map { if (it.tags) EventMapping(it.from, drop = true) else it } +
-                    EventMapping("order_labelled", to = "OrderTagged"),
+                    EventMapping("order_labelled", to = "OrderTagged", tags = true) +
+                    EventMapping("order_noted", to = "OrderTagged"),
                 tags = tags + TagMapping("flag", "flag") + TagMapping("score", "scores"),
             )
         }
@@ -155,9 +166,9 @@ internal class TagsCheckTest : TagsMigrationFixtures() {
                 aggregate: NineXAggregate,
                 key: String,
                 problem: TagValueProblem,
-                fromSnapshots: Boolean
-            ) =
-                emptyList<String>()
+                fromSnapshots: Boolean,
+                events: Set<NineXEventType>?,
+            ) = emptyList<String>()
         }
         val report = MappingCheck(MigrationPlan(dropped, typed)).check(source.inventory(), tags = unsampled)
         report.problems.assert().contains(
@@ -170,9 +181,62 @@ internal class TagsCheckTest : TagsMigrationFixtures() {
             "$order: the 9.x tag key score, mapped to the multiple integer attribute scores, holds a value that is no " +
                 "integer in 1 tags events",
         )
+        // A plain user event's own `tags` object is kept as a domain payload field: warned of, never refused as 9.x tags.
+        report.problems.none { "plain_only" in it || "region, mapped" in it || "channel is mapped as DERIVED" in it }
+            .assert().isTrue()
         report.warnings.assert().contains(
-            "$order: the 9.x event order_labelled@0.0.1 (1 events) holds a tags object: if it implements " +
+            "$order: the 9.x event order_noted@0.0.1 (1 events) holds a tags object: if it implements " +
                 "ResourceTagsApplied, map it with \"tags\": true",
+        )
+    }
+
+    @Test
+    fun `a user's plain or retired event with a tags object warns without refusing its keys or polluting samples (#7971)`() {
+        val (source, snapshots) = store()
+        source.add(
+            tagged(1, """{"cost_center": ["42"], "region": ["east", "west"], "channel": ["web"]}""", id = "order-plain")
+                .let { stream -> stream.copy(events = listOf(stream.events.single().copy(name = "order_noted"))) },
+        )
+        source.add(
+            tagged(1, """{"legacy_meta": {"by": "x"}}""", id = "order-retired")
+                .let { stream -> stream.copy(events = listOf(stream.events.single().copy(name = "order_archived"))) },
+        )
+        val retiredManifest = manifest.copyWith(
+            contexts = manifest.contexts.map { context ->
+                context.copyWith(
+                    aggregates = context.aggregates.map { aggregate ->
+                        if (aggregate.name == "order") {
+                            aggregate.copyWith(retired = listOf("OrderArchived"))
+                        } else {
+                            aggregate
+                        }
+                    },
+                )
+            },
+        )
+        val plainMap = map {
+            copy(
+                events = events +
+                    EventMapping("order_noted", to = "OrderTagged") +
+                    EventMapping("order_archived", to = "OrderArchived", retire = true),
+            )
+        }
+        val report = MappingCheck(MigrationPlan(plainMap, retiredManifest))
+            .check(source.inventory(), tags = TagReader.of(source, snapshots))
+        report.problems.assert().isEmpty()
+        report.warnings.assert().contains(
+            "$order: the 9.x event order_noted@0.0.1 (1 events) holds a tags object: if it implements " +
+                "ResourceTagsApplied, map it with \"tags\": true",
+            "$order: the 9.x event order_archived@0.0.1 (1 events) holds a tags object: if it implements " +
+                "ResourceTagsApplied, map it with \"tags\": true",
+        )
+        // When a real tags event also violates region multiplicity, samples name only the tags event, not order-plain.
+        source.add(tagged(1, """{"region": ["north", "south"]}""", id = "order-real-tags"))
+        val withRealViolation = MappingCheck(MigrationPlan(plainMap, retiredManifest))
+            .check(source.inventory(), tags = TagReader.of(source, snapshots))
+        withRealViolation.problems.assert().containsExactly(
+            "$order: the 9.x tag key region, mapped to the single string attribute region, holds two values or more " +
+                "in 1 tags events (streams tags-1-order-real-tags)",
         )
     }
 

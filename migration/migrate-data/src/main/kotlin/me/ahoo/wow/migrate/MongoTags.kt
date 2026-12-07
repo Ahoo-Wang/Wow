@@ -28,6 +28,7 @@ internal object MongoTags {
      */
     private const val INTEGER = "^([+-]?)0*([0-9]+)\\z"
     private const val BOOLEAN = "^(true|false)\\z"
+    private const val INTEGRAL_DOUBLE = "^-?[0-9]+\\z"
     private const val VALUES = "\$values"
 
     /** The digits of a 64-bit integer's largest magnitude, and of its smallest, negative one. */
@@ -43,25 +44,70 @@ internal object MongoTags {
         Document("\$project", Document("kv", Document("\$objectToArray", tags))),
         Document("\$unwind", "\$kv"),
         Document("\$project", Document("key", "\$kv.k").append("values", values("\$kv.v"))),
+        group("\$key"),
+    )
+
+    /**
+     * The aggregation stages that count the tags object [tags] of each event document (which also holds `name` and
+     * `revision`): one document per `(name, revision, key)`, with `count`, `multiple`, `notInteger` and `notBoolean`
+     * ([statsByEvent] reads them).
+     */
+    fun countsByEvent(tags: String): List<Document> = listOf(
         Document(
-            "\$group",
-            Document("_id", "\$key")
-                .append("count", Document("\$sum", 1))
-                .append("multiple", counted(TagValueProblem.MULTIPLE))
-                .append("notInteger", counted(TagValueProblem.NOT_INTEGER))
-                .append("notBoolean", counted(TagValueProblem.NOT_BOOLEAN)),
+            "\$project",
+            Document("name", "\$name")
+                .append("revision", "\$revision")
+                .append("kv", Document("\$objectToArray", tags)),
         ),
+        Document("\$unwind", "\$kv"),
+        Document(
+            "\$project",
+            Document("name", "\$name")
+                .append("revision", "\$revision")
+                .append("key", "\$kv.k")
+                .append("values", values("\$kv.v")),
+        ),
+        group(
+            Document("name", "\$name")
+                .append("revision", "\$revision")
+                .append("key", "\$key"),
+        ),
+    )
+
+    private fun group(id: Any): Document = Document(
+        "\$group",
+        Document("_id", id)
+            .append("count", Document("\$sum", 1))
+            .append("multiple", counted(TagValueProblem.MULTIPLE))
+            .append("notInteger", counted(TagValueProblem.NOT_INTEGER))
+            .append("notBoolean", counted(TagValueProblem.NOT_BOOLEAN)),
     )
 
     /** The counts [counts] wrote, by tag key. */
     fun stats(documents: List<Document>): Map<String, TagValueStats> = documents.associate { document ->
-        document.getString("_id") to TagValueStats(
-            count = document.long("count"),
-            multiple = document.long("multiple"),
-            notInteger = document.long("notInteger"),
-            notBoolean = document.long("notBoolean"),
-        )
+        document.getString("_id") to statsOf(document)
     }
+
+    /** The counts [countsByEvent] wrote, by event type and tag key. */
+    fun statsByEvent(documents: List<Document>): Map<NineXEventType, Map<String, TagValueStats>> {
+        val byEvent = LinkedHashMap<NineXEventType, MutableMap<String, TagValueStats>>()
+        documents.forEach { document ->
+            val id = document.get("_id", Document::class.java)
+            val type = NineXEventType(
+                id.getString("name"),
+                id.getString("revision") ?: NineXStream.DEFAULT_REVISION,
+            )
+            byEvent.getOrPut(type) { LinkedHashMap() }[id.getString("key")] = statsOf(document)
+        }
+        return byEvent
+    }
+
+    private fun statsOf(document: Document): TagValueStats = TagValueStats(
+        count = document.long("count"),
+        multiple = document.long("multiple"),
+        notInteger = document.long("notInteger"),
+        notBoolean = document.long("notBoolean"),
+    )
 
     /**
      * The aggregation stages that keep the documents whose tags object at [tags] (a field path, `tags`, or an
@@ -106,12 +152,25 @@ internal object MongoTags {
     /** Whether a key's values, `$values`, hold [problem], as [TagValues.holds] decides it. */
     private fun condition(problem: TagValueProblem): Document = when (problem) {
         TagValueProblem.MULTIPLE ->
-            Document("\$gt", listOf(Document("\$size", Document("\$setUnion", listOf(VALUES, emptyList<Any>()))), 1))
+            Document(
+                "\$gt",
+                listOf(Document("\$size", Document("\$setUnion", listOf(comparableValues(), emptyList<Any>()))), 1),
+            )
 
         TagValueProblem.NOT_INTEGER -> anyNot(integer())
         TagValueProblem.NOT_BOOLEAN ->
             anyNot(Document("\$regexMatch", Document("input", text()).append("regex", BOOLEAN).append("options", "i")))
     }
+
+    /**
+     * `$values` normalized to the strings the walk compares (`3` and `"3"` as one; dates as milliseconds; integral
+     * doubles with `.0`), falling back to the raw BSON value for non-scalars (objects, nested arrays) that `$convert`
+     * cannot stringify.
+     */
+    private fun comparableValues(): Document = Document(
+        "\$map",
+        Document("input", VALUES).append("in", text(onError = "\$\$this")),
+    )
 
     /** Whether any of a key's values, `$$this` each, is not [what]. */
     private fun anyNot(what: Document): Document = Document(
@@ -120,15 +179,46 @@ internal object MongoTags {
     )
 
     /**
-     * A value, `$$this`, as a string, as the walk reads it ([NineXBson.toNode]): a date as its milliseconds, where
-     * `$toString` would give an ISO date.
+     * A value, `$$this`, as a string, as the walk reads it ([NineXBson.toNode]): a date as its milliseconds, an
+     * integral double with `.0`, and any other convertible scalar via `$convert`; non-scalars fall back to [onError].
      */
-    private fun text(): Document = Document(
-        "\$cond",
-        listOf(
-            Document("\$eq", listOf(Document("\$type", "\$\$this"), "date")),
-            Document("\$toString", Document("\$toLong", "\$\$this")),
-            Document("\$toString", "\$\$this"),
+    private fun text(onError: Any = ""): Document = Document(
+        "\$switch",
+        Document(
+            "branches",
+            listOf(
+                Document(
+                    "case",
+                    Document("\$eq", listOf(Document("\$type", "\$\$this"), "date")),
+                ).append("then", Document("\$toString", Document("\$toLong", "\$\$this"))),
+                Document(
+                    "case",
+                    Document("\$eq", listOf(Document("\$type", "\$\$this"), "double")),
+                ).append(
+                    "then",
+                    Document(
+                        "\$let",
+                        Document("vars", Document("s", Document("\$toString", "\$\$this")))
+                            .append(
+                                "in",
+                                Document(
+                                    "\$cond",
+                                    listOf(
+                                        Document(
+                                            "\$regexMatch",
+                                            Document("input", "\$\$s").append("regex", INTEGRAL_DOUBLE),
+                                        ),
+                                        Document("\$concat", listOf("\$\$s", ".0")),
+                                        "\$\$s",
+                                    ),
+                                ),
+                            ),
+                    ),
+                ),
+            ),
+        ).append(
+            "default",
+            Document("\$convert", Document("input", "\$\$this").append("to", "string").append("onError", onError)),
         ),
     )
 

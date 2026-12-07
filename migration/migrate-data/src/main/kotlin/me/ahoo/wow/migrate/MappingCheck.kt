@@ -145,14 +145,26 @@ internal class MappingCheck(private val plan: MigrationPlan) {
         private val subject = aggregate.source
         private val mapping = aggregate.mapping
         private val tags = reader.tags(subject)
+        private val trackedEvents = tags.events.keys.filterTo(LinkedHashSet(), ::tracksTags)
+        private val applied = tags.appliedOf(trackedEvents::contains)
 
         fun check() {
             tags.events.forEach { (type, count) -> eventProblem(type, count) }
-            (tags.applied.keys + tags.snapshots.keys).forEach(::keyProblem)
+            (applied.keys + tags.snapshots.keys).forEach(::keyProblem)
             mapping.tags.forEach(::attributeProblem)
-            mapping.tags.filter { it.key !in tags.applied && it.key !in tags.snapshots }.forEach {
+            mapping.tags.filter { it.key !in applied && it.key !in tags.snapshots }.forEach {
                 warnings += "$subject: no tags event or snapshot holds the 9.x tag key ${it.key}"
             }
+        }
+
+        /**
+         * Whether [type]'s `tags` object is read as 9.x resource tags by the conversion ([StreamConverter]): events
+         * mapped with `"tags": true`, dropped events, and 9.x's own tags event. A user's plain or retired event keeps
+         * its `tags` object as a domain payload field (warned of in [eventProblem]).
+         */
+        private fun tracksTags(type: NineXEventType): Boolean {
+            val event = aggregate.eventOf(type.name, type.revision) ?: return false
+            return event.tags || event.drop || type.name == MapDrafter.TAGS_EVENT
         }
 
         /**
@@ -181,7 +193,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
 
         /** The 9.x tag [key] the store holds: mapped as where its values come from, or left out for a reason. */
         private fun keyProblem(key: String) {
-            val applied = tags.applied[key]
+            val applied = this.applied[key]
             val held = tags.snapshots[key]
             val where = listOfNotNull(applied?.let { "${it.count} tags events" }, held?.let { "${it.count} snapshots" })
                 .joinToString(" and ")
@@ -225,10 +237,16 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                 return
             }
             val snapshots = tag.source != TagSource.APPLIED
-            val stats = (if (snapshots) tags.snapshots else tags.applied)[tag.key] ?: return
+            val stats = (if (snapshots) tags.snapshots else applied)[tag.key] ?: return
             val records = if (snapshots) "snapshots" else "tags events"
             TagValues.problems(attribute, stats).forEach { (problem, count) ->
-                val samples = reader.samples(subject, tag.key, problem, snapshots)
+                val samples = reader.samples(
+                    subject,
+                    tag.key,
+                    problem,
+                    snapshots,
+                    if (snapshots) null else trackedEvents,
+                )
                 val kind = if (snapshots) "instances" else "streams"
                 val found = "$subject: the 9.x tag key ${tag.key}, mapped to the ${describe(attribute)} attribute $to, " +
                     "holds ${valuesOf(problem)} in $count $records" +

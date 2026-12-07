@@ -149,21 +149,41 @@ internal interface NineXEventSource {
      * them in one scan; this one reads every stream.
      */
     fun tags(aggregate: NineXAggregate): NineXTags {
-        val applied = LinkedHashMap<String, TagValueStats>()
+        val appliedByEvent = LinkedHashMap<NineXEventType, MutableMap<String, TagValueStats>>()
         val events = LinkedHashMap<NineXEventType, Long>()
         tagged(aggregate) { _, event, tags ->
-            events.merge(NineXEventType(event.name, event.revision), 1, Long::plus)
-            tags.forEach { (key, values) -> applied.merge(key, TagValueStats.of(values), TagValueStats::plus) }
+            val type = NineXEventType(event.name, event.revision)
+            events.merge(type, 1, Long::plus)
+            val byKey = appliedByEvent.getOrPut(type) { LinkedHashMap() }
+            tags.forEach { (key, values) -> byKey.merge(key, TagValueStats.of(values), TagValueStats::plus) }
             true
         }
-        return NineXTags(applied = applied, events = events)
+        return NineXTags(
+            applied = NineXTags.mergeApplied(appliedByEvent),
+            events = events,
+            appliedByEvent = appliedByEvent,
+        )
     }
 
-    /** At most [limit] ids of [aggregate]'s streams whose tags event wrote the values of [key] [problem] names. */
-    fun tagSamples(aggregate: NineXAggregate, key: String, problem: TagValueProblem, limit: Int): List<String> {
+    /**
+     * At most [limit] ids of [aggregate]'s streams whose tags event (restricted to [events] when non-null) wrote the
+     * values of [key] [problem] names.
+     */
+    fun tagSamples(
+        aggregate: NineXAggregate,
+        key: String,
+        problem: TagValueProblem,
+        limit: Int,
+        events: Set<NineXEventType>? = null,
+    ): List<String> {
+        if (events != null && events.isEmpty()) {
+            return emptyList()
+        }
         val ids = ArrayList<String>()
-        tagged(aggregate) { stream, _, tags ->
-            tags[key]?.takeIf { TagValues.holds(problem, it) }?.let { ids += stream.id }
+        tagged(aggregate) { stream, event, tags ->
+            if (events == null || NineXEventType(event.name, event.revision) in events) {
+                tags[key]?.takeIf { TagValues.holds(problem, it) }?.let { ids += stream.id }
+            }
             ids.size < limit
         }
         return ids

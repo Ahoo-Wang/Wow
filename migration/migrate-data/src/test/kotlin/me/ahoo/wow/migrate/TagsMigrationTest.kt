@@ -13,12 +13,22 @@
 
 package me.ahoo.wow.migrate
 
+import com.mongodb.client.AggregateIterable
+import com.mongodb.client.MongoCollection
+import com.mongodb.client.MongoDatabase
+import com.mongodb.client.MongoIterable
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.slot
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.migrate.example.NineXExample
+import org.bson.Document
+import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import com.mongodb.Function as MongoFunction
 
 internal class TagsMigrationTest : TagsMigrationFixtures() {
     @Test
@@ -205,5 +215,120 @@ internal class TagsMigrationTest : TagsMigrationFixtures() {
             }
         }
         assertThrows<IllegalArgumentException> { EventMapping("tags", to = null, drop = true, tags = true) }
+    }
+
+    @Test
+    fun `appliedOf filters per-event stats or falls back to applied, and tagSamples respects event filter (#7971)`() {
+        val tagsType = NineXEventType(MapDrafter.TAGS_EVENT, "0.0.1")
+        val notedType = NineXEventType("order_noted", "0.0.1")
+        val legacyOnly = NineXTags(applied = mapOf("region" to TagValueStats(1)))
+        legacyOnly.appliedOf { false }.assert().isEqualTo(mapOf("region" to TagValueStats(1)))
+
+        val byEvent = NineXTags(
+            applied = mapOf("region" to TagValueStats(2, multiple = 1), "extra" to TagValueStats(1)),
+            appliedByEvent = mapOf(
+                tagsType to mapOf("region" to TagValueStats(1)),
+                notedType to mapOf("region" to TagValueStats(1, multiple = 1), "extra" to TagValueStats(1)),
+            ),
+        )
+        byEvent.appliedOf { it == tagsType }.assert().isEqualTo(mapOf("region" to TagValueStats(1)))
+        byEvent.appliedOf { false }.assert().isEmpty()
+
+        val (source, _) = store()
+        source.add(
+            tagged(1, """{"region": ["east", "west"]}""", id = "order-plain").let { stream ->
+                stream.copy(events = listOf(stream.events.single().copy(name = "order_noted")))
+            }
+        )
+        source.add(tagged(1, """{"region": ["north", "south"]}""", id = "order-tags"))
+        source.tagSamples(order, "region", TagValueProblem.MULTIPLE, 3, events = emptySet()).assert().isEmpty()
+        source.tagSamples(order, "region", TagValueProblem.MULTIPLE, 3, events = setOf(tagsType)).assert()
+            .containsExactly("tags-1-order-tags")
+    }
+
+    @Test
+    fun `MongoTags groups applied keys by event and normalizes MULTIPLE values (#7971)`() {
+        val countsStages = MongoTags.counts("\$tags")
+        countsStages.last().get("\$group", Document::class.java).getString("_id").assert().isEqualTo("\$key")
+        val multipleHolding = MongoTags.holding("tags", "k", TagValueProblem.MULTIPLE)!!
+        multipleHolding.last().toJson().assert().contains("\$setUnion").contains("\$map").contains("\$convert")
+        MongoTags.holding("tags", "a.b", TagValueProblem.MULTIPLE).assert().isNull()
+        MongoTags.stats(
+            listOf(
+                Document("_id", "k")
+                    .append("count", 2)
+                    .append("multiple", 1)
+                    .append("notInteger", 0)
+                    .append("notBoolean", 2),
+            ),
+        ).assert().isEqualTo(mapOf("k" to TagValueStats(count = 2, multiple = 1, notInteger = 0, notBoolean = 2)))
+
+        val byEventDocs = listOf(
+            Document("_id", Document("name", "order_noted").append("key", "region"))
+                .append("count", 1).append("multiple", 0).append("notInteger", 1).append("notBoolean", 1),
+            Document("_id", Document("name", MapDrafter.TAGS_EVENT).append("revision", "0.0.2").append("key", "region"))
+                .append("count", 2).append("multiple", 1).append("notInteger", 2).append("notBoolean", 2),
+        )
+        MongoTags.statsByEvent(byEventDocs).assert().isEqualTo(
+            mapOf(
+                NineXEventType("order_noted", NineXStream.DEFAULT_REVISION) to mapOf(
+                    "region" to TagValueStats(1, 0, 1, 1),
+                ),
+                NineXEventType(MapDrafter.TAGS_EVENT, "0.0.2") to mapOf(
+                    "region" to TagValueStats(2, 1, 2, 2),
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `MongoNineXEventSource returns per-event tag stats and filters tagSamples by event type (#7971)`() {
+        val byEventDocs = listOf(
+            Document("_id", Document("name", "order_noted").append("key", "region"))
+                .append("count", 1).append("multiple", 0).append("notInteger", 1).append("notBoolean", 1),
+            Document("_id", Document("name", MapDrafter.TAGS_EVENT).append("revision", "0.0.2").append("key", "region"))
+                .append("count", 2).append("multiple", 1).append("notInteger", 2).append("notBoolean", 2),
+        )
+        val database = mockk<MongoDatabase>()
+        val collection = mockk<MongoCollection<Document>>()
+        val iterable = mockk<AggregateIterable<Document>>()
+        val pipelineSlot = slot<List<Bson>>()
+        every { database.getCollection("order${MongoNineXEventSource.SUFFIX}") } returns collection
+        every { collection.aggregate(capture(pipelineSlot)) } returns iterable
+        val facetResult = Document(
+            "events",
+            listOf(
+                Document("_id", Document("name", "order_noted")).append("count", 1),
+                Document("_id", Document("name", MapDrafter.TAGS_EVENT).append("revision", "0.0.2")).append("count", 2),
+            ),
+        ).append("keys", byEventDocs)
+        every { iterable.first() } returns facetResult
+
+        val mongoSource = MongoNineXEventSource(database)
+        val tags = mongoSource.tags(order)
+        tags.appliedByEvent.assert().isEqualTo(MongoTags.statsByEvent(byEventDocs))
+        tags.applied.assert().isEqualTo(mapOf("region" to TagValueStats(3, 1, 3, 3)))
+
+        mongoSource.tagSamples(order, "region", TagValueProblem.MULTIPLE, 3, events = emptySet()).assert().isEmpty()
+        mongoSource.tagSamples(order, "a.b", TagValueProblem.MULTIPLE, 3, events = null).assert().isEmpty()
+
+        var sampleDocs = listOf(Document("_id", "stream-1"))
+        every { iterable.map(any<MongoFunction<Document, String>>()) } answers {
+            val mapper = firstArg<MongoFunction<Document, String>>()
+            val mapped = sampleDocs.map { mapper.apply(it) }
+            val result = mockk<MongoIterable<String>>()
+            every { (result as Iterable<String>).iterator() } answers { mapped.iterator() }
+            result
+        }
+        val sampleEvents = setOf(NineXEventType(MapDrafter.TAGS_EVENT, "0.0.2"))
+        mongoSource.tagSamples(order, "region", TagValueProblem.MULTIPLE, 3, events = sampleEvents).assert()
+            .containsExactly("stream-1")
+        pipelineSlot.captured.joinToString { (it as Document).toJson() }.assert()
+            .contains("\$ifNull")
+            .contains(MapDrafter.TAGS_EVENT)
+
+        sampleDocs = emptyList()
+        mongoSource.tagSamples(order, "region", TagValueProblem.NOT_INTEGER, 3, events = null).assert().isEmpty()
+        pipelineSlot.captured.joinToString { (it as Document).toJson() }.assert().doesNotContain("\$in")
     }
 }

@@ -222,7 +222,7 @@ internal class StreamConverter(
 
     /**
      * Why [event]'s tags, the `tags` object it holds, would be lost unsaid, by the rules the check refuses the store
-     * with ([MappingCheck]), which counts the keys of every event that holds one: a dropped event holding tags while
+     * with ([MappingCheck]): a dropped event holding tags while
      * the aggregate writes attributes; a key of an event mapped with `"tags": true`, or of a dropped one, that has no
      * tag mapping, or is mapped as derived, since the conversion writes the applied keys alone, and of a dropped event
      * none; 9.x's tags event mapped without `"tags": true`. Null when none is, or it holds none: another event keeps
