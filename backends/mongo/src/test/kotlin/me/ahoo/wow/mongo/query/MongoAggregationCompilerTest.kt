@@ -321,6 +321,28 @@ class MongoAggregationCompilerTest {
         }
     }
 
+    @Test
+    fun `HAVING numeric comparisons exclude Decimal128 NaN alongside null (#8015)`() {
+        val compiled = json(
+            AggregationQuery(
+                groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
+                metrics = listOf(
+                    AggregationMetric.Numeric(AggregationFunction.SUM, AggregationExpression.Field(AMOUNT), "total"),
+                ),
+                having = HavingExpression.And(
+                    listOf(
+                        HavingExpression.Condition("total", ComparisonOperator.LT, 0.0),
+                        HavingExpression.Between("total", -1.0, 1.0),
+                        HavingExpression.In("total", listOf(0.0, 1.0)),
+                    ),
+                ),
+            ),
+        )
+        compiled.assert()
+            .contains("""{"${'$'}ne": ["${'$'}total", null]}""")
+            .contains("""{"${'$'}ne": ["${'$'}total", {"${'$'}numberDecimal": "NaN"}]}""")
+    }
+
     private companion object {
         val NAME = QueryField("state.name")
         val STATUS = QueryField("state.status")

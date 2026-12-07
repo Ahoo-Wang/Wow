@@ -67,6 +67,8 @@ private fun numericHavingMatch(metric: String, condition: (value: String, operan
             "\$and",
             listOf(
                 Document("\$ne", listOf("\$$metric", null)),
+                // BSON ranks NaN (double or Decimal128) below every number; treat it as null, matching ExactBson (#8015).
+                Document("\$ne", listOf("\$$metric", Decimal128.NaN)),
                 Document(
                     "\$cond",
                     listOf(
