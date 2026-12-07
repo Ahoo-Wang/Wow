@@ -30,6 +30,7 @@ internal class AccessWalkClaims(
     private val schemas: Map<AggregateType, String>,
     private val logOf: (AggregateType) -> EventLog?,
     private val membership: AccessMembership,
+    private val onChanged: (AggregateType) -> Unit = {},
 ) {
     /** The walk of each type as last read or claimed. */
     private val walked = ConcurrentHashMap<AggregateType, AccessWalk>()
@@ -67,7 +68,9 @@ internal class AccessWalkClaims(
 
     /** Updates the cached walk of [type] after advancing or observing a walk claimed elsewhere. */
     fun recorded(type: AggregateType, walk: AccessWalk) {
-        walked[type] = walk
+        if (walked.put(type, walk) != walk) {
+            onChanged(type)
+        }
     }
 
     /**
@@ -86,7 +89,7 @@ internal class AccessWalkClaims(
         val head = logOf(type)?.head(position.partition) ?: 0
         val walk = walks.walk(type)
         if (walk != null) {
-            walked[type] = walk
+            recorded(type, walk)
             return position.sequence <= (walk.heads[position.partition] ?: 0)
         }
         unclaimed[key] = head
@@ -118,11 +121,17 @@ internal class AccessWalkClaims(
                 return@forEach
             }
             when {
-                mixed(type, schema) -> crossed.putIfAbsent(type, walk.heads)
+                mixed(type, schema) -> markCrossed(type, walk.heads)
                 walk.completed -> crossed[type]?.let { crossedHeads ->
                     reclaim(type, schema, crossedHeads)
                 }
             }
+        }
+    }
+
+    private fun markCrossed(type: AggregateType, heads: Map<Int, Long>) {
+        if (crossed.putIfAbsent(type, heads) == null) {
+            onChanged(type)
         }
     }
 
@@ -139,7 +148,7 @@ internal class AccessWalkClaims(
         if (recorded != null && recorded.matchesCrossed(schema, crossedHeads)) {
             record(type, walks, schema, expected = schema)
         } else {
-            recorded?.let { walked[type] = it }
+            recorded?.let { recorded(type, it) }
         }
         crossed.remove(type, crossedHeads)
     }
@@ -164,7 +173,7 @@ internal class AccessWalkClaims(
         val recorded = walks.walk(type)
         // Another schema's walk stays while a node of it is left.
         if (recorded != null && (recorded.schema == schema || membership.has(type, recorded.schema))) {
-            walked[type] = recorded
+            recorded(type, recorded)
             return
         }
         record(type, walks, schema, recorded?.schema)
@@ -175,10 +184,10 @@ internal class AccessWalkClaims(
         val heads = headsOf(type)
         val walk = AccessWalk(schema, heads, completed = heads.values.all { it == 0L })
         if (!walks.claim(type, walk, expected)) {
-            walks.walk(type)?.let { walked[type] = it }
+            walks.walk(type)?.let { recorded(type, it) }
             return
         }
-        walked[type] = walk
+        recorded(type, walk)
         logger.info { "The access walk of $type is claimed for the schema [$schema], up to the heads $heads." }
     }
 

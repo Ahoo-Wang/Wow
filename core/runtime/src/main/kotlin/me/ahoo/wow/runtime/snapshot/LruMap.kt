@@ -42,6 +42,13 @@ internal class LruMap<K : Any, V : Any>(private val capacity: Int) {
         entries[key]?.takeIf(predicate)?.also { entries.remove(key) }
     }
 
+    /** Removes every entry whose key satisfies [predicate]. */
+    fun removeAll(predicate: (K) -> Boolean) {
+        lock.withLock {
+            entries.keys.removeIf(predicate)
+        }
+    }
+
     private companion object {
         const val INITIAL = 16
         const val LOAD_FACTOR = 0.75f
