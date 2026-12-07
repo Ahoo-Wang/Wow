@@ -71,6 +71,7 @@ class UnwrittenReadsMainDifferentialTest {
             "UnwrittenReadsCorpusBoundTest" to UnwrittenReadsCorpusBoundTest.rows(),
             "UnwrittenReadsCorpusDeclaredTest" to UnwrittenReadsCorpusDeclaredTest.rows(),
             "UnwrittenReadsCorpusPlacesTest" to UnwrittenReadsCorpusPlacesTest.rows(),
+            "UnwrittenReadsReaderFixesTest" to UnwrittenReadsReaderFixesTest.rows(),
         ).flatMap { (table, rows) -> rows.map { "$table.rows()" to it.get()[0] as Row } }
 
         /**
@@ -126,14 +127,18 @@ class UnwrittenReadsMainDifferentialTest {
             .filterNot { it.isAnonymousClass || it.isSynthetic || it.isAnnotation }
             .filterNot { it.isInterface && !it.isSealed }
         val (skipped, compared) = types.partition { it.simpleName in SKIPPED }
-        val differences = compared.flatMap { type ->
-            UnwrittenReads.Writer.entries.mapNotNull { writer ->
-                // The check first: an overflow in `main`'s code leaves a serializer half built in Jackson's caches.
-                val now = answer { UnwrittenReads.problems("x", type, writer, WrittenModels()).map { it.what } }
-                val old = MainUnwrittenReads.Writer.valueOf(writer.name)
-                val main = answer { MainUnwrittenReads.problems("x", type, old).map { it.what } }
-                Difference(type, writer, main, now).takeIf { main != now }
+        val differences = try {
+            compared.flatMap { type ->
+                UnwrittenReads.Writer.entries.mapNotNull { writer ->
+                    // The check first: an overflow in `main`'s code leaves a serializer half built in Jackson's caches.
+                    val now = answer { UnwrittenReads.problems("x", type, writer, WrittenModels()).map { it.what } }
+                    val old = MainUnwrittenReads.Writer.valueOf(writer.name)
+                    val main = answer { MainUnwrittenReads.problems("x", type, old).map { it.what } }
+                    Difference(type, writer, main, now).takeIf { main != now }
+                }
             }
+        } finally {
+            mappers.forEach { it.clearCaches() }
         }
         val rows = rows()
         val listed = differences.associateWith { difference ->

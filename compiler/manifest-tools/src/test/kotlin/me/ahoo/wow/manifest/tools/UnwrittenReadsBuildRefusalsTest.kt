@@ -21,6 +21,7 @@ import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.Manifest.Companion.schemaRef
 import me.ahoo.wow.manifest.StateManifest
+import me.ahoo.wow.spi.json.CommandBodyJson
 import me.ahoo.wow.spi.json.StateJson
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
@@ -30,6 +31,7 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import tools.jackson.databind.DatabindException
 import tools.jackson.databind.exc.InvalidDefinitionException
+import tools.jackson.databind.json.JsonMapper
 
 /**
  * End-to-end build refusal checks ([SchemaIntrospector.complete]) for the rows where [UnwrittenReads] passes now
@@ -60,13 +62,12 @@ class UnwrittenReadsBuildRefusalsTest {
     private fun complete(command: Class<*>? = null, event: Class<*>? = null): Manifest = try {
         SchemaIntrospector(javaClass.classLoader, models = WrittenModels()).complete(fragment(command, event))
     } finally {
-        StateJson.mapper.clearCaches()
-        WowJson.mapper.clearCaches()
+        mappers.forEach { it.clearCaches() }
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("abstractEvents")
-    fun `each uninstantiable abstract event class (2a) is still refused end-to-end by PolymorphicTypes`(
+    fun `each uninstantiable abstract event class (2a) is still refused end-to-end by SchemaOverrides`(
         payload: Class<*>,
         abstractType: Class<*>,
     ) {
@@ -93,6 +94,12 @@ class UnwrittenReadsBuildRefusalsTest {
         assertThrows<StackOverflowError> { onSmallStack { complete(command = WmDeep::class.java) } }
         assertThrows<StackOverflowError> { onSmallStack { complete(event = WmDeep::class.java) } }
 
+        assertThrows<StackOverflowError> { onSmallStack { complete(command = UpGrowRaw::class.java) } }
+        assertThrows<StackOverflowError> { onSmallStack { complete(event = UpGrowRaw::class.java) } }
+
+        assertThrows<StackOverflowError> { onSmallStack { complete(command = UpGrowArrayList::class.java) } }
+        assertThrows<StackOverflowError> { onSmallStack { complete(event = UpGrowArrayList::class.java) } }
+
         listOf(GtThroughArray::class.java, UpGrowArray::class.java).forEach { type ->
             val commandError = runCatching { onSmallStack { complete(command = type) } }.exceptionOrNull()
             (commandError is DatabindException || commandError is StackOverflowError).assert()
@@ -104,7 +111,12 @@ class UnwrittenReadsBuildRefusalsTest {
     }
 
     companion object {
-        /** All 19 group-2a abstract-class event payloads and the abstract type [PolymorphicTypes] names. */
+        private val mappers: List<JsonMapper> = listOf(StateJson.mapper, WowJson.mapper) +
+            listOf("mapper", "whole", "wholeWithTypeId").map { name ->
+                CommandBodyJson::class.java.getDeclaredField(name).apply { isAccessible = true }.get(null) as JsonMapper
+            }
+
+        /** All 19 group-2a abstract-class event payloads and the abstract type [SchemaOverrides] names. */
         @JvmStatic
         fun abstractEvents(): List<Arguments> = listOf(
             AttrKept::class.java to AttrKept::class.java,

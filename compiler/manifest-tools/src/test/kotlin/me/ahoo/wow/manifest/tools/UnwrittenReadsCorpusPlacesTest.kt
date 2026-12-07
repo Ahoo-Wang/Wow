@@ -18,6 +18,7 @@ import me.ahoo.wow.manifest.tools.UnwrittenReads.KeptAtMain
 import me.ahoo.wow.manifest.tools.UnwrittenReads.Writer
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Companion.KNOCK
 import me.ahoo.wow.manifest.tools.UnwrittenReadsModelTest.Row
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
@@ -145,6 +146,45 @@ class UnwrittenReadsCorpusPlacesTest {
             )
         }
 
+        private val STEP_4: Map<KeptAtMain, List<Row>> = mapOf(
+            KeptAtMain.OWN_DECLARATIONS to Writer.entries.flatMap {
+                listOf(
+                    Row(
+                        UcGrowPair::class.java,
+                        it,
+                        emptyList(),
+                        listOf("first.value.pin, $KNOCK", "second.value.pin, $PLAIN"),
+                    ),
+                    Row(
+                        UcGrowPairImpl::class.java,
+                        it,
+                        emptyList(),
+                        listOf("first.value.pin, $KNOCK", "second.value.pin, $PLAIN"),
+                    ),
+                    Row(UpHoldsGrowContent::class.java, it, emptyList(), listOf("held.value.pin, $KNOCK")),
+                    Row(UpHoldsGrowConverted::class.java, it, emptyList(), listOf("held.value.pin, $KNOCK")),
+                    Row(UpHoldsGrowFlat::class.java, it, emptyList(), emptyList()),
+                    Row(UpHoldsGrowKeyed::class.java, it, emptyList(), listOf("held.value.pin, $KNOCK")),
+                    Row(UpHoldsGrowListed::class.java, it, emptyList(), listOf("held.value.pin, $KNOCK")),
+                    Row(UpHoldsGrowMap::class.java, it, emptyList(), listOf("held.value.pin, $KNOCK")),
+                    Row(
+                        UpHoldsGrowOverClassConverted::class.java,
+                        it,
+                        emptyList(),
+                        listOf("held.value.knock.pin, $KNOCK"),
+                    ),
+                    Row(UpHoldsGrowPair::class.java, it, emptyList(), listOf("held.value.pin, $KNOCK")),
+                    Row(UpHoldsGrowValued::class.java, it, emptyList(), emptyList()),
+                )
+            },
+            KeptAtMain.DECLARED_VALUES to Writer.entries.flatMap {
+                listOf(
+                    Row(UpHoldsGrowKeyed::class.java, it, emptyList(), listOf("held.value.pin, $KNOCK")),
+                    Row(UpHoldsGrowOverClassConverted::class.java, it, emptyList(), emptyList()),
+                )
+            },
+        )
+
         @JvmStatic
         fun rows(): List<Arguments> =
             (LABEL_CHANGED + MAIN_THREW_HEAD_REFUSED + MAIN_THREW_HEAD_PASSED).map { Arguments.of(it) }
@@ -154,5 +194,10 @@ class UnwrittenReadsCorpusPlacesTest {
     @MethodSource("rows")
     internal fun `each fixture's answer is main's, or the one listed where it changed`(row: Row) {
         UnwrittenReadsModelTest.answer(row, KeptAtMain.entries.toSet(), WrittenModels()).assert().isEqualTo(row.now)
+    }
+
+    @Test
+    fun `each mechanism that keeps main's answer, deleted, changes its own rows to the model's answer and no other`() {
+        UnwrittenReadsModelTest.deletedDiffers(rows().map { it.get()[0] as Row }, STEP_4).assert().isEmpty()
     }
 }

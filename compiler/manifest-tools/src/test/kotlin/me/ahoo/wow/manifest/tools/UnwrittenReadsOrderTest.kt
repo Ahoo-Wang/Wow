@@ -45,48 +45,53 @@ class UnwrittenReadsOrderTest {
         }
         val all = KeptAtMain.entries.toSet()
         val model = all - KeptAtMain.OWN_DECLARATIONS
-        answers(
-            all,
-            WoStaticClassMaybe::class.java,
-            WoBothMaybe::class.java,
-            WoStaticMaybe::class.java,
-        ).assert().isEmpty()
-        answers(
-            all,
-            WoBothMaybe::class.java,
-            WoStaticMaybe::class.java,
-            WoStaticClassMaybe::class.java,
-        ).assert().isEmpty()
-        // Written as itself first: every `Optional<WoHeld>` after it is written so, `plain` included.
-        answers(
-            model,
-            WoStaticClassMaybe::class.java,
-            WoBothMaybe::class.java,
-            WoStaticMaybe::class.java
-        ).assert().containsExactly(
-            "WoStaticClassMaybe COMMAND_BODY held.holder, $CARD",
-            "WoStaticClassMaybe COMMAND_BODY held.number, $CARD",
-            "WoStaticClassMaybe WOW_JSON held.number, $CARD",
-            "WoBothMaybe COMMAND_BODY plain.holder, $CARD",
-            "WoBothMaybe COMMAND_BODY plain.number, $CARD",
-            "WoBothMaybe WOW_JSON plain.number, $CARD",
-            "WoStaticMaybe COMMAND_BODY held.holder, $CARD",
-            "WoStaticMaybe COMMAND_BODY held.number, $CARD",
-            "WoStaticMaybe WOW_JSON held.number, $CARD",
-        )
-        // Written as its runtime class first: only the property's own `typing` writes it as itself.
-        answers(
-            model,
-            WoBothMaybe::class.java,
-            WoStaticClassMaybe::class.java,
-            WoStaticMaybe::class.java
-        ).assert().containsExactly(
-            "WoBothMaybe COMMAND_BODY static.holder, $CARD",
-            "WoBothMaybe COMMAND_BODY static.number, $CARD",
-            "WoBothMaybe WOW_JSON static.number, $CARD",
-            "WoStaticMaybe COMMAND_BODY held.holder, $CARD",
-            "WoStaticMaybe COMMAND_BODY held.number, $CARD",
-            "WoStaticMaybe WOW_JSON held.number, $CARD",
-        )
+        try {
+            answers(
+                all,
+                WoStaticClassMaybe::class.java,
+                WoBothMaybe::class.java,
+                WoStaticMaybe::class.java,
+            ).assert().isEmpty()
+            answers(
+                all,
+                WoBothMaybe::class.java,
+                WoStaticMaybe::class.java,
+                WoStaticClassMaybe::class.java,
+            ).assert().isEmpty()
+            // Written as itself first: every `Optional<WoHeld>` after it is written so, `plain` included.
+            answers(
+                model,
+                WoStaticClassMaybe::class.java,
+                WoBothMaybe::class.java,
+                WoStaticMaybe::class.java
+            ).assert().containsExactly(
+                "WoStaticClassMaybe COMMAND_BODY held.holder, $CARD",
+                "WoStaticClassMaybe COMMAND_BODY held.number, $CARD",
+                "WoStaticClassMaybe WOW_JSON held.number, $CARD",
+                "WoBothMaybe COMMAND_BODY plain.holder, $CARD",
+                "WoBothMaybe COMMAND_BODY plain.number, $CARD",
+                "WoBothMaybe WOW_JSON plain.number, $CARD",
+                "WoStaticMaybe COMMAND_BODY held.holder, $CARD",
+                "WoStaticMaybe COMMAND_BODY held.number, $CARD",
+                "WoStaticMaybe WOW_JSON held.number, $CARD",
+            )
+            // Written as its runtime class first: only the property's own `typing` writes it as itself.
+            answers(
+                model,
+                WoBothMaybe::class.java,
+                WoStaticClassMaybe::class.java,
+                WoStaticMaybe::class.java
+            ).assert().containsExactly(
+                "WoBothMaybe COMMAND_BODY static.holder, $CARD",
+                "WoBothMaybe COMMAND_BODY static.number, $CARD",
+                "WoBothMaybe WOW_JSON static.number, $CARD",
+                "WoStaticMaybe COMMAND_BODY held.holder, $CARD",
+                "WoStaticMaybe COMMAND_BODY held.number, $CARD",
+                "WoStaticMaybe WOW_JSON held.number, $CARD",
+            )
+        } finally {
+            StateJson.mapper.clearCaches()
+            WowJson.mapper.clearCaches()
+        }
     }
 }

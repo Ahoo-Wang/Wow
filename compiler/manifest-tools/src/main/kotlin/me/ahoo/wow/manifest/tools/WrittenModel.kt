@@ -136,7 +136,8 @@ internal sealed interface WrittenNode {
      * A property of an [Object]: the [name] it is written under (read under, when it is not written), Jackson's
      * [internalName] of it, the class [declaring] the member that writes it (that reads it, when none writes it), the
      * class [reading] the reader's member that reads it (an unwrapped constructor parameter's constructor; null for
-     * none: not read, or read as an unwrapped value no member of the reader reads), and the [node] of its value.
+     * none: not read, read as an unwrapped value no member of the reader reads, or a custom `ValueInstantiator` creator
+     * property with no backing member), and the [node] of its value.
      * [written] whether the writer writes it, [read] how the reader reads it (null for not at all) and [required]
      * whether the reader requires it; [suppressed] the values it is not written for; [unwrapped] the prefix and suffix
      * its `@JsonUnwrapped` gives, when it is unwrapped, its [node] then the object written in its owner's place under

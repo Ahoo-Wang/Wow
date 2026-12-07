@@ -109,9 +109,8 @@ internal object UnwrittenReads {
 
     /**
      * Where this check keeps the answer it gave before it read the model (on `main`, hence the name) over the model's,
-     * until the schema check refuses what the model cannot describe: each named, and held in one place of the walk.
-     * Deleting one, and its one guard, turns the model's answer on there, and only its rows of
-     * `UnwrittenReadsModelTest`'s table change.
+     * until step 4 decides each one. Deleting a switch and its guards turns the model's answer on there; the deletion
+     * tests (`UnwrittenReadsModelTest`, the corpus tests, and `UnwrittenReadsOrderTest`) pin the rows that change.
      */
     enum class KeptAtMain {
         /**
@@ -252,11 +251,18 @@ internal object UnwrittenReads {
         fun walk(model: WrittenModel, path: String) = walk(model, model.root, path)
 
         private fun walk(model: WrittenModel, node: Node, path: String, declared: JavaType? = null) {
-            when (node) {
-                is Node.Bean -> if (walked.add(Triple(model, node.ref, declared))) {
+            when {
+                node is Node.Bean -> if (walked.add(Triple(model, node.ref, declared))) {
                     objectAt(model, model.objectOf(node), path, declared)
                 }
-                is Node.Object -> objectAt(model, node, path, declared)
+                node is Node.Object -> objectAt(model, node, path, declared)
+                declared != null && KeptAtMain.OWN_DECLARATIONS in kept -> declaredObjectAt(declared, path)
+                else -> walkValue(model, node, path)
+            }
+        }
+
+        private fun walkValue(model: WrittenModel, node: Node, path: String) {
+            when (node) {
                 is Node.Array -> walk(model, node.element, "$path[]")
                 is Node.Map -> {
                     walk(model, node.key, "$path{key}")
@@ -264,36 +270,48 @@ internal object UnwrittenReads {
                 }
                 is Node.Reference -> walk(model, node.content, path)
                 is Node.Union -> unionAt(model, node, path)
-                is Node.Unknown -> if (KeptAtMain.UNKNOWN_ARGUMENTS in kept) unknownAt(node, path)
-                is Node.Declared, is Node.Scalar -> if (KeptAtMain.DECLARED_VALUES in kept) declaredValueAt(node, path)
-                is Node.Enum, is Node.Tree -> Unit
+                is Node.Unknown -> unknownAt(node, path)
+                is Node.Declared, is Node.Scalar -> valueNodeAt(node, path)
+                is Node.Bean, is Node.Object, is Node.Enum, is Node.Tree -> Unit
             }
         }
 
+        private fun declaredObjectAt(held: JavaType, path: String) = declaredWrites.holding(held) {
+            declaredWrites.of(held).forEach { (name, value) -> declaredAt(value, at(path, name)) }
+        }
+
         private fun unknownAt(node: Node.Unknown, path: String) {
-            if (!isPlatform(node.type.rawClass)) return
-            node.type.bindings.typeParameters.forEach { argument ->
-                walk(models.of(argument, StateJson.mapper, writer.reader), path)
+            if (KeptAtMain.DECLARED_VALUES in kept &&
+                models.of(node.type, StateJson.mapper, writer.reader).root !is Node.Unknown
+            ) {
+                modelAt(node.type, path, fixed = false)
+                return
             }
+            if (KeptAtMain.UNKNOWN_ARGUMENTS in kept && isPlatform(node.type.rawClass)) {
+                node.type.bindings.typeParameters.forEach { argument -> modelAt(argument, path, fixed = false) }
+            }
+        }
+
+        private fun valueNodeAt(node: Node, path: String) {
+            if (KeptAtMain.UNTYPED_SUBTYPES in kept) untypedSubtypesAt(node.type, path)
+            if (KeptAtMain.DECLARED_VALUES in kept) declaredValueAt(node, path)
         }
 
         /**
          * A value [node] at [path], written otherwise than its class is where nothing holds it, or as another object:
          * where its position writes it so (a getter's converter or serializer of its own, a content converter, a map's
-         * key), its class where nothing holds it ([modelAt]); where its class does (its `@JsonValue`, its class's
-         * converter), below what that object writes, as its serializer hands the visit on ([DeclaredWrites.of]), each
-         * value as a declared type's, the type held from here.
+         * key), its class where nothing holds it ([modelAt]); where it is a platform class, its type arguments; where
+         * its class writes it as another object (its `@JsonValue`, its class's converter), below what that object
+         * writes, as its serializer hands the visit on ([DeclaredWrites.of]), each value as a declared type's.
          */
         private fun declaredValueAt(node: Node, path: String) {
             val own = models.of(node.type, StateJson.mapper, writer.reader).root
             when {
                 own != node -> modelAt(node.type, path, fixed = false)
-                node is Node.Declared -> declaredWrites.holding(node.type) {
-                    declaredWrites.of(node.type).forEach { (name, value) -> declaredAt(value, at(path, name)) }
-                }
                 isPlatform(node.type.rawClass) -> node.type.bindings.typeParameters.forEach { argument ->
                     modelAt(argument, path, fixed = false)
                 }
+                node is Node.Declared -> declaredObjectAt(node.type, path)
             }
         }
 
@@ -328,39 +346,24 @@ internal object UnwrittenReads {
             // keeps to it.
             val type = declared?.takeIf { KeptAtMain.OWN_DECLARATIONS in kept }
             val untyped = KeptAtMain.UNTYPED_SUBTYPES in kept && declared == null
-            if (untyped) untypedSubtypesAt(owner, path)
-            placedAt(below, written, path, isPlatform(owner.type.rawClass), type == null, untyped)
-            // The type held from its first entry, a union's as a model's root's: a value of it below is walked no more.
-            type?.let { held ->
-                declaredWrites.holding(held) {
-                    declaredWrites.of(held).forEach { (name, value) -> declaredAt(value, at(path, name)) }
-                }
+            if (untyped) untypedSubtypesAt(owner.type, path)
+            val platform = isPlatform(owner.type.rawClass)
+            if (platform && type == null && KeptAtMain.DECLARED_VALUES in kept) {
+                owner.type.bindings.typeParameters.forEach { argument -> modelAt(argument, path, fixed = false) }
+            } else {
+                placedAt(below, written, path, platform, type == null, untyped)
             }
+            // The type held from its first entry, a union's as a model's root's: a value of it below is walked no more.
+            type?.let { declaredObjectAt(it, path) }
             if (KeptAtMain.BODY_ONLY_VALUES !in kept && writer == Writer.COMMAND_BODY) {
                 bodyOnlyAt(model, owner, declared, path)
             }
         }
 
-        /**
-         * Subtypes a concrete class with no type id lists itself (`@JsonSubTypes`), walked as this check walked them
-         * before ([KeptAtMain.UNTYPED_SUBTYPES]), bounded on the way down.
-         */
-        private fun untypedSubtypesAt(owner: Node.Object, path: String) {
-            if (isPlatform(owner.type.rawClass) || attempt { writing.findTypeSerializer(owner.type) } != null) return
-            val subtypes = PolymorphicTypes.subtypesOf(owner.type.rawClass)
+        private fun untypedSubtypesAt(type: JavaType, path: String) {
+            val subtypes = declaredWrites.untypedClassSubtypesOf(type)
             if (subtypes.isEmpty()) return
-            declaredWrites.holding(owner.type) {
-                subtypes.forEach { listedAt(owner.type, it, path, fixed = false) }
-            }
-        }
-
-        /** Whether [node], or the content of any containers/references it wraps, is a union. */
-        private fun isUnionContent(node: Node): Boolean = when (node) {
-            is Node.Union -> true
-            is Node.Array -> isUnionContent(node.element)
-            is Node.Map -> isUnionContent(node.value)
-            is Node.Reference -> isUnionContent(node.content)
-            else -> false
+            declaredWrites.holding(type) { subtypes.forEach { listedAt(type, it, path, fixed = false) } }
         }
 
         /**
@@ -380,26 +383,24 @@ internal object UnwrittenReads {
             return below to written
         }
 
+        private fun untypedPropertySubtypesAt(
+            model: WrittenModel,
+            written: Node.Object,
+            property: Node.Property,
+            path: String,
+        ) {
+            val (member, listed) = declaredWrites.untypedSubtypesOf(written.type, property) ?: return
+            ownAt(model, property.node, path)
+            val fixed = DeeperTypes.isFixed(member)
+            listed.forEach { listedAt(member.type, it, path, fixed) }
+        }
+
         /**
          * The values of the properties [below] writes of [written], at [path] (in its place where it is a [platform]
          * class's), each unwrapped value's object judged in its place; the values only where [ownValues] (not below the
          * class an abstract type is read as, where what the type writes is walked instead, an unwrapped value's
          * properties in their place included).
          */
-        /**
-         * Subtypes a property of [written] lists itself (`@JsonSubTypes`) on a concrete type with no type id
-         * ([KeptAtMain.UNTYPED_SUBTYPES]), where the model built no union for it, read from Jackson's bean description
-         * without invoking the format visitor.
-         */
-        private fun untypedPropertySubtypesAt(written: Node.Object, name: String, path: String) {
-            val member = attempt { writing.introspectBeanDescription(written.type).findProperties() }
-                ?.firstOrNull { it.name == name }?.accessor ?: return
-            val listed = attempt { writing.annotationIntrospector.findSubtypes(writing.config, member) }.orEmpty()
-            if (listed.isEmpty()) return
-            val fixed = DeeperTypes.isFixed(member)
-            listed.forEach { listedAt(member.type, it.type, path, fixed) }
-        }
-
         private fun placedAt(
             below: WrittenModel,
             written: Node.Object,
@@ -416,10 +417,10 @@ internal object UnwrittenReads {
                 }
                 if (ownValues) {
                     val valuePath = if (platform) path else at(path, placed.name)
-                    walk(below, property.node, valuePath)
-                    if (untyped && !platform && !isUnionContent(property.node)) {
-                        untypedPropertySubtypesAt(inner, property.name, valuePath)
+                    if (untyped && !platform && !DeclaredWrites.isUnionContent(property.node)) {
+                        untypedPropertySubtypesAt(below, inner, property, valuePath)
                     }
+                    walk(below, property.node, valuePath)
                 }
             }
         }
@@ -491,6 +492,7 @@ internal object UnwrittenReads {
 
         /** What an unwrapped value's object, written in its owner's place at [path], reads and that place leaves out. */
         private fun unwrittenInPlace(inner: Node.Object, path: String): List<String> {
+            if (!inner.readsProperties || inner.open?.anyGetter != null) return emptyList()
             // What Wow's JSON writes there: the model holds no names in place for a write-only value the body writes.
             val written = inner.properties.filter { it.written }.map { it.name }.toSet()
             return inner.properties.filter { it.read != null && it.name !in written && it.unwrapped == null }

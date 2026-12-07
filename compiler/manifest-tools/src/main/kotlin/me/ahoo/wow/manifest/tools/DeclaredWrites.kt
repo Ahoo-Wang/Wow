@@ -16,13 +16,15 @@ package me.ahoo.wow.manifest.tools
 import tools.jackson.databind.BeanProperty
 import tools.jackson.databind.JavaType
 import tools.jackson.databind.SerializationContext
+import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
 import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
 
 /**
- * What Wow's JSON writes of a declared type by its own serializer, and the bounded stack of declared types
- * [UnwrittenReads]'s walk is in while keeping `main`'s descents ([UnwrittenReads.KeptAtMain.OWN_DECLARATIONS],
- * [UnwrittenReads.KeptAtMain.DECLARED_VALUES], [UnwrittenReads.KeptAtMain.OWN_SUBTYPES]).
+ * What Wow's JSON writes of a declared type by its own serializer, the untyped `@JsonSubTypes` a property lists, and
+ * the bounded stack of declared types [UnwrittenReads]'s walk is in while keeping `main`'s descents
+ * ([UnwrittenReads.KeptAtMain.OWN_DECLARATIONS], [UnwrittenReads.KeptAtMain.DECLARED_VALUES],
+ * [UnwrittenReads.KeptAtMain.OWN_SUBTYPES], [UnwrittenReads.KeptAtMain.UNTYPED_SUBTYPES]).
  */
 internal class DeclaredWrites(
     private val writing: SerializationContext,
@@ -87,11 +89,49 @@ internal class DeclaredWrites(
         declaredTypes.removeAt(declaredTypes.lastIndex)
     }
 
+    /**
+     * Subtypes a concrete [type] with no type id lists itself (`@JsonSubTypes`), empty for platform types or types with
+     * a type serializer.
+     */
+    fun untypedClassSubtypesOf(type: JavaType): List<Class<*>> {
+        if (WrittenShapes.UNWALKED_PACKAGES.any { type.rawClass.name.startsWith(it) } ||
+            attempt { writing.findTypeSerializer(type) } != null
+        ) {
+            return emptyList()
+        }
+        return PolymorphicTypes.subtypesOf(type.rawClass)
+    }
+
+    /**
+     * The writing member of [property] on [owner] and the `@JsonSubTypes` it lists on a concrete type with no type id,
+     * read from Jackson's bean description without invoking the format visitor; null when none are listed. Matches by
+     * wire name first and falls back to [WrittenNode.Property.internalName] for prefixed/suffixed unwrapped properties.
+     */
+    fun untypedSubtypesOf(owner: JavaType, property: WrittenNode.Property): Pair<AnnotatedMember, List<Class<*>>>? {
+        val properties = attempt { writing.introspectBeanDescription(owner).findProperties() }.orEmpty()
+        val member = (
+            properties.firstOrNull { it.name == property.name }
+                ?: properties.firstOrNull { it.internalName == property.internalName }
+            )?.accessor ?: return null
+        val listed = attempt { writing.annotationIntrospector.findSubtypes(writing.config, member) }
+            .orEmpty().map { it.type }
+        return if (listed.isEmpty()) null else member to listed
+    }
+
     companion object {
         /** The subtypes this check found of [type] before, at any depth: a sealed type's, and its own listed ones. */
         fun ownLeavesOf(type: Class<*>, seen: MutableSet<Class<*>> = HashSet()): Set<Class<*>> {
             if (!seen.add(type)) return emptySet()
             return PolymorphicTypes.subtypesOf(type).flatMapTo(HashSet()) { ownLeavesOf(it, seen) + it }
+        }
+
+        /** Whether [node], or the content of any containers or references it wraps, is a union. */
+        fun isUnionContent(node: WrittenNode): Boolean = when (node) {
+            is WrittenNode.Union -> true
+            is WrittenNode.Array -> isUnionContent(node.element)
+            is WrittenNode.Map -> isUnionContent(node.value)
+            is WrittenNode.Reference -> isUnionContent(node.content)
+            else -> false
         }
     }
 }

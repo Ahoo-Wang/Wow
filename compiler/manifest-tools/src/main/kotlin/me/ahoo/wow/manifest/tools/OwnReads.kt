@@ -40,10 +40,9 @@ internal class OwnReads(private val writer: UnwrittenReads.Writer, private val l
      * What [type] itself reads, as Jackson describes the type and not the class it is read `as`: its builder's
      * properties where a builder builds it, less the names the type's own `@JsonIgnoreProperties` ignores, which
      * Jackson's builder deserializer does not read and this check subtracted before, else its own; whether it has
-     * an `@JsonAnySetter` of its own; whether it is read whole by a delegating creator and no creator of properties,
-     * as this check said before (a deserializer or a converter of its own is the class read as's too, which inherits
-     * the type's annotations, and the model's object of it reads no property); whether its reader reads another
-     * class (its own `as`, or the class an abstract type is mapped to); and what this writer writes of it.
+     * an `@JsonAnySetter` of its own; whether it is read whole (a deserializer or converter of its own, or a delegating
+     * creator and no creator of properties), as this check said before; whether its reader reads another class (its own
+     * `as`, or the class an abstract type is mapped to); and what this writer writes of it.
      */
     fun of(type: Class<*>): OwnRead = described.getOrPut(type) {
         val config = writer.reader.deserializationConfig()
@@ -59,7 +58,9 @@ internal class OwnReads(private val writer: UnwrittenReads.Writer, private val l
         }
         val readWhole = lazy {
             val creators = description.potentialCreators
-            creators.hasDelegating() && !creators.hasPropertiesBased()
+            attempt { introspector.findDeserializer(config, description.classInfo) } != null ||
+                attempt { introspector.findDeserializationConverter(config, description.classInfo) } != null ||
+                creators.hasDelegating() && !creators.hasPropertiesBased()
         }
         val readAs = attempt {
             val own = config.constructType(type)

@@ -47,7 +47,7 @@ import java.lang.reflect.WildcardType
 internal object DeeperTypes {
     /** Whether [type] is [than] or a deeper type of its class. */
     fun isAtLeast(type: JavaType, than: JavaType): Boolean =
-        type.rawClass == than.rawClass && classesOf(than).containsAll(classesOf(type)) && couples(than, type)
+        classesOf(than).containsAll(classesOf(type)) && couples(than, type)
 
     /** Whether [member] declares its type over no type variable: a getter's or a field's, none of another member. */
     fun isFixed(member: AnnotatedMember?): Boolean {
