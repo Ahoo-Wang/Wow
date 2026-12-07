@@ -164,16 +164,27 @@ abstract class Store(val config: StoreConfig) : AutoCloseable {
 
     /**
      * [opened]'s port, remembering what creates its schema ([createSchemas] runs it) and, when it closes, that [close]
-     * closes it. A port opened once the store is closed is closed at once and refused.
+     * closes it. Any port opened once the store is closed is refused (and closed at once when [AutoCloseable]), and
+     * its schema is not registered (#7932).
      */
     private fun <P : Any> recorded(opened: Opened<P>): P {
         val port = opened.port
-        if (port is AutoCloseable) {
-            val open = synchronized(closeables) { !closed.get() && closeables.add(port) }
-            if (!open) {
-                val refused = IllegalStateException("$this is closed: it opens no port.")
+        val open = synchronized(closeables) {
+            if (closed.get()) {
+                false
+            } else {
+                if (port is AutoCloseable) {
+                    closeables.add(port)
+                }
+                true
+            }
+        }
+        if (!open) {
+            val refused = IllegalStateException("$this is closed: it opens no port.")
+            if (port is AutoCloseable) {
                 Closing.onFailure(listOf(port)) { throw refused }
             }
+            throw refused
         }
         opened.schema?.let { schemas += it }
         return port
