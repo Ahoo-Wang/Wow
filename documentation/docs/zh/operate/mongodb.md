@@ -10,6 +10,8 @@ outline: deep
 
 ## 连接服务 {#connect-a-service}
 
+服务端需要 MongoDB 7.0 或更高版本（Wow 针对 MongoDB 8.0 测试）。查询侧的聚合编译器会生成 `$percentile`（7.0 引入）以及 `$top`/`$bottom`、`$setWindowFields` 和 `$dateTrunc`；Wow 启动时不检查服务端版本，因此在 6.0 或更早版本上，百分位查询会被准入并在服务端执行失败。
+
 把 `wow-mongo` 放到类路径上，并设置 `spring.mongodb.uri`：宿主用它建一个同步驱动的 `MongoClient`，并选择 MongoDB：
 
 ```yaml

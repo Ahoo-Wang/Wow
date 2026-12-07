@@ -10,6 +10,8 @@ On MongoDB, one database holds what a service stores: its log, its snapshots, it
 
 ## Connect a service
 
+The server must be MongoDB 7.0 or later (Wow is tested against MongoDB 8.0). The query side's aggregation compiler emits `$percentile` (introduced in 7.0) beside `$top`/`$bottom`, `$setWindowFields` and `$dateTrunc`; Wow does not check the server version at startup, so a percentile query against 6.0 or earlier is admitted and fails in the server.
+
 Put `wow-mongo` on the class path and set `spring.mongodb.uri`: the host makes a synchronous driver `MongoClient` of it and chooses MongoDB:
 
 ```yaml

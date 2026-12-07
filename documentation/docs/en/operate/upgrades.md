@@ -28,6 +28,7 @@ An event's class may change between two versions of your service, and both versi
 
 - A new optional field with a default needs nothing.
 - Any other change raises the event's revision, with an upgrade function from the old one ([Evolve Events](../guide/event-evolution)). Deploy the reading side first: once every node can read revision `n + 1`, deploy the code that writes it. Otherwise an old node may read a record it has no upgrade for.
+- Retiring an event takes two releases: first deploy a release that stops producing the event (keeping its class and sourcing function), then list it in `@AggregateRoot(retiredEvents = [...])` in a later release once the rollout has finished ([Retire an event](../guide/event-evolution#retire-an-event)). If a release retires an event the earlier release still produces, a new node leaves any event committed by an earlier node during the rollout out of the published stream and skips it when loading the aggregate's state, with no failure or log.
 - A consumer in another service reads the new revision as a `PublishedEvent` until its api is upgraded, and is not called for it in a handler of the event's class ([Publish and Consume Streams](../guide/published-streams#events-the-subscriber-has-no-class-for)).
 
 ## Your code: state

@@ -99,6 +99,8 @@ An aggregate whose `query.snapshot.store` names the Elasticsearch store has its 
 
 A `contains`, `starts-with` or `ends-with` that ignores case is sent as a `regexp`, each letter of `value` the class of the characters it folds with (`äR` is `[Ää][Rr]`), since Elasticsearch's own `case_insensitive` folds ASCII letters only. It compares as every backend does, by Unicode's simple case folding ([query language](../reference/query-language#strings)). Its pattern holds at most 1,000 characters, Elasticsearch's default `index.max_regex_length`, about 250 letters of `value`: a longer `value` is answered `storage-unsupported`, before any request. Raising the index setting does not raise the bound.
 
+Inside an aggregation's `elements` scope (evaluated over nested documents that hold only each element's fields, not the root record's key), `ANY`, `FIRST` and `LAST` cannot break ties by the root record's key (`tenantId`, `aggregateId`, or `version`): `ANY` returns the most frequent value among the matching elements rather than the first by record key, and `FIRST` and `LAST` break ties on `orderBy` by the shard's internal order (which can differ across shard counts). At the root record level, all three follow the standard tie-breaking rule.
+
 ### Reading your own write {#reading-your-own-write}
 
 A command's `snapshot` wait never covers the copy: it ends once the aggregate's own snapshot store has the commit. Its `queryable` wait ends once the copy's subscription, `wow.snapshot:<store>`, has written it ([Waiting](../concepts/waits)). With the default `refresh: none`, a search sees the commit within the index's refresh interval after that write, so a page that submits a command and then reloads a list can still miss it.

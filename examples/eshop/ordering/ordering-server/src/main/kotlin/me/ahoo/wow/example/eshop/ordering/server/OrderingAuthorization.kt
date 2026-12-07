@@ -22,10 +22,11 @@ import org.springframework.context.annotation.Configuration
 
 /**
  * Who ships an order. An order is its buyer's: the buyer reads it, and the kernel keeps every other
- * buyer from it. The [orderingAuthorizer] keeps the buyer from shipping it, which only an employee does, a
- * tenant-level caller: in development, a `Wow-User` without a `Wow-Owner`; behind the CoSec gateway, a principal of
- * the role `employee`. The order process's commands reach the order on the context's command topic, outside
- * admission, and a service's call on the internal port is a service identity's: the authorizer refuses neither.
+ * buyer from it. The [orderingAuthorizer] keeps the buyer from shipping it, which only an employee (a tenant-level
+ * caller: in development, a `Wow-User` without a `Wow-Owner`; behind the CoSec gateway, a principal of the role
+ * `employee`), a service, or the anonymous caller of a service tried out in development does. The order process's
+ * commands reach the order on the context's command topic, outside admission, and a service's call on the internal port
+ * is a service identity's: the authorizer refuses neither.
  */
 @Configuration(proxyBeanMethods = false)
 class OrderingAuthorization {

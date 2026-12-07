@@ -251,7 +251,7 @@ Each entry gets a heading `### G<n>. <short title>`, followed by these fields:
 - **Blocks M7**: no.
 - **Resolved**: by #4392. `expectEventTypes` takes `KClass` too (`expectEventTypes(ProductUpdated::class)`), `expectEvent<E> { … }` checks a single event, and the guide shows the parameter types.
 
-### G19. A rename cannot give back the unique name it leaves
+### G19. A rename cannot give back the unique name it leaves (resolved)
 
 - **Work package**: E.1
 - **Area**: kernel, docs
@@ -260,6 +260,7 @@ Each entry gets a heading `### G<n>. <short title>`, followed by these fields:
 - **Workaround**: None. A renamed brand keeps its old name reserved. The catalog's README says so.
 - **Proposed fix**: Add `DecideScope.release(namespace, key)`, which releases the key once the events are appended, as `reserve` confirms one. Or document the saga that moves a key, with the API it calls.
 - **Blocks M7**: no.
+- **Resolved**: `DecideScope.release(namespace, key)` releases the old key once the rename's events are appended (verified by `BrandSpec` and `CategorySpec` in `catalog-domain`).
 
 ### G20. Nothing says how to serve aggregates every caller of a tenant may read (resolved)
 
