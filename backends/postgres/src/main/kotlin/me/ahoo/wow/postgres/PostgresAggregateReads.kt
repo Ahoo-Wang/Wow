@@ -110,8 +110,8 @@ internal class PostgresAggregateReads(
      * snapshot, every stream of the aggregate and no earlier keys: its table is not read.
      */
     fun snapshotTailsWith(store: PostgresSnapshotStore): SnapshotTailReader {
-        val shared = { type: String ->
-            checkNotNull(store.sharedTable(dataSource, context, type)) {
+        val shared = { connection: Connection, type: String ->
+            checkNotNull(store.sharedTable(connection, dataSource, context, type)) {
                 "The snapshots of $context are not in the database of its log."
             }
         }
@@ -120,9 +120,9 @@ internal class PostgresAggregateReads(
             // Interruptible: the kernel gives up on the read past its timeout, and the read ends with it.
             dispatcher.jdbcRead {
                 dataSource.autoCommitted { connection ->
-                    val snapshot = shared(ref.type.name)
+                    val snapshot = shared(connection, ref.type.name)
                     catalog.withTable(connection, ref.type) { table ->
-                        if (store.removed(ref.type.name)) {
+                        if (store.removed(ref.type.name, connection)) {
                             fromLog(connection, table, ref)
                         } else {
                             try {

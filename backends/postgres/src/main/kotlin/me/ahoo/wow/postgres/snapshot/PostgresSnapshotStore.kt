@@ -116,27 +116,26 @@ class PostgresSnapshotStore(
      * version ([PostgresFormat]).
      */
     fun createTable(aggregateName: String) {
-        tables(aggregateName)
+        dataSource.autoCommitted { tables(it, aggregateName) }
     }
 
     /**
-     * The tables of [aggregateName], created when this store has not yet made sure they are: once, however many first
-     * uses ask at once ([EnsuredOnce]).
+     * The tables of [aggregateName], created on [connection] when this store has not yet made sure they are: once,
+     * however many first uses ask at once ([EnsuredOnce]).
      */
-    private fun tables(aggregateName: String): PostgresSnapshotTables = created.get(aggregateName) {
-        PostgresSnapshotTables(context, aggregateName).also { tables ->
-            dataSource.autoCommitted { connection ->
+    private fun tables(connection: Connection, aggregateName: String): PostgresSnapshotTables =
+        created.get(aggregateName) {
+            PostgresSnapshotTables(context, aggregateName).also { tables ->
                 // The registry first, with its columns: the check below reads them.
                 tables.registry(connection, ddl)
                 // A table missing under its record was removed, and is not created again.
                 if (ddl.checks && tables.removedUnder(connection, store)) {
                     removed.found(aggregateName)
-                    return@autoCommitted
+                    return@also
                 }
                 tables.schema(connection, ddl)
             }
         }
-    }
 
     /**
      * [failure], making sure of one aggregate type's tables in a batch ([saveAll]), translated ([PostgresFailures]), as
@@ -149,7 +148,10 @@ class PostgresSnapshotStore(
     }
 
     /** Whether [aggregateName]'s table was removed under its record ([SnapshotTable.removed]): it is not indexed. */
-    internal fun removed(aggregateName: String): Boolean = tables(aggregateName).let { aggregateName in removed }
+    internal fun removed(aggregateName: String, connection: Connection? = null): Boolean {
+        connection?.let { tables(it, aggregateName) } ?: dataSource.autoCommitted { tables(it, aggregateName) }
+        return aggregateName in removed
+    }
 
     /**
      * Whether [aggregateName]'s table, which a query or a read with its tail missed, was removed under its record
@@ -160,9 +162,7 @@ class PostgresSnapshotStore(
 
     override suspend fun save(snapshot: SnapshotRecord): Boolean = dispatcher.jdbc {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
-        removed.unless(snapshot.ref.type.name, false) { tables ->
-            dataSource.autoCommitted { connection -> saveIn(connection, tables, snapshot) }
-        }
+        removed.unless(snapshot.ref.type.name, false) { connection, tables -> saveIn(connection, tables, snapshot) }
     }
 
     /** The version-guarded save of [snapshot] on [connection]; a refused one marks a higher state revision stale. */
@@ -182,8 +182,8 @@ class PostgresSnapshotStore(
 
     override suspend fun rewrite(snapshot: SnapshotRecord): Boolean = dispatcher.jdbc {
         require(snapshot.ref.type.context == context) { "${snapshot.ref} is not in context $context." }
-        removed.unless(snapshot.ref.type.name, false) { tables ->
-            dataSource.autoCommitted { upsert(it, tables.rewrite, snapshot) }
+        removed.unless(snapshot.ref.type.name, false) { connection, tables ->
+            upsert(connection, tables.rewrite, snapshot)
         }
     }
 
@@ -217,8 +217,8 @@ class PostgresSnapshotStore(
      * the batch was written.
      *
      * A type whose tables cannot be made sure of (missing under `ddl: validate`, a format the store does not hold)
-     * fails its own snapshots, each as its [save] would, before any write; the batch's other types are written, and a
-     * batch of only such types takes no connection. PostgreSQL unavailable is thrown for the whole call.
+     * fails its own snapshots, each as its [save] would, before any write; the batch's other types are written, and an
+     * empty batch takes no connection. PostgreSQL unavailable is thrown for the whole call.
      */
     @Suppress("TooGenericExceptionCaught") // Whatever making sure of one type's schema throws is that type's (typeOwn).
     override suspend fun saveAll(snapshots: List<SnapshotRecord>): List<SnapshotSaveOutcome> {
@@ -228,24 +228,24 @@ class PostgresSnapshotStore(
         return dispatcher.jdbc {
             marks?.onThread()
             snapshots.forEach { require(it.ref.type.context == context) { "${it.ref} is not in context $context." } }
-            val tablesOf = HashMap<String, PostgresSnapshotTables>()
-            val refused = HashMap<String, Exception>()
-            snapshots.map { it.ref.type.name }.distinct().forEach { aggregate ->
-                // A type whose tables this call could not make sure of fails alone, as its save would.
-                try {
-                    tablesOf[aggregate] = tables(aggregate)
-                } catch (failure: SQLException) {
-                    refused[aggregate] = typeOwn(PostgresFailures.translate(failure))
-                } catch (failure: RuntimeException) {
-                    refused[aggregate] = typeOwn(failure)
+            if (snapshots.isEmpty()) return@jdbc emptyList()
+            dataSource.autoCommitted { connection ->
+                marks?.acquired()
+                val tablesOf = HashMap<String, PostgresSnapshotTables>()
+                val refused = HashMap<String, Exception>()
+                snapshots.map { it.ref.type.name }.distinct().forEach { aggregate ->
+                    // A type whose tables this call could not make sure of fails alone, as its save would.
+                    try {
+                        tablesOf[aggregate] = tables(connection, aggregate)
+                    } catch (failure: SQLException) {
+                        refused[aggregate] = typeOwn(PostgresFailures.translate(failure))
+                    } catch (failure: RuntimeException) {
+                        refused[aggregate] = typeOwn(failure)
+                    }
                 }
-            }
-            if (tablesOf.isEmpty()) {
-                // Empty, or every type refused: answered without a connection.
-                snapshots.map { SnapshotSaveOutcome.Failed(refused.getValue(it.ref.type.name)) }
-            } else {
-                dataSource.autoCommitted { connection ->
-                    marks?.acquired()
+                if (tablesOf.isEmpty()) {
+                    snapshots.map { SnapshotSaveOutcome.Failed(refused.getValue(it.ref.type.name)) }
+                } else {
                     try {
                         inTransaction(connection, asynchronous = covered) { bound ->
                             saveRounds(bound, tablesOf, refused, snapshots, alone = false, marks)
@@ -258,8 +258,8 @@ class PostgresSnapshotStore(
                         if (!missed) PostgresFailures.refusedOrThrow(failure)
                         saveRounds(connection, tablesOf, refused, snapshots, alone = true, marks)
                     }
-                }.also { marks?.released() }
-            }
+                }
+            }.also { marks?.released() }
         }
     }
 
@@ -421,13 +421,11 @@ class PostgresSnapshotStore(
 
     override suspend fun markStale(ref: AggregateRef): Boolean = dispatcher.jdbc {
         require(ref.type.context == context) { "$ref is not in context $context." }
-        removed.unless(ref.type.name, false) { tables ->
-            dataSource.autoCommitted { connection ->
-                connection.prepareStatement(tables.markStale).use { mark ->
-                    mark.setString(1, ref.tenantId)
-                    mark.setString(2, ref.id)
-                    mark.executeUpdate() > 0
-                }
+        removed.unless(ref.type.name, false) { connection, tables ->
+            connection.prepareStatement(tables.markStale).use { mark ->
+                mark.setString(1, ref.tenantId)
+                mark.setString(2, ref.id)
+                mark.executeUpdate() > 0
             }
         }
     }
@@ -440,16 +438,19 @@ class PostgresSnapshotStore(
     ): List<AggregateRef> = dispatcher.jdbc {
         require(type.context == context) { "$type is not in context $context." }
         require(limit >= 1) { "A page holds at least one ref." }
-        removed.unless(type.name, emptyList()) { tables -> pendingIn(tables, type, revision, after, limit) }
+        removed.unless(type.name, emptyList()) { connection, tables ->
+            pendingIn(connection, tables, type, revision, after, limit)
+        }
     }
 
     private fun pendingIn(
+        connection: Connection,
         tables: PostgresSnapshotTables,
         type: AggregateType,
         revision: Int,
         after: AggregateRef?,
         limit: Int,
-    ): List<AggregateRef> = dataSource.autoCommitted { connection ->
+    ): List<AggregateRef> =
         connection.prepareStatement(if (after == null) tables.pendingFirst else tables.pendingAfter).use { query ->
             query.setInt(1, revision)
             if (after == null) {
@@ -467,12 +468,10 @@ class PostgresSnapshotStore(
                 }
             }
         }
-    }
 
     override suspend fun table(type: AggregateType): SnapshotTable? = dispatcher.jdbc {
         require(type.context == context) { "$type is not in context $context." }
-        val tables = tables(type.name)
-        dataSource.autoCommitted { connection -> tables.recorded(connection) }?.also { table ->
+        dataSource.autoCommitted { connection -> tables(connection, type.name).recorded(connection) }?.also { table ->
             // A record says removed whatever is there now: a table put back is not served, one renewed is again.
             if (table.removed) removed.found(type.name) else removed.served(type.name)
         }
@@ -486,8 +485,8 @@ class PostgresSnapshotStore(
     ): SnapshotTable = dispatcher.jdbc {
         require(type.context == context) { "$type is not in context $context." }
         require(revision >= 1) { "A state revision starts at 1." }
-        val tables = tables(type.name)
         dataSource.autoCommitted { connection ->
+            val tables = tables(connection, type.name)
             connection.prepareStatement(tables.claim).use { claim ->
                 claim.setString(1, tables.base)
                 claim.setInt(2, revision)
@@ -505,8 +504,8 @@ class PostgresSnapshotStore(
      */
     override suspend fun renew(type: AggregateType, generation: Int): SnapshotTable? = dispatcher.jdbc {
         require(type.context == context) { "$type is not in context $context." }
-        val tables = tables(type.name)
         dataSource.autoCommitted { connection ->
+            val tables = tables(connection, type.name)
             val recorded = tables.recorded(connection) ?: return@autoCommitted null
             if (recorded.generation >= generation) return@autoCommitted recorded
             // The table before the record: a reset record never stands over a missing table.
@@ -518,8 +517,7 @@ class PostgresSnapshotStore(
     override suspend fun markBackfilled(type: AggregateType, revision: Int, generation: Int): SnapshotTable? =
         dispatcher.jdbc {
             require(type.context == context) { "$type is not in context $context." }
-            val tables = tables(type.name)
-            dataSource.autoCommitted { tables.markBackfilled(it, revision, generation) }
+            dataSource.autoCommitted { tables(it, type.name).markBackfilled(it, revision, generation) }
         }
 
     override suspend fun mark(
@@ -529,8 +527,8 @@ class PostgresSnapshotStore(
         backfilled: Boolean?,
     ): SnapshotTable? = dispatcher.jdbc {
         require(type.context == context) { "$type is not in context $context." }
-        val tables = tables(type.name)
         dataSource.autoCommitted { connection ->
+            val tables = tables(connection, type.name)
             connection.prepareStatement(tables.mark).use { mark ->
                 mark.setNullableBoolean(1, rebuilding)
                 mark.setNullableBoolean(2, backfilled)
@@ -544,24 +542,26 @@ class PostgresSnapshotStore(
     // Interruptible: the kernel gives up on a load past its timeout, and the read ends with it.
     override suspend fun load(ref: AggregateRef): SnapshotRecord? = dispatcher.jdbcRead {
         require(ref.type.context == context) { "$ref is not in context $context." }
-        removed.unless(ref.type.name, null) { tables ->
-            dataSource.autoCommitted { connection ->
-                connection.prepareStatement(tables.load).use { query ->
-                    query.setString(1, ref.tenantId)
-                    query.setString(2, ref.id)
-                    query.executeQuery().use { rows -> if (rows.next()) snapshotOf(ref.type, rows) else null }
-                }
+        removed.unless(ref.type.name, null) { connection, tables ->
+            connection.prepareStatement(tables.load).use { query ->
+                query.setString(1, ref.tenantId)
+                query.setString(2, ref.id)
+                query.executeQuery().use { rows -> if (rows.next()) snapshotOf(ref.type, rows) else null }
             }
         }
     }
 
     /**
-     * The table of [aggregateName]'s snapshots, made sure of, when this store keeps [context]'s snapshots in
-     * [dataSource]: the log of that context in that database reads a snapshot with its tail in one
+     * The table of [aggregateName]'s snapshots, made sure of on [connection], when this store keeps [context]'s
+     * snapshots in [dataSource]: the log of that context in that database reads a snapshot with its tail in one
      * statement. Null when the store is another context's or in another database.
      */
-    internal fun sharedTable(dataSource: DataSource, context: String, aggregateName: String): String? =
-        if (dataSource === this.dataSource && context == this.context) tables(aggregateName).snapshot else null
+    internal fun sharedTable(connection: Connection, dataSource: DataSource, context: String, aggregateName: String) =
+        if (dataSource === this.dataSource && context == this.context) {
+            tables(connection, aggregateName).snapshot
+        } else {
+            null
+        }
 
     /** The snapshot of [row], its columns named with [prefix] ([PostgresSnapshotTables.READ_COLUMNS]). */
     internal fun snapshotOf(type: AggregateType, row: ResultSet, prefix: String = "") = SnapshotRecord(
