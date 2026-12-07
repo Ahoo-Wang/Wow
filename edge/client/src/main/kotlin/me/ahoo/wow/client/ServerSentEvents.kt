@@ -22,6 +22,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.Flow.Publisher
 import java.util.concurrent.Flow.Subscriber
 import java.util.concurrent.Flow.Subscription
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One server-sent event (the HTML Standard's `text/event-stream`): its [event] type (`message` when the stream names
@@ -216,10 +217,15 @@ private class ChunkSubscriber : Subscriber<List<ByteBuffer>> {
 
     @Volatile
     private var subscription: Subscription? = null
+    private val cancelled = AtomicBoolean(false)
 
     override fun onSubscribe(subscription: Subscription) {
         this.subscription = subscription
-        subscription.request(1)
+        if (cancelled.get()) {
+            subscription.cancel()
+        } else {
+            subscription.request(1)
+        }
     }
 
     override fun onNext(item: List<ByteBuffer>) {
@@ -246,6 +252,7 @@ private class ChunkSubscriber : Subscriber<List<ByteBuffer>> {
     }
 
     fun cancel() {
+        cancelled.set(true)
         subscription?.cancel()
         chunks.close()
     }

@@ -13,17 +13,23 @@
 
 package me.ahoo.wow.client
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Flow.Publisher
+import java.util.concurrent.Flow.Subscriber
 import java.util.concurrent.Flow.Subscription
 import java.util.concurrent.SubmissionPublisher
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /** The `text/event-stream` reader (the HTML Standard), and the lines of a published body. */
 class ServerSentEventsTest {
@@ -88,19 +94,72 @@ class ServerSentEventsTest {
         decoder.rest().assert().isNull()
     }
 
+    /**
+     * Submits [chunks] on a background thread only after the consumer has subscribed to the underlying
+     * [SubmissionPublisher], so [SubmissionPublisher.submit] never drops items before subscription registration.
+     */
+    private suspend fun <T> withAsyncPublisher(
+        vararg chunks: List<ByteBuffer>,
+        read: suspend (Publisher<List<ByteBuffer>>) -> T,
+    ): T {
+        val subscribed = CountDownLatch(1)
+        val publisher = SubmissionPublisher<List<ByteBuffer>>()
+        val writer = Thread {
+            subscribed.await()
+            chunks.forEach { publisher.submit(it) }
+            publisher.close()
+        }.apply { start() }
+        val gated = Publisher<List<ByteBuffer>> { subscriber ->
+            publisher.subscribe(subscriber)
+            subscribed.countDown()
+        }
+        return try {
+            read(gated)
+        } finally {
+            subscribed.countDown()
+            writer.join()
+        }
+    }
+
     @Test
     fun `a published body should be read as its lines, the last one without a break`(): Unit = runBlocking {
-        val publisher = SubmissionPublisher<List<ByteBuffer>>()
-        val lines = Thread {
-            Thread.sleep(50)
-            publisher.submit(listOf(ByteBuffer.wrap("one\ntw".toByteArray()), ByteBuffer.wrap("o\n".toByteArray())))
-            publisher.submit(listOf(ByteBuffer.wrap("three".toByteArray())))
-            publisher.close()
+        withAsyncPublisher(
+            listOf(ByteBuffer.wrap("one\ntw".toByteArray()), ByteBuffer.wrap("o\n".toByteArray())),
+            listOf(ByteBuffer.wrap("three".toByteArray())),
+        ) { publisher ->
+            publisher.lines().toList().assert().containsExactly("one", "two", "three")
         }
-        lines.start()
-        publisher.lines().toList().assert().containsExactly("one", "two", "three")
-        lines.join()
     }
+
+    @Test
+    fun `cancelling before onSubscribe should cancel the late subscription without requesting chunks`(): Unit =
+        runBlocking {
+            val captured = AtomicReference<Subscriber<in List<ByteBuffer>>>()
+            val subscribed = CountDownLatch(1)
+            val publisher = Publisher<List<ByteBuffer>> { subscriber ->
+                captured.set(subscriber)
+                subscribed.countDown()
+            }
+            val job = launch(Dispatchers.Default) { publisher.bytes(maxBytes = 4) }
+            subscribed.await()
+            job.cancelAndJoin()
+
+            val requested = AtomicBoolean(false)
+            val cancelled = AtomicBoolean(false)
+            captured.get().onSubscribe(
+                object : Subscription {
+                    override fun request(n: Long) {
+                        requested.set(true)
+                    }
+
+                    override fun cancel() {
+                        cancelled.set(true)
+                    }
+                },
+            )
+            requested.get().assert().isFalse()
+            cancelled.get().assert().isTrue()
+        }
 
     @Test
     fun `line decoder, body bytes and event data should enforce positive size bounds and cancel on overflow (#7792)`(): Unit =
@@ -117,13 +176,11 @@ class ServerSentEventsTest {
             assertThrows<IllegalArgumentException> {
                 runBlocking { SubmissionPublisher<List<ByteBuffer>>().bytes(0) }
             }
-            val exact = SubmissionPublisher<List<ByteBuffer>>()
-            val exactWriter = Thread {
-                exact.submit(listOf(ByteBuffer.wrap("ab".toByteArray()), ByteBuffer.wrap("cd".toByteArray())))
-                exact.close()
-            }.apply { start() }
-            exact.bytes(maxBytes = 4).decodeToString().assert().isEqualTo("abcd")
-            exactWriter.join()
+            withAsyncPublisher(
+                listOf(ByteBuffer.wrap("ab".toByteArray()), ByteBuffer.wrap("cd".toByteArray())),
+            ) { exact ->
+                exact.bytes(maxBytes = 4).decodeToString().assert().isEqualTo("abcd")
+            }
 
             val cancelled = AtomicBoolean(false)
             val huge = Publisher<List<ByteBuffer>> { subscriber ->
