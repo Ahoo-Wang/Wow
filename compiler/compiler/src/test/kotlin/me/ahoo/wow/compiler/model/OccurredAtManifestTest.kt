@@ -265,7 +265,7 @@ class OccurredAtManifestTest {
             javaCart(base, bean, functions = "fun onCommand(command: RestoreCart): Imported = Imported(command.id)")
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         generated(compilation, "CartModel.kt").assert()
-            .contains("aggregateId<sample.RestoreCart> { it.`id` }")
+            .contains("aggregateId<sample.RestoreCart>(\"cart\") { it.`id` }")
             .contains("occurredAt<sample.RestoreCart> { it.`restoredAt` }")
         val command = ManifestFragmentFixtures.read(fragments(compilation).single()).contexts.single()
             .aggregates.single().commands.single { it.name == "RestoreCart" }

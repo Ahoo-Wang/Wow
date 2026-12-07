@@ -25,6 +25,8 @@ import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.accessAttributeTypeOf
 import me.ahoo.wow.spi.SystemCommandGroups
+import me.ahoo.wow.spi.json.CommandBodyJson
+import me.ahoo.wow.spi.json.WowJson
 
 /**
  * Whether a service's Manifest and the aggregate models it runs say the same: every edge projects
@@ -48,10 +50,11 @@ import me.ahoo.wow.spi.SystemCommandGroups
  * - a different [creation][me.ahoo.wow.api.aggregate.Creation];
  * - a command the Manifest lists as [internal][CommandManifest.internal] whose class is not `@InternalCommand`, or one
  *   whose class is and the Manifest does not: the public port serves a command by the Manifest's mark, the intake
- *   refuses a relayed caller's request for one by its class's;
+ *   refuses a relayed caller's request for one by its class's; a system command marked internal is refused too;
  * - a command the Manifest names an [id property][CommandManifest.idProperty] of that the model does not read its
- *   aggregate's id from ([AggregateModel.idFromBody]), or one it reads it from that names none in the Manifest; the
- *   property's name is the Manifest's alone, since the model reads it by a function;
+ *   aggregate's id from ([AggregateModel.idFromBody]), or one it reads it from that names none in the Manifest, or
+ *   whose name differs from the model's ([AggregateModel.idPropertyOf]) or does not exist on the command class when
+ *   the model did not name the property;
  * - a mounted command of the Manifest the model does not mount under that name, or one the model mounts
  *   ([AggregateModel.mountedCommandTypes]) that the Manifest does not list as mounted;
  * - an event of the Manifest the model does not name so, or of another revision, a former name
@@ -79,6 +82,14 @@ internal object ManifestCheck {
             (declared.keys - modelled.keys).forEach { add("aggregate $it is in the Manifest but has no model") }
             declared.forEach { (type, aggregate) ->
                 modelled[type]?.let { addAll(differences(type, aggregate, it)) }
+            }
+            manifest.contexts.forEach { context ->
+                context.commands.filter { it.internal }.forEach { command ->
+                    add(
+                        "system command ${command.name} of context ${context.name} is internal in the Manifest, " +
+                            "which no system command is",
+                    )
+                }
             }
         }
     }
@@ -124,7 +135,15 @@ internal object ManifestCheck {
                         "in the model"
                 )
             }
-            val listed = aggregate.access.associateBy { it.name }
+            val listed = LinkedHashMap<String, AccessAttributeManifest>()
+            val seenLower = HashSet<String>()
+            aggregate.access.forEach { attribute ->
+                if (!seenLower.add(attribute.name.lowercase())) {
+                    add("access attribute ${attribute.name} of $type is listed more than once in the Manifest")
+                } else {
+                    listed[attribute.name] = attribute
+                }
+            }
             val declared = model.accessAttributes.associateBy { it.name }
             (listed.keys - declared.keys).forEach {
                 add("access attribute $it of $type is in the Manifest but the model does not declare it")
@@ -191,6 +210,9 @@ internal object ManifestCheck {
                     addAll(decidedDifferences(type, name, command, commandType, model))
                 }
             }
+            aggregate.commands.filter { it.system && it.internal }.forEach { command ->
+                add("system command ${command.name} of $type is internal in the Manifest, which no system command is")
+            }
         }
 
     /** The differences in [command], named [name], which the model decides as [commandType]. */
@@ -209,19 +231,44 @@ internal object ManifestCheck {
             }
             internalDifference(name, command, commandType)?.let(::add)
             val fromBody = model.idFromBody(commandType.type)
-            if (command.idProperty != null && !fromBody) {
-                add(
-                    "command $name names the id property ${command.idProperty} in the Manifest but the model of " +
-                        "$type does not read its aggregate's id from its body"
+            val idProperty = command.idProperty
+            when {
+                idProperty != null && !fromBody -> add(
+                    "command $name names the id property $idProperty in the Manifest but the model of " +
+                        "$type does not read its aggregate's id from its body",
                 )
-            }
-            if (command.idProperty == null && fromBody) {
-                add(
+
+                idProperty == null && fromBody -> add(
                     "command $name has its aggregate's id read from its body by the model of $type but names no id " +
-                        "property in the Manifest"
+                        "property in the Manifest",
                 )
+
+                idProperty != null -> idPropertyDifference(name, idProperty, commandType.type, model)?.let(::add)
             }
         }
+
+    private fun idPropertyDifference(
+        name: String,
+        manifestProperty: String,
+        commandClass: Class<*>,
+        model: AggregateModel<*>,
+    ): String? {
+        val modelProperty = model.idPropertyOf(commandClass)
+        if (modelProperty != null) {
+            return if (modelProperty == manifestProperty) {
+                null
+            } else {
+                "command $name names the id property $manifestProperty in the Manifest, $modelProperty in the model"
+            }
+        }
+        val known = CommandBodyJson.properties(commandClass) ?: CommandBodyJson.properties(commandClass, WowJson.mapper)
+        return if (known != null && manifestProperty !in known) {
+            "command $name names the id property $manifestProperty in the Manifest, which ${commandClass.name} " +
+                "does not declare"
+        } else {
+            null
+        }
+    }
 
     /**
      * The differences in the former names of [command], named [name], which the model knows as [commandType]: one the

@@ -55,6 +55,7 @@ public final class me/ahoo/wow/kernel/AggregateModelBuilder {
 	public final fun access (Lme/ahoo/wow/api/access/AccessAttribute$Multiple;Lkotlin/jvm/functions/Function1;)V
 	public final fun access (Lme/ahoo/wow/api/access/AccessAttribute$Single;Lkotlin/jvm/functions/Function1;)V
 	public final fun accessRevision (I)V
+	public final fun addAggregateId (Ljava/lang/Class;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
 	public final fun addAggregateId (Ljava/lang/Class;Lkotlin/jvm/functions/Function1;)V
 	public final fun addAlias (Ljava/lang/Class;Ljava/lang/String;)V
 	public final fun addCommitEvolver (Ljava/lang/Class;Ljava/lang/String;ILkotlin/jvm/functions/Function3;)V

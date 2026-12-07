@@ -213,7 +213,7 @@ class InheritedAggregateIdTest {
             .forEach { result.messages.assert().doesNotContain("command $it has") }
         val model = compilation.workingDir.walkTopDown().single { it.name == "StockModel.kt" }.readText()
         val marked = listOf("RecountMarked", "ReserveMarked", "ReleaseMarked", "AuditMarked")
-        marked.forEach { model.assert().contains("aggregateId<sample.$it> { it.`id` }") }
+        marked.forEach { model.assert().contains("aggregateId<sample.$it>(\"id\") { it.`id` }") }
         val fragment = compilation.workingDir.walkTopDown()
             .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
         val manifest = ManifestFragmentFixtures.read(fragment).contexts.single().aggregates.single().commands
@@ -267,7 +267,7 @@ class InheritedAggregateIdTest {
             result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
             result.messages.assert().doesNotContain("command Tally has")
             compilation.workingDir.walkTopDown().single { it.name == "StockModel.kt" }.readText()
-                .assert().contains("aggregateId<sample.Tally> { it.`id` }")
+                .assert().contains("aggregateId<sample.Tally>(\"id\") { it.`id` }")
             val fragment = compilation.workingDir.walkTopDown()
                 .single { it.isFile && it.parentFile.invariantSeparatorsPath.endsWith(Manifest.FRAGMENT_DIRECTORY) }
             ManifestFragmentFixtures.read(
@@ -337,7 +337,7 @@ class InheritedAggregateIdTest {
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         result.messages.assert().doesNotContain("command Count has")
         compilation.workingDir.walkTopDown().single { it.name == "StockModel.kt" }.readText()
-            .assert().contains("aggregateId<sample.Count> { it.`id` }")
+            .assert().contains("aggregateId<sample.Count>(\"id\") { it.`id` }")
     }
 
     @Test

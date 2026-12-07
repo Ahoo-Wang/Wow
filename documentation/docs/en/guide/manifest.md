@@ -25,9 +25,9 @@ A node compares the Manifest it assembled with the aggregate models its modules 
 
 - an aggregate one of them has and the other has not;
 - its ownership and where its id comes from (`@AggregateRoot(ownership, idSource)`);
-- its access attributes (`@Access`), each by its name, the type of its values and whether it holds several;
+- its access attributes (`@Access`), each by its unique name (ignoring case), the type of its values and whether it holds several;
 - its retired events (`@AggregateRoot(retiredEvents)`);
-- its commands, each by its name and former names, how it creates the aggregate, whether it is mounted, whether it is internal (`@InternalCommand`, its class's mark) and whether the model reads the aggregate's id from the body (`@AggregateId`), and its lifecycle commands;
+- its commands, each by its name and former names, how it creates the aggregate, whether it is mounted, whether it is internal (`@InternalCommand`, its class's mark; no system command may be marked internal) and the body's id property (`@AggregateId`, both its presence and its JSON name), and its lifecycle commands;
 - its events, each by its name, revision and former names, both ways.
 
 The edges serve what the Manifest says while the kernel does what the model says: the read side scopes an owner's reads by the Manifest's ownership and compiles access policies over its access attributes, the public port serves the commands the Manifest does not mark internal, while admission holds commands to the model's ownership, access attributes and the class's mark. A Manifest that said `TENANT` where the class says `OWNER` would answer an owner the aggregates of every owner of its tenant, which its commands may not change. Whether an aggregate keeps snapshots is the Manifest's alone, and its state revision the model's alone at run time, so neither is compared.

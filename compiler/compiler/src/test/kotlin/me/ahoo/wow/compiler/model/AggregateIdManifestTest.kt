@@ -118,11 +118,12 @@ class AggregateIdManifestTest {
         )
         result.exitCode.assert().withFailMessage { result.messages }.isEqualTo(KotlinCompilation.ExitCode.OK)
         generated(compilation, "StockModel.kt").assert()
-            .contains("aggregateId<sample.ReserveStock> { it.`productId` }")
-            .contains("aggregateId<sample.OpenStock> { it.`productId` }")
-            .contains("aggregateId<sample.Restock> { it.`productId` }")
-            .contains("aggregateId<sample.Adjust> { it.`productId` }")
-            .contains("aggregateId<sample.Count> { it.`productId` }")
+            .contains("aggregateId<sample.ReserveStock>(\"productId\") { it.`productId` }")
+            .contains("aggregateId<sample.OpenStock>(\"productId\") { it.`productId` }")
+            .contains("aggregateId<sample.Restock>(\"productId\") { it.`productId` }")
+            .contains("aggregateId<sample.Adjust>(\"productId\") { it.`productId` }")
+            .contains("aggregateId<sample.Count>(\"product\") { it.`productId` }")
+            .contains("aggregateId<sample.Tally>(\"product_id\") { it.`productId` }")
             .doesNotContain("aggregateId<sample.Close>")
         val commands = read(fragments(compilation).single()).contexts.single().aggregates.single().commands
             .associateBy { it.name }
