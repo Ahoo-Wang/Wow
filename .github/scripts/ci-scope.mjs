@@ -196,6 +196,15 @@ const RULES = [
     /^documentation\/docs\/(?:en|zh)\/(?:typescript\/view-engine\/[\w-]+\.md$|reference\/typescript\/wow-view-engine\/)/,
     [DOCS, VIEW_ENGINE_DOCS],
   ],
+  // Reference pages that a package's own unit tests pin (#7614):
+  // - wow-client's exactNumbers.test.ts and aggregationNumbers.test.ts read
+  //   json-values.md;
+  // - wow-generator's documentedCli.test.ts reads programmatic-api.md.
+  [/^documentation\/docs\/(?:en|zh)\/reference\/json-values\.md$/, [DOCS, SDK]],
+  [
+    /^documentation\/docs\/(?:en|zh)\/reference\/typescript\/wow-generator\/programmatic-api\.md$/,
+    [DOCS, SDK],
+  ],
   [/^documentation\//, [DOCS]],
   // The framework error table's snapshot (api/manifest, review R2.5-4):
   // wow-client's tests check FrameworkErrorCodes against it
@@ -379,6 +388,14 @@ const UNIT_RULES = [
   ],
   [
     /^compiler\/manifest-tools\/src\/test\/resources\/(?:writer-shapes|query-keywords)\//,
+    () => ['wow-generator'],
+  ],
+  [
+    /^documentation\/docs\/(?:en|zh)\/reference\/json-values\.md$/,
+    () => ['wow-client'],
+  ],
+  [
+    /^documentation\/docs\/(?:en|zh)\/reference\/typescript\/wow-generator\/programmatic-api\.md$/,
     () => ['wow-generator'],
   ],
 ];
