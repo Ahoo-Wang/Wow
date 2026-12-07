@@ -66,21 +66,20 @@ class PostgresReservationStore(
     fun createSchema() = Unit
 
     /**
-     * The table of [type]'s reservations, created with its owner index when this store has not yet made sure of it;
-     * refuses one recorded in another format, or one without a record ([PostgresFormat]).
+     * The table of [type]'s reservations, created with its owner index on [connection] when this store has not yet made
+     * sure of it; refuses one recorded in another format, or one without a record ([PostgresFormat]).
      */
-    private fun tablesOf(type: AggregateType): PostgresReservationTables = created.get(type.toString()) {
-        PostgresReservationTables(type.context, type.name).also { tables ->
-            dataSource.autoCommitted { connection ->
+    private fun tablesOf(connection: Connection, type: AggregateType): PostgresReservationTables =
+        created.get(type.toString()) {
+            PostgresReservationTables(type.context, type.name).also { tables ->
                 PostgresFormat.schema(
                     connection,
                     ddl,
                     listOf(tables.name to PostgresReservationTables.FORMAT),
-                    tables.ddl
+                    tables.ddl,
                 )
             }
         }
-    }
 
     override suspend fun reserve(
         scope: ReservationScope,
@@ -94,7 +93,7 @@ class PostgresReservationStore(
         requireOwnType(scope, owner)
         return jdbc { connection ->
             val now = clock.millis()
-            connection.prepareStatement(tablesOf(scope.type).reserve).use { reserve ->
+            connection.prepareStatement(tablesOf(connection, scope.type).reserve).use { reserve ->
                 var index = reserve.setKey(1, scope, key)
                 index = reserve.setOwner(index, owner)
                 reserve.setLong(index++, now + ttl.inWholeMilliseconds)
@@ -107,15 +106,16 @@ class PostgresReservationStore(
 
     override suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, hold: String): Boolean =
         jdbc { connection ->
+            val tables = tablesOf(connection, scope.type)
             inTransaction(connection) { bound ->
-                val left = bound.prepareStatement(tablesOf(scope.type).abandon).use { abandon ->
+                val left = bound.prepareStatement(tables.abandon).use { abandon ->
                     abandon.setString(1, hold)
                     val index = abandon.setOwner(abandon.setKey(2, scope, key), owner)
                     abandon.setString(index, hold)
                     abandon.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) else null }
                 }
                 if (left == 0) {
-                    bound.prepareStatement(tablesOf(scope.type).abandoned).use { free ->
+                    bound.prepareStatement(tables.abandoned).use { free ->
                         free.setOwner(free.setKey(1, scope, key), owner)
                         free.executeUpdate()
                     }
@@ -132,10 +132,11 @@ class PostgresReservationStore(
     ): ConfirmOutcome {
         requireOwnType(scope, owner)
         return jdbc { connection ->
+            val tables = tablesOf(connection, scope.type)
             // A holder that went away between the upsert and the read is retried: the next upsert takes the key.
             repeat(CONFIRM_ATTEMPTS) {
                 val now = clock.millis()
-                val confirmed = connection.prepareStatement(tablesOf(scope.type).confirm).use { confirm ->
+                val confirmed = connection.prepareStatement(tables.confirm).use { confirm ->
                     val index = confirm.setOwner(confirm.setKey(1, scope, key), owner)
                     confirm.setInt(index, version)
                     confirm.setLong(index + 1, now)
@@ -144,7 +145,7 @@ class PostgresReservationStore(
                 if (confirmed) {
                     return@jdbc ConfirmOutcome.Confirmed
                 }
-                val holder = connection.prepareStatement(tablesOf(scope.type).held).use { held ->
+                val holder = connection.prepareStatement(tables.held).use { held ->
                     held.setKey(1, scope, key)
                     held.executeQuery().use { rows -> if (rows.next()) reservationOf(scope, key, rows) else null }
                 }
@@ -158,14 +159,14 @@ class PostgresReservationStore(
 
     override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean =
         jdbc { connection ->
-            connection.prepareStatement(tablesOf(scope.type).release).use { release ->
+            connection.prepareStatement(tablesOf(connection, scope.type).release).use { release ->
                 release.setInt(release.setOwner(release.setKey(1, scope, key), owner), version)
                 release.executeUpdate() == 1
             }
         }
 
     override suspend fun find(scope: ReservationScope, key: String): Reservation? = jdbc { connection ->
-        connection.prepareStatement(tablesOf(scope.type).find).use { query ->
+        connection.prepareStatement(tablesOf(connection, scope.type).find).use { query ->
             query.setLong(query.setKey(1, scope, key), clock.millis())
             query.executeQuery().use { rows -> if (rows.next()) reservationOf(scope, key, rows) else null }
         }

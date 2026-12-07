@@ -33,8 +33,8 @@ internal class PostgresRemovedTables(
     private val ddl: Ddl,
     /** The store's configured name, which its warning names. */
     private val store: String,
-    /** The tables of an aggregate name, made sure of. */
-    private val tables: (String) -> PostgresSnapshotTables,
+    /** The tables of an aggregate name, made sure of on the held connection. */
+    private val tables: (Connection, String) -> PostgresSnapshotTables,
 ) {
     private val removed = ConcurrentHashMap.newKeySet<String>()
 
@@ -69,17 +69,25 @@ internal class PostgresRemovedTables(
             .also { if (it) removed += aggregateName }
 
     /**
-     * [block] on [aggregateName]'s tables, or [served] when its table was removed under its record: found so before,
-     * or now, by a statement of [block] that missed it.
+     * [block] on [aggregateName]'s tables using one autocommitted connection, or [served] when its table was removed
+     * under its record: found so before (without borrowing a connection), on ensure, or by a statement of [block] that
+     * missed it.
      */
-    inline fun <T> unless(aggregateName: String, served: T, block: (PostgresSnapshotTables) -> T): T {
-        val made = tables(aggregateName)
+    inline fun <T> unless(
+        aggregateName: String,
+        served: T,
+        block: (Connection, PostgresSnapshotTables) -> T,
+    ): T {
         if (aggregateName in removed) return served
-        return try {
-            block(made)
-        } catch (failure: SQLException) {
-            if (failure.sqlState != UNDEFINED_TABLE || !missed(aggregateName)) throw failure
-            served
+        return dataSource.autoCommitted { connection ->
+            val made = tables(connection, aggregateName)
+            if (aggregateName in removed) return@autoCommitted served
+            try {
+                block(connection, made)
+            } catch (failure: SQLException) {
+                if (failure.sqlState != UNDEFINED_TABLE || !missed(connection, aggregateName)) throw failure
+                served
+            }
         }
     }
 }

@@ -117,7 +117,7 @@ class WebhookNotifier(
         }
     }
 
-    override fun toString(): String = "WebhookNotifier($format, $uri)"
+    override fun toString(): String = "WebhookNotifier($format, ${targetOf(uri)})"
 
     /**
      * The shape of the message posted.
@@ -158,6 +158,12 @@ class WebhookNotifier(
                     else -> append(char)
                 }
             }
+        }
+
+        /** Scheme, host and explicit port of [uri] alone, leaving out user info, path, query and fragment (#8058). */
+        private fun targetOf(uri: URI): String {
+            val host = uri.host ?: return uri.scheme
+            return if (uri.port == -1) "${uri.scheme}://$host" else "${uri.scheme}://$host:${uri.port}"
         }
 
         private const val LINE_SEPARATOR = '\u2028'

@@ -234,7 +234,8 @@ internal class PostgresLogGroupAppender(
         sending: () -> Unit,
     ): List<AppendOutcome> {
         val across = parts.distinct().size > 1
-        val tablesOf = group.map { catalog.tableOf(connection, it.stream.ref.type) }
+        val byType = group.map { it.stream.ref.type }.distinct().associateWith { catalog.tableOf(connection, it) }
+        val tablesOf = group.map { byType.getValue(it.stream.ref.type) }
         // Sorted: every group takes its tables' request keys in one order ([PostgresEventLogTables.appendGroup]).
         val tables = tablesOf.distinctBy { it.base }.sortedBy { it.base }
         val branches = tablesOf.map { table -> tables.indexOf(table) }

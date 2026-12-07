@@ -55,9 +55,9 @@ import tools.jackson.databind.util.Converter
  * does not read, which a node of a release that lacks it would refuse as a property its command does not have. Wow
  * writes a command's body from its object through [tree], [text] and [bytes]: the cluster codec's wire, the ledger's
  * records and the Kotlin client's bodies. A schedule's stored command holds what its class reads, each value as Wow's
- * JSON writes it, and never a write-only value ([stored]); a message about a command (a decide function's misuse, the
- * test DSL's differences) writes it with Wow's JSON, which leaves its write-only values out. The test DSL compares
- * commands as written here.
+ * JSON writes it, and never a write-only value ([stored]); the test DSL's differences write a command with Wow's JSON,
+ * which leaves its write-only values out, while a decide function's misuse names differing paths only. The test DSL
+ * compares commands as written here.
  *
  * - Every property the class reads is written, a write-only one (`@JsonProperty(access = WRITE_ONLY)`) included, which
  *   Wow's JSON leaves out of everything else it writes; a Kotlin `private val` so marked is written from its field. A

@@ -16,9 +16,9 @@ package me.ahoo.wow.spi.json
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
- * How a text Wow writes shows a command's body, when the text has to show it: a decide function's call that differs
- * from an earlier attempt's, a job instance a node brought in line, a failing check of the test DSL. Everywhere else a
- * text names a command by its type alone, and a `toString` never prints a body.
+ * How a text Wow writes shows a command's body, when the text has to show it: a job instance a node brought in line,
+ * or a failing check of the test DSL. Everywhere else a text names a command by its type (and differing field paths,
+ * for a decide function's changed call) alone, and a `toString` never prints a body.
  */
 @InternalWowApi
 object CommandTexts {

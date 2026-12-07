@@ -75,7 +75,9 @@ import java.util.concurrent.ConcurrentHashMap
  * A schedule's event, `wow.schedule.ScheduleSet`, holds the body of the command it will send: that `command` is masked
  * as a body of its command type (`commandType`, `context.aggregate.Command`) is, by its schema in [manifest] or, for a
  * command of another context, in one of [peers], the contracts of the contexts the node sends commands to: the first
- * that names the type and holds its schema in its `$defs`. A command whose type none of them names with its schema (a
+ * that names the type and holds its schema in its `$defs`. A `DISPLAY` reveal covers only the revealing context's own
+ * commands (from [manifest] with the same context): a command of another context keeps its `DISPLAY` masks on both
+ * reads and published streams. A command whose type none of them names with its schema (a
  * contract may list a command without its definition), or that names no type, or that is not an object, is masked
  * whole, `null`, as an event the Manifest does not know is: the node cannot tell what in it is sensitive. So is one
  * whose schema the first of them that names the type holds and the node cannot compile (a removal below a union, a
@@ -177,16 +179,20 @@ class PayloadMasks(
         }
 
     /**
-     * The masked fields of what [body], the body of an event named [name], holds beside the event's own properties, by
-     * their paths within the body: a schedule's command (`command.<path>`), by its command type's schema, as [event]
-     * and [eventMaskOf] mask it. None for any other event, nor for a command masked whole (one whose schema the node
-     * does not hold, or of Wow's own types): nothing of it is answered, so the audit lists none of its fields.
+     * The masked fields of what [body], the body of an event of [type] named [name], holds beside the event's own
+     * properties, by their paths within the body: a schedule's command (`command.<path>`), by its command type's
+     * schema, as [event] and [eventMaskOf] mask it. A command of another context never reveals `DISPLAY` values under
+     * [type]'s reveal, so its `display` list is empty. None for any other event, nor for a command masked whole (one
+     * whose schema the node does not hold, or of Wow's own types): nothing of it is answered, so the audit lists none
+     * of its fields.
      */
-    internal fun heldFields(name: String, body: JsonNode): MaskedPaths {
+    internal fun heldFields(type: AggregateType, name: String, body: JsonNode): MaskedPaths {
         if (name != Schedules.SCHEDULE_SET) return MaskedPaths.NONE
         val schema = body.get(COMMAND_TYPE)?.takeIf { it.isString }?.stringValue()?.let(::commandSchema)
         if (schema == null || body.get(COMMAND)?.isObject != true) return MaskedPaths.NONE
-        return fieldsOf(SchemaKey(schema.context, schema.ref, schema.source)).under(COMMAND)
+        val fields = fieldsOf(SchemaKey(schema.context, schema.ref, schema.source))
+        val scoped = if (schema.ownOf(type.context)) fields else MaskedPaths(fields.masked, emptyList())
+        return scoped.under(COMMAND)
     }
 
     /** The masked fields of [key]'s schema, by their paths within the payload it describes. */
@@ -213,7 +219,7 @@ class PayloadMasks(
         revealsDisplay: Boolean = false,
     ): JsonNode {
         if (name == Schedules.SCHEDULE_SET) {
-            return scheduled(body, revealsDisplay)
+            return scheduled(type.context, body, revealsDisplay)
         }
         if (name in FRAMEWORK_EVENTS) {
             return body
@@ -230,7 +236,7 @@ class PayloadMasks(
      */
     override fun eventMaskOf(type: AggregateType, event: String, revealsDisplay: Boolean): ((JsonNode) -> JsonNode?)? {
         if (event == Schedules.SCHEDULE_SET) {
-            return { body -> scheduledWritten(body, revealsDisplay) }
+            return { body -> scheduledWritten(type.context, body, revealsDisplay) }
         }
         if (event in FRAMEWORK_EVENTS) {
             return null
@@ -240,11 +246,11 @@ class PayloadMasks(
     }
 
     /**
-     * [body], a schedule's event, with the command it holds masked as a body of its command type, answering only what
-     * that schema describes; masked in place. A read and a writer alike ([scheduledWritten]): the command is another
-     * node's serialisation.
+     * [body], a schedule's event of [context], with the command it holds masked as a body of its command type,
+     * answering only what that schema describes; masked in place. A reveal covers only [context]'s own commands. A read
+     * and a writer alike ([scheduledWritten]): the command is another node's serialisation.
      */
-    private fun scheduled(body: JsonNode, revealsDisplay: Boolean): JsonNode {
+    private fun scheduled(context: String, body: JsonNode, revealsDisplay: Boolean): JsonNode {
         val event = body as? ObjectNode ?: return unknown(body)
         val command = event.get(COMMAND) ?: return event
         val schema = commandSchemaOf(event)
@@ -252,12 +258,13 @@ class PayloadMasks(
             event.set(COMMAND, unknown(command))
             return event
         }
-        event.set(COMMAND, mask(MaskKey(schema.context, schema.ref, revealsDisplay, schema.source), command))
+        val reveals = revealsDisplay && schema.ownOf(context)
+        event.set(COMMAND, mask(MaskKey(schema.context, schema.ref, reveals, schema.source), command))
         return event
     }
 
     /** [body] masked as [scheduled] masks it, for a writer: null when that changed nothing ([written]). */
-    private fun scheduledWritten(body: JsonNode, revealsDisplay: Boolean): JsonNode? {
+    private fun scheduledWritten(context: String, body: JsonNode, revealsDisplay: Boolean): JsonNode? {
         val event = body as? ObjectNode ?: return WHOLE(body)
         val command = event.get(COMMAND) ?: return null
         val schema = commandSchemaOf(event)
@@ -266,7 +273,8 @@ class PayloadMasks(
             event.set(COMMAND, WHOLE(command))
             return event
         }
-        val masker = masker(MaskKey(schema.context, schema.ref, revealsDisplay, schema.source, writer = true))
+        val reveals = revealsDisplay && schema.ownOf(context)
+        val masker = masker(MaskKey(schema.context, schema.ref, reveals, schema.source, writer = true))
         event.set(COMMAND, written(masker ?: return null, command) ?: return null)
         return event
     }
@@ -411,7 +419,10 @@ class PayloadMasks(
     private data class SchemaKey(val context: String, val schema: String, val source: Int = 0)
 
     /** A command type's schema [ref] in [context], declared by the Manifest [source] of [manifests]. */
-    private data class CommandSchema(val context: String, val ref: String, val source: Int)
+    private data class CommandSchema(val context: String, val ref: String, val source: Int) {
+        /** Whether this command belongs to the revealing [revealingContext] itself (in this node's own Manifest). */
+        fun ownOf(revealingContext: String): Boolean = source == 0 && context == revealingContext
+    }
 
     private data class EventKey(val type: AggregateType, val name: String)
 
