@@ -26,8 +26,12 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
+import me.ahoo.wow.query.schema.QuerySchemaConflictException
+import me.ahoo.wow.query.schema.QueryValueSchema
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.JsonNode
 
 /**
@@ -167,6 +171,45 @@ class DeclaredOnlyTest {
         checkNotNull(extras.additionalProperties).kind.assert().isEqualTo(QueryValueKind.UNKNOWN)
         checkNotNull(state.properties["attrs"]?.additionalProperties).kind.assert().isEqualTo(QueryValueKind.UNKNOWN)
         schema.field(QueryField("state.extras.code")).assert().isNotNull()
+    }
+
+    @Test
+    fun `a write-only property beneath an unqueried property inside a union is refused as undecided`() {
+        val string = QueryValueSchema(kind = QueryValueKind.SCALAR, valueTypes = setOf(QueryValueType.STRING))
+        val innerWithRemoval = QueryValueSchema(
+            kind = QueryValueKind.OBJECT,
+            valueTypes = setOf(QueryValueType.OBJECT),
+            properties = mapOf("label" to string),
+            declaredNames = setOf("label", "pin"),
+            removedNames = setOf("pin"),
+        )
+        val withUnqueriedRemoval = QueryValueSchema(
+            kind = QueryValueKind.OBJECT,
+            valueTypes = setOf(QueryValueType.OBJECT),
+            declaredNames = setOf("card.details"),
+            unqueried = mapOf("card.details" to innerWithRemoval),
+        )
+        val plainAlternative = QueryValueSchema(
+            kind = QueryValueKind.OBJECT,
+            valueTypes = setOf(QueryValueType.OBJECT),
+            properties = mapOf("note" to string),
+            declaredNames = setOf("note"),
+        )
+        val union = QueryValueSchema(
+            kind = QueryValueKind.UNION,
+            alternatives = listOf(withUnqueriedRemoval, plainAlternative),
+        )
+        val root = QueryValueSchema(
+            kind = QueryValueKind.OBJECT,
+            valueTypes = setOf(QueryValueType.OBJECT),
+            properties = mapOf("payment" to union),
+            declaredNames = setOf("payment"),
+        )
+        assertThrows<QuerySchemaConflictException> { DeclaredOnly.requireDecided(root) }.message
+            .assert().contains("write-only", "card.details.pin")
+        assertThrows<QuerySchemaConflictException> {
+            DeclaredOnly.of(root, prunes = true, payload = "payment", revealsDisplay = false, DeclaredOnly.Told())
+        }.message.assert().contains("write-only", "card.details.pin")
     }
 
     private fun Manifest.withState(schema: String) = Manifest(

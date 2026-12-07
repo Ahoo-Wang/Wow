@@ -460,7 +460,8 @@ internal class DeclaredOnly private constructor(
 
         /** The first name [schema] removes, at or below it, by its path within it (`card.number`); null for none. */
         private fun removalIn(schema: QueryValueSchema): String? = schema.removedNames.firstOrNull()
-            ?: schema.properties.entries.firstNotNullOfOrNull { (name, value) -> removalIn(value)?.let { "$name.$it" } }
+            ?: (schema.properties + schema.unqueried).entries
+                .firstNotNullOfOrNull { (name, value) -> removalIn(value)?.let { "$name.$it" } }
             ?: listOfNotNull(schema.items, schema.additionalProperties).firstNotNullOfOrNull(::removalIn)
             ?: schema.alternatives.firstNotNullOfOrNull(::removalIn)
     }
