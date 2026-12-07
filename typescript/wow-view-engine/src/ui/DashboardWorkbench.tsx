@@ -423,6 +423,7 @@ function DashboardWorkbenchBody({
           >
             <SurfaceAnnouncer say={voice.say}>
               <DashboardBoard
+                key={board?.id}
                 engine={engine}
                 dashboard={dashboard}
                 commands={workbench.commands}

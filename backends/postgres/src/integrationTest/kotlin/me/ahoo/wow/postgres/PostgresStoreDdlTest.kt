@@ -30,6 +30,8 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.timer.Timer
+import me.ahoo.wow.spi.timer.TimerChange
+import me.ahoo.wow.spi.timer.TimerStatus
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -123,6 +125,88 @@ class PostgresStoreDdlTest {
         assertThrows<SQLException> { runBlocking { timers.find(owner, "k") } }.sqlState.assert().isEqualTo("42P01")
         records(PostgresTimerTables.REGISTRY, context).assert().isEmpty()
     }
+
+    @Test
+    fun `none keeps due and parked working after a missing timer type fails and picks it up once created`(): Unit =
+        runBlocking {
+            val context = PostgresFixture.newContext("ddl")
+            val orderOwner = AggregateType(context, "order").ref("tenant", "o-1")
+            val cartOwner = AggregateType(context, "cart").ref("tenant", "c-1")
+            val setup = PostgresTimerStore(dataSource, context).also { it.createSchema() }
+            setup.put(timer(orderOwner, "due-1")).assert().isTrue()
+            setup.put(timer(orderOwner, "parked-1")).assert().isTrue()
+            val toPark = checkNotNull(setup.find(orderOwner, "parked-1"))
+            setup.settle(listOf(TimerChange(toPark, toPark.copyWith(status = TimerStatus.PARKED))))
+                .assert().containsExactly(true)
+
+            val counted = CountedDataSource(dataSource)
+            val timers = PostgresTimerStore(counted.dataSource, context, ddl = Ddl.NONE).also { it.createSchema() }
+            assertThrows<SQLException> { runBlocking { timers.find(cartOwner, "k") } }
+                .sqlState.assert().isEqualTo("42P01")
+
+            timers.due(setOf(partitionOf(orderOwner)), until = Long.MAX_VALUE, perPartition = 10).map { it.key }
+                .assert().containsExactly("due-1")
+            timers.parked(orderOwner).map { it.key }.assert().containsExactly("parked-1")
+
+            // Steady state on an existing table checks the catalog once and never again.
+            timers.find(orderOwner, "due-1").assert().isNotNull()
+            val warmOrder = counted.begin()
+            timers.find(orderOwner, "due-1").assert().isNotNull()
+            counted.since(warmOrder).count { "to_regclass" in it }.assert().isZero()
+
+            // Once an operator creates cart's table without a registry record, its next use records and caches it.
+            PostgresTimerStore(dataSource, context).also { it.createSchema() }.put(timer(cartOwner, "seed"))
+            deleteRecords(PostgresTimerTables.REGISTRY, context)
+            timers.put(timer(cartOwner, "c-1")).assert().isTrue()
+            records(PostgresTimerTables.REGISTRY, context).assert().containsExactly("cart")
+            val warmCart = counted.begin()
+            timers.find(cartOwner, "c-1").assert().isNotNull()
+            counted.since(warmCart).count { "to_regclass" in it }.assert().isZero()
+            timers.due(setOf(partitionOf(cartOwner)), until = Long.MAX_VALUE, perPartition = 10).map { it.key }
+                .assert().contains("seed", "c-1")
+        }
+
+    @Test
+    fun `none leaves log reads empty after createTable on a missing log table and records it once created`(): Unit =
+        runBlocking {
+            val context = PostgresFixture.newContext("ddl")
+            val orderRef = AggregateType(context, "order").ref("tenant", "o-1")
+            val cartRef = AggregateType(context, "cart").ref("tenant", "c-1")
+            PostgresFixture.log(PARTITIONS, context, aggregates = listOf("order"))
+
+            val counted = CountedDataSource(dataSource)
+            val log = PostgresEventLog(
+                counted.dataSource,
+                context,
+                PARTITIONS,
+                options = PostgresEventLogOptions(ddl = Ddl.NONE),
+            ).also { it.createSchema() }
+
+            log.createTable("cart")
+            log.holds(cartRef.type).assert().isFalse()
+            log.aggregates(cartRef.type, after = null, limit = 10).refs.assert().isEmpty()
+
+            // Steady state on an existing log table checks the catalog once and never again.
+            log.append(stream(orderRef)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            val warmOrder = counted.begin()
+            log.append(stream(orderRef.type.ref("tenant", "o-2")))
+                .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            counted.since(warmOrder).count { "to_regclass" in it }.assert().isZero()
+
+            // Once an operator creates cart's table without a registry record, its next use records and caches it.
+            PostgresEventLog(dataSource, context, PARTITIONS).createTable("cart")
+            deleteRecords(PostgresEventLogTables.REGISTRY, context, aggregate = "cart")
+            val cartStream = stream(cartRef)
+            log.append(cartStream).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            records(PostgresEventLogTables.REGISTRY, context).assert().containsExactly("cart", "order")
+            val warmCart = counted.begin()
+            log.append(stream(cartRef.type.ref("tenant", "c-2")))
+                .assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            counted.since(warmCart).count { "to_regclass" in it }.assert().isZero()
+            val partition = Partitioner.partitionOf(cartStream.ref, PARTITIONS)
+            withTimeout(TAIL_TIMEOUT_MS) { log.tail(partition).first { it.stream.ref == cartStream.ref } }
+                .stream.ref.assert().isEqualTo(cartStream.ref)
+        }
 
     @Test
     fun `none records a log table its schema's owner created without its record, and the tail reads its entries`() =
@@ -284,11 +368,17 @@ class PostgresStoreDdlTest {
         }
     }
 
-    /** Deletes [context]'s records from [registry], as a schema-only copy of the database leaves the registry. */
-    private fun deleteRecords(registry: String, context: String) {
+    /** Deletes [context]'s records (or [aggregate]'s alone) from [registry]. */
+    private fun deleteRecords(registry: String, context: String, aggregate: String? = null) {
+        val sql = if (aggregate == null) {
+            "DELETE FROM $registry WHERE context = ?"
+        } else {
+            "DELETE FROM $registry WHERE context = ? AND aggregate = ?"
+        }
         dataSource.connection.use { connection ->
-            connection.prepareStatement("DELETE FROM $registry WHERE context = ?").use {
+            connection.prepareStatement(sql).use {
                 it.setString(1, context)
+                if (aggregate != null) it.setString(2, aggregate)
                 it.executeUpdate().assert().isPositive()
             }
         }

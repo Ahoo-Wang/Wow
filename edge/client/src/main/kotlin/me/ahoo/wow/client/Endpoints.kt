@@ -76,15 +76,57 @@ fun interface EndpointResolver {
         }
 
         /**
-         * [urls], each checked `http` or `https`; one that is not fails naming its context, [what] it is and the host's
-         * key of it, `wow.peers.<context>.<key>`, never the URL, which may hold a credential (#7640).
+         * [urls], each checked `http` or `https` and stripped of any user info ([withoutUserInfo]); one that is not
+         * fails naming its context, [what] it is and the host's key of it, `wow.peers.<context>.<key>`, never the URL,
+         * which may hold a credential (#7640, #8058).
          */
         private fun checked(urls: Map<String, URI>, what: String, key: String): Map<String, URI> =
-            urls.onEach { (context, uri) ->
+            urls.mapValues { (context, uri) ->
                 require(uri.scheme == "http" || uri.scheme == "https") {
                     "The $what of context $context (wow.peers.$context.$key) is not an http or https URL; it is not " +
                         "shown, as a URL may hold a credential."
                 }
+                withoutUserInfo(uri)
             }
     }
 }
+
+/**
+ * [uri] without any user info in its authority: the JDK HTTP client ignores user info, so requests on the wire are
+ * unchanged while runtime logs, observed events and `toString` never carry credentials written into a peer URL (#8058).
+ * Inspects [URI.getRawAuthority] for `@` rather than [URI.getRawUserInfo] alone, because a registry-style authority
+ * (such as a host with an underscore) leaves `rawUserInfo` null while keeping `user:pass@` in `rawAuthority`.
+ */
+internal fun withoutUserInfo(uri: URI): URI {
+    val authority = uri.rawAuthority ?: return uri
+    if ('@' !in authority) return uri
+    val stripped = buildString {
+        uri.scheme?.let { append(it).append(':') }
+        append("//").append(authority.substringAfterLast('@'))
+        uri.rawPath?.let(::append)
+        uri.rawQuery?.let { append('?').append(it) }
+        uri.rawFragment?.let { append('#').append(it) }
+    }
+    return URI.create(stripped)
+}
+
+/**
+ * [target], a peer base URL as text, without any user info, query or fragment: what runtime logs, observed events and
+ * [PeerList.toString] may print without exposing a credential (#8058).
+ */
+internal fun shownTarget(target: String): String {
+    val stripped = target.substringBefore('?').substringBefore('#')
+    val schemeEnd = stripped.indexOf("://")
+    if (schemeEnd < 0) return stripped
+    val authorityStart = schemeEnd + SCHEME_SEPARATOR_LENGTH
+    val pathStart = stripped.indexOf('/', authorityStart)
+    val authorityEnd = if (pathStart < 0) stripped.length else pathStart
+    val at = stripped.lastIndexOf('@', authorityEnd - 1)
+    return if (at < authorityStart) {
+        stripped
+    } else {
+        stripped.substring(0, authorityStart) + stripped.substring(at + 1)
+    }
+}
+
+private const val SCHEME_SEPARATOR_LENGTH = 3

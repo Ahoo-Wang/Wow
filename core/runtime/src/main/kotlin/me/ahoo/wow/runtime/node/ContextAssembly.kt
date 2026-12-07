@@ -191,7 +191,7 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
         val progress = progressOf(group, groups)
         val skips = skipsOf(context, parts)
         val maintenance = maintenanceOf(snaps, group, backends, progress, skips(REWRITE))
-        val stamping = stampingOf(context, models, kernel, parts, group.name, backends, maintenance, skips(WALK))
+        val stamping = stampingOf(context, models, kernel, parts, progress, backends, maintenance, skips(WALK))
         val builtIns = snapshots.map { it.subscription } + stamping.subscription +
             listOfNotNull(maintenance?.rebuildSubscription, reservations?.subscription)
         val logGroups = groups.mapIndexed { index, part ->
@@ -266,30 +266,29 @@ internal class ContextAssembly(private val wiring: NodeWiring) {
     }
 
     /**
-     * The built-in subscription `wow.access` of [context] and the context's access walks, in the lease [group]: each
-     * type's history is stamped and walked on its log group's own log ([parts], before the hand-over wraps it), when
-     * that log keeps stamps and walks; the walks rewrite the snapshots through the context's [maintenance], read the
-     * histories under the node's replay gate and give way to its log stores' write pressure, and park the aggregates
-     * they cannot read with [skips].
+     * The built-in subscription `wow.access` of [context] and the context's access walks, in [progress]'s lease group:
+     * each type's history is stamped and walked on its log group's own log ([parts], before the hand-over wraps it),
+     * when that log keeps stamps and walks; the walks wait for [progress]'s writer checkpoints, rewrite snapshots
+     * through [maintenance], read under the replay gate, give way to write pressure, and park failures with [skips].
      */
     private fun stampingOf(
         context: String,
         models: List<AggregateModel<*>>,
         kernel: Kernel,
         parts: List<GroupParts>,
-        group: String,
+        progress: List<LogProgress>,
         backends: ContextBackends,
         maintenance: SnapshotMaintenance?,
         skips: MaintenanceSkips,
     ): AccessStamping {
         val logs = parts.flatMap { part -> part.types.map { it to part.log } }.toMap()
-        val snapshots = maintenance?.let(::MaintainedSnapshots) ?: AccessSnapshots.NONE
+        val progressByType = parts.zip(progress).flatMap { (part, p) -> part.types.map { it to p } }.toMap()
         val walking = AccessWalking(
-            context, group, node, models, kernel, logs::get, backends.leases, options.access, snapshots, { address },
-            observer, wiring.replayGate, skips = skips,
+            context, progress.first().group, node, models, kernel, logs::get, backends.leases, options.access,
+            maintenance?.let(::MaintainedSnapshots) ?: AccessSnapshots.NONE, { address }, observer, wiring.replayGate,
+            skips = skips, progressOf = progressByType::get,
         )
-        // Before any lifecycle starts, so before a store is created: a store created from now on records its walk.
-        walking.serve()
+        walking.serve() // Before any lifecycle starts, so a store created from now on records its walk.
         return AccessStamping(context, models, kernel, { logs[it] as? AccessStamps }, options.access, walking, observer)
     }
 

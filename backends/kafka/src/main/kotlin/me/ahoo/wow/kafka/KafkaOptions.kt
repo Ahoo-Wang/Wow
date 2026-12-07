@@ -97,7 +97,7 @@ class KafkaOptions(
     override fun hashCode(): Int = valueFields().hashCode()
 
     override fun toString(): String =
-        "KafkaOptions(bootstrapServers=$bootstrapServers, properties=$properties, pollTimeout=$pollTimeout, " +
+        "KafkaOptions(bootstrapServers=$bootstrapServers, properties=${properties.keys}, pollTimeout=$pollTimeout, " +
             "metadataMaxAge=$metadataMaxAge)"
 
     private fun valueFields(): List<Any?> = listOf(bootstrapServers, properties, pollTimeout, metadataMaxAge)

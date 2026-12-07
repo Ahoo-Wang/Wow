@@ -65,10 +65,13 @@ export function useHeldCreate(
   });
   const [heldId, setHeldId] = useState<string | null>(null);
   // Set while rendering, the way React has a prop's change adjust state.
+  // Clearing on close too (`open === null`) stops a closed dialog from
+  // calling `letGo` in the background if another entrance settles board A's
+  // write later (#8178).
   const [asked, setAsked] = useState(open);
   if (asked !== open) {
     setAsked(open);
-    if (open !== null) setHeldId(null);
+    setHeldId(null);
   }
   const saidSaved = useRef<() => void>(() => {});
   const writes = usePendingWrites(engine);

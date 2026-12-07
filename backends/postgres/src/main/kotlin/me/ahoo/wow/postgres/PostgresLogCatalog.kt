@@ -16,7 +16,6 @@ package me.ahoo.wow.postgres
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.access.AccessWalk
-import me.ahoo.wow.spi.schema.EnsuredOnce
 import org.postgresql.util.PSQLException
 import java.sql.Connection
 import java.sql.SQLException
@@ -38,7 +37,7 @@ internal class PostgresLogCatalog(
     private val tables: PostgresEventLogTables,
 ) {
     /** The aggregate tables whose creation and registration this log has made sure of. */
-    private val ensured = EnsuredOnce<String, AggregateLogTable>()
+    private val ensured = PostgresEnsuredTables<String, AggregateLogTable>()
 
     /** Resolved non-default unique constraint names of this log's tables: `(table.base, constraint) -> key kind`. */
     private val uniqueKeys = ConcurrentHashMap<Pair<String, String>, LogUniqueKey>()
@@ -107,7 +106,8 @@ internal class PostgresLogCatalog(
 
     /** The table of [aggregate], created and registered when this log has not yet made sure it is. */
     fun tableOf(connection: Connection, aggregate: String): AggregateLogTable =
-        ensured.get(aggregate) { ensure(connection, tables.aggregate(aggregate)) }
+        ensured.getIfPresent(aggregate) { ensure(connection, tables.aggregate(aggregate)) }
+            ?: tables.aggregate(aggregate)
 
     fun tableOf(connection: Connection, type: AggregateType): AggregateLogTable {
         require(type.context == context) { "$type is not in context $context." }
@@ -142,19 +142,18 @@ internal class PostgresLogCatalog(
      * Claims [table]'s format, creates it and records it in the registry, in one transaction under an advisory lock,
      * so that nodes creating tables at once neither race the format record nor two aggregates take one table name.
      * A [ddl] that creates nothing still records an existing table ([ensureRecord]): the tails find a table only there.
+     * Returns `null` when [ddl] creates nothing and [table] does not exist, so [ensured] never caches it.
      */
-    private fun ensure(connection: Connection, table: AggregateLogTable): AggregateLogTable = table.also {
+    private fun ensure(connection: Connection, table: AggregateLogTable): AggregateLogTable? {
         PostgresFormat.schema(
             connection,
             ddl,
             listOf(table.base to PostgresEventLogTables.FORMAT),
-            listOf(table.ddl())
+            listOf(table.ddl()),
         ) {
             record(connection, table)
         }
-        if (!ddl.creates) {
-            ensureRecord(connection, table)
-        }
+        return if (!ddl.creates && !ensureRecord(connection, table)) null else table
     }
 
     /**
@@ -193,12 +192,12 @@ internal class PostgresLogCatalog(
      * it, where a record would fail every tail of the context. A record that cannot be written is refused, naming it,
      * rather than leaving the table's entries to no tail; a transient failure is thrown as it is.
      */
-    private fun ensureRecord(connection: Connection, table: AggregateLogTable) {
-        if (!PostgresSchema.exists(connection, table.log)) return
+    private fun ensureRecord(connection: Connection, table: AggregateLogTable): Boolean {
+        if (!PostgresSchema.exists(connection, table.log)) return false
         val holder = holderOf(connection, table)
         if (holder != null) {
             checkHeld(table, holder)
-            return
+            return true
         }
         try {
             record(connection, table)
@@ -212,6 +211,7 @@ internal class PostgresLogCatalog(
                 failure,
             )
         }
+        return true
     }
 
     /** Who holds [table]'s name in the registry, context and aggregate; null when no record has it. */
@@ -264,6 +264,13 @@ internal class PostgresLogCatalog(
     fun forget(aggregate: String, table: AggregateLogTable) {
         ensured.forget(aggregate, table)
         uniqueKeys.keys.removeIf { it.first == table.base }
+    }
+
+    /** Forgets any ensured table of [aggregate] without re-ensuring it. */
+    fun forget(aggregate: String) {
+        ensured.forget(aggregate)
+        val base = tables.aggregate(aggregate).base
+        uniqueKeys.keys.removeIf { it.first == base }
     }
 
     internal companion object {

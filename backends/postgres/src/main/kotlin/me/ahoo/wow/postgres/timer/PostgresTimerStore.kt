@@ -22,6 +22,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.postgres.PostgresEnsuredTables
 import me.ahoo.wow.postgres.PostgresFailures
 import me.ahoo.wow.postgres.PostgresFormat
 import me.ahoo.wow.postgres.PostgresSchema
@@ -31,7 +32,6 @@ import me.ahoo.wow.postgres.jdbc
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.schema.EnsuredOnce
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerChange
 import me.ahoo.wow.spi.timer.TimerStatus
@@ -74,7 +74,7 @@ class PostgresTimerStore(
     private val ownerContext = context
 
     /** The timer tables whose creation and registration this store has made sure of. */
-    private val ensured = EnsuredOnce<String, AggregateTimerTable>()
+    private val ensured = PostgresEnsuredTables<String, AggregateTimerTable>()
 
     /** The timer tables of the context, as of the last read of the registry. */
     @Volatile
@@ -96,7 +96,9 @@ class PostgresTimerStore(
                 tables.ddl(),
             )
             if (ddl.checks) {
-                register(connection).forEach { listed -> ensured.get(listed.aggregate) { ensure(connection, listed) } }
+                register(connection).forEach { listed ->
+                    ensured.getIfPresent(listed.aggregate) { ensure(connection, listed) }
+                }
             }
         }
     }
@@ -104,22 +106,21 @@ class PostgresTimerStore(
     /** The table of [type]'s timers, created and registered when this store has not yet made sure it is. */
     private fun tableOf(connection: Connection, type: AggregateType): AggregateTimerTable {
         require(type.context == ownerContext) { "$type keeps its timers in its own context, not $ownerContext." }
-        return ensured.get(type.name) { ensure(connection, tables.aggregate(type.name)) }
+        return ensured.getIfPresent(type.name) { ensure(connection, tables.aggregate(type.name)) }
+            ?: tables.aggregate(type.name)
     }
 
     /**
      * Claims [table]'s format, creates it and records it in the registry under the format's advisory lock, so that
      * nodes creating tables at once neither race the format record nor two aggregates take one table name.
      * A [ddl] that creates nothing still records an existing table ([ensureRecord]): the due read finds a table only
-     * there.
+     * there. Returns `null` when [ddl] creates nothing and [table] does not exist, so [ensured] never caches it.
      */
-    private fun ensure(connection: Connection, table: AggregateTimerTable): AggregateTimerTable = table.also {
+    private fun ensure(connection: Connection, table: AggregateTimerTable): AggregateTimerTable? {
         PostgresFormat.schema(connection, ddl, listOf(table.base to PostgresTimerTables.FORMAT), table.ddl()) {
             record(connection, table)
         }
-        if (!ddl.creates) {
-            ensureRecord(connection, table)
-        }
+        return if (!ddl.creates && !ensureRecord(connection, table)) null else table
     }
 
     /**
@@ -156,12 +157,12 @@ class PostgresTimerStore(
      * it, where a record would fail every due read of the context. A record that cannot be written is refused, naming
      * it, rather than leaving the table's timers to no due read; a transient failure is thrown as it is.
      */
-    private fun ensureRecord(connection: Connection, table: AggregateTimerTable) {
-        if (!PostgresSchema.exists(connection, table.table)) return
+    private fun ensureRecord(connection: Connection, table: AggregateTimerTable): Boolean {
+        if (!PostgresSchema.exists(connection, table.table)) return false
         val holder = holderOf(connection, table)
         if (holder != null) {
             checkHeld(table, holder)
-            return
+            return true
         }
         try {
             record(connection, table)
@@ -175,6 +176,7 @@ class PostgresTimerStore(
                 failure,
             )
         }
+        return true
     }
 
     /** Who holds [table]'s name in the registry, context and aggregate; null when no record has it. */

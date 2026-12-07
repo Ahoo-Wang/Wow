@@ -108,6 +108,24 @@ class NodeIdentityTest {
         }
     }
 
+    @Test
+    fun `an internal host beside a configured address should allow valid bind hosts and refuse credentials`() {
+        listOf("0.0.0.0", "::", "127.0.0.1", "::1", "internal.local").forEach { bindHost ->
+            val resolved = identity(host = bindHost, address = "node:9191")
+            resolved.address.assert().isEqualTo("node:9191")
+            resolved.bindHost.assert().isEqualTo(bindHost)
+        }
+        val secret = "s3cret"
+        listOf("admin:$secret@node", "node/path?token=$secret", "node#$secret").forEach { invalid ->
+            val failure = assertThrows<WowConfigurationException> {
+                identity(host = invalid, address = "node:9191")
+            }
+            failure.key.assert().isEqualTo("wow.internal.host")
+            failure.value.assert().isNull()
+            failure.reason.assert().doesNotContain(secret)
+        }
+    }
+
     private fun named(service: String?, application: String?): NodeIdentity = NodeIdentity.of(
         WowProperties().apply {
             this.service = service

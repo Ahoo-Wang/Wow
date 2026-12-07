@@ -33,6 +33,7 @@ internal object SchemaShapes {
     const val ADDITIONAL_PROPERTIES = "additionalProperties"
     const val INTEGER = "integer"
     const val NUMBER = "number"
+    const val OBJECT = "object"
     const val FORMAT = "format"
     const val ANY_OF = "anyOf"
     const val ALL_OF = "allOf"
@@ -186,4 +187,79 @@ internal object SchemaShapes {
     /** The `x-wow-alias` paths of a property schema, as written on the property (beside a `$ref` too). */
     fun aliases(schema: Any?): List<String> =
         ((schema as? Map<*, *>)?.get(QueryKeywords.ALIAS_KEYWORD) as List<*>?).orEmpty().map { it.toString() }
+
+    /**
+     * The values each property [schema] requires is held to, by its `const` or its `enum`, read across [schema] and
+     * every resolved `allOf` member (including `$ref`s and merged `$ref` sibling property `allOf`s): a discriminator.
+     */
+    fun discriminators(schema: Any?, defs: Map<String, Any?>): Map<String, Set<Any?>> {
+        val parts = resolvedParts(schema, defs)
+        val required = parts.flatMapTo(linkedSetOf()) { required(it) }
+        return required.mapNotNull { name ->
+            val sets = parts.mapNotNull { properties(it)[name] }.flatMap { allowedValues(it, defs) }
+            sets.reduceOrNull { acc, next -> acc.intersect(next) }?.let { name to it }
+        }.toMap()
+    }
+
+    /**
+     * The JSON types [schema] allows across itself and every resolved `allOf` member: `null` when no part constrains
+     * `type`, `emptySet()` when a part is `false` or the parts' types are disjoint, and intersecting `number` with
+     * `integer` yields `integer`.
+     */
+    fun effectiveTypes(schema: Any?, defs: Map<String, Any?>): Set<String>? {
+        val parts = resolvedParts(schema, defs)
+        if (parts.any { it === FALSE }) return emptySet()
+        return parts.mapNotNull(::types).reduceOrNull(::intersectTypes)
+    }
+
+    /** The `const` and `enum` value sets declared on [schema] or any of its resolved `allOf` members. */
+    private fun allowedValues(schema: Any?, defs: Map<String, Any?>): List<Set<Any?>> =
+        resolvedParts(schema, defs).flatMap { part ->
+            buildList {
+                if (CONST in part) add(setOf(part[CONST]))
+                (part[ENUM] as? List<*>)?.let { add(it.toSet()) }
+            }
+        }
+
+    /** [schema] resolved into [defs], followed by every resolved `allOf` member (tracking visited `$ref` keys). */
+    private fun resolvedParts(
+        schema: Any?,
+        defs: Map<String, Any?>,
+        seen: Set<String> = emptySet(),
+    ): List<Map<String, Any?>> {
+        val key = refKey(schema)
+        if (key != null && key in seen) return emptyList()
+        val nextSeen = if (key != null) seen + key else seen
+        val resolved = resolve(schema, defs)
+        if (resolved === FALSE) return listOf(FALSE)
+        val members = (resolved[ALL_OF] as? List<*>).orEmpty().flatMap { resolvedParts(it, defs, nextSeen) }
+        return listOf(resolved) + members
+    }
+
+    /** Whether [schema] admits an object: its `type` is absent or names `object`. */
+    fun admitsObject(schema: Map<String, Any?>): Boolean = types(schema)?.let { OBJECT in it } != false
+
+    /**
+     * The effective `additionalProperties` of [schema]: its written value when present, else `false` when [schema]
+     * admits an object and closes its properties by Wow's rule ([SensitiveSchemas.closes]), else `true`.
+     */
+    fun additionalPropertiesOf(schema: Map<String, Any?>): Any =
+        schema[ADDITIONAL_PROPERTIES] ?: !(admitsObject(schema) && SensitiveSchemas.closes(schema))
+
+    /**
+     * The effective `additionalProperties` pair of [old] and [new] to compare, or `null` when neither writes the
+     * keyword and either admits no object (so a non-object with `x-wow-class` is skipped) or both resolve to the same
+     * boolean (`true` or `false`).
+     */
+    fun additionalPairOf(old: Map<String, Any?>, new: Map<String, Any?>): Pair<Any, Any>? {
+        val explicit = ADDITIONAL_PROPERTIES in old || ADDITIONAL_PROPERTIES in new
+        if (!explicit && (!admitsObject(old) || !admitsObject(new))) return null
+        val oldAdditional = additionalPropertiesOf(old)
+        val newAdditional = additionalPropertiesOf(new)
+        return if (oldAdditional is Boolean && oldAdditional == newAdditional) null else oldAdditional to newAdditional
+    }
+
+    /** The JSON types accepted by both [left] and [right], respecting that `integer` is a `number`. */
+    private fun intersectTypes(left: Set<String>, right: Set<String>): Set<String> =
+        left.filterTo(linkedSetOf()) { covers(right, it) } + right.filter { covers(left, it) }
 }

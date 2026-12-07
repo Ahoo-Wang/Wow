@@ -23,6 +23,7 @@ import com.google.devtools.ksp.symbol.KSPropertyDeclaration
 import com.google.devtools.ksp.symbol.KSType
 import com.google.devtools.ksp.symbol.KSTypeAlias
 import com.google.devtools.ksp.symbol.Modifier
+import com.google.devtools.ksp.symbol.Origin
 import me.ahoo.wow.api.annotation.Access
 import me.ahoo.wow.api.annotation.Blocking
 import me.ahoo.wow.api.query.annotation.Sensitive
@@ -139,6 +140,7 @@ internal object AccessResolver {
     )
     private const val RETURNS = "a String, Int, Long, Boolean or enum, a value class wrapping one, or a List, Set or " +
         "Collection of them"
+    private val SOURCE: Set<Origin> = setOf(Origin.KOTLIN, Origin.JAVA)
 
     /** The access attributes of [state], properties before functions, each in declaration order; problems to [problems]. */
     fun of(state: KSClassDeclaration, problems: MutableList<String>): List<AccessBinding> {
@@ -290,7 +292,7 @@ internal object AccessResolver {
     private fun scalarOf(type: KSType, wrapped: Boolean = false): Scalar? {
         SCALARS[type.qualifiedName]?.let { (kotlinType, manifestType) -> return Scalar(kotlinType, manifestType) }
         val declaration = type.declaration as? KSClassDeclaration ?: return null
-        if (declaration.isPrivate()) {
+        if (declaration.isPrivate() || declaration.isKotlinProtected()) {
             return null
         }
         if (declaration.classKind == ClassKind.ENUM_CLASS) {
@@ -302,7 +304,8 @@ internal object AccessResolver {
 
     /**
      * The scalar the value class [declaration] wraps, read by the property of its one constructor parameter: one
-     * neither nullable nor a value class itself, in a property that is not private; null for any other class.
+     * neither nullable nor a value class itself, in a property visible to the generated model (not private, nor
+     * internal to another module); null for any other class.
      */
     private fun wrappedBy(declaration: KSClassDeclaration): Scalar? {
         if (Modifier.VALUE !in declaration.modifiers && Modifier.INLINE !in declaration.modifiers) {
@@ -311,7 +314,7 @@ internal object AccessResolver {
         val parameter = declaration.primaryConstructor?.parameters?.singleOrNull() ?: return null
         val property = declaration.getDeclaredProperties()
             .firstOrNull { it.simpleName.asString() == parameter.name?.asString() }
-            ?.takeUnless { it.isPrivate() } ?: return null
+            ?.takeIf { it.isVisibleToModel() } ?: return null
         val wrapped = property.type.resolve().expanded().takeUnless { it.isMarkedNullable } ?: return null
         val name = declaration.simpleName.asString()
         val sensitive = when {
@@ -327,6 +330,10 @@ internal object AccessResolver {
             )
         }
     }
+
+    /** Whether the generated model in this module can read this property. */
+    private fun KSPropertyDeclaration.isVisibleToModel(): Boolean =
+        !isPrivate() && (!isModuleInternal() || origin in SOURCE)
 
     /**
      * What makes [property] `@Sensitive`, said after its name (`is @Sensitive`, `overrides Base.phone, which is
