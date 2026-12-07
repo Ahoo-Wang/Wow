@@ -302,6 +302,29 @@ test("the site's view-engine pages also run the tests that read them", () => {
     assert.deepEqual(on([path]), ['docs'], path);
 });
 
+test('documentation pages pinned by package unit tests select only their reading package (#7614)', () => {
+  for (const path of [
+    'documentation/docs/en/reference/json-values.md',
+    'documentation/docs/zh/reference/json-values.md',
+  ]) {
+    assert.deepEqual(on([path]), ['sdk', 'docs'], path);
+    assert.deepEqual(unitPackages([path]), ['wow-client'], path);
+  }
+  for (const path of [
+    'documentation/docs/en/reference/typescript/wow-generator/programmatic-api.md',
+    'documentation/docs/zh/reference/typescript/wow-generator/programmatic-api.md',
+  ]) {
+    assert.deepEqual(on([path]), ['sdk', 'docs'], path);
+    assert.deepEqual(unitPackages([path]), ['wow-generator'], path);
+  }
+  for (const path of [
+    'documentation/docs/en/reference/typescript/wow-view-store/index.md',
+    'documentation/docs/en/guide/aggregates.md',
+  ]) {
+    assert.deepEqual(unitPackages([path]), [], path);
+  }
+});
+
 test("every view-engine test that reads the site's pages is in test:docs", () => {
   // A site page alone runs only test:docs of the view engine's suite
   // (viewEngineDocs, above), so a test reading one outside it would not run
@@ -1075,7 +1098,12 @@ test('every source a TypeScript test reads selects its job', () => {
     ['typescript/wow-react', unit('wow-react')],
     ['typescript/wow-generator', unit('wow-generator')],
     ['typescript/wow-view-store', unit('wow-view-store')],
-    ['typescript/wow-view-engine', path => scopes([path]).viewEngine],
+    [
+      'typescript/wow-view-engine',
+      path =>
+        scopes([path]).viewEngine ||
+        (path.startsWith('documentation/') && scopes([path]).viewEngineDocs),
+    ],
     ['platform/ops/console', path => scopes([path]).opsConsole],
     [
       'platform/analytics/catalog/console',
@@ -1084,11 +1112,35 @@ test('every source a TypeScript test reads selects its job', () => {
     ['examples/eshop/web', path => scopes([path]).jvm || scopes([path]).sdk],
   ];
   const TOP =
-    /^(?:api|core|query|backends|edge|host|extensions|migration|platform|example|typescript|test|documentation)\//;
+    /^(?:api|compiler|core|query|backends|edge|host|extensions|migration|platform|examples?|typescript|test|documentation|skills|deploy)\//;
   const LITERAL = /['"`]([^'"`\n$]+\.[a-z]{2,5})['"`]/g;
+  const TEMPLATE = /`([^`\n]*\$\{[^`\n]*\.[a-z]{2,5})`/g;
   const TEST = /(?:^|\/)(?:test|e2e)\/|\.test\.[cm]?[jt]sx?$/;
   const problems = [];
   let reads = 0;
+  let templateReads = 0;
+  const escapeRegex = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const expandTemplate = (file, dir, raw) => {
+    const placeholder = raw.replace(/\$\{[^}]+\}/g, '__SEG__');
+    const candidates = placeholder.startsWith('.')
+      ? [...new Set([join(file, '..', placeholder), join(dir, placeholder)])]
+      : TOP.test(placeholder)
+        ? [placeholder]
+        : [];
+    const matched = new Set();
+    for (const candidate of candidates) {
+      if (candidate.startsWith(`${dir}/`) || candidate.startsWith('..'))
+        continue;
+      const pattern = new RegExp(
+        `^${escapeRegex(candidate).replace(/__SEG__/g, '[^/]+')}$`,
+      );
+      for (const path of tracked) {
+        if (!path.startsWith(`${dir}/`) && pattern.test(path))
+          matched.add(path);
+      }
+    }
+    return [...matched];
+  };
   for (const [dir, runs] of consumers) {
     const files = [...tracked].filter(
       file =>
@@ -1118,9 +1170,19 @@ test('every source a TypeScript test reads selects its job', () => {
         reads++;
         if (!runs(path)) problems.push(`${file} reads ${path}`);
       }
+      for (const [, template] of source.matchAll(TEMPLATE)) {
+        for (const path of expandTemplate(file, dir, template)) {
+          templateReads++;
+          if (!runs(path)) problems.push(`${file} reads ${path}`);
+        }
+      }
     }
   }
   assert.ok(reads >= 5, `only ${reads} reads found; the scan broke`);
+  assert.ok(
+    templateReads >= 5,
+    `only ${templateReads} template-literal reads found; the scan broke`,
+  );
   assert.deepEqual(problems, []);
 });
 

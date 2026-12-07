@@ -55,6 +55,61 @@ import {
 /** Workflows that must pass in full on the release commit, with their gate job. */
 export const REQUIRED = [{ workflow: 'ci.yml', gate: 'ci-gate' }];
 
+/**
+ * Page size for `actions/runs/<id>/jobs`: `per_page=100` straddles GitHub's ~10s
+ * API gateway timeout on 66-job CI runs and intermittently fails with HTTP 502;
+ * `per_page=30` stays well within it (#8296).
+ */
+export const JOBS_PER_PAGE = 30;
+
+const TRANSIENT_HTTP_5XX = /\bHTTP 5\d{2}\b/;
+
+/** Whether a `gh api` failure reports a transient GitHub API HTTP 5xx error. */
+export function isTransientServerError(error) {
+  const detail = [error?.stderr, error?.message]
+    .filter(value => value != null)
+    .map(value =>
+      Buffer.isBuffer(value) ? value.toString('utf8') : String(value),
+    )
+    .join('\n');
+  return TRANSIENT_HTTP_5XX.test(detail);
+}
+
+const defaultExecPages = path =>
+  execFileSync('gh', ['api', '--paginate', '--slurp', path], {
+    encoding: 'utf8',
+    maxBuffer: 20 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+/**
+ * Reads all JSON pages of `path` via `gh api --paginate --slurp`, retrying
+ * transient HTTP 5xx errors with exponential backoff up to `maxAttempts` (#8296).
+ */
+export async function fetchPages(
+  path,
+  {
+    exec = defaultExecPages,
+    sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+    maxAttempts = 4,
+    baseDelayMs = 1000,
+    log = message => console.warn(message),
+  } = {},
+) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return JSON.parse(exec(path));
+    } catch (error) {
+      if (!isTransientServerError(error) || attempt >= maxAttempts) throw error;
+      const delayMs = baseDelayMs * 2 ** (attempt - 1);
+      log(
+        `gh api ${path} failed with transient 5xx (attempt ${attempt}/${maxAttempts}); retrying in ${delayMs}ms`,
+      );
+      await sleep(delayMs);
+    }
+  }
+}
+
 /** Remote branches a release commit may come from. */
 const RELEASE_BRANCH = /^origin\/(?:main|release-\d+\.\d+)$/;
 
@@ -274,17 +329,13 @@ if (
   );
   console.log(`${sha} is on main or a release-x.y branch`);
 
-  const pages = path =>
-    JSON.parse(
-      execFileSync('gh', ['api', '--paginate', '--slurp', path], {
-        encoding: 'utf8',
-        maxBuffer: 20 * 1024 * 1024,
-      }),
-    );
-  const runOf = workflow =>
+  const pages = path => fetchPages(path);
+  const runOf = async workflow =>
     latestRun(
-      pages(
-        `repos/${repo}/actions/workflows/${workflow}/runs?head_sha=${sha}&event=workflow_dispatch&per_page=100`,
+      (
+        await pages(
+          `repos/${repo}/actions/workflows/${workflow}/runs?head_sha=${sha}&event=workflow_dispatch&per_page=100`,
+        )
       ).flatMap(page => page.workflow_runs),
       sha,
     );
@@ -293,7 +344,7 @@ if (
   // dispatched it before tagging, or an earlier attempt of this release did)
   // is reused, whatever its state.
   for (const { workflow } of REQUIRED) {
-    if (runOf(workflow)) continue;
+    if (await runOf(workflow)) continue;
     execFileSync(
       'gh',
       [
@@ -314,7 +365,8 @@ if (
   const deadline = Date.now() + waitSeconds * 1000;
   const runs = new Map();
   for (;;) {
-    for (const { workflow } of REQUIRED) runs.set(workflow, runOf(workflow));
+    for (const { workflow } of REQUIRED)
+      runs.set(workflow, await runOf(workflow));
     const pending = REQUIRED.filter(
       ({ workflow }) => runs.get(workflow)?.status !== 'completed',
     );
@@ -332,8 +384,10 @@ if (
   for (const { workflow, gate } of REQUIRED) {
     const run = runs.get(workflow);
     requireSuccessfulRun(run, sha, workflow);
-    const jobs = pages(
-      `repos/${repo}/actions/runs/${run.id}/jobs?per_page=100`,
+    const jobs = (
+      await pages(
+        `repos/${repo}/actions/runs/${run.id}/jobs?per_page=${JOBS_PER_PAGE}`,
+      )
     ).flatMap(page => page.jobs);
     requireSuccessfulJob(jobs, gate);
     console.log(`${workflow}: run ${run.id} and ${gate} passed for ${sha}`);
