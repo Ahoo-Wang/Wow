@@ -15,7 +15,9 @@ package me.ahoo.wow.runtime.subscription
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -30,6 +32,7 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -164,6 +167,53 @@ class ParkedRetryRunTest {
 
             handled.versionsOf("x").assert().containsExactly(1, 2, 3, 5)
         }
+
+    @Test
+    fun `a live item popped as retry queues does not overtake the retry`(): Unit = runBlocking {
+        val count = 64
+        val ids = (1..count).map { "r-$it" }
+        val failedOnce = ConcurrentHashMap.newKeySet<String>()
+        val parked = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+        ids.forEach { parked[it] = CompletableDeferred() }
+        val raceLedger = object : FailureLedger by inner {
+            override suspend fun park(entry: ParkedAggregate): Boolean = inner.park(entry).also {
+                parked[entry.ref.id]?.complete(Unit)
+            }
+        }
+        val subscription = Subscription(NAME, SubscriptionFilter("shop")) { entry ->
+            if (entry.version == 2 && failedOnce.add(entry.ref.id)) {
+                error("${entry.ref.id}-2 fails once")
+            }
+            handled.record(entry)
+        }
+        val runtime = SubscriptionRuntime(
+            "group",
+            log,
+            InMemoryCheckpointStore(),
+            raceLedger,
+            listOf(subscription),
+            testOptions(maxAttempts = 1, stopTimeout = 100.milliseconds).copyWith(
+                systemic = SystemicFailureOptions(failingAggregates = Int.MAX_VALUE),
+            ),
+        ).also { started += it }
+        // Queue v1..v4 together so v3 and v4 are already queued behind v2 in each aggregate's lane when v2 parks.
+        ids.forEach { id -> repeat(4) { appender.append(id) } }
+        runtime.start(setOf(0, 1))
+        // Fire retry on Dispatchers.Default the instant each park hits the ledger, racing AggregateLanes popping v3.
+        val retries = ids.map { id ->
+            async(Dispatchers.Default) {
+                parked.getValue(id).await()
+                while (runtime.retry(NAME, cart(id)) != RetryOutcome.RESOLVED) {
+                    // Wait if retry ran just before the worker recorded parking in memory.
+                }
+            }
+        }
+        withTimeout(10.seconds) { retries.awaitAll() }
+        eventually { ids.all { handled.versionsOf(it).size >= 4 } }
+        ids.forEach { id ->
+            handled.versionsOf(id).assert().containsExactly(1, 2, 3, 4)
+        }
+    }
 
     private companion object {
         const val NAME = "retrying"

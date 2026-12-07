@@ -59,6 +59,17 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
     }
 
     /**
+     * Whether [ref]'s entry at [ordinal], already popped from its lane, is held back: its aggregate is parked or
+     * skipping from [ordinal] or earlier ([holds]), or a retry of a parking at or before [ordinal] is queued ahead of
+     * it in the lane (#8231).
+     */
+    fun holdsInLane(ref: AggregateRef, ordinal: Long): Boolean {
+        if (holds(ref, ordinal)) return true
+        val from = (states[ref] as? State.Retrying)?.heldInLaneFrom ?: return false
+        return ordinal >= from
+    }
+
+    /**
      * The aggregates still parked (no retry or skip of theirs running) that are due ([held]), each with the entry of
      * its parking and the state read; each is due again [RECHECK] calls later. One retried or skipped meanwhile keeps its
      * turn, and one no longer held back at all is dropped.
@@ -91,8 +102,9 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
 
     /** Marks [held]'s aggregate retrying, with the replay's [result], only while its state is still the one read. */
     fun replaying(held: Held, result: CompletableDeferred<Boolean>): Boolean {
-        if (states[held.ref] !== held.state) return false
-        states[held.ref] = State.Retrying(result)
+        val current = states[held.ref]
+        if (current !== held.state) return false
+        states[held.ref] = State.Retrying(result, current.fromOrdinal)
         return true
     }
 
@@ -126,7 +138,9 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
      */
     fun park(ref: AggregateRef, ordinal: Long, entry: ParkedAggregate) {
         when (val state = states[ref]) {
-            is State.Retrying -> Unit
+            is State.Retrying -> if (state.heldInLaneFrom == null || ordinal < state.heldInLaneFrom) {
+                states[ref] = State.Retrying(state.result, ordinal)
+            }
             is State.Skipping -> if (state.parked == null || ordinal < state.parked.fromOrdinal) {
                 states[ref] = State.Skipping(State.Parked(ordinal, entry))
             }
@@ -145,9 +159,17 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
         else -> null
     }
 
-    /** Marks [ref] retrying, with the retry's [result]: from now on its new entries queue behind the retry. */
-    fun retrying(ref: AggregateRef, result: CompletableDeferred<Boolean>) {
-        states[ref] = State.Retrying(result)
+    /**
+     * Marks [ref] retrying, with the retry's [result]: from now on its new entries queue behind the retry, while
+     * [fromOrdinal] (or any earlier ordinal already held) still holds back a live item already popped from its lane.
+     */
+    fun retrying(ref: AggregateRef, result: CompletableDeferred<Boolean>, fromOrdinal: Long? = null) {
+        val current = states[ref]?.fromOrdinal
+        val heldFrom = when {
+            current != null && fromOrdinal != null -> minOf(current, fromOrdinal)
+            else -> current ?: fromOrdinal
+        }
+        states[ref] = State.Retrying(result, heldFrom)
     }
 
     /** [ref]'s retry answering [result] failed or stopped: it is parked again, by [entry], from [ordinal]. */
@@ -196,7 +218,12 @@ internal class ParkStates(parked: Map<AggregateRef, ParkedAggregate>, ordinalOf:
 
         class Parked(override val fromOrdinal: Long, val entry: ParkedAggregate) : State
 
-        class Retrying(val result: CompletableDeferred<Boolean>) : State {
+        /**
+         * A retry queued or running: [fromOrdinal] is null so newly admitted entries queue behind the retry rather than
+         * being skipped, while [heldInLaneFrom] preserves the parked ordinal so a live item already popped from the
+         * lane before the retry was queued is still held back and cannot overtake it (#8231).
+         */
+        class Retrying(val result: CompletableDeferred<Boolean>, val heldInLaneFrom: Long?) : State {
             override val fromOrdinal: Long? get() = null
         }
 

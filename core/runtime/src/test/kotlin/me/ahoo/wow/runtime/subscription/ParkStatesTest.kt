@@ -169,4 +169,40 @@ class ParkStatesTest {
         parking.holds(x, 5).assert().isTrue()
         parking.heldOf(x)!!.entry.fromVersion.assert().isEqualTo(5)
     }
+
+    @Test
+    fun `retrying and replaying keep holding already-popped lane items from the parked ordinal while admission queues behind them`() {
+        val parking = parking(x to 3L)
+        val result = CompletableDeferred<Boolean>()
+        parking.retrying(x, result, fromOrdinal = 3L)
+        // Admission sees holds == false so newly admitted entries queue behind the retry.
+        parking.holds(x, 3).assert().isFalse()
+        // Already-popped live items in the lane at or above the parked ordinal stay held back (#8231).
+        parking.holdsInLane(x, 2).assert().isFalse()
+        parking.holdsInLane(x, 3).assert().isTrue()
+        parking.holdsInLane(x, 4).assert().isTrue()
+        // An earlier park while retrying lowers the in-lane hold without making holds true.
+        parking.park(x, 2, entry(x, 2))
+        parking.holds(x, 2).assert().isFalse()
+        parking.holdsInLane(x, 2).assert().isTrue()
+        parking.holdsInLane(x, 1).assert().isFalse()
+        // Resolved clears the in-lane hold.
+        parking.resolved(x)
+        parking.holdsInLane(x, 3).assert().isFalse()
+
+        // Same for replaying a parking resolved elsewhere.
+        parking.park(y, 4, entry(y, 4))
+        val held = checkNotNull(parking.heldOf(y))
+        parking.replaying(held, CompletableDeferred()).assert().isTrue()
+        parking.holds(y, 4).assert().isFalse()
+        parking.holdsInLane(y, 3).assert().isFalse()
+        parking.holdsInLane(y, 4).assert().isTrue()
+
+        // Even when not parked in memory yet, retrying with an explicit fromOrdinal protects already-popped items.
+        val z = cart("z")
+        parking.retrying(z, CompletableDeferred(), fromOrdinal = 5L)
+        parking.holds(z, 5).assert().isFalse()
+        parking.holdsInLane(z, 4).assert().isFalse()
+        parking.holdsInLane(z, 5).assert().isTrue()
+    }
 }
