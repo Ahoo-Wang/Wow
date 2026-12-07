@@ -11,17 +11,23 @@
  * limitations under the License.
  */
 
-import type {
-  AnalysisHavingExpression,
-  AnalysisViewConfig,
-  DataViewDefinition,
-  Issue,
-  IssuePath,
-  RuntimeLimits,
+import {
+  ComparisonOperators,
+  HavingExpressionTypes,
+  type AnalysisHavingExpression,
+  type AnalysisViewConfig,
+  type DataViewDefinition,
+  type Issue,
+  type IssuePath,
+  type RuntimeLimits,
 } from '../model/index.js';
 import { issue } from '../filter/index.js';
 import { budgetIssues, checkTreeBudget, havingChildren } from './budget.js';
 import { aliasesOf } from './validateAliases.js';
+
+const COMPARISON_OPERATORS: ReadonlySet<unknown> = new Set(
+  Object.values(ComparisonOperators),
+);
 
 export function validateHaving(
   config: AnalysisViewConfig,
@@ -59,6 +65,25 @@ export function validateHaving(
     capability.havingMetrics === undefined ||
     (capability.havingMetrics as readonly string[]).includes(type);
 
+  const checkMetric = (metric: string, path: IssuePath): Issue[] => {
+    if (!nonAnyMetrics.has(metric) || moments.has(metric))
+      return [
+        issue('analysis.having.unknown-metric', [...path, 'metric'], {
+          metric,
+        }),
+      ];
+    // The source may compare only some metric types (its descriptor's
+    // `having.metrics`).
+    const type = typeOf.get(metric);
+    return type === undefined || admitted(type)
+      ? []
+      : [
+          issue('analysis.having.metric-unsupported', [...path, 'metric'], {
+            metric,
+          }),
+        ];
+  };
+
   const walk = (
     expression: AnalysisHavingExpression,
     path: IssuePath,
@@ -67,32 +92,64 @@ export function validateHaving(
     // operands, is a finding at its own depth rather than a crash.
     if (typeof expression !== 'object' || expression === null)
       return [issue('analysis.having.malformed', path)];
-    if ('operands' in expression) {
-      // A group whose operands are not an array cannot be walked; report it
-      // rather than crash on a shape this version does not know.
-      if (!Array.isArray(expression.operands))
-        return [issue('analysis.having.malformed', path)];
-      return expression.operands.flatMap((operand, index) =>
-        walk(operand, [...path, 'operands', index]),
-      );
-    }
-    if (!nonAnyMetrics.has(expression.metric) || moments.has(expression.metric))
-      return [
-        issue('analysis.having.unknown-metric', [...path, 'metric'], {
-          metric: expression.metric,
-        }),
-      ];
-    // The source may compare only some metric types (its descriptor's
-    // `having.metrics`).
-    const type = typeOf.get(expression.metric);
-    return type === undefined || admitted(type)
-      ? []
-      : [
-          issue('analysis.having.metric-unsupported', [...path, 'metric'], {
-            metric: expression.metric,
-          }),
+    switch (expression.type) {
+      case HavingExpressionTypes.AND:
+      case HavingExpressionTypes.OR:
+        // A group whose operands are not a non-empty array cannot be compiled;
+        // report it rather than crash inside `aggregation.having.and`/`or`.
+        if (
+          !Array.isArray(expression.operands) ||
+          expression.operands.length === 0
+        )
+          return [issue('analysis.having.malformed', path)];
+        return expression.operands.flatMap((operand, index) =>
+          walk(operand, [...path, 'operands', index]),
+        );
+      case HavingExpressionTypes.CONDITION:
+      case HavingExpressionTypes.BETWEEN:
+      case HavingExpressionTypes.IN:
+      case HavingExpressionTypes.IS_NULL:
+        return [
+          ...checkMetric(expression.metric, path),
+          ...leafShapeIssues(expression, path),
         ];
+      default:
+        return [issue('analysis.having.malformed', path)];
+    }
   };
 
   return walk(config.having, ['having']);
+}
+
+function leafShapeIssues(
+  expression: Exclude<
+    AnalysisHavingExpression,
+    { operands: AnalysisHavingExpression[] }
+  >,
+  path: IssuePath,
+): Issue[] {
+  switch (expression.type) {
+    case HavingExpressionTypes.CONDITION: {
+      const issues: Issue[] = [];
+      if (!COMPARISON_OPERATORS.has(expression.operator))
+        issues.push(issue('analysis.having.malformed', [...path, 'operator']));
+      if (!Number.isFinite(expression.value))
+        issues.push(issue('analysis.having.malformed', [...path, 'value']));
+      return issues;
+    }
+    case HavingExpressionTypes.BETWEEN:
+      return !Number.isFinite(expression.lower) ||
+        !Number.isFinite(expression.upper) ||
+        expression.lower > expression.upper
+        ? [issue('analysis.having.malformed', path)]
+        : [];
+    case HavingExpressionTypes.IN:
+      return !Array.isArray(expression.values) ||
+        expression.values.length === 0 ||
+        !expression.values.every(Number.isFinite)
+        ? [issue('analysis.having.malformed', [...path, 'values'])]
+        : [];
+    case HavingExpressionTypes.IS_NULL:
+      return [];
+  }
 }

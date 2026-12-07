@@ -121,7 +121,10 @@ export class RequestRunner {
     // A predecessor still waiting gives its own slot back, so it does not
     // count against the room the new request needs.
     const freed = previous && !previous.started ? 1 : 0;
-    if (this.queue.length - freed >= this.capacity)
+    if (
+      this.running >= this.maxConcurrent &&
+      this.queue.length - freed >= this.capacity
+    )
       return Promise.reject(new RequestQueueFullError(key, this.capacity));
     this.cancel(key);
 

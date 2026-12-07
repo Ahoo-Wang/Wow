@@ -1095,6 +1095,9 @@ describe('isSafeContentUrl', () => {
   it('refuses blank, scheme-relative and control-character URLs', () => {
     expect(isSafeContentUrl('  ')).toBe(false);
     expect(isSafeContentUrl('//evil.example.com/a.png')).toBe(false);
+    expect(isSafeContentUrl('/\\evil.example.com/a.png')).toBe(false);
+    expect(isSafeContentUrl('\\/evil.example.com/a.png')).toBe(false);
+    expect(isSafeContentUrl('\\\\evil.example.com/a.png')).toBe(false);
     expect(isSafeContentUrl('java\nscript:alert(1)')).toBe(false);
   });
 

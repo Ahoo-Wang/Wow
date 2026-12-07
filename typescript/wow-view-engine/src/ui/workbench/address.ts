@@ -108,7 +108,7 @@ function routeStateOf(location: ViewLocation): ViewRouteState {
 
 /** Whether `url` is a page of the host's own: a path, not another site. */
 function isOwnPath(url: string): boolean {
-  return url.startsWith('/') && !url.startsWith('//');
+  return url.startsWith('/') && !/^[/\\]{2}/.test(url);
 }
 
 /**

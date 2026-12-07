@@ -302,6 +302,31 @@ describe('localStorageSnapshot: two tabs over one storage', () => {
       localStorageSnapshot(KEY, { events: null }).subscribe!(listener),
     ).toBeTypeOf('function');
   });
+
+  it('unsubscribes the snapshot listener when MemoryViewStore.dispose is called', async () => {
+    const add = vi.spyOn(window, 'addEventListener');
+    const remove = vi.spyOn(window, 'removeEventListener');
+    const a = tab();
+    const b = tab(window);
+
+    expect(add).toHaveBeenCalledWith('storage', expect.any(Function));
+    const storageListener = add.mock.calls.find(
+      ([type]) => type === 'storage',
+    )?.[1];
+    b.dispose();
+    b.dispose();
+    expect(remove).toHaveBeenCalledWith('storage', storageListener);
+
+    await a.create(board(), { requestId: 'a-1' });
+    window.dispatchEvent(
+      new StorageEvent('storage', {
+        key: KEY,
+        newValue: localStorage.getItem(KEY),
+        storageArea: localStorage,
+      }),
+    );
+    expect((await b.list('orders')).items).toEqual([]);
+  });
 });
 
 describe('localStorageSnapshot: what it reads', () => {

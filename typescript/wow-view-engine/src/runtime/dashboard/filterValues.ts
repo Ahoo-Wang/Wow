@@ -34,6 +34,7 @@ import {
 } from '../../dashboard/index.js';
 import {
   isEmptyFilter,
+  isPlainObject,
   issue,
   type FieldKindRegistry,
 } from '../../filter/index.js';
@@ -140,6 +141,7 @@ export class FilterValues {
     const applied = this.host.applied();
     const current = this.host.current();
     const defaults = defaultFilters(applied);
+    const from = current.from ? { ...current.from } : undefined;
     const wanted: DashboardFilters = {
       ...current,
       values: { ...current.values },
@@ -148,7 +150,10 @@ export class FilterValues {
       const start = value ?? defaults.values[name];
       if (start === undefined) delete wanted.values[name];
       else wanted.values[name] = start;
+      delete from?.[name];
     }
+    if (from && Object.keys(from).length > 0) wanted.from = from;
+    else delete wanted.from;
     if (grouping) {
       const unit = held?.unit ?? defaults.unit;
       if (unit !== undefined) wanted.unit = unit;
@@ -228,18 +233,51 @@ export class FilterValues {
    * Every filter at once, as a host's address has them (`setFilters`, and
    * what a board opens on): what the board takes goes in, and what it
    * refuses — a filter renamed or taken off since the address was written,
-   * a value its kind cannot read — is left out and answered, so one stale
-   * name never costs the reader the rest of the address.
+   * a value its kind cannot read, or a filter the host holds — is left out
+   * and answered, so one stale name never costs the reader the rest of the
+   * address. What the host holds (`hold`) stays in force.
    */
   take(wanted: DashboardFilters): Issue[] {
+    const heldRefused: Issue[] = [];
+    const candidate =
+      this.held.size > 0 || this.heldUnit
+        ? this.withHeld(wanted, heldRefused)
+        : wanted;
     const { filters, refused } = admitFilters(
       this.host.applied(),
-      wanted,
+      candidate,
       this.host.kinds,
       this.fieldsOf,
     );
     if (!dequal(filters, this.host.current())) this.commit(filters);
-    return refused;
+    return [...heldRefused, ...refused];
+  }
+
+  /** Preserves host-held filter values and grouping over an incoming set. */
+  private withHeld(
+    wanted: DashboardFilters,
+    refused: Issue[],
+  ): DashboardFilters {
+    const current = this.host.current();
+    const record = isPlainObject(wanted) ? wanted : undefined;
+    const asked = record && isPlainObject(record.values) ? record.values : {};
+    const values: Record<string, FilterValue> = { ...asked };
+    const from =
+      record && isPlainObject(record.from) ? { ...record.from } : undefined;
+    for (const name of this.held) {
+      if (Object.prototype.hasOwnProperty.call(asked, name))
+        refused.push(heldIssue(name));
+      const kept = current.values[name];
+      if (kept !== undefined) values[name] = kept;
+      else delete values[name];
+      delete from?.[name];
+    }
+    const unit = this.heldUnit ? current.unit : record?.unit;
+    return {
+      values,
+      ...(from && Object.keys(from).length > 0 ? { from } : {}),
+      ...(unit === undefined ? {} : { unit }),
+    };
   }
 
   /** Shows what the filters hold at once, and runs it a moment later. */

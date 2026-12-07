@@ -233,6 +233,10 @@ const ALLOWED_SCHEMES = new Set(['http', 'https', 'mailto']);
 
 const SCHEME = /^([A-Za-z][A-Za-z0-9+.-]*):/;
 
+// WHATWG URL parsing treats any pair of leading slashes or backslashes
+// (`//`, `/\`, `\/`, `\\`) as a scheme-relative external authority.
+const SCHEME_RELATIVE = /^[/\\]{2}/;
+
 // Written as escapes on purpose: the literal bytes are invisible in an
 // editor and a careless reformat would silently drop them from a check
 // whose whole job is to catch what a browser still reads as a scheme.
@@ -253,7 +257,7 @@ export function isSafeContentUrl(raw: string): boolean {
   if (value.length === 0) return false;
   // A control character hides a scheme here that a browser still reads.
   if (CONTROL_CHARACTERS.test(value)) return false;
-  if (value.startsWith('//')) return false;
+  if (SCHEME_RELATIVE.test(value)) return false;
   const scheme = SCHEME.exec(value);
   return scheme === null || ALLOWED_SCHEMES.has(scheme[1].toLowerCase());
 }

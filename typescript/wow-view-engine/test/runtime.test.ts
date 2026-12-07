@@ -378,12 +378,14 @@ describe('DataViewRuntime execution', () => {
   });
 
   it('reports a full queue as its own issue', async () => {
-    const { runtime } = harness({
-      runner: new RequestRunner({
-        ...DEFAULT_RUNTIME_LIMITS,
-        maxQueuedQueries: 0,
-      }),
+    const runner = new RequestRunner({
+      ...DEFAULT_RUNTIME_LIMITS,
+      maxConcurrentQueries: 1,
+      maxQueuedQueries: 0,
     });
+    const blocking = deferred<void>();
+    const occupied = runner.run('other', () => blocking.promise);
+    const { runtime } = harness({ runner });
 
     runtime.apply();
     await nextTask();
@@ -391,6 +393,8 @@ describe('DataViewRuntime execution', () => {
     expect(runtime.getSnapshot().query.error).toMatchObject({
       code: 'runtime.query.queue-full',
     });
+    blocking.resolve();
+    await occupied;
   });
 
   it('describes a rejection that is not an Error', async () => {

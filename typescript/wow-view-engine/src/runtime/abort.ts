@@ -11,13 +11,21 @@
  * limitations under the License.
  */
 
-/** The controller a source takes, following the caller's signal. */
-export function abortWith(signal?: AbortSignal): AbortController {
+/** The controller a source takes, following the caller's signal, and its unlink. */
+export function abortWith(signal?: AbortSignal): {
+  controller: AbortController;
+  unlink(): void;
+} {
   const controller = new AbortController();
-  if (signal?.aborted) controller.abort(signal.reason);
-  else
-    signal?.addEventListener('abort', () => controller.abort(signal.reason), {
-      once: true,
-    });
-  return controller;
+  if (!signal) return { controller, unlink: () => {} };
+  if (signal.aborted) {
+    controller.abort(signal.reason);
+    return { controller, unlink: () => {} };
+  }
+  const onAbort = () => controller.abort(signal.reason);
+  signal.addEventListener('abort', onAbort, { once: true });
+  return {
+    controller,
+    unlink: () => signal.removeEventListener('abort', onAbort),
+  };
 }

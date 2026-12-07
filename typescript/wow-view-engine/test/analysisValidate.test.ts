@@ -1011,6 +1011,167 @@ describe('validateAnalysis', () => {
         having: { type: HavingExpressionType.AND, operands: [null] } as never,
       }),
     ).toEqual(['analysis.having.malformed']);
+
+    // Unknown type, empty group operands, bad comparison operator, non-finite
+    // bounds, reversed BETWEEN, and empty/non-finite IN values must be refused
+    // here rather than throwing inside `compileAnalysis`.
+    expect(
+      check({ having: { type: 'bogus', metric: 'orders' } as never }),
+    ).toEqual(['analysis.having.malformed']);
+    expect(
+      check({
+        having: { type: HavingExpressionType.AND, operands: [] } as never,
+      }),
+    ).toEqual(['analysis.having.malformed']);
+    expect(
+      check({
+        having: {
+          type: HavingExpressionType.CONDITION,
+          metric: 'orders',
+          operator: 'bogus',
+          value: 1,
+        } as never,
+      }),
+    ).toEqual(['analysis.having.malformed']);
+    expect(
+      check({
+        having: {
+          type: HavingExpressionType.CONDITION,
+          metric: 'orders',
+          operator: ComparisonOperator.GT,
+          value: Number.NaN,
+        },
+      }),
+    ).toEqual(['analysis.having.malformed']);
+    expect(
+      check({
+        having: {
+          type: HavingExpressionType.BETWEEN,
+          metric: 'orders',
+          lower: 10,
+          upper: 5,
+        },
+      }),
+    ).toEqual(['analysis.having.malformed']);
+    expect(
+      check({
+        having: {
+          type: HavingExpressionType.BETWEEN,
+          metric: 'orders',
+          lower: Number.NaN,
+          upper: 5,
+        },
+      }),
+    ).toEqual(['analysis.having.malformed']);
+    expect(
+      check({
+        having: {
+          type: HavingExpressionType.IN,
+          metric: 'orders',
+          values: [] as never,
+        },
+      }),
+    ).toEqual(['analysis.having.malformed']);
+    expect(
+      check({
+        having: {
+          type: HavingExpressionType.IN,
+          metric: 'orders',
+          values: [1, Number.POSITIVE_INFINITY],
+        },
+      }),
+    ).toEqual(['analysis.having.malformed']);
+    // Valid BETWEEN, IN, and IS_NULL pass.
+    expect(
+      check({
+        having: {
+          type: HavingExpressionType.OR,
+          operands: [
+            {
+              type: HavingExpressionType.BETWEEN,
+              metric: 'orders',
+              lower: 1,
+              upper: 10,
+            },
+            {
+              type: HavingExpressionType.IN,
+              metric: 'orders',
+              values: [1, 2],
+            },
+            {
+              type: HavingExpressionType.IS_NULL,
+              metric: 'orders',
+              negated: true,
+            },
+          ],
+        },
+      }),
+    ).toEqual([]);
+  });
+
+  it('refuses unknown binary operators in aggregate and derived expressions and invalid non-field numeric functions', () => {
+    expect(
+      check({
+        metrics: [
+          {
+            type: AggregationMetricType.NUMERIC,
+            function: AggregationFunction.SUM,
+            expression: {
+              type: AggregationExpressionType.BINARY,
+              operator: 'bogus' as never,
+              left: {
+                type: AggregationExpressionType.FIELD,
+                field: 'amount',
+              },
+              right: { type: AggregationExpressionType.CONSTANT, value: 2 },
+            },
+            alias: 'orders',
+          },
+        ],
+      }),
+    ).toEqual(['analysis.expression.malformed']);
+
+    expect(
+      check({
+        metrics: [
+          { type: AggregationMetricType.COUNT, alias: 'orders' },
+          {
+            type: AggregationMetricType.DERIVED,
+            expression: {
+              type: DerivedExpressionType.BINARY,
+              operator: 'bogus' as never,
+              left: {
+                type: DerivedExpressionType.METRIC_REF,
+                metric: 'orders',
+              },
+              right: { type: DerivedExpressionType.CONSTANT, value: 2 },
+            },
+            alias: 'doubled',
+          },
+        ],
+      }),
+    ).toEqual(['analysis.expression.malformed']);
+
+    expect(
+      check({
+        metrics: [
+          {
+            type: AggregationMetricType.NUMERIC,
+            function: 'bogus' as never,
+            expression: {
+              type: AggregationExpressionType.BINARY,
+              operator: AggregationExpressionOperator.MULTIPLY,
+              left: {
+                type: AggregationExpressionType.FIELD,
+                field: 'amount',
+              },
+              right: { type: AggregationExpressionType.CONSTANT, value: 2 },
+            },
+            alias: 'orders',
+          },
+        ],
+      }),
+    ).toEqual(['analysis.config.malformed']);
   });
 
   it('bounds the limit and the counts', () => {

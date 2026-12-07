@@ -205,6 +205,28 @@ describe('RequestRunner', () => {
     await expect(b).rejects.toSatisfy(isRequestSuperseded);
   });
 
+  it('runs up to maxConcurrentQueries even when maxQueuedQueries is 0, rejecting only excess requests', async () => {
+    const runner = new RequestRunner(
+      limits({ maxConcurrentQueries: 2, maxQueuedQueries: 0 }),
+    );
+    const gateA = deferred<string>();
+    const gateB = deferred<string>();
+
+    const a = runner.run('a', () => gateA.promise);
+    const b = runner.run('b', () => gateB.promise);
+    expect(runner.active).toBe(2);
+    expect(runner.queued).toBe(0);
+
+    await expect(runner.run('c', () => Promise.resolve('c'))).rejects.toThrow(
+      RequestQueueFullError,
+    );
+
+    gateA.resolve('a');
+    gateB.resolve('b');
+    await expect(a).resolves.toBe('a');
+    await expect(b).resolves.toBe('b');
+  });
+
   it('does not recognise an unrelated error as superseded', () => {
     expect(isRequestSuperseded(new Error('other'))).toBe(false);
   });

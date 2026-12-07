@@ -33,6 +33,10 @@ import {
   type BudgetCounter,
 } from './budget.js';
 
+const BINARY_OPERATORS: ReadonlySet<unknown> = new Set(
+  Object.values(AggregationExpressionOperators),
+);
+
 function expressionIssues(
   expression: AnalysisExpression,
   scope: AnalysisScope,
@@ -92,6 +96,8 @@ function expressionIssues(
   const issues: Issue[] = [];
   if (!expressionsAllowed)
     issues.push(issue('analysis.expressions.undeclared', path));
+  if (!BINARY_OPERATORS.has(expression.operator))
+    issues.push(issue('analysis.expression.malformed', [...path, 'operator']));
   if (
     expression.operator === AggregationExpressionOperators.DIVIDE &&
     expression.right?.type === AggregationExpressionTypes.CONSTANT &&
@@ -255,6 +261,9 @@ function derivedIssues(
       ? []
       : [issue('analysis.constant.not-finite', [...path, 'value'])];
   return [
+    ...(BINARY_OPERATORS.has(expression.operator)
+      ? []
+      : [issue('analysis.expression.malformed', [...path, 'operator'])]),
     ...derivedIssues(expression.left, available, [...path, 'left'], moments),
     ...derivedIssues(expression.right, available, [...path, 'right'], moments),
   ];
