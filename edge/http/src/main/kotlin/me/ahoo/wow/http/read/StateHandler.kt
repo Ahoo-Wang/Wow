@@ -138,10 +138,10 @@ internal class StateHandler(
     private val facade: ReadFacade = queries.reads ?: ReadFacade(queries::visibility, masks, targets = targets)
 
     /** [reads] as the read facade reads a minimum version from, as the in-process `QueryApi` does. */
-    private val states = CommittedStateReads { reads }
+    private val states = CommittedStateReads(latestTooLong = null) { reads }
 
     /** [reads] as the read facade reads the aggregate at its log's head from, for a read of its history. */
-    private val heads = CommittedStateReads(::laggingSnapshot) { reads }
+    private val heads = CommittedStateReads(tooLong = ::laggingSnapshot, latestTooLong = null) { reads }
 
     suspend fun handle(request: ServerRequest, type: AggregateType): ServerResponse {
         val reader = reader(request, type, STATE_PARAMETERS)
@@ -350,12 +350,7 @@ internal class StateHandler(
     private suspend inline fun <T> replaying(parameter: String, read: () -> T): T = try {
         read()
     } catch (tooLong: StateReplayLimitException) {
-        throw InvalidStateReadException(
-            "The state asked for is more than ${tooLong.limit} commits from the aggregate's snapshot, or from its " +
-                "first version: a state read replays at most ${tooLong.limit}.",
-            QueryErrorCodes.REPLAY_TOO_LONG,
-            parameter,
-        )
+        throw CommittedStateReads.replayTooLong(tooLong.limit, parameter)
     }
 
     /**

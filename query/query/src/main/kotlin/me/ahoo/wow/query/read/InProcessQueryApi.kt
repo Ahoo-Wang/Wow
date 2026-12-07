@@ -309,6 +309,12 @@ class InProcessQueryApi @InternalWowApi constructor(
             return try {
                 mapped {
                     reads.observed(type, StateRead.LATEST, caller) {
+                        // A ref outside the caller's tenant needs no state: fail before loading, catching up or
+                        // waiting (#7647), after observed has checked the caller's target and ReadAuthorizer.
+                        val tenant = tenantOf()
+                        if (tenant != null && tenant != ref.tenantId) {
+                            throw StateNotFoundException(ref, Reason.OUT_OF_SCOPE)
+                        }
                         val read = admit(reads)
                         read.view.let {
                             Snapshot.of(
@@ -337,15 +343,14 @@ class InProcessQueryApi @InternalWowApi constructor(
         private fun tenantOf(): String? = tenantId ?: engine.tenants.queryTenantOf(type, caller)
 
         /**
-         * The read of [ref] as the public port's: in the caller's tenant, and in the owner and space its type holds the
-         * caller to ([AccessPolicies.scopeOf]), else not found.
+         * The read of [ref] as the public port's: in the owner and space its type holds the caller to
+         * ([AccessPolicies.scopeOf]), else not found (tenant is checked before any state is read in [read]).
          */
         private fun checkScope(ref: AggregateRef, state: Snapshot<JsonNode>) {
-            val tenant = tenantOf()
             val scope = caller.caller?.let {
                 engine.access.scopeOf(type, engine.ownerships.ownershipOf(type), it.scope)
             } ?: Scope.NONE
-            if (tenant != null && tenant != ref.tenantId || !scope.covers(state.scope)) {
+            if (!scope.covers(state.scope)) {
                 throw StateNotFoundException(ref, Reason.OUT_OF_SCOPE)
             }
         }
@@ -368,8 +373,21 @@ class InProcessQueryApi @InternalWowApi constructor(
      * [WowProblemException] of its code, status, retry and `Retry-After` in the error catalog
      * ([FrameworkErrors.problemOf]), so a caller handles one exception in process and over HTTP; any other is itself.
      */
-    private fun problemOf(failure: Throwable): Throwable =
-        (failure as? QueryError)?.let { FrameworkErrors.problemOf(it.errorCode, it.message, cause = failure) } ?: failure
+    private fun problemOf(failure: Throwable): Throwable {
+        val error = failure as? QueryError ?: return failure
+        val problem = FrameworkErrors.problemOf(error.errorCode, error.message, cause = failure)
+        if (error.violations.isEmpty()) return problem
+        return WowProblemException(
+            problem.code,
+            problem.status,
+            problem.retry,
+            problem.retryAfter,
+            error.message,
+            problem.result,
+            problem.cause,
+            error.violations,
+        )
+    }
 
     /** [read], its failures as [problemOf] maps them. */
     @Suppress("TooGenericExceptionCaught") // Each failure is mapped once here, a QueryError to its problem.
