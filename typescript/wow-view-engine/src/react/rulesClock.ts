@@ -80,16 +80,23 @@ export function useRulesClock(
     [actions, rows, also, now],
   );
   const nextAt = next?.getTime() ?? null;
+  const nowAt = now.getTime();
   useEffect(() => {
     if (nextAt === null) return;
     const timer = setTimeout(
       () => setNow(clock.now()),
       // The longest wait a timer holds; a later change is asked again then.
+      // `nowAt` stays in the dependencies so an early wake (or the 24.8-day
+      // cap) that advances `now` while `nextAt` stays the same re-arms a
+      // follow-up timer without resetting the timer on unrelated re-renders.
       Math.min(
-        Math.max(RECHECK_FLOOR, nextAt - clock.now().getTime()),
+        Math.max(
+          RECHECK_FLOOR,
+          nextAt - Math.max(nowAt, clock.now().getTime()),
+        ),
         2_147_483_647,
       ),
     );
     return () => clearTimeout(timer);
-  }, [nextAt, clock, setNow]);
+  }, [nextAt, nowAt, clock, setNow]);
 }
