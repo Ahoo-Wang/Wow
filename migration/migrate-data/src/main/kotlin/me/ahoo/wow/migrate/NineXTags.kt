@@ -122,12 +122,14 @@ internal data class NineXTags(
             }
             return tags.properties().associate { (key, value) ->
                 key to when {
-                    value.isArray -> value.mapNotNull { element -> element.takeUnless { it.isNull }?.asString() }
+                    value.isArray -> value.mapNotNull { element -> element.takeUnless { it.isNull }?.tagText() }
                     value.isNull -> emptyList()
-                    else -> listOf(value.asString())
+                    else -> listOf(value.tagText())
                 }
             }
         }
+
+        private fun JsonNode.tagText(): String = if (isValueNode) asString() else toString()
     }
 }
 

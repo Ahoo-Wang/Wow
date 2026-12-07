@@ -45,6 +45,7 @@ import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.LeaseStore
+import tools.jackson.core.StreamReadFeature
 import tools.jackson.databind.DeserializationFeature
 import java.io.Closeable
 import java.net.URLClassLoader
@@ -156,7 +157,10 @@ internal data class MigrationConfig(
         partitions[context] ?: throw MigrationException("The configuration gives the V10 context $context no partitions.")
 
     companion object {
-        private val READER = WowJson.builder().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build()
+        private val READER = WowJson.builder()
+            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .build()
 
         /**
          * Reads the configuration file at [path], resolving its relative paths against the file's directory. A value

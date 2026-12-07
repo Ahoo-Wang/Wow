@@ -63,9 +63,9 @@ import me.ahoo.wow.manifest.AccessAttributeManifest
  *
  * Mappings the store does not use are warnings: the Skill may map an event no stream holds yet. An aggregate, an
  * instance's streams or a `PrepareKey` the map excludes ([MigrationMap.excluded]) is a warning with its reason instead
- * of a problem; one the map also maps, or excludes twice, is a problem, and one the store does not hold a warning, as
- * is an instance's streams of an aggregate the map does not import. Whether the store holds an instance whose id V10
- * takes is asked of [NineXEventSource.tenantsOf] ([check]'s `tenantsOf`).
+ * of a problem; one the store does not hold is a warning, as is an instance's streams of an aggregate the map does not
+ * import. Whether the store holds an instance whose id V10 takes is asked of [NineXEventSource.tenantsOf] ([check]'s
+ * `tenantsOf`).
  */
 internal class MappingCheck(private val plan: MigrationPlan) {
     private val store = StoreCheck(plan)
@@ -97,7 +97,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                 warnings += "the $subject (${it.streams} streams) is excluded: ${exclusion.reason}"
             } ?: run { problems += "the $subject (${it.streams} streams) is not mapped" }
         }
-        exclusionProblems(held, prepareKeys.keys, tenantsOf, problems, warnings)
+        exclusionWarnings(held, prepareKeys.keys, tenantsOf, warnings)
         plan.aggregates.values.forEach { aggregate ->
             val inventory = held[aggregate.source]
             if (inventory == null) {
@@ -268,8 +268,6 @@ internal class MappingCheck(private val plan: MigrationPlan) {
         warnings: MutableList<String>,
     ) {
         val compensation = plan.compensation
-        compensation.mappings.groupBy { it.source() }.filterValues { it.size > 1 }.keys
-            .forEach { problems += "the 9.x processor $it is mapped twice" }
         compensation.mappings.forEach { mapping ->
             mapping.functions.keys.map(mapping::subscriptionOf).filterNot(compensation::declares)
                 .forEach { problems += "${mapping.from}: the V10 subscription $it is not in the Manifest" }
@@ -329,36 +327,26 @@ internal class MappingCheck(private val plan: MigrationPlan) {
     }
 
     /**
-     * The excluded entries the map maps too, or excludes twice, are problems; one the store does not hold is a
-     * warning. An instance's streams are a warning whatever they are ([streamWarning]).
+     * An excluded aggregate or `PrepareKey` the store does not hold is a warning; an instance's streams are a warning
+     * whatever they are ([streamWarning]). Duplicate exclusions and mapped-and-excluded entries are refused by
+     * [MigrationMap].
      */
-    private fun exclusionProblems(
+    private fun exclusionWarnings(
         held: Map<NineXAggregate, NineXInventory>,
         prepareKeys: Set<String>,
         tenantsOf: (NineXAggregate, String) -> List<String>,
-        problems: MutableList<String>,
         warnings: MutableList<String>,
     ) {
-        val excluded = plan.map.excluded
-        excluded.groupBy { it.subject() }.filterValues { it.size > 1 }.keys
-            .forEach { problems += "the $it is excluded twice" }
-        val reserved = plan.aggregates.values.flatMap { aggregate -> aggregate.mapping.reservations.map { it.from } }
-        excluded.distinctBy { it.subject() }.forEach { exclusion ->
+        plan.map.excluded.forEach { exclusion ->
             val stream = exclusion.excludedStream()
             if (stream != null) {
                 warnings += streamWarning(exclusion, stream.first, RefusedIds.idOf(stream.second), held, tenantsOf)
                 return@forEach
             }
             val aggregate = exclusion.source()
-            val (mapped, holds) = if (aggregate != null) {
-                (aggregate in plan.aggregates) to (aggregate in held.keys)
-            } else {
-                (exclusion.prepareKey in reserved) to (exclusion.prepareKey in prepareKeys)
-            }
-            when {
-                mapped -> problems += "the ${exclusion.subject()} is both mapped and excluded"
-                !holds -> warnings += "the 9.x store holds no ${exclusion.subject().removePrefix("9.x ")}, which " +
-                    "the map excludes"
+            val holds = if (aggregate != null) aggregate in held.keys else exclusion.prepareKey in prepareKeys
+            if (!holds) {
+                warnings += "the 9.x store holds no ${exclusion.subject().removePrefix("9.x ")}, which the map excludes"
             }
         }
     }
@@ -398,8 +386,6 @@ internal class MappingCheck(private val plan: MigrationPlan) {
         warnings: MutableList<String>,
     ) {
         val mappings = plan.aggregates.values.flatMap { aggregate -> aggregate.mapping.reservations.map { it.from } }
-        mappings.groupBy { it }.filterValues { it.size > 1 }.keys
-            .forEach { problems += "the 9.x PrepareKey $it is mapped twice" }
         val excluded = plan.map.excluded.associateBy { it.subject() }
         prepareKeys.filterKeys { it !in mappings }.forEach { (name, keys) ->
             val exclusion = excluded["9.x PrepareKey $name"]
@@ -409,7 +395,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                         "free in V10"
                 }
         }
-        mappings.distinct().filter { it !in prepareKeys }
+        mappings.filter { it !in prepareKeys }
             .forEach { warnings += "the 9.x store holds no PrepareKey $it" }
     }
 
@@ -419,10 +405,6 @@ internal class MappingCheck(private val plan: MigrationPlan) {
             return listOf("$subject: the V10 aggregate ${aggregate.target} is not in the Manifest")
         }
         val mapping = aggregate.mapping
-        val duplicates = mapping.events.groupBy { it.from to it.fromRevision }.filterValues { it.size > 1 }.keys
-            .map { (name, revision) -> "$subject: the 9.x event $name@${revision ?: "*"} is mapped twice" } +
-            mapping.commands.groupBy { it.from }.filterValues { it.size > 1 }.keys
-                .map { "$subject: the 9.x command $it is mapped twice" }
         val commands = (mapping.commands.map { it.to } + listOfNotNull(mapping.defaultCommand))
             .mapNotNull { aggregate.commandProblem(it) }
         val events = mapping.events.mapNotNull { event ->
@@ -440,7 +422,7 @@ internal class MappingCheck(private val plan: MigrationPlan) {
                     "owner's (idSource = OWNER): remove it"
                 ).takeIf { mapping.missingOwner != null && !aggregate.fillsOwner },
         )
-        return duplicates + (commands + events + missingOwner).map { "$subject: $it" }
+        return (commands + events + missingOwner).map { "$subject: $it" }
     }
 
     /**

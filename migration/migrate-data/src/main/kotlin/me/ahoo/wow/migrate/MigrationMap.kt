@@ -17,8 +17,13 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.spi.json.WowJson
+import tools.jackson.core.JacksonException
+import tools.jackson.core.StreamReadFeature
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.json.JsonMapper
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
 
 /**
  * `migration-map.json`, format 1 (principle 5, §6): what the `wow-migrate` Skill wrote while rewriting a
@@ -93,24 +98,67 @@ internal data class MigrationMap(
             "migration-map.json keeps the 9.x framework headers $framework as request facts."
         }
         require(headers.values.none { it.isBlank() }) { "migration-map.json renames a header to a blank name." }
+        val reserved = headers.values.filter(::isReservedHeader)
+        require(reserved.isEmpty()) {
+            "migration-map.json renames a 9.x header into V10's reserved framework namespace (wow., wow-): $reserved."
+        }
         // Two entries that become one would leave one unread, whichever every command took: refused, as the tag keys.
-        val twice = aggregates.groupBy { it.source() }.filterValues { it.size > 1 }.keys
-        require(twice.isEmpty()) { "migration-map.json maps the 9.x aggregates $twice twice: one entry each." }
+        requireUnique(aggregates.map { it.source() }) {
+            "migration-map.json maps the 9.x aggregates $it twice: one entry each."
+        }
+        requireUnique(aggregates.flatMap { aggregate -> aggregate.reservations.map { it.from } }) {
+            "migration-map.json maps the 9.x PrepareKeys $it twice: one entry each."
+        }
+        requireUnique(subscriptions.map { it.source() }) {
+            "migration-map.json maps the 9.x processors $it twice: one entry each."
+        }
+        requireUnique(excluded.map { it.subject() }) {
+            "migration-map.json excludes $it twice: one entry each."
+        }
+        checkExclusionsAgainstMapped()
         require(headers.merged().isEmpty()) {
             "migration-map.json renames several 9.x headers to one request fact: ${headers.merged()}."
         }
+    }
+
+    private fun checkExclusionsAgainstMapped() {
+        val mappedAggregates = aggregates.mapTo(HashSet()) { it.source() }
+        val mappedPrepareKeys = aggregates.flatMap { it.reservations }.mapTo(HashSet()) { it.from }
+        val overlap = excluded.filter { exclusion ->
+            exclusion.stream == null && (
+                exclusion.source() in mappedAggregates || exclusion.prepareKey in mappedPrepareKeys
+                )
+        }.map { it.subject() }
+        require(overlap.isEmpty()) { "migration-map.json both maps and excludes $overlap." }
     }
 
     companion object {
         /** The format this tool reads and the Skill writes. */
         const val FORMAT: Int = 1
 
+        private val RESERVED_HEADER_PREFIXES = listOf("wow-", "wow.")
+
         private val READER: JsonMapper = WowJson.builder()
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .build()
+
+        private fun isReservedHeader(header: String): Boolean =
+            RESERVED_HEADER_PREFIXES.any { header.startsWith(it, ignoreCase = true) }
 
         /** Reads a `migration-map.json` from its [text]. */
         fun read(text: String): MigrationMap = READER.readValue(text, MigrationMap::class.java)
+
+        /** Reads a `migration-map.json` from [path], naming the file in a [MigrationException] when it cannot. */
+        fun read(path: Path): MigrationMap = try {
+            read(Files.readString(path))
+        } catch (failure: IOException) {
+            throw MigrationException("Could not read $path: ${failure.message ?: failure.javaClass.simpleName}.")
+                .apply { initCause(failure) }
+        } catch (failure: JacksonException) {
+            val detail = (failure.cause as? IllegalArgumentException)?.message ?: failure.originalMessage
+            throw MigrationException("$path is not valid: $detail").apply { initCause(failure) }
+        }
     }
 }
 
@@ -234,6 +282,11 @@ internal data class AggregateMapping(
         val toDot = to.indexOf('.')
         require(toDot in 1 until to.length - 1) { "A V10 aggregate type is named context.aggregate: $to" }
         require(defaultCommand == null || defaultCommand.isNotBlank()) { "$from has a blank default command." }
+        requireUnique(commands.map { it.from }) { "$from maps the 9.x commands $it twice: one entry each." }
+        requireUnique(events.map { "${it.from}@${it.fromRevision ?: "*"}" }) {
+            "$from maps the 9.x events $it twice: one entry each."
+        }
+        requireUnique(reservations.map { it.from }) { "$from maps the 9.x PrepareKeys $it twice: one entry each." }
     }
 
     /** The 9.x aggregate. */
@@ -324,6 +377,12 @@ internal fun Map<String, String>.merged(): String =
         .filterValues { it.size > 1 }
         .entries.sortedBy { it.key }
         .joinToString("; ") { (to, from) -> "$to from ${from.sorted().joinToString()}" }
+
+/** Refuses [keys] that appear more than once, passing the duplicates to [message]. */
+private inline fun <T> requireUnique(keys: List<T>, message: (Set<T>) -> String) {
+    val duplicates = keys.groupBy { it }.filterValues { it.size > 1 }.keys
+    require(duplicates.isEmpty()) { message(duplicates) }
+}
 
 /**
  * The system lifecycle event [to] a 9.x event that implemented one is composed with in V10: written right after the

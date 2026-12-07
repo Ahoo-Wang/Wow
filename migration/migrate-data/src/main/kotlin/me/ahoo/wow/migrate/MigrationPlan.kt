@@ -62,10 +62,7 @@ internal class MigrationPlan(
             AggregatePlan(mapping, target, manifestOf(target), map.headers, fixedTenants.fixedTenant(target))
     }
 
-    /**
-     * The plans of the mapped 9.x `PrepareKey`s, by name: each with the aggregate whose instances own its keys.
-     * A name mapped twice keeps its last mapping here; the mapping check reports it.
-     */
+    /** The plans of the mapped 9.x `PrepareKey`s, by name: each with the aggregate whose instances own its keys. */
     val reservations: Map<String, ReservationPlan> = aggregates.values.flatMap { aggregate ->
         aggregate.mapping.reservations.map { it.from to ReservationPlan(aggregate, it, ::exclusionOf) }
     }.toMap()

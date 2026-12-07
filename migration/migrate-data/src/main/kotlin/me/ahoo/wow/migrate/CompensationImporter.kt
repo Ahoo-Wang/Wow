@@ -43,7 +43,7 @@ internal class CompensationPlan(
     /** The entry excluding an instance of a 9.x aggregate by its id ([MigrationPlan.exclusionOf]). */
     private val exclusionOf: (NineXAggregate, String) -> Exclusion?,
 ) {
-    /** The mapping of each 9.x processor; one mapped twice keeps its last mapping here (the check reports it). */
+    /** The mapping of each 9.x processor. */
     val processors: Map<NineXProcessor, SubscriptionMapping> = mappings.associateBy { it.source() }
 
     /** The 9.x contexts whose executions this run imports. */

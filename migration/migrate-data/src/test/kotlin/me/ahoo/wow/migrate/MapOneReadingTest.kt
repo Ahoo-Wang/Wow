@@ -145,7 +145,8 @@ internal class MapOneReadingTest {
 
         @JvmStatic
         fun rows(): List<Arguments> =
-            mapRows() + tagsEventRows() + userEventRows() + checkRows() + revisionRows() + integerRows()
+            mapRows() + duplicateEntryRows() + exclusionRows() + tagsEventRows() + userEventRows() +
+                checkRows() + revisionRows() + integerRows()
 
         private fun mapRows(): List<Arguments> = listOf(
             row(
@@ -165,9 +166,138 @@ internal class MapOneReadingTest {
                 "refused: migration-map.json renames several 9.x headers to one request fact: app from app-id, app_id.",
             ),
             row(
+                "the map: a 9.x header renamed into V10's wow. framework namespace (#7971)",
+                { read { MigrationMap(1, emptyList(), mapOf("x" to "wow.migrate.owner")) } },
+                "refused: migration-map.json renames a 9.x header into V10's reserved framework namespace " +
+                    "(wow., wow-): [wow.migrate.owner].",
+            ),
+            row(
+                "the map: a 9.x header renamed into V10's Wow- framework namespace, any case (#7971)",
+                { read { MigrationMap(1, emptyList(), mapOf("x" to "WOW-Custom")) } },
+                "refused: migration-map.json renames a 9.x header into V10's reserved framework namespace " +
+                    "(wow., wow-): [WOW-Custom].",
+            ),
+            row(
+                "the map: duplicate JSON property keys in migration-map.json (#7971)",
+                {
+                    try {
+                        MigrationMap.read(
+                            """{"format":1,"aggregates":[],"headers":{"app_id":"app","app_id":"appId"}}""",
+                        )
+                        "read"
+                    } catch (refused: Exception) {
+                        if (refused.message.orEmpty().contains("Duplicate Object property")) {
+                            "refused: duplicate key"
+                        } else {
+                            refused.message
+                        }
+                    }
+                },
+                "refused: duplicate key",
+            ),
+            row(
                 "the map: each 9.x aggregate once, each header a request fact of its own",
                 { read { NineXExample.map.copy(headers = mapOf("app_id" to "app", "app-id" to "appId")) } },
                 "read",
+            ),
+        )
+
+        private fun withOrder(change: AggregateMapping.() -> AggregateMapping): MigrationMap =
+            NineXExample.map.copy(
+                aggregates = NineXExample.map.aggregates.map { if (it.source() == order) it.change() else it },
+            )
+
+        private fun duplicateEntryRows(): List<Arguments> = listOf(
+            row(
+                "the map: one command mapped twice in an aggregate (#7971)",
+                { read { withOrder { copy(commands = commands + commands.first()) } } },
+                "refused: example-service.order maps the 9.x commands [create_order] twice: one entry each.",
+            ),
+            row(
+                "the map: one event at one revision mapped twice in an aggregate (#7971)",
+                { read { withOrder { copy(events = events + events.first()) } } },
+                "refused: example-service.order maps the 9.x events [order_created@0.0.1] twice: one entry each.",
+            ),
+            row(
+                "the map: one PrepareKey mapped twice in one aggregate (#7971)",
+                {
+                    val key = ReservationMapping("order_no", "order.no", ownerId = "orderId")
+                    read { withOrder { copy(reservations = listOf(key, key)) } }
+                },
+                "refused: example-service.order maps the 9.x PrepareKeys [order_no] twice: one entry each.",
+            ),
+            row(
+                "the map: one PrepareKey mapped in two aggregates (#7971)",
+                {
+                    val key = ReservationMapping("shared_key", "shared.key", ownerId = "id")
+                    read {
+                        NineXExample.map.copy(
+                            aggregates = NineXExample.map.aggregates.map { it.copy(reservations = listOf(key)) },
+                        )
+                    }
+                },
+                "refused: migration-map.json maps the 9.x PrepareKeys [shared_key] twice: one entry each.",
+            ),
+            row(
+                "the map: one processor mapped twice (#7971)",
+                {
+                    read {
+                        MigrationMap(
+                            1,
+                            emptyList(),
+                            subscriptions = listOf(
+                                SubscriptionMapping("example-service.CartSaga"),
+                                SubscriptionMapping("example-service.CartSaga", to = "BasketSaga"),
+                            ),
+                        )
+                    }
+                },
+                "refused: migration-map.json maps the 9.x processors [example-service.CartSaga] twice: one entry each.",
+            ),
+        )
+
+        private fun exclusionRows(): List<Arguments> = listOf(
+            row(
+                "the map: one entry excluded twice (#7971)",
+                {
+                    read {
+                        MigrationMap(
+                            1,
+                            emptyList(),
+                            excluded = listOf(
+                                Exclusion(aggregate = "example-service.archive", reason = "Gone"),
+                                Exclusion(aggregate = "example-service.archive", reason = "Gone, twice"),
+                            ),
+                        )
+                    }
+                },
+                "refused: migration-map.json excludes [9.x aggregate example-service.archive] twice: one entry each.",
+            ),
+            row(
+                "the map: an aggregate both mapped and excluded (#7971)",
+                {
+                    read {
+                        NineXExample.map.copy(
+                            excluded = listOf(Exclusion(aggregate = "example-service.order", reason = "Mapped too")),
+                        )
+                    }
+                },
+                "refused: migration-map.json both maps and excludes [9.x aggregate example-service.order].",
+            ),
+            row(
+                "the map: a PrepareKey both mapped and excluded (#7971)",
+                {
+                    val key = ReservationMapping("order_no", "order.no", ownerId = "orderId")
+                    read {
+                        NineXExample.map.copy(
+                            aggregates = NineXExample.map.aggregates.map {
+                                if (it.source() == order) it.copy(reservations = listOf(key)) else it
+                            },
+                            excluded = listOf(Exclusion(prepareKey = "order_no", reason = "Mapped too")),
+                        )
+                    }
+                },
+                "refused: migration-map.json both maps and excludes [9.x PrepareKey order_no].",
             ),
         )
 
