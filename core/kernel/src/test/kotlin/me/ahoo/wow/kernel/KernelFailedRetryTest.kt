@@ -19,8 +19,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
@@ -378,5 +381,82 @@ class KernelFailedRetryTest {
         failure?.message.assert().isEqualTo("not really")
         fatal.suppressed.toList().assert().isEmpty()
         log.lookups.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `a retry whose admission attribute evaluation throws is answered as the duplicate on single and batch paths`():
+        Unit = runTest {
+        // #8163: an access attribute getter throwing during admission on a newer state must still look up the request
+        // id on both execute() and executeBatch() rather than answering "committed nothing" or aborting earlier batch
+        // members.
+        var failAtTotal = Int.MAX_VALUE
+        val tier = AccessAttribute.single<Counter, String>("tier", String::class.java)
+        val governed = aggregate<Counter>("test", "governed") {
+            initial { Counter(it.id) }
+            decide<Open>(Creation.REQUIRED) { _, body -> Decision.events(Opened(body.by)) }
+            decide<Add> { _, body -> Decision.events(Added(body.amount)) }
+            evolve<Opened> { }
+            evolve<Added> { total += it.amount }
+            access(tier) { state ->
+                if (state.total >= failAtTotal) throw DecideFailure("attribute evaluation failed")
+                "open"
+            }
+        }
+        val policy = accessPolicy(Counter::class.java) {
+            read { tier eq "open" }
+            write { tier eq "open" }
+        }
+        val governedRef = governed.type.ref("tenant", "g-1")
+        val caller = Caller.of(tenantId = "tenant", subject = "alice")
+        fun cmd(body: Any, requestId: String = "g-req-${++sequence}") =
+            Command("g-cmd-${++sequence}", requestId, governedRef, body, caller = caller)
+
+        val governedKernel = Kernel(
+            log,
+            states = states,
+            policies = WritePolicies.of(listOf(policy), listOf(governed)),
+            options = KernelOptions(recentRequests = 2),
+        )
+        governedKernel.execute(governed, cmd(Open("alice")))
+        val first = governedKernel.execute(governed, cmd(Add(1), requestId = "retry-g")) as CommandOutcome.Committed
+        repeat(3) { governedKernel.execute(governed, cmd(Add(1))) }
+        // total == 4; retry-g is now past recentRequests (2). Make admission throw at total >= 4.
+        failAtTotal = 4
+        log.reset()
+
+        // Single path: committed request is answered as duplicate.
+        governedKernel.execute(governed, cmd(Add(1), requestId = "retry-g"))
+            .assert().isEqualTo(CommandOutcome.AlreadyCommitted(first.stream))
+        log.lookups.assert().isEqualTo(1)
+
+        // Single path: uncommitted request rethrows the admission failure after one lookup.
+        log.reset()
+        val freshFailure = runCatching { governedKernel.execute(governed, cmd(Add(1), requestId = "never-g")) }
+            .exceptionOrNull()
+        freshFailure.assert().isInstanceOf(DecideFailure::class.java)
+        freshFailure?.message.assert().isEqualTo("attribute evaluation failed")
+        log.lookups.assert().isEqualTo(1)
+
+        // Batch path (failing first member): runs alone, looks up request, returns duplicate; second is Again.
+        log.reset()
+        val firstFailed = governedKernel.executeBatch(
+            governed,
+            listOf(QueuedCommand(cmd(Add(1), requestId = "retry-g")), QueuedCommand(cmd(Add(1)))),
+        )
+        (firstFailed[0] as BatchOutcome.Done).outcome.assert().isEqualTo(CommandOutcome.AlreadyCommitted(first.stream))
+        firstFailed[1].assert().isEqualTo(BatchOutcome.Again)
+        log.lookups.assert().isEqualTo(1)
+
+        // Batch path (failing second member): first member commits cleanly, second returns Again without aborting first.
+        failAtTotal = Int.MAX_VALUE
+        log.reset()
+        val secondFailed = governedKernel.executeBatch(
+            governed,
+            listOf(QueuedCommand(cmd(Add(1), requestId = "ok-5")), QueuedCommand(cmd(Add(1), requestId = "retry-g"))),
+            appending = { _, _ -> failAtTotal = 5 },
+        )
+        val firstOutcome = (secondFailed[0] as BatchOutcome.Done).outcome as CommandOutcome.Committed
+        firstOutcome.stream.version.assert().isEqualTo(6)
+        secondFailed[1].assert().isEqualTo(BatchOutcome.Again)
     }
 }

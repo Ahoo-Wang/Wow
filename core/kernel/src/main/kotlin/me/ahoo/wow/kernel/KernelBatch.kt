@@ -182,7 +182,7 @@ internal class Batching(
             members.streams.any { it.stream.requestId == command.requestId }
         // A creation that declares its time (`@OccurredAt`) is decided alone, where that time is checked.
         val declares = current.version == 0 && model.occurredAtOf(command.body) != null
-        if (repeated || declares || admissible(decider, command, current, reach) != null) return null
+        if (repeated || declares || !isBatchAdmissible(decider, command, current, reach)) return null
         val encode = scopes.encoder(model)
         val wait = entry.wait.beyondCommitted()
         val observation = executing ?: executing(entry, commandType.name)
@@ -222,6 +222,27 @@ internal class Batching(
             return null
         }
         return BatchMember(command, commandType, requests, attempt, prepared.stream, prepared.evolved, observation)
+    }
+
+    /**
+     * Whether [command] is admissible on [current] for batching; a non-fatal admission failure returns false so the
+     * command runs alone through [Kernel.execute], where its request id is looked up (#8163).
+     */
+    private fun <S : Any> isBatchAdmissible(
+        decider: DecideFunction<S>,
+        command: Command<*>,
+        current: CachedState,
+        reach: CommandReach,
+    ): Boolean = try {
+        admissible(decider, command, current, reach) == null
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (
+        @Suppress("TooGenericExceptionCaught") // Decided again alone, where execute looks up the request (#8163).
+        failure: Throwable,
+    ) {
+        if (isFatal(failure)) throw failure
+        false
     }
 
     /**

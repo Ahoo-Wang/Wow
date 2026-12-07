@@ -341,9 +341,21 @@ class Kernel(
         val commandType = model.commandType(command.body.javaClass)
         val lease = currentCoroutineContext()[ExecutionLease]
         val requests = checks.of(model, decider, command, commandType, lease)
-        val reach = requests.reach
         requests.beforeWaiting()?.let { return it }
         awaitScheduled(command)
+        return runAdmitted(model, decider, command, commandType, requests, wait, appending)
+    }
+
+    private suspend fun <S : Any> runAdmitted(
+        model: AggregateModel<S>,
+        decider: DecideFunction<S>,
+        command: Command<*>,
+        commandType: CommandType,
+        requests: RequestCheck,
+        wait: WaitContext?,
+        appending: ((EventStreamRecord, CachedState) -> Unit)?,
+    ): CommandOutcome {
+        val reach = requests.reach
         val waitBeyondCommitted = wait.beyondCommitted()
         val encode = scopes.encoder(model)
         // Every attempt's: the calls a decision sends while deciding are the same requests in each attempt.
@@ -353,7 +365,15 @@ class Kernel(
             val (loaded, cached) = source.load(model, requests)
             // Checked after every load: a reload may hold the request another node committed meanwhile.
             requests.beforeDeciding(loaded)?.let { return it }
-            admissible(decider, command, loaded, reach)?.let {
+            val refused = try {
+                admissible(decider, command, loaded, reach)
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Thrown unless the request is already committed (#8163).
+                failure: Throwable,
+            ) {
+                return requests.failed(failure)
+            }
+            refused?.let {
                 return requests.standing(loaded, cached, it) ?: continue
             }
             val attempt =
