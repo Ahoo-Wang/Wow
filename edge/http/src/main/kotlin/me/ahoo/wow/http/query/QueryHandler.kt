@@ -317,7 +317,7 @@ internal class QueryHandler(
         if (streams.closed) {
             throw ProblemException(statuses.problemOf(FrameworkCodes.NODE_CLOSING, NODE_STOPPING, context))
         }
-        if (gateway.resumes(query)) {
+        if (gateway.resumes(query, caller)) {
             val records = gateway.stream(query, caller, after, streams.chunkSize)
             return streamed(records.map { Streamed(it.record, it.position) }, true, context, rebuilding)
         }

@@ -24,6 +24,8 @@ import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.Sort
 import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.result.FrameworkCodes
@@ -35,6 +37,8 @@ import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.policy.ReadAuthorization
+import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.tenant.TenantPolicy
@@ -166,5 +170,43 @@ class InProcessReadAdmissionTest {
         listed(api.of(Caller.ofService("billing", "warehouse"))).assert().containsExactly("warehouse")
         val trusted = runBlocking { api.trusted().snapshots(cart).list(ListQuery(MatchAllFilter)).toList() }
         trusted.size.assert().isEqualTo(1)
+    }
+
+    @Test
+    fun `in-process stream refuses an unauthorized caller before checking sort resumability (#7570)`() {
+        val sensitiveManifest = Manifest(
+            contexts = manifest.contexts,
+            defs = mapOf(
+                "cart" to mapOf(
+                    "type" to "object",
+                    "properties" to mapOf(
+                        "secret" to mapOf(
+                            "type" to "string",
+                            "x-wow-sensitive" to mapOf("level" to "confidential"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val guarded = InProcessQueryApi(
+            QueryEngine.Builder(sensitiveManifest)
+                .snapshots(storage)
+                .tenants(TenantPolicy.fixed(mapOf(cart to "warehouse")))
+                .readAuthorizers(listOf(ReadAuthorizer { _, _ -> ReadAuthorization.Denied.of("Not allowed.") }))
+                .build(),
+            ReadModels.NONE,
+        )
+        val bySecret = ListQuery(
+            MatchAllFilter,
+            sort = listOf(Sort(QueryField("state.secret"), Sort.Direction.ASC)),
+        )
+        val queries = guarded.of(Caller.of(tenantId = "warehouse", subject = "alice"))
+        listOf<String?>(null, "cursor-token").forEach { after ->
+            val refused = assertThrows<WowProblemException> {
+                runBlocking { queries.snapshots(cart).stream(bySecret, after).toList() }
+            }
+            refused.status.assert().isEqualTo(403)
+            refused.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        }
     }
 }

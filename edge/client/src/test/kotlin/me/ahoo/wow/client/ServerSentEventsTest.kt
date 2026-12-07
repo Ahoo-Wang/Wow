@@ -18,8 +18,12 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.nio.ByteBuffer
+import java.util.concurrent.Flow.Publisher
+import java.util.concurrent.Flow.Subscription
 import java.util.concurrent.SubmissionPublisher
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The `text/event-stream` reader (the HTML Standard), and the lines of a published body. */
 class ServerSentEventsTest {
@@ -97,4 +101,57 @@ class ServerSentEventsTest {
         publisher.lines().toList().assert().containsExactly("one", "two", "three")
         lines.join()
     }
+
+    @Test
+    fun `line decoder, body bytes and event data should enforce positive size bounds and cancel on overflow (#7792)`(): Unit =
+        runBlocking {
+            // LineDecoder: exact boundary allowed, +1 rejected, non-positive refused.
+            assertThrows<IllegalArgumentException> { LineDecoder(0) }
+            val decoder = LineDecoder(maxLineBytes = 4)
+            decoder.feed("abcd\nef".toByteArray()).assert().containsExactly("abcd")
+            decoder.rest().assert().isEqualTo("ef")
+            assertThrows<ResponseTooLargeException> { decoder.feed("abcde".toByteArray()) }
+                .message.assert().contains("4-byte")
+
+            // Publisher.bytes: exact boundary allowed, +1 cancels publisher and throws, non-positive refused.
+            assertThrows<IllegalArgumentException> {
+                runBlocking { SubmissionPublisher<List<ByteBuffer>>().bytes(0) }
+            }
+            val exact = SubmissionPublisher<List<ByteBuffer>>()
+            val exactWriter = Thread {
+                exact.submit(listOf(ByteBuffer.wrap("ab".toByteArray()), ByteBuffer.wrap("cd".toByteArray())))
+                exact.close()
+            }.apply { start() }
+            exact.bytes(maxBytes = 4).decodeToString().assert().isEqualTo("abcd")
+            exactWriter.join()
+
+            val cancelled = AtomicBoolean(false)
+            val huge = Publisher<List<ByteBuffer>> { subscriber ->
+                subscriber.onSubscribe(
+                    object : Subscription {
+                        override fun request(n: Long) {
+                            subscriber.onNext(listOf(ByteBuffer.wrap("12345".toByteArray())))
+                        }
+
+                        override fun cancel() {
+                            cancelled.set(true)
+                        }
+                    },
+                )
+            }
+            assertThrows<ResponseTooLargeException> { runBlocking { huge.bytes(maxBytes = 4) } }
+                .message.assert().contains("4-byte")
+            cancelled.get().assert().isTrue()
+
+            // serverSentEvents: multi-line data exact boundary allowed, +1 rejected, non-positive refused.
+            assertThrows<IllegalArgumentException> {
+                runBlocking { listOf("data: x", "").asFlow().serverSentEvents(maxEventChars = 0).toList() }
+            }
+            listOf("data: ab", "data: cd", "").asFlow().serverSentEvents(maxEventChars = 5).toList()
+                .single().data.assert().isEqualTo("ab\ncd")
+            val overflowLines = listOf("data: ab", "data: cde", "")
+            assertThrows<ResponseTooLargeException> {
+                runBlocking { overflowLines.asFlow().serverSentEvents(maxEventChars = 5).toList() }
+            }.message.assert().contains("5-character")
+        }
 }

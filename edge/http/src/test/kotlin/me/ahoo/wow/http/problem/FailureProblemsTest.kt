@@ -232,10 +232,14 @@ class FailureProblemsTest {
         forbidden.detail.assert().isEqualTo("Not yours.")
         val unavailable = problems.problemOf(ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "secret"))
         unavailable.detail.assert().isNull()
-        val wrapped = IllegalStateException("Wrapped.", StorageUnavailableException("The log is down."))
+        val wrapped = IllegalStateException(
+            "Wrapped.",
+            StorageUnavailableException("The Elasticsearch index [wow_orders_v1] has no active primary shard yet."),
+        )
         val down = problems.problemOf(wrapped)
         down.code.assert().isEqualTo(FrameworkCodes.STORAGE_UNAVAILABLE)
-        down.detail.assert().isEqualTo("The log is down.")
+        down.detail.assert().isEqualTo("The storage is unavailable.")
+        down.detail.assert().doesNotContain("wow_orders_v1")
         problems.problemOf(DataBufferLimitException("Too large.")).status.assert().isEqualTo(413)
         asked.assert().isEmpty()
     }
@@ -254,16 +258,119 @@ class FailureProblemsTest {
         val wrapped = listOf(
             unauthenticated,
             WowProblemException(IDP_DOWN, 503, RetryAdvice.NONE, null, "Down."),
+            WowProblemException(FrameworkCodes.AUTH_UNAUTHENTICATED, 401, RetryAdvice.NONE, null, "No service header."),
             CommandRejectedException(rejection),
         ).map { CompletionException(it) }
-        wrapped.forEach { failure ->
-            // Answered as today, as no mapper's: a 500 that says nothing.
-            val problem = problems.problemOf(failure)
-            problem.status.assert().isEqualTo(500)
-            problem.code.assert().isNull()
+        val events = logged {
+            wrapped.forEach { failure ->
+                // Answered as today, as no mapper's: a 500 that says nothing.
+                val problem = problems.problemOf(failure)
+                problem.status.assert().isEqualTo(500)
+                problem.code.assert().isNull()
+            }
         }
+        events.none { "A peer refused this service" in it.formattedMessage }.assert().isTrue()
         asked.assert().containsOnly("claiming:CompletionException")
-        asked.size.assert().isEqualTo(3)
+        asked.size.assert().isEqualTo(4)
+    }
+
+    @Test
+    fun `a peer refusal of the calling service is answered 502 with fixed detail and logged (#7791)`() {
+        val problems = problems()
+        val peerRefusals = listOf(
+            WowProblemException(
+                FrameworkCodes.CALL_COMMAND_FORBIDDEN,
+                403,
+                RetryAdvice.NONE,
+                null,
+                "Service basket may not call ordering.CreateOrder; list it in wow.callers.basket.commands.",
+            ),
+            WowProblemException(
+                FrameworkCodes.AUTH_UNAUTHENTICATED,
+                401,
+                RetryAdvice.NONE,
+                null,
+                "Missing Wow-Service credential.",
+            ),
+            WowProblemException(
+                FrameworkCodes.AUTH_FORBIDDEN,
+                403,
+                RetryAdvice.NONE,
+                null,
+                "Caller forbidden on peer.",
+            ),
+            WowProblemException("http.401", 401, RetryAdvice.NONE, null, "Proxy 401 page."),
+        )
+        val events = logged {
+            peerRefusals.forEach { failure ->
+                val problem = problems.problemOf(failure, CONTEXT)
+                problem.status.assert().describedAs(failure.code).isEqualTo(502)
+                problem.code.assert().isNull()
+                problem.detail.assert().isEqualTo("A downstream service refused the request.")
+                problem.detail.assert().doesNotContain("wow.callers", "basket", "Proxy", "Missing")
+            }
+        }
+        events.filter { it.level == Level.ERROR && "A peer refused this service" in it.formattedMessage }
+            .assert().hasSize(peerRefusals.size)
+        // A domain 403 or a 503 wow.auth.unavailable stays relayed as it is.
+        val domainForbidden = problems.problemOf(
+            WowProblemException("shop.order.locked", 403, RetryAdvice.NONE, null, "Order is locked."),
+            CONTEXT,
+        )
+        domainForbidden.status.assert().isEqualTo(403)
+        domainForbidden.code.assert().isEqualTo("shop.order.locked")
+        domainForbidden.detail.assert().isEqualTo("Order is locked.")
+        val authDown = problems.problemOf(
+            WowProblemException(FrameworkCodes.AUTH_UNAVAILABLE, 503, RetryAdvice.NEW_REQUEST, null, "Auth down."),
+            CONTEXT,
+        )
+        authDown.status.assert().isEqualTo(503)
+        authDown.code.assert().isEqualTo(FrameworkCodes.AUTH_UNAVAILABLE)
+    }
+
+    @Test
+    fun `a relayed command's 403 wow auth forbidden passes through while wow call stays 502 (#7791)`() {
+        val problems = problems()
+        val callerForbiddenResult = CommandResult(
+            commandId = "c",
+            requestId = "r",
+            correlationId = "c",
+            ref = cartType.ref(TENANT, "c-1"),
+            hop = Hop.committed(CONTEXT),
+            function = FunctionInfo(FunctionKind.COMMAND, CONTEXT, "cart", "Checkout"),
+            status = CommandResult.Status.REJECTED,
+            error = ErrorInfo(FrameworkCodes.AUTH_FORBIDDEN, "mary may not check out."),
+            signalTime = 1,
+        )
+        val callerForbidden = problems.problemOf(
+            WowProblemException(
+                FrameworkCodes.AUTH_FORBIDDEN,
+                403,
+                RetryAdvice.NONE,
+                null,
+                "mary may not check out.",
+                callerForbiddenResult,
+            ),
+            CONTEXT,
+        )
+        callerForbidden.status.assert().isEqualTo(403)
+        callerForbidden.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        callerForbidden.detail.assert().isEqualTo("mary may not check out.")
+        callerForbidden.result.assert().isEqualTo(callerForbiddenResult)
+        val callForbiddenWithResult = problems.problemOf(
+            WowProblemException(
+                FrameworkCodes.CALL_COMMAND_FORBIDDEN,
+                403,
+                RetryAdvice.NONE,
+                null,
+                "Service basket may not call Checkout.",
+                callerForbiddenResult,
+            ),
+            CONTEXT,
+        )
+        callForbiddenWithResult.status.assert().isEqualTo(502)
+        callForbiddenWithResult.code.assert().isNull()
+        callForbiddenWithResult.detail.assert().isEqualTo("A downstream service refused the request.")
     }
 
     @Test

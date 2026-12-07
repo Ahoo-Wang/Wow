@@ -96,17 +96,17 @@ class FailureProblems(
      * body too large anywhere among its causes.
      */
     private fun known(failure: Throwable, context: String?): Problem? =
-        frameworkOf(failure, context) ?: unavailable(failure, context) ?: tooLargeProblem(failure)
+        frameworkOf(failure, context, log = true) ?: unavailable(failure, context) ?: tooLargeProblem(failure)
 
     /**
      * The problem of [failure] when it is one of the framework's own kinds, which it answers by itself, the exception
      * alone and not its causes: the one list of those kinds, which [known] answers and no mapper is offered, even as a
      * cause; null for any other.
      */
-    private fun frameworkOf(failure: Throwable, context: String?): Problem? = when (failure) {
+    private fun frameworkOf(failure: Throwable, context: String?, log: Boolean): Problem? = when (failure) {
         is ProblemException -> failure.problem
         is CommandRejectedException -> statuses.problemOf(failure.result)
-        is WowProblemException -> statuses.problemOf(failure, context)
+        is WowProblemException -> relayed(failure, context, log)
         is WebExchangeBindException -> invalid(RequestViolations.of(failure), context)
         // A return value that fails its method's constraints is the server's own: a 500, its status alone.
         is HandlerMethodValidationException if !failure.isForReturnValue ->
@@ -118,6 +118,21 @@ class FailureProblems(
         }
         is AbortedException -> closed(failure)
         else -> null
+    }
+
+    /**
+     * The problem for a [WowProblemException] thrown on a route: a peer's refusal of this calling service (401,
+     * 403 `wow.call.*`, or 403 `wow.auth.*` without a command's rejection result) is answered as 502 with a fixed detail
+     * and logged, never exposing internal service or configuration details or relaying a 401 (#7791); a relayed command's
+     * own `wow.auth.*` rejection (which carries its [WowProblemException.result]) and every other problem stay as they
+     * are.
+     */
+    private fun relayed(failure: WowProblemException, context: String?, log: Boolean): Problem {
+        if (!isPeerRefusal(failure)) return statuses.problemOf(failure, context)
+        if (log) {
+            logger.error(failure) { "A peer refused this service (HTTP ${failure.status} ${failure.code})." }
+        }
+        return Problem.ofStatus(HttpStatus.BAD_GATEWAY, PEER_REFUSED)
     }
 
     /** The problem of a request whose connection closed before it was answered, which no one reads. */
@@ -146,20 +161,15 @@ class FailureProblems(
     }
 
     private fun unavailable(failure: Throwable, context: String?): Problem? {
-        val unavailable = causesOf(failure).firstOrNull { it is StorageUnavailableException } ?: return null
+        causesOf(failure).firstOrNull { it is StorageUnavailableException } ?: return null
         logger.warn(failure) { "A request failed: a store is unavailable." }
-        return statuses.problemOf(
-            FrameworkCodes.STORAGE_UNAVAILABLE,
-            // A StorageUnavailableException always says what is down.
-            unavailable.message!!,
-            context,
-        )
+        return statuses.problemOf(FrameworkCodes.STORAGE_UNAVAILABLE, STORAGE_UNAVAILABLE, context)
     }
 
     private fun mapped(failure: Throwable, context: String?): Problem? {
         if (mappers.isEmpty()) return null
         causesOf(failure).forEach { cause ->
-            if (cause !is Exception || cause is CancellationException || frameworkOf(cause, context) != null) {
+            if (cause !is Exception || cause is CancellationException || frameworkOf(cause, context, log = false) != null) {
                 return@forEach
             }
             mappers.forEach { mapper ->
@@ -239,8 +249,21 @@ class FailureProblems(
         const val MAX_LOGGED: Int = 256
         private const val SERVER_ERROR = 500
         private const val UNAUTHORIZED = 401
+        private const val FORBIDDEN = 403
+        private const val CALL_PREFIX = "wow.call."
+        private const val AUTH_PREFIX = "wow.auth."
+        private const val PEER_REFUSED = "A downstream service refused the request."
+        private const val STORAGE_UNAVAILABLE = "The storage is unavailable."
         private val ERROR_STATUSES = 400..599
         private val logger = KotlinLogging.logger {}
+
+        private fun isPeerRefusal(failure: WowProblemException): Boolean =
+            failure.status == UNAUTHORIZED ||
+                failure.status == FORBIDDEN &&
+                (
+                    failure.code.startsWith(CALL_PREFIX) ||
+                        failure.code.startsWith(AUTH_PREFIX) && failure.result == null
+                    )
 
         /**
          * The step of the routes of [manifest], with the application's [mappers]: a mapped code is looked up among

@@ -110,9 +110,21 @@ class QueryAdmission @InternalWowApi constructor(
      * refusal is thrown as its problem, before the schema loads.
      */
     internal suspend fun authorizeDescribe(caller: QueryCaller) {
+        authorize(QueryType.DESCRIBE, caller)
+    }
+
+    /**
+     * Asks [authorizer] whether [caller] may read a list of the model ([QueryType.LIST]), from its entry; a refusal
+     * is thrown as its problem, before the schema loads (#7570).
+     */
+    internal suspend fun authorizeList(caller: QueryCaller) {
+        authorize(QueryType.LIST, caller)
+    }
+
+    private suspend fun authorize(operation: QueryType, caller: QueryCaller) {
         QueryTargets.checkSubject(caller)
         authorizer.authorizeOrThrow(caller) {
-            ReadAction(aggregateType, model, QueryType.DESCRIBE, caller.entry, caller.vouched)
+            ReadAction(aggregateType, model, operation, caller.entry, caller.vouched)
         }
     }
 

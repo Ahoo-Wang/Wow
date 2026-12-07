@@ -31,38 +31,43 @@ import tools.jackson.databind.JsonNode
  * internal ports' state reads read through it, and so does the node's in-process `QueryApi`, which reads the latest
  * state and a minimum version (it has no read of the history), so each entry answers them alike. A catch-up longer
  * than the state reads replay is [tooLong] of the bound ([InvalidStateReadException], `replay-too-long`): by default,
- * the request's `minVersion` asking too much ([minVersionTooLong]). The latest state is read as [StateReads.latest]
- * reads it.
+ * the request's `minVersion` asking too much. A latest-state read past the bound is [latestTooLong] when given (no
+ * parameter by default, so an in-process read fails with the same `InvalidStateReadException` as the HTTP route,
+ * #7647), or left for the caller's replay handler when null.
  */
 @InternalWowApi
 class CommittedStateReads(
-    private val tooLong: (limit: Int) -> InvalidStateReadException = ::minVersionTooLong,
+    private val tooLong: (limit: Int) -> InvalidStateReadException = { replayTooLong(it, WowPaths.MIN_VERSION) },
+    private val latestTooLong: ((limit: Int) -> InvalidStateReadException)? = { replayTooLong(it) },
     private val reads: () -> StateReads,
 ) : CommittedStates {
-    override suspend fun committed(ref: AggregateRef): Snapshot<JsonNode>? = reads().latest(ref)
+    override suspend fun committed(ref: AggregateRef): Snapshot<JsonNode>? =
+        latestTooLong?.let { bounded(it) { reads().latest(ref) } } ?: reads().latest(ref)
 
     override suspend fun committed(ref: AggregateRef, minVersion: Int): Snapshot<JsonNode>? =
-        bounded { reads().latest(ref, minVersion) }
+        bounded(tooLong) { reads().latest(ref, minVersion) }
 
-    override suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? = bounded { reads().caughtUp(ref) }
+    override suspend fun caughtUp(ref: AggregateRef): Snapshot<JsonNode>? =
+        bounded(tooLong) { reads().caughtUp(ref) }
 
-    /** [read]'s state; a replay past the state reads' bound is [tooLong] of that bound. */
-    private inline fun bounded(read: () -> Snapshot<JsonNode>?): Snapshot<JsonNode>? = try {
+    /** [read]'s state; a replay past the state reads' bound is [onTooLong] of that bound. */
+    private inline fun bounded(
+        onTooLong: (limit: Int) -> InvalidStateReadException,
+        read: () -> Snapshot<JsonNode>?,
+    ): Snapshot<JsonNode>? = try {
         read()
     } catch (replay: StateReplayLimitException) {
-        throw tooLong(replay.limit)
+        throw onTooLong(replay.limit)
     }
 
-    private companion object {
-        /**
-         * A catch-up to the version a read asks for that is longer than [limit]: the request's `minVersion` asking too
-         * much.
-         */
-        fun minVersionTooLong(limit: Int) = InvalidStateReadException(
-            "Catching the state up to the version asked for replays more than $limit commits of its log: a state " +
-                "read replays at most $limit.",
-            QueryErrorCodes.REPLAY_TOO_LONG,
-            WowPaths.MIN_VERSION,
-        )
+    internal companion object {
+        /** The one refusal of a state read whose replay is longer than [limit], naming [parameter] (empty for none). */
+        fun replayTooLong(limit: Int, parameter: String = ""): InvalidStateReadException =
+            InvalidStateReadException(
+                "The state asked for is more than $limit commits from the aggregate's snapshot, or from its " +
+                    "first version: a state read replays at most $limit.",
+                QueryErrorCodes.REPLAY_TOO_LONG,
+                parameter,
+            )
     }
 }

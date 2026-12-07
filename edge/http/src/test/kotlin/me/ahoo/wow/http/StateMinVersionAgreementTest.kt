@@ -22,11 +22,14 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.problem.WowProblemException
+import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.read.MinVersionNotReachedException
+import me.ahoo.wow.api.read.Snapshot
 import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.read.CommittedStateReads
+import me.ahoo.wow.query.engine.CommittedStates
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.observe.QueryLogObserver
@@ -34,6 +37,7 @@ import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
+import tools.jackson.databind.JsonNode
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -64,8 +68,9 @@ class StateMinVersionAgreementTest {
         data class Refused(val status: Int, val code: String) : Outcome
     }
 
-    private fun overHttp(id: String, user: String, minVersion: Int): Outcome {
-        val answer = node.get("/shop/cart/$id/state?minVersion=$minVersion", user)
+    private fun overHttp(id: String, user: String, minVersion: Int?): Outcome {
+        val path = minVersion?.let { "/shop/cart/$id/state?minVersion=$it" } ?: "/shop/cart/$id/state"
+        val answer = node.get(path, user)
         val body = answer.body!!
         return when {
             answer.status == 200 -> Outcome.State(body["version"].asInt(), body["ownerId"].asString())
@@ -75,10 +80,11 @@ class StateMinVersionAgreementTest {
         }
     }
 
-    private fun inProcess(id: String, user: String, minVersion: Int): Outcome = runBlocking {
+    private fun inProcess(id: String, user: String, minVersion: Int?): Outcome = runBlocking {
         val carts = api.of(Caller(tenantId = TENANT, scope = Scope(user, null), subject = user)).snapshots<Cart>()
         try {
-            carts.state(id, minVersion)?.let { Outcome.State(it.version, it.scope.ownerId) } ?: Outcome.NotFound
+            val state = if (minVersion == null) carts.state(id) else carts.state(id, minVersion)
+            state?.let { Outcome.State(it.version, it.scope.ownerId) } ?: Outcome.NotFound
         } catch (behind: MinVersionNotReachedException) {
             Outcome.NotReached(behind.version)
         } catch (refused: WowProblemException) {
@@ -99,7 +105,9 @@ class StateMinVersionAgreementTest {
         node.snapshot(ref("c-moved"), 3)
         node.addItems(ref("c-far"), 6)
         node.snapshot(ref("c-far"), 1)
-        listOf(
+        // No snapshot and log past the replay bound (#7647).
+        node.addItems(ref("c-no-snap"), 5)
+        listOf<Pair<Triple<String, String, Int?>, Outcome>>(
             Triple("c-at", "alice", 3) to Outcome.State(3, "alice"),
             Triple("c-at", "carol", 3) to Outcome.NotFound,
             Triple("c-at", "alice", 4) to Outcome.NotReached(3),
@@ -115,11 +123,68 @@ class StateMinVersionAgreementTest {
             // A catch-up past the bound: not found for a caller the snapshot hides, too long for one it shows.
             Triple("c-far", "carol", 6) to Outcome.NotFound,
             Triple("c-far", "alice", 6) to Outcome.Refused(400, FrameworkCodes.QUERY_INVALID),
+            // No snapshot past the bound: refused with the same 400 problem over HTTP and in process (#7647).
+            Triple("c-no-snap", "alice", null) to Outcome.Refused(400, FrameworkCodes.QUERY_INVALID),
+            Triple("c-no-snap", "alice", 5) to Outcome.Refused(400, FrameworkCodes.QUERY_INVALID),
             Triple("c-none", "alice", 1) to Outcome.NotFound,
         ).forEach { (read, expected) ->
             val (id, user, minVersion) = read
             overHttp(id, user, minVersion).assert().describedAs("HTTP $read").isEqualTo(expected)
             inProcess(id, user, minVersion).assert().describedAs("in process $read").isEqualTo(expected)
+        }
+        // Plain latest read past the bound names no parameter and carries the unified replay-too-long violation.
+        val refused = runBlocking {
+            runCatching {
+                api.of(Caller(tenantId = TENANT, scope = Scope("alice", null), subject = "alice"))
+                    .snapshots<Cart>()
+                    .state("c-no-snap")
+            }.exceptionOrNull() as WowProblemException
+        }
+        refused.violations.single().code.assert().isEqualTo(QueryErrorCodes.REPLAY_TOO_LONG)
+        refused.violations.single().path.assert().isEqualTo("")
+    }
+
+    @Test
+    fun `an in-process state read outside the caller's tenant returns null without loading, catching up or waiting (#7647)`() {
+        val ref = cartType.ref(TENANT, "c-tenant")
+        node.addItems(ref, 2)
+        node.snapshot(ref, 2)
+        var calls = 0
+        val delegate = CommittedStateReads { node.reads }
+        val counting = object : CommittedStates {
+            override suspend fun committed(ref: me.ahoo.wow.api.aggregate.AggregateRef): Snapshot<JsonNode>? {
+                calls++
+                return delegate.committed(ref)
+            }
+
+            override suspend fun committed(
+                ref: me.ahoo.wow.api.aggregate.AggregateRef,
+                minVersion: Int,
+            ): Snapshot<JsonNode>? {
+                calls++
+                return delegate.committed(ref, minVersion)
+            }
+
+            override suspend fun caughtUp(ref: me.ahoo.wow.api.aggregate.AggregateRef): Snapshot<JsonNode>? {
+                calls++
+                return delegate.caughtUp(ref)
+            }
+        }
+        val countedApi = InProcessQueryApi(
+            engine,
+            ReadModels(listOf(ReadModels.Model(cartType, Cart::class.java))),
+            latest = counting,
+        )
+        runBlocking {
+            val otherTenant = countedApi.of(Caller(tenantId = "other", scope = Scope("alice", null), subject = "alice"))
+                .snapshots<Cart>()
+            otherTenant.state(ref).assert().isNull()
+            otherTenant.state(ref, minVersion = 10).assert().isNull()
+            otherTenant.state(cartType.ref(TENANT, "c-missing"), minVersion = 1).assert().isNull()
+            calls.assert().isZero()
+            // Trusted queries name no tenant and still read the state.
+            countedApi.trusted().snapshots<Cart>().state(ref)!!.version.assert().isEqualTo(2)
+            calls.assert().isEqualTo(1)
         }
     }
 
