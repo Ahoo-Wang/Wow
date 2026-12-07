@@ -209,6 +209,15 @@ class AccessPolicyTest {
         Not(Denied).allows(inHr).assert().isTrue()
         listOf(Allowed, Denied, Unknown, Not(hr), AllOf(listOf(hr)), AnyOf(listOf(hr)), hr)
             .forEach { it.toString().assert().isNotBlank() }
+        // Comparison.toString and its require message never print claim values (#8131).
+        val secretComparison = Comparison(DocumentStateAccess.DEPARTMENT, AccessOperator.EQUAL, listOf("secret-dept"))
+        secretComparison.toString().assert()
+            .isEqualTo("department EQUAL (1)")
+            .doesNotContain("secret-dept")
+        runCatching { Comparison(DocumentStateAccess.DEPARTMENT, AccessOperator.IS_NULL, listOf("secret-dept")) }
+            .exceptionOrNull()!!.message.assert().contains("no values").doesNotContain("secret-dept")
+        runCatching { Comparison(DocumentStateAccess.DEPARTMENT, AccessOperator.EQUAL, emptyList()) }
+            .exceptionOrNull()!!.message.assert().contains("at least one value")
         Not(hr).assert().isEqualTo(Not(Comparison(DocumentStateAccess.DEPARTMENT, AccessOperator.EQUAL, listOf("hr"))))
         Not(hr).hashCode().assert().isEqualTo(Not(hr).hashCode())
         AllOf(listOf(hr)).hashCode().assert().isEqualTo(AllOf(listOf(hr)).hashCode())

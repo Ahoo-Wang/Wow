@@ -109,7 +109,7 @@ internal fun Double.sqlLiteral(): String {
     check(isFinite()) { "SQL constant must be finite." }
     if (this != 0.0 && abs(this) < java.lang.Double.MIN_NORMAL) {
         throw QueryViolation.StorageUnsupported(
-            "the subnormal double constant $this: ClickHouse reads no double below ${java.lang.Double.MIN_NORMAL}",
+            "a subnormal double constant: ClickHouse reads no double below ${java.lang.Double.MIN_NORMAL}",
         ).rejection()
     }
     return "toFloat64(${toBigDecimal().toPlainString()})"

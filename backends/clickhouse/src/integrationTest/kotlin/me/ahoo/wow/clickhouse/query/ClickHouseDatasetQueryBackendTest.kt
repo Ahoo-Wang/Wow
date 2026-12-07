@@ -104,7 +104,9 @@ class ClickHouseDatasetQueryBackendTest : DatasetQueryBackendSpec() {
             }.exceptionOrNull()
             (refused as QuerySchemaValidationException).violation!!.code.assert()
                 .isEqualTo(QueryErrorCodes.STORAGE_UNSUPPORTED)
-            refused.message.assert().contains("subnormal double constant 4.9E-324")
+            refused.message.assert()
+                .contains("a subnormal double constant")
+                .doesNotContain("4.9E-324")
             // 1e-200 is a normal double, however small: each order's amount times it is over 0.
             val scaled = AggregationExpression.Binary(
                 AggregationExpressionOperator.MULTIPLY,

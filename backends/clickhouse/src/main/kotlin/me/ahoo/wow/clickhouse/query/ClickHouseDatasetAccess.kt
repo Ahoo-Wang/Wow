@@ -228,7 +228,9 @@ internal class ClickHouseDatasetAccess(
                 is String -> STRING
                 is Long -> INTEGER
                 is Boolean -> BOOLEAN
-                else -> throw QueryViolation.StorageUnsupported("an access restriction's operand [$value]").rejection()
+                else -> throw QueryViolation.StorageUnsupported(
+                    "an access restriction's operand of type [${value?.javaClass?.simpleName ?: "null"}]",
+                ).rejection()
             }
 
             /** The type of an access column's [element]s, of the column's [type]. */

@@ -13,6 +13,10 @@
 
 package me.ahoo.wow.http
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.classic.spi.ThrowableProxyUtil
+import ch.qos.logback.core.read.ListAppender
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Causation
@@ -21,15 +25,18 @@ import me.ahoo.wow.api.query.CountResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.DeclaredServices
+import me.ahoo.wow.http.query.QueryHandler
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.QueryRoutes
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryGateway
+import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryStorageUnavailableException
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.spi.StorageUnavailableException
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import org.springframework.http.HttpHeaders
 import org.springframework.test.web.reactive.server.WebTestClient
 
@@ -133,5 +140,64 @@ class StorageUnavailableRoutesTest {
             },
         )
         node.query("""{"kind":"count","filter":{"op":"match-all"}}""").assertUnavailable()
+    }
+
+    @Test
+    fun `query storage and execution failure logs redact driver cause messages (#8131)`() {
+        val secret = "alice.secret@example.com"
+        val logger = LoggerFactory.getLogger(QueryHandler::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        logger.addAppender(appender)
+        try {
+            val driverCause = RuntimeException("ERROR: invalid input syntax for type integer: \"$secret\"")
+            val unavailableNode = QueryNode(
+                snapshots = { gateway ->
+                    object : QueryGateway by gateway {
+                        override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult {
+                            val storage = StorageUnavailableException("down for $secret", driverCause)
+                            throw QueryStorageUnavailableException(storage)
+                        }
+                    }
+                },
+            )
+            unavailableNode.query("""{"kind":"count","filter":{"op":"match-all"}}""").assertUnavailable()
+
+            val failedWithCause = QueryNode(
+                snapshots = { gateway ->
+                    object : QueryGateway by gateway {
+                        override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult =
+                            throw QueryExecutionException("The query failed.", driverCause)
+                    }
+                },
+            )
+            failedWithCause.query("""{"kind":"count","filter":{"op":"match-all"}}""").status.assert().isEqualTo(500)
+
+            val failedNoCause = QueryNode(
+                snapshots = { gateway ->
+                    object : QueryGateway by gateway {
+                        override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult =
+                            throw QueryExecutionException("The query failed.")
+                    }
+                },
+            )
+            failedNoCause.query("""{"kind":"count","filter":{"op":"match-all"}}""").status.assert().isEqualTo(500)
+
+            appender.list.assert().hasSize(3)
+            appender.list.forEach { event ->
+                val rendered = event.formattedMessage + "\n" +
+                    (event.throwableProxy?.let(ThrowableProxyUtil::asString).orEmpty())
+                rendered.assert().doesNotContain(secret)
+            }
+            // Stack traces and cause class names are preserved on redacted causes.
+            ThrowableProxyUtil.asString(appender.list[0].throwableProxy).assert()
+                .contains(StorageUnavailableException::class.java.name)
+                .contains(RuntimeException::class.java.name)
+            ThrowableProxyUtil.asString(appender.list[1].throwableProxy).assert()
+                .contains(RuntimeException::class.java.name)
+            appender.list[2].throwableProxy.assert().isNull()
+        } finally {
+            logger.detachAppender(appender)
+            appender.stop()
+        }
     }
 }
