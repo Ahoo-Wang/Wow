@@ -356,4 +356,31 @@ class UpgradeAndAliasTest {
         failed(result).assert()
             .contains("command Open's former name \"Close\" is also the name of command Close of sample.Till")
     }
+
+    @Test
+    fun `a former name in the reserved system namespace is a compile error (#7912)`() {
+        val source = SourceFile.kotlin(
+            "ReservedAlias.kt",
+            """
+            package sample
+
+            import me.ahoo.wow.api.annotation.AggregateRoot
+            import me.ahoo.wow.api.annotation.Alias
+
+            @Alias("wow.lifecycle.DeleteAggregate")
+            data class PutItem(val note: String)
+            data class PutDone(val note: String)
+
+            @AggregateRoot
+            class Basket(val id: String) {
+                fun onCommand(command: PutItem): PutDone = PutDone(command.note)
+                fun onSourcing(event: PutDone) = Unit
+            }
+            """.trimIndent(),
+        )
+        val (_, result) = compileModel("generate", ManifestFragmentFixtures.context, source)
+        failed(result).assert().contains(
+            "command PutItem's @Alias(\"wow.lifecycle.DeleteAggregate\") takes a name the framework reserves (wow.*)",
+        )
+    }
 }

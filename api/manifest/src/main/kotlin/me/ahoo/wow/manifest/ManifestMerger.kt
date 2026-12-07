@@ -242,20 +242,7 @@ object ManifestMerger {
         val commandRoutes = commands.flatMap { (command, owner, source) ->
             command.routes.map { it to "$owner.${command.name} ($source)" }
         }
-        val names = commands.mapNotNull { (command, owner, source) ->
-            val reservedName = command.name.startsWith(CommandRoutes.SYSTEM_SEGMENT_PREFIX)
-            when {
-                command.system && !reservedName ->
-                    "system command $owner.${command.name} of $source is not named in the system namespace " +
-                        "(${CommandRoutes.SYSTEM_SEGMENT_PREFIX}*)"
-
-                !command.system && reservedName ->
-                    "command $owner.${command.name} of $source takes a name the framework reserves " +
-                        "(${CommandRoutes.SYSTEM_SEGMENT_PREFIX}*)"
-
-                else -> null
-            }
-        }
+        val names = commandNamespaceConflicts(commands)
         val queryRoutes = contexts.flatMap { (source, context) ->
             context.aggregates.flatMap { aggregate ->
                 aggregate.queries.flatMap { query ->
@@ -277,6 +264,41 @@ object ManifestMerger {
             .map { (_, declared) -> shared(declared) }
         return names + reserved + reservedServiceRoutes(contexts) + shared
     }
+
+    /**
+     * System-namespace conflicts for every command's name and aliases (#7912): a domain command never takes a system
+     * name (`wow.*`), nor a system command a domain name, counting former names (`@Alias`) as names.
+     */
+    private fun commandNamespaceConflicts(commands: List<Triple<CommandManifest, String, String>>): List<String> =
+        commands.flatMap { (command, owner, source) ->
+            val prefix = CommandRoutes.SYSTEM_SEGMENT_PREFIX
+            val own = command.name.startsWith(prefix).let { reservedName ->
+                when {
+                    command.system && !reservedName ->
+                        "system command $owner.${command.name} of $source is not named in the system namespace ($prefix*)"
+
+                    !command.system && reservedName ->
+                        "command $owner.${command.name} of $source takes a name the framework reserves ($prefix*)"
+
+                    else -> null
+                }
+            }
+            val aliasConflicts = command.aliases.mapNotNull { alias ->
+                val reservedAlias = alias.startsWith(prefix)
+                when {
+                    command.system && !reservedAlias ->
+                        "system command $owner.${command.name} of $source has alias $alias not in the system " +
+                            "namespace ($prefix*)"
+
+                    !command.system && reservedAlias ->
+                        "command $owner.${command.name} of $source has alias $alias in the namespace the framework " +
+                            "reserves ($prefix*)"
+
+                    else -> null
+                }
+            }
+            listOfNotNull(own) + aliasConflicts
+        }
 
     /**
      * The service routes whose path breaks the rule of where a route lies, every problem of each one:
