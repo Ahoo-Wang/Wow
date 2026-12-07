@@ -33,6 +33,7 @@ import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonSerialize
 import tools.jackson.databind.introspect.AnnotatedMember
 import tools.jackson.databind.introspect.BeanPropertyDefinition
+import tools.jackson.databind.introspect.ObjectIdInfo
 import tools.jackson.databind.json.JsonMapper
 import tools.jackson.databind.jsonFormatVisitors.JsonFormatVisitorWrapper
 import tools.jackson.databind.jsonFormatVisitors.JsonObjectFormatVisitor
@@ -162,6 +163,10 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
             "Jackson writes ${rawClass.name} with a serializer of its own (@JsonSerialize using or converter), " +
                 "so its schema cannot be introspected: ${declaration(rawClass.name)}."
         }
+        check(!isOwnClass(rawClass) || !hasObjectIdentity(rawClass)) {
+            "Jackson writes ${rawClass.name} with object identity (@JsonIdentityInfo), so a reference can be written " +
+                "as an id alone and cannot be read back from a standalone document: ${declaration(rawClass.name)}."
+        }
         // Else written as the class of the value held, by that class's properties, under no type id (#7833).
         heldKindOf(rawClass)?.let { kind -> error(heldTypeStop(rawClass, kind)) }
         return null
@@ -216,6 +221,10 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
         check(!hasOwnSerializer(accessor)) {
             "Jackson writes $key with a serializer of its own (@JsonSerialize using, converter, contentUsing or " +
                 "contentConverter, or @JsonRawValue), so its schema cannot be introspected: ${declaration(key)}."
+        }
+        check(!hasObjectIdentity(accessor)) {
+            "Jackson writes $key with object identity (@JsonIdentityInfo or @JsonIdentityReference), writing an id " +
+                "instead of the object, which cannot be read back from a standalone document: ${declaration(key)}."
         }
         wrappedDuration(KotlinMembers.typeOf(member))?.let { wrapper ->
             error(
@@ -393,6 +402,25 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
                 serialize.contentConverter.java != Converter.None::class.java
             )
         return serializes || accessor.getAnnotation(JsonRawValue::class.java)?.value == true
+    }
+
+    /** Whether Jackson's annotations give [rawClass] an object identity (`@JsonIdentityInfo`, #7937). */
+    private fun hasObjectIdentity(rawClass: Class<*>): Boolean {
+        val config = mapper.serializationConfig()
+        val annotations = config.classIntrospectorInstance()
+            .introspectClassAnnotations(mapper.typeFactory.constructType(rawClass))
+        return config.annotationIntrospector.findObjectIdInfo(config, annotations) != null
+    }
+
+    /**
+     * Whether a property's annotations give it an object identity (`@JsonIdentityInfo`) or force writing it as an
+     * object id (`@JsonIdentityReference(alwaysAsId = true)`, #7937).
+     */
+    private fun hasObjectIdentity(accessor: AnnotatedMember): Boolean {
+        val config = mapper.serializationConfig()
+        val introspector = config.annotationIntrospector
+        return introspector.findObjectIdInfo(config, accessor) != null ||
+            introspector.findObjectReferenceInfo(config, accessor, ObjectIdInfo.empty())?.alwaysAsId == true
     }
 
     /**
