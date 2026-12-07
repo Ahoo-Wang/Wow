@@ -16,6 +16,7 @@ package me.ahoo.wow.query.schema
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.manifest.AccessAttributeManifest
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
@@ -112,12 +113,79 @@ class QueryAliasContractTest {
 
     @Test
     fun `the reader refuses exactly the aliases the build refuses`() = runTest {
-        shapes.keys.assert().contains("two places", "a map", "two events under two names", "a writeOnly second place")
+        shapes.keys.assert().contains(
+            "two places",
+            "a map",
+            "two events under two names",
+            "a writeOnly second place",
+            "a state alias across two events under two names",
+            "an events alias in a state at two places and a map",
+        )
         shapes.forEach { (name, shape) ->
             val failure = failure(shape)
             (failure != null).assert().describedAs("$name: ${failure?.message}").isEqualTo(shape.refused)
             if (shape.refused) failure?.message.orEmpty().lowercase().assert().describedAs(name).contains("alias")
         }
+    }
+
+    @Test
+    fun `a shared class's state alias is active in the snapshot model and absent in the events model, and vice versa`() =
+        runTest {
+            val item = mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "productId" to mapOf(
+                        "type" to "string",
+                        "x-wow-alias" to listOf("state.items.sku", "events.body.items.sku"),
+                    ),
+                ),
+            )
+            val state = mapOf(
+                "type" to "object",
+                "properties" to mapOf("items" to mapOf("type" to "array", "items" to mapOf("\$ref" to "#/\$defs/Item"))),
+            )
+            val created = mapOf(
+                "type" to "object",
+                "properties" to mapOf("items" to mapOf("type" to "array", "items" to mapOf("\$ref" to "#/\$defs/Item"))),
+            )
+            val added = mapOf(
+                "type" to "object",
+                "properties" to mapOf(
+                    "item" to mapOf(
+                        "type" to "object",
+                        "properties" to mapOf(
+                            "productId" to mapOf("type" to "string", "x-wow-alias" to listOf("state.items.sku")),
+                        ),
+                    ),
+                ),
+            )
+            val plan = aggregate(TYPE.name, "OrderState", listOf("OrderCreated", "ItemAdded"), emptyList())
+            val manifest = manifest(
+                listOf(plan),
+                mapOf("Item" to item, "OrderState" to state, "OrderCreated" to created, "ItemAdded" to added),
+            )
+            val snapshot = snapshotModel(manifest, TYPE)
+            snapshot.definition.aliases.assert().isEqualTo(
+                mapOf(QueryField("state.items.sku") to QueryField("state.items.productId")),
+            )
+            val events = eventsModel(manifest, TYPE)
+            events.definition.aliases.assert().isEqualTo(
+                mapOf(QueryField("events.body.items.sku") to QueryField("events.body.items.productId")),
+            )
+        }
+
+    @Test
+    fun `a malformed alias of the other model's root is still refused by the reader`() = runTest {
+        val bad = mapOf(
+            "type" to "object",
+            "properties" to mapOf("name" to mapOf("type" to "string", "x-wow-alias" to listOf("state.old name"))),
+        )
+        val empty = mapOf("type" to "object", "properties" to emptyMap<String, Any?>())
+        val plan = aggregate(TYPE.name, "Empty", listOf("Changed"), emptyList())
+        val manifest = manifest(listOf(plan), mapOf("Empty" to empty, "Changed" to bad))
+        val failure = runCatching { eventsModel(manifest, TYPE) }.exceptionOrNull()
+        failure.assert().isNotNull()
+        failure!!.message.orEmpty().lowercase().assert().contains("x-wow-alias")
     }
 
     @Test

@@ -29,8 +29,24 @@ import org.junit.jupiter.api.assertThrows
 /** An address whose `town` was renamed `city`, the old query path kept: an absolute path, written on the class. */
 data class AliasedAddress(@field:QueryAlias("state.shipping.town") val city: String)
 
+/** An address carrying an events-model alias, for shapes that test events-model alias rules. */
+data class EventAliasedAddress(@field:QueryAlias("events.body.shipping.town") val city: String)
+
+/** A shared class carrying one alias for the snapshot model and one for the events model. */
+data class BothAliasedAddress(@field:QueryAlias("state.shipping.town", "events.body.shipping.town") val city: String)
+
 /** The class at two places: the alias names `state.shipping.city` and `state.billing.city`. */
 data class TwoAddressesState(val shipping: AliasedAddress, val billing: AliasedAddress)
+
+/** A state holding an events-aliased class at two places and under a map: the snapshot model ignores `events.` aliases. */
+data class EventAliasedState(
+    val shipping: EventAliasedAddress,
+    val billing: EventAliasedAddress,
+    val addresses: Map<String, EventAliasedAddress>,
+)
+
+/** A state holding the dual-aliased class at one place. */
+data class BothAliasedState(val shipping: BothAliasedAddress)
 
 /** The class at one place: the alias names one field. */
 data class OneAddressState(val shipping: AliasedAddress, val note: String)
@@ -44,13 +60,25 @@ data class AddressBookState(val addresses: Map<String, AliasedAddress>)
 /** A recursive type whose alias is read at its first level only, as the reader reads a recursion: one field. */
 data class AliasedBranch(@field:QueryAlias("state.title") val label: String, val children: List<AliasedBranch>)
 
-data class Shipped(val shipping: AliasedAddress)
+data class Shipped(val shipping: EventAliasedAddress)
 
-data class Reshipped(val shipping: AliasedAddress)
+data class Reshipped(val shipping: EventAliasedAddress)
 
-data class Billed(val billing: AliasedAddress)
+data class Billed(val billing: EventAliasedAddress)
 
-data class Relocate(val from: AliasedAddress, val to: AliasedAddress)
+data class Relocate(val from: EventAliasedAddress, val to: EventAliasedAddress)
+
+data class StateShipped(val shipping: AliasedAddress)
+
+data class StateBilled(val billing: AliasedAddress)
+
+data class StateRelocate(val from: AliasedAddress, val to: AliasedAddress)
+
+data class StateBooked(val addresses: Map<String, AliasedAddress>)
+
+data class BothShipped(val shipping: BothAliasedAddress)
+
+data class BothBilled(val billing: BothAliasedAddress)
 
 /** An alias that is the path of another field of the state: it would name that field and its own. */
 data class TakenNameState(@field:QueryAlias("state.name") val title: String, val name: String)
@@ -73,8 +101,8 @@ data class SpacedAliasState(@field:QueryAlias("state.old name") val name: String
 /** An alias that is no query path: a trailing dot. */
 data class TrailingDotAliasState(@field:QueryAlias("state.old.") val code: String)
 
-/** An event holding the aliased class under a map's values. */
-data class Booked(val addresses: Map<String, AliasedAddress>)
+/** An event holding the events-aliased class under a map's values. */
+data class Booked(val addresses: Map<String, EventAliasedAddress>)
 
 /** An event whose alias is the path of another of its fields in the events model. */
 data class Retitled(@field:QueryAlias("events.body.label") val title: String, val label: String)
@@ -132,10 +160,49 @@ class QueryAliasPlacesTest {
     fun `an alias two events hold under different names fails the generation, naming both events`() {
         refusal(aggregate(OneAddressState::class.java, events = listOf(Shipped::class.java, Billed::class.java)))
             .assert().contains(
-                "shop.plan events: the alias [state.shipping.town] names events.body.shipping.city (event Shipped) " +
+                "shop.plan events: the alias [events.body.shipping.town] names events.body.shipping.city (event Shipped) " +
                     "and events.body.billing.city (event Billed)",
             )
             .doesNotContain("shop.plan state")
+    }
+
+    @Test
+    fun `a state alias on a class shared with events at two places or under a map is generated`() {
+        complete(
+            aggregate(
+                OneAddressState::class.java,
+                events = listOf(
+                    StateShipped::class.java,
+                    StateBilled::class.java,
+                    StateRelocate::class.java,
+                    StateBooked::class.java,
+                ),
+            ),
+        ).defs.keys.assert().contains(
+            OneAddressState::class.java.name,
+            StateShipped::class.java.name,
+            StateBilled::class.java.name,
+            StateRelocate::class.java.name,
+            StateBooked::class.java.name,
+        )
+    }
+
+    @Test
+    fun `an events alias on a class a state holds at two places or under a map is generated`() {
+        complete(aggregate(EventAliasedState::class.java, events = listOf(Shipped::class.java)))
+            .defs.keys.assert().contains(EventAliasedState::class.java.name, Shipped::class.java.name)
+    }
+
+    @Test
+    fun `a class with both a state alias and an events alias is checked in each model for its own alias only`() {
+        complete(aggregate(BothAliasedState::class.java, events = listOf(BothShipped::class.java)))
+            .defs.keys.assert().contains(BothAliasedState::class.java.name, BothShipped::class.java.name)
+        refusal(
+            aggregate(BothAliasedState::class.java, events = listOf(BothShipped::class.java, BothBilled::class.java)),
+        ).assert().contains(
+            "shop.plan events: the alias [events.body.shipping.town] names events.body.shipping.city " +
+                "(event BothShipped) and events.body.billing.city (event BothBilled)",
+        ).doesNotContain("state.shipping.town")
     }
 
     @Test
@@ -191,7 +258,7 @@ class QueryAliasPlacesTest {
     @Test
     fun `an alias under a map's values of an event names the event`() {
         refusal(aggregate(OneAddressState::class.java, events = listOf(Booked::class.java))).assert().contains(
-            "shop.plan events: the alias [state.shipping.town] of events.body.addresses.{key}.city (event Booked) " +
+            "shop.plan events: the alias [events.body.shipping.town] of events.body.addresses.{key}.city (event Booked) " +
                 "is under a map's values",
         )
     }
@@ -203,6 +270,17 @@ class QueryAliasPlacesTest {
         QueryAliasPlaces.problems(plan("Plan"), defs).assert().containsExactly(
             "shop.plan state: the alias [state.old name] of state.name is no query path",
         )
+        // A malformed alias of the other model's root is still refused by syntax validation before root filtering.
+        val eventsPlan = AggregateManifest(
+            "plan",
+            state = StateManifest(schemaRef("Empty")),
+            events = listOf(EventManifest("Changed", schema = schemaRef("Plan"))),
+        )
+        val eventsDefs = defs + ("Empty" to mapOf("type" to "object", "properties" to emptyMap<String, Any?>()))
+        QueryAliasPlaces.problems(listOf(ContextManifest("shop", aggregates = listOf(eventsPlan))), eventsDefs)
+            .assert().containsExactly(
+                "shop.plan events: the alias [state.old name] of events.body.name (event Changed) is no query path",
+            )
     }
 
     @Test

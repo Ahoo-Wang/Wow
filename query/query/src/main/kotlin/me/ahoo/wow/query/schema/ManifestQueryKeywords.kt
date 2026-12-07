@@ -16,6 +16,8 @@ package me.ahoo.wow.query.schema
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.api.wire.WireNames
+import me.ahoo.wow.spi.json.query.EventStreamFields
+import me.ahoo.wow.spi.json.query.SnapshotFields
 
 /**
  * The `x-wow-*` keywords of a Manifest property schema (#4332, `QueryKeywords` of `manifest-tools`), each the 1:1
@@ -45,6 +47,17 @@ internal object ManifestQueryKeywords {
     const val REFERENCE: String = "x-wow-reference"
     const val TEXT: String = "x-wow-text"
     const val INDEX: String = "x-wow-index"
+}
+
+/**
+ * Which query model's facts (`x-wow-alias`, `deprecated`) [ManifestSchemaReader] reads from a schema: [NONE] for a
+ * payload's mask; [SNAPSHOT] ignores `events` aliases; [EVENTS] ignores `state` aliases; [ALL] reads every alias.
+ */
+internal enum class ManifestQueryFacts(val ignoredAliasRoot: String?) {
+    NONE(null),
+    SNAPSHOT(EventStreamFields.EVENTS),
+    EVENTS(SnapshotFields.STATE),
+    ALL(null),
 }
 
 /** The `x-wow-*` keywords of one property schema, read with messages that name the field. */
@@ -88,9 +101,14 @@ internal class ManifestKeywords(private val schema: Map<*, *>, private val field
     /** Whether the property is marked `x-wow-text`, an object with nothing in it. */
     fun text(): Boolean = keyword(ManifestQueryKeywords.TEXT) != null
 
-    fun aliases(): Set<QueryField<*>>? = schema[ManifestQueryKeywords.ALIAS]?.let { aliases ->
-        declared(ManifestQueryKeywords.ALIAS) {
-            (aliases as List<*>).mapTo(linkedSetOf()) { QueryField(it as String) }
+    fun aliases(facts: ManifestQueryFacts): Set<QueryField<*>>? {
+        if (facts == ManifestQueryFacts.NONE) return null
+        return schema[ManifestQueryKeywords.ALIAS]?.let { aliases ->
+            declared(ManifestQueryKeywords.ALIAS) {
+                (aliases as List<*>).map { QueryField(it as String) }
+                    .filterTo(linkedSetOf()) { it.path.substringBefore('.') != facts.ignoredAliasRoot }
+                    .takeIf { it.isNotEmpty() }
+            }
         }
     }
 
