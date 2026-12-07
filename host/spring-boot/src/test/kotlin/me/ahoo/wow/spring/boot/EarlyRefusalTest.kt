@@ -54,21 +54,28 @@ class EarlyRefusalTest {
             "wow.memory.topic-retention" to "many",
             output,
             "Property: wow.memory.topic-retention",
-            "Value: \"many\"",
+            "failed to convert java.lang.String to int",
         )
+        output.out.assert().doesNotContain("Value: \"many\"")
     }
 
     @Test
     fun `a CoSec mode that does not bind should be refused by the properties' binding, on the application's log`(
         output: CapturedOutput,
     ) {
-        refused("wow.cosec.mode" to "gatewayy", output, "Property: wow.cosec.mode", "Value: \"gatewayy\"")
+        refused(
+            "wow.cosec.mode" to "gatewayy",
+            output,
+            "Property: wow.cosec.mode",
+            "failed to convert java.lang.String to me.ahoo.wow.spring.boot.security.CoSecProperties\$CoSecMode",
+        )
+        output.out.assert().doesNotContain("Value: \"gatewayy\"")
     }
 
     /**
      * A value a setting of the host's cannot take: Spring Boot binds the host's settings while it configures the
      * application, before the configuration key check runs, lazily initialized or not, so the log carries its failure
-     * analysis, naming the property, the value and where it was set, and not the check's refusal.
+     * analysis, naming the property, the target type and where it was set, and not the check's refusal.
      */
     @Test
     fun `a peer's timeout that does not bind should be refused by Spring's binding before the key check`(
@@ -78,8 +85,9 @@ class EarlyRefusalTest {
             "wow.peers.ordering.timeout" to "soon",
             output,
             "Failed to bind properties under 'wow.peers.ordering.timeout'",
-            "Value: \"soon\"",
+            "failed to convert java.lang.String to java.time.Duration",
         )
+        output.out.assert().doesNotContain("Value: \"soon\"")
         assertThrows<Exception> {
             startHost("wow.peers.ordering.timeout" to "soon", "spring.main.lazy-initialization" to true)
         }

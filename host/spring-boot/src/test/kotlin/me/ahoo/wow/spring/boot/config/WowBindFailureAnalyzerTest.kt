@@ -70,6 +70,38 @@ class WowBindFailureAnalyzerTest {
     }
 
     /**
+     * A value that failed to convert has arbitrary shape — a credential pasted under a duration, number or enum key
+     * must not reach the analysis or the cause Spring Boot logs at DEBUG (#8210).
+     */
+    @ParameterizedTest(name = "{0} -> {1}")
+    @MethodSource("conversionTargets")
+    fun `a failed conversion should show no raw value whichever the target type is`(
+        key: String,
+        target: Class<*>,
+    ) {
+        val raw = "http://admin:s3cret@[bad/"
+        val refused = assertThrows<BindException> {
+            Binder(MapConfigurationPropertySource(mapOf(key to raw))).bind(key, Bindable.of(target))
+        }
+        val analysis = WowBindFailureAnalyzer().analyze(refused)!!
+        analysis.description.assert()
+            .contains(
+                "Property: $key",
+                "Origin: ",
+                "failed to convert java.lang.String to ${target.name}",
+                "the value is not shown",
+            )
+            .doesNotContain("Value:", "s3cret")
+        messagesOf(analysis.cause).forEach { it.assert().doesNotContain("s3cret") }
+        if (target.isEnum) {
+            analysis.action.assert().contains(
+                "The following values are valid:",
+                target.enumConstants.first().toString(),
+            )
+        }
+    }
+
+    /**
      * A failure of a shown type that no converter made (a bind handler's, a placeholder's) may quote any value: neither
      * its message nor the cause Spring Boot logs at DEBUG holds it.
      */
@@ -136,6 +168,13 @@ class WowBindFailureAnalyzerTest {
     }
 
     companion object {
+        @JvmStatic
+        fun conversionTargets(): List<Arguments> = listOf(
+            Arguments.of("wow.wait.default-timeout", Duration::class.java),
+            Arguments.of("wow.memory.topic-retention", Int::class.javaObjectType),
+            Arguments.of("wow.cosec.mode", ChronoUnit::class.java),
+        )
+
         @JvmStatic
         fun types(): List<Arguments> = listOf(
             Arguments.of(Int::class.javaPrimitiveType, true),
