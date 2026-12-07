@@ -1,6 +1,6 @@
 # V10 日志与快照
 
-日期：2026-10-11。基线：9.8.0（`v9` 上的 `b5813af56f`）。状态：已实现（实现以代码为准，偏离记在决策的「实现」说明里；2026-10-22 复核分支与路径）。上位文档：[00 目标架构](00-architecture.md)（A1、A6、A11）。相关决定：D4、D10、D11、D12、D13、D25、D28。
+日期：2026-10-11（2026-12-06 对齐 `main`）。基线：9.8.0（`v9` 上的 `b5813af56f`）。状态：已实现（实现以代码为准，偏离记在决策的「实现」说明里）。上位文档：[00 目标架构](00-architecture.md)（A1、A6、A11）。相关决定：D4、D10、D11、D12、D13、D25、D28、D271、D275～D280、D291、D303、D372、D390。
 
 ## 1. 日志合同
 
@@ -8,18 +8,22 @@
 @WowSpi
 interface EventLog {
     val partitions: Int
-    suspend fun append(stream: EventStreamRecord, transport: Transport? = null): AppendOutcome   // 原子；版本与请求 ID 唯一
-    suspend fun appendAll(streams: List<Pair<EventStreamRecord, Transport?>>): List<AppendOutcome>   // 分区属主的分组提交，逐条结果
+    val appendsAcrossPartitions: Boolean get() = false
+    suspend fun append(stream: EventStreamRecord, transport: ByteArray? = null): AppendOutcome   // 原子；版本与请求 ID 唯一；传输段为不透明字节（D291）
+    suspend fun appendAll(streams: List<Append>): List<AppendOutcome>                           // 分区属主的分组提交，逐条结果
     fun read(ref: AggregateRef, fromVersion: Int = 1, toVersion: Int = Int.MAX_VALUE): Flow<EventStreamRecord>
     fun readEntries(ref: AggregateRef, fromVersion: Int = 1, toVersion: Int = Int.MAX_VALUE): Flow<LogEntry>
     suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition?
+    suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord?       // 按聚合定向查重（D277）
     suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord?
-    suspend fun findByRequestId(tenantId: String, requestId: String): EventStreamRecord?   // 不带聚合类型，有默认实现
-    suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail   // 冷加载：尾部加最近请求键，一次往返（D261）
-    suspend fun readWithSnapshot(ref: AggregateRef, snapshots: SnapshotStore, earlier: Int): SnapshotTail   // 冷加载：快照加尾部，同库时一条语句（D268），有默认实现
-    suspend fun lineage(partition: Int): PartitionLineage   // 分区谱系，D240 预留，有默认实现
-    fun tail(partition: Int, after: Long? = null): Flow<LogEntry>   // 有序、可续读、不跳过
+    suspend fun readTail(ref: AggregateRef, fromVersion: Int, earlier: Int): AggregateTail      // 冷加载：尾部加最近请求键（D261）
+    suspend fun claimCreation(...): ...                                                         // 不带 ID 创建的并发去重占位
+    suspend fun lineage(partition: Int): PartitionLineage                                       // 分区谱系，D240 预留，有默认实现
+    fun tail(partition: Int, after: Long? = null): Flow<LogEntry>                               // 有序、可续读、不跳过
     suspend fun head(partition: Int): Long?
+    suspend fun heads(partitions: Collection<Int>): Map<Int, Long?>                             // 批量读各分区水位
+    suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int>
+    suspend fun handedOff(partition: Int)
 }
 
 sealed interface AppendOutcome {
@@ -63,11 +67,11 @@ PostgreSQL 上分区内序号分配串行，单分区吞吐约等于「1 / 一�
 
 分区追加队列在 MongoDB 上仍默认开启（D248 ④ 起所有后端都默认开启），但理由变了：不再是为了避免中止，而是负载高时把一个分区的追加按集合合成一次无序 `insertMany`（组提交，每条流各自取号、各自的结局）；空闲时一批只有一条，没有额外开销。本机闭环饱和（10 万账户）：E1 峰值 3,169/s 对 `main` 2,772/s，E3 1,526/s 对 1,238/s，各并发度的 p50 都更低。D11 不再依赖 D6 的属主串行。
 
-**分组提交要逐条隔离**（对抗验证 F2）：PostgreSQL 的唯一约束冲突、MongoDB 的重复键都会中止整个事务。分组提交里一条事件流的版本冲突不能拖垮同组其他流：PostgreSQL 的 `appendAll` 是一条自动提交的语句：逐条检查版本，分区计数器一次加 k，序号连续无空洞，冲突时整句回滚、逐条重试，结果未知时整组 `Unknown`（D248）；追加队列默认开启（D248 ④）；MongoDB 的组提交是每个集合一次有序 `insertMany`（D271、D273）：编码失败或超过文档大小的流单独以 `Rejected` 结束（审查 A2-5、R2.2-2；驱动在发送途中拒绝超大文档时，已落地的成员仍是 `Committed`），位置被封的流单独重试，写入结局未知时整组 `Unknown`（审查 A2-6）。一组里可以有同一聚合版本连续的若干流（热点聚合成批，D273）：它们按前缀提交，一条没有提交，其后的同一聚合的流都是 `Conflict`；PostgreSQL 按链内序号检查版本，MongoDB 的链上序号由前一条给出。**跨分区组提交**（D275）：追加队列每个分区仍然只有一个组在途、分区内顺序不变；声明 `appendsAcrossPartitions` 的日志（MongoDB，PostgreSQL 见 D280）由两个合并器轮流把各分区此刻交来的组合成一次 `appendAll`（每次至多 512 条流，`wow.log.append-queue.merge`、`mergers`、`merge-max`），不为凑批而等待；每个分区按出现顺序取自己的序号，一个分区的失败不影响其他分区的结局；MongoDB 每个集合一次有序 `insertMany`，成员按分区排序，失败只让其后的分区改为逐条重追加。中等负载下每个分区的组只有一两条，单独调用时每次都要付存储的固定开销（MongoDB 每次插入调用约 180 µs 的 mongod CPU）。PostgreSQL 的跨分区组是一条语句（D280）：先按分区号依次锁住各分区的计数行，再各自加上本分区放得下的流数、按组内顺序写入，每个分区的序号仍连续；整句因冲突或拒绝中止时按分区退回为单分区组提交。改变 P 需要一次离线重分区，由数据工具完成，不是运行时功能。日志存储可以按聚合配置为不同的日志组（D177，`LogGroupRouter`）；每个日志组内分区数固定。Elasticsearch 不再作为日志后端（D13）。
+**分组提交要逐条隔离**（对抗验证 F2）：PostgreSQL 的唯一约束冲突、MongoDB 的重复键都会中止整个事务。分组提交里一条事件流的版本冲突不能拖垮同组其他流：PostgreSQL 的 `appendAll` 是一条自动提交的语句：逐条检查版本，分区计数器一次加 k，序号连续无空洞，冲突时整句回滚、逐条重试，结果未知时整组 `Unknown`（D248）；追加队列默认开启且总开关已删（D248 ④、D303 CQ5）；MongoDB 的组提交是每个集合一次有序 `insertMany`（D271、D273）：编码失败或超过文档大小的流单独以 `Rejected` 结束（审查 A2-5、R2.2-2；驱动在发送途中拒绝超大文档时，已落地的成员仍是 `Committed`），位置被封的流单独重试，写入结局未知时整组 `Unknown`（审查 A2-6）。一组里可以有同一聚合版本连续的若干流（热点聚合成批，D273）：它们按前缀提交，一条没有提交，其后的同一聚合的流都是 `Conflict`；PostgreSQL 按链内序号检查版本，MongoDB 的链上序号由前一条给出。**跨分区组提交**（D275）：追加队列每个分区仍然只有一个组在途、分区内顺序不变；声明 `appendsAcrossPartitions` 的日志（MongoDB，PostgreSQL 见 D280）由两个合并器轮流把各分区此刻交来的组合成一次 `appendAll`（每次至多 512 条流，默认开启，不留配置开关，D303 CQ5），不为凑批而等待；每个分区按出现顺序取自己的序号，一个分区的失败不影响其他分区的结局；MongoDB 每个集合一次有序 `insertMany`，成员按分区排序，失败只让其后的分区改为逐条重追加。中等负载下每个分区的组只有一两条，单独调用时每次都要付存储的固定开销（MongoDB 每次插入调用约 180 µs 的 mongod CPU）。PostgreSQL 的跨分区组是一条语句（D280）：先按分区号依次锁住各分区的计数行，再各自加上本分区放得下的流数、按组内顺序写入，每个分区的序号仍连续；整句因冲突或拒绝中止时按分区退回为单分区组提交。改变 P 需要一次离线重分区，由数据工具完成，不是运行时功能。日志存储可以按聚合配置为不同的日志组（D177，`LogGroupRouter`）；每个日志组内分区数固定。Elasticsearch 不再作为日志后端（D13）。
 
 ## 3. 快照：状态即读模型
 
-快照是每个聚合**最新的已提交状态**加元数据（版本、租户、所有者、空间、删除标记、首末事件时间、标签）。一份数据，三处用：
+快照是每个聚合**最新的已提交状态**加元数据（版本、租户、所有者、空间、删除标记、首末事件时间、操作人、访问属性）。一份数据，三处用：
 
 | 用途 | 怎么用 |
 |---|---|
@@ -75,9 +79,9 @@ PostgreSQL 上分区内序号分配串行，单分区吞吐约等于「1 / 一�
 | 默认读模型 | 查询协议直接查快照；能力描述由 Manifest 中的状态 schema 推出，用户不写投影 |
 | 视图与数据 | view-engine 的记录、分析视图与数据集默认建在快照上 |
 
-- **写入**：内置订阅 `snapshot`，按版本守卫。同一批里同一聚合的多个版本只写最新的一个（合并写入），等待较早版本 `SNAPSHOT` 的调用方在更新的版本写入后一并完成；写放大因此随聚合数而不是提交数增长。不在追加事务里：快照是派生物，可从日志重建。「写后即可查」等待 `SNAPSHOT` 阶段。分区属主同时执行命令与运行订阅，写快照时状态通常已在本节点缓存里。
-- **只是缓存，不是事实**：快照带状态 schema 指纹；指纹不符就丢弃、从事件重建，查询侧蓝绿重建。状态类因此可以自由演进。快照只按版本守卫写入，重建一律写进新的存储，不做同版本原地覆盖（D54）。
-- **访问事实与查询同源**：快照元数据里的所有者、空间、标签由准入写入，查询准入按同样的字段名注入过滤条件；字段名只在一处定义（Manifest），两边不各写一份（KaeX mvp 的 `AccessFactsFields`）。
+- **写入**：内置订阅 `wow.snapshot`（D372 S9），按版本守卫。同一批里同一聚合的多个版本只写最新的一个（合并写入），等待较早版本 `SNAPSHOT` 的调用方在更新的版本写入后一并完成；写放大因此随聚合数而不是提交数增长。不在追加事务里：快照是派生物，可从日志重建。「写后即可查」等待 `SNAPSHOT` 阶段。分区属主同时执行命令与运行订阅，写快照时状态通常已在本节点缓存里。
+- **只是缓存，不是事实**：快照带状态 schema 指纹；指纹不符就丢弃、从事件重建，查询侧蓝绿重建。状态类因此可以自由演进。快照只按版本守卫写入，重建一律写进新的存储，不做同版本原地覆盖（D54，由 D172 补充同库就地重建）。
+- **访问事实与查询同源**：快照元数据里的所有者、空间与状态声明的 `@Access` 访问属性（D390）与查询准入共用同一份 Manifest 定义与求值器，两边不各写一份。
 - **按聚合独立配置存储**（D177）：命名存储实例 `wow.stores`，按聚合指定日志与快照的存储；日志按存储实例分组，每组有自己的分区序号，订阅检查点按组记。
 - **日志的物理存储也按（上下文，聚合）划分**（D162）：每个聚合类型一张日志表 `wow_log__<ctx>__<agg>`；分区、序列号与租约仍按上下文，尾部读取按位置归并各聚合表（MongoDB 上是每张表一段 `_id` 范围）。
 - **存储按（上下文，聚合）划分**（D161）：每个聚合类型一张快照表（或一个集合）`wow_snapshot__<ctx>__<agg>`，主键 `(tenant_id, aggregate_id)`（MongoDB 上就是 `_id` `{t, a}`，不另建唯一索引；分片集群上按 `{tenant_id: 1, aggregate_id: "hashed"}` 自动分片，D277）：类型转换不会落在别的聚合的行上，权限、CDC 与重建都按聚合。事件日志仍按上下文分区。
@@ -92,10 +96,3 @@ PostgreSQL 上分区内序号分配串行，单分区吞吐约等于「1 / 一�
 - 最新状态读快照；历史状态（某个版本、某个时刻、逐事件追溯）从日志重放。快照只保存最新版本，但它在所求的时刻之前已经提交（由日志确认）时，可以从它开始、只读其后的尾部，否则从版本 1 重放；`?at=` 与追溯的基础状态都这样做，与按版本的 `stateAt(version)` 一致（Ahoo-Wang/Wow#4317）。
 - 「某个时刻的状态」以提交时间随版本递增为前提。
 - 重放有成本，历史状态查询有超时与最大版本数的保护，并进观测指标。
-
-## 5. 待细化
-
-- 各后端的表/集合结构与索引；租约、检查点、失败台账的存储结构。
-- ~~分区计数行的热点与「可见水位」两种方案的取舍~~：已定（D250），保持每分区计数器连续；属主分配序号留作 10.x 原型。
-- 快照 schema 指纹的计算方式；蓝绿重建快照时读流量的切换。
-- 日志的保留与归档（是否允许冷数据分层）。

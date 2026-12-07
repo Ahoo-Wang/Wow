@@ -1,6 +1,6 @@
 # V10 数据协议
 
-日期：2026-10-12。基线：PR #4224 之后。状态：已采纳（D55～D60 已定）。上位文档：[00 目标架构](00-architecture.md)（A1、A6、A11）。相关决定：D15、D17、D22、D25、D46、D48、D49、D50、D51、D132、D135、D136、D142、D163、D164。
+日期：2026-10-12（2026-12-06 对齐 `main`）。基线：PR #4224 之后。状态：已实现（D55～D60 已定，实现以代码为准）。上位文档：[00 目标架构](00-architecture.md)（A1、A6、A11）。相关决定：D15、D17、D22、D25、D46、D48、D49、D50、D51、D132、D135、D136、D142、D163、D164、D272、D291、D372、D390。
 
 本文定义 V10 中跨越进程、存储或版本边界的数据结构：命令、事件流、`StateEventRecord`、快照、命令结果、等待信号、Kafka 信封。这些结构一旦落盘或上线，就只能按 §9 的规则演进，所以在 M4（运行时）与 M6（Kafka）之前定下。
 
@@ -59,12 +59,13 @@ data class EventStreamRecord(
     val requestId: String,
     val commandType: String,                // 取代 fingerprint：产生它的命令类型名（D55）
     val commitTime: Long,
-    val events: List<EventRecord>,          // name、revision、payload
+    val events: List<EventRecord>,          // name、revision、body（JSON 文本）
     val scope: Scope,                       // 新增：提交后聚合的作用域（D56）
     val causation: Causation? = null,       // 新增
     val headers: Map<String, String> = emptyMap(), // 新增：来自命令
     val operator: Operator? = null,         // 操作人（D163），审计的主依据
-    val tags: Map<String, List<String>>? = null, // 提交后聚合的标签（D267 ②）：null 未记录，{} 无标签；供 events 查询的 ABAC 下推
+    val access: Map<String, Any?>? = null,  // 聚合当前的访问属性（D390、D420，取代原 tags）：null 未盖章；供 events 查询的访问策略下推
+    val accessVersion: Int? = null,         // 最近一次盖章对应的聚合版本（D390）
 )
 
 data class Scope(val ownerId: String?, val spaceId: String?) // wow-api 的值类型：所有者与空间的组合
@@ -79,20 +80,20 @@ data class Operator(val id: String, val tenantId: String, val crossScope: Boolea
   - 创建时取自命令的 `scope`。
   - 之后只由「转移所有者、转移空间」这两个生命周期命令改变（[01](01-programming-model.md) §6）。
   - 内核把它和状态一起维护：`CachedState` 增加 `scope`，快照加载时一并恢复。
-  - 这样每条事实都自带作用域：投影、查询授权（ABAC）、快照订阅直接读取，不必回放历史。9.x 的 `DomainEventStream.ownerId` 也是这个语义。
+  - 这样每条事实都自带作用域：投影、访问策略与快照订阅直接读取，不必回放历史。9.x 的 `DomainEventStream.ownerId` 也是这个语义。
 - **操作人**（D163）：`operator` 记这条事实在谁名下。`Caller` 是一次请求的调用方，只活在准入期间；`Operator` 是它写进事实的子集（`id = subject`、操作人自己的租户、是否代操作）。Saga 派生命令、补偿与台账操作继承根命令的操作人，「谁触发的」看 `causation`。角色、属性与可识别个人身份的信息不进事实。
   - 存储（#4381）：PostgreSQL 日志用三个平铺列，快照与定时器用 `jsonb`；MongoDB 用子文档；ClickHouse 的 `_state` 不存 `first_operator`（取 `version = 1` 的操作人）。ClickHouse 的事件列为 `Array(Tuple(name, revision, payload))`，数字另存 `state_numbers`（D164）。
   - 命令转换（D182）在事件流 headers 留下 `wow.transformed-from` 与 `wow.transformed-from-id`。
 - **定时意图**（D166，D198 修订）：不再是事实上的字段，而是内置系统事件 `wow.ScheduleSet(key, rule, target, command)` 与 `wow.ScheduleCancelled(key)`，与领域事件同一次提交；定时器存储由内置订阅 `timers` 从它们派生，可重建；快照系统字段 `schedules` 记键与规则。
-- **删除与标签**不放进每条事实。它们是生命周期事件本身，快照订阅按事件演化元数据（`deleted`、`tags`）。
+- **删除**不放进每条事实，它是生命周期事件本身，快照订阅按事件演化元数据（`deleted`）；原 `tags` 已由 D390 删除，访问属性由 `@Access` 派生并随 `access` 字段盖章到事件流（[数据权限](2026-11-02-data-permission-design.md) §3.5）。
 - **因果链**：
   - `correlationId` 是根命令 ID。用户直接发的命令不带 `causation`，它自己就是根，相当于 `correlationId = commandId`。
   - `causationId` 是直接上游：Saga 派生的命令填它所处理的事件流的标识（`ref@version`），跨上下文命令同理。
   - 等待链按 `correlationId` 关联（[04](04-subscriptions.md) §6）。
-- **传输段**不在事实里。`LogEntry` 增加 `transport: Transport?`，存在后端的独立列或字段里：
+- **传输段**不在事实里。`LogEntry` 携带 `transport: ByteArray?`（存储层按不透明字节保存，编解码由运行时持有，D291/R5.B-3），逻辑内容为 `Transport`：
 
 ```kotlin
-data class LogEntry(val position: LogPosition, val stream: EventStreamRecord, val transport: Transport? = null)
+data class LogEntry(val position: LogPosition, val stream: EventStreamRecord, val transport: ByteArray? = null)
 data class Transport(
     val wait: WaitContext? = null,                 // 只在等待超出 COMMITTED 时写（D25）
     val reservations: List<ReservationKey> = emptyList(), // 本次尝试做过的预留，由订阅确认（D50）
@@ -101,22 +102,22 @@ data class Transport(
 )   // 普通类，构造函数 @InternalWowApi，用 of(...) 创建（D228）
 ```
 
-`EventLog.append` 改为接收 `(stream, transport)`。`findByRequestId`、`read` 只返回事实；`tail` 返回带传输段的 `LogEntry`，供订阅与信号使用。
+`EventLog.append` 接收 `(stream, transport: ByteArray?)`。`findByRequestId`、`read` 只返回事实；`tail` 返回带传输段的 `LogEntry`，供订阅与信号使用。
 
 ## 5. StateEventRecord（订阅与发布的单位）
 
-线上与存储形式叫 `StateEventRecord`，与 `EventStreamRecord`、`SnapshotRecord` 同一命名惯例；处理函数拿到的类型化形式是 `wow-api` 的 `StateEvent<S>`（D81）。`StateEventRecord` 与 `StateView` 定义在 `wow-spi`（D132），因为 Sink 所在的后端只能依赖 `wow-spi`。
+线上与存储形式叫 `StateEventRecord`，与 `EventStreamRecord`、`SnapshotRecord` 同一命名惯例；处理函数拿到的类型化形式是 `wow-api` 的 `StateEvent<S>`（D81）。`StateEventRecord` 与 `PublishedState` 定义在 `wow-spi`（D132），因为 Sink 所在的后端只能依赖 `wow-spi`。
 
 ```kotlin
 class StateEventRecord(              // 同一次提交的事实字段加提交后的状态，平铺
     val ref: AggregateRef, val version: Int, val commandId: String, val requestId: String,
     val commandType: String, val commitTime: Long,
-    val events: List<StateEventPayload>,  // name、revision、payload: JsonNode
-    val state: StateView? = null,         // null：该聚合类型不发布状态（D140）
-    val scope: Scope, val deleted: Boolean, val tags: Map<String, List<String>>?,
+    val events: List<StateEventPayload>,  // name、revision、bodyText: String?（D272）、body: JsonNode
+    val state: PublishedState? = null,    // null：该聚合类型不发布状态（D140）
+    val scope: Scope, val deleted: Boolean, val access: Map<String, Any?>?,
     val causation: Causation?, val headers: Map<String, String>, val operator: Operator?,
+    val transport: Transport? = null, val imported: Boolean = false,
 )   // 日志位置不在记录里，下游用 Kafka 偏移量；传输段随信封
-data class StateView(val version: Int, val schemaFingerprint: String, val state: JsonNode)
 ```
 
 - **状态视图**：提交时把状态序列化一次（[01](01-programming-model.md) §2 的版本视图）。属主节点直接使用这个视图；重放和属主切换时，由快照加尾部演化得到。
@@ -161,7 +162,7 @@ class CommandResult(
 )
 ```
 
-它在 Kotlin 里是普通类，不是 data 类（D216 ⑤）：构造函数标 `@InternalWowApi`，用户用 `CommandResult.succeeded`、`rejected`、`failed` 构造，Wow 自己用不进 ABI 的 `copyWith`。这样按 D59 在格式 1 内加字段时，公开的签名不变。其他线上信封（`Command`、`ErrorInfo`、`Rejection`、`StateEvent`、`CommandCommitted`、`CommandRejected`、`WaitPlan`、`Hop`、`WaitSignal`、`LedgerEntry`、`CommandRequest`）与运行时的 `*Options` 同样处理。
+它在 Kotlin 里是普通类，不是 data 类（D216 ⑤）：构造函数标 `@InternalWowApi`，用户用 `CommandResult.succeeded`、`rejected`、`failed` 构造，Wow 自己用不进 ABI 的 `copyWith`。这样按 D59 在格式 1 内加字段时，公开的签名不变。其他线上信封（`Command`、`ErrorInfo`、`Rejection`、`StateEvent`、`CommandReceipt`（D372 S16）、`WaitPlan`、`Hop`、`WaitSignal`、`CommandRequest`）与运行时的 `*Options` 同样处理（`LedgerEntry` 已按 D304 移至 `:spi`）。
 
 | 内核结局 | `status` | 说明 |
 |---|---|---|
@@ -175,7 +176,7 @@ class CommandResult(
 
 - **HTTP**：成功返回 200 与 `CommandResult`。拒绝和失败返回 `application/problem+json`（RFC 9457）：`type` 为 `urn:wow:error:<码>`，扩展成员有 `code`、`violations`，完整的 `CommandResult` 嵌在 `result` 下（D101；展平会让 `status` 与 RFC 9457 的整数状态冲突），客户端仍只需一种解析方式。
 - **SSE**：等待链上每一跳到达时推送一个 `CommandResult`，最后一跳之后关闭；链提前结束时（D212），最后一个结果带 `chainEnded` 与 `pending`，同步响应返回的也是它。
-- **`function` 保留**：SSE 流式推送每一跳的结果时，客户端要知道是谁处理的（命令函数、哪个投影器、哪个 Saga 函数）。`kind` 取 COMMAND、PROJECT、REACT、SAGA、SNAPSHOT、RESERVATION、TIMERS（后三者是内置订阅 `snapshot`、`reservation`、`timers`）；订阅由 `处理器.函数` 编成（[04](04-subscriptions.md) §1），所以 `processor` 与 `name` 直接来自订阅定义。
+- **`function` 保留**：SSE 流式推送每一跳的结果时，客户端要知道是谁处理的（命令函数、哪个投影器、哪个 Saga 函数）。`kind` 取 COMMAND、PROJECT、REACT、SAGA、SNAPSHOT、RESERVATION、TIMERS（后三者是内置订阅 `wow.snapshot`、`wow.reservation`、`wow.timers`，D372 S9）；订阅由 `处理器.函数` 编成（[04](04-subscriptions.md) §1），所以 `processor` 与 `name` 直接来自订阅定义。
 - **`bindingErrors` 改名保留**：字段级校验错误是 `error.violations: List<Violation(path, code, message)>`，客户端表单直接使用；HTTP 上作为 problem+json 的扩展成员 `violations` 输出。`ErrorInfo` 还带 `extensions`（D211：领域拒绝的结构化扩展，problem+json 写成扩展成员）。
 
 ## 8. 等待信号与 Kafka 信封
@@ -216,7 +217,7 @@ value    = { "format": 1, "kind": "state-event" | "command" | "command-receipt",
 
 按聚合可配 `history.ttl`（历史保留期）或 `history=false`（只留当前状态）；物化视图链路开 `deduplicate_blocks_in_dependent_materialized_views`，重试插入不重复。
 
-插入以 `ref@version` 为去重令牌；`wow.clickhouse.sink.ddl`（`auto`、`validate`、`none`）决定建表还是校验。
+插入以 `ref@version` 为去重令牌；建表与校验统一跟随 `wow.ddl`（或该存储的 `ddl`，`auto`、`validate`、`none`，D303 CQ1）。
 
 ## 9. 格式版本与演进（D59）
 
@@ -226,26 +227,8 @@ value    = { "format": 1, "kind": "state-event" | "command" | "command-receipt",
 - **主版本内的混部**（D48）：写者在一个次版本里只能「开始读」新字段，下一个次版本才开始写，保证相邻两个次版本能互读。
 - **不兼容的变化**只在下一个主版本由迁移工具转换（D22）。
 
-## 10. 对现有代码的改动
-
-由一个工作包一次改完。M3 的三个后端都还没有生产数据，现在改成本最低。
-
-| 改动 | 位置 |
-|---|---|
-| 命令类型名；事件流以 `commandType` 取代 `fingerprint`，内核不再给命令体算哈希 | `wow-kernel`（模型、`EventCodec`）、`wow-compiler` 生成代码 |
-| `Command` 以 `scope: Scope` 取代 `ownerId`、`spaceId`，增加 `causation`、`wait` | `wow-api` |
-| `EventStreamRecord` 增加 `scope`、`causation`、`headers`；`SnapshotRecord` 以 `scope` 取代两个字段 | `wow-spi`、内存、PostgreSQL、MongoDB 日志、`EventLogSpec` |
-| `LogEntry.transport`、`append(stream, transport)` | 同上；D50 的预留确认依赖它 |
-| 内核维护 `scope`，生命周期命令改变 `scope` | `wow-kernel`（`CachedState`、生命周期，路线图 2.4） |
-| `StateEventRecord`、`StateView` | `wow-spi`（D132，原写 `wow-kernel`；提交时由内核序列化），订阅运行时与 Sink 使用；类型化的 `StateEvent<S>` 在 `wow-api`（已合入） |
-| 对外 `CommandResult`、`WaitSignal` | `wow-api`（M4 的等待与 `wow-http` 使用） |
-
-**集群通道的命令转发**（D78，Ahoo-Wang/Wow#4251，格式 1）：
+## 10. 集群通道的命令转发（D78，格式 1）
 
 - 请求：`{v, command: {type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo}, wait: {waitId, origin, remaining, deadline}, deadline, trace}`，请求头声明发送方的服务名（D300，不带令牌）；`wait` 只在有等待时出现，`origin` 始终是发起节点。
 - 响应：`{v, result, reached, refused}`。`reached` 是属主当场就能定下的后续跳（命令无变化时空转的 `HANDLED`、重复请求按检查点补查到的结果，D63），否则发起方分不清无变化与已提交；`refused` 为 `not-owner`、`expired`、`unknown-type`、`too-large` 之一，发起方据此在本地执行；请求已发出后超时或失败，发起方返回结果不确定，不在本地执行（D223）。
 - 编解码器的 Jackson 模块集合固定（只有 Kotlin 模块），不从类路径自动发现，保证不同宿主的线上形式一致（D48）。
-
-## 11. 待细化
-
-- 新条目推送的消息随订阅侧定义。
