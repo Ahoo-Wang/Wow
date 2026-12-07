@@ -51,7 +51,8 @@ class ViewStoreCoSecTest {
         vararg roles: String,
         app: String = APP,
         tenant: String = CoSecIdentity.DEFAULT_TENANT,
-    ): Who = Who(CoSecIdentity(id, roles.toList(), tenant, app = app).headers())
+        space: String = "",
+    ): Who = Who(CoSecIdentity(id, roles.toList(), tenant, app = app, space = space).headers())
 
     private fun definition(): String = "orders-${UUID.randomUUID()}"
 
@@ -117,6 +118,33 @@ class ViewStoreCoSecTest {
     }
 
     @Test
+    fun `GET views by id should isolate personal and shared views across spaces (#8323)`() {
+        val definition = definition()
+        val aliceSpaceA = signedIn("alice", USER_ROLE, ViewStoreRoles.SHARED_WRITER, space = "space-a")
+        val aliceSpaceB = signedIn("alice", USER_ROLE, space = "space-b")
+        val bobSpaceA = signedIn("bob", USER_ROLE, space = "space-a")
+        val bobSpaceB = signedIn("bob", USER_ROLE, space = "space-b")
+
+        val personalInA = create(aliceSpaceA, definition).assertOk().id
+        store.get("$VIEW_BY_ID/$personalInA", aliceSpaceA).assertOk().json["scope"].asString()
+            .assert().isEqualTo("personal")
+        store.get("$VIEW_BY_ID/$personalInA", aliceSpaceB)
+            .assertProblem(NOT_FOUND, ViewStoreRejections.NOT_FOUND)
+
+        val sharedInA = create(aliceSpaceA, definition).assertOk().id
+        store.post(
+            "/view-store/view/$sharedInA/share-view",
+            "{}",
+            aliceSpaceA,
+            mapOf(WowHeaders.WAIT to "handled(ViewAudienceSaga.onAudienceChanged)>snapshot"),
+        ).assertOk()
+        store.get("$VIEW_BY_ID/$sharedInA", bobSpaceA).assertOk().json["scope"].asString()
+            .assert().isEqualTo("shared")
+        store.get("$VIEW_BY_ID/$sharedInA", bobSpaceB)
+            .assertProblem(NOT_FOUND, ViewStoreRejections.NOT_FOUND)
+    }
+
+    @Test
     fun `an identity without an app should write and read nothing, whatever app the client declares`() {
         val alice = signedIn("alice", USER_ROLE, app = "").with(APP_ID_HEADER, APP)
         create(alice, definition()).assertProblem(BAD_REQUEST, ViewStoreRejections.APP_REQUIRED)
@@ -149,5 +177,6 @@ class ViewStoreCoSecTest {
         const val BAD_REQUEST = 400
         const val UNAUTHORIZED = 401
         const val FORBIDDEN = 403
+        const val NOT_FOUND = 404
     }
 }

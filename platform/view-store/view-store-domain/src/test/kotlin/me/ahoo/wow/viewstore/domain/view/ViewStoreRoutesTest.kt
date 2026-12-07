@@ -33,10 +33,10 @@ import org.junit.jupiter.api.Test
 /** The view store's own reads: in the caller's application, a view by id read personal first, then shared, then system. */
 class ViewStoreRoutesTest {
     /** A call of [owner] in [app]: the view store's reads send no command and run no query of the node. */
-    private fun call(owner: String?, app: String? = APP, tenant: String = TENANT) = routeCall(
+    private fun call(owner: String?, app: String? = APP, tenant: String = TENANT, space: String? = null) = routeCall(
         caller = Caller.of(
             tenantId = tenant,
-            scope = Scope(ownerId = owner),
+            scope = Scope(ownerId = owner, spaceId = space),
             attributes = app?.let { mapOf(Caller.APP to listOf(it)) }.orEmpty(),
         ),
         requestId = "r1",
@@ -62,8 +62,9 @@ class ViewStoreRoutesTest {
             appId: String,
             id: String,
             owners: Set<String>,
+            spaceId: String?,
         ): List<ViewEntry> {
-            asked += "savedViews($tenantId, $appId, $id, $owners)"
+            asked += "savedViews($tenantId, $appId, $id, $owners, $spaceId)"
             return saved.filterKeys { it in owners }.values.filter { it.id == id }
         }
     }
@@ -122,8 +123,18 @@ class ViewStoreRoutesTest {
         routes.view(call(null), ID).assert().isEqualTo(shared)
         routes.view(call(ViewStoreContext.SHARED_OWNER_ID), ID).assert().isEqualTo(shared)
         reads.asked.assert().containsExactly(
-            "savedViews($TENANT, $APP, $ID, [(shared)])",
-            "savedViews($TENANT, $APP, $ID, [(shared)])",
+            "savedViews($TENANT, $APP, $ID, [(shared)], null)",
+            "savedViews($TENANT, $APP, $ID, [(shared)], null)",
+        )
+    }
+
+    @Test
+    fun `a view by id should forward the caller's spaceId to savedViews`() = runBlocking<Unit> {
+        val reads = Reads(mapOf("alice" to personal))
+        val routes = ViewStoreRoutes(reads)
+        routes.view(call("alice", space = "space-a"), ID).assert().isEqualTo(personal)
+        reads.asked.assert().containsExactly(
+            "savedViews($TENANT, $APP, $ID, [alice, (shared)], space-a)",
         )
     }
 

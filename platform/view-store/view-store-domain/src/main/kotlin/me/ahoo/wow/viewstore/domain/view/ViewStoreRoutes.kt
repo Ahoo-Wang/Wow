@@ -62,7 +62,11 @@ class ViewStoreRoutes(private val reads: ViewReads) {
             owner == ViewStoreContext.SHARED_OWNER_ID -> setOf(owner)
             else -> emptySet()
         }
-        val saved = if (owners.isEmpty()) emptyList() else reads.savedViews(call.tenantId, appId, id, owners)
+        val saved = if (owners.isEmpty()) {
+            emptyList()
+        } else {
+            reads.savedViews(call.tenantId, appId, id, owners, call.scope.spaceId)
+        }
         return PRECEDENCE.firstNotNullOfOrNull { scope -> saved.firstOrNull { it.scope == scope } }
             ?: reads.systemView(call.tenantId, appId, id)?.toEntry()
             ?: throw RouteRefusal(ViewStoreRejections.NOT_FOUND, "View [$id] is not found.")

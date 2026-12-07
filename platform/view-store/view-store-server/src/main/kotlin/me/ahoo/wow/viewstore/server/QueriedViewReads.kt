@@ -32,8 +32,8 @@ import tools.jackson.databind.node.ObjectNode
 /**
  * The view reads of the view store's routes: the system views from [systemViews], the saved views from the view
  * snapshots. The snapshots are read as trusted code, the view store's own, which no access policy restricts, so each
- * read keeps to its application here as the views' access policy does for a caller's query ([ViewStoreConfiguration]).
- * A node whose backend serves no snapshot query reads no saved view.
+ * read keeps to its application and space here as the views' access policy does for a caller's query
+ * ([ViewStoreConfiguration]). A node whose backend serves no snapshot query reads no saved view.
  */
 class QueriedViewReads(
     private val systemViews: StoredSystemViews,
@@ -45,13 +45,22 @@ class QueriedViewReads(
     override suspend fun systemView(tenantId: String, appId: String, id: String): SystemView? =
         systemViews.systemView(tenantId, appId, id)
 
-    override suspend fun savedViews(tenantId: String, appId: String, id: String, owners: Set<String>): List<ViewEntry> {
+    override suspend fun savedViews(
+        tenantId: String,
+        appId: String,
+        id: String,
+        owners: Set<String>,
+        spaceId: String?,
+    ): List<ViewEntry> {
         val views = views() ?: return emptyList()
         val query = listQuery {
             filter {
                 tenantId(tenantId)
                 id(id)
                 or { owners.forEach { ownerId(it) } }
+                if (spaceId != null) {
+                    spaceId(spaceId)
+                }
                 APP_ID eq appId
             }
             limit(owners.size)
