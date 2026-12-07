@@ -19,6 +19,7 @@ import me.ahoo.wow.api.ledger.Recoverable
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.HandlingRejectedException
+import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.FailureClass
@@ -52,8 +53,8 @@ internal class ParkWrites(
     private val backpressure: BackpressureOptions,
 ) {
     /**
-     * Parks [sourced]'s aggregate at [fromVersion] (its own, or the one a gap before it misses), and at its position in a
-     * topic, after [failure], once the partition
+     * Parks [sourced]'s aggregate at [fromVersion] (its own, or the one a gap before it misses), and at [fromPosition]
+     * in a topic (defaults to [sourced]'s own position), after [failure], once the partition
      * runs again ([PartitionPause]), retried until it is stored. Returns the entry, and whether the ledger changed
      * ([FailureLedger.park]): the worker then holds the aggregate back and tells of the parking.
      */
@@ -61,6 +62,7 @@ internal class ParkWrites(
         sourced: SourcedEntry,
         failure: Throwable,
         fromVersion: Int,
+        fromPosition: Long? = source.sourcePosition(sourced),
     ): Pair<ParkedAggregate, Boolean> {
         val stream = sourced.stream
         val kind = if (failure is HandlingRejectedException) {
@@ -79,21 +81,29 @@ internal class ParkWrites(
             fromVersion,
             classification.reasonOf(failure),
             clock.millis(),
-            source.sourcePosition(sourced),
+            fromPosition,
             // As 9.x records its RecoverableType: an unrecoverable failure is not retried automatically either.
             recoverable = if (unrecoverable) Recoverable.UNRECOVERABLE else Recoverable.UNKNOWN,
             fromIncarnation = source.incarnation,
         )
-        workerLogger.warn(failure) {
-            val after = when {
-                failure is VersionGapException -> "the topic did not deliver it (${VersionGapException.CODE})"
-                failure is HandlingRejectedException -> "a rejection"
-                unrecoverable -> "an unrecoverable failure, which it does not retry automatically"
-                kind == FailureClass.BACKPRESSURE ->
-                    "${backpressure.maxAttempts} attempts its downstream pushed back"
-                else -> "${retry.maxAttempts} attempts"
+        val after = when {
+            failure is VersionGapException -> "the topic did not deliver it (${VersionGapException.CODE})"
+            failure is HandlingRejectedException -> "a rejection"
+            unrecoverable -> "an unrecoverable failure, which it does not retry automatically"
+            kind == FailureClass.BACKPRESSURE ->
+                "${backpressure.maxAttempts} attempts its downstream pushed back"
+            else -> "${retry.maxAttempts} attempts"
+        }
+        if (failure is UnreadableScheduleRuleException) {
+            // The throwable's message/cause quotes the schedule rule; detailed failure was logged at DEBUG (#8200).
+            workerLogger.warn {
+                "Subscription $subscription parks ${stream.ref} from version $fromVersion after $after: " +
+                    "the ${failure.part} of schedule ${failure.key} cannot be read on this node."
             }
-            "Subscription $subscription parks ${stream.ref} from version $fromVersion after $after."
+        } else {
+            workerLogger.warn(failure) {
+                "Subscription $subscription parks ${stream.ref} from version $fromVersion after $after."
+            }
         }
         // The ledger may sit on what paused the partition: it is written once the partition runs again.
         pause.awaitRunning()
@@ -142,8 +152,15 @@ internal class ParkWrites(
         fromPosition: Long?,
     ): ParkedAggregate {
         val stream = sourced.stream
-        logger.warn(failure) {
-            "Subscription $subscription keeps ${stream.ref} parked, now from version $fromVersion."
+        if (failure is UnreadableScheduleRuleException) {
+            logger.warn {
+                "Subscription $subscription keeps ${stream.ref} parked, now from version $fromVersion: " +
+                    "the ${failure.part} of schedule ${failure.key} cannot be read on this node."
+            }
+        } else {
+            logger.warn(failure) {
+                "Subscription $subscription keeps ${stream.ref} parked, now from version $fromVersion."
+            }
         }
         return ParkedAggregate(
             subscription,

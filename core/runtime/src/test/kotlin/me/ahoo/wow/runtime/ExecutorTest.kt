@@ -289,10 +289,16 @@ class ExecutorTest {
         val queued = (1..count).map { amount ->
             async(Dispatchers.Default) { executor.execute(model, command(id, Push(amount))) }
         }
-        withTimeout(TIMEOUT_MS) { while (executor.commandsInFlight < count + 1) yield() }
+        waitQueued(executor, id, count)
         gate.complete(Unit)
         held.await().assert().isInstanceOf(CommandOutcome.Committed::class.java)
         return queued.awaitAll()
+    }
+
+    /** Waits until at least [count] commands are queued in [id]'s lane behind the active batch. */
+    private suspend fun waitQueued(executor: Executor, id: String, count: Int) {
+        val ref = model.type.ref("t", id)
+        withTimeout(TIMEOUT_MS) { while (executor.queuedIn(ref) < count) yield() }
     }
 
     @Test
@@ -318,11 +324,11 @@ class ExecutorTest {
         val held = async(Dispatchers.Default) { batching.execute(model, command(id, Hold(id))) }
         withTimeout(TIMEOUT_MS) { holding.computeIfAbsent(id) { CompletableDeferred() }.await() }
         val before = async(Dispatchers.Default) { batching.execute(model, command(id, Push(1))) }
-        withTimeout(TIMEOUT_MS) { while (batching.commandsInFlight < 2) yield() }
+        waitQueued(batching, id, 1)
         val failing = async(Dispatchers.Default) { runCatching { batching.execute(model, command(id, Fail("x"))) } }
-        withTimeout(TIMEOUT_MS) { while (batching.commandsInFlight < 3) yield() }
+        waitQueued(batching, id, 2)
         val after = async(Dispatchers.Default) { batching.execute(model, command(id, Push(2))) }
-        withTimeout(TIMEOUT_MS) { while (batching.commandsInFlight < 4) yield() }
+        waitQueued(batching, id, 3)
         gate.complete(Unit)
         held.await()
         (before.await() as CommandOutcome.Committed).stream.version.assert().isEqualTo(2)
@@ -367,7 +373,7 @@ class ExecutorTest {
         withTimeout(TIMEOUT_MS) { holding.computeIfAbsent(id) { CompletableDeferred() }.await() }
         val pushes = (1..2).map { amount ->
             async(Dispatchers.Default + Trace("caller-$amount")) { batching.execute(model, command(id, Push(amount))) }
-                .also { withTimeout(TIMEOUT_MS) { while (batching.commandsInFlight < amount + 1) yield() } }
+                .also { waitQueued(batching, id, amount) }
         }
         gate.complete(Unit)
         held.await()
@@ -398,7 +404,7 @@ class ExecutorTest {
         withTimeout(TIMEOUT_MS) { holding.computeIfAbsent(id) { CompletableDeferred() }.await() }
         val cancelled = async(Dispatchers.Default) { executor.execute(model, command(id, Push(100))) }
         val kept = async(Dispatchers.Default) { executor.execute(model, command(id, Push(1))) }
-        withTimeout(TIMEOUT_MS) { while (executor.commandsInFlight < 3) yield() }
+        waitQueued(executor, id, 2)
         cancelled.cancelAndJoin()
         gate.complete(Unit)
         held.await()
@@ -417,11 +423,11 @@ class ExecutorTest {
         withTimeout(TIMEOUT_MS) { holding.computeIfAbsent("$id-0") { CompletableDeferred() }.await() }
         // Queued behind "held", then taken as one batch: its first command does I/O, so the others come back Again.
         val leading = async(Dispatchers.Default) { batching.execute(model, command(id, Hold("$id-1"))) }
-        withTimeout(TIMEOUT_MS) { while (batching.commandsInFlight < 2) yield() }
+        waitQueued(batching, id, 1)
         val cancelled = async(Dispatchers.Default) { batching.execute(model, command(id, Push(100))) }
-        withTimeout(TIMEOUT_MS) { while (batching.commandsInFlight < 3) yield() }
+        waitQueued(batching, id, 2)
         val kept = async(Dispatchers.Default) { batching.execute(model, command(id, Push(1))) }
-        withTimeout(TIMEOUT_MS) { while (batching.commandsInFlight < 4) yield() }
+        waitQueued(batching, id, 3)
         first.complete(Unit)
         held.await()
         withTimeout(TIMEOUT_MS) { holding.computeIfAbsent("$id-1") { CompletableDeferred() }.await() }

@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.timer
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Operator
@@ -24,9 +25,11 @@ import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.api.subscribe.SystemSubscriptions
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
+import me.ahoo.wow.kernel.schedule.UnreadableScheduleRuleException
 import me.ahoo.wow.runtime.subscription.SubscribedEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
+import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.timer.Timer
@@ -96,8 +99,20 @@ class TimersSubscription(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught") // Non-fatal rule-reading failures wrap without quoting the rule at WARN+.
     private fun timerOf(stream: EventStreamRecord, set: ScheduleSet): Timer {
-        val timer = ScheduleSlots.timerOf(stream, set, partitions)
+        val timer = try {
+            ScheduleSlots.timerOf(stream, set, partitions)
+        } catch (failure: Throwable) {
+            if (Fatals.isFatal(failure)) {
+                throw failure
+            }
+            val unreadable = UnreadableScheduleRuleException.of(set.key, set.rule, failure)
+            logger.debug(unreadable) {
+                "The rule of schedule ${set.key} on ${stream.ref}@${stream.version} cannot be read on this node."
+            }
+            throw unreadable
+        }
         if (set.commandType != ScheduleJobs.TICK_JOB) {
             return timer
         }
@@ -111,5 +126,6 @@ class TimersSubscription(
 
     private companion object {
         val json = WowJson.mapper
+        val logger = KotlinLogging.logger {}
     }
 }

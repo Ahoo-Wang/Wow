@@ -109,6 +109,10 @@ class Executor(
     /** The commands taken and not finished, waiting in their lanes or in the kernel. */
     val commandsInFlight: Int get() = inFlight.get()
 
+    /** The commands currently waiting in [ref]'s lane queue (excluding the leader's active batch). */
+    internal fun queuedIn(ref: AggregateRef): Int =
+        lanes[ref]?.let { lane -> synchronized(lane) { lane.queue.size } } ?: 0
+
     /** Runs [command] through the kernel in its aggregate's lane; [wait] is passed on to [Kernel.execute]. */
     suspend fun execute(model: AggregateModel<*>, command: Command<*>, wait: WaitContext? = null): CommandOutcome {
         val lane = enter(command.ref)

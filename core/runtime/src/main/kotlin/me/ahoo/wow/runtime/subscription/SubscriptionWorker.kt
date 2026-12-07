@@ -308,6 +308,10 @@ internal class SubscriptionWorker(
     /** Called under the monitor: whether [entry]'s aggregate is parked at or before it. */
     private fun parkedAt(entry: SourcedEntry): Boolean = parking.holds(entry.stream.ref, source.ordinalOf(entry))
 
+    /** Called under the monitor: whether [entry], already popped from its lane, is held back by a park or retry. */
+    private fun parkedInLane(entry: SourcedEntry): Boolean =
+        parking.holdsInLane(entry.stream.ref, source.ordinalOf(entry))
+
     /** Called under the monitor. */
     private fun enqueue(ref: AggregateRef, item: LaneItem, first: Boolean) =
         queued.enqueue(ref, item, first).also { holds.queued(ref) }
@@ -354,7 +358,7 @@ internal class SubscriptionWorker(
     /** Handles [item]: the sequence its lane waits to see stored when it ended unrecorded, else null. */
     private suspend fun runLive(item: LaneItem.Live): Long? {
         val entry = item.entry
-        val (skipped, parked) = synchronized(this) { skippedInLane(entry) to parkedAt(entry) }
+        val (skipped, parked) = synchronized(this) { skippedInLane(entry) to parkedInLane(entry) }
         // A run that did not finish it started its observation, which its handling goes on in; a skipped entry,
         // not handled, ends it as skipped before it completes (ObservedOutcome.SKIPPED).
         val held = item.observation?.also { item.observation = null }
@@ -385,7 +389,7 @@ internal class SubscriptionWorker(
                     items += lane.items.removeFirst() as LaneItem.Live
                 }
                 // In version order, as skippedInLane expects.
-                return items.map { Taken(it, it.entry, skippedInLane(it.entry), parkedAt(it.entry)) }
+                return items.map { Taken(it, it.entry, skippedInLane(it.entry), parkedInLane(it.entry)) }
             }
         }
 
@@ -431,7 +435,7 @@ internal class SubscriptionWorker(
     private fun skippedInLane(entry: SourcedEntry): Boolean {
         val ref = entry.stream.ref
         val ordinal = source.ordinalOf(entry)
-        if (parking.holds(ref, ordinal)) {
+        if (parking.holdsInLane(ref, ordinal)) {
             return true
         }
         val handled = handledThrough?.get(ref)
@@ -493,7 +497,7 @@ internal class SubscriptionWorker(
                     return RetryOutcome.PARKED
                 }
                 val item = LaneItem.Retry(entry, CompletableDeferred(), acceptGaps)
-                parking.retrying(ref, item.result)
+                parking.retrying(ref, item.result, source.ordinalOf(entry))
                 enqueue(ref, item, first = true)
                 item.result
             }
@@ -508,11 +512,31 @@ internal class SubscriptionWorker(
      * behind this worker: by an old owner that stalled past its lease and finished a skip late (the ledger's resolve
      * is not fenced), or by hand. One ledger read for each, outside the monitor; a read that fails puts off its own
      * aggregate alone, to the next call. Each is replayed or cleared as [replaying] says.
+     *
+     * Concurrent replays share [retryPermits] with [ParkedRetries]: each check borrows a permit and hands it to the
+     * queued replay until it completes (or releases it when nothing is replayed). When no permit is free, the
+     * remaining due aggregates are marked due again for the next scan (#8216).
      */
-    @Suppress("TooGenericExceptionCaught") // Whatever the read throws, the other aggregates are read.
     suspend fun replayResolvedElsewhere() {
         val held = synchronized(this) { if (abandoned) emptyList() else parking.heldBack() }
-        held.forEach { aggregate ->
+        for (index in held.indices) {
+            if (!retryPermits.tryAcquire()) {
+                synchronized(this) {
+                    for (rest in index until held.size) {
+                        parking.dueAgain(held[rest].ref)
+                    }
+                }
+                return
+            }
+            replayIfGone(held[index])
+        }
+    }
+
+    /** Checks one due aggregate holding a [retryPermits] permit, handing the permit to its replay or releasing it. */
+    @Suppress("TooGenericExceptionCaught") // Whatever the read throws, the other aggregates are read.
+    private suspend fun replayIfGone(aggregate: ParkStates.Held) {
+        var handedOff = false
+        try {
             val gone = try {
                 ledger.parked(subscription.id, aggregate.ref) == null
             } catch (cancelled: CancellationException) {
@@ -522,7 +546,18 @@ internal class SubscriptionWorker(
                 logger.warn(failure) { "Failed to read the ledger entry of ${aggregate.ref}: checked next scan." }
                 false
             }
-            if (gone && synchronized(this) { !abandoned && replaying(aggregate) != null }) toldReplayed(aggregate)
+            if (gone) {
+                val result = synchronized(this) { if (abandoned) null else replaying(aggregate) }
+                if (result != null) {
+                    handedOff = true
+                    result.invokeOnCompletion { retryPermits.release() }
+                    toldReplayed(aggregate)
+                }
+            }
+        } finally {
+            if (!handedOff) {
+                retryPermits.release()
+            }
         }
     }
 
