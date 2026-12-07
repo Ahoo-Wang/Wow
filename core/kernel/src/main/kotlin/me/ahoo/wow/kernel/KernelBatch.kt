@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.call.DecidingCommand
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -298,7 +299,8 @@ internal class Batching(
                     observations[at],
                     alone = batch.size == 1,
                     // A group answers every stream of the type unwritable: one bound for the batch's lookups.
-                    lookups ?: FailedLookups().also { lookups = it },
+                    // Each unwritable member carries its own cause, so none is attached to a shared lookup failure.
+                    lookups ?: FailedLookups(sharedFailure = false).also { lookups = it },
                 )
             }
             val settled = if (stopped) {
@@ -366,7 +368,7 @@ internal class Batching(
         observations: List<Observation>,
         failure: Exception,
     ): List<BatchOutcome> {
-        val lookups = FailedLookups()
+        val lookups = FailedLookups(sharedFailure = true)
         val outcomes = batch.mapIndexed { at, member ->
             member.failedWith(failure, observations[at], alone = batch.size == 1, lookups)
         }
@@ -390,10 +392,10 @@ private suspend fun BatchMember.failedWith(
 ): BatchOutcome {
     if (alone) attempt.compensate(failure) else attempt.compensateLogged(command, failure)
     appending.ended(failure)
-    val duplicate = try {
-        executing.within { lookups.duplicateOf(requests, failure) }
+    val outcome = try {
+        executing.within { lookups.duplicateOf(requests, failure, alone) }
     } catch (
-        @Suppress("TooGenericExceptionCaught") // The lookup's failure, the command's failure suppressed in it.
+        @Suppress("TooGenericExceptionCaught") // A StorageUnavailableException or fatal error from the lookup.
         lookupFailure: Throwable,
     ) {
         // A fatal error ends the node: thrown, as a fatal error deciding is.
@@ -401,41 +403,53 @@ private suspend fun BatchMember.failedWith(
         executing.ended(lookupFailure)
         return BatchOutcome.Failed(lookupFailure)
     }
-    if (duplicate == null) {
+    if (outcome == null) {
         executing.ended(failure)
         return BatchOutcome.Failed(failure)
     }
-    executing.outcome(duplicate.observedName)
+    executing.outcome(outcome.observedName)
     executing.end()
-    return BatchOutcome.Done(duplicate)
+    return BatchOutcome.Done(outcome)
 }
 
 /**
  * The request lookups of a batch's commands that failed with nothing appended ([RequestCheck.failedDuplicate]). A
  * batch is appended and settled whatever its callers' cancellation, so once one lookup fails (the store does not
- * answer) none more is sent: each later command is answered with that lookup's failure, and a failed batch holds its
- * aggregate for one lookup's failure, not one per command. A lookup the backend cancels (no caller can cancel it
- * here) is no answer: that command and every later one fail with their own failure, as before, with no more lookups.
+ * answer) none more is sent: each later command is answered [CommandOutcome.Unknown] with that lookup's failure (or
+ * fails with it when it is a [StorageUnavailableException]), and a failed batch holds its aggregate for one lookup's
+ * failure, not one per command. A lookup the backend cancels (no caller can cancel it here) is no answer: that command
+ * and every later one fail with their own failure, as before, with no more lookups.
+ *
+ * When [sharedFailure] is false (unwritable members whose causes are their own) and a command is not alone in its
+ * batch, its own failure is not attached to the shared lookup failure, so no later member's answer carries another
+ * member's cause (#8159).
  */
-private class FailedLookups {
+private class FailedLookups(private val sharedFailure: Boolean) {
     private var failed: Throwable? = null
     private var cancelled = false
 
     /**
-     * [RequestCheck.failedDuplicate] of [requests] for [failure]; once a lookup failed, its failure, thrown; once one
-     * was cancelled, null, with no lookup.
+     * [RequestCheck.failedDuplicate] of [requests] for [failure]; once a lookup failed, [CommandOutcome.Unknown] of
+     * that failure (or rethrown if [StorageUnavailableException]); once one was cancelled, null, with no lookup.
      */
-    suspend fun duplicateOf(requests: RequestCheck, failure: Throwable): CommandOutcome? {
+    suspend fun duplicateOf(requests: RequestCheck, failure: Throwable, alone: Boolean): CommandOutcome? {
         if (cancelled) return null
-        failed?.let { throw it }
+        failed?.let { cached ->
+            if (cached is StorageUnavailableException) throw cached
+            return CommandOutcome.Unknown(cached)
+        }
         return try {
-            requests.failedDuplicate(failure)
+            requests.failedDuplicate(failure, suppressFailure = alone || sharedFailure).also { outcome ->
+                if (outcome is CommandOutcome.Unknown) {
+                    failed = outcome.cause
+                }
+            }
         } catch (backend: CancellationException) {
             cancelled = true
             logger.debug(backend) { "A lookup of ${requests.ref}'s failed batch was cancelled by its backend." }
             null
         } catch (
-            @Suppress("TooGenericExceptionCaught") // Remembered, then thrown unchanged.
+            @Suppress("TooGenericExceptionCaught") // Remembered (StorageUnavailableException), then thrown unchanged.
             lookupFailure: Throwable,
         ) {
             if (!isFatal(lookupFailure)) failed = lookupFailure

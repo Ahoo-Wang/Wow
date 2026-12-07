@@ -17,6 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.firstOrNull
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AggregateTail
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -74,21 +75,71 @@ internal class RequestCheck(
     suspend fun beforeWaiting(): CommandOutcome? =
         if (recentRequests == 0 || command.schedule != null) lookUp() else null
 
-    /** The duplicate answer when the request id is committed; null when it is not, remembered. */
-    suspend fun lookUp(): CommandOutcome? {
-        val existing = log.findByRequestId(command.ref, command.requestId)
+    /**
+     * The duplicate answer when the request id is committed, [CommandOutcome.Unknown] when the lookup fails with a
+     * non-fatal failure other than [StorageUnavailableException], or null when it is not committed (remembered).
+     * A cancellation, a fatal error, or a [StorageUnavailableException] is thrown as it is: the runtime answers an
+     * unavailable store [me.ahoo.wow.api.result.FrameworkCodes.STORAGE_UNAVAILABLE], never "committed nothing" (#8159).
+     */
+    suspend fun lookUp(): CommandOutcome? = lookUp(suppress = null)
+
+    /**
+     * [lookUp], attaching [suppress] to a failing lookup's throwable when non-null (for a command whose own failure
+     * preceded the lookup and is not shared with other commands carrying different causes).
+     */
+    private suspend fun lookUp(suppress: Throwable?): CommandOutcome? {
+        val existing = try {
+            log.findByRequestId(command.ref, command.requestId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (unavailable: StorageUnavailableException) {
+            if (suppress != null) {
+                unavailable.addSuppressed(suppress)
+                logger.warn(unavailable) { "Looking up the request of $ref's command ${command.id} failed." }
+            }
+            throw unavailable
+        } catch (
+            @Suppress("TooGenericExceptionCaught") // A failed lookup never answers "committed nothing" (#8159).
+            lookupFailure: Throwable,
+        ) {
+            return unknownLookup(lookupFailure, suppress)
+        }
         lookedUp = existing == null
         return existing?.let { duplicateOf(it) }
     }
 
+    /** Answers [CommandOutcome.Unknown] for a non-fatal lookup failure, rethrowing fatal errors unchanged. */
+    private fun unknownLookup(lookupFailure: Throwable, suppress: Throwable?): CommandOutcome.Unknown {
+        if (isFatal(lookupFailure)) {
+            throw lookupFailure
+        }
+        if (suppress != null) {
+            lookupFailure.addSuppressed(suppress)
+        }
+        logger.warn(lookupFailure) { "Looking up the request of $ref's command ${command.id} failed." }
+        return CommandOutcome.Unknown(lookupFailure)
+    }
+
     /**
      * The duplicate answer when [loaded]'s recent requests hold the request, or a lookup finds it when it must;
-     * null to decide. [loaded] stays cached when the command is answered from it.
+     * [CommandOutcome.Unknown] when confirming or looking up the request fails with a non-fatal failure other than
+     * [StorageUnavailableException]; null to decide. [loaded] stays cached when the command is answered from it.
      */
     suspend fun beforeDeciding(loaded: CachedState): CommandOutcome? {
         val recent = loaded.requests
         val collided = loaded.recentVersionOf(command.requestId)?.let { version ->
-            val existing = log.read(command.ref, version, version).firstOrNull()
+            val existing = try {
+                log.read(command.ref, version, version).firstOrNull()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (unavailable: StorageUnavailableException) {
+                throw unavailable
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // A failed confirmation never answers "committed nothing" (#8159).
+                lookupFailure: Throwable,
+            ) {
+                return answered(loaded, unknownLookup(lookupFailure, suppress = null))
+            }
             if (existing?.requestId == command.requestId) {
                 return answered(loaded, duplicateOf(existing))
             }
@@ -175,40 +226,22 @@ internal class RequestCheck(
      * whose original committed fails nothing, whatever deciding it again on a later state met. Null when the request
      * id was looked up already, when [failure] is a cancellation (the caller's, or under
      * [kotlinx.coroutines.NonCancellable] a backend's, answered as before) or a fatal error, and when it is not
-     * committed. A lookup that fails is thrown, [failure] suppressed in it, as every other lookup's failure is; a
-     * cancellation or a fatal error it meets is thrown as it is. The state the failure may have evolved is not cached
-     * again ([lookUp] caches nothing): the next command reloads it.
+     * committed. A lookup that fails is answered [CommandOutcome.Unknown] (never "committed nothing", #8159), with
+     * [failure] suppressed in its cause when [suppressFailure] is true; a [StorageUnavailableException], a
+     * cancellation, or a fatal error is thrown (the runtime answers an unavailable store retryable). The state the
+     * failure may have evolved is not cached again ([lookUp] caches nothing): the next command reloads it.
      */
-    suspend fun failedDuplicate(failure: Throwable): CommandOutcome? {
+    suspend fun failedDuplicate(failure: Throwable, suppressFailure: Boolean = true): CommandOutcome? {
         if (lookedUp || failure is CancellationException || isFatal(failure)) {
             return null
         }
-        val duplicate = lookUpAfter(failure)
-        if (duplicate != null) {
+        val outcome = lookUp(suppress = failure.takeIf { suppressFailure })
+        if (outcome != null && outcome !is CommandOutcome.Unknown) {
             val message = { "$ref's command ${command.id} failed on a committed request: answered as a duplicate." }
             // What its compensations met is suppressed in it: logged, since the duplicate answer does not carry it.
             if (failure.suppressed.isEmpty()) logger.debug(failure, message) else logger.warn(failure, message)
         }
-        return duplicate
-    }
-
-    /**
-     * [lookUp] after [failure]: a lookup that fails is thrown, [failure] suppressed in it, and logged; a cancellation,
-     * which the job's coroutines may share, and a fatal error, which ends the node, are thrown as they are.
-     */
-    private suspend fun lookUpAfter(failure: Throwable): CommandOutcome? = try {
-        lookUp()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (
-        @Suppress("TooGenericExceptionCaught") // Whatever stops the lookup is thrown, [failure] suppressed in it.
-        lookupFailure: Throwable,
-    ) {
-        if (!isFatal(lookupFailure)) {
-            lookupFailure.addSuppressed(failure)
-            logger.warn(lookupFailure) { "Looking up the request of $ref's failed command ${command.id} failed." }
-        }
-        throw lookupFailure
+        return outcome
     }
 
     /** The duplicate answer to an outcome that appends nothing, decided on [loaded], when the request is committed. */

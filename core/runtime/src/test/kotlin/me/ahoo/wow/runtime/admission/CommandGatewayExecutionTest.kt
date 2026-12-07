@@ -216,4 +216,32 @@ class CommandGatewayExecutionTest : CommandGatewayFixtures() {
         result.requestId.assert().isEqualTo("open-1")
         decided.assert().isEmpty()
     }
+
+    @Test
+    fun `a request lookup that fails with a non-unavailable error answers unknown, never committed nothing`(): Unit =
+        runBlocking {
+            // #8159: a request lookup failure other than StorageUnavailableException must never answer COMMAND_FAILED
+            // ("it committed nothing").
+            val failing = object : EventLog by log {
+                override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+                    throw IllegalStateException("corrupt stored stream")
+            }
+            val coordinator = WaitCoordinator(
+                Executor(Kernel(failing)),
+                registry,
+                SubscriptionDirectory.NONE,
+                LocalSignalSender(origin.node, registry),
+                origin,
+                WaitOptions(),
+            )
+            val gateway = gateway(coordinator = coordinator)
+
+            // Checkout on a missing aggregate is refused (appends nothing) -> looks up request id -> lookup fails.
+            val result = gateway.execute(request(command = "Checkout", body = "{}", requestId = "checkout-1"))
+            result.status.assert().isEqualTo(CommandResult.Status.FAILED)
+            result.error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_UNKNOWN)
+            result.error!!.message.assert().doesNotContain("committed nothing")
+            result.hop.assert().isEqualTo(Hop.committed(CONTEXT))
+            result.requestId.assert().isEqualTo("checkout-1")
+        }
 }
