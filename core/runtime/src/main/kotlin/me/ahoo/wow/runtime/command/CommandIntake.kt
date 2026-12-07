@@ -432,10 +432,13 @@ class CommandIntake internal constructor(
      */
     private suspend fun awaitDue(command: Command<*>) {
         val due = command.schedule?.due ?: return
-        val early = (due - clock.millis()).milliseconds
-        if (early.isPositive()) {
-            delay(minOf(early, maxScheduleWait))
+        val now = clock.millis()
+        if (due <= now) {
+            return
         }
+        val remaining = due - now
+        // Guard against Long subtraction overflow if `now` is negative and `due` is near Long.MAX_VALUE.
+        delay(if (remaining < 0) maxScheduleWait else minOf(remaining.milliseconds, maxScheduleWait))
     }
 
     /**
