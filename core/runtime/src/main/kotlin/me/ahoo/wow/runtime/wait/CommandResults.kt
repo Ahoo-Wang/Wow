@@ -192,7 +192,12 @@ internal fun EventStreamRecord.rejectedResult(rejection: Rejection, now: Long): 
     ref = ref,
     hop = Hop.committed(ref.type.context),
     // As [commandFunction] names it: the stream records the command's model name.
-    function = FunctionInfo(FunctionKind.COMMAND, ref.type.context, ref.type.name, commandType.substringAfterLast('.')),
+    function = FunctionInfo(
+        FunctionKind.COMMAND,
+        ref.type.context,
+        ref.type.name,
+        commandType.substringAfterLast('.').ifBlank { commandType },
+    ),
     status = CommandResult.Status.REJECTED,
     version = version,
     error = rejection.toError(),
