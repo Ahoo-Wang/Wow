@@ -1,20 +1,19 @@
 # V10 与 9.x 的能力对照
 
-日期：2026-10-22（上一版 2026-10-17，基线 `facbe4e83`）。2026-10-22 按代码审计更正 17 行（客户端事实、平台服务、补偿迁移、处理函数内查询、analytics 控制台、TS 路径、JVM 客户端、Java 体验等），汇总改为 A 77、B 44、C 25、D 6、E 8（2026-10-26 D292 删除全局 ID 路由后 A 76、C 26）；文件行号不再写，只写文件。2026-10-21 按 W0 文档写作对照代码更新 10 行（Elasticsearch、跨上下文解码、`@Retry` 分类、测试 fork、数据集注册与分析、健康、快速失败），并重新计数。状态：持续维护。上位文档：[路线图](roadmap.md)（6.0i，D183；复核 D229）。
+日期：2026-12-06（上一版 2026-10-22）。2026-12-06 对齐 `main`（合入 D289 `:observability`、D303 配置面定稿、D372 订阅侧定形、D390 `@Access` 数据权限，并把已全部定案的 D229 缺口 G-1～G-14 并回主表，E 类清零）。状态：持续维护。上位文档：[路线图](roadmap.md)（D183、D229）。
 
-本文逐项列出 9.x 面向用户的能力在 V10 中的状态；迁移 Skill 的已知缺口表以本文为准。2026-10-17 按当时代码全面复核（上一版为 2026-10-13，基线 `f71209eda`），两侧都给出代码位置。
+本文逐项列出 9.x 面向用户的能力在 V10 中的状态；迁移 Skill 的已知缺口表以本文为准。
 
-分类：**A** V10 已有；**B** 以别的方式提供（注明迁移 Skill 是否覆盖）；**C** 有意放弃（附决定）；**D** 有决定的推迟或计划（含「已决定未实现」）；**E** 没有决定的缺口（见 §17，去向已由 D229 确定）。
+分类：**A** V10 已有；**B** 以别的方式提供（注明迁移 Skill 是否覆盖）；**C** 有意放弃（附决定）；**D** 有决定的推迟或 10.x 候选。
 
 ## 1. 汇总
 
 | 类 | 数量 |
 |---|---|
-| A 已有 | 76 |
-| B 替代 | 45 |
-| C 放弃 | 25 |
-| D 推迟或计划 | 6 |
-| E 无决定（D229 已定去向） | 8 |
+| A 已有 | 73 |
+| B 替代 | 49 |
+| C 放弃 | 26 |
+| D 推迟或 10.x | 12 |
 | 合计 | 160 |
 
 ## 2. 命令侧
@@ -41,14 +40,14 @@
 | 请求事实白名单 | `CommandRequestHeaderPropagator` | A | `wow.http.request-facts`（`edge/http/.../WowHttp.kt`） |
 | 默认的 `remote_ip`、`user_agent` | appender | A | `wow.http.client-facts`（默认 true，`edge/http/.../WowHttp.kt`；D267 ⑯，G-10） |
 | CoSec 的 app/device ID | `CoSecCommandRequestHeaderAppender` | A | app：`edge/cosec/.../CoSecCallerResolver.kt`；device：列入 `wow.http.request-facts` 时记录（`edge/http/.../RequestHeaders.kt`，#7076） |
-| 请求头别名 | `IdentityHeaderAliases` | E | G-13 |
+| 请求头别名 | `IdentityHeaderAliases` | C | D229 G-13：放弃，由网关改写请求头；Skill 覆盖 |
 | 操作人 | `CommandOperator` | A | `api/.../caller/Operator.kt`（D163） |
 | 全局/按聚合 ID 生成、CosId、领域内取 ID | `id/*` | A | `core/spi/.../id/IdGenerators.kt`、`extensions/cosid`、`DecideScope.ids`（D171、D191） |
 | `GET /wow/id/global` | `GlobalIdHandlerFunction` | C | 删除（D292）：没有 Wow 10 的使用者，任何已认证调用方都能取全局 ID |
-| 批量准入与车道 | `batch/*` | B | 追加队列与组提交（D11，`wow.log.append-queue.*`） |
+| 批量准入与车道 | `batch/*` | B | 热点聚合成批（D273）与追加队列分组提交（D11、D248、D275、D280，默认开启，不留配置开关 D303 CQ5） |
 | 命令结果 | `CommandResultAccessor` | B | `DecideScope.putResult`（D49、D51） |
 | 跨聚合唯一键 | `PrepareKey`/`@PreparableKey` | B | `DecideScope.reserve`/`release`（D38、D225）；数据 8b.3（D227 ③）；Skill 覆盖 |
-| `PrepareKey` 查找、自定义值、TTL | `PrepareKey.get/getValue` | E | G-7 |
+| `PrepareKey` 查找、自定义值、TTL | `PrepareKey.get/getValue` | D | D229 G-7：只读预留查询归 10.x，TTL 放弃（用定时命令加 `release`） |
 | 期望版本 | `Command-Aggregate-Version` | A | `If-Match`，412 |
 | 命令总线（内存、本地优先、Kafka、Redis） | `CommandBus` 系列 | B | 集群通道 + Partitioned/Local（D6、D71）；按聚合 Kafka Router（D143，`wow.aggregates.<aggregate>.routing`，`CommandRouting`，6.5 已合并）；Redis 见 C |
 | 统一命令入口 `/wow/command/send` | `CommandFacadeHandlerFunction` | B | 每命令一条路由；Skill「REST clients」覆盖 |
@@ -66,9 +65,9 @@
 | 固定租户 | `@StaticTenantId` | B | `wow.aggregates.[ctx.agg].tenant`（D116）；Skill 覆盖 |
 | 固定聚合 ID | `@StaticAggregateId` | C | D186 |
 | 所有者与空间策略 | `@AggregateOwner`、`@Spaced` | B | `Ownership.OWNER/TENANT`（D189）、作用域取自主体；Skill 覆盖 |
-| 命令字段上的身份注解 | `@AggregateId` 等 | C | D68 |
-| 从状态推导标签 | `StateAggregateTagsExtractor` | B | `@Tags`（D220，`compiler/.../TagsResolver.kt`）；Skill 覆盖 |
-| 应用标签与 ABAC 标签 | `ApplyAbacTags` | A | 生命周期 `ApplyTags`（D129） |
+| 命令字段上的身份注解 | `@AggregateId` 等 | B | D68 删除 `@TenantId`/`@OwnerId`/`@AggregateVersion`；创建命令支持 `@AggregateId`（D437）与 `@OccurredAt`（D422） |
+| 从状态推导标签 | `StateAggregateTagsExtractor` | B | 状态上的 `@Access` 访问属性（D390，取代原 `@Tags`）；Skill 覆盖 |
+| 应用标签与 ABAC 标签 | `ApplyAbacTags` | B | 领域命令改状态字段 + `@Access` 与 `AccessPolicy`（D390 删去 `ApplyTags` 与 ABAC 标签） |
 | 生命周期命令（删除、恢复、转移所有者/空间） | `DeleteAggregate` 等 | A | `api/.../lifecycle/*`（D91、D113） |
 | 领域事件实现 `OwnerTransferred` | 事件接口 | B | Saga 派生 `TransferOwner`；Skill「Ownership」覆盖 |
 | `@EntityObject`、`@ValueObject`、`@Order`、`Identifier` | 注解 | C | D67、D186 |
@@ -97,7 +96,7 @@
 | 历史状态（按版本、按时间、追踪） | `state/{version}`、`state/time/{t}`、`state/tracing` | A | `GET …/state?version=&at=`、`…/state/trace`（D40，`WowRoutes.kt`） |
 | 单聚合事件流读取 | `event/{head}/{tail}` | A | `events` 模型（D235，`query/query/.../query/events/`） |
 | 停放失败的恢复与跳过 | `event/compensation` | B | 停放与台账（D14、D141、P.1）；Skill 覆盖 |
-| 定向重放、批量重发状态事件 | `…/compensate`、`state/{afterId}/{limit}` | E | G-9 |
+| 定向重放、批量重发状态事件 | `…/compensate`、`state/{afterId}/{limit}` | D | D229 G-9：10.x（10.0 提供停放重试与整订阅重建） |
 | 领域/状态事件总线 | `DomainEventBus`、`StateEventBus` | B | 日志即总线（D5），跨上下文经 Kafka Sink（D23） |
 | Mongo 建表、索引校准 | `*SchemaInitializer`、`MongoIndexReconciler` | A | `wow.ddl`、`core/spi/.../StoreDdl.kt` |
 
@@ -129,8 +128,8 @@
 | 查询字段注解（`@Sensitive`、`@QueryAlias`、`@QueryReference`…） | `api/query/annotation` | A | `api/query-api/.../annotation/*` |
 | 查询脱敏 | `SchemaMasker` | A | `query/query/.../mask/SchemaMasker.kt` |
 | 状态点读脱敏 | `PointReadAdmission` | A | P.14 #4551（G-2） |
-| ABAC 查询策略（含 CoSec `abac.` 属性） | `AbacQueryPolicy`、`CoSecAbacQueryPolicy` | A | `query/.../AbacQueryPolicy.kt`、`edge/cosec/.../CoSecCallerResolver.kt`（D129） |
-| 查询策略 SPI、作用域 | `QueryPolicy`、`QueryScope` | A | `QueryPolicy`、`ScopeQueryPolicy`、`QueryCaller` |
+| ABAC 查询策略（含 CoSec `abac.` 属性） | `AbacQueryPolicy`、`CoSecAbacQueryPolicy` | B | `@Access` + `AccessPolicy` 读写统一访问策略（D390 取代 ABAC 与 `tags`） |
+| 查询策略 SPI、作用域 | `QueryPolicy`、`QueryScope` | B | 公开的 `AccessPolicy` + 内置 `owner`/`space` 作用域（D390，原 `QueryPolicy` SPI 收为内部） |
 | 快照查询 MongoDB | `wow-mongo` `query` | A | `backends/mongo/.../query/*`（6.2b） |
 | 快照查询 Elasticsearch | `wow-elasticsearch` `query` | A | `backends/elasticsearch` `query/`（D167，6.7） |
 | 跨聚合事件流查询与聚合（Mongo/ES） | `event/list`、`event/aggregation` | A | D235，A.M2 第一步 #4570：统一引擎，PostgreSQL、MongoDB、内存后端，按事件分析用 `expand("events")`；ES 由 6.7 提供；审查 R3.3-3、R3.4-1、R3.4-2 的限制已修（#4580、#4598） |
@@ -149,11 +148,11 @@
 |---|---|---|---|
 | Kafka 传输 | `wow-kafka` | B | Sink、来源订阅、命令入口、回执（D31、D58、D134、D135） |
 | Kafka 主题前缀与主题管理 | starter | A | `wow.kafka.topic-prefix`、`topics.ddl`（D168，`backends/kafka/.../KafkaTopicAdmin.kt`） |
-| 生产者/消费者分开的配置与接收调优 | `KafkaProperties` | E | G-12 |
+| 生产者/消费者分开的配置与接收调优 | `KafkaProperties` | D | D229 G-12：10.x（10.0 统一由 `wow.kafka.properties` 配置） |
 | Redis 总线 | `wow-redis` `bus` | C | D12 |
 | BI 同步脚本 `/wow/bi/script` | `wow-bi` | B | ClickHouse Sink + 展平视图（D18、D142、D164，`backends/clickhouse/.../sink/*`） |
 | BI 嵌套展开 | `bi/expansion` | D | D142 推迟（`FlatColumns.kt`），无工作包 |
-| 9.x 主题的外部消费者过渡 | — | E | G-4 |
+| 9.x 主题的外部消费者过渡 | — | C | D229 G-4：放弃 9.x 格式 Sink，下游切换时同步改接 V10 Kafka Sink |
 
 ## 8. 租户与安全
 
@@ -180,8 +179,8 @@
 
 | 能力 | 9.x | 类 | V10 位置 / 决定 |
 |---|---|---|---|
-| OpenTelemetry 追踪 | `wow-opentelemetry` | A | `edge/opentelemetry`（D174，6.9） |
-| Micrometer 指标装饰器 | `metrics/*` | A | `edge/opentelemetry/.../NodeMetrics.kt`、`ParkedMetrics.kt` |
+| OpenTelemetry 追踪 | `wow-opentelemetry` | A | `edge/observability`（D174、D289、D326） |
+| Micrometer 指标装饰器 | `metrics/*` | A | `edge/observability/.../NodeMetrics.kt`、`ParkedMetrics.kt` |
 
 ## 11. 测试
 
@@ -190,7 +189,7 @@
 | 聚合测试 | `AggregateSpec`、`aggregateVerifier` | A | `test/test-dsl` `aggregateSpec`（artifact `wow-test`，已发布） |
 | `fork`/`ref`、`givenState`、按类型 `expectError` | `wow-test` | A | T.1：`fork` 复制状态，`aggregateSpecTests`/`sagaSpecTests` 测试树（D245） |
 | Saga/投影/反应器测试 | `SagaSpec` | A | `sagaSpec`、`projectionSpec`、`reactorSpec`（`ProcessorSpec.kt`） |
-| Java 测试 API | `AggregateVerifier`（Java 可用） | E | G-8 |
+| Java 测试 API | `AggregateVerifier`（Java 可用） | D | D229 G-8：GA 前已补 `:java-smoke` 与文档限制；Java 测试门面与阻塞/Future 桥归 10.x |
 | `TestValidator` | `test/validation` | C | D200 |
 | TCK 与 Testcontainers 夹具 | `wow-tck` | A | `:tck`、`:query-tck`（查询后端的契约）、`:tck-containers`（D196，已发布） |
 | `wow-mock` | 模块 | C | D186 |
@@ -201,10 +200,10 @@
 |---|---|---|---|
 | 补偿服务 | `compensation/*` | B | `platform/ops`（D14、D141，7.1） |
 | 长周期自动重试 | `CompensationScheduler` | A | `core/runtime/.../subscription/ParkedRetries.kt`（P.1） |
-| Resume/Skip/`MarkRecoverable`/`ApplyRetrySpec` | 补偿命令 | A | `platform/ops/ops-api/.../ParkedCommands.kt`、`edge/http/.../ops/ParkedRoutes.kt` |
+| Retry/Skip/`MarkRecoverable`/`ApplyRetrySpec` | 补偿命令（9.x `Resume`） | A | `platform/ops/ops-api/.../ParkedCommands.kt`、`edge/http/.../ops/ParkedRoutes.kt`（D372 S8 由 `Resume` 改名 `Retry`） |
 | `ChangeFunction`、强制准备 | 补偿命令 | C | D185 |
 | 企业微信 webhook | `WeiXinWebHook` | A | `WebhookNotifier` `WECOM`（`wow.ops.webhook.*`） |
-| 通知里的控制台链接与模板 | `QuickNavigation` | E | G-11 |
+| 通知里的控制台链接与模板 | `QuickNavigation` | D | D229 G-11：10.x（10.0 为固定格式 webhook） |
 | 控制台堆栈 | dashboard `StackTrace` | C | D215 |
 | 控制台每日趋势分析 | `activityAnalyses` | D | D215 → 10.x |
 | 控制台可编辑看板 | `BoardsPage` | C | D215 |
@@ -253,32 +252,5 @@
 |---|---|---|---|
 | MongoDB 事件存储导入、追尾、校验、快照 | `wow-mongo` | A | `migration/migrate-data`（8b.1、8b.2） |
 | Redis 事件存储来源 | `wow-redis` | C | D213 |
-| ES 事件存储来源 | `wow-elasticsearch` | E | G-5 |
+| ES 事件存储来源 | `wow-elasticsearch` | D | D229 G-5、D259 M-5：10.0 先在 9.x 侧迁到 MongoDB；`migrate-data` 直接读 ES 归 10.x（[路线图](roadmap.md) §6） |
 | `PrepareKey` 导入 | Mongo/Redis prepare | A | 8b.3（D227 ③，`NineXReservations.kt`） |
-
-## 17. 缺口与去向（2026-10-17 复核，D229）
-
-复核在 `facbe4e83` 上逐项核对 9.x 的 156 项面向用户的能力：A 已有 64、B 替代 41、C 放弃 24、D 推迟或计划 14、E 无决定 13（2026-10-19 补登 G-14 后为 157 项，D 15）。E 类的去向由用户按推荐确定（D229）：
-
-| ID | 9.x 能力 | V10 现状 | 去向（D229） | 工作包 | 阻塞 M8 |
-|---|---|---|---|---|---|
-| G-1 | 补偿服务里未解决的 `ExecutionFailed` | 已补：`migrate-data` 把未解决的执行导入停放台账，`compare` 校验 | **GA 前补**（已完成）：`migrate-data` 把未解决的执行导入各服务的停放台账（含重试规格与可恢复标记），`compare` 校验 | 8b.4 | 是（8c.1） |
-| G-2 | 状态点读的响应脱敏（9.x `PointReadAdmission`） | 已补（P.14 #4551） | **GA 前补**（安全回归） | P.14 | 否 |
-| G-3 | 平台服务的生产形态（CoSec、OTel、K8s 清单、控制台登录） | 已补（P.15 #4575；K8s 清单未在真实集群验证） | **GA 前补** | P.15 | 部分（8c.1 的生产形态演练） |
-| G-4 | 9.x 主题的外部消费者（07 承诺的「9.x 格式 Sink」） | 未实现 | **放弃**：下游在切换时同步改接 V10 Sink，07 写明切换规程 | — | 规程（8c.1） |
-| G-5 | 9.x Elasticsearch 事件存储作为迁移来源 | `migrate-data` 只读 MongoDB | 10.0：先在 9.x 侧迁到 MongoDB（同 D213）；`migrate-data` 直接读 ES 转 10.x（D259 M-5，路线图 §6） | — | 规程 |
-| G-6 | `@Retry` 的可恢复性分类（`recoverable`、`unrecoverable`、`RecoverableExceptionProvider`） | 所有失败一视同仁重试 | **GA 前补**：`@Retry` 加带默认值的属性与可恢复分类端口，不可恢复的直接停放 | P.16 | 否 |
-| G-7 | `PrepareKey` 的查找、值类型与 TTL | 应用代码无按键查询；无 TTL | **10.x**：只读的预留查询；TTL 放弃（用定时命令加 `release`） | — | 否 |
-| G-8 | Java 用户体验（Java 测试 API、Java decide 调用挂起接口） | JVM 客户端已有 Java 门面（`CompletableFuture`，`edge/client/.../java/`）与 `:java-smoke` 冒烟测试；Java decide 内的 `reserve`、`SagaContext.call` 仍为 `suspend` | **GA 前**（已完成）：写明限制并加 Java 冒烟测试；**10.x**：Java 测试门面与阻塞/Future 桥 | P.17 | 否 |
-| G-9 | 定向重放（按聚合版本区间重投、批量重发状态事件） | 只有停放恢复与整订阅重建 | **10.x** | — | 否 |
-| G-10 | 默认请求事实 `remote_ip`、`user_agent` | 已补（P.14 #4551） | **GA 前补**（与 G-2 同批） | P.14 | 否 |
-| G-11 | 补偿通知的控制台链接与模板 | webhook 固定格式 | **10.x** | — | 否 |
-| G-12 | Kafka 生产者、消费者分开的配置与接收调优 | 只有一个 `wow.kafka.properties` | **10.x** | — | 否 |
-| G-13 | 请求 ID、空间的请求头别名 | 只认 `Wow-Request-Id`、`Wow-Space` | **放弃**：网关改写请求头；迁移 Skill 写一行 | P.17（Skill） | 否 |
-| G-14 | springdoc 集成：Swagger UI、与应用接口合并、鉴权方案（2026-10-19 补登，原误判为 A） | 已补（P.19 #4574） | **GA 前补**（D233） | P.19 | 否 |
-
-Elasticsearch 后端（6.7，D167：快照存储、快照查询、事件检索）与 D178（跨上下文事件带类型解码，DX-1c）已完成。已决定但未实现、也没有工作包的还有 D142（嵌套展开），登记为 10.x。
-
-## 18. 上一版 §13 的结案
-
-2026-10-13 版 §13 的 17 个缺失项全部有了去向：P.1～P.13 已合并；#10 由 D186、#13 由 D187、#14 由 D188 决定，#17 中 `TestValidator` 由 D200 决定；#15 并入 6.0f，#16 推迟到 10.x。

@@ -54,8 +54,8 @@
 | --- | --- | --- |
 | K1 每个键一个读者 | `ConfigurationReadersTest.ALLOWED` | `PortProviders`：提供者自己的 `wow.<type>.*` 与 `wow.stores.<name>.*` 以映射交给提供者；`WowCosIdAutoConfiguration`、`WowCoCacheAutoConfiguration`：模块不引入 Spring Boot（D118），读自己的键，默认只在各自的属性类 |
 | K1 平台服务读宿主设置 | `InternalOptInTest.HOST_SETTING_READERS` | 分析目录的 `datasetReferenceActions` 与 `manifestPeers` 读 `wow.peers.<ctx>.contract`（没有公开类型给出） |
-| K4 布尔以 `.enabled` 结尾 | `KeyNamingTest.BOOLEANS` | `wow.health.topics.required`（健康检查的严格程度）、`wow.node.standby`（启动状态）、`wow.query.budgets.*.unindexed-sort-expensive`（预算的计法）、`wow.query.count-cache.paged-totals`（计数缓存的覆盖面）、`wow.query.sensitivity.display-comparable`（敏感字段的策略）；`wow.ops.publish.enabled` 是三态（D324 ⑤，`KeyNamingTest.SWITCHES`） |
-| K5 重试的叶子名 | `KeyNamingTest.RETRIES` | 叶子只能是 `max-attempts`、`initial-backoff`、`max-backoff`、`multiplier`、`jitter`、`max-retry-after`；`wow.subscription.parked.max-retries` 数的是停放之后的重试 |
+| K4 布尔以 `.enabled` 结尾 | `KeyNamingTest.BOOLEANS` | `wow.health.topics.required`（健康检查的严格程度）、`wow.node.standby`（启动状态）、`wow.query.budgets.*.unindexed-sort-expensive`（预算的计法）、`wow.query.count-cache.paged-totals`（计数缓存的覆盖面）、`wow.query.sensitivity.display-comparable`、`wow.query.sensitivity.display-shared`（敏感字段的策略）；`wow.ops.publish.enabled` 是三态（D324 ⑤，`KeyNamingTest.SWITCHES`） |
+| K5 重试的叶子名 | `KeyNamingTest.RETRIES` | 叶子只能是 `max-attempts`、`initial-backoff`、`max-backoff`、`multiplier`、`jitter`、`max-retry-after`；`wow.subscription.parked.max-retries` 数的是停放之后的重试，`wow.subscription.read-retry.error-after-attempts` 是持久读循环记错误日志的阈值 |
 
 ## 4. 用户的决定（D303）
 

@@ -1,6 +1,6 @@
 # V10 模块与目录
 
-日期：2026-10-11。基线：9.8.0（`v9` 上的 `b5813af56f`）。状态：已实现（实现以代码为准，偏离记在决策的「实现」说明里；2026-10-22 复核分支与路径）。上位文档：[00 目标架构](00-architecture.md)（A4、A5、A10）。相关决定：D9、D10、D27、D29、D30、D31、D41～D44、D125、D126、D132、D144、D146、D147。
+日期：2026-10-11（2026-12-06 对齐 `main`）。基线：9.8.0（`v9` 上的 `b5813af56f`）。状态：已实现（实现以代码为准，偏离记在决策的「实现」说明里）。上位文档：[00 目标架构](00-architecture.md)（A4、A5、A10）。相关决定：D9、D10、D27、D29、D30、D31、D41～D44、D125、D126、D132、D144、D146、D147、D282、D289、D364。
 
 ## 1. 划分原则
 
@@ -26,6 +26,7 @@
 
 | 层 | 模块 | 内容 | 取代 9.x 的 |
 |---|---|---|---|
+| 契约 | `wow-annotations` | 稳定性注解：`@InternalWowApi`、`@ExperimentalWowApi`、`@WowSpi`；零依赖（D282） | — |
 | 契约 | `wow-api` | 领域代码会 import 的东西与对外线上契约的值类型；依赖 `wow-annotations`、`wow-query-api`、kotlinx-coroutines 与 `jackson-databind`（任意形状的内容是 `ObjectNode`，D362；本模块源码只 import 这一个 Jackson 类型）（§2.1，D66、D282） | wow-api（重新设计，去掉查询协议） |
 | 契约 | `wow-query-api` | 查询协议：`FilterExpression`、聚合、窗口；查询字段注解（`@Sensitive` 等）；纯数据，包名仍是 `me.ahoo.wow.api.query`（D125） | wow-api 的 `api.query` 包 |
 | 契约 | `wow-manifest` | Manifest 的类型与 JSON schema；纯数据；依赖 `wow-api` 只为共用 `api.problem` 的 `Retry` 与 `CommandResult`（D366 ②） | wow-metadata |
@@ -36,21 +37,24 @@
 | 内核 | `wow-kernel` | `AggregateModel`、decide → evolve → append 循环、结局查明、事件编解码与 revision 升级、状态版本视图、内存日志 | wow-core 的内核 |
 | 内核 | `wow-runtime` | Gateway 与准入、Router、集群通道、Executor 与状态缓存、订阅运行时、等待、观测接缝、生命周期；状态点读（最新、按版本、按时间、轨迹，D231） | wow-core 的其余部分 |
 | 内核 | `wow-reactor` | 领域处理函数的 Reactor 适配：返回 `Mono`/`Flux` 的处理函数（`awaitResult`，D9）；只依赖 `wow-kernel`，领域模块用它不会带上运行时（D149，#4328）。调用方用的 `ReactiveCommandGateway`、`ReactiveQueryGateway` 需要运行时，不放这里：有需求时另设 `wow-runtime-reactor`（依赖 `wow-runtime` 与 `wow-reactor`） | wow-core 的 Reactor 形态 |
-| 查询 | `wow-query` | 查询引擎：准入、能力表、编译到后端；快照、数据集与 `events` 三个查询模型的网关；读的可见性（状态、数据集）；数据集；`QueryJson`；后端合同测试 `QueryBackendSpec`。9.x 的协程移植（D126、D231） | wow-query |
+| 查询 | `wow-query` | 查询引擎：准入、能力表、编译到后端；快照、数据集与 `events` 三个查询模型的网关；读的可见性（状态、数据集）；数据集；`QueryJson`。9.x 的协程移植（D126、D231） | wow-query |
+| 查询 | `wow-query-tck` | 查询后端合同测试 `QueryBackendSpec` 与过滤语义矩阵（D196） | — |
 | 后端 | `wow-postgres` | 日志、快照、查询、检查点、租约、台账、预留键（D10、D27） | （新增） |
 | 后端 | `wow-mongo` | 同上，MongoDB（D11） | wow-mongo |
 | 后端 | `wow-elasticsearch` | 快照、查询、事件检索 Sink（D13）；M6 之后的 6.7（D131） | wow-elasticsearch |
 | 后端 | `wow-clickhouse` | 数据集查询后端、数仓 Sink（D18、D142） | wow-clickhouse、wow-bi |
 | 后端 | `wow-kafka` | Kafka Router、Sink、Kafka 来源的订阅、跨上下文命令的传输；只依赖 `wow-spi` 与 `kafka-clients`，语义在运行时（D31、D33、D132） | wow-kafka |
 | 边缘 | `wow-http` | 由 Manifest 物化路由、problem+json、SSE、信号入口（D30、D35）；只做协议适配，读的语义在 `wow-query` 与 `wow-runtime`（D231） | wow-webflux、wow-rest-contract |
+| 边缘 | `wow-client` | 无 Spring 的 JVM 位置透明客户端（JDK HttpClient）：类型化 `CommandClient`、`QueryApi` 与 Java 门面；依赖 `wow-api`、`wow-manifest`、`wow-query-api`、`wow-spi`（D257、D293） | wow-apiclient |
 | 边缘 | `wow-openapi` | Manifest → OpenAPI；swagger 依赖只在这里 | wow-openapi、wow-schema |
-| 集成 | `wow-cosec` | 准入与查询的授权策略（身份作用域、ABAC 标签） | wow-cosec |
-| 集成 | `wow-opentelemetry` | 观测接缝的追踪与指标 | wow-opentelemetry |
+| 集成 | `wow-cosec` | CoSec 身份映射（`CallerResolver`）与命令授权（实验性，D374） | wow-cosec |
+| 集成 | `wow-observability` | 观测接缝的追踪与指标（D289、D326 由 `:opentelemetry` 改名） | wow-opentelemetry |
+| 扩展 | `wow-models`、`wow-cosid`、`wow-cocache`（含 `wow-cocache-api`）、`wow-spring-cloud` | 通用领域模型（D187）、CosId 聚合 ID 生成、CoCache 状态视图缓存适配（D364、D401）、Spring Cloud 对端发现（实验性） | wow-models、wow-cocache |
 | 宿主 | `wow-spring-boot` | 自动配置：按类路径装配，只做装配（D44） | wow-spring、wow-spring-boot-starter |
 | 测试 | `wow-test` | 函数式测试 DSL（聚合、订阅）；只依赖 `wow-kernel` | wow-test、wow-mock |
 | 测试 | `wow-test-query` | 处理器规格的真实内存查询（`memoryQueries`、`givenSnapshots`，D342）；依赖 `wow-test` 与 `wow-query`，`wow-test` 仍只依赖 `wow-kernel` | — |
 | 测试 | `wow-test-spring-boot` | 为测试启动的 Wow 应用（`wowServer<App>(profiles…)`）：公开与内部端口绑定回环地址、由系统选端口，排空、停止、等待超时缩短；JDK HttpClient 的 JSON 客户端（`Answer` 带 Jackson `JsonNode`）；只依赖 `wow-spring-boot`，`wow-test` 仍只依赖 `wow-kernel`（D200）；只有 `wow-spring-boot` 与它引入 Spring Boot | — |
-| 测试 | `wow-tck` | 端口合同测试；只依赖 `wow-spi` | wow-tck |
+| 测试 | `wow-tck`、`wow-tck-containers` | SPI 端口合同测试（只依赖 `wow-spi`）与共享 Testcontainers 夹具（D196） | wow-tck |
 | 测试 | `test/spi-consumer`（不发布） | 第三方后端的证明：只凭公开的存储 SPI 与查询 facet、不做任何 opt-in 写一个只存快照的存储，用 `wow-tck` 的 StoreTck 运行（日志用例按设计跳过，日志 SPI 的公开闭包由 ABI 闭包规则检查，D350 ①）；依赖 `wow-spi`、`wow-query`，测试依赖 `wow-tck` | — |
 | 迁移 | `wow-migrate-data` | 数据迁移工具（[07](07-migration.md)） | （新增） |
 | 发布 | `wow-bom`、`wow-dependencies` | BOM 与依赖版本 | 同名 |
@@ -59,7 +63,7 @@
 
 示例：eShop（`examples/eshop/`，D158、D159）：五个上下文各有 `api`、`domain`、`server` 三个项目（`:eshop-<上下文>-*`）与只用于测试、不发布的 `:eshop-e2e`，都只能依赖 V10 模块（D118）；原 `:shop-*`、`:inventory-*` 与 `:example-e2e` 已由 D204 收拢进 eShop 并删除（#4432）。
 
-9.x 中删除或并入上表的：wow-redis（D12）、wow-bi（D18）、wow-spring、wow-mock、wow-schema、wow-rest-contract、wow-metadata。已定（D187）：wow-models 迁到 V10（`extensions/models`，P.8）；放弃 wow-apiclient（由 Manifest 生成的客户端替代）与 wow-cocache。
+9.x 中删除或并入上表的：wow-redis（D12）、wow-bi（D18）、wow-spring、wow-mock、wow-schema、wow-rest-contract、wow-metadata、wow-apiclient（由 Manifest 驱动的 `wow-client` 与 TS 生成器替代，D187、D257）。`wow-models` 迁到 `extensions/models`（D187）；`wow-cocache` 经 D364 修订后迁到 `extensions/cocache` 与 `extensions/cocache-api`。
 
 ### 2.1 `wow-api` 的内容（D66）
 
@@ -67,19 +71,22 @@
 
 ```text
 me.ahoo.wow.api
-├── aggregate   AggregateType、AggregateRef、Scope
-├── decide      Command、Causation、Decision、Rejection、DecideScope
-├── subscribe   StateEvent、ReactContext、SagaContext、ProjectContext（含 executionId）
-├── result      CommandResult、FunctionInfo、ErrorInfo、Violation、WaitPlan、Hop
-├── lifecycle   删除、恢复、转移所有者、转移空间、打标签：系统命令与系统事件
+├── access      AccessAttribute、AccessPolicy、AccessPredicate、ScopeAccess（D390）
+├── aggregate   AggregateType、AggregateRef、Scope、Ownership、Creation、AggregateIdSource
+├── decide      Command、Causation、Decision、Rejection、DecideScope、RequestFacts
+├── subscribe   StateEvent、PublishedEvent、SubscriptionContext、SagaContext、CommandReceipt（D372）
+├── result      CommandResult、FunctionInfo、ErrorInfo、Violation、WaitPlan、Hop、FrameworkCodes
+├── problem     ProblemMapper、WowProblemException
+├── lifecycle   删除、恢复、转移所有者、转移空间：系统命令与系统事件（D390 删去打标签）
 ├── schedule    定时命令（ScheduleJobs、Schedules，D166）
-├── read        读侧入口（QueryApi、ReadRows、DatasetName）
-├── client      CommandClient
+├── read        读侧入口（QueryApi、ReadRows、DatasetName、StateView）
+├── route       自定义服务路由（RouteCall、RouteRefusal）
+├── client      CommandClient、CommandRequest
 ├── caller      Caller、Operator、TargetScope
-├── ledger      失败账本（Ledger，D312）
-├── wire        线上的头（WowHeaders 等）
+├── ledger      失败账本系统命令（Ledger，D304、D312）
+├── wire        线上的头与线路编码（WowHeaders、WaitHeader、ScopeHeader 等，D286）
 ├── id          Ids
-├── naming      TypeNames（D282 之后保留在此，A-5）
+├── naming      TypeNames、NameRules（D282）
 └── annotation  V10 注解集（[01](01-programming-model.md) §3，D67）；稳定性标记（`@InternalWowApi`、`@ExperimentalWowApi`、`@WowSpi`）在 `wow-annotations`（D282）
 ```
 
@@ -124,7 +131,7 @@ flowchart BT
     MIG[wow-migrate-data] --> KER
 ```
 
-图是概略。权威的依赖清单是架构测试的 `ArchitectureRules.ALLOWED_PROJECT_DEPENDENCIES`，此外还有：`wow-http → wow-openapi`、`wow-cosec → wow-http`、`wow-opentelemetry → wow-runtime, wow-query`、`wow-migrate-data → wow-postgres, wow-mongo`，以及 `extensions/` 下的 `wow-models`、`wow-cosid`。
+图是概略。权威的依赖清单是架构测试的 `ArchitectureRules.ALLOWED_PROJECT_DEPENDENCIES`，此外还有：`wow-http → wow-openapi`、`wow-cosec → wow-http`、`wow-observability → wow-runtime, wow-query`、`wow-client → wow-api, wow-manifest, wow-query-api, wow-spi`、`wow-migrate-data → wow-postgres, wow-mongo`，以及 `extensions/` 下的 `wow-models`、`wow-cosid`、`wow-cocache`、`wow-cocache-api`、`wow-spring-cloud`。
 
 由架构测试强制：
 
@@ -140,25 +147,25 @@ flowchart BT
 9.x（现在在 `v9` 分支）有 20 多个 `wow-*` 平铺在根目录，测试、补偿、示例又各自成组，结构不一致。V10 按 §2 的层分目录；V10 模块的 Gradle 项目名与目录不带 `wow-` 前缀，artifactId 与 jar 名由根构建统一设为 `wow-<名字>`（D87）；下表列的是 artifactId，目录名去掉前缀即是（如 `wow-kernel` 在 `core/kernel`）：
 
 ```text
-api/            wow-api  wow-query-api  wow-manifest
+api/            wow-annotations  wow-api  wow-query-api  wow-manifest
 compiler/       wow-compiler  wow-gradle-plugin  wow-manifest-tools
 core/           wow-spi  wow-kernel  wow-runtime  wow-reactor
 query/          wow-query  query-tck
 backends/       wow-postgres  wow-mongo  wow-elasticsearch  wow-clickhouse  wow-kafka
-edge/           wow-http  wow-client  wow-openapi  wow-cosec  wow-opentelemetry
+edge/           wow-http  wow-client  wow-openapi  wow-cosec  wow-observability
 host/           wow-spring-boot
-test/           test-dsl  test-query  test-spring-boot  tck  tck-containers  test-matrix  architecture  code-coverage-report  benchmarks/  migration-rehearsal（不发布）  routing-spike  lease-spike（spike）
-extensions/     wow-models  wow-cosid
+test/           test-dsl  test-query  test-spring-boot  tck  tck-containers  matrix  spi-consumer  architecture  code-coverage-report  benchmarks/  migration-rehearsal  mongo-cluster  publication-consumer  rc-drill  routing-spike  lease-spike（后八项不发布）
+extensions/     wow-models  wow-cosid  wow-cocache  wow-cocache-api  wow-spring-cloud
 migration/      wow-migrate-data
 bom/            bom/（wow-bom，项目 :bom）  dependencies/（wow-dependencies，项目 :wow-dependencies）
 platform/       ops/  view-store/  analytics/（平台服务，不发布）
-examples/        eshop/（D204）  quickstart/（D217）  java-smoke/
-deploy/         各服务的 Kubernetes 清单（eshop-ordering 等）
+examples/       eshop/（D204）  quickstart/（D217）  java-smoke/
+deploy/         各服务的 Kubernetes 清单与 Helm chart（helm/wow-service 等）
 typescript/     wow-client  wow-react  wow-generator  wow-view-engine  wow-view-store  storybook  integration-test
 documentation/  docs/（文档站）  designs/（本目录）；skills/  build-logic/  config/ 在根目录
 ```
 
-**现状（2026-10-22）**：9.x 的 `wow-*` 平铺模块已随 9.3c 全部删除（D262），9.x 只在 `v9` 分支；`v10` 已改名为 `main`（D265 ④）。名称中的版本特例已去掉（N-1）：`wow-dependencies` 移到 `bom/dependencies/`、`deploy/v10/` 移到 `deploy/`、基准测试在 `test/benchmarks/`（BM-1）。已发布模块的清单与 ABI 规则见 AGENTS.md 的「Releasing a pre-release」与「Binary Compatibility」。
+**现状**：9.x 的 `wow-*` 平铺模块已随 9.3c 全部删除（D262），9.x 只在 `v9` 分支；`v10` 已改名为 `main`（D265 ④）。名称中的版本特例已去掉（N-1）：`wow-dependencies` 移到 `bom/dependencies/`、`deploy/v10/` 移到 `deploy/`、基准测试在 `test/benchmarks/`（BM-1）。已发布模块的清单与 ABI 规则见 `AGENTS.md` 的「Releasing」与「Binary Compatibility」。
 
 演进的历史（D85 新旧并存、D87 项目名、D90 ABI 校验、D146 平台新建于 `platform/`、前向合并）见决策台账；它们在 9.x 删除后不再约束目录。
 
@@ -169,7 +176,7 @@ documentation/  docs/（文档站）  designs/（本目录）；skills/  build-l
 - PostgreSQL 驱动：D27。
 - Maven 坐标：`groupId` 仍是 `me.ahoo.wow`，`artifactId` 与 §2 的模块名相同；不使用 Gradle 特性变体（D44）。
 
-## 6. 待细化
+## 6. 发布模块清单
 
-- ~~`wow-it` 的内容~~：已定，不设 `wow-it`：端到端在 `:eshop-e2e`，多节点与故障注入在各模块的集成测试，迁移演练在 `test/migration-rehearsal`。
-- 发布模块清单：已定（R.1、D216），即 `build.gradle.kts` 的 `publishProjects`（`abiProjects` 加 `:migrate-data`、`:manifest-tools` 与两个 BOM）。
+- 发布模块即根构建 `build.gradle.kts` 中的 `publishProjects`（`abiProjects` 加 `:migrate-data`、`:manifest-tools` 与两个 BOM `:bom`、`:wow-dependencies`；R.1、D216）。
+- 不设 `wow-it`：端到端在 `:eshop-e2e`，多节点与故障注入在各模块的集成测试，迁移演练在 `test/migration-rehearsal`。
