@@ -29,6 +29,7 @@ import me.ahoo.wow.kernel.ReplayLimitExceededException
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.admission.ModelRegistry
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.EventLog
@@ -240,6 +241,35 @@ class KernelStateReadsTest {
         runCatching { KernelStateReads(registry, emptyMap(), minVersionWait = (-1).seconds) }.exceptionOrNull()
             .assert().isInstanceOf(IllegalArgumentException::class.java)
         StateReads.NONE.latest(cart, 1).assert().isNull()
+    }
+
+    @Test
+    fun `waiting on a snapshot beyond its log warns once instead of once per poll (#7647)`(): Unit = runBlocking {
+        // Case 1: snapshot exists, log holds none of its streams.
+        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 1 }, 1, Scope.NONE, 1L, 1L))
+        val emptyLogLoads = AtomicInteger()
+        val countedEmpty = object : SnapshotStore by snapshots {
+            override suspend fun load(ref: AggregateRef): SnapshotRecord? =
+                snapshots.load(ref).also { emptyLogLoads.incrementAndGet() }
+        }
+        LoggedEvents.of<Kernel>().use { logged ->
+            waiting(180.milliseconds, countedEmpty).latest(cart, 2).assert().isNull()
+            emptyLogLoads.get().assert().isGreaterThanOrEqualTo(3)
+            logged.messages.filter { "beyond its log" in it }.assert().hasSize(1)
+        }
+        // Case 2: snapshot is ahead of the log's highest committed version (v2 snapshot, v1 in log).
+        addItems(1)
+        snapshots.save(EventCodec().snapshotOf(cartModel, cart, Cart().apply { items = 2 }, 2, Scope.NONE, 1L, 2L))
+        val aheadLoads = AtomicInteger()
+        val countedAhead = object : SnapshotStore by snapshots {
+            override suspend fun load(ref: AggregateRef): SnapshotRecord? =
+                snapshots.load(ref).also { aheadLoads.incrementAndGet() }
+        }
+        LoggedEvents.of<Kernel>().use { logged ->
+            waiting(180.milliseconds, countedAhead).latest(cart, 3)!!.version.assert().isEqualTo(1)
+            aheadLoads.get().assert().isGreaterThanOrEqualTo(3)
+            logged.messages.filter { "beyond its log" in it }.assert().hasSize(1)
+        }
     }
 
     @Test
