@@ -26,7 +26,7 @@ import me.ahoo.wow.api.read.snapshots
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
-import me.ahoo.wow.example.eshop.ordering.api.order.ConfirmOrderStock
+import me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder
 import me.ahoo.wow.example.eshop.ordering.api.order.EshopOrderingContract
 import me.ahoo.wow.example.eshop.ordering.api.order.OrderItem
 import me.ahoo.wow.example.eshop.ordering.api.order.OrderStateView
@@ -61,11 +61,11 @@ class OrderLifecycleTest {
         lifecycle(id, DeleteAggregate(), alice).version.assert().isEqualTo(VERSION_AFTER_VALIDATION + 1)
         read(id, alice)!!.deleted.assert().isTrue()
 
-        assertRejected { confirm(id, alice) }.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_DELETED)
+        assertRejected { cancel(id, alice) }.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_DELETED)
 
         lifecycle(id, RestoreAggregate(), alice)
         read(id, alice)!!.deleted.assert().isFalse()
-        confirm(id, alice)
+        cancel(id, alice)
     }
 
     @Test
@@ -79,8 +79,8 @@ class OrderLifecycleTest {
         // The former owner neither reads nor changes it: its state is not found for it (decision D254 ④), and neither
         // is the aggregate its commands name (decision D94, the kernel's scope guard).
         read(id, second).assert().isNull()
-        assertRejected { confirm(id, second) }.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
-        confirm(id, main)
+        assertRejected { cancel(id, second) }.code.assert().isEqualTo(FrameworkCodes.AGGREGATE_NOT_FOUND)
+        cancel(id, main)
     }
 
     @Test
@@ -111,8 +111,8 @@ class OrderLifecycleTest {
         server.commands(caller).wait(command, id) { type(EshopOrderingContract.Order.TYPE) }
     }
 
-    private fun confirm(id: String, caller: Caller) {
-        runBlocking { server.commands(caller).wait(ConfirmOrderStock("mug"), id) }
+    private fun cancel(id: String, caller: Caller) {
+        runBlocking { server.commands(caller).wait(CancelOrder("changed mind"), id) }
     }
 
     private fun read(id: String, caller: Caller): Snapshot<OrderStateView>? =

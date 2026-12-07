@@ -163,31 +163,54 @@ eShop 的 Web 界面通过从各服务的 Manifest 生成的 TypeScript 客户�
 export async function checkout(
   clients: ShopClients,
   onProgress: (progress: CheckoutProgress) => void,
+  signal?: AbortSignal,
 ): Promise<CheckoutProgress> {
   const stream = await clients.basket.basket.commands.checkoutBasketOwnStream(
     {},
     {
       wait: WaitPlan.of(...CHECKOUT_TO_PAID.map((step) => step.hop)),
       timeout: CHECKOUT_TIMEOUT,
+      signal,
     },
   );
   const results: CommandResult[] = [];
   let progress: CheckoutProgress = { results, done: false };
   const reader = stream.getReader();
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    results.push(value);
-    progress = {
-      results: [...results],
-      orderId: progress.orderId ?? orderIdOf(value),
-      failure:
-        value.status === CommandResultStatus.SUCCEEDED ? undefined : value,
-      ended: value.chainEnded ? value : undefined,
-      done: false,
-    };
-    onProgress(progress);
-    if (progress.failure || progress.ended) break;
+  let finished = false;
+  const onAbort = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    for (;;) {
+      if (signal?.aborted) break;
+      const { value, done } = await reader.read();
+      if (signal?.aborted) break;
+      if (done) {
+        finished = true;
+        break;
+      }
+      results.push(value);
+      progress = {
+        results: [...results],
+        orderId: progress.orderId ?? orderIdOf(value),
+        failure:
+          value.status === CommandResultStatus.SUCCEEDED ? undefined : value,
+        ended: value.chainEnded ? value : undefined,
+        done: false,
+      };
+      onProgress(progress);
+      if (progress.failure || progress.ended) break;
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    if (!finished) {
+      await reader.cancel().catch(() => {});
+    }
+    reader.releaseLock();
+  }
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
   }
   progress = { ...progress, done: true };
   onProgress(progress);

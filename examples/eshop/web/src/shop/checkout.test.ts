@@ -188,4 +188,87 @@ describe("the checkout", () => {
     expect(orderIdOf(result({ context: "eshop-basket", aggregate: "basket", id: "bob" }))).toBeUndefined();
     expect(orderIdOf(result())).toBeUndefined();
   });
+
+  it("cancels and releases the stream reader on early exit", async () => {
+    let cancelled = false;
+    const rejected = result({
+      context: "eshop-inventory",
+      aggregate: "stock",
+      status: CommandResultStatus.REJECTED,
+      error: { code: "eshop-inventory.stock.insufficient", message: "Short" },
+    });
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(rejected);
+        // Keep the stream open after the failing hop to verify early cancellation.
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const clients = {
+      basket: {
+        basket: {
+          commands: {
+            checkoutBasketOwnStream: async () => stream,
+          },
+        },
+      },
+    } as unknown as ReturnType<typeof shopClients>;
+
+    const progress = await checkout(clients, () => {});
+    expect(progress.failure).toBe(rejected);
+    expect(progress.done).toBe(true);
+    expect(cancelled).toBe(true);
+    expect(stream.locked).toBe(false);
+  });
+
+  it("forwards AbortSignal, cancels the reader on abort, and stops reporting progress", async () => {
+    let forwardedSignal: AbortSignal | undefined;
+    let cancelled = false;
+    let push: ((value: ReturnType<typeof result>) => void) | undefined;
+    const stream = new ReadableStream({
+      start(controller) {
+        push = (value) => controller.enqueue(value);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const clients = {
+      basket: {
+        basket: {
+          commands: {
+            checkoutBasketOwnStream: async (
+              _body: unknown,
+              options?: { signal?: AbortSignal },
+            ) => {
+              forwardedSignal = options?.signal;
+              return stream;
+            },
+          },
+        },
+      },
+    } as unknown as ReturnType<typeof shopClients>;
+
+    const controller = new AbortController();
+    const seen: CheckoutProgress[] = [];
+    const pending = checkout(
+      clients,
+      (progress) => {
+        seen.push(progress);
+        if (seen.length === 1) controller.abort();
+      },
+      controller.signal,
+    );
+    await Promise.resolve();
+    push?.(hops(1)[0]);
+
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(forwardedSignal).toBe(controller.signal);
+    expect(cancelled).toBe(true);
+    expect(stream.locked).toBe(false);
+    expect(seen).toHaveLength(1);
+    expect(seen[0].done).toBe(false);
+  });
 });

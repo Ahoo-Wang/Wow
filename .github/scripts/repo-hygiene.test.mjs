@@ -11,6 +11,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
   catalogEntries,
+  codecovComponentProblems,
   concretePath,
   foreignBranches,
   hygieneProblems,
@@ -245,5 +246,43 @@ test('a path under the retired example directory is reported, packages, routes a
     { file: 'ci.sh', line: 1 },
     { file: 'link.md', line: 1 },
     { file: 'documentation/designs/decisions.md', line: 1 },
+  ]);
+});
+
+test('codecov components must be unique and cover every wow module with src/main (#8356)', () => {
+  const codecov = `component_management:
+  individual_components:
+    - component_id: client
+      name: client
+      paths:
+        - edge/client/src/main/**
+    - component_id: client
+      name: client
+      paths:
+        - edge/client/src/main/**
+`;
+  const settings = `//region wow
+include(":client")
+project(":client").projectDir = file("edge/client")
+include(":cocache")
+project(":cocache").projectDir = file("extensions/cocache")
+include(":bom")
+project(":bom").projectDir = file("bom/bom")
+include(":quickstart")
+project(":quickstart").projectDir = file("examples/quickstart")
+//endregion
+`;
+  const files = [
+    'edge/client/src/main/kotlin/Client.kt',
+    'extensions/cocache/src/main/kotlin/Cache.kt',
+    'bom/bom/build.gradle.kts',
+    'examples/quickstart/src/main/kotlin/App.kt',
+  ];
+  assert.deepEqual(codecovComponentProblems(codecov, settings, files), [
+    { entry: 'component_id:client', why: 'duplicate Codecov component_id' },
+    {
+      entry: 'component_id:cocache',
+      why: 'missing Codecov component for extensions/cocache/src/main/**',
+    },
   ]);
 });

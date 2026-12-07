@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { MinusIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import type { BasketItem } from "@/generated/basket/eshop-basket";
@@ -65,18 +65,28 @@ export function BasketPage() {
   const [busy, setBusy] = useState(false);
   // Where the focus goes once an item is removed: the basket's title stays, the item's row does not.
   const basketTitle = useRef<HTMLDivElement>(null);
+  const checkoutController = useRef<AbortController | null>(null);
 
-  async function act(action: () => Promise<unknown>) {
+  useEffect(() => {
+    return () => {
+      checkoutController.current?.abort();
+      checkoutController.current = null;
+    };
+  }, [user.id]);
+
+  async function act(action: () => Promise<unknown>, signal?: AbortSignal) {
     setProblem(undefined);
     setBusy(true);
     try {
       await action();
     } catch (error) {
-      setProblem(error);
+      if (!signal?.aborted) setProblem(error);
     } finally {
-      setBusy(false);
-      reload();
-      basketChanged();
+      if (!signal?.aborted) {
+        setBusy(false);
+        reload();
+        basketChanged();
+      }
     }
   }
 
@@ -102,16 +112,31 @@ export function BasketPage() {
 
   function checkOut() {
     if (busy) return;
+    checkoutController.current?.abort();
+    const controller = new AbortController();
+    checkoutController.current = controller;
+    const { signal } = controller;
     setProgress({ results: [], done: false });
     return act(async () => {
       try {
-        await checkout(clients, setProgress);
+        await checkout(
+          clients,
+          (next) => {
+            if (!signal.aborted) setProgress(next);
+          },
+          signal,
+        );
       } catch (error) {
+        if (signal.aborted) return;
         // Refused at admission: no hop was reached.
         setProgress(undefined);
         throw error;
+      } finally {
+        if (checkoutController.current === controller) {
+          checkoutController.current = null;
+        }
       }
-    });
+    }, signal);
   }
 
   if (user.role !== "buyer")

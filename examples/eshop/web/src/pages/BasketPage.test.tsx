@@ -309,4 +309,32 @@ describe("the basket", () => {
     renderShop("/basket", ERIN, fakeServices([]).transport);
     expect(await screen.findByText("Baskets are the buyers'")).toBeInTheDocument();
   });
+
+  it("aborts an in-flight checkout stream when unmounted", async () => {
+    let checkoutSignal: AbortSignal | undefined;
+    const base = basket(() => ({ events: [] }));
+    const transport: typeof fetch = async (input, init = {}) => {
+      const url = new URL(
+        String(input instanceof Request ? input.url : input),
+        "http://shop",
+      );
+      if (init.method === "POST" && /checkout-basket$/.test(url.pathname)) {
+        checkoutSignal = init.signal ?? undefined;
+        return await new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        });
+      }
+      return base.transport(input, init);
+    };
+    const { unmount } = renderShop("/basket", ALICE, transport);
+    await userEvent.click(await screen.findByRole("button", { name: "Check out" }));
+    await waitFor(() => expect(checkoutSignal).toBeDefined());
+    expect(checkoutSignal?.aborted).toBe(false);
+    unmount();
+    expect(checkoutSignal?.aborted).toBe(true);
+  });
 });
