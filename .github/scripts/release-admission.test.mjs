@@ -9,8 +9,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ROOT } from './project-version.mjs';
 import {
+  fetchPages,
   isBreaking,
   isBreakingCommit,
+  isTransientServerError,
+  JOBS_PER_PAGE,
   jvmTestJobs,
   TEST_JDKS,
   missingFromNotes,
@@ -337,4 +340,111 @@ test('admission reads the breaking-change label and the release notes of the tag
   assert.match(script, /label:breaking-change/);
   assert.match(script, /releases\/tags\//);
   assert.match(script, /firstParent: true/);
+});
+
+test('actions/runs/<id>/jobs uses a smaller page size to avoid GitHub 502 gateway timeouts (#8296)', () => {
+  assert.equal(JOBS_PER_PAGE, 30);
+  const script = readFileSync(
+    join(ROOT, '.github/scripts/release-admission.mjs'),
+    'utf8',
+  );
+  assert.match(script, /\/jobs\?per_page=\$\{JOBS_PER_PAGE\}/);
+  assert.doesNotMatch(script, /\/jobs\?per_page=100/);
+});
+
+test('fetchPages retries transient HTTP 5xx with exponential backoff and stops on non-5xx or exhaustion (#8296)', async () => {
+  assert.equal(
+    isTransientServerError({ stderr: 'gh: Server Error (HTTP 502)' }),
+    true,
+  );
+  assert.equal(
+    isTransientServerError({
+      stderr: Buffer.from('gh: Service Unavailable (HTTP 503)'),
+    }),
+    true,
+  );
+  assert.equal(
+    isTransientServerError(new Error('Command failed: HTTP 504')),
+    true,
+  );
+  assert.equal(
+    isTransientServerError({ stderr: 'gh: Not Found (HTTP 404)' }),
+    false,
+  );
+  assert.equal(
+    isTransientServerError(new Error('SyntaxError: unexpected token')),
+    false,
+  );
+
+  // Recovers after two transient 502s with exponential backoff.
+  let attempts = 0;
+  const delays = [];
+  const logs = [];
+  const result = await fetchPages('repos/o/r/actions/runs/1/jobs?per_page=30', {
+    exec: () => {
+      attempts++;
+      if (attempts <= 2) {
+        const error = new Error('Command failed');
+        error.stderr = 'gh: Server Error (HTTP 502)';
+        throw error;
+      }
+      return JSON.stringify([{ jobs: [{ id: 1 }] }]);
+    },
+    sleep: async ms => {
+      delays.push(ms);
+    },
+    log: msg => logs.push(msg),
+    maxAttempts: 4,
+    baseDelayMs: 1000,
+  });
+  assert.deepEqual(result, [{ jobs: [{ id: 1 }] }]);
+  assert.equal(attempts, 3);
+  assert.deepEqual(delays, [1000, 2000]);
+  assert.equal(logs.length, 2);
+
+  // Non-5xx errors are not retried.
+  let non5xxAttempts = 0;
+  const non5xxDelays = [];
+  await assert.rejects(
+    () =>
+      fetchPages('repos/o/r/actions/runs/1/jobs?per_page=30', {
+        exec: () => {
+          non5xxAttempts++;
+          const error = new Error('Command failed');
+          error.stderr = 'gh: Not Found (HTTP 404)';
+          throw error;
+        },
+        sleep: async ms => {
+          non5xxDelays.push(ms);
+        },
+        log: () => {},
+      }),
+    /Command failed/,
+  );
+  assert.equal(non5xxAttempts, 1);
+  assert.deepEqual(non5xxDelays, []);
+
+  // Exhausting maxAttempts rethrows the last transient 5xx error.
+  let exhaustedAttempts = 0;
+  const exhaustedDelays = [];
+  await assert.rejects(
+    () =>
+      fetchPages('repos/o/r/actions/runs/1/jobs?per_page=30', {
+        exec: () => {
+          exhaustedAttempts++;
+          const error = new Error(`attempt ${exhaustedAttempts}`);
+          error.stderr = 'gh: Server Error (HTTP 502)';
+          throw error;
+        },
+        sleep: async ms => {
+          exhaustedDelays.push(ms);
+        },
+        log: () => {},
+        maxAttempts: 4,
+        baseDelayMs: 500,
+      }),
+    /attempt 4/,
+  );
+  assert.equal(exhaustedAttempts, 4);
+  assert.deepEqual(exhaustedDelays, [500, 1000, 2000]);
 });
