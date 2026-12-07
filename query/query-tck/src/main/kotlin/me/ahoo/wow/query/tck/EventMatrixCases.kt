@@ -69,14 +69,34 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
                             "not-exists $name ${fixture.keys(NotExistsFilter(field))}",
                             "nor-exists $name ${fixture.keys(NorFilter(listOf(ExistsFilter(field))))}",
                             "or $name ${fixture.keys(OrFilter(listOf(NotExistsFilter(field), EqualFilter(ID, "all"))))}",
+                            "metric-exists $name ${
+                                fixture.aggregate(
+                                    AggregationQuery(metrics = listOf(AggregationMetric.Count("c", ExistsFilter(field)))),
+                                ).map(::canonical)
+                            }",
+                            "metric-not-exists $name ${
+                                fixture.aggregate(
+                                    AggregationQuery(
+                                        metrics = listOf(AggregationMetric.Count("c", NotExistsFilter(field))),
+                                    ),
+                                ).map(::canonical)
+                            }",
                         )
                     } + listOf(
-                        // The field is checked first: one the model lacks, and one inside an event, are refused.
+                        // The field is checked first: one the model lacks, one inside an event, and an array in a metric filter are refused.
                         "unknown " + outcome(answerOf { fixture.keys(ExistsFilter(QueryField("nosuch"))) }),
                         "in-events " + outcome(
                             answerOf {
                                 val owner = ExistsFilter(QueryField(EventStreamFields.OWNER_ID))
                                 fixture.keys(ElementMatchFilter(QueryField(EventStreamFields.EVENTS), owner))
+                            },
+                        ),
+                        "metric-events " + outcome(
+                            answerOf {
+                                val events = ExistsFilter(QueryField(EventStreamFields.EVENTS))
+                                fixture.aggregate(
+                                    AggregationQuery(metrics = listOf(AggregationMetric.Count("c", events))),
+                                ).map(::canonical)
                             },
                         ),
                     )
@@ -137,13 +157,24 @@ abstract class EventMatrixCases internal constructor() : EventAnalyticsCases() {
         val ID = QueryField(EventStreamFields.AGGREGATE_ID)
 
         /** The cells whose field is refused before its presence is read, as on `main`. */
-        val REFUSED_FIELDS = listOf("unknown refused unknown-field", "in-events refused unknown-field")
+        val REFUSED_FIELDS = listOf(
+            "unknown refused unknown-field",
+            "in-events refused unknown-field",
+            "metric-events refused metric-filter-array-field",
+        )
 
         /** `exists` true and `not-exists` false of each of the four, over a stream with none and one with all. */
         val EXPECTED: Map<String, QueryAnswer> = mapOf(
             STREAM_FIELDS.key to QueryAnswer.Rows(
                 FIELDS.flatMap {
-                    listOf("exists $it [all@1, none@1]", "not-exists $it []", "nor-exists $it []", "or $it [all@1]")
+                    listOf(
+                        "exists $it [all@1, none@1]",
+                        "not-exists $it []",
+                        "nor-exists $it []",
+                        "or $it [all@1]",
+                        "metric-exists $it [{c:2}]",
+                        "metric-not-exists $it [{c:0}]",
+                    )
                 } + REFUSED_FIELDS,
             ),
             // a (the other tenant's) before b: ANY and FIRST answer a's command, LAST b's at its greater version.

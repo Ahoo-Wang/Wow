@@ -473,6 +473,7 @@ public abstract class me/ahoo/wow/query/tck/SnapshotMatrixCases : me/ahoo/wow/qu
 	public final fun matrix - an in, an ids and a contains-all of more values than a store's request holds ()V
 	public final fun matrix - an unindexed sort with unindexed-sort-expensive and no expensive operators ()V
 	public final fun matrix - element expansion over a null and a scalar element ()V
+	public final fun matrix - exists and not-exists of a snapshot's owner, space, access and operators ()V
 	public final fun matrix - the known differences name its rows and this column, each an answer the rule refuses ()V
 	public final fun matrix - the null group of a top-N by count and of element groups under a root group ()V
 	public final fun matrix - the null group under a derived metric, and of two element groups in descending order ()V

@@ -162,10 +162,36 @@ class FieldResolverTest {
         )
         assertThrows<QuerySchemaValidationException> { QueryAdmission.Trusted.aggregate(metric, events) }
             .violation.assert().isEqualTo(QueryViolation.MetricFilterArrayField(QueryField("events")))
-        // The snapshot model keeps its presence (see the issue filed from #7587).
+        // Metric filters on built-in system fields resolve to match-all / match-none on both models (#8033).
+        val eventMetric = QueryAdmission.Trusted.aggregate(
+            AggregationQuery(
+                metrics = listOf(
+                    AggregationMetric.Count("ex", ExistsFilter(QueryField("ownerId"))),
+                    AggregationMetric.Count("nex", NotExistsFilter(QueryField("access"))),
+                ),
+            ),
+            events,
+        )
+        eventMetric.query.metrics.map { it.filter }.assert().containsExactly(MatchAllFilter, MatchNoneFilter)
+        // The snapshot model folds its built-in system fields alike (#8033), keeping paths below and payload fields.
         val snapshots = boundSchemaFixture(root)
-        val ownerExists = QueryAdmission.Trusted.count(CountQuery(ExistsFilter(QueryField("ownerId"))), snapshots)
-        (ownerExists.query.filter is ExistsFilter).assert().isTrue()
+        fun snapFilter(filter: FilterExpression) =
+            QueryAdmission.Trusted.count(CountQuery(filter), snapshots).query.filter
+        snapFilter(ExistsFilter(QueryField("ownerId"))).assert().isEqualTo(MatchAllFilter)
+        snapFilter(NotExistsFilter(QueryField("ownerId"))).assert().isEqualTo(MatchNoneFilter)
+        snapFilter(ExistsFilter(QueryField("access"))).assert().isEqualTo(MatchAllFilter)
+        (snapFilter(ExistsFilter(QueryField("access.region"))) is ExistsFilter).assert().isTrue()
+        (snapFilter(NotExistsFilter(QueryField("name"))) is NotExistsFilter).assert().isTrue()
+        val snapMetric = QueryAdmission.Trusted.aggregate(
+            AggregationQuery(
+                metrics = listOf(
+                    AggregationMetric.Count("ex", ExistsFilter(QueryField("ownerId"))),
+                    AggregationMetric.Count("nex", NotExistsFilter(QueryField("access"))),
+                ),
+            ),
+            snapshots,
+        )
+        snapMetric.query.metrics.map { it.filter }.assert().containsExactly(MatchAllFilter, MatchNoneFilter)
     }
 
     @Test
