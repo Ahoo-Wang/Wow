@@ -139,3 +139,62 @@ tests:
     asserts:
       - notExists:
           path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+
+  - it: refuses onlyGateway for a negative-only DoesNotExist podSelector that admits unlabelled pods
+    set:
+      networkPolicy.public.from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchExpressions:
+              - key: not-gateway
+                operator: DoesNotExist
+    asserts:
+      - failedTemplate:
+          errorPattern: "networkPolicy.public.from\\[0\\] names no pods by their labels"
+
+  - it: refuses onlyGateway for a negative-only NotIn podSelector that admits unlabelled pods
+    set:
+      networkPolicy.public.from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchExpressions:
+              - key: role
+                operator: NotIn
+                values: [blocked]
+    asserts:
+      - failedTemplate:
+          errorPattern: "networkPolicy.public.from\\[0\\] names no pods by their labels"
+
+  - it: refuses onlyGateway for a podSelector In expression with empty values
+    set:
+      networkPolicy.public.from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [""]
+    asserts:
+      - failedTemplate:
+          errorPattern: "networkPolicy.public.from\\[0\\] names no pods by their labels"
+
+  - it: refuses onlyGateway for a namespaceSelector In expression whose value is empty
+    set:
+      networkPolicy.public.from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [""]
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: gateway
+    asserts:
+      - failedTemplate:
+          errorPattern: "networkPolicy.public.from\\[0\\] names no namespace"

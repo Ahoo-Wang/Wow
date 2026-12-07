@@ -484,7 +484,7 @@ keda:
   cooldownPeriod: 300
   prometheus:
     serverAddress: ""
-    # sum(wow_subscription_backlog{namespace="<namespace>", pod=~"<name>-.*"}) when empty.
+    # sum(wow_subscription_backlog{namespace="<namespace>", pod=~"<name>-[a-z0-9]+-[a-z0-9]{5}"}) when empty.
     query: ""
     # The backlog per node above which a node is added.
     threshold: 1000

@@ -50,6 +50,31 @@ tests:
           path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
           value: "false"
 
+  - it: leaves the gateway statement to the config under a relaxed Spring spelling without emitting a conflicting key
+    set:
+      config.COSEC_PIPELINE_IDENTITY_ONLY_GATEWAY_CAN_REACH: false
+    asserts:
+      - equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLY_GATEWAY_CAN_REACH
+          value: "false"
+      - notExists:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+
+  - it: refuses JAVA_OPTS in config in favour of top-level javaOpts
+    set:
+      config.JAVA_OPTS: "-Xmx512m"
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.JAVA_OPTS: set javaOpts instead"
+
+  - it: leaves OTEL_SERVICE_NAME to config when explicitly set, without emitting a duplicate key
+    set:
+      config.OTEL_SERVICE_NAME: custom-basket-service
+    asserts:
+      - equal:
+          path: data.OTEL_SERVICE_NAME
+          value: custom-basket-service
+
   - it: gives every config value as text
     set:
       config:
