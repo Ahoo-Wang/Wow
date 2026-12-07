@@ -20,8 +20,10 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.InternalCommand
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.lifecycle.AggregateDeleted
 import me.ahoo.wow.api.lifecycle.DeleteAggregate
 import me.ahoo.wow.api.lifecycle.Lifecycle
+import me.ahoo.wow.api.schedule.ScheduleSet
 import me.ahoo.wow.kernel.AggregateModelBuilder
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.manifest.AccessAttributeManifest
@@ -506,5 +508,14 @@ class ManifestCheckTest {
                 "- aggregate bank.account is of ownership TENANT in the Manifest, OWNER in the model\n" +
                 "- event ledger.account.Closed is retired in the Manifest but not by the model of ledger.account",
         )
+    }
+
+    @Test
+    fun `a model sourcing lifecycle and schedule system events agrees with a Manifest that omits them (#7861)`() {
+        val sourcing = account {
+            evolve<AggregateDeleted> { balance = 0 }
+            evolve<ScheduleSet> { balance += 1 }
+        }
+        ManifestCheck.differences(manifest, listOf(sourcing)).assert().isEmpty()
     }
 }

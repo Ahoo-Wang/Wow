@@ -13,6 +13,8 @@
 
 package me.ahoo.wow.compiler.model.aggregate
 
+import me.ahoo.wow.compiler.model.symbol.ModelNames.SYSTEM_EVENTS
+
 /**
  * Checks `@Alias` values. A value without a dot is a former name within the aggregate, one with
  * dots the full name `context.aggregate.Name`; a value with exactly one dot is neither, so it is an error, and so are
@@ -61,7 +63,7 @@ internal object AliasCheck {
                 entries(binding, "command", command.type, command.commandName, command.aliases, context)
             } + binding.mounted.flatMap { command ->
                 entries(binding, "command", command.type, command.commandName, command.aliases, context)
-            } + binding.sourcing.flatMap { event ->
+            } + binding.sourcing.filterNot { it.event in SYSTEM_EVENTS }.flatMap { event ->
                 entries(binding, "event", event.type, event.eventName, event.aliases, context)
             }
         }

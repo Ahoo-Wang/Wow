@@ -401,9 +401,10 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
 
     /**
      * The name of a command or event type declared without one: `context.aggregate.SimpleName`, or the system name of
-     * a lifecycle command or event ([Lifecycle]).
+     * a lifecycle or schedule command or event ([Lifecycle], [me.ahoo.wow.api.schedule.Schedules]).
      */
-    fun defaultName(typeClass: Class<*>): String = Lifecycle.nameOf(typeClass) ?: "$type.${typeNameOf(typeClass)}"
+    fun defaultName(typeClass: Class<*>): String =
+        KernelLifecycle.systemNameOf(typeClass) ?: "$type.${typeNameOf(typeClass)}"
 
     /**
      * Adds the decide function of [commandType]. A decide function of a lifecycle command overrides the kernel's, to

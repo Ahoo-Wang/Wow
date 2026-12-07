@@ -23,6 +23,7 @@ import me.ahoo.wow.api.schedule.Schedules
 import me.ahoo.wow.compiler.model.aggregate.AfterBinding
 import me.ahoo.wow.compiler.model.aggregate.AggregateBinding
 import me.ahoo.wow.compiler.model.aggregate.CommandBinding
+import me.ahoo.wow.compiler.model.aggregate.SourcingBinding
 import me.ahoo.wow.compiler.model.route.RouteArgument
 import me.ahoo.wow.compiler.model.route.ServiceRouteBinding
 import me.ahoo.wow.compiler.model.subscription.CommandClass
@@ -199,7 +200,9 @@ internal object ManifestFragmentBuilder {
         }
 
     private fun aggregate(context: String, binding: AggregateBinding, commands: CommandNames): AggregateManifest {
-        val eventNames = binding.sourcing.associate { it.event to (it.eventName ?: simpleName(it.type)) }
+        // System events (lifecycle, schedule) every model knows: omitted from `events`, named by SYSTEM_EVENT_NAMES in `produces`.
+        val domainSourcing = binding.sourcing.filterNot { it.event in SYSTEM_EVENT_NAMES }
+        val eventNames = domainSourcing.associate { it.event to (it.eventName ?: simpleName(it.type)) }
         val snapshot = SnapshotManifest(enabled = binding.snapshot, stateRevision = binding.stateRevision)
         return AggregateManifest(
             name = binding.aggregateName,
@@ -237,15 +240,7 @@ internal object ManifestFragmentBuilder {
                     )
                 }
                 ).sortedBy { it.name } + systemCommands(context, binding),
-            events = binding.sourcing.map { sourcing ->
-                EventManifest(
-                    name = eventNames.getValue(sourcing.event),
-                    aliases = sourcing.aliases,
-                    revision = sourcing.revision,
-                    schema = Manifest.schemaRef(sourcing.type),
-                    description = sourcing.description,
-                )
-            }.sortedBy { it.name },
+            events = eventsOf(domainSourcing, eventNames),
             queries = QueryRoutes.queries(context, binding.aggregateName, snapshot.enabled),
             schedules = binding.commands.flatMap { it.schedules }.map(commands::referenceOf).distinct().sorted()
                 .ifEmpty { null },
@@ -257,6 +252,18 @@ internal object ManifestFragmentBuilder {
             },
         )
     }
+
+    /** The domain events [sourcing] names by [eventNames], sorted by name. */
+    private fun eventsOf(sourcing: List<SourcingBinding>, eventNames: Map<String, String>): List<EventManifest> =
+        sourcing.map {
+            EventManifest(
+                name = eventNames.getValue(it.event),
+                aliases = it.aliases,
+                revision = it.revision,
+                schema = Manifest.schemaRef(it.type),
+                description = it.description,
+            )
+        }.sortedBy { it.name }
 
     /**
      * The routes of [command], named [name], of [binding]: by its id and, for one that may create its aggregate or is
@@ -370,7 +377,9 @@ internal object ManifestFragmentBuilder {
             ?: return SubscriptionSource(nullableState = nullable)
         // A handler of each event of a type reads only the streams with one of those events.
         val events = handler.event?.events.orEmpty().let { types ->
-            aggregate.sourcing.filter { it.type in types }.map { it.eventName ?: simpleName(it.type) }.distinct().sorted()
+            aggregate.sourcing.filter { it.type in types }
+                .map { SYSTEM_EVENT_NAMES[it.event] ?: it.eventName ?: simpleName(it.type) }
+                .distinct().sorted()
         }
         return SubscriptionSource(context, listOf(aggregate.aggregateName), events = events, nullableState = nullable)
     }
