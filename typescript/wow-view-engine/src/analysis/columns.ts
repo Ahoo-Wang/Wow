@@ -43,6 +43,7 @@ import {
   companionsReading,
   currencyCompanions,
   derivedOperands,
+  isMoneyExpression,
 } from './currency.js';
 import {
   metricFieldOf,
@@ -308,6 +309,7 @@ export function metricCurrencies(
   const { companions } = currencyCompanions(definition, config);
   if (companions.length === 0) return new Map();
   const own = new Map(companions.map(found => [found.metric, found]));
+  const money = new Set(own.keys());
   const byAlias = new Map(config.metrics.map(metric => [metric.alias, metric]));
   const found = new Map<string, ColumnCurrency>();
   for (const metric of config.metrics) {
@@ -323,7 +325,8 @@ export function metricCurrencies(
       writes:
         metric.type !== AggregationMetricTypes.DERIVED ||
         (metric.format?.style === 'currency' &&
-          metric.format.currency === undefined),
+          metric.format.currency === undefined &&
+          isMoneyExpression(metric, byAlias, money)),
     });
   }
   return found;

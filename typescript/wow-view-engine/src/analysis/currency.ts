@@ -20,6 +20,7 @@ import {
   type DataViewDefinition,
   type Issue,
   type RecordData,
+  AggregationExpressionOperators,
   AggregationExpressionTypes,
   AggregationMetricTypes,
   DerivedExpressionTypes,
@@ -224,11 +225,143 @@ export function currencyUnseen(
   );
 }
 
+type ExpressionUnit =
+  | { kind: 'pure' }
+  | {
+      kind: 'amount';
+      reading: CurrencyReading | undefined;
+      readings: readonly CurrencyReading[];
+    };
+
+/**
+ * The currency readings of `metric` on `row`, following its expression
+ * (D532 ③, #8024): `reading` is the strict single-row reading
+ * (`mixed > unknown > one`), while `readings` collects each surviving amount
+ * operand's known currency so cross-row checks still catch one operand
+ * crossing currencies beside an unread sibling.
+ */
+export function metricCurrencyUnit(
+  metric: AnalysisMetric,
+  byAlias: ReadonlyMap<string, AnalysisMetric>,
+  row: RecordData | undefined,
+): {
+  reading: CurrencyReading | undefined;
+  readings: readonly CurrencyReading[];
+} {
+  const unit = metricUnit(metric, byAlias, row, new Set());
+  return unit.kind === 'amount'
+    ? { reading: unit.reading, readings: unit.readings }
+    : { reading: undefined, readings: [] };
+}
+
+/** The single-row currency reading of `metric` on `row` (`metricCurrencyUnit`). */
+export function metricCurrencyReading(
+  metric: AnalysisMetric,
+  byAlias: ReadonlyMap<string, AnalysisMetric>,
+  row: RecordData | undefined,
+): CurrencyReading | undefined {
+  return metricCurrencyUnit(metric, byAlias, row).reading;
+}
+
+function metricUnit(
+  metric: AnalysisMetric,
+  byAlias: ReadonlyMap<string, AnalysisMetric>,
+  row: RecordData | undefined,
+  seen: ReadonlySet<string>,
+): ExpressionUnit {
+  if (metric.type !== AggregationMetricTypes.DERIVED) {
+    const companion = companionAliases(metric.alias);
+    if (row === undefined || !(companion.count in row)) return { kind: 'pure' };
+    const reading = companionReading(row, companion);
+    return {
+      kind: 'amount',
+      reading,
+      readings: reading === undefined ? [] : [reading],
+    };
+  }
+  const inside = new Set(seen).add(metric.alias);
+  return expressionUnit(metric.expression, byAlias, row, inside);
+}
+
+function expressionUnit(
+  node: AnalysisDerivedExpression | undefined,
+  byAlias: ReadonlyMap<string, AnalysisMetric>,
+  row: RecordData | undefined,
+  seen: ReadonlySet<string>,
+): ExpressionUnit {
+  if (!node || typeof node !== 'object') return { kind: 'pure' };
+  if (node.type === DerivedExpressionTypes.METRIC_REF) {
+    const operand = byAlias.get(node.metric);
+    if (!operand || seen.has(node.metric)) return { kind: 'pure' };
+    return metricUnit(operand, byAlias, row, seen);
+  }
+  if (node.type !== DerivedExpressionTypes.BINARY) return { kind: 'pure' };
+  const left = expressionUnit(node.left, byAlias, row, seen);
+  const right = expressionUnit(node.right, byAlias, row, seen);
+  if (left.kind === 'pure' && right.kind === 'pure') return { kind: 'pure' };
+  if (left.kind === 'pure') return right;
+  if (right.kind === 'pure') return left;
+  if (
+    node.operator === AggregationExpressionOperators.DIVIDE &&
+    left.reading?.type === 'one' &&
+    right.reading?.type === 'one' &&
+    left.reading.code === right.reading.code
+  )
+    return { kind: 'pure' };
+  return {
+    kind: 'amount',
+    reading: joinCurrencies([left.reading, right.reading]),
+    readings: [...left.readings, ...right.readings],
+  };
+}
+
+/**
+ * Whether `metric`'s expression yields an amount in its operands' currency
+ * (D532 ③, #8024), given the set of non-derived metrics that carry row money:
+ * a ratio of two amounts is a pure number, while amounts added or subtracted,
+ * scaled by a pure number, or combined in a way the engine cannot tell stay
+ * amounts.
+ */
+export function isMoneyExpression(
+  metric: AnalysisMetric,
+  byAlias: ReadonlyMap<string, AnalysisMetric>,
+  moneyMetrics: ReadonlySet<string>,
+  seen: ReadonlySet<string> = new Set(),
+): boolean {
+  if (metric.type !== AggregationMetricTypes.DERIVED)
+    return moneyMetrics.has(metric.alias);
+  const inside = new Set(seen).add(metric.alias);
+  return expressionIsMoney(metric.expression, byAlias, moneyMetrics, inside);
+}
+
+function expressionIsMoney(
+  node: AnalysisDerivedExpression | undefined,
+  byAlias: ReadonlyMap<string, AnalysisMetric>,
+  moneyMetrics: ReadonlySet<string>,
+  seen: ReadonlySet<string>,
+): boolean {
+  if (!node || typeof node !== 'object') return false;
+  if (node.type === DerivedExpressionTypes.METRIC_REF) {
+    const operand = byAlias.get(node.metric);
+    if (!operand || seen.has(node.metric)) return false;
+    return isMoneyExpression(operand, byAlias, moneyMetrics, seen);
+  }
+  if (node.type !== DerivedExpressionTypes.BINARY) return false;
+  const left = expressionIsMoney(node.left, byAlias, moneyMetrics, seen);
+  const right = expressionIsMoney(node.right, byAlias, moneyMetrics, seen);
+  if (!left && !right) return false;
+  if (node.operator === AggregationExpressionOperators.DIVIDE && left && right)
+    return false;
+  return true;
+}
+
 /**
  * Whether the rows that measured `metric` are in different currencies:
  * money whose currency each record holds, each row in one currency, yet
  * not all in the same one — a yen day beside a dollar day. No row is a sum
  * of unlike amounts (`settleRow`), but a line that adds across the rows is.
+ * A derived ratio of two amounts in one currency is a pure number (D532 ③)
+ * and never crosses currencies across rows.
  */
 export function currenciesAcross(
   metric: string,
@@ -236,28 +369,24 @@ export function currenciesAcross(
   rows: readonly RecordData[],
 ): boolean {
   const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
+  const entry = byAlias.get(metric);
+  if (!entry) return false;
   const measured = rows.filter(row => typeof row[metric] === 'number');
   // A row whose currency nobody could read (its records hold none) says
   // nothing either way; it must not hide a yen day beside a dollar day.
-  return config.metrics
-    .filter(entry => entry.alias === metric)
-    .flatMap(entry => derivedOperands(entry, byAlias))
-    .map(companionAliases)
-    .some(
-      companion =>
-        joinCurrencies(
-          measured
-            .map(row => companionReading(row, companion))
-            .filter(reading => reading !== undefined),
-        )?.type === 'mixed',
-    );
+  return (
+    joinCurrencies(
+      measured.flatMap(row => metricCurrencyUnit(entry, byAlias, row).readings),
+    )?.type === 'mixed'
+  );
 }
 
 /**
- * The one currency `metric`'s amount on `row` is in — its operands' for a
- * metric computed from money — or none: no money, several currencies, or
- * none anybody could read. What compares two amounts read off different
- * rows or metrics (a funnel's stages) asks it of each.
+ * The one currency `metric`'s amount on `row` is in — following its
+ * expression for a derived metric (D532 ③) — or none: a pure number, several
+ * currencies, or none anybody could read. What compares two amounts read off
+ * different rows or metrics (a funnel's stages, a card's delta) asks it of
+ * each.
  */
 export function amountCurrency(
   metric: string,
@@ -265,14 +394,8 @@ export function amountCurrency(
   row: RecordData | undefined,
 ): string | undefined {
   const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
-  const reading = joinCurrencies(
-    config.metrics
-      .filter(entry => entry.alias === metric)
-      .flatMap(entry => derivedOperands(entry, byAlias))
-      .map(companionAliases)
-      .map(companion => companionReading(row, companion))
-      .filter(found => found !== undefined),
-  );
+  const entry = byAlias.get(metric);
+  const reading = entry && metricCurrencyReading(entry, byAlias, row);
   return reading?.type === 'one' ? reading.code : undefined;
 }
 

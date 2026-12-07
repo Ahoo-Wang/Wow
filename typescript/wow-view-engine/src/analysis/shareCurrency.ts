@@ -12,19 +12,20 @@
  */
 
 import { issue } from '../filter/index.js';
-import type {
-  AnalysisViewConfig,
-  CartesianSpec,
-  ChartType,
-  CurrencyReading,
-  Issue,
-  IssuePath,
-  RecordData,
+import {
+  AggregationMetricTypes,
+  type AnalysisViewConfig,
+  type CartesianSpec,
+  type ChartType,
+  type CurrencyReading,
+  type Issue,
+  type IssuePath,
+  type RecordData,
 } from '../model/index.js';
-import { companionReading, joinCurrencies } from '../model/currency.js';
+import { joinCurrencies } from '../model/currency.js';
 import { isAdditiveMetric } from './additive.js';
 import { isPercentStacked, stacks } from './chartOptions.js';
-import { companionAliases, currenciesAcross } from './currency.js';
+import { currenciesAcross, metricCurrencyUnit } from './currency.js';
 
 /**
  * What a chart that is a share of a whole cannot draw over these rows
@@ -77,7 +78,7 @@ export function shareRefusals(
       const river = chart.themeRiver;
       return river &&
         adds(river.value) &&
-        crossesAtAPoint(rows, river.x, [river.value])
+        crossesAtAPoint(config, rows, river.x, [river.value])
         ? [
             refusal(
               'chart.themeRiver.not-additive',
@@ -137,13 +138,15 @@ function stackRefusals(
   const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
   const stacked = new Map<string, number[]>();
   spec.series.forEach((series, index) => {
-    // A stack of what does not add — an average, or any derived metric,
-    // which the engine never adds (`isAdditiveMetric`) — adds nothing true
-    // in one currency either; it keeps drawing as it always has (#8008).
+    const metric = byAlias.get(series.metric);
+    // A stack of an average adds nothing true in one currency either; it keeps
+    // drawing as it always has (#8008). Additive metrics and derived metrics
+    // whose expression yields an amount join the currency-stack check (D532 ③).
     if (
       series.stack === undefined ||
       !stacks(type, series) ||
-      !isAdditiveMetric(byAlias.get(series.metric))
+      (!isAdditiveMetric(metric) &&
+        metric?.type !== AggregationMetricTypes.DERIVED)
     )
       return;
     // Drawn as the chart draws it (`stackPlan`): each axis stacks its own.
@@ -152,6 +155,7 @@ function stackRefusals(
   });
   const crossing = [...stacked.values()].find(indexes =>
     crossesAtAPoint(
+      config,
       rows,
       spec.x,
       indexes.map(index => spec.series[index].metric),
@@ -173,27 +177,30 @@ function stackRefusals(
 
 /**
  * Whether the amounts of `metrics` stacked at one value of `x` are in
- * different currencies at some point: every row at that point, every
- * metric's companions. Only metrics that add come here — a count or a sum
- * (`isAdditiveMetric`), which every caller checks — so none is derived. A
- * row whose own records
- * mix currencies has no amount (`settleRow`) and a currency nobody could
- * read says nothing, as in `currenciesAcross`.
+ * different currencies at some point: every row at that point, each metric's
+ * currency reading (`metricCurrencyReading`, D532 ③). A row whose own records
+ * mix currencies has no amount (`settleRow`), a pure derived ratio has no
+ * currency, and a currency nobody could read says nothing, as in
+ * `currenciesAcross`.
  */
 function crossesAtAPoint(
+  config: Pick<AnalysisViewConfig, 'metrics'>,
   rows: readonly RecordData[],
   x: string,
   metrics: readonly string[],
 ): boolean {
-  const companions = metrics.map(companionAliases);
+  const byAlias = new Map(config.metrics.map(entry => [entry.alias, entry]));
   const points = new Map<unknown, CurrencyReading[]>();
   for (const row of rows)
-    metrics.forEach((metric, at) => {
-      if (typeof row[metric] !== 'number') return;
-      const reading = companionReading(row, companions[at]);
-      if (reading === undefined) return;
-      points.set(row[x], [...(points.get(row[x]) ?? []), reading]);
-    });
+    for (const metric of metrics) {
+      if (typeof row[metric] !== 'number') continue;
+      const entry = byAlias.get(metric);
+      const readings = entry
+        ? metricCurrencyUnit(entry, byAlias, row).readings
+        : [];
+      if (readings.length === 0) continue;
+      points.set(row[x], [...(points.get(row[x]) ?? []), ...readings]);
+    }
   return [...points.values()].some(
     readings => joinCurrencies(readings)?.type === 'mixed',
   );

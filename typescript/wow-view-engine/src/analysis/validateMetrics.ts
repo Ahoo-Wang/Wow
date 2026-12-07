@@ -40,7 +40,7 @@ import {
   type AnalysisScope,
 } from './capability.js';
 import type { BudgetCounter } from './budget.js';
-import { derivedOperands } from './currency.js';
+import { derivedOperands, isMoneyExpression } from './currency.js';
 import {
   budgetedDerivedIssues,
   budgetedExpressionIssues,
@@ -402,13 +402,15 @@ function derivedFormatIssues(
   // An operand in the currency each record holds is read row by row
   // (`currencyCompanions`, D50): that is a currency, just not one per field.
   const byAlias = new Map(config.metrics.map(one => [one.alias, one]));
-  const rowMoney = derivedOperands(metric, byAlias).some(alias => {
-    const operand = byAlias.get(alias);
-    const name = operand && metricFieldOf(operand);
-    const field = name === undefined ? undefined : scope.fields.get(name);
-    return field !== undefined && currencyPathOf(field, name) !== undefined;
-  });
-  return rowMoney
+  const rowMoneyAliases = new Set(
+    derivedOperands(metric, byAlias).filter(alias => {
+      const operand = byAlias.get(alias);
+      const name = operand && metricFieldOf(operand);
+      const field = name === undefined ? undefined : scope.fields.get(name);
+      return field !== undefined && currencyPathOf(field, name) !== undefined;
+    }),
+  );
+  return isMoneyExpression(metric, byAlias, rowMoneyAliases)
     ? []
     : [issue('analysis.derived.currency-unknown', [...path, 'currency'])];
 }
