@@ -92,8 +92,8 @@ import kotlin.time.Duration.Companion.seconds
  * - `drivers`: the dispatcher of the backends' blocking driver calls ([drivers]) has not run a tick of its own. Every
  *   store and topic call of the node runs there, so a wedged one (every carrier of the virtual threads pinned, say)
  *   stops the node's leases, heartbeats and reads, with no call failing;
- * - `reconcile`: a reconcile of one of its lease groups has not ended. The node left the group's members after the
- *   group's `reconcileTimeout`, which is shorter, so the others run its partitions meanwhile;
+ * - `reconcile`: a reconcile of one of its lease groups has finished no step. The node left the group's members after
+ *   the group's `reconcileTimeout`, which is shorter, so the others run its partitions meanwhile;
  * - `kernel`: commands are in flight, every log answered within that time, and none finished in it.
  *
  * Each is measured on its own (the drivers tick on the drivers alone), so more than one may hold at once: the details
@@ -276,7 +276,7 @@ class NodeHealth(
             stalls += STALLED_DRIVERS
         }
         val reconciling = ownerships().mapNotNull { ownership ->
-            ownership.reconcilingFor?.takeIf { it >= stall }?.let { ownership.group.name to it }
+            ownership.stalledFor?.takeIf { it >= stall }?.let { ownership.group.name to it }
         }.maxByOrNull { it.second }
         if (reconciling != null) {
             stalls += STALLED_RECONCILE

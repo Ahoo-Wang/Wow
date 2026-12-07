@@ -32,8 +32,11 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.REF
 import me.ahoo.wow.manifest.tools.SchemaShapes.REQUIRED
 import me.ahoo.wow.manifest.tools.SchemaShapes.TYPE
 import me.ahoo.wow.manifest.tools.SchemaShapes.UPPER_BOUNDS
+import me.ahoo.wow.manifest.tools.SchemaShapes.additionalPairOf
 import me.ahoo.wow.manifest.tools.SchemaShapes.aliases
 import me.ahoo.wow.manifest.tools.SchemaShapes.covers
+import me.ahoo.wow.manifest.tools.SchemaShapes.discriminators
+import me.ahoo.wow.manifest.tools.SchemaShapes.effectiveTypes
 import me.ahoo.wow.manifest.tools.SchemaShapes.properties
 import me.ahoo.wow.manifest.tools.SchemaShapes.refKey
 import me.ahoo.wow.manifest.tools.SchemaShapes.refers
@@ -71,7 +74,7 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.types
  * | an output's alternative of `oneOf` removed or narrowed that another overlaps, so a value both took is produced | breaking |
  * | a member of `allOf` changed, each of its changes compared in place | as the change is |
  * | a member of `allOf` added / removed | breaking / additive |
- * | additional properties no longer accepted / now accepted | breaking / additive |
+ * | additional properties no longer accepted / now accepted (absent is closed on an object naming `x-wow-class` or `properties`) | breaking / additive |
  * | an `x-wow-alias` path removed / added | breaking / additive |
  * | a query semantics keyword (`x-wow-sensitive`, `x-wow-mask`, `x-wow-temporal`, …) changed | breaking |
  * | a lower bound (`minLength`, `minItems`, `minProperties`, `minimum`, `exclusiveMinimum`) raised / lowered | breaking / additive |
@@ -232,8 +235,8 @@ internal class SchemaCompatibility(
                 compareNumbers(path, old, new)
                 compareEnums(path, old, new)
                 compareProperties(path, old, new, queryPath)
-                compareChild("$path[]", old, new, ITEMS)
-                compareChild("$path{}", old, new, ADDITIONAL_PROPERTIES)
+                if (ITEMS in old || ITEMS in new) compare("$path[]", old[ITEMS] ?: true, new[ITEMS] ?: true, null)
+                additionalPairOf(old, new)?.let { (o, n) -> compare("$path{}", o, n, null) }
                 ALTERNATIVES.forEach { compareAlternatives(path, old, new, it) }
                 compareMembers(path, old, new, queryPath)
                 compareKeywords(path, old, new)
@@ -400,12 +403,6 @@ internal class SchemaCompatibility(
             (newAliases - oldAliases.toSet()).forEach { additive(path, "query alias $it added") }
         }
 
-        /** A sub-schema keyword (`items`, `additionalProperties`): absent accepts anything, `true` as well. */
-        private fun compareChild(path: String, old: Map<String, Any?>, new: Map<String, Any?>, keyword: String) {
-            if (keyword !in old && keyword !in new) return
-            compare(path, old[keyword] ?: true, new[keyword] ?: true, null)
-        }
-
         /**
          * `anyOf` / `oneOf`: each baseline alternative needs a current one that accepts it without a breaking change;
          * a current alternative that none of the baseline's matches is added. A schema without the keyword is a single
@@ -519,7 +516,8 @@ internal class SchemaCompatibility(
 
         /**
          * Whether two alternatives may accept one value: no property both require has values that cannot coincide
-         * ([discriminators]), and they share a JSON type (an `integer` is a `number`).
+         * ([discriminators]), and they share an allowed JSON type across their `allOf` members ([effectiveTypes]; an
+         * `integer` is a `number`).
          */
         private fun overlap(
             left: Any?,
@@ -527,25 +525,17 @@ internal class SchemaCompatibility(
             right: Any?,
             rightDefs: Map<String, Any?>,
         ): Boolean {
-            val leftSchema = resolve(left, leftDefs)
-            val rightSchema = resolve(right, rightDefs)
-            val rightValues = discriminators(rightSchema, rightDefs)
-            val apart = discriminators(leftSchema, leftDefs).any { (name, values) ->
+            val rightValues = discriminators(right, rightDefs)
+            val apart = discriminators(left, leftDefs).any { (name, values) ->
                 rightValues[name]?.let { values.intersect(it).isEmpty() } == true
             }
             if (apart) return false
-            val leftTypes = types(leftSchema) ?: return true
-            val rightTypes = types(rightSchema) ?: return true
+            val leftTypes = effectiveTypes(left, leftDefs)
+            val rightTypes = effectiveTypes(right, rightDefs)
+            if (leftTypes?.isEmpty() == true || rightTypes?.isEmpty() == true) return false
+            if (leftTypes == null || rightTypes == null) return true
             return leftTypes.any { covers(rightTypes, it) } || rightTypes.any { covers(leftTypes, it) }
         }
-
-        /** The values each property [schema] requires is held to, by its `const` or its `enum`: a discriminator. */
-        private fun discriminators(schema: Map<String, Any?>, defs: Map<String, Any?>): Map<String, Set<Any?>> =
-            required(schema).mapNotNull { name ->
-                val property = resolve(properties(schema)[name], defs)
-                val values = if (CONST in property) setOf(property[CONST]) else (property[ENUM] as List<*>?)?.toSet()
-                values?.let { name to it }
-            }.toMap()
 
         /**
          * `allOf`: a value is accepted by every member, so a change to one member is a change to the whole, compared in
