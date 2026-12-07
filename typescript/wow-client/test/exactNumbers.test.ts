@@ -25,6 +25,7 @@ import {
 } from '../src/index.js';
 import { filter } from '../src/dsl.js';
 import { sseResponse, stubFetch, testFetcher } from './fixtures/fetchStub';
+import { result } from './fixtures/clients';
 import { TEST_MANIFEST } from './fixtures/manifest';
 
 /** The product type as wow-generator writes it, with its exact numbers. */
@@ -187,7 +188,7 @@ describe('exact numbers through the clients (review R4-Q, Q-9)', () => {
   });
 
   it('sends a command body with its marked numbers unquoted', async () => {
-    const { requests } = stubFetch(() => raw('{"status":"succeeded"}'));
+    const { requests } = stubFetch(() => raw(JSON.stringify(result())));
     await new CommandClient(client(), {
       manifest: TEST_MANIFEST,
       textNumbers: {

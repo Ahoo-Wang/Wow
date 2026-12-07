@@ -152,20 +152,21 @@ export class ViewWrites {
             }
           }
           if (thrown.code === 'CONFLICT') {
-            const { instance } = await this.host.read(id, signal);
+            const current = await this.readAgain(id, signal);
             // The read remembered the version this content is at now (#6916).
             if (
+              current !== undefined &&
               place === 'system' &&
               !reversioned &&
-              instance.scope === 'system' &&
-              instance.revision === revision
+              current.instance.scope === 'system' &&
+              current.instance.revision === revision
             ) {
               reversioned = true;
               continue;
             }
             throw new ViewStoreError('CONFLICT', thrown.message, {
               ...thrown.held(),
-              instance,
+              ...(current === undefined ? {} : { instance: current.instance }),
             });
           }
           throw refusal(thrown);
@@ -232,6 +233,18 @@ export class ViewWrites {
         { instance },
       );
     return instance;
+  }
+
+  /** The view as it is now, or `undefined` when it cannot be read. */
+  private async readAgain(
+    id: string,
+    signal: AbortSignal | undefined,
+  ): Promise<{ place: Place; instance: ViewInstance } | undefined> {
+    try {
+      return await this.host.read(id, signal);
+    } catch {
+      return undefined;
+    }
   }
 }
 

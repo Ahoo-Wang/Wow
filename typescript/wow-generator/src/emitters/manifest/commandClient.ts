@@ -267,9 +267,12 @@ export function emitCommandClient(
     [manifest],
   );
   module.imports.add(WOW_CLIENT, [...new Set(client)].sort());
-  importTypes(module, outputDir, files, [
-    ...commands.map(command => command.bodyType),
-  ]);
+  importTypes(
+    module,
+    outputDir,
+    files,
+    commands.flatMap(command => command.bodyReferences),
+  );
   addStatement(
     module,
     `${doc([

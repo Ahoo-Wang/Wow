@@ -69,6 +69,8 @@ export interface CommandModel {
    * or `unknown` when its schema is unknown.
    */
   readonly bodyType: string;
+  /** The named types `bodyType` refers to (including through an inlined parameterized schema). */
+  readonly bodyReferences: readonly string[];
   /** The body may be left out: its schema requires nothing a caller sends. */
   readonly bodyOptional: boolean;
   /**
@@ -151,6 +153,8 @@ export interface AggregateModel {
   readonly idSource: string;
   readonly snapshot: boolean;
   readonly stateType: string;
+  /** The named types `stateType` refers to (including through an inlined parameterized schema). */
+  readonly stateReferences: readonly string[];
   readonly stateFields: readonly string[];
   readonly commands: readonly CommandModel[];
   readonly events: readonly {
@@ -169,6 +173,8 @@ export interface AggregateModel {
     readonly formerWireNames: readonly string[];
     readonly revision: number;
     readonly type: string;
+    /** The named types `type` refers to (including through an inlined parameterized schema). */
+    readonly references: readonly string[];
   }[];
   readonly lifecycle: readonly LifecycleModel[];
   /**

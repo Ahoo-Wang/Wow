@@ -52,7 +52,9 @@ function write(): WriteOptions {
  * write of them on, and that write's result rewritten by `answer` when
  * given. Answers the paths the store asked for, in order.
  */
-function readBackRefused(answer?: (response: Response) => Response) {
+function readBackRefused(
+  answer?: (response: Response) => Response | Promise<Response>,
+) {
   const fake = installFake();
   const real = fake.fetch;
   const paths: string[] = [];
@@ -97,12 +99,12 @@ describe('WowViewStore.setPreferences, when the read after its write fails', () 
   });
 
   it('answers a write that landed without its version at the version it expected moved on', async () => {
-    const { paths } = readBackRefused(
-      () =>
-        new Response('{"status":"succeeded"}', {
-          headers: { 'Content-Type': 'application/json' },
-        }),
-    );
+    const { paths } = readBackRefused(async response => {
+      const body = (await response.json()) as Record<string, unknown>;
+      return new Response(JSON.stringify({ ...body, version: null }), {
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
 
     const answered = await storeOf().setPreferences(
       'orders',

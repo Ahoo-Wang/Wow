@@ -295,6 +295,20 @@ describe('exact JSON (review R4-Q, Q-9)', () => {
     expect(parseJson('9007199254740993')).toBe(9007199254740992);
   });
 
+  it('reads positional array marks exactly, matching stringifyJson and resolved captures', () => {
+    const marks: TextNumbers = { '0': true, '2': { amount: true } };
+    const text = '[9007199254740993, 42, {"amount": 19.50, "count": 2}]';
+    const parsed = parseJson(text, marks);
+    expect(parsed).toStrictEqual([
+      '9007199254740993',
+      42,
+      { amount: '19.50', count: 2 },
+    ]);
+    expect(stringifyJson(parsed, marks)).toBe(
+      '[9007199254740993,42,{"amount":19.50,"count":2}]',
+    );
+  });
+
   it('reads a large paged list within a few times JSON.parse', () => {
     const page = JSON.stringify({
       total: 10_000,

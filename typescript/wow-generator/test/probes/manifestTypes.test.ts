@@ -392,6 +392,86 @@ describe('Manifest types a plain type cannot be', () => {
       'query?: { readonly status?: Status; }',
     );
   });
+
+  it('imports named types referenced by inlined parameterized command, event, and state schemas', async () => {
+    const { read, logger } = await generateCompiling(
+      manifest(
+        {
+          state: { schema: schema('a.StateBox(a.Item)') },
+          commands: [
+            {
+              name: 'AddBatch',
+              schema: schema('a.BatchCommand(a.LineItem)'),
+              routes: [{ method: 'POST', path: '/probe/thing/{id}/batch' }],
+            },
+          ],
+          events: [
+            {
+              name: 'BatchAdded',
+              schema: schema('a.BatchEvent(a.Item)'),
+            },
+          ],
+        },
+        {
+          'a.Item': {
+            type: 'object',
+            required: ['sku'],
+            properties: { sku: { type: 'string' } },
+          },
+          'a.LineItem': {
+            type: 'object',
+            required: ['sku', 'computedTotal'],
+            properties: {
+              sku: { type: 'string' },
+              computedTotal: { type: 'integer', readOnly: true },
+            },
+          },
+          'a.StateBox(a.Item)': {
+            type: 'object',
+            required: ['items'],
+            properties: {
+              items: { type: 'array', items: { $ref: schema('a.Item') } },
+            },
+          },
+          'a.BatchCommand(a.LineItem)': {
+            type: 'object',
+            required: ['lines'],
+            properties: {
+              lines: { type: 'array', items: { $ref: schema('a.LineItem') } },
+            },
+          },
+          'a.BatchEvent(a.Item)': {
+            type: 'object',
+            required: ['added'],
+            properties: {
+              added: { type: 'array', items: { $ref: schema('a.Item') } },
+            },
+          },
+        },
+      ),
+      `import { ThingCommandClient, ThingStateClient, type ThingEvent } from './out/index.js';
+       const commands = new ThingCommandClient();
+       void commands.addBatch('t1', { lines: [{ sku: 'A1' }] });
+       const states = new ThingStateClient();
+       void states.get('t1').then(s => s.state.items[0]?.sku);
+       const event: ThingEvent = {
+         name: 'probe.thing.BatchAdded',
+         revision: 1,
+         body: { added: [{ sku: 'A1' }] },
+       };
+       void event;`,
+    );
+    expect(logger.warnings).toEqual([]);
+    expect(read('probe/thing/commandClient.ts')).toContain(
+      "import type { LineItemInput } from '../types.js';",
+    );
+    expect(read('probe/thing/queryClient.ts')).toContain(
+      "import type { Item } from '../types.js';",
+    );
+    expect(read('probe/thing/aggregate.ts')).toContain(
+      "import type { Item } from '../types.js';",
+    );
+  });
 });
 
 describe('a Manifest of a malformed shape', () => {

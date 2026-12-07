@@ -468,6 +468,33 @@ describe('the V10 WowViewStore', () => {
         instance: { id: made.id, scope: 'shared' },
       });
     });
+
+    it('still fails as CONFLICT without instance when the follow-up read after a version conflict fails', async () => {
+      const fake = installFake();
+      const mine = storeOf();
+      const made = await personal(mine);
+      await storeOf().rename(made.id, 'Other', made.revision, write());
+      const real = fake.fetch;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const method = (init?.method ?? 'GET').toUpperCase();
+          if (method === 'GET') {
+            return problem(503, undefined, 'The view cannot be read now.');
+          }
+          return real(input, init);
+        }),
+      );
+
+      const failure = await mine
+        .rename(made.id, 'Mine', made.revision, write())
+        .catch((error: unknown) => error);
+      expect(failure).toMatchObject({
+        name: 'ViewStoreError',
+        code: 'CONFLICT',
+        instance: undefined,
+      });
+    });
   });
 
   describe('the answer of a landed write', () => {
@@ -498,12 +525,10 @@ describe('the V10 WowViewStore', () => {
         vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
           const response = await real(input, init);
           if (!String(input).endsWith('/rename-view')) return response;
-          return new Response(
-            JSON.stringify({ status: 'succeeded', ref: { id: made.id } }),
-            {
-              headers: { 'Content-Type': 'application/json' },
-            },
-          );
+          const body = (await response.json()) as Record<string, unknown>;
+          return new Response(JSON.stringify({ ...body, version: null }), {
+            headers: { 'Content-Type': 'application/json' },
+          });
         }),
       );
       const renamed = await store.rename(
@@ -589,11 +614,11 @@ describe('the V10 WowViewStore', () => {
         'fetch',
         vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
           const response = await real(input, init);
-          return String(input).endsWith('/set-view-preferences')
-            ? new Response('{"status":"succeeded"}', {
-                headers: { 'Content-Type': 'application/json' },
-              })
-            : response;
+          if (!String(input).endsWith('/set-view-preferences')) return response;
+          const body = (await response.json()) as Record<string, unknown>;
+          return new Response(JSON.stringify({ ...body, version: null }), {
+            headers: { 'Content-Type': 'application/json' },
+          });
         }),
       );
       expect(

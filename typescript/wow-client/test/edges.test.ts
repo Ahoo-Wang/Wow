@@ -28,6 +28,7 @@ import {
   stubFetch,
   testFetcher,
 } from './fixtures/fetchStub';
+import { result } from './fixtures/clients';
 import { TEST_MANIFEST } from './fixtures/manifest';
 
 const PRODUCT = { context: 'eshop-catalog', name: 'product' };
@@ -39,7 +40,7 @@ afterEach(() => {
 
 describe('client edges', () => {
   it('goes through the default fetcher and passes the signal', async () => {
-    const { requests } = stubFetch(() => jsonResponse({ status: 'succeeded' }));
+    const { requests } = stubFetch(() => jsonResponse(result()));
     const controller = new AbortController();
     await new CommandClient({}, { manifest: TEST_MANIFEST }).wait({
       command: 'c.a.X',

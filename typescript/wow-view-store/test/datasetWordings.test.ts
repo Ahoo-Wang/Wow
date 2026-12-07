@@ -163,8 +163,9 @@ describe('the V10 WowDatasetWordings', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        await real(input, init);
-        return new Response('{"status":"succeeded"}', {
+        const response = await real(input, init);
+        const body = (await response.json()) as Record<string, unknown>;
+        return new Response(JSON.stringify({ ...body, version: null }), {
           headers: { 'Content-Type': 'application/json' },
         });
       }),

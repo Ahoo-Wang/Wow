@@ -442,5 +442,33 @@ describe('a command stream', () => {
       expect(of('text/plain')).toBe(false);
       expect(of(undefined)).toBe(false);
     });
+
+    it('clears the bound and rejects as wow.command.unknown when a 2xx text/event-stream has no body', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        stubFetch(
+          () =>
+            new Response(null, {
+              status: 204,
+              headers: { 'Content-Type': 'text/event-stream' },
+            }),
+        );
+        const failure = await new CommandClient(client(), {
+          manifest: TEST_MANIFEST,
+        })
+          .stream({ command: 'c.a.X', aggregateId: '1', requestId: 'req-204' })
+          .catch((error: unknown) => error);
+        expect(failure).toBeInstanceOf(WowProblemError);
+        expect(failure).toMatchObject({
+          code: 'wow.command.unknown',
+          status: 503,
+          retry: 'same-request',
+        });
+        expect(requestIdOf(failure)).toBe('req-204');
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

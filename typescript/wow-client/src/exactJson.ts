@@ -277,7 +277,7 @@ class Parser {
     }
     for (;;) {
       if (array) {
-        items.push(this.value(child(marks, '*'), capture));
+        items.push(this.value(child(marks, String(items.length)), capture));
       } else {
         if (this.text.charCodeAt(this.at) !== Code.QUOTE) this.fail();
         const key = this.string();

@@ -127,11 +127,21 @@ export function commandResults<R>(
 ): CommandResultStream<R> {
   if (!isEventStream(answer.response))
     return wholeResult<R>(answer, requestId, bound);
-  const reader = eventsOf(
-    answer,
-    event => event !== END_EVENT,
-    event => event === END_EVENT || isStage(event),
-  );
+  let reader: ReadableStreamDefaultReader<JsonServerSentEvent<unknown>>;
+  try {
+    reader = eventsOf(
+      answer,
+      event => event !== END_EVENT,
+      event => event === END_EVENT || isStage(event),
+    );
+  } catch (error) {
+    bound.clear();
+    throw unknownOutcome(
+      "The command's event stream has no readable body: whether it committed is unknown.",
+      requestId,
+      error,
+    );
+  }
   /** The next result or `end`, past the events a newer server added. */
   async function read(): Promise<
     ReadableStreamReadResult<JsonServerSentEvent<unknown>>
@@ -307,7 +317,7 @@ async function textOf(
  * (`CommandResult`'s parameters without a default), so that a gateway's own
  * JSON (`{"status":"success","data":…}`) is no result here either.
  */
-function isResultShaped(data: unknown): boolean {
+export function isResultShaped(data: unknown): boolean {
   if (!isObject(data)) return false;
   const result = data as Record<string, unknown>;
   return (

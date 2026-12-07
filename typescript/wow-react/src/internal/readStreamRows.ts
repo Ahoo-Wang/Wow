@@ -74,9 +74,12 @@ export async function readStreamRows<R>(
       // The stream had already failed; that failure is the one reported.
     });
   };
-  if (signal.aborted) cancel();
-  else signal.addEventListener('abort', cancel, { once: true });
-  reading(flush);
+  if (signal.aborted) {
+    cancel();
+  } else {
+    signal.addEventListener('abort', cancel, { once: true });
+    reading(flush);
+  }
   try {
     for (;;) {
       const { done, value } = await reader.read();

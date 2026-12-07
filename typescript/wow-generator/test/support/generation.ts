@@ -234,6 +234,29 @@ export const NODE_NEXT_OPTIONS: ts.CompilerOptions = {
   moduleResolution: ts.ModuleResolutionKind.NodeNext,
 };
 
+/** A minimal valid CommandResult JSON payload for fake fetch answers in generated-client tests. */
+export const COMMAND_RESULT_JSON = JSON.stringify({
+  format: 1,
+  commandId: 'c1',
+  requestId: 'r1',
+  correlationId: 'c1',
+  ref: { type: { context: 'probe', name: 'thing' }, tenantId: 't', id: '1' },
+  hop: { stage: 'committed' },
+  function: {
+    kind: 'command',
+    context: 'probe',
+    processor: 'thing',
+    name: 'Command',
+  },
+  status: 'succeeded',
+  version: 1,
+  duplicate: false,
+  error: null,
+  results: {},
+  derived: [],
+  signalTime: 0,
+});
+
 /**
  * Runs generated code: transpiles every `.ts` file of a directory beside
  * itself, then runs an ES module script there with Node. Requests go to a
@@ -273,8 +296,8 @@ globalThis.fetch = async (url, init) => {
     headers: Object.fromEntries(new Headers(init?.headers).entries()),
     body: init?.body ?? null,
   });
-  // A command's result names its status; a query reads what it needs.
-  return new Response('{"status":"succeeded"}', { headers: { 'Content-Type': 'application/json' } });
+  // A command's result carries the CommandResult wire shape; a query reads what it needs.
+  return new Response(${JSON.stringify(COMMAND_RESULT_JSON)}, { headers: { 'Content-Type': 'application/json' } });
 };
 ${script}
 `,

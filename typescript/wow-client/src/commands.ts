@@ -46,7 +46,11 @@ import {
   rememberRequestId,
   WowProblemError,
 } from './problem.js';
-import { commandResults, type CommandResultStream } from './streams.js';
+import {
+  commandResults,
+  type CommandResultStream,
+  isResultShaped,
+} from './streams.js';
 import { formatWaitPlan, formatWaitTimeout, WaitPlan } from './wait.js';
 
 /**
@@ -518,9 +522,9 @@ export class CommandClient {
         throw error;
       }
       const { answer, bound } = sent;
-      let result: CommandResult<R>;
+      let result: unknown;
       try {
-        result = await answer.json<CommandResult<R>>();
+        result = await answer.json<unknown>();
       } catch (error) {
         // Past the head: the command was taken, and its answer is lost.
         if (bound.abandoned) throw error;
@@ -534,7 +538,13 @@ export class CommandClient {
       } finally {
         bound.clear();
       }
-      return settled(result);
+      if (!isResultShaped(result)) {
+        throw unknownOutcome(
+          "The command's answer is no result: whether it committed is unknown.",
+          requestId,
+        );
+      }
+      return settled(result as CommandResult<R>);
     });
   }
 
