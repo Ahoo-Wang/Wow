@@ -149,22 +149,23 @@ class InMemorySnapshotStore : SnapshotStore, SnapshotRebuildStore {
     private companion object {
         /** By tenant, then aggregate id, each by code point, as a database's binary collation orders them. */
         val KEY_ORDER: Comparator<AggregateRef> = Comparator { left, right ->
-            codePoints(left.tenantId, right.tenantId).takeIf { it != 0 } ?: codePoints(left.id, right.id)
-        }
-
-        fun codePoints(left: String, right: String): Int {
-            var i = 0
-            var j = 0
-            while (i < left.length && j < right.length) {
-                val a = left.codePointAt(i)
-                val b = right.codePointAt(j)
-                if (a != b) {
-                    return a.compareTo(b)
-                }
-                i += Character.charCount(a)
-                j += Character.charCount(b)
-            }
-            return (left.length - i).compareTo(right.length - j)
+            compareCodePoints(left.tenantId, right.tenantId).takeIf { it != 0 } ?: compareCodePoints(left.id, right.id)
         }
     }
+}
+
+/** Compares [left] and [right] by Unicode code point, matching binary/UTF-8 store collation (#7893). */
+internal fun compareCodePoints(left: String, right: String): Int {
+    var i = 0
+    var j = 0
+    while (i < left.length && j < right.length) {
+        val a = left.codePointAt(i)
+        val b = right.codePointAt(j)
+        if (a != b) {
+            return a.compareTo(b)
+        }
+        i += Character.charCount(a)
+        j += Character.charCount(b)
+    }
+    return (left.length - i).compareTo(right.length - j)
 }
