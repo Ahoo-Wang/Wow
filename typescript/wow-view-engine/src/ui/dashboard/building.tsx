@@ -11,7 +11,14 @@
  * limitations under the License.
  */
 
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { isOwnedPanel } from '../../dashboard/index.js';
 import type {
   FieldOption,
@@ -83,6 +90,50 @@ function opener(): HTMLElement | null {
 }
 
 /**
+ * Which board dialog is open, its keyboard return target, and whether an
+ * in-flight save belongs to the current board and opening (#8178). Switching
+ * to another board clears the dialog on the same render frame so it never
+ * reappears over — or mutates — the next board.
+ */
+function useBoardDialog(board: DashboardRuntime | null) {
+  const [open, setOpen] = useState<Open | null>(null);
+  const [forBoard, setForBoard] = useState(board);
+  const switched = forBoard !== board;
+  const active = switched ? null : open;
+  if (switched) {
+    setForBoard(board);
+    setOpen(null);
+  }
+  // Where the keyboard goes as a dialog closes: the control that asked,
+  // noted as it asks. Read through one stable function — the dialog's focus
+  // manager re-arms whenever `finalFocus` is a new function, and hands the
+  // keyboard back on the way, which would take it out of an open dialog.
+  const back = useRef<HTMLElement | null>(null);
+  const current = useRef<{
+    board: DashboardRuntime | null;
+    open: Open | null;
+  }>({ board, open: active });
+  useEffect(() => {
+    current.current = { board, open: active };
+  }, [board, active]);
+  useEffect(() => {
+    back.current = null;
+  }, [board]);
+  const finalFocus = useCallback(
+    () => (back.current?.isConnected ? back.current : true),
+    [],
+  );
+  const ask = useCallback((next: Open) => {
+    back.current = opener();
+    setOpen(next);
+  }, []);
+  const clear = useCallback(() => setOpen(null), []);
+  const staleFor = (opened: Open | null) => () =>
+    current.current.board !== board || current.current.open !== opened;
+  return { active, switched, ask, clear, finalFocus, staleFor };
+}
+
+/**
  * The board's extensions (`DashboardEditExtensions`) as the default
  * workbench fills them: 「新建分析」 opens the dialog a board-owned analysis
  * is made in, 「改这里的展示」 the visualization panel for one panel's look,
@@ -108,26 +159,15 @@ export function useDashboardExtensions({
   extensions: DashboardEditExtensions;
   dialogs: ReactNode;
 } {
-  const [open, setOpen] = useState<Open | null>(null);
+  const { active, switched, ask, clear, finalFocus, staleFor } =
+    useBoardDialog(board);
   const { saving, setSaving, holding, sent, heldLine } = useHeldCreate(
     engine,
     messages,
-    open,
-    () => setOpen(null),
+    active,
+    clear,
   );
-  // Where the keyboard goes as a dialog closes: the control that asked,
-  // noted as it asks. Read through one stable function — the dialog's focus
-  // manager re-arms whenever `finalFocus` is a new function, and hands the
-  // keyboard back on the way, which would take it out of an open dialog.
-  const back = useRef<HTMLElement | null>(null);
-  const finalFocus = useCallback(
-    () => (back.current?.isConnected ? back.current : true),
-    [],
-  );
-  const ask = useCallback((next: Open) => {
-    back.current = opener();
-    setOpen(next);
-  }, []);
+  if (switched) setSaving({ pending: false, error: null });
   const names = panelNames(dashboard.panels, messages);
   const panelOf = (panelId: string | undefined) =>
     dashboard.panels.find(panel => panel.id === panelId) ?? null;
@@ -173,14 +213,14 @@ export function useDashboardExtensions({
   );
 
   const add = (analysis: NewAnalysis): boolean => {
-    if (!board || open?.kind !== 'new') return false;
+    if (!board || active?.kind !== 'new') return false;
     const id = board.addPanel(
       {
         kind: 'view',
         title: analysis.title,
         owned: { definitionId: analysis.definitionId, config: analysis.config },
       },
-      open.spot,
+      active.spot,
     );
     if (id === null) return false;
     say(
@@ -193,10 +233,10 @@ export function useDashboardExtensions({
 
   // Refused while a save dialog holds an `unknown` it would strand (#8104).
   const close = (next: boolean) => {
-    if (!next && !holding) setOpen(null);
+    if (!next && !holding) clear();
   };
-  const looked = open?.kind === 'look' ? panelOf(open.panelId) : null;
-  const promoted = open?.kind === 'promote' ? panelOf(open.panelId) : null;
+  const looked = active?.kind === 'look' ? panelOf(active.panelId) : null;
+  const promoted = active?.kind === 'promote' ? panelOf(active.panelId) : null;
   const owned =
     promoted?.panel.kind === 'view' && isOwnedPanel(promoted.panel)
       ? promoted.panel.owned
@@ -209,7 +249,7 @@ export function useDashboardExtensions({
   // panels may show system views alone.
   const can = permissions ? withSystem(permissions) : NO_AUDIENCE;
   // The saved view a shared board's panel stands on, while it is copied.
-  const sharing = open?.kind === 'share' ? open : null;
+  const sharing = active?.kind === 'share' ? active : null;
   // A system board's copy is a system view (D81).
   const toSystem = board?.getSnapshot().scope === 'system';
   const source = sharing?.view ?? null;
@@ -225,7 +265,7 @@ export function useDashboardExtensions({
     <>
       <NewAnalysisDialog
         engine={engine}
-        open={open?.kind === 'new'}
+        open={active?.kind === 'new'}
         onOpenChange={close}
         onAdd={add}
         optionsFor={optionsFor}
@@ -270,6 +310,7 @@ export function useDashboardExtensions({
                 engine.saveOwnedView(board, promoted.id, { title, scope }),
               saved: () =>
                 say(messages.label('label.panel.save-owned.saved', { title })),
+              stale: staleFor(active),
             });
           },
         }}
@@ -311,6 +352,7 @@ export function useDashboardExtensions({
                     { title },
                   ),
                 ),
+              stale: staleFor(active),
             });
           },
         }}
@@ -324,20 +366,28 @@ export function useDashboardExtensions({
  * One save from a dialog: pending while it runs, `saved` told once it
  * landed, and the error it ended in kept for the dialog to say, answered
  * as `null`. What the write came to in the engine, where it went out, is
- * handed to `sent`.
+ * handed to `sent`. If `stale()` holds by the time the promise settles (the
+ * board switched away or a different dialog opened), UI state and the
+ * announcer are left untouched (#8178).
  */
 async function saveWith<T>(
   setSaving: (saving: Saving) => void,
   sent: (saved: () => void) => (state: WriteState) => void,
-  { save, saved }: { save(): Promise<T>; saved(): void },
+  {
+    save,
+    saved,
+    stale,
+  }: { save(): Promise<T>; saved(): void; stale(): boolean },
 ): Promise<T | null> {
   setSaving({ pending: true, error: null });
   try {
     const instance = await save();
+    if (stale()) return null;
     setSaving({ pending: false, error: null });
     saved();
     return instance;
   } catch (error) {
+    if (stale()) return null;
     if (isViewWriteError(error)) sent(saved)(error.state);
     setSaving({ pending: false, error: toIssue(error, SAVE_FAILED) });
     return null;
