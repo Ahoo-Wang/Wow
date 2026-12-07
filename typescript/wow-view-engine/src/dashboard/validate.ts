@@ -42,7 +42,12 @@ import {
   isPlainObject,
 } from '../filter/index.js';
 import { validatePanelClick } from './click.js';
-import { defaultFilters, panelFilterTree } from './filters.js';
+import {
+  defaultFilters,
+  panelFilterTree,
+  wiredFieldGrain,
+  type PanelFieldsOf,
+} from './filters.js';
 import { boardCondition, mergeGlobalFilter } from './merge.js';
 import {
   validateFilterFields,
@@ -141,11 +146,15 @@ export function validateDashboard(
   // than a `TypeError`'s.
   const skeleton = validateSkeleton(config);
   if (skeleton.length > 0) return skeleton;
-  const fields = config.fields as readonly FieldDefinition[];
+  const panelFieldsOf: PanelFieldsOf = panel =>
+    panelView(panel, ['panels'], refs, options.lookup).view?.fields;
+  const fields = config.fields.map(field =>
+    wiredFieldGrain(config, field, panelFieldsOf),
+  );
   const issues = validateViewConfigBase(config, limits);
 
   issues.push(...validateFixed(config, fields, kinds, limits));
-  issues.push(...validateFilterFields(config, kinds, limits));
+  issues.push(...validateFilterFields(config, kinds, limits, panelFieldsOf));
   issues.push(...validateTimeGrouping(config));
   issues.push(...validateWidth(config));
 

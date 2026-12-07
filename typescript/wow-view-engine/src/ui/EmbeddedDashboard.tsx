@@ -296,14 +296,20 @@ function EmbeddedBoard({
   // on screen, worked out here rather than kept from the command: the same
   // question, the same answer, whenever either side moves.
   const applied = state?.applied;
+  const panels = state?.panels;
   const refused = useMemo(() => {
     const held = JSON.parse(heldKey) as HeldFilters | null;
     if (!held || !applied) return NO_ISSUES;
     const values = Object.fromEntries(
       Object.entries(held.values).filter(([, value]) => value !== null),
     ) as DashboardFilters['values'];
-    return admitFilters(applied, { values }, runtime.kinds).refused;
-  }, [applied, heldKey, runtime]);
+    const ready = new Set(panels?.map(entry => entry.id));
+    return admitFilters(applied, { values }, runtime.kinds, panel =>
+      ready.has(panel.id)
+        ? runtime.panelRuntime(panel.id)?.definition.fields
+        : undefined,
+    ).refused;
+  }, [applied, heldKey, panels, runtime]);
   // What the board refused of the address it opened on, the reader's part
   // alone: a refusal of what the page holds is said above, as the page's.
   const addressRefused = useMemo(() => {

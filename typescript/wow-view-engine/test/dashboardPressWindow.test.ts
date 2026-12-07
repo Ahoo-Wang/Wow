@@ -23,17 +23,20 @@
 import {
   AggregationDateUnit,
   AggregationGroupType,
+  TimeUnit,
 } from '@ahoo-wang/wow-client/dsl';
 import { describe, expect, it, vi } from 'vitest';
 import {
   MemoryViewStore,
   ViewEngine,
+  builtinFieldKindRegistry,
   type AggregationDateUnitName,
   type DashboardViewConfig,
   type DataViewDefinition,
   type FilterValue,
   type ViewInstance,
 } from '../src/index.js';
+import { validateDashboard } from '../src/dashboard/validate.js';
 import { DashboardViewRuntime } from '../src/runtime/dashboardRuntime.js';
 import {
   analysisConfig,
@@ -387,5 +390,212 @@ describe('a held window on a panel field kept as days (#8060)', () => {
       runtime.pressed('due-trend', { dueDate: Date.UTC(2026, 0, 10, 15) }),
     ).toBe(false);
     runtime.dispose();
+  });
+
+  it('validates a board date window at the finest grain among wired panel fields (#8060)', async () => {
+    const base = ordersDefinition();
+    const def: DataViewDefinition = {
+      ...base,
+      fields: [
+        ...base.fields,
+        {
+          name: 'dueDate',
+          label: 'Due',
+          kind: 'date',
+          temporal: { type: 'date' },
+        },
+        {
+          name: 'settledAt',
+          label: 'Settled',
+          kind: 'datetime',
+          temporal: { type: 'epoch', timeUnit: TimeUnit.SECONDS },
+        },
+      ],
+      analysis: {
+        count: true,
+        fields: [
+          ...(base.analysis?.fields ?? []),
+          {
+            field: 'dueDate',
+            groups: [AggregationGroupType.DATE_HISTOGRAM],
+            functions: [],
+            dateUnits: [AggregationDateUnit.DAY],
+          },
+        ],
+      },
+    };
+    const dayView: ViewInstance = {
+      id: 'due-trend',
+      definitionId: 'orders',
+      title: 'Due trend',
+      scope: 'shared',
+      revision: '1',
+      config: analysisConfig({
+        groups: [
+          {
+            alias: 'dueDate',
+            field: 'dueDate',
+            type: AggregationGroupType.DATE_HISTOGRAM,
+            unit: DAY,
+          },
+        ],
+        chart: {
+          type: 'bar',
+          cartesian: { x: 'dueDate', series: [{ metric: 'orders' }] },
+        },
+      }),
+    };
+    const sameDayReversed: FilterValue = {
+      type: 'absolute',
+      from: '2026-01-01T08:00',
+      to: '2026-01-01T07:00',
+    };
+    const nextDayReversed: FilterValue = {
+      type: 'absolute',
+      from: '2026-01-02T07:00',
+      to: '2026-01-01T08:00',
+    };
+    const sameSecondReversed: FilterValue = {
+      type: 'absolute',
+      from: '2026-01-01T08:00:00.900Z',
+      to: '2026-01-01T08:00:00.100Z',
+    };
+
+    const openBoard = async (config: DashboardViewConfig) => {
+      const source = testSource({
+        aggregate: vi.fn(() => Promise.resolve([])),
+      });
+      const store = new MemoryViewStore({ instances: [dayView] });
+      const engine = new ViewEngine({
+        resources: resourcesOf([def, overviewDefinition()], () => source),
+        store,
+        environment: { ...testEnvironment().environment, timeZone: TOKYO },
+      });
+      const saved = await store.create(
+        {
+          definitionId: 'overview',
+          title: 'Board',
+          scope: 'shared',
+          config,
+        },
+        { requestId: `board-${Math.random()}` },
+      );
+      const runtime = await engine.open(saved.id);
+      await nextTask();
+      if (!(runtime instanceof DashboardViewRuntime))
+        throw new Error('expected a dashboard');
+      return runtime;
+    };
+
+    // 1. All wired panel fields kept as days -> day grain (admits same-day
+    //    times, refuses inverted days), both in setFilters and default config.
+    const dayOnlyConfig = dashboardConfig({
+      fields: [
+        { name: 'due', label: 'Due', kind: 'date', default: sameDayReversed },
+      ],
+      panels: [
+        {
+          id: 'p-day',
+          kind: 'view',
+          instanceId: 'due-trend',
+          bindings: [{ dashboardField: 'due', panelField: 'dueDate' }],
+          layout: { x: 0, y: 0, w: 8, h: 4 },
+        },
+      ],
+    });
+    const refs = new Map([
+      ['due-trend', { instance: dayView, definition: def, fields: def.fields }],
+    ]);
+    expect(
+      validateDashboard(dayOnlyConfig, 'shared', refs, builtinFieldKindRegistry)
+        .filter(found => found.severity === 'error')
+        .map(found => found.code),
+    ).toEqual([]);
+
+    const dayRuntime = await openBoard(dayOnlyConfig);
+    expect(dayRuntime.setFilters({ values: { due: sameDayReversed } })).toEqual(
+      [],
+    );
+    expect(
+      dayRuntime
+        .setFilters({ values: { due: nextDayReversed } })
+        .map(found => found.code),
+    ).toEqual(['filter.value.inverted-range']);
+    dayRuntime.dispose();
+
+    // 2. Mixed date + instant panel fields -> finest grain is instant.
+    const mixedRuntime = await openBoard(
+      dashboardConfig({
+        fields: [{ name: 'due', label: 'Due', kind: 'date' }],
+        panels: [
+          {
+            id: 'p-day',
+            kind: 'view',
+            instanceId: 'due-trend',
+            bindings: [{ dashboardField: 'due', panelField: 'dueDate' }],
+            layout: { x: 0, y: 0, w: 6, h: 4 },
+          },
+          {
+            id: 'p-instant',
+            kind: 'view',
+            instanceId: 'due-trend',
+            bindings: [{ dashboardField: 'due', panelField: 'createdAt' }],
+            layout: { x: 6, y: 0, w: 6, h: 4 },
+          },
+        ],
+      }),
+    );
+    expect(
+      mixedRuntime
+        .setFilters({ values: { due: sameDayReversed } })
+        .map(found => found.code),
+    ).toEqual(['filter.value.inverted-range']);
+    mixedRuntime.dispose();
+
+    // 3. Mixed date + epoch-seconds panel fields -> finest grain is second.
+    const secondsRuntime = await openBoard(
+      dashboardConfig({
+        fields: [{ name: 'due', label: 'Due', kind: 'datetime' }],
+        panels: [
+          {
+            id: 'p-day',
+            kind: 'view',
+            instanceId: 'due-trend',
+            bindings: [{ dashboardField: 'due', panelField: 'dueDate' }],
+            layout: { x: 0, y: 0, w: 6, h: 4 },
+          },
+          {
+            id: 'p-sec',
+            kind: 'view',
+            instanceId: 'due-trend',
+            bindings: [{ dashboardField: 'due', panelField: 'settledAt' }],
+            layout: { x: 6, y: 0, w: 6, h: 4 },
+          },
+        ],
+      }),
+    );
+    expect(
+      secondsRuntime.setFilters({ values: { due: sameSecondReversed } }),
+    ).toEqual([]);
+    expect(
+      secondsRuntime
+        .setFilters({ values: { due: sameDayReversed } })
+        .map(found => found.code),
+    ).toEqual(['filter.value.inverted-range']);
+    secondsRuntime.dispose();
+
+    // 4. Unwired board date filter -> instant grain.
+    const unwiredRuntime = await openBoard(
+      dashboardConfig({
+        fields: [{ name: 'due', label: 'Due', kind: 'date' }],
+        panels: [],
+      }),
+    );
+    expect(
+      unwiredRuntime
+        .setFilters({ values: { due: sameDayReversed } })
+        .map(found => found.code),
+    ).toEqual(['filter.value.inverted-range']);
+    unwiredRuntime.dispose();
   });
 });

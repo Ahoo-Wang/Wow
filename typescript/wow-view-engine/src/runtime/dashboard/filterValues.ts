@@ -153,7 +153,12 @@ export class FilterValues {
       const unit = held?.unit ?? defaults.unit;
       if (unit !== undefined) wanted.unit = unit;
     }
-    const { filters, refused } = admitFilters(applied, wanted, this.host.kinds);
+    const { filters, refused } = admitFilters(
+      applied,
+      wanted,
+      this.host.kinds,
+      this.fieldsOf,
+    );
     if (!dequal(filters, current)) this.commit(filters);
     return { refused, moved };
   }
@@ -212,6 +217,7 @@ export class FilterValues {
       this.host.applied(),
       wanted,
       this.host.kinds,
+      this.fieldsOf,
     );
     if (refused.length > 0) return refused;
     if (!dequal(filters, this.host.current())) this.commit(filters);
@@ -230,6 +236,7 @@ export class FilterValues {
       this.host.applied(),
       wanted,
       this.host.kinds,
+      this.fieldsOf,
     );
     if (!dequal(filters, this.host.current())) this.commit(filters);
     return refused;
@@ -252,9 +259,17 @@ export class FilterValues {
    */
   on(config: DashboardViewConfig): DashboardFilters {
     const current = this.host.current();
-    const { filters } = admitFilters(config, current, this.host.kinds);
+    const { filters } = admitFilters(
+      config,
+      current,
+      this.host.kinds,
+      this.fieldsOf,
+    );
     return dequal(filters, current) ? current : filters;
   }
+
+  private readonly fieldsOf = (panel: DataPanelSource) =>
+    this.host.viewOf(panel)?.definition.fields;
 
   /**
    * Asks the names of the ids the board's filters and its fixed scope hold
