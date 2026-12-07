@@ -14,6 +14,7 @@
 package me.ahoo.wow.kafka
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.config.shownAddress
 import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.consumer.ConsumerConfig
 import org.apache.kafka.clients.producer.ProducerConfig
@@ -97,8 +98,8 @@ class KafkaOptions(
     override fun hashCode(): Int = valueFields().hashCode()
 
     override fun toString(): String =
-        "KafkaOptions(bootstrapServers=$bootstrapServers, properties=${properties.keys}, pollTimeout=$pollTimeout, " +
-            "metadataMaxAge=$metadataMaxAge)"
+        "KafkaOptions(bootstrapServers=${shownAddress(bootstrapServers) ?: "(not shown)"}, " +
+            "properties=${properties.keys}, pollTimeout=$pollTimeout, metadataMaxAge=$metadataMaxAge)"
 
     private fun valueFields(): List<Any?> = listOf(bootstrapServers, properties, pollTimeout, metadataMaxAge)
 
