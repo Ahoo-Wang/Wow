@@ -220,6 +220,80 @@ class ScheduledCommandAuditTest {
             }
         }
 
+    @Test
+    fun `a revealing read over a schedule of another context's command masks its DISPLAY fields and audits them as masked (#7830)`(): Unit =
+        runBlocking {
+            val crossMasks = crossContextMasks()
+            val peerSchedule = scheduleOf("notice", "letter", "Text")
+            val billingSchedule = scheduleOf("billing", "payment", "Charge")
+            val crossStreams = listOf(
+                stream("o-peer", placed, EventRecord(Schedules.SCHEDULE_SET, 1, peerSchedule)),
+                stream("o-bill", placed, EventRecord(Schedules.SCHEDULE_SET, 1, billingSchedule)),
+            )
+            val crossStorage = InMemoryEventQueryStorage({ crossStreams }).binding(type)
+            listOf("o-peer", "o-bill").forEach { id ->
+                val audits = Audits()
+                val gateway = EventQueryGateways.create(
+                    type,
+                    crossStorage.backend,
+                    schema,
+                    observer = audits,
+                    entryPolicy = QueryEntryPolicy(inProcessTimeout = null),
+                    masks = crossMasks,
+                )
+                val rows = gateway.list(ListQuery(AggregateIdFilter(id), limit = 10), revealing).toList()
+                val command = rows.single()["events"][1]["body"]["command"]
+                command["phone"].stringValue().assert().isNotEqualTo(PHONE)
+                command["pin"].stringValue().assert().isNotEqualTo(PIN)
+                val audit = audits.audited.single()
+                audit.revealedFields.assert().isEmpty()
+                audit.maskedFields.assert()
+                    .containsExactlyInAnyOrder("events.body.command.phone", "events.body.command.pin")
+            }
+            val traceAudits = Audits()
+            val traceBody = ReadFacade({ null }, crossMasks, traceAudits).observed(type, StateRead.TRACE, revealing) {
+                event(type, Schedules.SCHEDULE_SET, 1, WowJson.mapper.readTree(peerSchedule))
+            }
+            traceBody["command"]["phone"].stringValue().assert().isNotEqualTo(PHONE)
+            traceAudits.audited.single().revealedFields.assert().isEmpty()
+            traceAudits.audited.single().maskedFields.assert()
+                .containsExactlyInAnyOrder("events.body.command.phone", "events.body.command.pin")
+        }
+
+    private fun crossContextMasks(): PayloadMasks {
+        val peer = Manifest(
+            contexts = listOf(contextOf("notice", "letter", "Letter", "Text")),
+            defs = mapOf(
+                "Letter" to objectOf("id" to STRING),
+                "Text" to objectOf("phone" to sensitive("display"), "pin" to sensitive("confidential")),
+            ),
+        )
+        val multi = Manifest(
+            contexts = manifest.contexts + contextOf("billing", "payment", "Payment", "Charge"),
+            defs = manifest.defs + mapOf(
+                "Payment" to objectOf("id" to STRING),
+                "Charge" to objectOf("phone" to sensitive("display"), "pin" to sensitive("confidential")),
+            ),
+        )
+        return PayloadMasks(multi, peers = listOf(peer))
+    }
+
+    private fun contextOf(context: String, aggregate: String, state: String, command: String) = ContextManifest(
+        context,
+        aggregates = listOf(
+            AggregateManifest(
+                aggregate,
+                state = StateManifest(Manifest.schemaRef(state)),
+                commands = listOf(CommandManifest(command, schema = Manifest.schemaRef(command))),
+            ),
+        ),
+    )
+
+    private fun scheduleOf(context: String, aggregate: String, command: String): String =
+        """{"key":"k","rule":{"type":"after","millis":60000},""" +
+            """"target":{"context":"$context","aggregate":"$aggregate","tenantId":"t","id":"1"},""" +
+            """"commandType":"$context.$aggregate.$command","command":{"phone":"$PHONE","pin":"$PIN"}}"""
+
     private companion object {
         const val PHONE = "13812345678"
         const val PIN = "0000"
