@@ -80,10 +80,16 @@ export interface ShapeFacts {
   dated: boolean;
   /**
    * How many of the quantities may be added up across rows
-   * (`isAdditiveMetric`): a record count or a sum. A trend's headline and a
+   * (`isAdditiveMetric`): a record count or a sum. A pie's shares and a
    * funnel's stages are counted from these alone.
    */
   additive: number;
+  /**
+   * How many of the quantities read off sums (`readsOffSums`, D38): an
+   * additive metric, or a derived metric computed from additive metrics and
+   * constants alone. A metric card's trend headline reads from these (#7906).
+   */
+  trendable: number;
   /**
    * One dimension, and it names categories (`TERMS`) rather than cutting a
    * scale into buckets: only a category's values can be a funnel's stages.
@@ -250,8 +256,8 @@ export const CHART_FAMILIES: Readonly<Record<ChartFamily, ChartFamilyTraits>> =
       legend: false,
       labels: false,
       labelsByDefault: [],
-      unfit: ({ groups, dated, additive }) =>
-        groups === 0 || (dated && additive > 0)
+      unfit: ({ groups, dated, trendable }) =>
+        groups === 0 || (dated && trendable > 0)
           ? null
           : 'chart.fit.needs-no-dimension',
     },

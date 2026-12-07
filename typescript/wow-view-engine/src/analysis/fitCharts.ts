@@ -26,7 +26,7 @@ import { fiveNumberSets } from './boxplot.js';
 import { ohlcSets } from './candlestick.js';
 import { familyOf, type ChartUnfit, type ShapeFacts } from './chartFamilies.js';
 import { stageValues } from './chartOptions.js';
-import { isAdditiveMetric } from './additive.js';
+import { isAdditiveMetric, readsOffSums } from './additive.js';
 
 /**
  * Whether a chart type can draw the analysis as it stands, and why not when it
@@ -152,6 +152,8 @@ function shapeFacts(shape: ChartShape): ShapeFacts {
       : only && shape.chart
         ? namedStages(shape.chart)
         : undefined;
+  const byAlias = new Map(shape.metrics.map(metric => [metric.alias, metric]));
+  const metricOf = (alias: string) => byAlias.get(alias);
   return {
     groups,
     metrics: shape.metrics.length,
@@ -160,6 +162,8 @@ function shapeFacts(shape: ChartShape): ShapeFacts {
       groups === 1 &&
       shape.groups[0]?.type === AggregationGroupTypes.DATE_HISTOGRAM,
     additive: quantities.filter(isAdditiveMetric).length,
+    trendable: quantities.filter(metric => readsOffSums(metric, metricOf))
+      .length,
     categorical: only?.type === AggregationGroupTypes.TERMS,
     textless: rows.length > 0 && stages === 0,
     ...(stages === undefined ? {} : { stages }),

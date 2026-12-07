@@ -63,17 +63,27 @@ export function readsOffSums(
   );
 }
 
-/** Every metric a derived expression names, left to right. */
-function derivedOperands(expression: AnalysisDerivedExpression): string[] {
-  switch (expression.type) {
-    case DerivedExpressionTypes.METRIC_REF:
-      return [expression.metric];
-    case DerivedExpressionTypes.BINARY:
-      return [
-        ...derivedOperands(expression.left),
-        ...derivedOperands(expression.right),
-      ];
-    default:
-      return [];
+/**
+ * Every metric a derived expression names, left to right.
+ *
+ * Walked iteratively and guarded against malformed nodes because `fitCharts`
+ * and `chartUnfit` call `readsOffSums` on untrusted stored configs before
+ * metric validation rejects a missing or over-deep expression (#7906).
+ */
+function derivedOperands(
+  expression: AnalysisDerivedExpression | undefined,
+): string[] {
+  const refs: string[] = [];
+  const stack: unknown[] = [expression];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object') continue;
+    const typed = node as Partial<AnalysisDerivedExpression>;
+    if (typed.type === DerivedExpressionTypes.METRIC_REF) {
+      if (typeof typed.metric === 'string') refs.push(typed.metric);
+    } else if (typed.type === DerivedExpressionTypes.BINARY) {
+      stack.push(typed.right, typed.left);
+    }
   }
+  return refs;
 }
