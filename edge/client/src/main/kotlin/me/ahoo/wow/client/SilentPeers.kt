@@ -32,7 +32,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 @InternalWowApi
 class PeerList(targets: List<URI>, val generation: Long) : List<URI> by targets {
-    override fun toString(): String = "PeerList(generation=$generation, ${joinToString()})"
+    override fun toString(): String = "PeerList(generation=$generation, ${joinToString { shownTarget(it.toString()) }})"
 
     @InternalWowApi
     companion object {
@@ -178,11 +178,12 @@ class SilentPeers @JvmOverloads constructor(
             if (target in state.marks) return
             state.marks = state.marks + (target to Mark(clock(), state.generation))
         }
+        val shown = shownTarget(target)
         logger.warn {
-            "$target of $context took a request and did not answer it within its bound: the requests to $context " +
+            "$shown of $context took a request and did not answer it within its bound: the requests to $context " +
                 "go to its other nodes until it answers one, its list is read again, or $lapse pass."
         }
-        observer.observed(ObservedEvent.PeerBypassed(context, target))
+        observer.observed(ObservedEvent.PeerBypassed(context, shown))
     }
 
     /** [target] of [context] on [port] answered a request, a whole response: it is back if that list bypassed it. */
@@ -203,8 +204,9 @@ class SilentPeers @JvmOverloads constructor(
 
     private fun restored(context: String, target: String, mark: Mark, reason: Reason, now: Long) {
         val millis = (now - mark.since) / NANOS_PER_MILLI
-        logger.info { "$target of $context, bypassed for $millis ms, ${outcomeOf(reason)}." }
-        observer.observed(ObservedEvent.PeerRestored(context, target, millis, reason))
+        val shown = shownTarget(target)
+        logger.info { "$shown of $context, bypassed for $millis ms, ${outcomeOf(reason)}." }
+        observer.observed(ObservedEvent.PeerRestored(context, shown, millis, reason))
     }
 
     private companion object {

@@ -13,11 +13,16 @@
 
 package me.ahoo.wow.client
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.PeerRestored.Reason
 import me.ahoo.wow.spi.observation.Observer
 import org.junit.jupiter.api.Test
+import org.slf4j.LoggerFactory
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
@@ -90,4 +95,60 @@ class SilentPeersStateTest {
         list.single().assert().isEqualTo(URI.create("http://a:9093"))
         list.toString().assert().isEqualTo("PeerList(generation=3, http://a:9093)")
     }
+
+    @Test
+    fun `peer list, logs, observed events and transport targets should never expose URL credentials`(): Unit =
+        runBlocking {
+            val secret = "s3cret"
+            val list = PeerList(
+                listOf(
+                    URI.create("http://user:$secret@a:9093/api?token=$secret#frag"),
+                    URI.create("http://b:9093/users/alice@example.com"),
+                    URI.create("/relative/path"),
+                ),
+                4,
+            )
+            val expectedList =
+                "PeerList(generation=4, http://a:9093/api, http://b:9093/users/alice@example.com, /relative/path)"
+            list.toString().assert()
+                .isEqualTo(expectedList)
+                .doesNotContain(secret)
+
+            // Custom EndpointResolver returning user info: HttpTransport drops it before SilentPeers sees it.
+            val customTransport = HttpTransport(
+                endpoints = object : EndpointResolver {
+                    override suspend fun resolve(context: String, port: Port): URI? = null
+
+                    override suspend fun resolveAll(context: String, port: Port): List<URI> = listOf(
+                        URI.create("http://user:$secret@a:9093/"),
+                        URI.create("/relative/path"),
+                        URI.create("//user:$secret@b:9093/p"),
+                    )
+                },
+                mode = ClientMode.Service("basket-service"),
+                client = HttpCommandCaller.client(),
+                timeout = 5.seconds,
+                retry = RetryPolicy.NONE,
+                silent = silent,
+            )
+            customTransport.targetsOf("mail").assert()
+                .containsExactly("http://a:9093", "/relative/path", "//b:9093/p")
+
+            // Even direct SilentPeers calls with credentials/query/fragment strip them from logs and observed events.
+            val logger = LoggerFactory.getLogger(SilentPeers::class.java) as Logger
+            val logged = ListAppender<ILoggingEvent>().apply { start() }.also { logger.addAppender(it) }
+            try {
+                val raw = "http://user:$secret@a:9093/api?token=$secret#frag"
+                silent.silenced("mail", Port.INTERNAL, raw)
+                silent.answered("mail", Port.INTERNAL, raw)
+            } finally {
+                logger.detachAppender(logged)
+            }
+            events.assert().containsExactly(
+                ObservedEvent.PeerBypassed("mail", "http://a:9093/api"),
+                ObservedEvent.PeerRestored("mail", "http://a:9093/api", 0, Reason.ANSWERED),
+            )
+            val messages = logged.list.joinToString("\n") { it.formattedMessage }
+            messages.assert().contains("http://a:9093/api").doesNotContain(secret)
+        }
 }
