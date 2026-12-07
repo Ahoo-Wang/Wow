@@ -309,4 +309,49 @@ describe('the wording tab of the view manager (D91)', () => {
       saved.label ?? derived,
     );
   });
+
+  it('keeps stored wording of paths the descriptor no longer lists (#8101)', async () => {
+    const { set } = await setup(true, {
+      stored: {
+        fields: {
+          city: '城市',
+          dropped_label: '已删列',
+          dropped_spec: { label: '已删规格', sortable: false },
+          dropped_hidden: false,
+        },
+      },
+    });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Manage views' }),
+    );
+    const manager = await screen.findByRole('dialog');
+    fireEvent.click(within(manager).getByRole('tab', { name: 'Wording' }));
+    fireEvent.change(within(manager).getByLabelText('Name of city'), {
+      target: { value: '市区' },
+    });
+    fireEvent.click(
+      within(manager).getByRole('button', { name: 'Save wording' }),
+    );
+
+    await waitFor(() =>
+      expect(within(manager).getByRole('status').textContent).toBe(
+        'Saved. Views opened from now on read the new words.',
+      ),
+    );
+    expect(set).toHaveBeenCalledWith(
+      ID,
+      {
+        fields: {
+          city: '市区',
+          order_id: {},
+          channel: {},
+          dropped_label: '已删列',
+          dropped_spec: { label: '已删规格', sortable: false },
+          dropped_hidden: false,
+        },
+      },
+      '1',
+      expect.objectContaining({ requestId: expect.any(String) }),
+    );
+  });
 });

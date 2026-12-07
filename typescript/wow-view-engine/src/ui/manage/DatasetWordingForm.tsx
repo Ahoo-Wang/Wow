@@ -74,11 +74,14 @@ function rowsOf(
  * The wording the form says: every field in its order, so the order is kept.
  * An emptied box writes no label, whatever form the field's wording has, so
  * the field reads the derived word again; a spec keeps its other members.
+ * Stored entries of paths the descriptor no longer lists stay unchanged (D86,
+ * #8101).
  */
 function wordingOf(
   title: string,
   noun: string,
   rows: readonly FieldRow[],
+  written: DatasetOverrides['fields'] = {},
 ): DatasetOverrides {
   const fields: Record<string, FieldSpec | string | false> = {};
   for (const row of rows) {
@@ -90,6 +93,9 @@ function wordingOf(
           ? { ...row.spec, label }
           : without(row.spec, 'label')
         : label || {};
+  }
+  for (const [name, entry] of Object.entries(written)) {
+    if (!(name in fields)) fields[name] = entry;
   }
   return {
     ...(title.trim() ? { title: title.trim() } : {}),
@@ -140,7 +146,7 @@ export function DatasetWordingForm({ wording }: { wording: ManagedWording }) {
       onSubmit={event => {
         event.preventDefault();
         void wording
-          .save(wordingOf(title, noun, rows))
+          .save(wordingOf(title, noun, rows, editor.wording.fields))
           .then(done => setSaved(done));
       }}
     >
