@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.clickhouse.sink
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -29,6 +30,7 @@ import me.ahoo.wow.query.policy.GovernedAggregates
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.milliseconds
 
 class ClickHouseCatalogTest {
@@ -298,6 +300,30 @@ class ClickHouseCatalogTest {
         sink.write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
         statements.inserts.size.assert().isEqualTo(1)
         statements.catalog.assert().isEmpty()
+    }
+
+    @Test
+    fun `cancellation during describe should propagate without advancing readiness state (#8344)`(): Unit = runTest {
+        // Under ddl=none, cancelling describe() must not mark catalogTried so the next prepare() retries.
+        val noneSink = sinks(ClickHouseSinkOptions(ddl = Ddl.NONE)).sinkOf("crm", "member")
+        statements.tables["default.crm_member_state"] = ClickHouseSinkSchema.STATE_COLUMNS
+        statements.failCatalog = CancellationException("cancelled")
+        assertThrows<CancellationException> { noneSink.prepare() }
+        statements.catalog.assert().isEmpty()
+        statements.failCatalog = null
+        noneSink.prepare()
+        statements.catalog.size.assert().isEqualTo(1)
+
+        // Under ddl=auto, cancelling describe() must not set checkedAt so the next prepare() runs again.
+        val autoSink = sinks().sinkOf("crm", "member")
+        statements.create(autoSink.schema)
+        statements.catalog.clear()
+        statements.failCatalog = CancellationException("cancelled")
+        assertThrows<CancellationException> { autoSink.prepare() }
+        statements.catalog.assert().isEmpty()
+        statements.failCatalog = null
+        autoSink.prepare()
+        statements.catalog.size.assert().isEqualTo(1)
     }
 
     @Test
