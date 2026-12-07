@@ -101,6 +101,26 @@ test('both release workflows take their decisions from the plan', () => {
   );
   for (const notes of Object.values(NOTES))
     assert.ok(existsSync(join(ROOT, notes)), notes);
+  // Pre-release notes render the plan's actual npm dist-tag (alpha, beta, next).
+  const deploy = workflow('package-deploy.yml');
+  assert.match(
+    deploy,
+    /npm-dist-tag: \$\{\{ steps\.plan\.outputs\.npm-dist-tag \}\}/,
+  );
+  assert.match(
+    deploy,
+    /NPM_DIST_TAG: \$\{\{ needs\.admission\.outputs\.npm-dist-tag \}\}/,
+  );
+  assert.match(deploy, /s\/NPM_DIST_TAG\/\$\{NPM_DIST_TAG\}\/g/);
+  const prereleaseNotes = readFileSync(join(ROOT, NOTES.prerelease), 'utf8');
+  assert.match(
+    prereleaseNotes,
+    /under the `NPM_DIST_TAG` dist-tag, never `latest`/,
+  );
+  assert.doesNotMatch(
+    prereleaseNotes,
+    /under the `alpha` \(or `beta`\) dist-tag/,
+  );
 });
 
 test('a floating tag moves only to the highest stable version of its line', () => {

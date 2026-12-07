@@ -59,6 +59,7 @@ jobs:
       prerelease: ${{ steps.plan.outputs.prerelease }}
       latest: ${{ steps.plan.outputs.latest }}
       line: ${{ steps.plan.outputs.line }}
+      npm-dist-tag: ${{ steps.plan.outputs.npm-dist-tag }}
       notes: ${{ steps.plan.outputs.notes }}
     permissions:
       contents: read
@@ -67,7 +68,8 @@ jobs:
       # start workflows with).
       actions: write
       # The breaking-change labels of the pull requests since the previous
-      # release.
+      # release (read through the REST issues endpoint).
+      issues: read
       pull-requests: read
     steps:
       - name: Require a release tag
@@ -459,6 +461,7 @@ jobs:
           PRERELEASE: ${{ needs.admission.outputs.prerelease }}
           LATEST: ${{ needs.admission.outputs.latest }}
           LINE: ${{ needs.admission.outputs.line }}
+          NPM_DIST_TAG: ${{ needs.admission.outputs.npm-dist-tag }}
           NOTES: ${{ needs.admission.outputs.notes }}
         run: |
           version="${TAG#v}"
@@ -470,7 +473,7 @@ jobs:
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release edit "$TAG" "${flags[@]}"
           else
-            sed -e "s/VERSION/${version}/g" -e "s/LINE/${LINE}/g" "$NOTES" > "$RUNNER_TEMP/notes.md"
+            sed -e "s/VERSION/${version}/g" -e "s/LINE/${LINE}/g" -e "s/NPM_DIST_TAG/${NPM_DIST_TAG}/g" "$NOTES" > "$RUNNER_TEMP/notes.md"
             gh release create "$TAG" --verify-tag "${flags[@]}" \
               --title "Wow ${version}" --notes-file "$RUNNER_TEMP/notes.md"
           fi

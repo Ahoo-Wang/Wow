@@ -13,6 +13,7 @@ import {
   findIssue,
   githubClient,
   issueTitle,
+  JOBS_PER_PAGE,
   LABEL,
   nextPage,
   plan,
@@ -401,10 +402,9 @@ function fakeFetch(routes) {
 }
 
 test('the client follows the pages, authenticates and reads the label', async () => {
-  const page2 =
-    'https://api.github.com/repositories/1/actions/runs/7/attempts/2/jobs?per_page=100&page=2';
+  const page2 = `https://api.github.com/repositories/1/actions/runs/7/attempts/2/jobs?per_page=${JOBS_PER_PAGE}&page=2`;
   const { request, requests } = fakeFetch({
-    'GET /actions/runs/7/attempts/2/jobs?per_page=100': {
+    [`GET /actions/runs/7/attempts/2/jobs?per_page=${JOBS_PER_PAGE}`]: {
       body: { jobs: [{ name: 'a' }] },
       link: `<${page2}>; rel="next", <${page2}>; rel="last"`,
     },
@@ -448,6 +448,108 @@ test('the client follows the pages, authenticates and reads the label', async ()
   const anonymous = githubClient({ repository: REPOSITORY, request });
   await anonymous.run(7);
   assert.equal(requests.at(-1).headers.authorization, undefined);
+});
+
+test('the client uses a smaller jobs page size and retries transient 5xx on GET only (#8296)', async () => {
+  assert.equal(JOBS_PER_PAGE, 30);
+  const script = readFileSync(
+    new URL('./nightly-issues.mjs', import.meta.url),
+    'utf8',
+  );
+  assert.match(script, /\/jobs\?per_page=\$\{JOBS_PER_PAGE\}/);
+  assert.doesNotMatch(script, /\/jobs\?per_page=100/);
+
+  // Recovers after two transient 502s on GET with exponential backoff.
+  let getAttempts = 0;
+  const delays = [];
+  const logs = [];
+  const retryingClient = githubClient({
+    repository: REPOSITORY,
+    token: 't',
+    request: async () => {
+      getAttempts++;
+      if (getAttempts <= 2) {
+        return {
+          ok: false,
+          status: 502,
+          headers: { get: () => null },
+          json: async () => ({}),
+          text: async () => 'Bad Gateway',
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ jobs: [{ name: 'Check (host)' }] }),
+        text: async () => '',
+      };
+    },
+    sleep: async ms => {
+      delays.push(ms);
+    },
+    log: message => logs.push(message),
+    maxAttempts: 4,
+    baseDelayMs: 500,
+  });
+  assert.deepEqual(
+    (await retryingClient.jobs(7, 1)).map(job => job.name),
+    ['Check (host)'],
+  );
+  assert.equal(getAttempts, 3);
+  assert.deepEqual(delays, [500, 1000]);
+  assert.equal(logs.length, 2);
+
+  // Exhausting maxAttempts throws the last 5xx error.
+  let exhausted = 0;
+  const exhaustedDelays = [];
+  const failingClient = githubClient({
+    repository: REPOSITORY,
+    request: async () => {
+      exhausted++;
+      return {
+        ok: false,
+        status: 503,
+        headers: { get: () => null },
+        json: async () => ({}),
+        text: async () => 'Service Unavailable',
+      };
+    },
+    sleep: async ms => {
+      exhaustedDelays.push(ms);
+    },
+    log: () => {},
+    maxAttempts: 3,
+    baseDelayMs: 200,
+  });
+  await assert.rejects(failingClient.run(7), /GET \/actions\/runs\/7: 503/);
+  assert.equal(exhausted, 3);
+  assert.deepEqual(exhaustedDelays, [200, 400]);
+
+  // Non-GET writes (POST) are never retried on 5xx to avoid duplicate issues/comments.
+  let postAttempts = 0;
+  const writeClient = githubClient({
+    repository: REPOSITORY,
+    request: async () => {
+      postAttempts++;
+      return {
+        ok: false,
+        status: 502,
+        headers: { get: () => null },
+        json: async () => ({}),
+        text: async () => 'Bad Gateway',
+      };
+    },
+    sleep: async () => {
+      throw new Error('POST must not sleep');
+    },
+    log: () => {},
+  });
+  await assert.rejects(
+    writeClient.createIssue({ title: 'x' }),
+    /POST \/issues: 502/,
+  );
+  assert.equal(postAttempts, 1);
 });
 
 test('the next page comes from the Link header', () => {
