@@ -131,6 +131,7 @@ internal object NineXExample {
                             event("OrderShipped"),
                             event("OrderReceived"),
                         ),
+                        retired = listOf("OrderArchived"),
                     ),
                     aggregate(
                         "cart",
@@ -256,12 +257,18 @@ internal object NineXExample {
         return MigrationPlan(map.copy(excluded = excluded), manifest)
     }
 
-    private fun aggregate(name: String, commands: List<String>, events: List<EventManifest>) = AggregateManifest(
+    private fun aggregate(
+        name: String,
+        commands: List<String>,
+        events: List<EventManifest>,
+        retired: List<String> = emptyList(),
+    ) = AggregateManifest(
         name = name,
         state = StateManifest(ref("${name}State")),
         commands = commands.map { CommandManifest(it, schema = ref(it)) } +
             listOf(Lifecycle.DELETE_AGGREGATE, Lifecycle.TRANSFER_OWNER).map { SystemCommands.lifecycle(CONTEXT, name, it) },
         events = events,
+        retired = retired,
     )
 
     private fun event(name: String) = EventManifest(name, schema = ref(name))
@@ -295,7 +302,16 @@ internal object NineXExample {
         }
     }
 
-    val cartModel: AggregateModel<CartState> = aggregate<CartState>(CONTEXT, "cart") {
+    val cartModel: AggregateModel<CartState> = cartModel(AggregateIdSource.ASSIGNED)
+
+    /** The cart's V10 model, one aggregate per owner ([AggregateIdSource.OWNER]), matching [ownedCartManifest]. */
+    val ownedCartModel: AggregateModel<CartState> = cartModel(AggregateIdSource.OWNER)
+
+    private fun cartModel(idSource: AggregateIdSource): AggregateModel<CartState> = aggregate<CartState>(
+        CONTEXT,
+        "cart"
+    ) {
+        id(idSource)
         initial { CartState(it.id) }
         evolve<CartItemAdded> { items = items + it.added }
         evolve<CartQuantityChanged> { changed ->

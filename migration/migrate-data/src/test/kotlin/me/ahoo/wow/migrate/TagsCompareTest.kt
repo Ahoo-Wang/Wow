@@ -78,7 +78,7 @@ internal class TagsCompareTest : TagsMigrationFixtures() {
         comparison(snapshot(6, SNAPSHOT_TAGS), undeclared).compare(order).passed.assert().isTrue()
     }
 
-    private companion object {
+    internal companion object {
         /** The order's V10 model, its tags as access attributes: two set by `OrderTagged`, two derived. */
         val taggedOrderModel = aggregate<TaggedOrderState>(NineXExample.CONTEXT, "order") {
             initial { TaggedOrderState(it.id) }

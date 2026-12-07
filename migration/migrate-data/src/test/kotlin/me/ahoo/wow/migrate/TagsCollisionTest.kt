@@ -77,7 +77,7 @@ internal class TagsCollisionTest : TagsMigrationFixtures() {
         val plan = MigrationPlan(map { copy(events = events + labelled()) }, manifest)
         val colliding = stream("""{"region": "ordinary", "tags": {"region": ["east"]}}""")
         val reported = mutableListOf<DecodeFailure>()
-        val models = MigrationModels(listOf(NineXExample.orderModel, NineXExample.cartModel))
+        val models = MigrationModels(listOf(TagsCompareTest.taggedOrderModel, NineXExample.cartModel))
         DecodeCheck(InMemoryNineXEventSource(streams + colliding), plan, models, report = { reported += it })
             .check(order).also {
                 it.streams.assert().isEqualTo(5)
