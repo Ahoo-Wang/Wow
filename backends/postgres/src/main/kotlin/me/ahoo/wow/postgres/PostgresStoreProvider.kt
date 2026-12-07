@@ -14,7 +14,6 @@
 package me.ahoo.wow.postgres
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.postgres.ledger.PostgresFailureLedger
 import me.ahoo.wow.postgres.query.PostgresPool
 import me.ahoo.wow.postgres.query.PostgresQueries
@@ -174,7 +173,7 @@ internal class PostgresStore(
 
     /** A pooled connection that is valid within a second: the store answers. */
     override suspend fun probe() {
-        val valid = withContext(Dispatchers.IO) { dataSource.connection.use { it.isValid(PROBE_TIMEOUT_SECONDS) } }
+        val valid = Dispatchers.IO.jdbcRead { dataSource.connection.use { it.isValid(PROBE_TIMEOUT_SECONDS) } }
         check(valid) { "$this answered no valid connection." }
     }
 

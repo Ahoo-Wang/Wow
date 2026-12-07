@@ -15,11 +15,16 @@ package me.ahoo.wow.elasticsearch.query.schema
 
 import co.elastic.clients.elasticsearch._types.mapping.RuntimeFieldType
 import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
+import io.mockk.coEvery
+import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.query.QueryField
 import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import me.ahoo.wow.elasticsearch.query.ElasticsearchIndexMapping
+import me.ahoo.wow.elasticsearch.query.ElasticsearchIndexMappingResolver
 import me.ahoo.wow.elasticsearch.query.compile
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFixtures.array
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFixtures.bind
@@ -31,6 +36,7 @@ import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFix
 import me.ahoo.wow.elasticsearch.query.schema.ElasticsearchQuerySchemaAdapterFixtures.union
 import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.query.schema.QuerySchemaUnavailableException
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryValueSchema
 import me.ahoo.wow.query.schema.QueryValueType
@@ -481,5 +487,28 @@ class ElasticsearchQuerySchemaAdapterTest {
             schema.path("items", QueryCapability.ELEMENT_SCOPE).assert().isNull()
             schema.path("items.code", QueryCapability.EXACT_MATCH).assert().isNull()
         }
+    }
+
+    @Test
+    fun `facts rethrows CancellationException instead of wrapping it as QuerySchemaUnavailableException`() {
+        val resolver = mockk<ElasticsearchIndexMappingResolver>()
+        val schema = logical("name" to scalar(QueryValueType.STRING))
+
+        val cancelledInBeforeLoad = CancellationException("cancelled before load")
+        val adapterBeforeLoad = ElasticsearchQuerySchemaAdapter("idx", resolver) { throw cancelledInBeforeLoad }
+        assertThrows<CancellationException> {
+            runBlocking { adapterBeforeLoad.facts(schema) }
+        }.message.assert().isEqualTo("cancelled before load")
+
+        coEvery { resolver.currentOrLoad("idx") } throws CancellationException("cancelled in resolver")
+        val adapterResolver = ElasticsearchQuerySchemaAdapter("idx", resolver)
+        assertThrows<CancellationException> {
+            runBlocking { adapterResolver.facts(schema) }
+        }.message.assert().isEqualTo("cancelled in resolver")
+
+        coEvery { resolver.currentOrLoad("idx") } throws IllegalStateException("es unreachable")
+        assertThrows<QuerySchemaUnavailableException> {
+            runBlocking { adapterResolver.facts(schema) }
+        }.cause.assert().isInstanceOf(IllegalStateException::class.java)
     }
 }

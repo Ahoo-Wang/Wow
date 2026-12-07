@@ -19,6 +19,7 @@ import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.clickhouse.ClickHouseClients
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.query.policy.GovernedAggregates
+import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.config.ProviderOption
 import me.ahoo.wow.spi.config.configCheck
@@ -65,25 +66,29 @@ class ClickHouseSinkProvider : SinkProvider {
 
     override fun available(config: SinkConfig): Boolean = config.settings.option(ENABLED)
 
-    override fun open(config: SinkConfig): StreamSinks {
+    override fun open(config: SinkConfig): StreamSinks =
+        open(config) { ClickHouseClients.clientOf(config.resources, config.settings, "The ClickHouse Sink") }
+
+    internal fun open(config: SinkConfig, clientOf: () -> ClickHouseClients.OwnedClient): StreamSinks {
         val manifest = config.resources.resource(Manifest::class.java, null, config.key)
-        val client =
-            ClickHouseClients.clientOf(config.resources, config.settings, "The ClickHouse Sink")
-        // Which aggregates an access policy governs, as the host's query engine says: recorded in wow_catalog.
-        val governed = GovernedAggregates::class.java.takeIf(config.resources::has)
-            ?.let { config.resources.resource(it, null, config.key) }
-        val processor = processorOf(config)
-        val sinks = ClickHouseSinks(ClientStatements(client.client), manifest, options(config), governed)
-        return object : StreamSinks {
-            override val processor: String = processor
+        val client = clientOf()
+        return Closing.onFailure(listOf(client)) {
+            // Which aggregates an access policy governs, as the host's query engine says: recorded in wow_catalog.
+            val governed = GovernedAggregates::class.java.takeIf(config.resources::has)
+                ?.let { config.resources.resource(it, null, config.key) }
+            val processor = processorOf(config)
+            val sinks = ClickHouseSinks(ClientStatements(client.client), manifest, options(config), governed)
+            object : StreamSinks {
+                override val processor: String = processor
 
-            override fun sinkOf(context: String, aggregate: String): Sink = sinks.sinkOf(context, aggregate)
+                override fun sinkOf(context: String, aggregate: String): Sink = sinks.sinkOf(context, aggregate)
 
-            override fun close() {
-                client.close()
+                override fun close() {
+                    client.close()
+                }
+
+                override fun toString(): String = "ClickHouseSinks(${options(config).database})"
             }
-
-            override fun toString(): String = "ClickHouseSinks(${options(config).database})"
         }
     }
 

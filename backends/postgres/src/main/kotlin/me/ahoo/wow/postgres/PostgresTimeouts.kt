@@ -61,10 +61,14 @@ object PostgresTimeouts {
     internal inline fun <T> ddl(connection: Connection, block: () -> T): T {
         val original = connection.networkTimeout
         connection.setNetworkTimeout(DIRECT, DDL.inWholeMilliseconds.toInt())
+        var primary: Throwable? = null
         try {
             return block()
+        } catch (@Suppress("TooGenericExceptionCaught") failure: Throwable) {
+            primary = failure
+            throw failure
         } finally {
-            connection.setNetworkTimeout(DIRECT, original)
+            runCleanup(primary) { connection.setNetworkTimeout(DIRECT, original) }
         }
     }
 

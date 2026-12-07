@@ -22,6 +22,7 @@ import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetConfig
 import me.ahoo.wow.query.dataset.QueryDatasetProvider
 import me.ahoo.wow.query.dataset.QueryDatasetSources
+import me.ahoo.wow.spi.Closing
 import me.ahoo.wow.spi.config.ProviderOption
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.toJavaDuration
@@ -57,12 +58,19 @@ internal class ClickHouseDatasetProvider : QueryDatasetProvider {
     override fun available(config: QueryDatasetConfig): Boolean = config.settings.option(ENABLED) &&
         (config.resources.has(Client::class.java) || config.settings.option(ClickHouseClients.ENDPOINT) != null)
 
-    override fun open(config: QueryDatasetConfig): QueryBindings<QueryDataset> {
-        val client =
-            ClickHouseClients.clientOf(config.resources, config.settings, "The ClickHouse datasets")
-        val options = optionsOf(config)
-        val bindings = ClickHouseDatasetBindings(client.client, options, sourcesOf(config, options))
-        return if (client.owned) OwnedClientBindings(bindings, client) else bindings
+    override fun open(config: QueryDatasetConfig): QueryBindings<QueryDataset> =
+        open(config) { ClickHouseClients.clientOf(config.resources, config.settings, "The ClickHouse datasets") }
+
+    internal fun open(
+        config: QueryDatasetConfig,
+        clientOf: () -> ClickHouseClients.OwnedClient,
+    ): QueryBindings<QueryDataset> {
+        val client = clientOf()
+        return Closing.onFailure(listOf(client)) {
+            val options = optionsOf(config)
+            val bindings = ClickHouseDatasetBindings(client.client, options, sourcesOf(config, options))
+            if (client.owned) OwnedClientBindings(bindings, client) else bindings
+        }
     }
 
     /**
