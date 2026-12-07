@@ -14,6 +14,8 @@ package me.ahoo.wow.runtime.log
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
@@ -21,6 +23,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
+import me.ahoo.wow.runtime.CallClock
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -124,6 +127,57 @@ class AppendClockTest {
         eventually(5.seconds) { clock.calls == 1L }
         clock.marked.assert().isZero()
         queue.close()
+    }
+
+    @Test
+    fun `a clocked call should publish its steps and counts before incrementing calls`(): Unit = runBlocking {
+        val clock = CallClock()
+        val writers = 2
+        val perWriter = 25_000
+        val total = (writers * perWriter).toLong()
+        val jobs = List(writers) {
+            val sample = StoreCallMarks().apply {
+                entered()
+                onThread()
+                acquired()
+                encoded(ENCODE_NANOS)
+                lookedUp(LOOKUP_NANOS)
+                commanded(BIND_COMMAND_NANOS)
+                sent()
+                commanded(COMMAND_NANOS)
+                read()
+                released()
+                returned()
+            }
+            launch(Dispatchers.Default) {
+                repeat(perWriter) { clock.clocked(sample) }
+            }
+        }
+        var lagging: String? = null
+        while (lagging == null) {
+            val calls = clock.calls
+            lagging = laggingCounter(clock, calls)
+            if (calls == total) break
+        }
+        jobs.joinAll()
+        lagging.assert().isNull()
+        clock.calls.assert().isEqualTo(total)
+        clock.marked.assert().isEqualTo(total)
+        clock.commanded.assert().isEqualTo(total)
+        clock.lookups.assert().isEqualTo(total)
+        clock.bindCommands.assert().isEqualTo(total)
+    }
+
+    private fun laggingCounter(clock: CallClock, calls: Long): String? = when {
+        clock.marked < calls -> "marked=${clock.marked} < calls=$calls"
+        clock.commanded < calls -> "commanded=${clock.commanded} < calls=$calls"
+        clock.lookups < calls -> "lookups=${clock.lookups} < calls=$calls"
+        clock.bindCommands < calls -> "bindCommands=${clock.bindCommands} < calls=$calls"
+        clock.encode < calls * (ENCODE_NANOS / 1_000) -> "encode=${clock.encode} < calls=$calls"
+        clock.lookup < calls * (LOOKUP_NANOS / 1_000) -> "lookup=${clock.lookup} < calls=$calls"
+        clock.bindCommand < calls * (BIND_COMMAND_NANOS / 1_000) -> "bindCommand=${clock.bindCommand} < calls=$calls"
+        clock.command < calls * (COMMAND_NANOS / 1_000) -> "command=${clock.command} < calls=$calls"
+        else -> null
     }
 
     /**
