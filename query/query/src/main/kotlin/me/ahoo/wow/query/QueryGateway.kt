@@ -97,8 +97,11 @@ interface QueryGateway {
     /**
      * Whether [query] streams as a resumable stream ([stream]): its model's storage pages by keyset and
      * its sort, with the model's unique key appended, orders a cursor. A list that does not is streamed by [list].
+     *
+     * [caller] is authorized for [QueryType.LIST] before the schema loads, so a refused caller learns nothing of the
+     * model's fields (#7570).
      */
-    suspend fun resumes(query: ListQuery): Boolean = false
+    suspend fun resumes(query: ListQuery, caller: QueryCaller): Boolean = false
 
     /**
      * The records [query] matches as a resumable stream: keyset chunks of [chunkSize] records read one
@@ -226,7 +229,10 @@ class DefaultQueryGateway(
             backend.list(admitted).map(admitted.reader(caller, trail))
         }
 
-    override suspend fun resumes(query: ListQuery): Boolean = schemaProvider.schema().streamsByKeyset(query.sort)
+    override suspend fun resumes(query: ListQuery, caller: QueryCaller): Boolean {
+        admission.authorizeList(caller)
+        return schemaProvider.schema().streamsByKeyset(query.sort)
+    }
 
     override fun stream(
         query: ListQuery,

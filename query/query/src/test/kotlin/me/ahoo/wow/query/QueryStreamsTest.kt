@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.CursorQuery
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
@@ -49,10 +50,14 @@ import me.ahoo.wow.query.error.QueryExecutionException
 import me.ahoo.wow.query.error.QueryRequestException
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.policy.QueryEntryPolicy
+import me.ahoo.wow.query.policy.ReadAuthorization
+import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.query.policy.ReadDeniedException
 import me.ahoo.wow.query.schema.FixedQueryModelSchemaProvider
 import me.ahoo.wow.query.schema.ManifestFixtures
 import me.ahoo.wow.query.schema.PagingSupport
 import me.ahoo.wow.query.schema.QueryModelSchema
+import me.ahoo.wow.query.schema.QueryModelSchemaProvider
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.StorageSupport
 import me.ahoo.wow.query.schema.SupportMode
@@ -217,22 +222,26 @@ class QueryStreamsTest {
     fun `a list resumes only where the storage pages by keyset and its sort orders a cursor`(): Unit = runTest {
         val schema = ManifestFixtures.orderSchema()
         val gateway = gateway(schema = schema)
-        gateway.resumes(ListQuery(MatchAllFilter)).assert().isTrue()
-        gateway.resumes(ListQuery(MatchAllFilter, sort = byTotal)).assert().isTrue()
+        gateway.resumes(ListQuery(MatchAllFilter), caller).assert().isTrue()
+        gateway.resumes(ListQuery(MatchAllFilter, sort = byTotal), caller).assert().isTrue()
         // A field the schema does not know is admission's to reject.
-        gateway.resumes(ListQuery(MatchAllFilter, sort = listOf(Sort(QueryField("state.nope"), Sort.Direction.ASC))))
-            .assert().isTrue()
+        gateway.resumes(
+            ListQuery(MatchAllFilter, sort = listOf(Sort(QueryField("state.nope"), Sort.Direction.ASC))),
+            caller,
+        ).assert().isTrue()
         // A protected field, an array, the same field twice or too many fields cannot order a cursor.
         listOf("state.password", "state.productIds").forEach { path ->
             schema.field(QueryField(path))!!.effective.cursorSortable.assert().isFalse()
-            gateway.resumes(ListQuery(MatchAllFilter, sort = listOf(Sort(QueryField(path), Sort.Direction.ASC))))
-                .assert().isFalse()
+            gateway.resumes(
+                ListQuery(MatchAllFilter, sort = listOf(Sort(QueryField(path), Sort.Direction.ASC))),
+                caller,
+            ).assert().isFalse()
         }
         val twice = listOf(Sort(TOTAL, Sort.Direction.ASC), Sort(QueryField("state.total"), Sort.Direction.DESC))
-        gateway.resumes(ListQuery(MatchAllFilter, sort = twice)).assert().isFalse()
+        gateway.resumes(ListQuery(MatchAllFilter, sort = twice), caller).assert().isFalse()
         // The unique key appended to Sort.MAX_FIELDS fields overflows.
         val many = List(Sort.MAX_FIELDS) { Sort(QueryField("state.field$it"), Sort.Direction.ASC) }
-        gateway.resumes(ListQuery(MatchAllFilter, sort = many)).assert().isFalse()
+        gateway.resumes(ListQuery(MatchAllFilter, sort = many), caller).assert().isFalse()
         // A storage without keyset pages.
         val noKeyset = QueryModelSchema(
             schema.model,
@@ -241,14 +250,14 @@ class QueryStreamsTest {
             schema.bindings,
             storage = StorageSupport(paging = PagingSupport(keyset = SupportMode.NONE)),
         )
-        gateway(schema = noKeyset).resumes(ListQuery(MatchAllFilter)).assert().isFalse()
+        gateway(schema = noKeyset).resumes(ListQuery(MatchAllFilter), caller).assert().isFalse()
         // The descriptor says so (decision D253).
         noKeyset.describe(null, null).record.stream.resumable.assert().isFalse()
         schema.describe(null, null).record.stream.resumable.assert().isTrue()
         // A gateway that does not stream says so.
         val plain = object : QueryGateway by gateway {
-            override suspend fun resumes(query: ListQuery): Boolean =
-                super<QueryGateway>.resumes(query)
+            override suspend fun resumes(query: ListQuery, caller: QueryCaller): Boolean =
+                super<QueryGateway>.resumes(query, caller)
 
             override fun stream(
                 query: ListQuery,
@@ -257,12 +266,41 @@ class QueryStreamsTest {
                 chunkSize: Int,
             ): Flow<PositionedRecord> = super<QueryGateway>.stream(query, caller, after, chunkSize)
         }
-        plain.resumes(ListQuery(MatchAllFilter)).assert().isFalse()
+        plain.resumes(ListQuery(MatchAllFilter), caller).assert().isFalse()
         val unsupported = runCatching { plain.stream(ListQuery(MatchAllFilter), caller).toList() }.exceptionOrNull()
         (unsupported as QuerySchemaValidationException).violation!!.code.assert().isEqualTo(
             QueryErrorCodes.STORAGE_UNSUPPORTED
         )
     }
+
+    @Test
+    fun `resumes authorizes LIST before loading the schema so a refused caller learns nothing (#7570)`(): Unit =
+        runTest {
+            var schemaLoads = 0
+            val countingSchema = object : QueryModelSchemaProvider {
+                override suspend fun schema(): QueryModelSchema {
+                    schemaLoads++
+                    return ManifestFixtures.orderSchema()
+                }
+            }
+            val refused = DefaultQueryGateway(
+                ManifestFixtures.ORDER,
+                backend,
+                countingSchema,
+                authorizer = ReadAuthorizer { _, _ -> ReadAuthorization.Denied.of("Not allowed.") },
+            )
+            val bySecret = ListQuery(
+                MatchAllFilter,
+                sort = listOf(Sort(QueryField("state.password"), Sort.Direction.ASC)),
+            )
+            val identified = QueryCaller(
+                entry = QueryEntry.HTTP,
+                caller = Caller.of(tenantId = "tenant", subject = "alice"),
+            )
+            val error = runCatching { refused.resumes(bySecret, identified) }.exceptionOrNull()
+            (error is ReadDeniedException).assert().isTrue()
+            schemaLoads.assert().isZero()
+        }
 
     @Test
     fun `chunks need a non-negative limit and each page's positions`(): Unit = runTest {

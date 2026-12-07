@@ -30,6 +30,8 @@ import me.ahoo.wow.query.backend.PositionedRecord
 import me.ahoo.wow.query.error.QueryBusyException
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.json.QueryJson
+import me.ahoo.wow.query.policy.ReadAuthorization
+import me.ahoo.wow.query.policy.ReadAuthorizer
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -214,6 +216,29 @@ class ResumableStreamRoutesTest {
         streamed.end!!["resumable"].asBoolean().assert().isFalse()
     }
 
+    @Test
+    fun `a refused read authorizer answers 403 before stream-not-resumable or invalid-cursor (#7570)`() {
+        val node = QueryNode(
+            manifest = StateMaskingRoutesTest.sensitiveManifest(),
+            readAuthorizer = ReadAuthorizer { caller, _ ->
+                if (caller.subject == "bob") ReadAuthorization.Denied.of("Not allowed.") else ReadAuthorization.Allowed
+            },
+        )
+        val bySensitive =
+            """{"kind":"list","filter":{"op":"match-all"},"sort":[{"field":"state.note","direction":"asc"}]}"""
+        // An allowed caller sees 400 stream-not-resumable (or invalid-cursor with Last-Event-ID).
+        val allowed = node.stream(bySensitive, user = "alice")
+        allowed.status.assert().isEqualTo(400)
+        QueryJson.mapper.readTree(allowed.body)["violations"].first()["code"].asString()
+            .assert().isEqualTo(QueryErrorCodes.STREAM_NOT_RESUMABLE)
+        // A caller refused by ReadAuthorizer is answered 403 whether or not Last-Event-ID is sent.
+        listOf<String?>(null, "not-a-cursor").forEach { lastEventId ->
+            val refused = node.stream(bySensitive, user = "bob", lastEventId = lastEventId)
+            refused.status.assert().isEqualTo(403)
+            QueryJson.mapper.readTree(refused.body)["code"].asString().assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+        }
+    }
+
     /** Each record of a stream 50ms after the one before. */
     private class Slowed(private val delegate: QueryGateway) : QueryGateway by delegate {
         override fun stream(query: ListQuery, caller: QueryCaller, after: String?, chunkSize: Int) =
@@ -243,7 +268,7 @@ class ResumableStreamRoutesTest {
     /** A gateway that does not resume; with [slowList], each listed record 50ms after the one before. */
     private class Unresumable(private val delegate: QueryGateway, private val slowList: Boolean = false) :
         QueryGateway by delegate {
-        override suspend fun resumes(query: ListQuery): Boolean = false
+        override suspend fun resumes(query: ListQuery, caller: QueryCaller): Boolean = false
 
         override fun list(query: ListQuery, caller: QueryCaller) = delegate.list(query, caller).onEach {
             if (slowList) delay(50.milliseconds)

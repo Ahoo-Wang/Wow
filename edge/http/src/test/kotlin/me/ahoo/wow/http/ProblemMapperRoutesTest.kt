@@ -170,7 +170,7 @@ class ProblemMapperRoutesTest {
 
     /** A backend whose list fails with the application's own exception after its first record. */
     private class Failing(private val delegate: QueryGateway) : QueryGateway by delegate {
-        override suspend fun resumes(query: ListQuery): Boolean = false
+        override suspend fun resumes(query: ListQuery, caller: QueryCaller): Boolean = false
 
         override fun list(query: ListQuery, caller: QueryCaller): Flow<ObjectNode> = flow {
             emit(json.createObjectNode().put("aggregateId", "c-1"))

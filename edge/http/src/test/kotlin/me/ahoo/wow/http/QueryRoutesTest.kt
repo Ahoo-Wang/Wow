@@ -499,7 +499,7 @@ fun Answer.assertQueryProblem(status: Int, code: String): Answer {
 private class OutOfRange(private val delegate: QueryGateway) : QueryGateway by delegate {
     override suspend fun count(query: CountQuery, caller: QueryCaller): CountResult = throw QueryOutOfRangeException()
 
-    override suspend fun resumes(query: ListQuery): Boolean = false
+    override suspend fun resumes(query: ListQuery, caller: QueryCaller): Boolean = false
 
     override fun list(query: ListQuery, caller: QueryCaller): Flow<ObjectNode> = flow { throw QueryOutOfRangeException() }
 
@@ -508,7 +508,7 @@ private class OutOfRange(private val delegate: QueryGateway) : QueryGateway by d
 }
 
 private class FailingList(private val delegate: QueryGateway) : QueryGateway by delegate {
-    override suspend fun resumes(query: ListQuery): Boolean = false
+    override suspend fun resumes(query: ListQuery, caller: QueryCaller): Boolean = false
 
     override fun list(query: ListQuery, caller: QueryCaller): Flow<ObjectNode> = flow {
         emit(json.createObjectNode().put("aggregateId", "c-1"))

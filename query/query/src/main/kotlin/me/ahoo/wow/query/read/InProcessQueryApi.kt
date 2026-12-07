@@ -208,7 +208,7 @@ class InProcessQueryApi @InternalWowApi constructor(
 
         override fun stream(query: ListQuery, after: String?): Flow<Positioned<R>> = flow {
             check(query)
-            if (gateway.resumes(query)) {
+            if (mapped { gateway.resumes(query, caller) }) {
                 emitAll(
                     gateway.stream(query, caller, after, chunkSize).mapped()
                         .map { Positioned.of(row(it.record), it.position) },
