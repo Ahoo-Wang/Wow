@@ -30,9 +30,10 @@ import me.ahoo.wow.query.store.QueryStoreSettings
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.config.WowPropertiesBinder
 import me.ahoo.wow.spring.boot.store.StoreProperties
-import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.context.properties.bind.Binder
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName
 import org.springframework.core.env.Environment
 import java.time.Duration
 import kotlin.time.toJavaDuration
@@ -43,7 +44,6 @@ import kotlin.time.toKotlinDuration
  * the budgets they run under, who may query what, and how many queries each store runs at once.
  */
 @InternalWowApi
-@ConfigurationProperties(prefix = QueryProperties.PREFIX)
 class QueryProperties {
     /** Whether the query routes and gateways are wired at all. */
     var enabled: Boolean = true
@@ -362,6 +362,15 @@ class QueryProperties {
     @InternalWowApi
     companion object {
         const val PREFIX: String = "wow.query"
+
+        private val ROOT: ConfigurationPropertyName = ConfigurationPropertyName.of(PREFIX)
+
+        /**
+         * The `wow.query.*` settings [environment] gives, bound with Spring Boot's conversions alone
+         * ([WowPropertiesBinder]).
+         */
+        fun of(environment: Environment): QueryProperties =
+            WowPropertiesBinder.bind(environment, ROOT, QueryProperties::class.java)
 
         /** How many dataset queries a node runs at once by default. */
         const val DEFAULT_DATASET_MAX_CONCURRENT: Int = DatasetQueryLimits.DEFAULT_MAX_CONCURRENT

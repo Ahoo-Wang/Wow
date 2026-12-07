@@ -14,14 +14,15 @@
 package me.ahoo.wow.spring.boot.observability
 
 import me.ahoo.wow.api.annotation.InternalWowApi
-import org.springframework.boot.context.properties.ConfigurationProperties
+import me.ahoo.wow.spring.boot.config.WowPropertiesBinder
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName
+import org.springframework.core.env.Environment
 
 /**
  * Observability's configuration, `wow.observability.*`, read when wow-observability is on the classpath
  * ([ObservabilityAutoConfiguration]).
  */
 @InternalWowApi
-@ConfigurationProperties(prefix = ObservabilityProperties.PREFIX)
 class ObservabilityProperties {
     /** Whether the node is traced and measured. */
     var enabled: Boolean = true
@@ -29,5 +30,14 @@ class ObservabilityProperties {
     @InternalWowApi
     companion object {
         const val PREFIX: String = "wow.observability"
+
+        private val ROOT: ConfigurationPropertyName = ConfigurationPropertyName.of(PREFIX)
+
+        /**
+         * The `wow.observability.*` settings [environment] gives, bound with Spring Boot's conversions alone
+         * ([WowPropertiesBinder]).
+         */
+        fun of(environment: Environment): ObservabilityProperties =
+            WowPropertiesBinder.bind(environment, ROOT, ObservabilityProperties::class.java)
     }
 }

@@ -22,13 +22,12 @@ import me.ahoo.wow.runtime.health.NodeHealth
 import me.ahoo.wow.runtime.node.NodeSampler
 import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.spi.config.WowConfigurationException
-import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.WowPropertiesConfiguration
 import org.junit.jupiter.api.Test
 import org.springframework.boot.LazyInitializationBeanFactoryPostProcessor
 import org.springframework.boot.SpringApplication
 import org.springframework.boot.actuate.endpoint.annotation.Endpoint
 import org.springframework.boot.autoconfigure.AutoConfigurations
-import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.health.contributor.CompositeHealthContributor
 import org.springframework.boot.health.contributor.HealthIndicator
 import org.springframework.boot.health.contributor.Status
@@ -36,6 +35,7 @@ import org.springframework.boot.test.context.FilteredClassLoader
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.context.annotation.Import
 import org.springframework.core.env.MapPropertySource
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.io.DefaultResourceLoader
@@ -192,7 +192,7 @@ class HealthAutoConfigurationTest {
     }
 
     @Configuration(proxyBeanMethods = false)
-    @EnableConfigurationProperties(WowProperties::class)
+    @Import(WowPropertiesConfiguration::class)
     class NodeConfiguration {
         @Bean(destroyMethod = "")
         fun serviceNode(): ServiceNode = node()

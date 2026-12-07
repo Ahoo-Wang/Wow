@@ -15,7 +15,9 @@ package me.ahoo.wow.spring.boot.query
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.runtime.state.KernelStateReads
-import org.springframework.boot.context.properties.ConfigurationProperties
+import me.ahoo.wow.spring.boot.config.WowPropertiesBinder
+import org.springframework.boot.context.properties.source.ConfigurationPropertyName
+import org.springframework.core.env.Environment
 import java.time.Duration
 import kotlin.time.toJavaDuration
 
@@ -27,7 +29,6 @@ import kotlin.time.toJavaDuration
  * too, `wow.query.enabled: false` or no query module, and these keys apply to them either way.
  */
 @InternalWowApi
-@ConfigurationProperties(prefix = QueryStateProperties.PREFIX)
 class QueryStateProperties {
     /**
      * The most commits a state read at a version or an instant, or a trace, replays from the aggregate's snapshot, or
@@ -47,5 +48,14 @@ class QueryStateProperties {
     @InternalWowApi
     companion object {
         const val PREFIX: String = "wow.query.state"
+
+        private val ROOT: ConfigurationPropertyName = ConfigurationPropertyName.of(PREFIX)
+
+        /**
+         * The `wow.query.state.*` settings [environment] gives, bound with Spring Boot's conversions alone
+         * ([WowPropertiesBinder]).
+         */
+        fun of(environment: Environment): QueryStateProperties =
+            WowPropertiesBinder.bind(environment, ROOT, QueryStateProperties::class.java)
     }
 }

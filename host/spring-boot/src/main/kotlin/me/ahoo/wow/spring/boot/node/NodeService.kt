@@ -78,7 +78,6 @@ import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.availability.ApplicationAvailability
-import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -94,8 +93,13 @@ import kotlin.time.toKotlinDuration
  * shares.
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(QueryStateProperties::class)
 internal class NodeService {
+    @Bean
+    @ConditionalOnMissingBean
+    @InternalWowApi
+    fun wowQueryStateProperties(environment: Environment): QueryStateProperties =
+        QueryStateProperties.of(environment)
+
     @Bean
     @ConditionalOnMissingBean
     // One parameter per part of the node, each a bean the application may replace, and one line per option.

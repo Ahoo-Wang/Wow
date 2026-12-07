@@ -26,6 +26,7 @@ import me.ahoo.wow.spi.sink.SinkProvider
 import me.ahoo.wow.spi.sink.StreamSinks
 import me.ahoo.wow.spi.store.StoreResources
 import me.ahoo.wow.spring.boot.WowProperties
+import me.ahoo.wow.spring.boot.WowPropertiesConfiguration
 import me.ahoo.wow.spring.boot.node.AggregateProperties
 import me.ahoo.wow.spring.boot.query.HostEventStores
 import me.ahoo.wow.spring.boot.store.BeanStoreResources
@@ -33,8 +34,8 @@ import me.ahoo.wow.spring.boot.store.HostBackends
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory
 import org.springframework.boot.autoconfigure.AutoConfiguration
-import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
 import org.springframework.core.env.Environment
 
 /**
@@ -53,7 +54,7 @@ import org.springframework.core.env.Environment
  * A Sink that fails to open fails the startup, and the Sinks opened before it are closed, as the stores are.
  */
 @AutoConfiguration(after = [TransportAutoConfiguration::class])
-@EnableConfigurationProperties(WowProperties::class)
+@Import(WowPropertiesConfiguration::class)
 class SinkAutoConfiguration {
     @Bean(PROVIDED_SINKS, destroyMethod = "close")
     internal fun wowProvidedSinks(

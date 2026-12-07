@@ -16,9 +16,9 @@ package me.ahoo.wow.spring.boot
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.spring.boot.config.ConfigurationKeys
 import org.junit.jupiter.api.Test
-import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.env.YamlPropertySourceLoader
 import org.springframework.boot.test.context.runner.ApplicationContextRunner
+import org.springframework.context.annotation.Import
 import org.springframework.core.env.ConfigurableEnvironment
 import org.springframework.core.env.StandardEnvironment
 import org.springframework.core.env.SystemEnvironmentPropertySource
@@ -26,13 +26,13 @@ import org.springframework.core.io.ByteArrayResource
 import java.time.Duration
 
 /**
- * The two readers of the host's settings agree (#7663): the bean Spring binds (`@ConfigurationProperties("wow")`) and
- * [WowProperties.of], which conditions and environment post-processors call before the beans exist. Neither reads a
+ * The two readers of the host's settings agree (#7663): the host's [WowProperties] bean ([WowPropertiesConfiguration])
+ * and [WowProperties.of], which conditions and environment post-processors call before the beans exist. Neither reads a
  * value at `wow` itself, so a file's `wow:` with nothing after it, or `wow: {}`, hides no variable from either.
  */
 class WowPropertiesReadersTest {
-    /** The bean as Spring binds it, with its own binder. */
-    @EnableConfigurationProperties(WowProperties::class)
+    /** The bean as the host binds it. */
+    @Import(WowPropertiesConfiguration::class)
     class Bound
 
     /**
