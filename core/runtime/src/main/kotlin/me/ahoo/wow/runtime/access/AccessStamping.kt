@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
 import me.ahoo.wow.spi.observation.Observer
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -117,9 +118,9 @@ class AccessStampOptions @InternalWowApi constructor(
  * - **Every type**: the built-in owner and space are among the attributes, and any aggregate's scope can be
  *   transferred, so it follows every type of the context, from the beginning of the log.
  * - **The stream before**: the attributes this subscription last saw of the aggregate, when that was the stream right
- *   before ([AccessStampOptions.capacity] aggregates remembered), else the stream before as the log holds it. In either
- *   case it holds the attributes as of its version or later ones a stamp gave it, so a commit that changed nothing
- *   stamps nothing.
+ *   before ([AccessStampOptions.capacity] aggregates remembered) and no access walk of its type is pending, else the
+ *   stream before as the log holds it. The memory is evicted when a walk changes state or re-stamps an aggregate's
+ *   history, so a commit after a walk always compares against what the log holds rather than stale pre-walk attributes.
  * - **Idempotent**: a stamp writes only the streams not stamped as of a later version, so a replay, a retry or two
  *   owners of a partition at once leave each stream with its aggregate's latest attributes. A stream before that
  *   carries none (appended by a node of an earlier version, or imported) is stamped with the rest.
@@ -147,9 +148,21 @@ class AccessStamping(
 ) {
     private val models: Map<AggregateType, AggregateModel<*>> = models.associateBy { it.type }
     private val last = LruMap<AggregateRef, Stamped>(options.capacity)
+    private val epoch = AtomicLong(0L)
 
     init {
         require(this.models.keys.all { it.context == context }) { "Every stamped aggregate type is of $context." }
+        walking?.onInvalidated(::forgetType, ::forgetRef)
+    }
+
+    private fun forgetType(type: AggregateType) {
+        epoch.incrementAndGet()
+        last.removeAll { it.type == type }
+    }
+
+    private fun forgetRef(ref: AggregateRef) {
+        epoch.incrementAndGet()
+        last.remove(ref)
     }
 
     /** The subscription to register: of every aggregate type of the context, from the beginning of the log. */
@@ -175,8 +188,10 @@ class AccessStamping(
             }
             return
         }
+        val startedEpoch = epoch.get()
+        val pending = walking?.pending(ref.type) == true
         if (version > 1) {
-            val before = last[ref]?.takeIf { it.version == version - 1 }?.access
+            val before = last[ref]?.takeIf { !pending && it.version == version - 1 }?.access
                 ?: kernel.streamAt(ref, version - 1)?.access
             if (before != access) {
                 val started = time.markNow()
@@ -186,7 +201,11 @@ class AccessStamping(
                 logger.debug { "Stamped the access attributes of $ref@$version over $written streams before it." }
             }
         }
-        last[ref] = Stamped(version, access)
+        if (walking?.pending(ref.type) != true && epoch.get() == startedEpoch) {
+            last[ref] = Stamped(version, access)
+        } else {
+            last.remove(ref)
+        }
     }
 
     override fun toString(): String = "AccessStamping($NAME)"

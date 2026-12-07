@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.access
 
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
@@ -43,6 +44,20 @@ interface AccessStamps {
      */
     suspend fun stampAll(stamps: List<AccessStamp>): Int =
         stamps.sumOf { stamp(it.ref, it.access, it.asOf, it.from, it.until) }
+
+    /**
+     * Forgets any remembered last-stamped attributes for aggregates of [type]: called when an access walk of [type]
+     * starts, crosses another schema, advances, or completes, so the next commit compares against what the store holds
+     * instead of stale memory.
+     */
+    fun forget(type: AggregateType) {}
+
+    /**
+     * Registers [pending], which answers whether an access walk of this store's type is still to complete: while
+     * [pending] returns `true`, a store that remembers each aggregate's last-stamped attributes bypasses that memory
+     * and reads the store directly.
+     */
+    fun observeWalk(pending: () -> Boolean) {}
 
     @InternalWowApi
     companion object {

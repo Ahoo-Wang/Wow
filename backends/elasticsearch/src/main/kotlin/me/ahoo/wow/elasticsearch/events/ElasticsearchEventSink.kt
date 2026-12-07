@@ -120,6 +120,32 @@ class ElasticsearchEventSink internal constructor(
             size > capacity
     }
 
+    /** Incremented under [last] whenever [forget] or [stampAll] invalidates remembered attributes. */
+    private var memoryEpoch: Long = 0L
+
+    /** Whether an access walk of [type] is pending: while true, [last] is bypassed and not populated. */
+    @Volatile
+    private var walkPending: () -> Boolean = { false }
+
+    override fun observeWalk(pending: () -> Boolean) {
+        walkPending = pending
+        if (pending()) {
+            synchronized(last) {
+                memoryEpoch++
+                last.clear()
+            }
+        }
+    }
+
+    override fun forget(type: AggregateType) {
+        if (type == this.type) {
+            synchronized(last) {
+                memoryEpoch++
+                last.clear()
+            }
+        }
+    }
+
     override suspend fun write(records: List<StateEventRecord>) {
         if (records.isNotEmpty()) {
             records.forEach { record ->
@@ -133,7 +159,9 @@ class ElasticsearchEventSink internal constructor(
 
     /** Stamps the attributes of each aggregate whose records changed them over its earlier documents; see the class. */
     private suspend fun follow(records: List<StateEventRecord>) {
-        val before = beforeOf(records)
+        val pending = walkPending()
+        val startedEpoch = synchronized(last) { memoryEpoch }
+        val before = beforeOf(records, pending)
         val changed = LinkedHashMap<AggregateRef, StateEventRecord>()
         records.forEach { record ->
             val access = record.access
@@ -142,7 +170,13 @@ class ElasticsearchEventSink internal constructor(
             }
             before[record.ref] = access
         }
-        synchronized(last) { records.forEach { last[it.ref] = it.version to it.access } }
+        synchronized(last) {
+            if (!walkPending() && memoryEpoch == startedEpoch) {
+                records.forEach { last[it.ref] = it.version to it.access }
+            } else {
+                records.forEach { last.remove(it.ref) }
+            }
+        }
         changed.values.forEach { record ->
             stamp(record.ref, checkNotNull(record.access), record.accessVersion ?: record.version, 1, record.version)
         }
@@ -150,16 +184,28 @@ class ElasticsearchEventSink internal constructor(
 
     /**
      * The attributes of the stream before the first record of each aggregate in [records]: the last record this Sink
-     * wrote of it when that is the one, else that stream's document, read in one `mget`; null for none.
+     * wrote of it when that is the one and no access walk is [pending], else that stream's document, read in one
+     * `mget`; null for none.
      */
-    private suspend fun beforeOf(records: List<StateEventRecord>): MutableMap<AggregateRef, Map<String, Any?>?> {
+    private suspend fun beforeOf(
+        records: List<StateEventRecord>,
+        pending: Boolean,
+    ): MutableMap<AggregateRef, Map<String, Any?>?> {
         val firsts = records.distinctBy { it.ref }.filter { it.version > 1 }
         val before = HashMap<AggregateRef, Map<String, Any?>?>()
         val unknown = ArrayList<StateEventRecord>()
-        synchronized(last) {
-            firsts.forEach { record ->
-                val seen = last[record.ref]
-                if (seen != null && seen.first == record.version - 1) before[record.ref] = seen.second else unknown += record
+        if (pending) {
+            unknown += firsts
+        } else {
+            synchronized(last) {
+                firsts.forEach { record ->
+                    val seen = last[record.ref]
+                    if (seen != null && seen.first == record.version - 1) {
+                        before[record.ref] = seen.second
+                    } else {
+                        unknown += record
+                    }
+                }
             }
         }
         if (unknown.isEmpty()) return before
@@ -200,6 +246,17 @@ class ElasticsearchEventSink internal constructor(
     override suspend fun stampAll(stamps: List<AccessStamp>): Int {
         val ranges = stamps.filter { it.from < it.until }
         ranges.forEach { require(it.ref.type == type) { "The Sink of $type does not stamp ${it.ref}." } }
+        if (ranges.isNotEmpty()) {
+            synchronized(last) {
+                memoryEpoch++
+                ranges.forEach { stamp ->
+                    val remembered = last[stamp.ref]
+                    if (remembered != null && remembered.first in stamp.from until stamp.until) {
+                        last.remove(stamp.ref)
+                    }
+                }
+            }
+        }
         return ranges.asSequence()
             .flatMap { stamp ->
                 val script = scriptOf(stamp)

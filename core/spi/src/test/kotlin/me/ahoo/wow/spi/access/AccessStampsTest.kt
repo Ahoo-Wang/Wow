@@ -52,6 +52,8 @@ class AccessStampsTest {
         }
         val all = listOf(stamp(a, 4, 1, 3), stamp(b, 2, 1, 2))
         stamps.stampAll(all).assert().isEqualTo(3)
+        stamps.forget(type)
+        stamps.observeWalk { true }
         written.assert().isEqualTo(all)
     }
 }
