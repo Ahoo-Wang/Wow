@@ -31,6 +31,7 @@ import me.ahoo.wow.manifest.PublishedManifest
 import me.ahoo.wow.manifest.ServiceBuild
 import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionManifest
+import me.ahoo.wow.runtime.wait.ReceiptHops
 import me.ahoo.wow.runtime.wait.SourcedHops
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.spi.SystemCommandGroups
@@ -302,6 +303,20 @@ class ContractDirectory @InternalWowApi constructor(
             context == ownContext && runtime.kindOf(context, subscription) == null &&
                 sourcedKindOf(context, subscription) != null
 
+        override fun sourceContextOf(context: String, subscription: String): String? =
+            if (context == ownContext && runtime.kindOf(context, subscription) != null) {
+                null
+            } else {
+                this@ContractDirectory.sourceContextOf(context, subscription)
+            }
+
+        override fun isReceiptHandler(context: String, subscription: String): Boolean =
+            if (context == ownContext) {
+                (runtime as? ReceiptHops)?.isReceiptHandler(context, subscription) == true
+            } else {
+                this@ContractDirectory.isReceiptHandler(context, subscription)
+            }
+
         override fun covers(subscription: String, type: AggregateType): Boolean =
             if (type.context == ownContext) {
                 runtime.covers(subscription, type)
@@ -320,13 +335,24 @@ class ContractDirectory @InternalWowApi constructor(
     }
 
     /**
+     * The source context of [subscription] in [context] when it reads another context's published streams; null when
+     * it reads its own context or is a receipt handler.
+     */
+    internal fun sourceContextOf(context: String, subscription: String): String? {
+        val declared = subscriptionOf(context, subscription)?.takeUnless { it.isReceiptHandler } ?: return null
+        return declared.source.context?.takeUnless { it == context }
+    }
+
+    /** Whether [subscription] of [context] is an `@OnCommitted` / `@OnRejected` receipt handler. */
+    internal fun isReceiptHandler(context: String, subscription: String): Boolean =
+        subscriptionOf(context, subscription)?.isReceiptHandler == true
+
+    /**
      * The kind of [subscription] of [context] when it is a sourced one, reading another context's published streams,
      * as [kindOf] knows it; null for any other.
      */
-    private fun sourcedKindOf(context: String, subscription: String): FunctionKind? {
-        val source = subscriptionOf(context, subscription)?.source?.context ?: return null
-        return if (source == context) null else kindOf(context, subscription)
-    }
+    private fun sourcedKindOf(context: String, subscription: String): FunctionKind? =
+        if (sourceContextOf(context, subscription) == null) null else kindOf(context, subscription)
 
     /** The problems of a subscription of [context] that reads another context's published streams. */
     private fun sourceProblems(context: ContextManifest, subscription: SubscriptionManifest): List<String> {
