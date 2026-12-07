@@ -518,12 +518,47 @@ class SnapshotMaintenanceTest {
             eventually { tables.get() >= 2 }
             maintenance.stop()
             val stopped = tables.get()
-            // The stop cancels the loop without joining it: joined through the scope it runs in, no run can follow.
+            // stop() joins the maintenance loop before returning, so no further round can run after stop().
             scope.coroutineContext.job.children.forEach { it.join() }
-            tables.get().assert().isBetween(stopped, stopped + 1)
+            tables.get().assert().isEqualTo(stopped)
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun `stop joins an in-flight round and releases held rebuild leases immediately (#8326)`(): Unit = runBlocking {
+        val store = InMemorySnapshotStore()
+        // Commit 3 aggregates with revision-1 snapshots, then raise to revision 2 with rebuildMaxPages = 1, pageSize = 1
+        // so one maintain() round leaves the rebuild lease held across rounds.
+        val refs = listOf("a", "b", "c").map { commit(it, 1) }
+        val v1 = maintenance(1, store, node = "n-1")
+        v1.prepare()
+        refs.forEach { v1.rebuild(it) }
+        v1.stop()
+
+        val v2 = maintenance(
+            2,
+            store,
+            node = "n-2",
+            options = SnapshotOptions(
+                maintenanceInterval = 1.hours,
+                leaseTtl = 2.hours,
+                memberTtl = 2.hours,
+                rebuildPageSize = 1,
+                rebuildMaxPages = 1,
+            ),
+        )
+        v2.prepare()
+        v2.maintain()
+        val rebuildLease = "$GROUP#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/${type.name}"
+        // Lease is held by n-2 while rebuild is in progress.
+        leases.acquire(rebuildLease, 0, "n-3", 2.hours).assert().isNull()
+
+        v2.stop()
+
+        // stop() released the held rebuild lease immediately so n-3 can acquire without waiting for leaseTtl.
+        leases.acquire(rebuildLease, 0, "n-3", 2.hours).assert().isNotNull()
     }
 
     private companion object {

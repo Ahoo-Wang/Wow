@@ -21,6 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -217,5 +218,74 @@ class MembershipLeaveTest {
         const val PARTITIONS = 4
         val GROUP = LeaseGroup("left-service", "left")
         val PAYMENTS = LeaseGroup("left-service", "payments")
+    }
+
+    @Test
+    fun `a join cancelled during refresh rolls back its heartbeat under NonCancellable (#8338)`() = runTest {
+        val inner = InMemoryLeaseStore()
+        val enteredMembers = CompletableDeferred<Unit>()
+        val cancellingStore = object : LeaseStore by inner {
+            override suspend fun members(service: String): List<Member> {
+                enteredMembers.complete(Unit)
+                CompletableDeferred<Unit>().await()
+                return inner.members(service)
+            }
+        }
+        val membership = membership(cancellingStore, UnconfinedTestDispatcher(testScheduler))
+        val joining = launch { membership.join(GROUP.name) {} }
+        enteredMembers.await()
+        // Heartbeat wrote the member record before refresh() suspended.
+        inner.members(GROUP.service).map { it.node }.assert().containsExactly(NODE)
+
+        joining.cancel()
+        joining.join()
+
+        // Rollback ran under NonCancellable and removed the stale member record.
+        inner.members(GROUP.service).assert().isEmpty()
+    }
+
+    @Test
+    fun `a second join cancelled during refresh re-heartbeats only the remaining groups under NonCancellable (#8338)`() =
+        runTest {
+            val inner = InMemoryLeaseStore()
+            var blockRefresh = false
+            val enteredMembers = CompletableDeferred<Unit>()
+            val cancellingStore = object : LeaseStore by inner {
+                override suspend fun members(service: String): List<Member> {
+                    if (blockRefresh) {
+                        enteredMembers.complete(Unit)
+                        CompletableDeferred<Unit>().await()
+                    }
+                    return inner.members(service)
+                }
+            }
+            val membership = membership(cancellingStore, UnconfinedTestDispatcher(testScheduler))
+            membership.join(GROUP.name) {}
+            blockRefresh = true
+            val joining = launch { membership.join(PAYMENTS.name) {} }
+            enteredMembers.await()
+            inner.members(GROUP.service).single().groups.assert().containsExactlyInAnyOrder(GROUP.name, PAYMENTS.name)
+
+            joining.cancel()
+            joining.join()
+
+            // Rollback ran heartbeat() under NonCancellable: GROUP stays joined, PAYMENTS is gone.
+            inner.members(GROUP.service).single().groups.assert().containsExactly(GROUP.name)
+            membership.leave(GROUP.name)
+        }
+
+    @Test
+    fun `a rollback failure during join cancellation is attached as suppressed (#8338)`() = runTest {
+        val inner = InMemoryLeaseStore()
+        val rollbackFailure = IllegalStateException("leave failed")
+        val failingStore = object : LeaseStore by inner {
+            override suspend fun members(service: String): List<Member> = throw IllegalStateException("refresh failed")
+            override suspend fun leave(service: String, node: String) = throw rollbackFailure
+        }
+        val membership = membership(failingStore, UnconfinedTestDispatcher(testScheduler))
+        val caught = runCatching { membership.join(GROUP.name) {} }.exceptionOrNull()
+        caught.assert().isInstanceOf(IllegalStateException::class.java)
+        caught!!.message.assert().isEqualTo("refresh failed")
+        caught.suppressedExceptions.assert().containsExactly(rollbackFailure)
     }
 }

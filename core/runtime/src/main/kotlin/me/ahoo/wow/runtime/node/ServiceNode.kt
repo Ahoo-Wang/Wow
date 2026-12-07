@@ -339,6 +339,9 @@ class ServiceNode @InternalWowApi constructor(
     /** Whether the node serves commands: it has started and is not stopping. */
     val isReady: Boolean get() = state == State.RUNNING
 
+    /** Whether the fatal step-out scope is still active; false once stopped. */
+    internal val isSteppingActive: Boolean get() = lifecycle.isSteppingActive
+
     /** The parts of [context]. */
     @InternalWowApi
     fun context(context: String): ContextNode =

@@ -14,6 +14,7 @@
 package me.ahoo.wow.kernel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -179,6 +180,8 @@ internal class Appends(
     private suspend fun settleConflict(stream: EventStreamRecord, conflict: AppendOutcome.Conflict): AppendOutcome {
         val existing = try {
             log.findByRequestId(stream.ref, stream.requestId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (
             @Suppress("TooGenericExceptionCaught") // Whatever non-fatal failure stops the lookup, the conflict stands.
             failure: Throwable,
@@ -194,6 +197,8 @@ internal class Appends(
     private suspend fun settleUnknown(stream: EventStreamRecord, unknown: AppendOutcome.Unknown): AppendOutcome {
         val slot = try {
             log.readEntries(stream.ref, stream.version, stream.version).firstOrNull()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (
             @Suppress("TooGenericExceptionCaught") // Whatever stops the read, the outcome stays unknown.
             failure: Exception,
@@ -220,6 +225,8 @@ internal class Appends(
     ): AppendOutcome {
         val position = try {
             log.positionOf(stream.ref, stream.version)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (failure: Exception) {
             return AppendOutcome.Unknown(failure)
         }

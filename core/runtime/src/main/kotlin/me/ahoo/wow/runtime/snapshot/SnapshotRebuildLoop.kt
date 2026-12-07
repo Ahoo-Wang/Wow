@@ -42,6 +42,9 @@ internal class SnapshotRebuildLoop(
     /** Where each table's rebuild stopped, by store and aggregate type. */
     private val cursors = ConcurrentHashMap<Pair<String, AggregateType>, RebuildCursor>()
 
+    /** Clears locally held rebuild cursors once the node stops and releases its rebuild leases. */
+    fun clear() = cursors.clear()
+
     /**
      * Rewrites a run's pages of the pending snapshots of [type] in [store], under the table's rebuild lease, from where
      * the last run stopped while this node has held the lease since: the snapshots before it are rewritten, so each run
