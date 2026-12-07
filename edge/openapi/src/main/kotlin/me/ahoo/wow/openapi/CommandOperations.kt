@@ -61,7 +61,8 @@ internal class CommandOperations(
         description: String,
         job: Boolean = false,
     ): Map<String, Any?> {
-        val byId = CommandRoutes.ID in route.path
+        val idVariable = CommandRoutes.idVariable(route.path)
+        val byId = idVariable != null
         val key = Manifest.schemaKey(command.schema)
         // Of a command routed both ways (a lifecycle command of an aggregate whose id is its owner's), the route by no id
         // has an operation id of its own.
@@ -70,12 +71,12 @@ internal class CommandOperations(
             "tags" to listOf(tag),
             "summary" to command.name.substringAfterLast('.'),
             "description" to description,
-            "operationId" to if (byId || command.routes.none { CommandRoutes.ID in it.path }) {
+            "operationId" to if (byId || command.routes.none { CommandRoutes.idVariable(it.path) != null }) {
                 operationId
             } else {
                 "$operationId.$WITHOUT_ID"
             },
-            "parameters" to commandParameters(byId),
+            "parameters" to commandParameters(idVariable),
             "requestBody" to body(
                 route,
                 when {
@@ -96,14 +97,15 @@ internal class CommandOperations(
         route: RouteManifest,
         owned: Boolean,
     ): Map<String, Any?> {
-        val byId = CommandRoutes.ID in route.path
+        val idVariable = CommandRoutes.idVariable(route.path)
+        val byId = idVariable != null
         val type = "$tag.${command.name}"
         return obj(
             "tags" to listOf(tag),
             "summary" to command.name,
             "description" to commandDescription(type, command, byId, owned),
             "operationId" to if (byId) type else "$type.$WITHOUT_ID",
-            "parameters" to commandParameters(byId),
+            "parameters" to commandParameters(idVariable),
             "requestBody" to body(route, schemas.input(command.schema)),
             "responses" to commandResponses(context, domain = true),
             "x-wow-command" to obj(
@@ -151,12 +153,21 @@ internal class CommandOperations(
     }.joinToString(" ")
 
     /**
-     * The id of a route [byId], and the headers every command route reads, `If-Match` among them: a command by no id
-     * reads it too, the caller's own aggregate's version or `*` on a creation. Then the ones the host adds: the request
-     * id headers beside `Wow-Request-Id`, and the request facts ([OpenApiParameters.host]).
+     * The id parameter when the route names an aggregate variable ([idVariable]), and the headers every command route
+     * reads, `If-Match` among them: a command by no id reads it too, the caller's own aggregate's version or `*` on a
+     * creation. Then the ones the host adds: the request id headers beside `Wow-Request-Id`, and the request facts
+     * ([OpenApiParameters.host]).
      */
-    private fun commandParameters(byId: Boolean): List<Map<String, Any?>> = buildList {
-        if (byId) add(OpenApiParameters.ref(OpenApiParameters.ID))
+    private fun commandParameters(idVariable: String?): List<Map<String, Any?>> = buildList {
+        if (idVariable != null) {
+            add(
+                if (idVariable == OpenApiParameters.ID) {
+                    OpenApiParameters.ref(OpenApiParameters.ID)
+                } else {
+                    OpenApiParameters.commandId(idVariable)
+                },
+            )
+        }
         OpenApiParameters.COMMAND_HEADERS.forEach { add(OpenApiParameters.ref(it)) }
         OpenApiParameters.host(options).forEach { host -> add(host.key?.let(OpenApiParameters::ref) ?: host.parameter) }
     }

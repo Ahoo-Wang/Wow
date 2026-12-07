@@ -23,6 +23,7 @@ import me.ahoo.wow.api.wire.WaitHeader
 import me.ahoo.wow.manifest.CommandRoutes
 import me.ahoo.wow.manifest.FunctionManifest
 import me.ahoo.wow.manifest.JobManifest
+import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.SnapshotManifest
 import me.ahoo.wow.manifest.SubscriptionKind
 import me.ahoo.wow.manifest.SubscriptionManifest
@@ -491,6 +492,58 @@ class OpenApiPathsTest {
             "`: keep-alive`",
             "`wow.wait.timeout`",
         )
+    }
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun `command and lifecycle routes whose id variable is not spelled id emit a matching path parameter`() {
+        val renamed = OWNED.copyWith(
+            contexts = OWNED.contexts.map { context ->
+                context.copyWith(
+                    aggregates = context.aggregates.map { aggregate ->
+                        aggregate.copyWith(
+                            commands = aggregate.commands.map { command ->
+                                when (command.name) {
+                                    "CreateCart" -> command.copyWith(
+                                        routes = listOf(
+                                            RouteManifest(CommandRoutes.POST, "/shop/cart/{cartId}/create-cart"),
+                                            RouteManifest(CommandRoutes.POST, "/shop/cart/create-cart"),
+                                        ),
+                                    )
+
+                                    SystemCommands.DELETE_AGGREGATE -> command.copyWith(
+                                        routes = listOf(
+                                            RouteManifest(CommandRoutes.DELETE, "/shop/cart/{cartId}"),
+                                            RouteManifest(CommandRoutes.DELETE, "/shop/cart"),
+                                        ),
+                                    )
+
+                                    else -> command
+                                }
+                            },
+                        )
+                    },
+                )
+            },
+        )
+        val rendered = ManifestOpenApi.write(renamed)
+        OpenApiChecks.check(rendered)
+        val renderedPaths = rendered["paths"] as Map<String, Map<String, Any?>>
+        val createById = renderedPaths.getValue("/shop/cart/{cartId}/create-cart").getValue("post") as Map<String, Any?>
+        createById["operationId"].assert().isEqualTo("shop.cart.CreateCart")
+        val createParam = (createById["parameters"] as List<*>).first() as Map<*, *>
+        createParam["name"].assert().isEqualTo("cartId")
+        createParam["in"].assert().isEqualTo("path")
+        createParam["required"].assert().isEqualTo(true)
+        val deleteById = renderedPaths.getValue("/shop/cart/{cartId}").getValue("delete") as Map<String, Any?>
+        deleteById["operationId"].assert().isEqualTo("shop.cart.wow.lifecycle.DeleteAggregate")
+        deleteById["description"].toString().assert().doesNotContain("caller's own aggregate")
+        val deleteParam = (deleteById["parameters"] as List<*>).first() as Map<*, *>
+        deleteParam["name"].assert().isEqualTo("cartId")
+        deleteParam["in"].assert().isEqualTo("path")
+        val deleteOwn = renderedPaths.getValue("/shop/cart").getValue("delete") as Map<String, Any?>
+        deleteOwn["operationId"].assert().isEqualTo("shop.cart.wow.lifecycle.DeleteAggregate.withoutId")
+        deleteOwn["description"].toString().assert().contains("caller's own aggregate")
     }
 
     /** The codes the component response [reference] lists. */

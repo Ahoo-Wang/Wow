@@ -82,14 +82,17 @@ internal object OpenApiParameters {
     private const val FACT_DESCRIPTION: String = "Copied into the command as a request fact " +
         "(`wow.http.request-facts`), a long value cut, and written into its event stream."
 
+    /** A command route's aggregate id path parameter named [name], bounded as admission bounds it. */
+    fun commandId(name: String): Map<String, Any?> = path(
+        name,
+        "The aggregate's id: at most ${AggregateIdLimits.MAX_LENGTH} characters (UTF-16 units), by the id rule.",
+        obj("type" to "string", "minLength" to 1, "maxLength" to AggregateIdLimits.MAX_LENGTH),
+    )
+
     @Suppress("LongMethod") // One table of every parameter, one entry each.
     fun all(): Map<String, Any?> = linkedMapOf(
         // The bounds each route's own check enforces (#7317): admission refuses a longer id, a read only a blank one.
-        ID to path(
-            ID,
-            "The aggregate's id: at most ${AggregateIdLimits.MAX_LENGTH} characters (UTF-16 units), by the id rule.",
-            obj("type" to "string", "minLength" to 1, "maxLength" to AggregateIdLimits.MAX_LENGTH),
-        ),
+        ID to commandId(ID),
         READ_ID to path(ID, "The aggregate's id; a blank one is refused.", obj("type" to "string", "minLength" to 1)),
         DATASET_CONTEXT to path(DATASET_CONTEXT, "The context the dataset belongs to."),
         DATASET to path(DATASET, "The dataset's name in its context."),
