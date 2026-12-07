@@ -91,32 +91,32 @@ Generated 12 files into src/generated with wow-generator.config.json, 1 warning
 
 ## Options and exit codes
 
-| Option                  | Meaning                                                                     |
-| ----------------------- | --------------------------------------------------------------------------- |
-| `-i, --input <file>`    | Wow Manifest or OpenAPI 3.x document: a file path or http(s) URL (required) |
-| `-o, --output <path>`   | Output directory, `src/generated` by default                                |
-| `-c, --config <file>`   | Configuration file, `./wow-generator.config.json` by default                |
-| `-H, --header <header>` | `Name: value` header for an http(s) input or configuration; repeatable      |
-| `--timeout <ms>`        | Abandon an http(s) fetch after this many milliseconds, 30000 by default     |
+| Option                  | Meaning                                                                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `-i, --input <file>`    | Wow Manifest or OpenAPI 3.x document: a file path or http(s) URL (required)                                                           |
+| `-o, --output <path>`   | Output directory, `src/generated` by default                                                                                          |
+| `-c, --config <file>`   | Configuration file, `./wow-generator.config.json` by default                                                                          |
+| `-H, --header <header>` | `Name: value` header for an http(s) input or configuration; repeatable                                                                |
+| `--timeout <ms>`        | Abandon an http(s) fetch after this many milliseconds, 30000 by default                                                               |
 | `--schema-docs <mode>`  | `summary` (default) or `full` (also embeds each model's JSON schema); applies to OpenAPI documents only and is ignored for a Manifest |
-| `--strict`              | Exit with code 4 when the run logged a warning                              |
-| `--check`               | Write nothing; exit with code 6, listing the files, when the output differs |
-| `--verbose`             | Log every step with timestamps, and the stack trace of a failure            |
-| `--quiet`               | Log only warnings and errors                                                |
+| `--strict`              | Exit with code 4 when the run logged a warning                                                                                        |
+| `--check`               | Write nothing; exit with code 6, listing the files, when the output differs                                                           |
+| `--verbose`             | Log every step with timestamps, and the stack trace of a failure                                                                      |
+| `--quiet`               | Log only warnings and errors                                                                                                          |
 
 An http(s) input fails on a response outside 2xx or when the timeout expires.
 Swagger 2.0 documents are refused; convert them to OpenAPI 3 first.
 
-| Exit code | Meaning                                                                                                                    |
-| --------- | -------------------------------------------------------------------------------------------------------------------------- |
-| 0         | Generated; or `--help`, `help` or `--version` printed                                                                      |
-| 1         | Internal error; rerun with `--verbose` for the stack trace                                                                 |
+| Exit code | Meaning                                                                                                                                                                      |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0         | Generated; or `--help`, `help` or `--version` printed                                                                                                                        |
+| 1         | Internal error; rerun with `--verbose` for the stack trace                                                                                                                   |
 | 2         | Input or usage: unreadable, unfetchable, unsupported Manifest `format` or unknown `requires`, not OpenAPI 3.x; or an invalid or missing option, an unknown option or command |
-| 3         | Configuration: cannot be read, parsed or validated                                                                         |
-| 4         | Specification: the document cannot be generated, or `--strict` and the run had warnings                                    |
-| 5         | Output: the manifest cannot be parsed or a newer generator wrote it, a path escapes the output, or a write or delete fails |
-| 6         | Check: with `--check`, the output directory differs from what the run would write; the files are listed                    |
-| 130       | Interrupted (Ctrl-C)                                                                                                       |
+| 3         | Configuration: cannot be read, parsed or validated                                                                                                                           |
+| 4         | Specification: the document cannot be generated, or `--strict` and the run had warnings                                                                                      |
+| 5         | Output: the manifest cannot be parsed or a newer generator wrote it, a path escapes the output, or a write or delete fails                                                   |
+| 6         | Check: with `--check`, the output directory differs from what the run would write; the files are listed                                                                      |
+| 130       | Interrupted (Ctrl-C)                                                                                                                                                         |
 
 A failure prints one line naming what failed; `--verbose` adds the cause.
 
