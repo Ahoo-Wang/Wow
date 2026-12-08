@@ -13,11 +13,15 @@
 
 package me.ahoo.wow.kernel.memory
 
+import kotlinx.coroutines.runBlocking
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.tck.log.EventLogVoidCases
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 
 /** The voids of the log in memory: an entry of its request index alone. */
 class InMemoryEventLogVoidTest : EventLogVoidCases() {
@@ -35,4 +39,12 @@ class InMemoryEventLogVoidTest : EventLogVoidCases() {
     override fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog? = null
 
     override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
+
+    @Test
+    fun `a log of one context refuses to void a request of another's, which none of its appends could meet`() {
+        val log = InMemoryEventLog(1, "shop")
+        assertThrows<IllegalArgumentException> {
+            runBlocking { log.voidRequest(AggregateType("bank", "account").ref("t", "a"), "r-1") }
+        }.message.assert().contains("is not in context shop")
+    }
 }

@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
@@ -41,7 +42,8 @@ import org.junit.jupiter.api.Test
 abstract class EventLogVoidCases : EventLogFixtures() {
     @Test
     fun `a voided request is never appended, and its lookups answer the void`(): Unit = runBlocking {
-        val log = createLog()
+        // One partition: a request key may be unique within a partition only, which another aggregate's append meets.
+        val log = createLog(partitions = 1)
         val stream = stream("a", 1, requestId = "voided")
         log.voidRequest(stream.ref, "voided").assert().isEqualTo(RequestLookup.Voided)
 
@@ -54,6 +56,7 @@ abstract class EventLogVoidCases : EventLogFixtures() {
         log.readEntries(stream.ref).toList().assert().isEmpty()
         log.positionOf(stream.ref, 1).assert().isNull()
         log.readTail(stream.ref, 1, 1).streams.assert().isEmpty()
+        (log as? AccessWalks)?.aggregates(type, null, limit = 3)?.refs?.assert()?.isEmpty()
     }
 
     @Test

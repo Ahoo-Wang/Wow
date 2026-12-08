@@ -20,11 +20,11 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
+import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.voidedMessage
-import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
@@ -129,9 +129,9 @@ class CreationIds(
      * the request's claim, else a new one, claimed.
      * An aggregate of [ownership] checks only that part of the scope.
      *
-     * A request that was voided ([RequestLookup.Voided]) never commits: it is refused here, with
-     * [FrameworkCodes.COMMAND_REQUEST_VOIDED], before anything is drawn or claimed, as the kernel answers every other attempt
-     * of it. A void says nothing of the aggregate its request was for, so no id could be given that meets it.
+     * Null when the request was voided ([RequestLookup.Voided]): it never commits, so nothing is drawn or claimed for
+     * it, and its caller refuses it with [voided], as the kernel answers every other attempt of it. A void says nothing
+     * of the aggregate its request was for, so no id could be given that meets it.
      */
     suspend fun idOf(
         type: AggregateType,
@@ -139,12 +139,11 @@ class CreationIds(
         requestId: String,
         scope: Scope = Scope.NONE,
         ownership: Ownership = Ownership.OWNER,
-    ): String {
+    ): String? {
         val caller = ownership.scopeOf(scope)
         when (val found = committed.find(type, tenantId, requestId)) {
             is EventStreamRecord -> return if (admits(found.scope, caller)) found.ref.id else besides(found.ref)
-            RequestLookup.Voided ->
-                throw FrameworkErrors.problemOf(FrameworkCodes.COMMAND_REQUEST_VOIDED, voidedMessage(requestId))
+            RequestLookup.Voided -> return null
             null -> Unit
         }
         val partitions = committed.partitions(type)
@@ -184,9 +183,10 @@ class CreationIds(
      * [command], a command of [model], with its aggregate id assigned when it names none
      * ([me.ahoo.wow.api.aggregate.AggregateRef.isAssigned]); fails for a command that does not create its aggregate.
      * An aggregate whose id is its owner's takes the command's owner ([AdmissionIdentity.ownId]), and fails for a
-     * command with none. Its caller rejects either first ([AdmissionIdentity.unaddressed]).
+     * command with none. Its caller rejects either first ([AdmissionIdentity.unaddressed]). Null when it names none and
+     * its request was voided ([idOf]): its caller refuses it with [voided].
      */
-    suspend fun <C : Any> assign(model: AggregateModel<*>, command: Command<C>): Command<C> {
+    suspend fun <C : Any> assign(model: AggregateModel<*>, command: Command<C>): Command<C>? {
         val ref = command.ref
         if (ref.isAssigned) {
             return command
@@ -204,7 +204,7 @@ class CreationIds(
             "The command ${command.id} names no ${ref.type} to act on: only a command that creates its aggregate may " +
                 "leave its id to admission."
         }
-        val id = idOf(ref.type, ref.tenantId, command.requestId, command.scope, model.ownership)
+        val id = idOf(ref.type, ref.tenantId, command.requestId, command.scope, model.ownership) ?: return null
         return command.copyWith(ref = ref.type.ref(ref.tenantId, id))
     }
 
@@ -214,15 +214,25 @@ class CreationIds(
         return id
     }
 
-    private companion object {
+    companion object {
+        /**
+         * Why a creation of request [requestId] is refused when its request was voided ([idOf] null): no attempt of it
+         * ever commits, so it is sent again under a new request id ([FrameworkCodes.COMMAND_REQUEST_VOIDED]).
+         */
+        @JvmStatic
+        fun voided(requestId: String): ErrorInfo = ErrorInfo(
+            FrameworkCodes.COMMAND_REQUEST_VOIDED,
+            voidedMessage(requestId)
+        )
+
         /**
          * The ids [besides] draws at most: a generator that spreads its ids over the partitions misses one of
          * [Partitioner.SLOTS] partitions this often with a chance below e^-16.
          */
-        const val MAX_DRAWS = 16 * Partitioner.SLOTS
+        private const val MAX_DRAWS = 16 * Partitioner.SLOTS
 
         /** Whether a stream in scope [aggregate] answers a command in scope [caller]: each part the caller has matches. */
-        fun admits(aggregate: Scope, caller: Scope): Boolean =
+        private fun admits(aggregate: Scope, caller: Scope): Boolean =
             (caller.ownerId == null || caller.ownerId == aggregate.ownerId) &&
                 (caller.spaceId == null || caller.spaceId == aggregate.spaceId)
     }

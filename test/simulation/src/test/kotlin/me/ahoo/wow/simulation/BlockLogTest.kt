@@ -62,7 +62,7 @@ class BlockLogTest {
 
     @Test
     fun `the block log, as MongoDB's it models, keeps no voids yet and refuses to void a request`() {
-        val log = BlockLog(BlockStore(Rules()), 1, 1)
+        val log = BlockLog(BlockStore(Rules.CORRECT), 1, 1)
         assertThrows<IllegalStateException> {
             runBlocking { log.voidRequest(AggregateType("bank", "account").ref("t", "a"), "r-1") }
         }.message.assert().contains("no voids")

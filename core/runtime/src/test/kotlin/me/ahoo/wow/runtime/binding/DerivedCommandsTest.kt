@@ -113,6 +113,27 @@ class DerivedCommandsTest {
         }
 
     @Test
+    fun `a derived creation whose request was voided is rejected to the saga with COMMAND_REQUEST_VOIDED`(): Unit =
+        runBlocking {
+            var drawn = 0
+            val ids = IdGenerators(aggregates = AggregateIdGenerator { "cart-n${++drawn}" })
+            val creating =
+                DerivedCommands(
+                    listOf(cart),
+                    coordinator,
+                    admission = admissionOf(CreationIds(ids, CommittedRequests.of(log)))
+                )
+            log.voidRequest(CART.ref(TENANT, "cart-voided"), "c-voided")
+            val add = Command("c-voided", "c-voided", CART.unassigned(TENANT), AddItems(listOf("apple")))
+
+            val outcome = creating.execute(listOf(add), TENANT, null)
+
+            outcome.rejected.single().rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+            outcome.committed.assert().isEmpty()
+            drawn.assert().isEqualTo(0)
+        }
+
+    @Test
     fun `a command naming no cart that creates none is rejected as malformed, as the gateway refuses it (#7494)`():
         Unit = runBlocking {
         // A saga that left out its target's id: the command cannot be given one. Rejected, never failed, so its saga's

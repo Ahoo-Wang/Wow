@@ -433,6 +433,28 @@ class CommandGatewayRefusalsTest : CommandGatewayFixtures() {
         }
 
     @Test
+    fun `a creation whose request was voided is refused with COMMAND_REQUEST_VOIDED, nothing claimed`(): Unit =
+        runBlocking {
+            log.voidRequest(model.type.ref(TENANT, "cart-voided"), "voided-1")
+            val claimed = CopyOnWriteArrayList<String>()
+            val committed = CommittedRequests.of(
+                object : EventLog by log {
+                    override suspend fun claimCreation(
+                        type: AggregateType,
+                        tenantId: String,
+                        requestId: String,
+                        claim: CreationClaim,
+                    ): CreationClaim = claim.also { claimed += requestId }
+                },
+            )
+            val refused = gateway(ids = drawing, committed = committed)
+                .execute(request("OpenCart", "{}", aggregateId = null, requestId = "voided-1"))
+            refused.assertRefused(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+            refused.error!!.message.assert().contains("voided-1")
+            claimed.assert().isEmpty()
+        }
+
+    @Test
     fun `a creation whose body is refused is neither looked up nor claimed`(): Unit = runBlocking {
         val gateway = gateway(ids = drawing, committed = recording)
         gateway.execute(request("OpenCart", """{"note":""", aggregateId = null, requestId = "truncated"))

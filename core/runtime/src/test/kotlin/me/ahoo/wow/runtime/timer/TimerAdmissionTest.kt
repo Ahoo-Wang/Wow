@@ -47,6 +47,7 @@ import me.ahoo.wow.runtime.wait.WaitCoordinator
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.runtime.wait.WaitRegistry
 import me.ahoo.wow.spi.id.IdGenerators
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.spi.timer.TimerOutcomes
@@ -129,6 +130,15 @@ class TimerAdmissionTest {
             firer.fire(timer(CART.unassigned(TENANT), slot = 2)).assert().isEqualTo(TimerOutcomes.COMMITTED)
             log.findByRequestId(CART, SHARED, "wow:shop.order/$TENANT/o-1#key@1#2").committed()!!.ref.assert()
                 .isNotEqualTo(created.ref)
+        }
+
+    @Test
+    fun `a creation that names no aggregate and whose slot's request was voided is rejected, taking no id`(): Unit =
+        runBlocking {
+            val unassigned = timer(CART.unassigned(TENANT))
+            log.voidRequest(CART.ref(SHARED, "cart-voided"), unassigned.requestId)
+            firer.fire(unassigned).assert().isEqualTo(TimerOutcomes.REJECTED)
+            log.findByRequestId(CART, SHARED, unassigned.requestId).assert().isEqualTo(RequestLookup.Voided)
         }
 
     @Test

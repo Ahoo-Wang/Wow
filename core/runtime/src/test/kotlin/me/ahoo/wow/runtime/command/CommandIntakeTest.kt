@@ -100,6 +100,18 @@ class CommandIntakeTest : CommandIntakeFixtures() {
         }
 
     @Test
+    fun `a creation that names no item and whose request was voided is refused at the intake, never parked`(): Unit =
+        runBlocking {
+            val stockNode = stockNode().also { it.start() }
+            stockBackends.backends(STOCK).log.voidRequest(ITEM.ref(TENANT, "i-voided"), "r-voided")
+            sender.send(Command("void-1", "r-voided", ITEM.unassigned(TENANT), Reserve(1)))
+            val lane = ITEM.ref(TENANT, "(none):r-voided")
+            eventually { checkpoint(stockNode, lane) == 1L }
+            stockBackends.backends(STOCK).ledger.isParked(INTAKE, lane).assert().isFalse()
+            stock.decided.assert().isEmpty()
+        }
+
+    @Test
     fun `a creation that names no item and fails should park only its own request`(): Unit = runBlocking {
         // Review R2.1-2: the creations of one type and tenant do not share one lane nor one parking key.
         stockNode().also { it.start() }

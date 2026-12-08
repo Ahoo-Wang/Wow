@@ -187,13 +187,14 @@ interface EventLog {
      *
      * Once voided, a request never commits: an append of it, alone or in a group, answers [AppendOutcome.Voided], and
      * [findByRequestId] answers [RequestLookup.Voided]. A void is not a stream: [read], [readTail], [readEntries],
-     * [tail], [positionOf], [head], [frontier] and an aggregate listing never see it, and it takes no sequence. It is
+     * [tail], [positionOf], [head], [frontier] and an aggregate listing never see it, and it takes no position in any
+     * partition. It is
      * never removed, as a creation claim is not ([claimCreation]): a void removed while an attempt of its request is
      * still in flight would let that attempt commit. A log whose request key is narrower than the aggregate type places
      * the void where [ref]'s append goes (MongoDB's, in [ref]'s partition).
      *
-     * A kernel voids the request of a pending reservation it takes over, so that an append of the holder still in
-     * flight cannot commit under the key it lost. A log that wraps another forwards the call: it has no default.
+     * It is how a taker of another owner's expired pending reservation keeps the holder's append still in flight from
+     * committing under the key it lost (#8491). A log that wraps another forwards the call: it has no default.
      */
     suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup
 

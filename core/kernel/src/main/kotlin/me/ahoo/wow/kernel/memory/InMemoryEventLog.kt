@@ -218,8 +218,10 @@ class InMemoryEventLog(
         lock.withLock { requests[RequestKey(type, tenantId, requestId)] }
 
     /** The void is an entry of the request index alone ([requests]), put where no stream holds the key. */
-    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = lock.withLock {
-        requests.getOrPut(RequestKey(ref.type, ref.tenantId, requestId)) { RequestLookup.Voided }
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup {
+        context?.let { require(ref.type.context == it) { "$ref is not in context $it." } }
+        val key = RequestKey(ref.type, ref.tenantId, requestId)
+        return lock.withLock { requests.getOrPut(key) { RequestLookup.Voided } }
     }
 
     /** A request key: unique within an aggregate type and tenant. */
