@@ -22,7 +22,8 @@ import {
 // It reads each registry's version tag anonymously, as a user's `docker pull`
 // or `helm pull` does, so it needs no credential. GHCR is the source: an image
 // is built once and pushed there, then that index is copied to the others; the
-// chart is pushed there first and that very file to Docker Hub. So:
+// chart is pushed there first, and Docker Hub gets a carbon copy of its
+// manifest. So:
 //
 // - absent everywhere: build (or package) and push, as a first run does;
 // - on GHCR at a digest: no build; every other registry must be absent or at
@@ -39,7 +40,7 @@ import {
 
 /** Why a refused anonymous read may be a repository never pushed. */
 export const NEW_REPOSITORY =
-  'An anonymous read cannot tell a repository never pushed, or private, from one it may not read: a new image or chart is pushed once by hand and made public first (typescript/RELEASING.md)';
+  'An anonymous read cannot tell a repository not yet created, or private, from one it may not read: before a release first carries a new image or chart, create its repository on every registry without any release version and make it public (typescript/RELEASING.md), so the release reads 404 and builds the version itself';
 
 /** The registries' output keys, by name. */
 export const KEYS = {

@@ -91,8 +91,17 @@ export function triggersOf(file) {
   const on = /^on:[ \t]*(.*)\n((?:(?: {2}.*| *#.*)?\n)*)/m.exec(text);
   if (!on) throw new Error(`${file}: no on:`);
   const inline = on[1].replace(/\s+#.*$/, '').trim();
-  if (inline.startsWith('#') || inline === '')
-    return [...on[2].matchAll(/^ {2}([\w-]+):/gm)].map(([, key]) => key);
+  if (inline.startsWith('#') || inline === '') {
+    // Keys two spaces in, or a list (`- x`) two spaces in; any other content
+    // (keys four spaces in, a list of mappings) is not read, and throws.
+    const block = on[2].replace(/^ *#.*\n/gm, '');
+    const triggers = [
+      ...block.matchAll(/^ {2}(?:- )?([\w-]+):?[ \t]*(?:#.*)?$/gm),
+    ].map(([, trigger]) => trigger);
+    if (triggers.length === 0 && block.trim())
+      throw new Error(`${file}: an on: block that is not read`);
+    return triggers;
+  }
   if (inline.startsWith('{'))
     throw new Error(`${file}: a flow-mapping on: is not read`);
   return inline

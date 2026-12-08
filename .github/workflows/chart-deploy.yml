@@ -35,9 +35,9 @@ on:
 
 permissions: {}
 
-# One push of a tag's chart at a time: the group is named here, not after
-# github.workflow, which a called workflow takes from its caller (and would
-# share with image-deploy.yml's).
+# The release's own group (package-deploy.yml) already keeps two runs of a
+# tag apart. This one is named here, not after github.workflow, which a called
+# workflow takes from its caller and would share with image-deploy.yml's.
 concurrency:
   group: chart-deploy-${{ github.ref }}
   cancel-in-progress: false
@@ -46,7 +46,8 @@ jobs:
   chart-deploy:
     name: Push wow-service
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The GHCR push (5 minutes) and the copy's three attempts (10) fit.
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
@@ -138,6 +139,8 @@ jobs:
           USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           PASSWORD: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
+          # The credentials leave ~/.docker/config.json with this step.
+          trap 'docker logout >/dev/null 2>&1' EXIT
           docker login --username "$USERNAME" --password-stdin <<<"$PASSWORD"
           target="docker.io/ahoowang/wow-service:${TAG#v}"
           for attempt in 1 2 3; do

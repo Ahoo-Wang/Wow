@@ -411,7 +411,7 @@ export async function checkChart(version, reader) {
           `${where}: the Chart.yaml of ${CHART} ${version} has ${key} ${value ?? '(none)'}, not ${expected}`,
         );
   }
-  // One file, pushed to GHCR and then to Docker Hub, is one manifest.
+  // Docker Hub holds a carbon copy of GHCR's manifest: one digest on both.
   if (new Set(digests.values()).size > 1)
     problems.push(
       `${CHART}:${version} differs between the registries: ${[...digests].map(([name, digest]) => `${name} ${digest}`).join(', ')}`,

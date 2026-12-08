@@ -37,10 +37,9 @@ on:
 
 permissions: {}
 
-# One push of a tag's images at a time: the group is named here, not after
-# github.workflow, which a called workflow takes from its caller (and would
-# share with chart-deploy.yml's). A second run waits, then reads the first
-# one's digests from the registries and builds nothing.
+# The release's own group (package-deploy.yml) already keeps two runs of a
+# tag apart. This one is named here, not after github.workflow, which a called
+# workflow takes from its caller and would share with chart-deploy.yml's.
 concurrency:
   group: image-deploy-${{ github.ref }}
   cancel-in-progress: false

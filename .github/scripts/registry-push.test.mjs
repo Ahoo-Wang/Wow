@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  NEW_REPOSITORY,
   outputLines,
   parseArgs,
   pushPlan,
@@ -15,6 +16,7 @@ import {
   CHART_REGISTRIES,
   IMAGE_REGISTRIES,
   checkChart,
+  registryReader,
 } from './release-published.mjs';
 
 // A version, once pushed, is never replaced by other bytes (#8453): the push
@@ -91,44 +93,65 @@ test('an answer that is neither a digest nor a clean 404 refuses the push', () =
     );
 });
 
-test('a refused anonymous read says how a new repository is first pushed', () => {
+test('a refused anonymous read says how a new repository is created', () => {
   for (const status of [401, 403])
     assert.throws(
       () =>
         pushPlan(WHAT, [{ registry: 'GHCR', status }, absent('Docker Hub')]),
-      /pushed once by hand and made public first/,
+      error => error.message.endsWith(`. ${NEW_REPOSITORY}`),
     );
   assert.throws(
     () =>
       pushPlan(WHAT, [{ registry: 'GHCR', status: 500 }, absent('Docker Hub')]),
-    error => !/made public/.test(error.message),
+    error => !error.message.includes(NEW_REPOSITORY),
   );
+  // The advice creates the repository without a release version: the
+  // release builds the version itself, through admission.
+  assert.match(NEW_REPOSITORY, /without any release version/);
 });
 
-test('a read that throws refuses the push, a refused token with the same advice', async () => {
-  const reader = message => ({
-    async manifest() {
-      throw new Error(message);
-    },
-  });
+/**
+ * A registry as the anonymous reader meets it: the manifest answers 401 with
+ * a Bearer challenge, then the token realm answers `token` (a status).
+ */
+function registry(token) {
+  return async url => {
+    if (url.startsWith('https://ghcr.io/token'))
+      return new Response(token === 200 ? '{"token":"t"}' : 'denied', {
+        status: token,
+      });
+    return new Response(null, {
+      status: 401,
+      headers: {
+        'www-authenticate':
+          'Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:ahoo-wang/wow-new:pull"',
+      },
+    });
+  };
+}
+
+test('a read that throws refuses the push, a refused token with the advice', async () => {
+  // GHCR refuses the anonymous token for a repository it does not know.
   await assert.rejects(
     readTags(
-      IMAGE_REGISTRIES,
+      IMAGE_REGISTRIES.slice(0, 1),
       'wow-new',
       '10.0.0',
-      reader(
-        'https://ghcr.io refused an anonymous token for repository:ahoo-wang/wow-new:pull: 403',
-      ),
+      registryReader({ fetch: registry(403), sleep: async () => {} }),
     ),
-    /^Error: GHCR: wow-new:10\.0\.0 could not be read \(.*403\), so nothing is pushed\. An anonymous read cannot tell/,
+    error =>
+      /^GHCR: wow-new:10\.0\.0 could not be read \(.*refused an anonymous token.*403\), so nothing is pushed\. /.test(
+        error.message,
+      ) && error.message.endsWith(NEW_REPOSITORY),
   );
+  // Any other failure to read is no answer either, without the advice.
+  const failing = {
+    async manifest() {
+      throw new Error('https://ghcr.io/v2/… answered 503 (3 attempts)');
+    },
+  };
   await assert.rejects(
-    readTags(
-      IMAGE_REGISTRIES,
-      'wow-ops-server',
-      '10.0.0',
-      reader('https://ghcr.io/v2/… answered 503 (3 attempts)'),
-    ),
+    readTags(IMAGE_REGISTRIES, 'wow-ops-server', '10.0.0', failing),
     error => /could not be read .*503.*nothing is pushed$/.test(error.message),
   );
 });

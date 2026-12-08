@@ -8,7 +8,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { ROOT } from './project-version.mjs';
-import { triggersOf, workflowJobs } from './test-support/workflow-jobs.mjs';
+import {
+  permissionsOf,
+  triggersOf,
+  workflowJobs,
+} from './test-support/workflow-jobs.mjs';
 
 // package-deploy.yml's wiring (#8452): the signing job runs no npm tooling,
 // the tarballs keep the SHA-256 they were packed with, every artifact is
@@ -390,15 +394,35 @@ const WORKFLOWS = readdirSync(join(ROOT, '.github/workflows'))
   .sort();
 
 /**
- * What a release publishes with: the deploy secrets, a token that can write
- * packages, the inherited secrets, and npm's environment.
+ * Whether a job of `text`'s workflow holds what a release publishes with: a
+ * deploy secret (`secrets.X` or `secrets['X']`), the inherited secrets, npm's
+ * environment (as a name or a block), or a token that can write packages
+ * (its own permissions, else the workflow's; `write-all` included).
  */
-const PUBLISHING =
-  /secrets\.(?:DOCKERHUB_|ALIYUN_CR_|SIGNING_|SONATYPE_)|packages: write|secrets: inherit|environment: npm-publish/;
+function publishes(text, body) {
+  if (
+    /secrets(?:\.|\[\s*['"])(?:DOCKERHUB_|ALIYUN_CR_|SIGNING_|SONATYPE_)|secrets:\s*inherit/.test(
+      body,
+    )
+  )
+    return true;
+  if (
+    /^ {4}environment:\s*(?:['"]?npm-publish|\n {6}name:\s*['"]?npm-publish)/m.test(
+      body,
+    )
+  )
+    return true;
+  const permissions = permissionsOf(body, 4) ?? permissionsOf(text, 0) ?? '';
+  return /packages:\s*write|write-all/.test(permissions);
+}
 
 test('what a release publishes is admitted once: only package-deploy.yml starts it, after admission', () => {
+  const text = file =>
+    readFileSync(join(ROOT, '.github/workflows', file), 'utf8');
   const publishing = WORKFLOWS.filter(file =>
-    Object.values(workflowJobs(file)).some(({ body }) => PUBLISHING.test(body)),
+    Object.values(workflowJobs(file)).some(({ body }) =>
+      publishes(text(file), body),
+    ),
   );
   assert.deepEqual(publishing, [
     'chart-deploy.yml',
@@ -410,28 +434,22 @@ test('what a release publishes is admitted once: only package-deploy.yml starts 
     // No trigger of its own: no dispatch, no tag, no schedule.
     assert.deepEqual(triggersOf(file), ['workflow_call'], file);
     // package-deploy.yml calls it, and no other workflow does.
-    for (const caller of WORKFLOWS) {
-      const text = readFileSync(
-        join(ROOT, '.github/workflows', caller),
-        'utf8',
-      );
+    // Any `uses:` that names it: local, quoted, `owner/repo/…@ref`, or with
+    // a comment.
+    for (const caller of WORKFLOWS)
       assert.equal(
         new RegExp(
-          `^ {4}uses: \\./\\.github/workflows/${file.replace('.', '\\.')}$`,
+          `^[ \\t-]*uses:[^\\n]*\\.github/workflows/${file.replace('.', '\\.')}\\b`,
           'm',
-        ).test(text),
+        ).test(text(caller)),
         caller === 'package-deploy.yml',
         `${caller} calls ${file}`,
       );
-    }
   }
   // In package-deploy.yml, every job that publishes, or calls a workflow
   // that does, waits for admission.
   for (const [name, { body }] of Object.entries(jobs))
-    if (
-      PUBLISHING.test(body) ||
-      /^ {4}uses: \.\/\.github\/workflows\//m.test(body)
-    )
+    if (publishes(deploy, body) || /^ {4}uses:/m.test(body))
       assert.ok(
         upstream(name).has('admission'),
         `${name} does not wait for admission`,
