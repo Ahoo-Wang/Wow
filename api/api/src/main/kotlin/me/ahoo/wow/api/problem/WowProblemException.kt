@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.api.problem
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.Violation
 import kotlin.time.Duration
@@ -24,20 +25,38 @@ import kotlin.time.Duration
  * request broke ([violations]), each with its path, code and message. The same failure is the same exception in
  * process and over HTTP: each boundary maps its own errors to it once.
  */
-class WowProblemException @JvmOverloads constructor(
+class WowProblemException @InternalWowApi constructor(
     val code: String,
     val status: Int,
     val retry: RetryAdvice,
     val retryAfter: Duration?,
     message: String,
-    val result: CommandResult? = null,
-    cause: Throwable? = null,
+    val result: CommandResult?,
+    cause: Throwable?,
     /**
      * The fields the request broke, a problem's `violations`: a peer's answer's, as the client read it, or those an
      * application's [ProblemMapper] gives; none by default.
      */
-    val violations: List<Violation> = emptyList(),
+    val violations: List<Violation>,
+    /**
+     * Whether this problem came from a downstream peer's HTTP answer rather than being raised locally by this service.
+     */
+    @InternalWowApi
+    val relayed: Boolean,
 ) : RuntimeException(message, cause) {
+    /** A local problem raised by this service (not [relayed] from a downstream peer's HTTP answer). */
+    @JvmOverloads
+    constructor(
+        code: String,
+        status: Int,
+        retry: RetryAdvice,
+        retryAfter: Duration?,
+        message: String,
+        result: CommandResult? = null,
+        cause: Throwable? = null,
+        violations: List<Violation> = emptyList(),
+    ) : this(code, status, retry, retryAfter, message, result, cause, violations, relayed = false)
+
     /** Whether a retry may get past it ([RetryAdvice.NONE] is not). */
     val retryable: Boolean get() = retry != RetryAdvice.NONE
 }

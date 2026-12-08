@@ -161,5 +161,34 @@ class ProblemsTest {
         val failure = Problems.read(400, none, body.toByteArray()).exception("The catalog's items")
         (failure as WowProblemException).code.assert().isEqualTo(FrameworkCodes.REQUEST_INVALID)
         failure.violations.assert().containsExactly(Violation.of("name", "not-blank", "blank"))
+        failure.relayed.assert().isTrue()
+    }
+
+    @Test
+    fun `a downstream problem exception is marked relayed while a local one is not`() {
+        val unauthorized = Problems.read(
+            401,
+            none,
+            """{"code":"wow.auth.unauthenticated","detail":"No token."}""".toByteArray(),
+        ).exception("The peer call") as WowProblemException
+        unauthorized.relayed.assert().isTrue()
+        val forbidden = Problems.read(
+            403,
+            none,
+            """{"code":"wow.call.command-forbidden","detail":"Not allowed."}""".toByteArray(),
+        ).exception("The peer call") as WowProblemException
+        forbidden.relayed.assert().isTrue()
+        val streamed = Problems.ofMembers(
+            """{"status":403,"code":"wow.auth.forbidden","detail":"Denied."}""",
+        ).exception("The peer stream") as WowProblemException
+        streamed.relayed.assert().isTrue()
+        val local = WowProblemException(
+            FrameworkCodes.AUTH_UNAUTHENTICATED,
+            401,
+            RetryAdvice.NONE,
+            null,
+            "Invalid credentials.",
+        )
+        local.relayed.assert().isFalse()
     }
 }
