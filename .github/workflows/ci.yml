@@ -446,7 +446,8 @@ jobs:
   # The npm packages as a consumer gets them: publint on the tarballs, types
   # under node16, nodenext and bundler resolution, and a fresh npm project that
   # installs, imports and requires them and runs the bins. Node 22.12.0 is the
-  # floor engines.node promises; the release preflight runs the same check.
+  # floor engines.node promises; the release's npm-pack and npm-check run the
+  # same check, split in two (package-check.mjs --only static, --only consumer).
   # The scope turns it on with sdk and for any change inside a PUBLISHED
   # package (view-engine's too), without the unit matrix.
   package:

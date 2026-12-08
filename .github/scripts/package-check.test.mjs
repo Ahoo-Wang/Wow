@@ -15,6 +15,7 @@ import {
   annotation,
   bins,
   applyAllowance,
+  checkParts,
   distTagProblems,
   fetcherPeers,
   floorPeers,
@@ -261,7 +262,7 @@ test('npm-deploy publishes only after both Maven publications succeed', () => {
   // keeps a release from reaching npm without its JVM artifacts.
   assert.match(
     job,
-    /^ {4}needs: \[preflight, github-deploy, central-deploy\]$/m,
+    /^ {4}needs: \[npm-pack, npm-check, preflight, github-deploy, central-deploy\]$/m,
   );
   // npm's trusted publisher is bound to this environment.
   assert.match(job, /^ {4}environment: npm-publish$/m);
@@ -361,7 +362,8 @@ test("CI's and the release's package checks install the fetcher peers they did b
   assert.deepEqual(runs, [
     [],
     ['--fetcher-floor'],
-    ['--tarballs', '$RUNNER_TEMP/npm-tarballs'],
+    ['--tarballs', '$RUNNER_TEMP/npm-tarballs', '--only', 'static'],
+    ['--tarballs', '$RUNNER_TEMP/npm-tarballs', '--only', 'consumer'],
     ['--registry'],
   ]);
   for (const args of runs)
@@ -413,4 +415,232 @@ test('--fetcher without an exact version, or beside --fetcher-floor, is refused'
       fetcherPeers(['--fetcher', '6.1.1', '--fetcher-floor'], workspaceYaml),
     /pass one/,
   );
+});
+
+test('--only runs the static checks or the consumer, never both apart from no --only', () => {
+  assert.deepEqual(checkParts([]), { static: true, consumer: true });
+  assert.deepEqual(checkParts(['--tarballs', 'dir', '--only', 'static']), {
+    static: true,
+    consumer: false,
+  });
+  assert.deepEqual(checkParts(['--only', 'consumer', '--tarballs', 'dir']), {
+    static: false,
+    consumer: true,
+  });
+  for (const args of [
+    ['--only'],
+    ['--only', 'publint'],
+    ['--only', '--registry'],
+  ])
+    assert.throws(
+      () => checkParts(args),
+      /--only takes static/,
+      args.join(' '),
+    );
+  assert.throws(
+    () => checkParts(['--registry', '--only', 'consumer']),
+    /--registry checks only the consumer/,
+  );
+});
+
+// The release workflow's jobs, read from its text: each job's lines, its
+// direct needs and its steps.
+const deploy = readFileSync(
+  join(ROOT, '.github/workflows/package-deploy.yml'),
+  'utf8',
+);
+const jobs = Object.fromEntries(
+  [
+    ...deploy
+      .slice(deploy.indexOf('\njobs:\n'))
+      .matchAll(/^ {2}([\w-]+):\n((?:(?: {4}.*)?\n)+)/gm),
+  ].map(([, name, body]) => {
+    const needs = /^ {4}needs: (?:\[(.*)\]|(\S+))$/m.exec(body);
+    return [
+      name,
+      {
+        body,
+        needs: needs
+          ? (needs[1] ?? needs[2]).split(',').map(need => need.trim())
+          : [],
+        steps: body.split(/^ {6}- /m).slice(1),
+      },
+    ];
+  }),
+);
+/** Every job `name` waits for, directly or through another. */
+function upstream(name, seen = new Set()) {
+  for (const need of jobs[name].needs)
+    if (!seen.has(need)) {
+      seen.add(need);
+      upstream(need, seen);
+    }
+  return seen;
+}
+/** A step that installs from the npm registry or runs Node.js tooling that may. */
+const NPM =
+  /pnpm\/action-setup|actions\/setup-node|\b(?:npm|pnpm|npx|yarn|corepack)\b|package-check\.mjs/;
+
+test('the job that signs installs nothing from npm, before or while it signs', () => {
+  const signing = Object.entries(jobs).filter(([, { body }]) =>
+    /\bSIGNING_\w+: \$\{\{ secrets\./.test(body),
+  );
+  assert.deepEqual(
+    signing.map(([name]) => name),
+    ['preflight'],
+  );
+  const [[, { steps }]] = signing;
+  const sign = steps.findIndex(step => /SIGNING_SECRETKEY/.test(step));
+  assert.ok(sign >= 0, 'no step signs');
+  for (const step of steps.slice(0, sign + 1))
+    assert.doesNotMatch(
+      step,
+      NPM,
+      `the signing job runs npm tooling at or before the signing step:\n${step}`,
+    );
+  // Nor afterwards: the job's artifacts are uploaded after the signing step.
+  for (const step of steps.slice(sign + 1)) assert.doesNotMatch(step, NPM);
+});
+
+test('a job that holds a secret or an OIDC identity never runs the consumer install', () => {
+  for (const [name, { body }] of Object.entries(jobs)) {
+    if (!/secrets\.|id-token: write/.test(body)) continue;
+    assert.doesNotMatch(body, /package-check\.mjs/, name);
+    assert.doesNotMatch(body, /pnpm install|npm ci\b/, name);
+  }
+});
+
+test('the tarballs get their SHA-256 as they are packed, before any registry install, and npm-deploy checks it', () => {
+  const pack = jobs['npm-pack'];
+  assert.ok(pack, 'package-deploy.yml has no npm-pack job');
+  // The digests are a job output: no later job can change them, as one
+  // could re-upload an artifact.
+  assert.match(
+    pack.body,
+    /^ {6}sha256: \$\{\{ steps\.pack\.outputs\.sha256 \}\}$/m,
+  );
+  assert.match(
+    pack.body,
+    /^ {6}artifact-id: \$\{\{ steps\.upload\.outputs\.artifact-id \}\}$/m,
+  );
+  const packing = pack.steps.findIndex(step =>
+    /publish-npm\.mjs --pack/.test(step),
+  );
+  assert.ok(packing >= 0, 'npm-pack does not pack');
+  // The step that packs is the step that records, into GITHUB_OUTPUT.
+  assert.match(pack.steps[packing], /^ {8}id: pack$/m);
+  assert.match(
+    pack.steps[packing],
+    /digests=\$\(node \.github\/scripts\/publish-npm\.mjs --pack /,
+  );
+  assert.match(
+    pack.steps[packing],
+    /echo 'sha256<<EOF'[\s\S]*>> "\$GITHUB_OUTPUT"/,
+  );
+  // Before it, the only install is the lockfile's.
+  for (const step of pack.steps.slice(0, packing))
+    for (const [command] of step.matchAll(/\b(?:npm|pnpm|npx|yarn) [^\n]*/g))
+      assert.match(
+        command,
+        /^pnpm (?:install --frozen-lockfile|build:typescript)$/,
+      );
+  // No registry install in the job that packs: its package check is static.
+  for (const args of pack.body.matchAll(
+    /run: node \.github\/scripts\/package-check\.mjs([^\n]*)/g,
+  ))
+    assert.match(args[1], /--only static$/);
+  assert.doesNotMatch(pack.body, /\bnpm (?:install|i|ci)\b/);
+
+  // The consumer install runs in a job of its own, on a copy fetched by ID,
+  // holding no secret and uploading nothing.
+  const consumers = Object.entries(jobs).filter(([, { body }]) =>
+    /package-check\.mjs --tarballs [^\n]*--only consumer/.test(body),
+  );
+  assert.deepEqual(
+    consumers.map(([name]) => name),
+    ['npm-check'],
+  );
+  const [[, check]] = consumers;
+  assert.deepEqual(check.needs, ['npm-pack']);
+  assert.match(
+    check.body,
+    /^ {4}permissions:\n {6}contents: read\n {4}steps:/m,
+  );
+  assert.doesNotMatch(check.body, /secrets\.|upload-artifact|cache:/);
+  assert.match(
+    check.body,
+    /artifact-ids: \$\{\{ needs\.npm-pack\.outputs\.artifact-id \}\}/,
+  );
+
+  // Every step that reads the tarballs checks them against npm-pack's
+  // SHA-256 (publish-npm.mjs and package-check.mjs refuse --tarballs without).
+  for (const [name, { steps }] of Object.entries(jobs))
+    for (const step of steps.filter(step => /--tarballs/.test(step)))
+      assert.match(
+        step,
+        name === 'npm-pack'
+          ? /NPM_TARBALL_SHA256: \$\{\{ steps\.pack\.outputs\.sha256 \}\}/
+          : /NPM_TARBALL_SHA256: \$\{\{ needs\.npm-pack\.outputs\.sha256 \}\}/,
+        `${name}: ${step.split('\n')[0]}`,
+      );
+  const publish = jobs['npm-deploy'];
+  assert.match(
+    publish.body,
+    /artifact-ids: \$\{\{ needs\.npm-pack\.outputs\.artifact-id \}\}/,
+  );
+  assert.match(
+    publish.steps.find(step => /publish-npm\.mjs --tarballs/.test(step)) ?? '',
+    /NPM_TARBALL_SHA256: \$\{\{ needs\.npm-pack\.outputs\.sha256 \}\}/,
+  );
+  // Nothing downloads an artifact by name, which a later upload could replace.
+  assert.doesNotMatch(
+    deploy,
+    /download-artifact@\S+[^\n]*\n {8}with:\n {10}name:/,
+  );
+});
+
+test('every check of the release gates every publish', () => {
+  // The jobs that check what is published: npm-pack (manifests, publint,
+  // dry run), npm-check (the consumer) and preflight (publicationCheck),
+  // after admission.
+  const checks = Object.entries(jobs)
+    .filter(([, { body }]) =>
+      /run: (?:node \.github\/scripts\/(?:package-check\.mjs --tarballs|release-admission\.mjs)|\.\/gradlew [^\n]*publicationCheck)/.test(
+        body,
+      ),
+    )
+    .map(([name]) => name);
+  assert.deepEqual(checks.sort(), [
+    'admission',
+    'npm-check',
+    'npm-pack',
+    'preflight',
+  ]);
+  for (const publish of ['github-deploy', 'central-deploy', 'npm-deploy'])
+    for (const gate of checks)
+      assert.ok(
+        upstream(publish).has(gate),
+        `${publish} does not wait for ${gate}`,
+      );
+  // The Maven publications gate npm, and every read-back gates the release page.
+  for (const gate of ['github-deploy', 'central-deploy'])
+    assert.ok(upstream('npm-deploy').has(gate));
+  for (const gate of [
+    ...checks,
+    'npm-deploy',
+    'npm-smoke',
+    'maven-check',
+    'images',
+    'chart',
+  ])
+    assert.ok(
+      upstream('release-notes').has(gate),
+      `release-notes does not wait for ${gate}`,
+    );
+  // The Maven deploy jobs upload preflight's files by ID.
+  for (const publish of ['github-deploy', 'central-deploy'])
+    assert.match(
+      jobs[publish].body,
+      /artifact-ids: \$\{\{ needs\.preflight\.outputs\.artifact-id \}\}/,
+    );
 });

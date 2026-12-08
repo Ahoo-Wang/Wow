@@ -25,21 +25,33 @@ import { tarballUrl, waitForRegistry, waitForFiles } from './registry-wait.mjs';
 import {
   HELD_BACK,
   PUBLISHED,
+  TARBALL_SHA256,
   distTag,
   pack,
   publishPlan,
   tarballName,
+  verifyTarballs,
 } from './publish-npm.mjs';
 
 // Checks the npm packages as a consumer gets them: the tarballs, not the
 // workspace. Run after `pnpm build:typescript`:
 //
 //   node .github/scripts/package-check.mjs [--tarballs <dir>]
+//                                          [--only static|consumer]
 //   node .github/scripts/package-check.mjs --registry
 //   node .github/scripts/package-check.mjs --fetcher-floor
 //   node .github/scripts/package-check.mjs --fetcher <version>
 //
-// Without --tarballs it packs the PUBLISHED packages itself.
+// Without --tarballs it packs the PUBLISHED packages itself. With it, the
+// tarballs are refused unless each has the SHA-256 that NPM_TARBALL_SHA256
+// gives it (publish-npm.mjs --pack printed those lines).
+//
+// `--only static` runs steps 1 and 2, which install nothing; `--only consumer`
+// runs step 3, whose npm install resolves the dependencies from the registry,
+// with no lockfile, and runs their install scripts as a user's install does.
+// The release workflow runs them apart: static in npm-pack, consumer in
+// npm-check, a job with no secret whose copy of the tarballs nothing later
+// reads. Without `--only` both run (ci.yml's package jobs).
 //
 // `--registry` is the release workflow's smoke test after npm-deploy. It needs
 // no build and no workspace install: it waits, a bounded number of times,
@@ -166,6 +178,24 @@ export function fetcherPeers(args, workspaceYaml) {
       '--fetcher and --fetcher-floor each choose the fetcher: pass one',
     );
   return floorPeers(workspaceYaml, version);
+}
+
+/**
+ * The parts of the check to run: both without `--only`, else the one it names
+ * (`static`: the manifests and publint; `consumer`: the fresh npm project).
+ * `--registry` checks only the consumer, so it takes no `--only`.
+ */
+export function checkParts(args) {
+  const at = args.indexOf('--only');
+  if (at === -1) return { static: true, consumer: true };
+  const part = args[at + 1];
+  if (part !== 'static' && part !== 'consumer')
+    throw new Error(
+      '--only takes static (the manifests and publint) or consumer (the fresh npm project)',
+    );
+  if (args.includes('--registry'))
+    throw new Error('--registry checks only the consumer: drop --only');
+  return { static: part === 'static', consumer: part === 'consumer' };
 }
 
 /**
@@ -616,6 +646,7 @@ if (
   const args = process.argv.slice(2);
   const index = args.indexOf('--tarballs');
   const given = index === -1 ? undefined : resolve(args[index + 1]);
+  const parts = checkParts(args);
   const version = readProjectVersion();
   const plan = publishPlan(ROOT, version);
   const peers = fetcherPeers(
@@ -642,7 +673,9 @@ if (
         peers,
       );
     } else {
-      checkManifests();
+      if (parts.static) checkManifests();
+      // Before anything reads them: these are the tarballs packed.
+      if (given) verifyTarballs(given, plan, process.env[TARBALL_SHA256]);
       const scratch = given
         ? undefined
         : mkdtempSync(join(tmpdir(), 'wow-npm-'));
@@ -656,8 +689,8 @@ if (
         for (const tarball of tarballs)
           if (!existsSync(tarball))
             throw new Error(`${tarball} does not exist`);
-        await checkPublint(tarballs);
-        checkConsumer(plan, tarballs, version, peers);
+        if (parts.static) await checkPublint(tarballs);
+        if (parts.consumer) checkConsumer(plan, tarballs, version, peers);
       } finally {
         if (scratch) rmSync(scratch, { recursive: true, force: true });
       }

@@ -4,11 +4,15 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import {
+  digestProblems,
   distTag,
   HELD_BACK,
   isPublished,
@@ -18,7 +22,9 @@ import {
   publishedNames,
   publishPlan,
   publishRefusal,
+  tarballDigests,
   tarballName,
+  verifyTarballs,
 } from './publish-npm.mjs';
 
 const roots = [];
@@ -294,4 +300,120 @@ test('a real publish ships only a clean checkout of the release tag', () => {
     publishRefusal({ ...clean, head: 'b'.repeat(40) }),
     /HEAD bbbbbbbbb is not the commit of v9\.2\.0 \(aaaaaaaaa\)/,
   );
+});
+
+/** Two tarballs as `--pack` leaves them, and the lines it printed for them. */
+function packed() {
+  const dir = mkdtempSync(join(tmpdir(), 'publish-npm-tarballs-'));
+  roots.push(dir);
+  const plan = [
+    { name: '@ahoo-wang/wow-client', version: '9.1.6' },
+    { name: '@ahoo-wang/wow-react', version: '9.1.6' },
+  ];
+  for (const { name, version } of plan)
+    writeFileSync(join(dir, tarballName(name, version)), `${name} tarball`);
+  return { dir, plan, recorded: tarballDigests(dir, plan) };
+}
+
+test('--pack records one sha256sum line per tarball, in publish order', () => {
+  const { dir, plan, recorded } = packed();
+  assert.equal(
+    recorded,
+    [
+      `${createHash('sha256').update('@ahoo-wang/wow-client tarball').digest('hex')}  ahoo-wang-wow-client-9.1.6.tgz`,
+      `${createHash('sha256').update('@ahoo-wang/wow-react tarball').digest('hex')}  ahoo-wang-wow-react-9.1.6.tgz`,
+    ].join('\n'),
+  );
+  assert.deepEqual(digestProblems(dir, plan, recorded), []);
+  // The step output ends in a newline; sha256sum lines read either way.
+  assert.deepEqual(digestProblems(dir, plan, `${recorded}\n`), []);
+  verifyTarballs(dir, plan, recorded);
+});
+
+test('a tarball whose SHA-256 differs from the one packed is refused', () => {
+  const { dir, plan, recorded } = packed();
+  const react = join(dir, 'ahoo-wang-wow-react-9.1.6.tgz');
+  writeFileSync(react, '@ahoo-wang/wow-react tarball, rewritten');
+  const actual = createHash('sha256')
+    .update('@ahoo-wang/wow-react tarball, rewritten')
+    .digest('hex');
+  const packedAs = recorded.split('\n')[1].split(' ')[0];
+  assert.deepEqual(digestProblems(dir, plan, recorded), [
+    `ahoo-wang-wow-react-9.1.6.tgz: SHA-256 ${actual}, but it was packed as ${packedAs}`,
+  ]);
+  assert.throws(
+    () => verifyTarballs(dir, plan, recorded),
+    new RegExp(
+      `^Error: refusing the tarballs in .*, which are not the ones packed:\\n  ahoo-wang-wow-react-9\\.1\\.6\\.tgz: SHA-256 ${actual}`,
+    ),
+  );
+});
+
+test('tarballs with no recorded SHA-256 are refused', () => {
+  const { dir, plan, recorded } = packed();
+  for (const missing of [undefined, '', '\n'])
+    assert.throws(
+      () => verifyTarballs(dir, plan, missing),
+      /NPM_TARBALL_SHA256 is not set/,
+    );
+  const [client, react] = recorded.split('\n');
+  assert.deepEqual(digestProblems(dir, plan, client), [
+    'ahoo-wang-wow-react-9.1.6.tgz: no recorded SHA-256',
+  ]);
+  assert.deepEqual(
+    digestProblems(
+      dir,
+      plan,
+      [
+        client,
+        react,
+        react,
+        `${'0'.repeat(64)}  ahoo-wang-wow-generator-9.1.6.tgz`,
+        'deadbeef  ahoo-wang-wow-client-9.1.6.tgz',
+      ].join('\n'),
+    ),
+    [
+      'ahoo-wang-wow-react-9.1.6.tgz: recorded twice',
+      'not a sha256sum line: deadbeef  ahoo-wang-wow-client-9.1.6.tgz',
+      'ahoo-wang-wow-generator-9.1.6.tgz: recorded, but the plan does not publish it',
+    ],
+  );
+  rmSync(join(dir, 'ahoo-wang-wow-client-9.1.6.tgz'));
+  assert.deepEqual(digestProblems(dir, plan, recorded), [
+    'ahoo-wang-wow-client-9.1.6.tgz does not exist',
+  ]);
+});
+
+test('publish-npm.mjs --tarballs refuses, before npm runs, a tarball that is not the one packed', () => {
+  // The repository's own plan, with stand-in tarballs: the refusal comes
+  // before any npm or git command, so nothing reaches a registry.
+  const plan = publishPlan();
+  const dir = mkdtempSync(join(tmpdir(), 'publish-npm-cli-'));
+  roots.push(dir);
+  for (const { name, version } of plan)
+    writeFileSync(join(dir, tarballName(name, version)), name);
+  const recorded = tarballDigests(dir, plan);
+  const { name, version } = plan.at(-1);
+  writeFileSync(join(dir, tarballName(name, version)), `${name}, rewritten`);
+  const script = fileURLToPath(new URL('./publish-npm.mjs', import.meta.url));
+  const rewritten = tarballName(name, version).replace(/\./g, '\\.');
+  for (const [env, refusal] of [
+    [
+      { NPM_TARBALL_SHA256: recorded },
+      new RegExp(`which are not the ones packed:\\n  ${rewritten}: SHA-256`),
+    ],
+    [{}, /NPM_TARBALL_SHA256 is not set/],
+  ]) {
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      [script, '--dry-run', '--tarballs', dir],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, NPM_TARBALL_SHA256: '', ...env },
+      },
+    );
+    assert.notEqual(status, 0);
+    assert.match(stderr, refusal);
+    assert.doesNotMatch(stdout, /publishing|npm publish/);
+  }
 });
