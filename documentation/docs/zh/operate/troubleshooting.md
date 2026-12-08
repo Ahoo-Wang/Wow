@@ -72,6 +72,10 @@ outline: deep
 
 `wow.subscription.paused.partitions` 大于零：订阅把一次失败判定为每个聚合都依赖的东西（某个存储或下游服务）发生了故障，于是暂停这个分区，直到它恢复。期间不会停放任何东西。从订阅的日志中找出是什么不可用；分区会自行恢复。探测失败而没有失败被分类为系统性的暂停（例如日志说明因 3 个聚合失败而暂停的），在 1 分钟内没有处理成功时结束（`wow.subscription.systemic.max-inferred-pause`）：失败的聚合随后被计入失败并停放，处理函数的缺陷因此会出现在失败台账中。
 
+## 订阅在某个分区停滞 {#a-subscription-is-stalled-in-a-partition}
+
+`wow.subscription.stalled` 大于 0，订阅的健康状态在 `stalled` 下列出该分区：它的某次尝试已运行 `wow.subscription.stalled-after`（1 分钟）及以上。节点记一条 WARN，写明订阅、分区与聚合，恢复时再记一条。分区的检查点在等这次尝试，排在它后面的条目达到 `wow.subscription.max-in-flight` 时分区不再取新条目。它的超时（默认 5 分钟）会结束它，重试用尽后停放它的聚合；每次尝试各自报告，所以两次尝试之间信号会清除。不会结束的尝试（吞掉中断、或没有超时的处理函数）一直停滞：按日志写明的聚合去找它等待的调用。确实需要运行更久的处理函数或任务同时调高它的 stalled-after 与超时（[失败与重试](../guide/failures)）。
+
 ## 订阅落后 {#a-subscription-falls-behind}
 
 `wow.subscription.backlog` 持续增长，subscriptions 健康组件处于降级。处理函数比日志增长得慢：缓慢的外部调用、写入一个需要索引的存储，或者下游在施加背压（`wow.subscription.throttled.partitions` 大于零）。先加快处理函数，再增加节点来分散它的分区（[伸缩与容量](./scaling#subscriptions)）。

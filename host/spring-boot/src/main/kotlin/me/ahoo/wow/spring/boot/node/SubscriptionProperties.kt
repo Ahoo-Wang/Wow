@@ -20,6 +20,7 @@ import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.SystemicFailureOptions
+import me.ahoo.wow.runtime.subscription.checkStalledAfter
 import me.ahoo.wow.spi.config.configNotNull
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -105,6 +106,7 @@ class SubscriptionProperties {
             configured("wow.subscriptions.[$key]") {
                 // The budget over the global one, as each subscription's is: a conflict of the two is this entry's.
                 val retry = settings.retry.handlerRetry()?.also { global.with(it) }
+                settings.stalledAfter?.let { checkStalledAfter(it.toKotlinDuration()) }
                 Triple(subscriptionOf(key), settings.parked.specOver(spec), retry)
             }
         }

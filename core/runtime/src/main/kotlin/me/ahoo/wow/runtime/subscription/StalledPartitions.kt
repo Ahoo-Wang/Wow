@@ -49,8 +49,8 @@ internal class StalledPartitions(private val group: String, private val options:
 
     /** [worker]'s partition when its oldest attempt has run its stalled-after or longer by [now] ([System.nanoTime]). */
     fun of(worker: SubscriptionWorker, now: Long): StalledPartition? {
-        val lane = worker.queued.oldestAttempt() ?: return null
-        val ran = (now - lane.startedAt).nanoseconds
+        val (lane, nanos) = worker.oldestAttempt(now) ?: return null
+        val ran = nanos.nanoseconds
         val after = options.stalledAfterOf(worker.subscription.id)
         if (ran < after) {
             return null
@@ -62,9 +62,13 @@ internal class StalledPartitions(private val group: String, private val options:
     fun of(workers: Collection<SubscriptionWorker>, now: Long = System.nanoTime()): List<StalledPartition> =
         workers.mapNotNull { of(it, now) }
 
-    /** Logs each partition of [workers] that became stalled since the last report, and each that is no longer. */
+    /**
+     * Logs each partition of [workers] that became stalled since the last report, and each that is no longer; one that
+     * left this node (handed over, stopped) is forgotten without a line: it did not recover here.
+     */
     fun report(workers: Collection<SubscriptionWorker>, now: Long = System.nanoTime()) {
         val stalled = of(workers, now)
+        val present = workers.mapTo(HashSet()) { it.subscription.name to it.partition }
         val keys = stalled.mapTo(HashSet()) { it.subscription to it.partition }
         stalled.filter { reported.add(it.subscription to it.partition) }.forEach {
             logger.warn {
@@ -75,13 +79,26 @@ internal class StalledPartitions(private val group: String, private val options:
         }
         reported.filterNot { it in keys }.forEach { key ->
             reported.remove(key)
-            logger.info { "Subscription ${key.first} is no longer stalled in partition ${key.second} of group $group." }
+            if (key in present) {
+                logger.info { "Subscription ${key.first} is no longer stalled in partition ${key.second} of group $group." }
+            }
         }
     }
 
     /** Forgets what was reported: the runtime stopped, and its next start reports afresh. */
     fun clear() {
         reported.clear()
+    }
+}
+
+/**
+ * [stalledAfter], checked as a stalled-after: how long an attempt runs before its partition is reported stalled, a
+ * positive and finite time. Each place that takes one checks it so, under its own configuration key.
+ */
+@InternalWowApi
+fun checkStalledAfter(stalledAfter: Duration): Duration = stalledAfter.also {
+    require(it.isPositive() && it.isFinite()) {
+        "A partition is reported stalled after a positive, finite time, not $it."
     }
 }
 

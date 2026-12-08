@@ -33,6 +33,7 @@ import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.kernel.schedule.ScheduleSlots
 import me.ahoo.wow.runtime.subscription.RetryPolicy
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
+import me.ahoo.wow.runtime.subscription.checkStalledAfter
 import me.ahoo.wow.runtime.wait.Settlement
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.json.CommandTexts
@@ -60,6 +61,10 @@ class JobOptions @InternalWowApi constructor(
     val parked: ParkedRetrySpec? = null,
     val stalledAfter: Duration? = null,
 ) {
+    init {
+        stalledAfter?.let(::checkStalledAfter)
+    }
+
     /** The parts it overrides, as a rule over the annotation's. */
     val rule: JobRule get() = JobRule(cron, timeZone, misfire)
 

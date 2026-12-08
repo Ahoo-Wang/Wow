@@ -85,8 +85,13 @@ internal class AggregateLanes<I : Any>(
     /** The lanes whose attempts may run now: those active, and those [clear] forgot whose item has not ended. */
     fun attempts(): List<Lane<I>> = synchronized(monitor) { active.values + draining }
 
-    /** The lane whose running attempt started first, null while none runs: what reports a stalled partition reads. */
-    fun oldestAttempt(): Lane<I>? = attempts().filter { it.running }.minByOrNull { it.startedAt }
+    /**
+     * The lane whose running attempt has run longest at [now] ([System.nanoTime]), with how long, null while none runs:
+     * what reports a stalled partition reads.
+     */
+    fun oldestAttempt(now: Long): Pair<Lane<I>, Long>? = attempts()
+        .mapNotNull { lane -> lane.runningSince()?.let { lane to now - it } }
+        .maxByOrNull { it.second }
 
     /** Runs the next item of [ref]'s [lane]: false once the lane is empty, and forgotten. */
     @Suppress("TooGenericExceptionCaught") // Whatever escaped the item ends the lane, its action answered first.

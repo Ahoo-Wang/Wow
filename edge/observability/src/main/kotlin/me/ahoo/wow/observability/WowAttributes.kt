@@ -403,7 +403,7 @@ object WowMetrics {
         "How long a subscription's oldest attempt in a partition has run, once that is its stalled-after " +
             "(wow.subscription.stalled-after, 1 minute) or longer, else 0: the partition's checkpoint waits for it.",
         tags = listOf(GROUP, SUBSCRIPTION, PARTITION),
-        unit = "s",
+        unit = "seconds",
     )
 
     val PARKED_AGGREGATES: MetricSpec = MetricSpec.gauge(

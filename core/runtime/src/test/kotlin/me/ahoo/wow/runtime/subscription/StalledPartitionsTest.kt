@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.subscription
 
 import ch.qos.logback.classic.Level
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
@@ -27,6 +28,7 @@ import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import java.time.Clock
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -86,11 +88,14 @@ class StalledPartitionsTest {
             appender.append("x")
             runtime.start(setOf(0, 1))
             withTimeout(WITHIN) { entered.await() }
-            // Not before its stalled-after: the attempt has run a few milliseconds.
-            runtime.stalled().assert().isEmpty()
 
             eventually { runtime.stalled().isNotEmpty() }
-            val stalled = runtime.stalled().single()
+            val now = System.nanoTime()
+            val stalled = runtime.stalled(now).single()
+            // At its stalled-after and not a nanosecond before, read at times the row chooses from the attempt's start.
+            val started = now - stalled.stalledFor.inWholeNanoseconds
+            runtime.stalled(started + 1.seconds.inWholeNanoseconds - 1).assert().isEmpty()
+            runtime.stalled(started + 1.seconds.inWholeNanoseconds).single().stalledFor.assert().isEqualTo(1.seconds)
             stalled.group.assert().isEqualTo("group")
             stalled.subscription.assert().isEqualTo("hung")
             stalled.ref.assert().isEqualTo(cart("x"))
@@ -109,6 +114,44 @@ class StalledPartitionsTest {
             }
             lines.map { it.level }.assert().containsExactly(Level.WARN, Level.INFO)
             lines.first().formattedMessage.assert().contains("hung", cart("x").toString(), "1s")
+        }
+
+    @Test
+    fun `a stall should be logged afresh after a restart of its runtime`(): Unit = runBlocking {
+        val entries = AtomicInteger()
+        val counting = Subscription("hung", SubscriptionFilter("shop"), retry = HandlerRetry.of(timeout = "0")) {
+            entries.incrementAndGet()
+            released.await()
+        }
+        val runtime = runtime(listOf(counting), options(100.milliseconds))
+        appender.append("x")
+        runtime.start(setOf(0, 1))
+        eventually { logged.messages.count { "has been handling" in it } == 1 }
+        // Stopped while its stall is reported, then started again: the entry is handled again, and stalls again.
+        runtime.stop()
+        runtime.start(setOf(0, 1))
+        eventually { entries.get() == 2 }
+        eventually { logged.messages.count { "has been handling" in it } == 2 }
+        runtime.stop()
+        logged.messages.filter { "no longer stalled" in it }.assert().isEmpty()
+    }
+
+    @Test
+    fun `a partition handed over while stalled should be forgotten without a line saying it recovered`(): Unit =
+        runBlocking {
+            val entered = CompletableDeferred<Unit>()
+            val runtime = runtime(listOf(hung("hung", entered)), options(100.milliseconds))
+            appender.append("x")
+            runtime.start(setOf(0, 1))
+            withTimeout(WITHIN) { entered.await() }
+            eventually { logged.messages.count { "has been handling" in it } == 1 }
+            // The partition leaves this node with its attempt: it did not recover here.
+            runtime.stopPartition(runtime.stalled().single().partition)
+            runtime.stalled().assert().isEmpty()
+            // Several scans later (one every 50 ms), still no line saying it recovered.
+            delay(300.milliseconds)
+            runtime.stop()
+            logged.messages.filter { "no longer stalled" in it }.assert().isEmpty()
         }
 
     @Test

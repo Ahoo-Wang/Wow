@@ -139,9 +139,9 @@ class RetryPolicy @InternalWowApi constructor(
  *   A partition whose subscriptions start behind the head of its source by more than 512 entries (a history
  *   migrate-data imported, a long stop, a node that died with its subscriptions lagging) waits for a permit before it
  *   reads, in the order the partitions asked, and gives it back once each of its subscriptions has taken every entry
- *   up to that head, paused on a systemic failure, or stalled. So a node catching up on a large backlog keeps its
- *   store for its commands. One behind by 512 or less is not catching up and reads at once: the gap a hand-over or a
- *   fail-over leaves fits, so such a partition never waits for another's catch-up.
+ *   up to that head, paused on a systemic failure, or taken nothing for 30 seconds. So a node catching up on a large
+ *   backlog keeps its store for its commands. One behind by 512 or less is not catching up and reads at once: the gap
+ *   a hand-over or a fail-over leaves fits, so such a partition never waits for another's catch-up.
  * - [stalledAfter]: how long one attempt of a handler runs before its partition is reported stalled
  *   ([StalledPartition]): its age in `wow.subscription.stalled`, a `stalled` detail in the health, one log line as it
  *   starts and one as it clears. By subscription ([SubscriptionId]), [stalledAfters] gives it apart, as
@@ -172,11 +172,7 @@ class SubscriptionOptions @InternalWowApi constructor(
 ) {
     init {
         require(maxInFlight >= 1) { "A subscription holds at least one entry in flight." }
-        (stalledAfters.values + stalledAfter).forEach {
-            require(it.isPositive() && it.isFinite()) {
-                "A partition is reported stalled after a positive, finite time, not $it."
-            }
-        }
+        (stalledAfters.values + stalledAfter).forEach(::checkStalledAfter)
         require(maxCatchUps >= 0) { "The partitions a node catches up at once are never negative; 0 bounds none." }
         require(checkpointInterval.isPositive()) { "The checkpoint interval is positive." }
         require(!stopTimeout.isNegative()) { "The stop timeout is never negative." }

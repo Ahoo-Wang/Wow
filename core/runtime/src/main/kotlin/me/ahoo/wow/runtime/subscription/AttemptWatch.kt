@@ -55,6 +55,16 @@ internal open class AttemptSlot {
     /** Whether an attempt runs in the lane now. */
     val running: Boolean get() = attempt != null
 
+    /**
+     * When the attempt running now started ([System.nanoTime]), null while none runs: [startedAt] read between two
+     * reads of the attempt, so it is the start of the attempt both name, never of one that just ended.
+     */
+    fun runningSince(): Long? {
+        val job = attempt ?: return null
+        val started = startedAt
+        return started.takeIf { attempt === job }
+    }
+
     /** The lane starts [job]'s attempt at [now] ([System.nanoTime]). */
     internal fun begin(job: Job, now: Long) {
         thrown = null

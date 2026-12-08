@@ -14,10 +14,12 @@
 package me.ahoo.wow.spring.boot.node
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spring.boot.WowProperties
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.springframework.boot.context.properties.bind.Binder
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource
 import kotlin.time.Duration.Companion.minutes
@@ -46,6 +48,16 @@ class StalledAfterPropertiesTest {
         options.stalledAfter.assert().isEqualTo(30.seconds)
         options.stalledAfterOf(SubscriptionId("shop", "Report.onEvent")).assert().isEqualTo(20.minutes)
         options.stalledAfterOf(SubscriptionId("shop", "Mail.send")).assert().isEqualTo(30.seconds)
+    }
+
+    @Test
+    fun `a stalled-after that is not positive should be refused under its own key`() {
+        val one = bind("wow.subscriptions.[shop.Report.onEvent].stalled-after" to "0s")
+        assertThrows<WowConfigurationException> { one.subscription.options(one.subscriptions) }
+            .key.assert().isEqualTo("wow.subscriptions.[shop.Report.onEvent]")
+        val job = bind("wow.schedules.nightly.stalled-after" to "0s")
+        assertThrows<IllegalArgumentException> { job.schedules.getValue("nightly").options(ParkedRetrySpec()) }
+            .message.assert().contains("stalled after a positive, finite time")
     }
 
     @Test

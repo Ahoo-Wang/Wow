@@ -103,13 +103,15 @@ internal object NodeChecks {
     }
 
     /**
-     * A start, a parked retry spec or a retry budget configured in [options] for a subscription the node does not have
-     * ([names]) is a typo, not a no-op: a [WowConfigurationException] of its key under `wow.subscriptions`.
+     * A start, a parked retry spec, a retry budget or a stalled-after configured in [options] for a subscription the
+     * node does not have ([names]) is a typo, not a no-op: a [WowConfigurationException] of its key under
+     * `wow.subscriptions`.
      */
     fun subscriptionsNamed(node: String, names: Set<SubscriptionId>, options: SubscriptionOptions) {
         configured(node, names, "start", "start", options.starts.keys)
         configured(node, names, "parked retry spec", "parked", options.parked.specs.keys)
         configured(node, names, "retry budget", "retry", options.retries.keys)
+        configured(node, names, "stalled-after", "stalled-after", options.stalledAfters.keys)
     }
 
     private fun configured(
