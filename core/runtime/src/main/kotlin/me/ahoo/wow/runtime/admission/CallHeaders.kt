@@ -18,7 +18,6 @@ import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.wire.CallWire
 import me.ahoo.wow.api.wire.RequestWire
 import me.ahoo.wow.api.wire.TargetWire
-import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.toContext
 import me.ahoo.wow.spi.wait.toWire
 import me.ahoo.wow.spi.wire.CallWires
@@ -35,9 +34,7 @@ object CallHeaders {
     fun format(call: CallContext): String = CallWires.encode(call.toWire())
 
     /**
-     * The call [value] spells; an [IllegalArgumentException] when it does not parse, or when its wait's origin names no
-     * host and port as its address ([Origin.isAddress]): the call's target would post the wait's signals there in its
-     * own name (#7788).
+     * The call [value] spells; an [IllegalArgumentException] when it does not parse.
      */
     @JvmStatic
     fun parse(value: String): CallContext = CallWires.decode(value).toContext()
@@ -61,11 +58,7 @@ object CallHeaders {
         scope = Scope(ownerId, spaceId),
         causation = causation,
         operator = operator,
-        wait = wait?.also {
-            require(Origin.isAddress(it.origin.address)) {
-                "The wait's origin names its node's internal address as a host and a port, nothing else."
-            }
-        }?.toContext(),
+        wait = wait?.toContext(),
         facts = facts,
         actingTenant = actingTenant,
         request = request?.let { CallRequest(it.crossScope, it.target?.toTarget(), it.frameworkRequestId) },

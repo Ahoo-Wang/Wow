@@ -533,6 +533,6 @@ class PublishedSinksTest {
         const val PARTITIONS = 2
 
         /** The node a wait in a log entry here started on. */
-        val ORIGIN = Origin(SHOP_SERVICE, "node-1", "node.internal:9090")
+        val ORIGIN = Origin(SHOP_SERVICE, "node-1")
     }
 }

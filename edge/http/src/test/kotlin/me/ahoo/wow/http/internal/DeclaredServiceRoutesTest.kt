@@ -20,8 +20,10 @@ import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.runtime.cluster.ClusterChannelException
 import me.ahoo.wow.runtime.cluster.ClusterChannelHandler
 import me.ahoo.wow.runtime.cluster.ClusterCodec
+import me.ahoo.wow.runtime.cluster.ClusterMembers
 import me.ahoo.wow.runtime.cluster.ForwardCommand
 import me.ahoo.wow.runtime.cluster.ForwardReply
+import me.ahoo.wow.runtime.wait.OriginResolver
 import me.ahoo.wow.spi.wait.Origin
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -45,6 +47,12 @@ class DeclaredServiceRoutesTest {
             },
             { signals += it },
             service = SERVICE,
+            members = {
+                ClusterMembers(
+                    service = SERVICE,
+                    members = listOf(ClusterMembers.NodeEndpoint("node-1", "10.0.0.1:9090")),
+                )
+            },
         ),
     )
     private val client = InternalHttp.client()
@@ -100,19 +108,35 @@ class DeclaredServiceRoutesTest {
     }
 
     @Test
+    fun `members route requires Wow-Service and answers any platform service`(): Unit = runBlocking {
+        val missing = HttpRequest.newBuilder(InternalHttp.uri(server.address, InternalHttp.MEMBERS_PATH)).GET().build()
+        client.send(missing, HttpResponse.BodyHandlers.ofByteArray()).statusCode().assert().isEqualTo(401)
+        val ok = HttpRequest.newBuilder(InternalHttp.uri(server.address, InternalHttp.MEMBERS_PATH))
+            .header(WowHeaders.SERVICE, OTHER)
+            .GET()
+            .build()
+        val response = client.send(ok, HttpResponse.BodyHandlers.ofByteArray())
+        response.statusCode().assert().isEqualTo(200)
+        val decoded = ClusterCodec.decodeMembers(response.body())
+        decoded.service.assert().isEqualTo(SERVICE)
+        decoded.members.assert().containsExactly(ClusterMembers.NodeEndpoint("node-1", "10.0.0.1:9090"))
+    }
+
+    @Test
     fun `a sender names its service to its own nodes and to another service's`(): Unit = runBlocking {
-        HttpSignalSender(client, service = OTHER).use { sender ->
+        val origins = OriginResolver { server.address }
+        HttpSignalSender(client, service = OTHER, origins = origins).use { sender ->
             sender.send(
-                Origin(SERVICE, "node-1", server.address),
+                Origin(SERVICE, "node-1"),
                 WaitSignal(waitId = "w-x", result = committed("c-1")),
                 deadline(),
             )
             eventually { signals.size == 1 }
         }
         // A sender that names no service is refused, and drops the signal.
-        HttpSignalSender(client).use { sender ->
+        HttpSignalSender(client, origins = origins).use { sender ->
             sender.send(
-                Origin(SERVICE, "node-1", server.address),
+                Origin(SERVICE, "node-1"),
                 WaitSignal(waitId = "w-y", result = committed("c-2")),
                 deadline(),
             )

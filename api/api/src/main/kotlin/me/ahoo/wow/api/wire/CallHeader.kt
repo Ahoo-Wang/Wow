@@ -113,7 +113,7 @@ data class TargetWire(val tenantId: String? = null, val ownerId: String? = null,
  */
 @InternalWowApi
 data class WaitWire(val waitId: String, val origin: Origin, val remaining: List<Hop>, val deadline: Long) {
-    /** The node a wait started on: its [node] id, internal [address] and [service]. */
+    /** The node a wait started on: its [node] id and [service]; never its internal address. */
     @InternalWowApi
-    data class Origin(val node: String, val address: String, val service: String)
+    data class Origin(val node: String, val service: String)
 }

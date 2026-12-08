@@ -15,7 +15,7 @@ package me.ahoo.wow.http.internal
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.WaitSignal
-import me.ahoo.wow.spi.wait.Origin
+import me.ahoo.wow.runtime.cluster.NodeAddress
 import java.io.IOException
 import java.net.URI
 import java.net.http.HttpClient
@@ -35,6 +35,9 @@ object InternalHttp {
 
     /** Takes a [WaitSignal] for a wait started on this node; answers 204. */
     const val SIGNALS_PATH: String = "/wow/internal/signals"
+
+    /** Returns the live nodes of this service (`ClusterMembers`), so peer nodes resolve wait origins by node id. */
+    const val MEMBERS_PATH: String = "/wow/internal/members"
 
     /** Whether the node is on standby, and when and by whom it was activated. */
     const val STANDBY_PATH: String = "/wow/node/standby"
@@ -107,11 +110,10 @@ object InternalHttp {
 
     /**
      * The URI of [path] on the internal port at [address] (`host:port`); an [IllegalArgumentException] when [address] is
-     * no host and port ([Origin.isAddress]), so that nothing else is ever dialled, a wait's origin or a member's address
-     * a reader missed among it (#7788).
+     * no host and port ([NodeAddress.isAddress]), so that nothing else is ever dialled (#7788).
      */
     fun uri(address: String, path: String): URI {
-        require(Origin.isAddress(address)) { "An internal port's address is a host and a port, nothing else." }
+        require(NodeAddress.isAddress(address)) { "An internal port's address is a host and a port, nothing else." }
         return URI.create("http://$address$path")
     }
 }

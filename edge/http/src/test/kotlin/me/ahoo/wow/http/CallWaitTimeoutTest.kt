@@ -52,7 +52,7 @@ class CallWaitTimeoutTest {
     private val commands = CopyOnWriteArrayList<Command<*>>()
     private val gateway: CommandGateway = run {
         val registry = WaitRegistry()
-        val origin = Origin("shop-service", "shop-node-1", "127.0.0.1:9090")
+        val origin = Origin("shop-service", "shop-node-1")
         CommandGateway(
             ModelRegistry(listOf(cartModel(commands))),
             mapOf(

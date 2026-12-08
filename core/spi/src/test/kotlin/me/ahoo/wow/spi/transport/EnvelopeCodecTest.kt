@@ -40,7 +40,7 @@ class EnvelopeCodecTest {
     private val ref = AggregateType("shop", "order").ref("t1", "o-1")
     private val wait = WaitContext(
         "w-1",
-        Origin("shop-service", "node-1", "10.0.0.1:9090"),
+        Origin("shop-service", "node-1"),
         listOf(Hop.handled("OrderView.onEvent", "shop")),
         1_000L,
     )
@@ -103,7 +103,11 @@ class EnvelopeCodecTest {
         payload["state"]["schemaFingerprint"].stringValue().assert().isEqualTo("f1")
         payload["state"]["state"].isObject.assert().isTrue()
         value["transport"].properties().map { it.key }.assert().containsExactly("wait", "trace")
-        value["transport"]["wait"]["origin"]["address"].stringValue().assert().isEqualTo("10.0.0.1:9090")
+        val origin = value["transport"]["wait"]["origin"]
+        origin.properties().map { it.key }.assert().containsExactly("node", "service")
+        origin["node"].stringValue().assert().isEqualTo("node-1")
+        origin["service"].stringValue().assert().isEqualTo("shop-service")
+        origin.has("address").assert().isFalse()
     }
 
     @Test
@@ -244,7 +248,7 @@ class EnvelopeCodecTest {
     @Test
     fun `a reader should read a hop's stage a newer writer added as UNKNOWN`() {
         val json = """{"format":1,"kind":"command","id":"c-1","type":"shop.order.Place","payload":{},
-            |"transport":{"wait":{"waitId":"w-1","origin":{"node":"n-1","address":"10.0.0.1:9090","service":"s"},
+            |"transport":{"wait":{"waitId":"w-1","origin":{"node":"n-1","service":"s"},
             |"remaining":[{"stage":"delivered","context":"shop","subscription":"OrderView.onEvent"},
             |{"stage":"committed","context":"shop"}],"deadline":1000}}}
         """.trimMargin()

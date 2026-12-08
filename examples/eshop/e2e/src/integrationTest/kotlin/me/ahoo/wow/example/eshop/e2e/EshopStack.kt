@@ -28,6 +28,8 @@ import org.testcontainers.kafka.ConfluentKafkaContainer
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
 import tools.jackson.databind.JsonNode
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.sql.DriverManager
 import java.time.Duration
 import kotlin.time.toKotlinDuration
@@ -89,6 +91,9 @@ class EshopStack(
 
     private val started = mutableListOf<EshopService>()
 
+    /** Reserved internal port for the basket so other services resolve its wait origins without DNS SRV (#7856). */
+    private val basketInternalPort: Int = freeLoopbackPort()
+
     val catalog: EshopService = start(
         "catalog",
         CATALOG_MAIN,
@@ -99,7 +104,11 @@ class EshopStack(
             "--spring.datasource.password=${postgres.password}",
         ),
     )
-    val inventory: EshopService = start("inventory", INVENTORY_MAIN, arguments(INVENTORY_DATABASE))
+    val inventory: EshopService = start(
+        "inventory",
+        INVENTORY_MAIN,
+        arguments(INVENTORY_DATABASE) + signalBasket(basketInternalPort),
+    )
 
     /** The ordering's nodes, by node id; a killed one is removed. */
     val ordering: MutableMap<String, EshopService> = (1..orderingNodes).associateTo(linkedMapOf()) { n ->
@@ -115,11 +124,15 @@ class EshopStack(
         "basket",
         BASKET_MAIN,
         arguments(BASKET_DATABASE) + callOrdering(ordering.values.first().internalPort),
+        internalPort = basketInternalPort,
     )
     val payment: EshopService = start(
         "payment",
         PAYMENT_MAIN,
-        arguments(PAYMENT_DATABASE) + "--eshop.payment.gateway.limit=$paymentLimit",
+        arguments(PAYMENT_DATABASE) + listOf(
+            "--eshop.payment.gateway.limit=$paymentLimit",
+            signalBasket(basketInternalPort),
+        ),
     )
 
     /** An ordering node: the first that is still running. */
@@ -137,6 +150,7 @@ class EshopStack(
             "--wow.clickhouse.endpoint=${clickhouse.httpUrl}",
             "--wow.clickhouse.username=${clickhouse.username}",
             "--wow.clickhouse.password=${clickhouse.password}",
+            signalBasket(basketInternalPort),
         ),
         internalPort,
     )
@@ -301,6 +315,15 @@ class EshopStack(
          * ordering node (decision D193): the public port refuses a call.
          */
         fun callOrdering(port: Int): String = "--wow.peers.eshop-ordering.url=http://127.0.0.1:$port"
+
+        /** Seed URL of the basket's internal port so peer services resolve its wait origins by node id (#7856). */
+        fun signalBasket(port: Int): String = "--wow.peer.services.eshop-basket-service=http://127.0.0.1:$port"
+
+        private fun freeLoopbackPort(): Int = ServerSocket().use { socket ->
+            socket.reuseAddress = false
+            socket.bind(InetSocketAddress("127.0.0.1", 0))
+            socket.localPort
+        }
 
         /** The headers of the buyer [id]: an owner-level caller whose owner is [id]. */
         fun buyer(id: String): Map<String, String> = mapOf("Wow-User" to id, "Wow-Owner" to id)

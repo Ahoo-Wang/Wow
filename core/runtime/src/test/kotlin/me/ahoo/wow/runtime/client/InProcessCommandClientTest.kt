@@ -123,7 +123,7 @@ class InProcessCommandClientTest {
     }
 
     private val registry = WaitRegistry()
-    private val origin = Origin("shop", "node-1", "127.0.0.1:9090")
+    private val origin = Origin("shop", "node-1")
 
     private fun gateway(
         models: List<me.ahoo.wow.kernel.AggregateModel<*>> = listOf(model),

@@ -34,6 +34,9 @@ object WowInstanceMetadata {
     /** The service the instance is a node of, its `wow.service` (else `spring.application.name`). */
     const val SERVICE: String = "wow-service"
 
+    /** The node id of the instance (`wow.node.id`), so peers resolve a wait's origin directly by node id (#7856). */
+    const val NODE: String = "wow-node"
+
     /** The host of the node's internal address, `wow.node.address`'s or its default; the instance's host when absent. */
     const val INTERNAL_HOST: String = "wow-internal-host"
 
@@ -42,16 +45,27 @@ object WowInstanceMetadata {
 
     private const val MAX_PORT = 65535
 
-    /** The metadata of a node of [service] whose internal [address] is `host:port` or `[ipv6]:port`. */
+    /**
+     * The metadata of a node of [service] whose internal [address] is `host:port` or `[ipv6]:port`, and optional
+     * [node] id.
+     */
     @JvmStatic
-    fun of(service: String, address: String): Map<String, String> {
+    @JvmOverloads
+    fun of(service: String, address: String, node: String? = null): Map<String, String> {
         val separator = address.lastIndexOf(':')
         require(separator > 0) { "A node's internal address is host:port: $address" }
         val host = address.substring(0, separator).removePrefix("[").removeSuffix("]")
         val port = address.substring(separator + 1)
         require(portOf(port) != null) { "A node's internal address has a port: $address" }
-        return linkedMapOf(SERVICE to service, INTERNAL_HOST to host, INTERNAL_PORT to port)
+        return linkedMapOf(SERVICE to service, INTERNAL_HOST to host, INTERNAL_PORT to port).apply {
+            node?.trim()?.takeIf { it.isNotEmpty() }?.let { put(NODE, it) }
+        }
     }
+
+    /** The node id [instance] registered in its metadata ([NODE]), or null when absent or blank. */
+    @JvmStatic
+    fun nodeOf(instance: ServiceInstance): String? =
+        instance.metadata.orEmpty()[NODE]?.trim()?.takeIf { it.isNotEmpty() }
 
     /**
      * The base URL of the internal port of [instance], `http://host:port`: the host its metadata names, else the

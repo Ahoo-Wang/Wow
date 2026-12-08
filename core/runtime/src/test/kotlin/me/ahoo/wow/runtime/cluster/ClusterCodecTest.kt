@@ -89,7 +89,7 @@ class ClusterCodecTest {
     )
     private val wait = WaitContext(
         "w-1",
-        Origin("bank-service", "node-1", "10.0.0.1:7070"),
+        Origin("bank-service", "node-1"),
         listOf(Hop.handled("bank.projector", "bank")),
         1_000L,
     )
@@ -303,7 +303,7 @@ class ClusterCodecTest {
               },
               "transport": {
                 "wait": {
-                  "waitId": "w-1", "origin": {"node": "node-1", "address": "10.0.0.1:7070", "service": "bank-service",
+                  "waitId": "w-1", "origin": {"node": "node-1", "service": "bank-service",
                   "zone": "z"}, "remaining": [{"stage": "handled", "context": "bank", "subscription": "bank.projector",
                   "group": "g"}], "deadline": 1000, "hops": 3
                 },

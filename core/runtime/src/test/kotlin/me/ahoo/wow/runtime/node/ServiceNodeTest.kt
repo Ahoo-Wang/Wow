@@ -230,7 +230,8 @@ class ServiceNodeTest : ServiceNodeFixtures() {
         node.bind("127.0.0.1:41234")
         node.address.assert().isEqualTo("127.0.0.1:41234")
         node.context(BANK).ownership.address.assert().isEqualTo("127.0.0.1:41234")
-        node.context(BANK).coordinator.origin.address.assert().isEqualTo("127.0.0.1:41234")
+        node.context(BANK).coordinator.origin.assert().isEqualTo(me.ahoo.wow.spi.wait.Origin(NODE_SERVICE, "node-1"))
+        node.knownMembers().assert().isEqualTo(mapOf("node-1" to "127.0.0.1:41234"))
         assertThrows<IllegalStateException> { node.bind("127.0.0.1:41235") }
         channel.bind(node.address, node.forwardHandler)
         node.start()
@@ -280,5 +281,45 @@ class ServiceNodeTest : ServiceNodeFixtures() {
         node.state.assert().isEqualTo(ServiceNode.State.STOPPED)
         node.contexts.values.forEach { it.ownership.isRunning.assert().isFalse() }
         assertThrows<IllegalStateException> { runBlocking { node.start() } }
+    }
+
+    @Test
+    fun `knownMembers and memberAddress resolve peers of the same service from lease memberships`(): Unit = runBlocking {
+        val backends = InMemoryBackends()
+        val one = node("node-1", backends = backends, address = "127.0.0.1:41001")
+        val two = node("node-2", backends = backends, address = "127.0.0.1:41002")
+        one.start()
+        one.memberAddress("node-1").assert().isEqualTo("127.0.0.1:41001")
+        one.knownMembers()["node-2"].assert().isNull()
+        two.start()
+        // Refresh discovers node-2 once it heartbeats into the shared LeaseStore.
+        one.memberAddress("node-2").assert().isEqualTo("127.0.0.1:41002")
+        // Cached lookup hits without refreshing.
+        one.memberAddress("node-2").assert().isEqualTo("127.0.0.1:41002")
+        one.knownMembers().assert()
+            .containsEntry("node-1", "127.0.0.1:41001")
+            .containsEntry("node-2", "127.0.0.1:41002")
+        one.memberAddress("gone-node").assert().isNull()
+    }
+
+    @Test
+    fun `memberAddress handles a failing lease store cleanly without throwing`(): Unit = runBlocking {
+        val base = InMemoryLeaseStore()
+        var failMembers = false
+        val flaky = object : LeaseStore by base {
+            override suspend fun members(service: String): List<Member> =
+                if (failMembers) error("lease store unavailable") else base.members(service)
+        }
+        val backends = InMemoryBackends()
+        val one = node(
+            "node-1",
+            BANK,
+            backends = { context -> backends.backends(context).copyWith(leases = flaky) },
+            address = "127.0.0.1:41011",
+        )
+        one.start()
+        failMembers = true
+        one.memberAddress("missing-node", refresh = true).assert().isNull()
+        one.memberAddress("node-1").assert().isEqualTo("127.0.0.1:41011")
     }
 }

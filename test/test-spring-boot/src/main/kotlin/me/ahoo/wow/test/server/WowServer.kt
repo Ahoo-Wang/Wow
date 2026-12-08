@@ -145,7 +145,7 @@ fun wowInMemoryServer(
     initializers = listOf(WowTestInMemoryInitializer()),
 )
 
-private fun startWowServer(
+internal fun startWowServer(
     application: Class<*>,
     profiles: List<String>,
     properties: Map<String, Any?>,

@@ -80,7 +80,7 @@ class LeftOutPrimitiveTimerTest : TimerRunnerFixtures() {
             registry,
             SubscriptionDirectory.NONE,
             LocalSignalSender("node-1", registry),
-            Origin(SHOP_SERVICE, "node-1", "node-1:9090"),
+            Origin(SHOP_SERVICE, "node-1"),
             WaitOptions(),
             // On the loop's dispatcher, as the runner is: a command run on a thread of its own would leave the test's
             // virtual time to wait for it.
