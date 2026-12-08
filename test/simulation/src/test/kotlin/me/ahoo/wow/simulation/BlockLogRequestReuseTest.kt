@@ -27,13 +27,17 @@ import me.ahoo.wow.kernel.KernelOptions
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.simulation.BlockStore.Rules
 import me.ahoo.wow.spi.log.Partitioner
-import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 
 /**
- * #8545 on the block log, in both of its request keys, as the kernel answers through it: a request id committed on one
- * aggregate and sent on another of the type is `wow.command.request-id-reused` wherever the key meets it, across the
- * type when the store keys it ([Rules.CORRECT]), within a partition when each node keeps its claims ([Rules.NODE_CLAIMS],
- * MongoDB's shape), where another partition's aggregate commits.
+ * A request id reused on another aggregate, as the kernel answers it through the simulation's block log, in both of its
+ * keys: across the type ([Rules.CORRECT]), and within a partition when each node keeps its claims ([Rules.NODE_CLAIMS],
+ * MongoDB's shape).
+ *
+ * The same case runs on every log, each asserting what its own request key meets (#8545): the in-memory log
+ * (`KernelRequestReuseTest`), PostgreSQL (`PostgresRequestReuseTest`), MongoDB (`MongoRequestReuseTest`) and the
+ * simulation's block log in both of its keys (`BlockLogRequestReuseTest`).
  */
 class BlockLogRequestReuseTest {
     data class Add(val quantity: Int)
@@ -47,36 +51,48 @@ class BlockLogRequestReuseTest {
         evolve<Added> { }
     }
 
-    private fun cart(of: AggregateRef, samePartition: Boolean): AggregateRef =
-        generateSequence(1) { it + 1 }.map { model.type.ref("t", "cart-$it") }.first {
+    /** An aggregate of the type whose partition is, or is not, [of]'s. */
+    private fun cart(of: AggregateRef, samePartition: Boolean, name: String = "cart"): AggregateRef =
+        generateSequence(1) { it + 1 }.map { model.type.ref("t", "$name-$it") }.first {
             (Partitioner.partitionOf(it, PARTITIONS) == Partitioner.partitionOf(of, PARTITIONS)) == samePartition
         }
 
-    @Test
-    fun `a request id sent on another aggregate is reused where the key meets it, and commits where it does not`(): Unit =
-        runBlocking {
-            listOf(Rules.CORRECT, Rules.NODE_CLAIMS).forEach { rules ->
-                val log = BlockLog(BlockStore(rules), 1, PARTITIONS)
-                val kernel = Kernel(log, options = KernelOptions(recentRequests = 0))
-                var sequence = 0
-                suspend fun send(ref: AggregateRef) =
-                    kernel.execute(model, Command("c-${++sequence}", "r-shared", ref, Add(1)))
-                val first = model.type.ref("t", "first")
-                send(first).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-
-                (send(cart(first, samePartition = true)) as CommandOutcome.Rejected).rejection.code
-                    .assert().describedAs("$rules").isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
-                val elsewhere = cart(first, samePartition = false)
-                val outcome = send(elsewhere)
-                if (rules == Rules.NODE_CLAIMS) {
-                    outcome.assert().isInstanceOf(CommandOutcome.Committed::class.java)
-                    log.read(elsewhere).toList().size.assert().isEqualTo(1)
-                } else {
-                    (outcome as CommandOutcome.Rejected).rejection.code
-                        .assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
-                }
-            }
+    @ParameterizedTest
+    @EnumSource(Rules::class, names = ["CORRECT", "NODE_CLAIMS"])
+    fun `a request id committed on one aggregate and sent on another is reused where the log's key meets it`(
+        rules: Rules,
+    ): Unit = runBlocking {
+        val log = BlockLog(BlockStore(rules), 1, PARTITIONS)
+        // A node that keeps its claims keys a request within a partition.
+        val requestKeySpansType = rules != Rules.NODE_CLAIMS
+        // No recent requests: every path reaches the log's request key or its lookup.
+        val kernel = Kernel(log, options = KernelOptions(recentRequests = 0))
+        var sequence = 0
+        suspend fun send(ref: AggregateRef, assigned: Boolean = false): CommandOutcome =
+            kernel.execute(model, Command("c-${++sequence}", "r-shared", ref, Add(1), assigned = assigned))
+        val first = model.type.ref("t", "first")
+        val committed = send(first) as CommandOutcome.Committed
+        // The same partition: every log's request key meets it.
+        val beside = cart(first, samePartition = true)
+        (send(beside) as CommandOutcome.Rejected).rejection.code
+            .assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
+        log.read(beside).toList().assert().isEmpty()
+        // Another partition: a key across the type meets it; one per partition (MongoDB's) does not: it commits.
+        val elsewhere = cart(first, samePartition = false)
+        val outcome = send(elsewhere)
+        if (requestKeySpansType) {
+            (outcome as CommandOutcome.Rejected).rejection.code
+                .assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
+            log.read(elsewhere).toList().assert().isEmpty()
+        } else {
+            outcome.assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            log.read(elsewhere).toList().size.assert().isEqualTo(1)
         }
+        // A creation whose id admission chose, aimed at its request's partition: its request's commit.
+        val aimed = cart(first, samePartition = true, name = "aimed")
+        (send(aimed, assigned = true) as CommandOutcome.AlreadyCommitted).stream
+            .assert().isEqualTo(committed.stream)
+    }
 
     private companion object {
         const val PARTITIONS = 4
