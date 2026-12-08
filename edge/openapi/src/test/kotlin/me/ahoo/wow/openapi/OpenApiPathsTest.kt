@@ -224,6 +224,14 @@ class OpenApiPathsTest {
         (document["tags"] as List<Map<String, Any?>>).map { it["name"] }.assert().contains("shop.schedule")
         OpenApiChecks.validate(document, "wow.schedule.EnableJob", """{"job":"report","rule":{"misfire":"catch-up"}}""")
             .assert().isEmpty()
+        // No public schema exposes partition layout (#8556).
+        @Suppress("UNCHECKED_CAST")
+        val schemas = document.components("schemas") as Map<String, Map<String, Any?>>
+        schemas.forEach { (name, schema) ->
+            @Suppress("UNCHECKED_CAST")
+            val properties = schema["properties"] as? Map<String, Any?> ?: return@forEach
+            properties.keys.assert().describedAs("schema $name").doesNotContain("partition")
+        }
         // A job that is not one is a job command's alone (#7317): its 400 is its own, every other status a command's.
         responses(enable).forEach { (status, response) ->
             val name = if (status == "400") "wow.job-command.400" else "wow.command.$status"

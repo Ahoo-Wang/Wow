@@ -125,7 +125,7 @@ class PartitionJobsTest {
                 ScheduleJobModel.shardRef("shop", "sweep", other, PARTITIONS).id,
             )
             sent.filter { it.first.id.startsWith("sweep~$other~") }.single().second
-                .assert().isEqualTo(EnableJob("sweep", partition = other))
+                .assert().isEqualTo(EnableJob("sweep"))
             inLine.partitions.assert().isEmpty()
         }
 
@@ -138,7 +138,7 @@ class PartitionJobsTest {
             inLine.startPartition(home)
             eventually { logged.messages.isNotEmpty() }
             inLine.stop()
-            val definition = """EnableJob {"job":"nightly","rule":null,"partition":null}"""
+            val definition = """EnableJob {"job":"nightly","rule":null}"""
             logged.messages.single().assert().endsWith("acquired partition $home of shop: $definition.")
         }
     }

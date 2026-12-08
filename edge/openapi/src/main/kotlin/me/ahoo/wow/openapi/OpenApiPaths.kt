@@ -189,7 +189,7 @@ internal class OpenApiPaths(
         val jobs = context.subscriptions.mapNotNull { it.job }.joinToString { "`${it.name}`" }
         context.commands.forEach { command ->
             val description = "Sends the job command `${command.name}` to the job the path's id names, in the " +
-                "caller's tenant: $jobs."
+                "caller's tenant (for a sharded job, every partition's instance): $jobs."
             command.routes.forEach { route ->
                 val operation = commandOperations.system(context.name, tag, command, route, description, job = true)
                 add(route.method, route.path, operation)

@@ -85,16 +85,16 @@ internal object WowSchemas {
             mapOf(
                 "job" to type("string"),
                 "rule" to nullable(schemaRef("wow.JobRule")),
-                "partition" to obj("type" to listOf("integer", "null"), "minimum" to 0),
             ),
             listOf("job"),
-            "Creates, or enables again, the job instance of the path's id, the job's name in the caller's tenant.",
+            "Creates, or enables again, the job of the path's id in the caller's tenant (for a sharded job, every " +
+                "partition's instance).",
         ),
         "wow.schedule.RescheduleJob" to objectSchema(
             mapOf("rule" to nullable(schemaRef("wow.JobRule"))),
-            description = "Overrides the instance's rule; null follows the job's default again.",
+            description = "Overrides the job's rule; null follows the job's default again.",
         ),
-        "wow.schedule.DisableJob" to objectSchema(emptyMap(), description = "Stops the job instance."),
+        "wow.schedule.DisableJob" to objectSchema(emptyMap(), description = "Stops the job."),
     )
 
     private val JOB_RULE: Map<String, Any?>
