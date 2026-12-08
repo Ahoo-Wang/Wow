@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.runtime.binding
 
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.withContext
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.client.CommandRejectedException
@@ -304,10 +302,6 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
         @JvmField
         val NONE: SubscriptionBindings = SubscriptionBindings(emptyMap())
 
-        /** Runs the `@Blocking` handlers: the kernel's virtual threads, shared with blocking decide functions. */
-        internal val BLOCKING: CoroutineDispatcher
-            get() = BlockingDispatcher.dispatcher
-
         /**
          * The handlers of the processors of [providers] (by default the binding indexes on the class path),
          * their processors constructed with [dependencies]: a [me.ahoo.wow.kernel.MissingDependencyException]
@@ -469,13 +463,16 @@ class SubscriptionBindings(private val processors: Map<String, List<ProcessorBin
         private fun onlyRetired(entry: SubscribedEntry): Boolean =
             entry.events.isEmpty() && entry.stream.events.isNotEmpty()
 
-        /** Calls [handler] with [event] and [context]: on a virtual thread when it is blocking. */
+        /**
+         * Calls [handler] with [event] and [context]: on a virtual thread when it is blocking, which the attempt's timeout
+         * or a stop interrupts ([BlockingDispatcher.interruptible]).
+         */
         internal suspend fun call(
             handler: ProcessorBinding<*>,
             event: StateEvent<*>,
             context: SubscriptionContext,
         ): List<Command<*>> = if (handler.blocking) {
-            withContext(BLOCKING) { handler.invoke(event, context) }
+            BlockingDispatcher.interruptible { handler.invoke(event, context) }
         } else {
             handler.invoke(event, context)
         }

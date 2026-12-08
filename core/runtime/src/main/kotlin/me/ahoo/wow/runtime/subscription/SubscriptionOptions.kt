@@ -30,7 +30,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * How a failing call is retried: at most [maxAttempts] calls in all, waiting [initialBackoff] after the first
  * failure and [multiplier] times longer after each next one, never longer than [maxBackoff]. A handler's attempt
- * that runs longer than [timeout] is cancelled and counts as failed; infinite by default.
+ * that runs longer than [timeout] is cancelled and counts as failed; infinite by default, for a policy that applies
+ * no timeout (a read's, a timer's). A subscription's handlers have [SubscriptionOptions.retry]'s, 5 minutes by
+ * default ([DEFAULT_HANDLER_TIMEOUT]).
  */
 class RetryPolicy @InternalWowApi constructor(
     val maxAttempts: Int = HandlerRetry.DEFAULT_MAX_ATTEMPTS,
@@ -112,7 +114,10 @@ class RetryPolicy @InternalWowApi constructor(
  *   history); a subscription that reaches its live bound stops taking entries from the shared tail and catches up on
  *   its own once it has room.
  * - [retry]: how a failing handler is retried before its aggregate is parked, unless its subscription has a budget of
- *   its own ([retryOf]).
+ *   its own ([retryOf]); an attempt runs at most [DEFAULT_HANDLER_TIMEOUT] (5 minutes) by default, and
+ *   [Duration.INFINITE] asks for none. An attempt past its timeout is ended by its worker's watch ([AttemptWatch]),
+ *   which sweeps the worker's lanes every tenth of the timeout, at least every 100 ms: no sooner than the timeout,
+ *   no later than the timeout and that period (a 10-second timeout by 11 seconds, 5 minutes by 5 and a half).
  * - [checkpointInterval]: how often each subscription saves its checkpoint; [SubscriptionRuntime.stop] saves too.
  * - [stopTimeout]: how long a stop waits for the handlers in flight before abandoning them; an abandoned entry is
  *   above the saved checkpoint, so it is handled again after the restart.
@@ -143,7 +148,7 @@ class RetryPolicy @InternalWowApi constructor(
  */
 class SubscriptionOptions @InternalWowApi constructor(
     val maxInFlight: Int = 1_024,
-    val retry: RetryPolicy = RetryPolicy(),
+    val retry: RetryPolicy = RetryPolicy(timeout = DEFAULT_HANDLER_TIMEOUT),
     val checkpointInterval: Duration = 1.seconds,
     val stopTimeout: Duration = 10.seconds,
     val readRetry: RetryPolicy = RetryPolicy(
@@ -239,6 +244,27 @@ class SubscriptionOptions @InternalWowApi constructor(
 
 /** The partitions a node catches up at once by default ([SubscriptionOptions.maxCatchUps]). */
 private const val DEFAULT_MAX_CATCH_UPS = 2
+
+/**
+ * How long one attempt of a subscription's handler runs by default before it is cancelled and counts as a failed,
+ * recoverable attempt ([me.ahoo.wow.kernel.HandlerTimeoutException]): retried, then parked, so a handler that never
+ * returns no longer holds its partition's watermark for good.
+ *
+ * Do not lower it below what Wow's own work in a handler may legitimately take before it fails in its own class. A
+ * subscription that sends to Kafka (the transport sink, the command intake's receipts, a saga's commands to another
+ * context) waits for the broker up to the producer's `delivery.timeout.ms` (2 minutes, Kafka's default, which Wow
+ * keeps) plus up to `max.block.ms` (1 minute): about 3 minutes before the send fails as the transport's systemic
+ * failure, which pauses the partition for as long as the broker is out. A handler timeout below that ends the attempt
+ * first, as a recoverable failure: the partition pauses only on the count of failing aggregates, that pause runs out
+ * after `wow.subscription.systemic.max-inferred-pause` (1 minute), and every aggregate of the sink parks during the
+ * outage. The rest of Wow's work in a handler is bounded lower: a store call at 30 seconds (`operation-timeout`), a
+ * saga's call to a peer at 30 seconds (`wow.peer.timeout`), a wait at 60 seconds (`wow.wait.max-timeout`).
+ *
+ * What it costs: a handler that hangs parks its aggregate after its attempts, 5 × 5 minutes and the backoffs, about
+ * 25 minutes, during which its entry holds the watermark (the partition stops taking entries once `maxInFlight` wait
+ * behind it). A subscription whose handlers are known to be quick sets a shorter one (`@Retry(timeout)`).
+ */
+internal val DEFAULT_HANDLER_TIMEOUT: Duration = 5.minutes
 
 /**
  * How a subscription answers backpressure: a failure classified

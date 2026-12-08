@@ -397,7 +397,7 @@ class WowPropertiesTest {
                 SubscriptionId("shop", "Audit.onEvent") to HandlerRetry(initialBackoff = 1.seconds, maxBackoff = 1.minutes, multiplier = 3.0),
             ),
         )
-        WowProperties().subscription.retry.timeout.assert().isNull()
+        WowProperties().subscription.retry.timeout.assert().isEqualTo(Duration.ofMinutes(5))
         RetryProperties.of(options.retry).timeout.assert().isEqualTo(Duration.ofSeconds(30))
     }
 

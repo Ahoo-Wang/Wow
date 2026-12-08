@@ -18,6 +18,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.spi.subscription.FailureClass
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
 /** Roadmap P.3: a handler's own in-process retry budget, from its `@Retry` and its processor's. */
@@ -29,6 +30,19 @@ class HandlerRetryTest {
         HandlerRetry.NONE.isEmpty.assert().isTrue()
         HandlerRetry(maxAttempts = 1).isEmpty.assert().isFalse()
         HandlerRetry.of(multiplier = 1.5).assert().isEqualTo(HandlerRetry(multiplier = 1.5))
+    }
+
+    @Test
+    fun `a timeout of zero asks for none, as the configuration's 0 does`() {
+        listOf("0", "0s", "0ms", " 0 ", "PT0S").forEach { zero ->
+            HandlerRetry.of(timeout = zero)!!.timeout.assert().describedAs(zero).isEqualTo(Duration.INFINITE)
+        }
+        HandlerRetry.of(timeout = "Infinity")!!.timeout.assert().isEqualTo(Duration.INFINITE)
+        HandlerRetry.of(timeout = "10s")!!.timeout.assert().isEqualTo(10.seconds)
+        // None given is no setting at all: the timeout of the budget below holds.
+        HandlerRetry.of(timeout = "").assert().isNull()
+        HandlerRetry.of(timeout = "0")!!.over(HandlerRetry(timeout = 1.seconds)).timeout.assert()
+            .isEqualTo(Duration.INFINITE)
     }
 
     @Test

@@ -13,6 +13,9 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -41,6 +44,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
 
 /**
  * The in-process retry budget of each subscription (roadmap P.3): the host's for its name, over its handler's own
@@ -334,6 +338,110 @@ class SubscriptionRetryTest {
             .isEqualTo(global.copyWith(maxAttempts = 7, timeout = 2.seconds))
         SubscriptionOptions(retry = global).retryOf(plain).assert().isEqualTo(global)
         global.timeout.assert().isEqualTo(Duration.INFINITE)
+    }
+
+    @Test
+    fun `a handler's failure should be parked as its own, not as the copy coroutines make across its timeout`(): Unit =
+        runBlocking {
+            // A failure thrown after the handler suspended: coroutines' stack-trace recovery, on with assertions as in
+            // tests, copies it as it leaves the timeout's scope, the original its cause. One handler gives its own
+            // timeout, the other has the runtime's default, which testOptions keeps.
+            val names = listOf("bounded", "defaulted")
+            val subscriptions = names.map { name ->
+                val retry = HandlerRetry(maxAttempts = 1, timeout = if (name == "bounded") 5.seconds else null)
+                Subscription(name, SubscriptionFilter("shop"), retry = retry) {
+                    delay(1.milliseconds)
+                    throw Refused("x is refused")
+                }
+            }
+            val runtime = runtime(subscriptions)
+            runtime.options.retry.timeout.assert().isEqualTo(5.minutes)
+            appender.append("x")
+            runtime.start(setOf(0, 1))
+            eventually { names.all { ledger.isParked(SubscriptionId("shop", it), cart("x")) } }
+            runtime.stop()
+            names.forEach { name ->
+                ledger.parked(SubscriptionId("shop", name), cart("x"))!!.reason.assert().describedAs(name)
+                    .isEqualTo(Refused::class.java.name)
+            }
+        }
+
+    /** A handler's own failure, which coroutines can copy: it has a constructor of its message. */
+    class Refused(message: String) : IllegalStateException(message)
+
+    @Test
+    fun `a stop should give up an attempt its watch timed out, not wait out the stop timeout`(): Unit = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val hung = Subscription(
+            "hung",
+            SubscriptionFilter("shop"),
+            retry = HandlerRetry(maxAttempts = 10, timeout = 300.milliseconds),
+        ) {
+            entered.complete(Unit)
+            awaitCancellation()
+        }
+        val runtime = runtime(listOf(hung), testOptions(stopTimeout = 10.seconds))
+        appender.append("x")
+        runtime.start(setOf(0, 1))
+        withTimeout(10.seconds) { entered.await() }
+        // The stop forgets the lanes, then waits for the attempts running: the watch still times this one out, and
+        // its retry is given up as the worker stops, so the stop ends long before its 10 seconds.
+        val took = measureTime { runtime.stop() }
+        took.assert().isLessThan(5.seconds)
+    }
+
+    /** A failure a handler wraps its cancellation in, which its budget takes for unrecoverable. */
+    class Wrapped(cause: Throwable) : RuntimeException(cause)
+
+    @Test
+    fun `a handler that wraps the cancellation of its timeout should still time out, retried`(): Unit = runBlocking {
+        val attempts = AtomicInteger()
+        val wrapping = Subscription(
+            "wrapping",
+            SubscriptionFilter("shop"),
+            retry = HandlerRetry(
+                maxAttempts = 2,
+                timeout = 100.milliseconds,
+                unrecoverable = listOf(Wrapped::class.java),
+            ),
+        ) {
+            attempts.incrementAndGet()
+            try {
+                delay(1.minutes)
+            } catch (cancelled: CancellationException) {
+                throw Wrapped(cancelled)
+            }
+        }
+        val runtime = runtime(listOf(wrapping))
+        appender.append("x")
+        runtime.start(setOf(0, 1))
+        eventually { ledger.isParked(SubscriptionId("shop", "wrapping"), cart("x")) }
+        runtime.stop()
+        // A timeout, retried once, not the handler's Wrapped, which would have parked it after its first attempt. Exact:
+        // the attempts run one after the other in the aggregate's lane, and the second one's failure parks it.
+        attempts.get().assert().isEqualTo(2)
+        ledger.parked(SubscriptionId("shop", "wrapping"), cart("x"))!!.reason.assert()
+            .startsWith(HandlerTimeoutException::class.java.name)
+    }
+
+    @Test
+    fun `a handler whose budgets give no timeout should have five minutes an attempt, unless one asks for none`() {
+        val plain = Subscription("plain", SubscriptionFilter("shop")) {}
+        val unbounded = Subscription(
+            "unbounded",
+            SubscriptionFilter("shop"),
+            retry = HandlerRetry.of(timeout = "0"),
+        ) {}
+        val options = SubscriptionOptions()
+        options.retry.timeout.assert().isEqualTo(5.minutes)
+        options.retryOf(plain).timeout.assert().isEqualTo(5.minutes)
+        options.retryOf(unbounded).timeout.assert().isEqualTo(Duration.INFINITE)
+        val none = mapOf(SubscriptionId("shop", "plain") to HandlerRetry(timeout = Duration.INFINITE))
+        SubscriptionOptions(retries = none).retryOf(plain).timeout.assert().isEqualTo(Duration.INFINITE)
+        // A retry policy of its own, a read's or a timer's, applies no timeout: it keeps none.
+        RetryPolicy().timeout.assert().isEqualTo(Duration.INFINITE)
+        RetryPolicy.of().timeout.assert().isEqualTo(Duration.INFINITE)
+        options.readRetry.timeout.assert().isEqualTo(Duration.INFINITE)
     }
 
     @Test

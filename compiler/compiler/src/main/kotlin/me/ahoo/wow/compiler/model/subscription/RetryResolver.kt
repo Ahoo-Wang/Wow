@@ -31,9 +31,9 @@ import kotlin.time.Duration
 
 /**
  * A subscription handler's in-process retry budget as `@Retry` declares it: each setting null when it
- * is not given. A handler's settings are its own `@Retry`'s, each one it does not give its processor's ([over]).
- * [recoverable], [unrecoverable] and [systemic] are the qualified names of the exception classes it classifies
- * itself.
+ * is not given; a [timeout] of zero asks for none, as the kernel's `HandlerRetry.of` reads it. A handler's settings
+ * are its own `@Retry`'s, each one it does not give its processor's ([over]). [recoverable], [unrecoverable] and
+ * [systemic] are the qualified names of the exception classes it classifies itself.
  */
 internal data class RetryBinding(
     val maxAttempts: Int? = null,
@@ -98,8 +98,8 @@ internal data class RetryBinding(
 /**
  * Reads `@Retry` off a processor class or a handler function, and checks it: [MAX_ATTEMPTS] is at least
  * 1, or 0 for not given; each duration is blank (not given) or a Kotlin (`500ms`, `2s`) or ISO-8601 (`PT2S`) duration,
- * a backoff not negative and a timeout positive; an attribute only 9.x's `@Retry` has is an error. The exception
- * classes of [RECOVERABLE], [UNRECOVERABLE] and [SYSTEMIC] are taken by their qualified names, an empty
+ * never negative, a timeout of zero (`0`, `0s`) asking for none; an attribute only 9.x's `@Retry` has is an error.
+ * The exception classes of [RECOVERABLE], [UNRECOVERABLE] and [SYSTEMIC] are taken by their qualified names, an empty
  * list being not given.
  */
 internal object RetryResolver {
@@ -161,9 +161,9 @@ internal object RetryResolver {
         }
         return RetryBinding(
             maxAttempts = maxAttempts.takeIf { it > 0 },
-            initialBackoff = duration(where, INITIAL_BACKOFF, arguments, problems, positive = false),
-            maxBackoff = duration(where, MAX_BACKOFF, arguments, problems, positive = false),
-            timeout = duration(where, TIMEOUT, arguments, problems, positive = true),
+            initialBackoff = duration(where, INITIAL_BACKOFF, arguments, problems),
+            maxBackoff = duration(where, MAX_BACKOFF, arguments, problems),
+            timeout = duration(where, TIMEOUT, arguments, problems),
             recoverable = classes(arguments.types(RECOVERABLE)),
             unrecoverable = classes(arguments.types(UNRECOVERABLE)),
             multiplier = multiplier.takeIf { it >= 1.0 },
@@ -181,16 +181,16 @@ internal object RetryResolver {
         setting: String,
         arguments: AnnotationArguments,
         problems: MutableList<String>,
-        positive: Boolean,
     ): Duration? {
         val text = arguments.string(setting)
         if (text.isBlank()) {
             return null
         }
-        val duration = Duration.parseOrNull(text.trim())
+        // A timeout of a bare 0, which Kotlin's durations do not parse, is zero: none, as the configuration's `0`.
+        val trimmed = text.trim()
+        val duration = if (setting == TIMEOUT && trimmed == "0") Duration.ZERO else Duration.parseOrNull(trimmed)
         val problem = when {
             duration == null -> "is a duration such as 500ms, 2s or PT2S"
-            positive && !duration.isPositive() -> "is positive"
             duration.isNegative() -> "is never negative"
             else -> return duration
         }
