@@ -21,7 +21,10 @@ import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.spi.Ddl
 import org.bson.Document
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 
+// A wrong assumption about a build or a stop fails its row, never holds the test task.
+@Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class MongoQueryIndexesTest {
     private val schema = MongoQueryTestSchemas.SCHEMA
 
