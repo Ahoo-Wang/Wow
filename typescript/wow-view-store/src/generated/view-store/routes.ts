@@ -3,7 +3,7 @@
 import type { WowClientOptions } from '@ahoo-wang/wow-client';
 import { type ServiceRouteOptions, ServiceRoutes } from '@ahoo-wang/wow-client/routes';
 import { ViewStoreManifest } from './manifest.js';
-import type { SystemView, ViewEntry } from './types.js';
+import type { SystemViewList, ViewEntry } from './types.js';
 
 /** The service routes of `view-store`: routes whose handler is the service's own code, each called by its Manifest's name. */
 export class ViewStoreRoutes {
@@ -19,8 +19,8 @@ export class ViewStoreRoutes {
    * The system views of the caller's tenant and application, of definitionId when it is given and not blank.
    * `GET /view-store/system-views`
    */
-  systemViews(query?: { readonly definitionId?: string; }, options?: ServiceRouteOptions): Promise<SystemView[]> {
-    return this.routes.call('view-store', 'systemViews', { query }, options) as Promise<SystemView[]>;
+  systemViews(query?: { readonly definitionId?: string; }, options?: ServiceRouteOptions): Promise<SystemViewList> {
+    return this.routes.call('view-store', 'systemViews', { query }, options) as Promise<SystemViewList>;
   }
 
   /**

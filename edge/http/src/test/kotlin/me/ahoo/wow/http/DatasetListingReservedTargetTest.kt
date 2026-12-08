@@ -101,14 +101,14 @@ class DatasetListingReservedTargetTest {
     fun `a caller of another tenant lists only the datasets the reserved target opens`() {
         val answer = listed("gina")
         answer.status.assert().describedAs("${answer.body}").isEqualTo(200)
-        answer.body!!.values().map { it["name"].asString() }.assert().containsExactly(sales.toString())
+        answer.body!!["datasets"].values().map { it["name"].asString() }.assert().containsExactly(sales.toString())
     }
 
     @Test
     fun `a caller of the target's own tenant lists every dataset`() {
         val answer = listed("alice")
         answer.status.assert().describedAs("${answer.body}").isEqualTo(200)
-        answer.body!!.values().map { it["name"].asString() }.assert()
+        answer.body!!["datasets"].values().map { it["name"].asString() }.assert()
             .containsExactly(carts.toString(), sales.toString())
     }
 

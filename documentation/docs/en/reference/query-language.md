@@ -323,17 +323,17 @@ Records that tie on every sort field are ordered by the record's unique key (`te
 | `kind` | Request properties | Response |
 | --- | --- | --- |
 | `single` | `filter`, `projection`, `sort` | The first record by `sort`; 404 `wow.query.not-found` when none matches |
-| `list` | `filter`, `projection`, `sort`, `limit` | A JSON array of records; with `Accept: text/event-stream`, server-sent events |
+| `list` | `filter`, `projection`, `sort`, `limit` | `{"list": [records], "limited": …}`; with `Accept: text/event-stream`, server-sent events |
 | `paged` | `filter`, `projection`, `sort`, `pagination`, `total` | `{"total": …, "exact": …, "list": [records]}` |
 | `cursor` | `filter`, `projection`, `sort`, `size`, `cursor` | `{"list": [records], "nextCursor": …}` |
 | `count` | `filter`, `limit` | `{"count": …, "exact": …}` |
-| `aggregate` | `filter`, `elements`, `groupBy`, `metrics`, `sort`, `limit`, `having` | A JSON array of rows |
+| `aggregate` | `filter`, `elements`, `groupBy`, `metrics`, `sort`, `limit`, `having` | `{"rows": [rows]}` |
 
 `filter` defaults to `match-all` in every kind, which matches every record; a `null` filter is refused.
 
 ### `list`
 
-`limit` is the most records returned, at least 1. None takes `wow.query.budgets.http.default-list-size` (100), and at most `max-list-size` (1000) are allowed (`size-out-of-range`). A `limit` below 1, a `pagination` index or size below 1, or more than 32 `sort` fields is refused as the body is read (`400 wow.query.malformed`, `invalid-request`). With `Accept: text/event-stream` the records stream as server-sent events, one `row` event each, and the stream always ends with an `end` event, `{"reason": …, "resumable": …}`:
+`limit` is the most records returned, at least 1. None takes `wow.query.budgets.http.default-list-size` (100), and at most `max-list-size` (1000) are allowed (`size-out-of-range`). The JSON response is `{"list": [records], "limited": <bool>}`, where `limited` is `true` when more records matched than were returned. A `limit` below 1, a `pagination` index or size below 1, or more than 32 `sort` fields is refused as the body is read (`400 wow.query.malformed`, `invalid-request`). With `Accept: text/event-stream` the records stream as server-sent events, one `row` event each, and the stream always ends with an `end` event, `{"reason": …, "resumable": …}`:
 
 - **Resumable.** Where the store pages by keyset (the descriptor's `record.stream.resumable`) and the sort orders a cursor, the server reads the matches in chunks of `wow.query.stream.chunk-size` records (500), at most the request's `limit` when it names one and every match when it names none; no budget bounds them (neither `default-list-size` nor `max-list-size`), and each `row` carries its position as its `id`. A request with `Last-Event-ID` goes on strictly after that record, on any node. A stream ends after `wow.query.stream.max-hold` (30 seconds) with `hold-expired`, when its store has no permit for the next chunk with `permit-reclaimed`, and when the node stops with `node-stopping`; each of these is resumable, so a client asks again from the last `id`. `complete` ends it once every match was sent.
 - **Not resumable.** Any other list streams as a plain list would answer, under its bounds, its rows without an `id`, and every `end` says `"resumable": false`. Such a list must name its `limit`: without one it is refused, `wow.query.invalid` with `stream-not-resumable`, rather than stopping silently at the default size.
@@ -412,7 +412,7 @@ An aggregation groups the matches and computes metrics per group. `limit` is the
 <!-- sample: fragment -->
 
 ```json
-[{ "status": "PUBLISHED", "count": 3, "averagePrice": 7.5 }, { "status": "DELISTED", "count": 1, "averagePrice": 4.0 }]
+{ "rows": [{ "status": "PUBLISHED", "count": 3, "averagePrice": 7.5 }, { "status": "DELISTED", "count": 1, "averagePrice": 4.0 }] }
 ```
 
 Each row holds the group aliases and the metric aliases. An alias is one segment that does not start with `__wow`. On MongoDB a metric may not be aliased `_id`, the field a group's key is kept in: such a query is `storage-unsupported`, and a group aliased `_id` is taken.

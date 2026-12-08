@@ -227,7 +227,7 @@ class EshopSyncCallTest {
                 EshopStack.EMPLOYEE,
             )
             check(found.status == OK) { "The orders of $owner answered $found" }
-            return found.body!!.values().map { it["aggregateId"].asString() }
+            return found.body!!["list"].values().map { it["aggregateId"].asString() }
         }
 
         /** The commits of the order [id] that submitted it. */

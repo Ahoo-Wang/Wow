@@ -24,7 +24,7 @@ import org.springframework.web.reactive.function.server.ServerRequest
 
 /**
  * The caller of a route: [resolver]'s, or a 401 problem when it accepts no credentials; a 403 problem when the request
- * named a space (`Wow-Space`) the caller does not act in.
+ * named a space ([spaceHeader], `Wow-Space` by default) the caller does not act in.
  *
  * A [service][Caller.service] identity is taken on the [internal port][internalPort] alone, where a service names
  * itself and only the platform's own services reach: on any other route (the public routes, the operator's routes, the
@@ -50,6 +50,8 @@ internal class Authenticator(
     private val internalPort: Boolean = false,
     /** The roles that count only for a caller of the platform tenant ([WowHttpOptions.platformRoles]). */
     private val platformRoles: PlatformRoles = PlatformRoles.NONE,
+    /** The header that selects the caller's own space ([WowHttpOptions.spaceHeader]). */
+    private val spaceHeader: String = WowHeaders.SPACE,
 ) {
     suspend fun authenticate(request: ServerRequest): Caller {
         val caller = resolver.resolve(request) ?: throw ProblemException(
@@ -70,9 +72,15 @@ internal class Authenticator(
         Caller.reservedSubjectRefusal(caller)?.let { return it }
         // A platform role held outside the platform tenant (#7346), the intake's rule too (#7786).
         platformRoles.refusalOf(caller)?.let { return it }
-        val space = request.headers().firstHeader(WowHeaders.SPACE)
+        val space = request.headers().firstHeader(spaceHeader)
         return "The caller does not act in space '${space?.trim()}'."
             .takeIf { space != null && space.trim() != caller.scope.spaceId }
+    }
+
+    companion object {
+        /** An authenticator of the public port's routes, with [options]'s platform roles and space header. */
+        fun public(resolver: CallerResolver, statuses: ErrorStatuses, options: WowHttpOptions): Authenticator =
+            Authenticator(resolver, statuses, platformRoles = options.platformRoles, spaceHeader = options.spaceHeader)
     }
 }
 

@@ -59,7 +59,7 @@ function setup() {
       return Promise.resolve({ total: rows.length, exact: true, list: rows });
     }),
     cursor: vi.fn(() => Promise.resolve({ nextCursor: null, list: rows })),
-    aggregate: vi.fn(() => Promise.resolve([])),
+    aggregate: vi.fn(() => Promise.resolve({ rows: [] })),
   };
 
   const engine = new ViewEngine({

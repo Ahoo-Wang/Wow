@@ -53,7 +53,7 @@ internal class PostgresRemovedTables(
     /**
      * Whether [aggregateName]'s table, which a statement missed, was removed under its record: its record says so from
      * now on. One with no record is not, and its statement's failure stands. A query that missed the table may come
-     * before this node's first use of it, so the registry is made sure of first, with the columns the check reads.
+     * before this node's first use of it, so the registry the check reads is made sure of first.
      */
     fun missed(aggregateName: String): Boolean = dataSource.autoCommitted { connection ->
         PostgresSnapshotTables(context, aggregateName).registry(connection, ddl)

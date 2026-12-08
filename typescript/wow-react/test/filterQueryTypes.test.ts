@@ -15,6 +15,7 @@ import { expectTypeOf, it } from 'vitest';
 import type { QueryModelClient } from '@ahoo-wang/wow-client';
 import type {
   AggregationQuery,
+  AggregationResult,
   CountQuery,
   CursorQuery,
   ListQuery,
@@ -154,7 +155,7 @@ it('takes a query client cursor and aggregate method as execute', () => {
     });
   expectTypeOf(useRows)
     .returns.toHaveProperty('result')
-    .toEqualTypeOf<Row[] | undefined>();
+    .toEqualTypeOf<AggregationResult<Row> | undefined>();
 });
 
 it("refuses a cursor in the cursor hook's query: the hook owns it", () => {

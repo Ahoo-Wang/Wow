@@ -52,7 +52,7 @@ class BankServerTest {
             "/bank/account/snapshot/query",
             """{"kind":"list","filter":{"op":"gte","field":"state.balance","value":100}}""",
         ).status(OK).body!!
-        rich.values().map { it["aggregateId"].asString() }.assert().containsExactly("alice")
+        rich["list"].values().map { it["aggregateId"].asString() }.assert().containsExactly("alice")
     }
 
     @Test

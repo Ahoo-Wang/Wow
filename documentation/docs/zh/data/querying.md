@@ -26,7 +26,7 @@ description: 用 Wow 查询语言回答分析人员的问题：计数、按时�
 }
 ```
 
-回答是每组一行，包含分组别名和指标别名：`[{ "status": "PUBLISHED", "count": 3, "averagePrice": 7.5 }, …]`。`limit` 限制分组数量，默认 100。`count` 查询对记录计数而不分组：
+回答在 `rows` 下给每组返回一行，包含分组别名和指标别名：`{ "rows": [{ "status": "PUBLISHED", "count": 3, "averagePrice": 7.5 }, …] }`。`limit` 限制分组数量，默认 100。`count` 查询对记录计数而不分组：
 
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/count.json -->
 

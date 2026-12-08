@@ -218,10 +218,12 @@ function setup() {
     resources: resourcesOf([ordersDefinition(), overviewDefinition()], () =>
       testSource({
         aggregate: vi.fn(() =>
-          Promise.resolve([
-            { warehouse: 'CN', orders: 2 },
-            { warehouse: 'EU', orders: 1 },
-          ]),
+          Promise.resolve({
+            rows: [
+              { warehouse: 'CN', orders: 2 },
+              { warehouse: 'EU', orders: 1 },
+            ],
+          }),
         ),
       }),
     ),

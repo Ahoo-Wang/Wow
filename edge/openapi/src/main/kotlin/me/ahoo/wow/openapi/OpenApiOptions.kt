@@ -14,6 +14,7 @@
 package me.ahoo.wow.openapi
 
 import me.ahoo.wow.api.annotation.InternalWowApi
+import java.util.Locale
 
 /**
  * What the document says beyond the Manifest: the routes the host serves or not, and its error statuses.
@@ -29,8 +30,9 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *   caller resolver: the parts of one identity, presented together.
  * - What the host adds to the routes, which the Manifest does not say: the [requestFacts] (`wow.http.request-facts`)
  *   and the [requestIdHeaders] beside `Wow-Request-Id` (CoSec's `CoSec-Request-Id`), header parameters of every
- *   command; and the [filterCodes] a filter before the routes answers (CoSec's 429 `wow.request.rate-limited` and
- *   503 `wow.auth.unavailable`), listed on every operation.
+ *   command; the [filterCodes] a filter before the routes answers (CoSec's 429 `wow.request.rate-limited` and
+ *   503 `wow.auth.unavailable`), listed on every operation; and the [spaceHeader] that selects the caller's own space
+ *   on every route (`Wow-Space` by default, or CoSec's `CoSec-Space-Id` on a CoSec host, in place of `Wow-Space`).
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
@@ -50,7 +52,23 @@ class OpenApiOptions @InternalWowApi constructor(
     val requestFacts: Set<String> = emptySet(),
     val requestIdHeaders: List<String> = emptyList(),
     val filterCodes: List<String> = emptyList(),
+    val spaceHeader: String = WowHttpContract.SPACE_HEADER,
 ) {
+    init {
+        require(spaceHeader.isNotBlank() && spaceHeader.none(Char::isWhitespace)) {
+            "The space header is named: '$spaceHeader'."
+        }
+        require(
+            !spaceHeader.startsWith("wow-", ignoreCase = true) ||
+                spaceHeader.equals(WowHttpContract.SPACE_HEADER, ignoreCase = true),
+        ) {
+            "The space header cannot take another name the framework reserves: $spaceHeader"
+        }
+        require(spaceHeader.lowercase(Locale.ROOT) !in RESERVED_HEADERS) {
+            "The space header cannot take a header the framework already reads: $spaceHeader"
+        }
+    }
+
     /** These options with [schemes] as the [securitySchemes]. */
     fun withSecuritySchemes(schemes: Map<String, OpenApiSecurityScheme>): OpenApiOptions = OpenApiOptions(
         title,
@@ -63,6 +81,7 @@ class OpenApiOptions @InternalWowApi constructor(
         requestFacts,
         requestIdHeaders,
         filterCodes,
+        spaceHeader,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -74,7 +93,7 @@ class OpenApiOptions @InternalWowApi constructor(
         "OpenApiOptions(title=$title, servers=$servers, datasets=$datasets, " +
             "manifestEndpoint=$manifestEndpoint, openApiEndpoint=$openApiEndpoint, errorStatuses=$errorStatuses, " +
             "securitySchemes=$securitySchemes, requestFacts=$requestFacts, requestIdHeaders=$requestIdHeaders, " +
-            "filterCodes=$filterCodes)"
+            "filterCodes=$filterCodes, spaceHeader=$spaceHeader)"
 
     private fun valueFields(): List<Any?> = listOf(
         title,
@@ -87,6 +106,7 @@ class OpenApiOptions @InternalWowApi constructor(
         requestFacts,
         requestIdHeaders,
         filterCodes,
+        spaceHeader,
     )
 
     companion object {
@@ -108,6 +128,7 @@ class OpenApiOptions @InternalWowApi constructor(
             requestFacts: Set<String> = emptySet(),
             requestIdHeaders: List<String> = emptyList(),
             filterCodes: List<String> = emptyList(),
+            spaceHeader: String = WowHttpContract.SPACE_HEADER,
         ): OpenApiOptions = OpenApiOptions(
             title = title,
             servers = servers,
@@ -119,6 +140,16 @@ class OpenApiOptions @InternalWowApi constructor(
             requestFacts = requestFacts,
             requestIdHeaders = requestIdHeaders,
             filterCodes = filterCodes,
+            spaceHeader = spaceHeader,
         )
+
+        private val RESERVED_HEADERS: Set<String> = setOf(
+            WowHttpContract.TRACEPARENT_HEADER,
+            WowHttpContract.TRACESTATE_HEADER,
+            WowHttpContract.BAGGAGE_HEADER,
+            WowHttpContract.IF_MATCH_HEADER,
+            WowHttpContract.IF_NONE_MATCH_HEADER,
+            WowHttpContract.LAST_EVENT_ID_HEADER,
+        ).mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
     }
 }

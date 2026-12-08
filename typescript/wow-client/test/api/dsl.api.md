@@ -183,6 +183,12 @@ export interface AggregationQuery<ROOT_FIELDS extends string = string, AGGREGATI
 }
 
 // @public
+export interface AggregationResult<ROW = Record<string, unknown>> {
+    // (undocumented)
+    readonly rows: readonly ROW[];
+}
+
+// @public
 export interface AnalysisDescriptor {
     approximate: (AggregationMetricType | (string & {}))[];
     dateDiffUnits: (DateDiffUnit | (string & {}))[];
@@ -899,6 +905,14 @@ export interface ListQuery<FIELDS extends string = string> extends Queryable<FIE
 export function listQuery<FIELDS extends string = string>(input?: QueryOptions<FIELDS> & {
     limit?: number;
 }): ListQuery<FIELDS>;
+
+// @public
+export interface ListResult<T> {
+    // (undocumented)
+    readonly limited: boolean;
+    // (undocumented)
+    readonly list: readonly T[];
+}
 
 // @public
 export type LogicalFilter<FIELDS extends string = string> = {

@@ -42,6 +42,7 @@ internal class OpenApiPaths(
     private val errors = ErrorResponses(manifest, options.errorStatuses, options.filterCodes)
     private val commandOperations = CommandOperations(manifest, options, schemas, errors)
     private val routeOperations = ServiceRouteOperations(schemas, errors)
+    private val space = OpenApiParameters.space(options)
     private val paths = LinkedHashMap<String, LinkedHashMap<String, Any?>>()
 
     /** The error responses the operations refer to, once [write] has run. */
@@ -58,14 +59,15 @@ internal class OpenApiPaths(
     }
 
     /**
-     * Adds [operation] at [path], with `Wow-Scope` and `Wow-Space` among its parameters: the public port reads both on
-     * every route, where a `Wow-Scope` that does not parse is 400 (#7528) and a space the caller does not act in 403
-     * (the authenticator's), so every operation takes them.
+     * Adds [operation] at [path], with `Wow-Scope` and the host's space header ([OpenApiOptions.spaceHeader],
+     * `Wow-Space` by default) among its parameters: the public port reads both on every route, where a `Wow-Scope`
+     * that does not parse is 400 (#7528) and a space the caller does not act in 403 (the authenticator's), so every
+     * operation takes them.
      */
     private fun add(method: String, path: String, operation: Map<String, Any?>) {
         @Suppress("UNCHECKED_CAST")
         val parameters = operation["parameters"] as List<Map<String, Any?>>?
-        val missing = listOf(Http.SCOPE_HEADER, Http.SPACE_HEADER).map(OpenApiParameters::ref)
+        val missing = listOf(OpenApiParameters.ref(Http.SCOPE_HEADER), space.asParameter())
             .filterNot { parameters.orEmpty().contains(it) }
         val read = if (missing.isEmpty()) operation else operation + ("parameters" to parameters.orEmpty() + missing)
         paths.getOrPut(path) { LinkedHashMap() }[method.lowercase(Locale.ROOT)] = read
@@ -104,7 +106,7 @@ internal class OpenApiPaths(
                 "summary" to "The datasets the caller sees.",
                 "operationId" to "wow.dataset.list",
                 "parameters" to listOf(OpenApiParameters.ref(Http.SCOPE_HEADER)),
-                "responses" to ok(json(array(schemaRef(WowSchemas.DATASET_ENTRY)))) +
+                "responses" to ok(json(schemaRef(WowSchemas.DATASET_LIST))) +
                     errors.of("datasets", ErrorResponses.DATASET_LIST),
             ),
         )
@@ -187,7 +189,7 @@ internal class OpenApiPaths(
         val jobs = context.subscriptions.mapNotNull { it.job }.joinToString { "`${it.name}`" }
         context.commands.forEach { command ->
             val description = "Sends the job command `${command.name}` to the job the path's id names, in the " +
-                "caller's tenant: $jobs."
+                "caller's tenant (for a sharded job, every partition's instance): $jobs."
             command.routes.forEach { route ->
                 val operation = commandOperations.system(context.name, tag, command, route, description, job = true)
                 add(route.method, route.path, operation)
@@ -303,19 +305,19 @@ internal class OpenApiPaths(
         rebuilt: Boolean = false,
     ): Map<String, Any?> {
         val kinds = listOf(
-            array(record),
+            refined(WowSchemas.LIST_RESULT, "list" to array(record)),
             refined(WowSchemas.PAGED_LIST, "list" to array(record)),
             refined(WowSchemas.CURSOR_PAGE, "list" to array(record)),
             record,
             schemaRef(WowSchemas.COUNT_RESULT),
-            array(type("object")),
+            schemaRef(WowSchemas.AGGREGATION_RESULT),
         )
         return obj(
             "tags" to listOf(tag ?: ManifestOpenApi.FRAMEWORK_TAG),
             "summary" to summary,
-            "description" to "The body's `kind` is the operation: `list` (an array, or with " +
+            "description" to "The body's `kind` is the operation: `list` (`{\"list\", \"limited\"}`, or with " +
                 "`Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` " +
-                "or `aggregate` (an array of groups). A streamed `list` is resumable: each `row` " +
+                "or `aggregate` (`{\"rows\"}`). A streamed `list` is resumable: each `row` " +
                 "event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, " +
                 "bounded by time and query permits rather than rows, and ends with an `end` event " +
                 "`{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` " +

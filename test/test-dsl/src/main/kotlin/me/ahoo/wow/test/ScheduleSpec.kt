@@ -138,10 +138,11 @@ class ScheduleSpec internal constructor(
     val now: Instant get() = start.plusMillis(elapsed.inWholeMilliseconds)
 
     /**
-     * Enables the instance of [job] in [tenantId] (the default tenant for a SYSTEM or a SHARDED job) by its default
-     * rule under [rule], as `wow.schedule.EnableJob` does; the instance of [partition] for a SHARDED job. Fails when the
-     * instance refuses it. It acts as the host's bringing-in-line of its jobs (`system:schedule`), as [disable] does:
-     * the specification sends no operator's job command.
+     * Enables [job] in [tenantId] (the default tenant for a SYSTEM or a SHARDED job) by its default rule under [rule],
+     * as `wow.schedule.EnableJob` does. For a SHARDED job, acts on every partition's instance when [partition] is null,
+     * or on [partition]'s instance alone when given. Fails when an instance refuses it. It acts as the host's
+     * bringing-in-line of its jobs (`system:schedule`), as [disable] does: the specification sends no operator's job
+     * command.
      */
     fun enable(
         job: String,
@@ -149,26 +150,35 @@ class ScheduleSpec internal constructor(
         rule: JobRule? = null,
         partition: Int? = null,
     ) {
-        val instance = instance(job, tenantId, partition)
-        check(instance.sendCommand(EnableJob(job, rule, partition), OPERATOR), "enable $job")
+        targets(job, tenantId, partition).forEach { instance ->
+            check(instance.sendCommand(EnableJob(job, rule), OPERATOR), "enable $job")
+        }
     }
 
-    /** Overrides the rule of [job]'s instance in [tenantId] with [rule], null to follow the default again. */
+    /**
+     * Overrides the rule of [job] in [tenantId] with [rule], null to follow the default again. For a SHARDED job, acts
+     * on every partition's instance when [partition] is null, or on [partition]'s instance alone when given.
+     */
     fun reschedule(
         job: String,
         tenantId: String = DEFAULT_TENANT,
         rule: JobRule? = null,
         partition: Int? = null
     ) {
-        check(instance(job, tenantId, partition).sendCommand(RescheduleJob(rule), OPERATOR), "reschedule $job")
+        targets(job, tenantId, partition).forEach { instance ->
+            check(instance.sendCommand(RescheduleJob(rule), OPERATOR), "reschedule $job")
+        }
     }
 
     /**
-     * Disables [job]'s instance in [tenantId], as the host does: the disable is not held
-     * ([me.ahoo.wow.api.schedule.JobDisabled.held]).
+     * Disables [job] in [tenantId], as the host does: the disable is not held
+     * ([me.ahoo.wow.api.schedule.JobDisabled.held]). For a SHARDED job, acts on every partition's instance when
+     * [partition] is null, or on [partition]'s instance alone when given.
      */
     fun disable(job: String, tenantId: String = DEFAULT_TENANT, partition: Int? = null) {
-        check(instance(job, tenantId, partition).sendCommand(DisableJob(), OPERATOR), "disable $job")
+        targets(job, tenantId, partition).forEach { instance ->
+            check(instance.sendCommand(DisableJob(), OPERATOR), "disable $job")
+        }
     }
 
     /** The state of [job]'s instance in [tenantId], or null when it was never enabled. */
@@ -237,6 +247,14 @@ class ScheduleSpec internal constructor(
         processor.whenEvents(listOf(event), expect)
     }
 
+    private fun targets(job: String, tenantId: String, partition: Int?): List<AggregateSpec<JobState>> {
+        val definition = requireNotNull(jobs[job]) { "No handler runs the job $job: the jobs are ${jobs.keys}." }
+        if (definition.scope == JobScope.SHARDED && partition == null) {
+            return (0 until partitions).map { instance(job, tenantId, it) }
+        }
+        return listOf(instance(job, tenantId, partition))
+    }
+
     private fun instance(job: String, tenantId: String, partition: Int?): AggregateSpec<JobState> {
         val ref = refOf(job, tenantId, partition)
         return instances.getOrPut(ref) { AggregateSpec(model, ref, start).also { it.advanceAndSend(elapsed) } }
@@ -244,6 +262,9 @@ class ScheduleSpec internal constructor(
 
     private fun refOf(job: String, tenantId: String, partition: Int?): AggregateRef {
         val definition = requireNotNull(jobs[job]) { "No handler runs the job $job: the jobs are ${jobs.keys}." }
+        if (definition.scope != JobScope.SHARDED) {
+            require(partition == null) { "Job $job is ${definition.scope}, not SHARDED: it has no partition." }
+        }
         return if (definition.scope == JobScope.SHARDED && partition != null) {
             ScheduleJobModel.shardRef(context, job, partition, partitions)
         } else {

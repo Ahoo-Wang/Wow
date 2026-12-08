@@ -228,9 +228,27 @@ object ScheduleJobModel {
             setOf(job.name)
         }
 
+    /** The partition named by a [JobScope.SHARDED] instance's id `<job>~<partition>~<n>`, or null when [id] is not one. */
+    @JvmStatic
+    fun shardPartitionOf(job: String, id: String): Int? {
+        val prefix = "$job~"
+        if (!id.startsWith(prefix)) return null
+        val rest = id.substring(prefix.length)
+        val tilde = rest.indexOf('~')
+        if (tilde <= 0 || tilde == rest.lastIndex || rest.indexOf('~', tilde + 1) >= 0) return null
+        val partition = rest.substring(0, tilde).toIntOrNull()?.takeIf { it >= 0 } ?: return null
+        rest.substring(tilde + 1).toIntOrNull()?.takeIf { it >= 0 } ?: return null
+        return partition
+    }
+
+    /** Why [job] cannot run by [override]; null when it can. */
+    @JvmStatic
+    fun ruleError(job: ScheduleJob, override: JobRule): String? =
+        ruleOf(job, override, fires = true).exceptionOrNull()?.message
+
     private fun DecideScope.enable(jobs: Map<String, ScheduleJob>, state: JobState, body: EnableJob): Decision {
         val job = jobs[body.job] ?: return invalid("No job ${body.job} in ${command.ref.type.context}.")
-        problemOf(job, command.ref, state, body)?.let { return invalid(it) }
+        problemOf(job, command.ref, state)?.let { return invalid(it) }
         if (bringsInLine && !state.enabled && state.held) {
             // An operator disabled it: the host's bringing-in-line leaves it so (#7361).
             return Decision.NoOp
@@ -243,25 +261,23 @@ object ScheduleJobModel {
         if (state.enabled && state.rule == rule && state.override == override) {
             return Decision.NoOp
         }
+        val partition = if (job.scope == JobScope.SHARDED) shardPartitionOf(job.name, command.ref.id) else null
         schedule(ScheduleJobs.TICK_KEY, rule, TickJob())
-        return Decision.events(JobEnabled(job.name, rule, override, body.partition))
+        return Decision.events(JobEnabled(job.name, rule, override, partition))
     }
 
     /** Why [body] cannot enable [job] on the instance [ref] in [state]; null when it can. */
-    private fun problemOf(job: ScheduleJob, ref: AggregateRef, state: JobState, body: EnableJob): String? = when {
+    private fun problemOf(job: ScheduleJob, ref: AggregateRef, state: JobState): String? = when {
         job.scope != JobScope.TENANT && ref.tenantId != Caller.DEFAULT_TENANT ->
             "Job ${job.name} is a ${job.scope} job: its instance is in the default tenant, not ${ref.tenantId}."
 
         state.job != null && state.job != job.name -> "Instance ${ref.id} runs the job ${state.job}, not ${job.name}."
-        job.scope == JobScope.SHARDED -> when {
-            body.partition == null -> "Job ${job.name} is SHARDED: its instance names its partition."
-            !ref.id.startsWith("${job.name}~${body.partition}~") ->
-                "Instance ${ref.id} is not the instance of ${job.name} for partition ${body.partition}."
-
-            else -> null
+        job.scope == JobScope.SHARDED -> if (shardPartitionOf(job.name, ref.id) == null) {
+            "Instance ${ref.id} is not a shard instance of ${job.name}."
+        } else {
+            null
         }
 
-        body.partition != null -> "Job ${job.name} is not SHARDED: its instance has no partition."
         ref.id != job.name -> "The instance of job ${job.name} has the id ${job.name}, not ${ref.id}."
         else -> null
     }

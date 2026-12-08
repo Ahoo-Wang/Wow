@@ -51,6 +51,7 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.QueryScope
 import me.ahoo.wow.query.admission.QueryTargetException
+import me.ahoo.wow.query.error.QueryDatasetUnavailableException
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.memory.InMemoryDatasetStorageAdapter
 import me.ahoo.wow.query.policy.AccessFixtures
@@ -143,9 +144,11 @@ internal class DatasetQueryGatewayTest : DatasetQueryGatewayFixtures() {
             (admitted(orders, AccessFixtures.documents) as AndFilter).operands.assert().hasSize(2)
             // A dataset that cannot be queried answers no record: none is masked by a policy's rules.
             val record = WowJson.mapper.createObjectNode().put("city", "Hangzhou")
-            UnavailableDatasetQueryGateway(orders.withUnavailable("rebuilding"))
-                .maskRecord(record, QueryCaller.IN_PROCESS).assert()
-                .isSameAs(record)
+            val unavailable = UnavailableDatasetQueryGateway(orders.withUnavailable("rebuilding"))
+            unavailable.maskRecord(record, QueryCaller.IN_PROCESS).assert().isSameAs(record)
+            assertThrows<QueryDatasetUnavailableException> {
+                unavailable.listResult(ListQuery(MatchAllFilter), QueryCaller.IN_PROCESS)
+            }.message.assert().contains("rebuilding")
         }
 
     @Test

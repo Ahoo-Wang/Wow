@@ -253,13 +253,13 @@ class ThirdPartyStoreTest {
             eventually { acme.queries.records(account).isNotEmpty() }
             val snapshots = host.post("/bank/account/snapshot/query", """{"kind":"list","filter":{"op":"match-all"}}""")
             snapshots.status.assert().isEqualTo(200)
-            snapshots.body!!.values().map { it["state"]["owner"].asString() }.assert().containsExactly("acme")
+            snapshots.body!!["list"].values().map { it["state"]["owner"].asString() }.assert().containsExactly("acme")
             val events = host.post(
                 "/bank/account/events/query",
                 """{"kind":"list","filter":{"op":"id","value":"$id"}}""",
             )
             events.status.assert().isEqualTo(200)
-            events.body!!.values().map { it["version"].asInt() }.assert().containsExactly(1)
+            events.body!!["list"].values().map { it["version"].asInt() }.assert().containsExactly(1)
             // The gateways are bound to the acme query provider's backends.
             AcmeQueries.bindings.get().assert().isPositive()
         }

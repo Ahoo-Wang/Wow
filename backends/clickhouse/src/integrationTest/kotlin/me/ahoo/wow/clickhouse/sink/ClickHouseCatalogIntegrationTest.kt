@@ -82,20 +82,24 @@ class ClickHouseCatalogIntegrationTest {
     }
 
     @Test
-    fun `a pre-existing wow_catalog without declared_paths should gain the column under ddl auto`(): Unit = runTest {
-        val legacyColumns = ClickHouseCatalog.COLUMNS.filter { it.name != ClickHouseCatalog.DECLARED_PATHS }
-        execute(
-            "CREATE TABLE $database.wow_catalog (" +
-                legacyColumns.joinToString(", ") { "`${it.name}` ${it.type}" } +
-                ") ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)",
-        )
-        sinks(Ddl.AUTO).sinkOf("crm", "member").write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
-        val stateDeclared = client.queryAll(
-            "SELECT path FROM $database.wow_catalog FINAL ARRAY JOIN declared_paths AS path " +
-                "WHERE `table` = 'crm_member_state' ORDER BY path",
-        ).map { it.getString("path") }
-        stateDeclared.assert().contains("state.phone", "state.cards.{key}")
-    }
+    fun `a fresh wow_catalog should have exactly the declared columns, and a sink should alter none it finds`(): Unit =
+        runTest {
+            sinks(Ddl.AUTO).sinkOf("crm", "member").write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+            val statements = ClientStatements(client)
+            statements.columns(database, ClickHouseCatalog.TABLE).map { it.name }.assert()
+                .isEqualTo(ClickHouseCatalog.COLUMNS.map { it.name })
+            // One that lacks a column of the format, which only a pre-release made, is left as it is.
+            execute("DROP TABLE $database.wow_catalog")
+            val lacking = ClickHouseCatalog.COLUMNS.filter { it.name != ClickHouseCatalog.DECLARED_PATHS }
+            execute(
+                "CREATE TABLE $database.wow_catalog (" +
+                    lacking.joinToString(", ") { "`${it.name}` ${it.type}" } +
+                    ") ENGINE = ReplacingMergeTree(written_at) ORDER BY (`database`, `table`, fingerprint)",
+            )
+            sinks(Ddl.AUTO).sinkOf("crm", "member").write(listOf(recordOf(type = CatalogFixtures.MEMBER)))
+            statements.columns(database, ClickHouseCatalog.TABLE).map { it.name }.assert()
+                .isEqualTo(lacking.map { it.name })
+        }
 
     @Test
     fun `another node writing the same content should leave one row per table`(): Unit = runTest {

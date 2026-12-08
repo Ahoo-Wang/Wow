@@ -71,7 +71,7 @@ abstract class CatalogQueryContract {
             """{"kind":"list","filter":${published(mugs)},"sort":[$BY_PRICE]}""",
         )
         ids(listed.json).assert().containsExactly(cheap, middle, dear)
-        listed.json.values().map { it["state"]["price"].decimalValue().stripTrailingZeros().toPlainString() }
+        listed.json["list"].values().map { it["state"]["price"].decimalValue().stripTrailingZeros().toPlainString() }
             .assert().containsExactly("5", "8.5", "12")
     }
 
@@ -102,7 +102,7 @@ abstract class CatalogQueryContract {
             storefront.query("""{"kind":"paged","filter":$filter,"sort":[$BY_PRICE],$page}""").json
         }
         pages.map { it["total"].asLong() }.assert().containsOnly(5L)
-        pages.map { ids(it["list"]) }.assert().containsExactly(byPrice.take(2), byPrice.subList(2, 4), byPrice.drop(4))
+        pages.map { ids(it) }.assert().containsExactly(byPrice.take(2), byPrice.subList(2, 4), byPrice.drop(4))
     }
 
     @Test
@@ -188,7 +188,7 @@ abstract class CatalogQueryContract {
         catalog.post(
             "/eshop-catalog/category/snapshot/query",
             """{"kind":"list","filter":{"op":"id","value":"$category"}}""",
-        ).assertOk().json.values().map { it["aggregateId"].asString() }.assert().containsExactly(category)
+        ).assertOk().json["list"].values().map { it["aggregateId"].asString() }.assert().containsExactly(category)
     }
 
     @Test
@@ -250,7 +250,7 @@ abstract class CatalogQueryContract {
         val product = storefront.product(storefront.category(), storefront.brand(), "3.00")
         // region events
         val events = catalog.post(PRODUCT_EVENTS, """{"kind":"list","filter":{"op":"id","value":"$product"}}""", BUYER)
-            .assertOk().json
+            .assertOk().json["list"]
         events.values().map { it["version"].asInt() }.assert().containsExactly(1, 2)
         events.values().map { it["events"][0]["name"].asString() }.assert()
             .containsExactly("eshop-catalog.product.ProductCreated", "eshop-catalog.product.ProductPublished")
@@ -267,7 +267,7 @@ abstract class CatalogQueryContract {
             """{"kind":"aggregate","filter":{"op":"id","value":"$product"},"elements":[{"path":"events"}],""" +
                 """"groupBy":[{"type":"terms","field":"name","alias":"event"}],"metrics":[{"type":"count","alias":"n"}]}""",
             BUYER,
-        ).assertOk().json
+        ).assertOk().json["rows"]
         perEvent.values().map { it["event"].asString() to it["n"].asLong() }.assert().containsExactly(
             "eshop-catalog.product.ProductCreated" to 1L,
             "eshop-catalog.product.ProductPublished" to 1L,
@@ -293,7 +293,7 @@ abstract class CatalogQueryContract {
         val category = storefront.category()
         val product = storefront.product(category, storefront.brand(), "3.00")
         val created = catalog.post(PRODUCT_EVENTS, """{"kind":"list","filter":{"op":"id","value":"$product"}}""", BUYER)
-            .assertOk().json[0]
+            .assertOk().json["list"][0]
         created["operator"].assertOperator(EMPLOYEE_ID)
 
         val other = "frank-" + UUID.randomUUID().toString().take(8)
@@ -357,9 +357,9 @@ abstract class CatalogQueryContract {
     }
 }
 
-/** The ids of the snapshots of a list, or of a page's `list`, in their order. */
+/** The ids of the snapshots of a list or page's `list`, in their order. */
 fun ids(rows: JsonNode): List<String> =
-    (if (rows.isArray) rows else rows["list"]).values().map { it["aggregateId"].asString() }
+    rows["list"].values().map { it["aggregateId"].asString() }
 
 /** What a catalog administrator and a shopper do over HTTP: create brands, categories and products, and query. */
 class Storefront(private val catalog: CatalogNode) {

@@ -375,7 +375,7 @@ describe('DataWorkbench', () => {
     const store = tracked(new MemoryViewStore({ instances: [analysisView] }));
     const engine = new ViewEngine({
       resources: resourcesOf([ordersDefinition()], () =>
-        testSource({ aggregate: vi.fn(async () => []) }),
+        testSource({ aggregate: vi.fn(async () => ({ rows: [] })) }),
       ),
       store,
     });
@@ -402,7 +402,9 @@ describe('DataWorkbench', () => {
    */
   it('redraws the layout from the rows on hand, without a run', async () => {
     const source = testSource({
-      aggregate: vi.fn(() => Promise.resolve([{ warehouse: 'CN', orders: 2 }])),
+      aggregate: vi.fn(() =>
+        Promise.resolve({ rows: [{ warehouse: 'CN', orders: 2 }] }),
+      ),
     });
     const store = tracked(new MemoryViewStore({ instances: [analysisView] }));
     const engine = new ViewEngine({
@@ -510,7 +512,9 @@ describe('DataWorkbench', () => {
   it("cuts and shows buckets on the clock of the engine's zone, in the language given", async () => {
     const october = Date.UTC(2026, 8, 30, 18, 15);
     const source = testSource({
-      aggregate: vi.fn(() => Promise.resolve([{ month: october, orders: 2 }])),
+      aggregate: vi.fn(() =>
+        Promise.resolve({ rows: [{ month: october, orders: 2 }] }),
+      ),
     });
     const engine = new ViewEngine({
       resources: resourcesOf([namedOrdersDefinition()], () => source),
@@ -689,7 +693,7 @@ describe('DataWorkbench', () => {
   });
 
   it('keeps the editor usable while an aggregation is still running', async () => {
-    const waiting = deferred<Record<string, unknown>[]>();
+    const waiting = deferred<{ rows: Record<string, unknown>[] }>();
     const { engine } = setup(testSource({ aggregate: () => waiting.promise }));
     render(
       <DataWorkbench
@@ -708,7 +712,7 @@ describe('DataWorkbench', () => {
     expect(limit.disabled).toBe(false);
     expect(apply().hasAttribute('disabled')).toBe(false);
 
-    waiting.resolve([{ warehouse: 'CN', orders: 2, amount_sum: 30 }]);
+    waiting.resolve({ rows: [{ warehouse: 'CN', orders: 2, amount_sum: 30 }] });
     await waitFor(() => expect(screen.getByRole('table')).toBeDefined());
   });
 
@@ -775,7 +779,7 @@ describe('DataWorkbench', () => {
       testSource({
         aggregate: vi
           .fn()
-          .mockResolvedValueOnce([{ warehouse: 'CN', orders: 2 }])
+          .mockResolvedValueOnce({ rows: [{ warehouse: 'CN', orders: 2 }] })
           .mockRejectedValue(new Error('gateway down')),
       }),
     );

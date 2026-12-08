@@ -521,3 +521,12 @@ export interface DatasetEntry {
   /** The path of its query route. */
   readonly path: string;
 }
+
+/**
+ * What `GET /wow/dataset` answers: the datasets the caller sees.
+ *
+ * @experimental
+ */
+export interface DatasetList {
+  readonly datasets: readonly DatasetEntry[];
+}

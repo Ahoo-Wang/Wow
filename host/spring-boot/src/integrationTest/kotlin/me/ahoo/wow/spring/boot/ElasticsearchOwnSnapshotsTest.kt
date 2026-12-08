@@ -77,7 +77,7 @@ class ElasticsearchOwnSnapshotsTest {
                 host.post(
                     "/bank/account/snapshot/query",
                     """{"kind":"list","filter":{"op":"eq","field":"state.owner","value":"own-es"}}""",
-                ).body?.values()?.map { it["aggregateId"].asString() } == listOf(id)
+                ).body?.get("list")?.values()?.map { it["aggregateId"].asString() } == listOf(id)
             }
             id
         }

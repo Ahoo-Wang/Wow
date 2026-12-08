@@ -32,7 +32,7 @@ export function PaidOrders({ client, page }: { client: OrderSnapshotQueryClient;
 
 ## Cursor pages and aggregations
 
-`useCursorQuery` owns the cursor: its query has none, `execute: (query, options) => client.cursor(query, options)` receives the cursor of each page, and it returns `items` (every page read), `hasMore` and `fetchNext()`. `useAggregateQuery` keeps the rows of `client.aggregate` as `result`.
+`useCursorQuery` owns the cursor: its query has none, `execute: (query, options) => client.cursor(query, options)` receives the cursor of each page, and it returns `items` (every page read), `hasMore` and `fetchNext()`. `useListQuery` keeps the `ListResult` (`{ list, limited }`) of `client.list` as `result`, and `useAggregateQuery` keeps the `AggregationResult` (`{ rows }`) of `client.aggregate` as `result`.
 
 ## Streams
 

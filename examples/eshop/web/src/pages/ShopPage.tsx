@@ -134,10 +134,12 @@ export function ShopPage() {
 
   const [categories] = useLoad<Snapshot<CategoryState>[]>(
     (signal) =>
-      clients.catalog.category.snapshots.list(
-        { filter: filter.matchAll(), sort: [asc("state.name")], limit: 100 },
-        { signal },
-      ),
+      clients.catalog.category.snapshots
+        .list(
+          { filter: filter.matchAll(), sort: [asc("state.name")], limit: 100 },
+          { signal },
+        )
+        .then((result) => [...result.list]),
     `categories:${user.id}`,
   );
   const [products, reloadProducts] = useLoad(

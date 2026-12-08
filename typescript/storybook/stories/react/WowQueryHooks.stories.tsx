@@ -88,7 +88,7 @@ function WowQueryDemo({ scenario }: { scenario: Scenario }) {
     output = `Single · ${single.result.name}`;
   }
   if (scenario === 'list' && list.result) {
-    output = `List · ${list.result.map(user => user.name).join(', ')}`;
+    output = `List · ${list.result.list.map(user => user.name).join(', ')}`;
   }
   if (scenario === 'paged' && paged.result) {
     output = `Paged · ${paged.result.list.length} of ${paged.result.total}`;

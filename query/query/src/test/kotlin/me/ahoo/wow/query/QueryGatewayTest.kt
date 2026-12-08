@@ -317,6 +317,31 @@ class QueryGatewayTest {
         }
     }
 
+    @Test
+    fun `listResult reports whether a limit cut the matching rows without overflowing Int MAX_VALUE`() = runTest {
+        val backend = GatewayBackend(
+            rows = { flowOf(snapshotNode(), snapshotNode(), snapshotNode()) },
+        )
+        val gateway = gateway(backend)
+
+        val cut = gateway.listResult(ListQuery(MatchAllFilter, limit = 2), QueryCaller.IN_PROCESS)
+        cut.list.assert().hasSize(2)
+        cut.limited.assert().isTrue()
+
+        val exact = gateway.listResult(ListQuery(MatchAllFilter, limit = 3), QueryCaller.IN_PROCESS)
+        exact.list.assert().hasSize(3)
+        exact.limited.assert().isFalse()
+
+        val unbounded = gateway.listResult(ListQuery(MatchAllFilter), QueryCaller.IN_PROCESS)
+        unbounded.list.assert().hasSize(3)
+        unbounded.limited.assert().isFalse()
+
+        val maxLimit = gateway.listResult(ListQuery(MatchAllFilter, limit = Int.MAX_VALUE), QueryCaller.IN_PROCESS)
+        maxLimit.list.assert().hasSize(3)
+        maxLimit.limited.assert().isFalse()
+        backend.admitted.map { (it.query as ListQuery).limit }.assert().containsExactly(3, 4, null, Int.MAX_VALUE)
+    }
+
     private class OrderedPrepare(
         private val calls: MutableList<String>,
         private val name: String,

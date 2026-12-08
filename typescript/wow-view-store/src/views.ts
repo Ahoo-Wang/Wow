@@ -18,7 +18,7 @@
  */
 
 import type {
-  SystemView,
+  SystemViewList,
   ViewEntry,
   ViewPreferencesState,
 } from './generated/view-store/types.js';
@@ -28,6 +28,9 @@ import type {
   ViewInstanceSummary,
   ViewPreferences,
 } from '@ahoo-wang/wow-view-engine';
+
+/** One system view entry of `GET /view-store/system-views`. */
+export type SystemView = SystemViewList['views'][number];
 
 /**
  * Whether the server stores system view `view` (else it configures it; a

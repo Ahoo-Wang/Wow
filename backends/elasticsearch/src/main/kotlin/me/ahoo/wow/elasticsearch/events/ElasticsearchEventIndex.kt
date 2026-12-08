@@ -14,7 +14,6 @@
 package me.ahoo.wow.elasticsearch.events
 
 import co.elastic.clients.elasticsearch._types.mapping.TypeMapping
-import me.ahoo.wow.elasticsearch.ElasticsearchAccessPresence
 import me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotIndex
 import java.io.StringReader
 
@@ -48,12 +47,11 @@ internal object ElasticsearchEventIndex {
     const val FORMAT = 1
 
     /**
-     * The properties added within [FORMAT], each with its mapping: an index an earlier version created lacks them, and
-     * the store adds them as its DDL mode says ([me.ahoo.wow.elasticsearch.ElasticsearchIndices]).
+     * The properties added within [FORMAT] after 10.0, each with its mapping: an index an earlier version created lacks
+     * them, and the store adds them as its DDL mode says ([me.ahoo.wow.elasticsearch.ElasticsearchIndices]). 10.0 adds
+     * none: every property it maps is in [MAPPINGS].
      */
-    val ADDED: Map<String, String> = mapOf(
-        ElasticsearchAccessPresence.NULL_FIELD to """{ "type": "keyword" }""",
-    )
+    val ADDED: Map<String, String> = emptyMap()
 
     /** The version of the stream whose access attributes a stream document holds; see the class. */
     const val ACCESS_VERSION = "accessVersion"

@@ -140,7 +140,7 @@ fun wowRoutes(
     val statuses = ErrorStatuses(manifest, options.errorStatuses)
     val problems = FailureProblems.of(manifest, statuses, mappers)
     val boundRoutes = routes.bind(manifest)
-    val authenticator = Authenticator(callerResolver, statuses, platformRoles = options.platformRoles)
+    val authenticator = Authenticator.public(callerResolver, statuses, options)
     // The public port: its commands carry the default request facts.
     val headers = RequestHeaders(statuses, publicPort = true, clientFacts = options.clientFacts)
     val commands = CommandHandler(gateway, authenticator, headers, statuses, options, scope)
@@ -202,7 +202,7 @@ fun wowRoutes(
                 Problem.ofStatus(HttpStatus.NOT_FOUND, "No route ${request.method()} ${request.path()}.").respond()
             }
         }
-    }.filter(PublicRequests(statuses, options.requestFacts + options.requestIdHeaders, parameters))
+    }.filter(PublicRequests(statuses, options.requestFacts + options.requestIdHeaders, parameters, options.spaceHeader))
 }
 
 /**
@@ -252,6 +252,7 @@ internal fun openApiOf(
             requestFacts = options.requestFacts,
             requestIdHeaders = options.requestIdHeaders - WowHeaders.REQUEST_ID,
             filterCodes = options.filterCodes,
+            spaceHeader = options.spaceHeader,
         ).withSecuritySchemes(securitySchemes),
     )
 }

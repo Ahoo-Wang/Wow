@@ -53,7 +53,7 @@ class ElasticsearchStoresTest {
                 host.post(
                     "/bank/account/snapshot/query",
                     """{"kind":"list","filter":{"op":"eq","field":"state.owner","value":"es-$log"}}""",
-                ).body?.values()?.map { it["aggregateId"].asString() } == listOf(id)
+                ).body?.get("list")?.values()?.map { it["aggregateId"].asString() } == listOf(id)
             }
             // 3. The events query is served from the index the Sink writes, once it has written both commits.
             host.eventually { host.eventVersions(id) == listOf(1, 2) }
@@ -76,7 +76,7 @@ class ElasticsearchStoresTest {
 
     private fun Host.eventVersions(id: String): List<Int>? =
         post("/bank/account/events/query", """{"kind":"list","filter":{"op":"id","value":"$id"}}""")
-            .takeIf { it.status == 200 }?.body?.values()?.map { it["version"].asInt() }?.sorted()
+            .takeIf { it.status == 200 }?.body?.get("list")?.values()?.map { it["version"].asInt() }?.sorted()
 
     private fun Host.eventually(condition: () -> Boolean) {
         val deadline = System.nanoTime() + TIMEOUT_NANOS

@@ -141,5 +141,7 @@ export function rowNumbers(
   ];
   return aliases.length === 0
     ? undefined
-    : { '*': Object.fromEntries(aliases.map(alias => [alias, true])) };
+    : {
+        rows: { '*': Object.fromEntries(aliases.map(alias => [alias, true])) },
+      };
 }

@@ -37,6 +37,7 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CallerAdmission
@@ -54,6 +55,7 @@ import me.ahoo.wow.runtime.admission.AdmissionIdentity.identityConflict
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.ownId
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.runtime.wait.commandFunction
 import me.ahoo.wow.runtime.wait.isAcceptedOnly
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.IdGenerators
@@ -187,6 +189,8 @@ class CommandGateway @InternalWowApi constructor(
     private val peers: PeerCommands? = null,
     /** Whether it admits commands from the start; a node's gateway does not until the node is ready to join. */
     started: Boolean = true,
+    /** Sharded jobs per context and their log partition counts, so public job routes address a job by name. */
+    private val shardedJobs: ShardedJobs = ShardedJobs.NONE,
 ) {
     /**
      * Whether one of the node's authorizers decides Wow's operational commands
@@ -280,10 +284,17 @@ class CommandGateway @InternalWowApi constructor(
                 val tagged: suspend (CommandResult) -> Unit = {
                     emit(if (from == null) it else it.copyWith(transformedFrom = from))
                 }
+                if (admission.shards.isNotEmpty()) {
+                    val run: suspend (Command<*>) -> CommandResult = { shard ->
+                        traced(trace) { executeAdmitted(coordinator, admission.model, shard, admission.call) }
+                    }
+                    ShardedJobs.dispatch(coordinator, admission, accepted, streaming, observer, clock, run, tagged)
+                    return
+                }
                 val call = admission.call
                 if (call != null) {
                     // Apart from the caller and bounded by its plan's timeout.
-                    tagged(traced(trace) { coordinator.call(admission.model, admission.command, call.wait) })
+                    tagged(traced(trace) { executeAdmitted(coordinator, admission.model, admission.command, call) })
                 } else if (accepted != null) {
                     tagged(accepted)
                 } else if (streaming) {
@@ -291,7 +302,7 @@ class CommandGateway @InternalWowApi constructor(
                     val results = if (trace === EmptyCoroutineContext) streamed else streamed.flowOn(trace)
                     results.collect { tagged(it) }
                 } else {
-                    tagged(traced(trace) { coordinator.execute(admission.model, admission.command) })
+                    tagged(traced(trace) { executeAdmitted(coordinator, admission.model, admission.command, null) })
                 }
             }
         }
@@ -305,11 +316,29 @@ class CommandGateway @InternalWowApi constructor(
     private suspend fun acceptedOnly(admission: Admission): CommandResult? = when (admission) {
         is Admission.Refused -> null
         is Admission.Admitted -> admission.takeIf { it.call == null && it.command.wait.isAcceptedOnly }?.let {
-            coordinators.getValue(it.command.ref.type.context).accept(it.model, it.command, detached)
+            val coordinator = coordinators.getValue(it.command.ref.type.context)
+            if (it.shards.isEmpty()) {
+                coordinator.accept(it.model, it.command, detached)
+            } else {
+                val results = it.shards.map { shard -> coordinator.accept(it.model, shard, detached) }
+                ShardedJobs.aggregate(it.command, commandFunction(it.model, it.command), results, clock.millis())
+            }
         }
         is Admission.Relayed -> admission.takeIf { it.command.wait.isAcceptedOnly }?.let { (command, function, relay) ->
             peerCoordinator!!.acceptRelayed(command, function, relay)
         }
+    }
+
+    /** Executes one admitted command on [coordinator], as a synchronous call when [call] is set. */
+    private suspend fun executeAdmitted(
+        coordinator: WaitCoordinator,
+        model: AggregateModel<*>,
+        command: Command<*>,
+        call: CallContext?,
+    ): CommandResult = if (call != null) {
+        coordinator.call(model, command, call.wait)
+    } else {
+        coordinator.execute(model, command)
     }
 
     /**
@@ -596,6 +625,20 @@ class CommandGateway @InternalWowApi constructor(
             return facts.refuse(FrameworkCodes.COMMAND_INVALID, invalid, violations = violations)
         }
         // 7. The command. Only now is a store read, and a claim written, for the id of a creation that names none.
+        var sharded: ShardedJobs.Entry? = null
+        if (command.model.type.name == ScheduleJobs.AGGREGATE && command.type.name != ScheduleJobs.TICK_JOB) {
+            if (!ScheduleJobs.isJobName(facts.ref.id)) {
+                return facts.refuse(
+                    FrameworkCodes.SCHEDULE_JOB_INVALID,
+                    "A job command addresses a job by its name, not ${facts.ref.id}.",
+                )
+            }
+            sharded = shardedJobs.find(facts.ref.type.context, facts.ref.id)
+            if (sharded != null) {
+                ShardedJobs.problemOf(facts.ref, command.body, request.expectedVersion, sharded)
+                    ?.let { (code, message) -> return facts.refuse(code, message) }
+            }
+        }
         val unaddressed = facts.ref
         if (!unaddressed.isAssigned) {
             val type = unaddressed.type
@@ -622,7 +665,8 @@ class CommandGateway @InternalWowApi constructor(
             wait = plan.within(minOf(plan.timeout, coordinator.options.maxTimeout)),
             caller = caller,
         )
-        return Admission.Admitted(command.model, admitted, facts.transformedFrom, call)
+        val shards = sharded?.let { ShardedJobs.shardCommands(admitted, it, ids.global::next) }.orEmpty()
+        return Admission.Admitted(command.model, admitted, facts.transformedFrom, call, shards)
     }
 
     @InternalWowApi

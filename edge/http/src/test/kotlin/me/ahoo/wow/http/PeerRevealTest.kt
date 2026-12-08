@@ -68,13 +68,13 @@ class PeerRevealTest {
     @Test
     fun `a service's own read that asks should get the DISPLAY values raw, every CONFIDENTIAL one masked`() {
         val routes = routes(node())
-        routes.query("snapshot", headers()).body!![0]["state"]["note"].asString().assert().isEqualTo(SECRET)
+        routes.query("snapshot", headers()).body!!["list"][0]["state"]["note"].asString().assert().isEqualTo(SECRET)
         routes.read("/shop/cart/c-1/state", headers()).body!!["state"]["note"].asString().assert().isEqualTo(SECRET)
         // The CartOpened event's note is CONFIDENTIAL: masked whoever asks.
-        routes.query("events", headers()).body!![0]["events"][0]["body"]["note"].asString().assert()
+        routes.query("events", headers()).body!!["list"][0]["events"][0]["body"]["note"].asString().assert()
             .isEqualTo(CONFIDENTIAL)
         // A read that does not ask is masked.
-        routes.query("snapshot", headers(reveal = null)).body!![0]["state"]["note"].asString().assert()
+        routes.query("snapshot", headers(reveal = null)).body!!["list"][0]["state"]["note"].asString().assert()
             .isEqualTo(DISPLAYED)
     }
 
@@ -109,7 +109,7 @@ class PeerRevealTest {
             answer.body!!["detail"].asString().assert().contains("wow.query.sensitivity.display-shared")
         }
         // A read that does not ask is answered, masked.
-        routes.query("snapshot", headers(reveal = null)).body!![0]["state"]["note"].asString().assert()
+        routes.query("snapshot", headers(reveal = null)).body!!["list"][0]["state"]["note"].asString().assert()
             .isEqualTo(DISPLAYED)
     }
 

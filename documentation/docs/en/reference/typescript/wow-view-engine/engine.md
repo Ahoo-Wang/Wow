@@ -90,7 +90,7 @@ export interface ViewResource {
 
 ```ts
 export interface ViewSource {
-  aggregate(query: AggregationQuery, options?: SourceOptions): Promise<object[]>;
+  aggregate(query: AggregationQuery, options?: SourceOptions): Promise<AggregationResult<object>>;
   cursor(query: CursorQuery, options?: SourceOptions): Promise<CursorPage<object>>;
   describe?(version?: string, options?: SourceOptions): Promise<DescriptorResult>;
   paged(query: PagedQuery, options?: SourceOptions): Promise<PagedList<object>>;

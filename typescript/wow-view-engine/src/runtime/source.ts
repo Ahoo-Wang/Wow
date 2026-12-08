@@ -13,6 +13,7 @@
 
 import type {
   AggregationQuery,
+  AggregationResult,
   CursorPage,
   CursorQuery,
   DescriptorResult,
@@ -72,7 +73,7 @@ export interface ViewSource {
   aggregate(
     query: AggregationQuery,
     options?: SourceOptions,
-  ): Promise<object[]>;
+  ): Promise<AggregationResult<object>>;
   /**
    * The source's capability descriptor (capabilities.md 3): given the
    * version already held, an unchanged one answers `notModified`. The
@@ -104,7 +105,7 @@ export interface RecordSource {
   aggregate(
     query: AggregationQuery,
     options?: SourceOptions,
-  ): Promise<RecordData[]>;
+  ): Promise<AggregationResult<RecordData>>;
   describe?(
     version?: string,
     options?: SourceOptions,

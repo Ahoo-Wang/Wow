@@ -93,11 +93,12 @@ async function open(
 ) {
   const source: ViewSource = testSource({
     aggregate: vi.fn((query: { groupBy?: unknown[] }) =>
-      Promise.resolve(
-        (query.groupBy?.length ?? 0) > 0
-          ? rows.map(row => ({ ...row }))
-          : [{ orders: 6, total: 80, average: 13 }],
-      ),
+      Promise.resolve({
+        rows:
+          (query.groupBy?.length ?? 0) > 0
+            ? rows.map(row => ({ ...row }))
+            : [{ orders: 6, total: 80, average: 13 }],
+      }),
     ) as ViewSource['aggregate'],
   });
   const config = {

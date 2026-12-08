@@ -317,7 +317,10 @@ export async function ask(
   query: Omit<AggregationQuery, 'metrics'> & { metrics: AggregationMetric[] },
   documents: RecordData[] = STATES,
 ): Promise<RecordData[]> {
-  return memoryRecords(documents).aggregate(query as AggregationQuery);
+  return [
+    ...(await memoryRecords(documents).aggregate(query as AggregationQuery))
+      .rows,
+  ];
 }
 
 /**
