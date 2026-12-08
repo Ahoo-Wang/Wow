@@ -432,6 +432,9 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             writers.ready(type, walk).assert().isFalse()
             checkpoints.save("service/office", AccessStamping.NAME, 0, checkNotNull(log.head(0)))
             writers.ready(type, walk).assert().isTrue()
+            // Another walk's barrier is read for it, not taken from the one before.
+            unstamped(log, listOf("d-3"), "g")
+            writers.ready(type, AccessWalk("s", mapOf(0 to head - 1))).assert().isFalse()
         }
 
     @Test

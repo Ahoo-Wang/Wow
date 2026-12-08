@@ -169,6 +169,8 @@ class MongoFrontierTest : MongoLogFixtures() {
             log.frontier(0).assert().isEqualTo(head)
             assertThrownBy<IllegalArgumentException> { runBlocking { log.frontier(1) } }
                 .hasMessage("No partition 1 among 1.")
+            assertThrownBy<IllegalArgumentException> { runBlocking { log.frontier(-1) } }
+                .hasMessage("No partition -1 among 1.")
         }
 
     @Test
@@ -221,6 +223,33 @@ class MongoFrontierTest : MongoLogFixtures() {
         (head > zombie).assert().isTrue()
 
         b.frontier(0).assert().isEqualTo(head)
+    }
+
+    @Test
+    fun `a fill's placeholder, of an append that wrote nothing, is stepped over`(): Unit = runBlocking {
+        val context = MongoLogFixture.newContext("frontier")
+        val order = AggregateType(context, ORDER)
+        // A's next stream insert is refused as one that wrote nothing: its sequence is filled, final.
+        val armed = AtomicBoolean(false)
+        val a = MongoEventLog(
+            faulty(
+                insert = { document, write ->
+                    if (document.containsKey(MongoEventLog.VERSION) && armed.getAndSet(false)) throw wroteNothing()
+                    write()
+                },
+            ),
+            MongoLogFixture.DATABASE,
+            context,
+            1,
+        ).also { it.createSchema() }
+        a.sequenceOf(stream("a-1", 1, aggregate = order))
+        armed.set(true)
+        assertThrownBy<MongoException> { runBlocking { a.append(stream("x", 1, aggregate = order)) } }
+        val after = a.sequenceOf(stream("a-3", 1, aggregate = order))
+        val b = MongoLogFixture.log(1, context)
+        withContext(ExecutionLease.NOT_HELD) { b.sequenceOf(stream("y", 1, aggregate = order)) }
+
+        b.frontier(0).assert().isEqualTo(after)
     }
 
     @Test

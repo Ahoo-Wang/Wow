@@ -50,5 +50,9 @@ class AccessWalkClaimsTest {
         claims.recorded(type, AccessWalk("b", mapOf(0 to 3L), cursor = "d-1", walked = 1))
         claims.recorded(type, AccessWalk("b", mapOf(0 to 3L)))
         claimed.size.assert().isEqualTo(4)
+        // Past a page that stamped nothing, then claimed again: the count alone cannot tell, the cursor does.
+        claims.recorded(type, AccessWalk("b", mapOf(0 to 3L), cursor = "d-1", walked = 0))
+        claims.recorded(type, AccessWalk("b", mapOf(0 to 3L)))
+        claimed.size.assert().isEqualTo(5)
     }
 }
