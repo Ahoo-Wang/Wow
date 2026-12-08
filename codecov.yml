@@ -28,6 +28,8 @@ ignore:
   - core/spi/src/main/kotlin/me/ahoo/wow/spi/Ddl.kt
   # inline eventually: JaCoCo cannot attribute inline bodies, which run at each call site; EventuallyTest covers it
   - test/test-spring-boot/src/main/kotlin/me/ahoo/wow/test/server/Eventually.kt
+  # inline reified overloads: JaCoCo cannot attribute inline bodies, which run at each call site; FilterExpressionsTest covers all overloads
+  - test/test-dsl/src/main/kotlin/me/ahoo/wow/test/FilterExpressions.kt
 coverage:
   range: 60..100
   round: down
