@@ -125,3 +125,21 @@ tests:
     asserts:
       - hasDocuments:
           count: 2
+
+  - it: keeps the public http port restricted to public.from when Actuator shares it for metrics
+    documentSelector:
+      path: metadata.name
+      value: eshop-basket-service-public
+    set:
+      metrics.podMonitor.enabled: true
+      metrics.port: 8080
+      metrics.path: /actuator/prometheus
+    asserts:
+      - lengthEqual:
+          path: spec.ingress
+          count: 1
+      - equal:
+          path: spec.ingress[0].ports
+          value:
+            - port: http
+              protocol: TCP

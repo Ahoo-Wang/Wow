@@ -180,7 +180,7 @@ internal class ServiceRouteHandling(
     private val ids: GlobalIdGenerator = GlobalIdGenerator.UUID_V7,
 ) {
     private val authorizer = ServiceRouteAuthorizer.allOf(routes.authorizers)
-    private val undeclared = ConcurrentHashMap.newKeySet<Pair<String, String>>()
+    private val undeclared = ConcurrentHashMap.newKeySet<Triple<String, String, String>>()
 
     suspend fun handle(
         request: ServerRequest,
@@ -317,7 +317,8 @@ internal class ServiceRouteHandling(
             )
         } catch (refusal: RouteRefusal) {
             val framework = refusal.code.startsWith(FrameworkCodes.PREFIX)
-            if (!framework && refusal.code !in route.errors && undeclared.add(route.name to refusal.code)) {
+            val key = Triple(context.name, route.name, refusal.code)
+            if (!framework && refusal.code !in route.errors && undeclared.add(key)) {
                 logger.warn {
                     "Service route ${context.name}.${route.name} refused with ${refusal.code}, which it does not " +
                         "list in its errors: declare it in @ServiceRoute(errors)."

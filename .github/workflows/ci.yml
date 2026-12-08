@@ -431,8 +431,9 @@ jobs:
       - name: Stage the coverage
         if: matrix.node-version == 24
         env:
+          PACKAGE: ${{ matrix.package }}
           ARTIFACT: coverage-typescript-${{ matrix.package }}
-        run: mkdir -p "coverage-artifact/$ARTIFACT" && cp ./typescript/${{ matrix.package }}/coverage/coverage-final.json "coverage-artifact/$ARTIFACT/"
+        run: mkdir -p "coverage-artifact/$ARTIFACT" && cp "./typescript/$PACKAGE/coverage/coverage-final.json" "coverage-artifact/$ARTIFACT/"
       - name: Keep the coverage
         if: matrix.node-version == 24
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
