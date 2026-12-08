@@ -99,8 +99,8 @@ class HostDatasetQueryTest {
 
             val listed = host.get("/wow/dataset")
             listed.status.assert().isEqualTo(200)
-            listed.body!!.values().map { it["name"].asString() }.assert().containsExactly("bank.ledger")
-            listed.body!![0]["path"].asString().assert().isEqualTo("/wow/dataset/bank/ledger/query")
+            listed.body!!["datasets"].values().map { it["name"].asString() }.assert().containsExactly("bank.ledger")
+            listed.body!!["datasets"][0]["path"].asString().assert().isEqualTo("/wow/dataset/bank/ledger/query")
 
             // The anonymous caller is in the default tenant: the other tenant's row is not read.
             val sum = host.post(
@@ -108,7 +108,7 @@ class HostDatasetQueryTest {
                 """{"kind":"aggregate","filter":{"op":"match-all"},"metrics":[{"type":"numeric","function":"sum","expression":{"type":"field","field":"amount"},"alias":"total"}]}""",
             )
             sum.status.assert().isEqualTo(200)
-            sum.body!![0]["total"].asLong().assert().isEqualTo(7)
+            sum.body!!["rows"][0]["total"].asLong().assert().isEqualTo(7)
             val described = host.get("/wow/dataset/bank/ledger/query")
             described.status.assert().isEqualTo(200)
             described.headers.eTag.assert().isEqualTo("\"${described.body!!["version"].asString()}\"")
@@ -247,7 +247,7 @@ class HostDatasetQueryTest {
             "wow.query.dataset.config-directory" to config.toString(),
             sources = listOf(HostTestApp::class.java, MemoryDatasets::class.java, HiddenDatasets::class.java),
         ).use { host ->
-            host.get("/wow/dataset").body!!.values().assert().isEmpty()
+            host.get("/wow/dataset").body!!["datasets"].values().assert().isEmpty()
             host.get("/wow/dataset/bank/ledger/query").status.assert().isEqualTo(404)
         }
     }

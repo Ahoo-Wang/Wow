@@ -11,7 +11,10 @@
  * limitations under the License.
  */
 
-import type { AggregationQuery } from './dsl/aggregation/index.js';
+import type {
+  AggregationQuery,
+  AggregationResult,
+} from './dsl/aggregation/index.js';
 import type { CursorPage, CursorQuery } from './dsl/cursorQuery.js';
 import type { Projected } from './dsl/projection.js';
 import { eventNumbers, recordNumbers, type TextNumbers } from './exactJson.js';
@@ -25,6 +28,7 @@ import type {
   CountQuery,
   CountResult,
   ListQuery,
+  ListResult,
   SingleQuery,
   PagedList,
   PagedQuery,
@@ -42,7 +46,7 @@ import type {
   AccessField,
   AccessValues,
   AggregateType,
-  DatasetEntry,
+  DatasetList,
   EventStreamField,
   EventStream,
   CommittedEvent,
@@ -84,31 +88,30 @@ export class QueryModelClient<R, FIELDS extends string = string> {
     readonly textNumbers?: TextNumbers,
   ) {}
 
-  /** The marks of a list of records. */
-  private get listNumbers(): TextNumbers | undefined {
-    return this.textNumbers === undefined
-      ? undefined
-      : { '*': this.textNumbers };
-  }
-
-  /** The marks of a page of records. */
+  /** The marks of a list or page of records. */
   private get pageNumbers(): TextNumbers | undefined {
     return this.textNumbers === undefined
       ? undefined
       : { list: { '*': this.textNumbers } };
   }
 
-  /** The records that match, at most `limit` (the server's default when absent). */
+  /**
+   * The records that match, at most `limit` (the server's default when absent),
+   * and whether more records matched than were returned (`limited`).
+   */
   list<const INCLUDE extends FIELDS>(
     query: Including<ListQuery<FIELDS>, INCLUDE>,
     options?: RequestOptions,
-  ): Promise<Projected<R, INCLUDE>[]>;
-  list(query: ListQuery<FIELDS>, options?: RequestOptions): Promise<R[]>;
+  ): Promise<ListResult<Projected<R, INCLUDE>>>;
+  list(
+    query: ListQuery<FIELDS>,
+    options?: RequestOptions,
+  ): Promise<ListResult<R>>;
   async list(
     query: ListQuery<FIELDS>,
     options?: RequestOptions,
   ): Promise<unknown> {
-    return (await this.post('list', query, this.listNumbers, options)).json();
+    return (await this.post('list', query, this.pageNumbers, options)).json();
   }
 
   /**
@@ -278,7 +281,7 @@ export class QueryModelClient<R, FIELDS extends string = string> {
   async aggregate<ROW = Record<string, unknown>>(
     query: AggregationQuery<FIELDS, string>,
     options?: RequestOptions,
-  ): Promise<ROW[]> {
+  ): Promise<AggregationResult<ROW>> {
     return (
       await this.post(
         'aggregate',
@@ -459,7 +462,7 @@ export class DatasetClient {
   constructor(private readonly options: WowClientOptions = {}) {}
 
   /** The datasets the caller sees, by name. */
-  async list(options?: RequestOptions): Promise<DatasetEntry[]> {
+  async list(options?: RequestOptions): Promise<DatasetList> {
     const answer = await send(this.options, {
       method: 'GET',
       path: '/wow/dataset',

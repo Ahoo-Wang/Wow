@@ -44,7 +44,7 @@ export function useProductNames(ids: readonly string[]): ReadonlyMap<string, str
                 { filter: filter.ids(unique), limit: unique.length },
                 { signal },
               )
-            ).map((record) => [record.aggregateId, record.state.name]),
+            ).list.map((record) => [record.aggregateId, record.state.name]),
           ),
     `names:${keyOf(unique)}`,
   );
@@ -72,7 +72,7 @@ export function useStocks(
                 { filter: filter.ids(unique), limit: unique.length },
                 { signal },
               )
-            ).map((record) => [
+            ).list.map((record) => [
               record.aggregateId,
               { available: record.state.available, onHand: record.state.onHand },
             ]),

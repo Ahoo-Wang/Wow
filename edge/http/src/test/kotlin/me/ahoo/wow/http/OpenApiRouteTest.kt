@@ -260,16 +260,28 @@ class OpenApiRouteTest {
         document.validate("wow.StateTrace", node.http.get("/shop/cart/c-1/state/trace?from=2").body!!)
         node.save("c-1")
         val rows = node.query("""{"kind":"list","filter":{"op":"match-all"}}""").body!!
-        rows.size().assert().isEqualTo(1)
-        document.validate("wow.Snapshot", rows[0])
+        document.validate("wow.ListResult", rows)
+        rows["list"].size().assert().isEqualTo(1)
+        rows["limited"].asBoolean().assert().isFalse()
+        document.validate("wow.Snapshot", rows["list"][0])
         val streams = node.query(
             """{"kind":"list","filter":{"op":"aggregate-id","value":"c-1"}}""",
             model = QueryRoutes.EVENTS,
         ).body!!
-        document.validate("wow.EventStream", streams[0])
+        document.validate("wow.ListResult", streams)
+        document.validate("wow.EventStream", streams["list"][0])
         val paged = node.query("""{"kind":"paged","filter":{"op":"match-all"}}""").body!!
         document.validate("wow.PagedList", paged)
         document.validate("wow.CountResult", node.query("""{"kind":"count","filter":{"op":"match-all"}}""").body!!)
+        val aggregated = node.query(
+            """{"kind":"aggregate","filter":{"op":"match-all"},"metrics":[{"type":"count","alias":"n"}]}""",
+        ).body!!
+        document.validate("wow.AggregationResult", aggregated)
+        val datasetList = json.readTree(
+            """{"datasets":[{"name":"shop.sales","context":"shop","dataset":"sales","title":"Sales",""" +
+                """"path":"/wow/dataset/shop/sales/query"}]}""",
+        )
+        document.validate("wow.DatasetList", datasetList)
     }
 
     private fun JsonNode.validate(name: String, instance: JsonNode) {

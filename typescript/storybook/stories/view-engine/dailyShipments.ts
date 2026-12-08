@@ -246,17 +246,19 @@ function longRunSource(): ViewSource {
       // Each day's start on the page's own clock — the zone the engine asks
       // in — as the service keys a day bucket.
       const last = new Date(LAST_DAY);
-      return Array.from(
-        { length: Math.min(LONG_RUN, query.limit ?? LONG_RUN) },
-        (_, day) => ({
-          day: new Date(
-            last.getFullYear(),
-            last.getMonth(),
-            last.getDate() - (LONG_RUN - 1 - day),
-          ).getTime(),
-          amount: amountOn(day, 0),
-        }),
-      );
+      return {
+        rows: Array.from(
+          { length: Math.min(LONG_RUN, query.limit ?? LONG_RUN) },
+          (_, day) => ({
+            day: new Date(
+              last.getFullYear(),
+              last.getMonth(),
+              last.getDate() - (LONG_RUN - 1 - day),
+            ).getTime(),
+            amount: amountOn(day, 0),
+          }),
+        ),
+      };
     },
   };
 }

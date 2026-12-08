@@ -45,7 +45,7 @@ export function datasetCatalogOf(
 ): Pick<DatasetCatalog, 'list' | 'source'> {
   return {
     async list(options): Promise<DatasetDirectoryEntry[]> {
-      return (await client.list(options)).map(entry => ({
+      return (await client.list(options)).datasets.map(entry => ({
         context: entry.context,
         dataset: entry.dataset,
         ...(entry.title ? { title: entry.title } : {}),

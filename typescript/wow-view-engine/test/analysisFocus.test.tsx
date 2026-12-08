@@ -161,11 +161,12 @@ const GROUPED: RecordData[] = [
 function spyingSource(rows: RecordData[] = GROUPED): ViewSource {
   return testSource({
     aggregate: vi.fn((query: { groupBy?: unknown[] }) =>
-      Promise.resolve(
-        (query.groupBy?.length ?? 0) > 0
-          ? rows.map(row => ({ ...row }))
-          : [{ orders: 3, total: 40 }],
-      ),
+      Promise.resolve({
+        rows:
+          (query.groupBy?.length ?? 0) > 0
+            ? rows.map(row => ({ ...row }))
+            : [{ orders: 3, total: 40 }],
+      }),
     ) as ViewSource['aggregate'],
   });
 }

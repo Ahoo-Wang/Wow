@@ -1,4 +1,4 @@
-# @ahoo-wang/wow-client — 121 names, from src/index.ts.
+# @ahoo-wang/wow-client — 122 names, from src/index.ts.
 # Written by test/publicSurface.test.ts; a change here is a change to
 # the public surface.
 type  AccessAttributeManifest
@@ -26,6 +26,7 @@ type  CreateCommandOptions
 type  Creation
 value DatasetClient
 type  DatasetEntry
+type  DatasetList
 type  DevelopmentCaller
 value DevelopmentCallerHeaders
 type  ErrorInfo

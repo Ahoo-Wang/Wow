@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client/dsl exports, generated from its T
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client/dsl` exports — 160 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client/dsl` exports — 162 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/dsl.api.md). This index is English only.
 
 ::: v-pre
 
@@ -33,6 +33,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 160 — with its kind and the
 | `AggregationMetricOptions` | interface | The options every metric builder takes after its target and alias. | — |
 | `AggregationMetricType` | type, const | A `AggregationMetricType` value. | — |
 | `AggregationQuery` | interface | An aggregation request: which documents, grouped how, computing which metrics. | — |
+| `AggregationResult` | interface | What an `aggregate` query answers: its groups and metrics, one row per group. | — |
 | `AnalysisDescriptor` | interface | The aggregation features the model offers. | — |
 | `AnalysisSortDescriptor` | interface | What an aggregation's result rows may be sorted by. | — |
 | `AnyAggregationMetric` | interface | A field's value on each group's first record by the record's key, of any type; `aggregation.any`. | — |
@@ -102,6 +103,7 @@ Every name `@ahoo-wang/wow-client/dsl` exports — 160 — with its kind and the
 | `KnownQueryErrorCode` | type | One of the codes this package knows; see `QueryErrorCodes`. | — |
 | `LimitsDescriptor` | interface | The effective limits of the entry the descriptor was read from: the protocol's and the entry's budget, whichever is smaller. | — |
 | `ListQuery` | interface | The body of a `list` or `stream` query; Kotlin's `ListQuery`. | — |
+| `ListResult` | interface | What a `list` query answers: the matching records up to the query's limit (the server's default when absent), and whether more records matched than were returned. | — |
 | `LogicalFilter` | type | `AND`, `OR` or `NOR` over a non-empty list of filter expressions. | — |
 | `MAX_CURSOR_SORT_FIELDS` | const | The most sort fields a cursor query may name. | — |
 | `MatchFilter` | type | Constant filter: `MATCH_ALL` matches everything in the query scope, `MATCH_NONE` matches nothing. | — |

@@ -430,7 +430,8 @@ describe('改了就跑: an analysis runs as it is edited', () => {
    */
   it('keeps the rows faded for as long as the new answer takes', async () => {
     const { clock, runs, source } = await openAnalysis();
-    let answer: (rows: Record<string, unknown>[]) => void = () => undefined;
+    let answer: (result: { rows: Record<string, unknown>[] }) => void = () =>
+      undefined;
     vi.mocked(source.aggregate).mockImplementation(
       () =>
         new Promise(resolve => {
@@ -447,7 +448,7 @@ describe('改了就跑: an analysis runs as it is edited', () => {
     expect(result()!.hasAttribute('data-stale')).toBe(true);
 
     await act(async () =>
-      answer([{ warehouse: 'CN', status: 'PAID', orders: 1 }]),
+      answer({ rows: [{ warehouse: 'CN', status: 'PAID', orders: 1 }] }),
     );
     await waitFor(() =>
       expect(result()!.hasAttribute('data-stale')).toBe(false),

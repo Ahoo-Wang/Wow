@@ -225,7 +225,9 @@ async function open(config: Partial<AnalysisViewConfig>) {
     resources: resourcesOf([dated()], () =>
       testSource({
         aggregate: () =>
-          Promise.resolve([{ warehouse: 'CN', orders: 2, latest: INSTANT }]),
+          Promise.resolve({
+            rows: [{ warehouse: 'CN', orders: 2, latest: INSTANT }],
+          }),
       }),
     ),
     store,

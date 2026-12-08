@@ -21,7 +21,7 @@ import { fakeServices } from "@/test/fakeShop";
 
 function renderApp() {
   const services = fakeServices([
-    ["POST", /category\/snapshot\/query$/, () => ({ json: [] })],
+    ["POST", /category\/snapshot\/query$/, () => ({ json: { list: [], limited: false } })],
     [
       "POST",
       /product\/snapshot\/query$/,

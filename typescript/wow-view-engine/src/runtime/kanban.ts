@@ -60,6 +60,7 @@ export async function executeKanban(
     counts
       ? source
           .aggregate(counts, { signal: controller.signal })
+          .then(answer => answer.rows)
           .catch(async (error: unknown) => {
             if (!isCalledOff(error, controller.signal))
               await context.queryFailed('kanban', error);

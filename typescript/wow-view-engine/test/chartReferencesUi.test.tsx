@@ -439,11 +439,12 @@ describe('the display page', () => {
   ) {
     const source: ViewSource = testSource({
       aggregate: vi.fn((query: { groupBy?: unknown[] }) =>
-        Promise.resolve(
-          (query.groupBy?.length ?? 0) > 0
-            ? rows.map(row => ({ ...row }))
-            : [{ orders: 20 }],
-        ),
+        Promise.resolve({
+          rows:
+            (query.groupBy?.length ?? 0) > 0
+              ? rows.map(row => ({ ...row }))
+              : [{ orders: 20 }],
+        }),
       ) as ViewSource['aggregate'],
     });
     const instance: ViewInstance = {

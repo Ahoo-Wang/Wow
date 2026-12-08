@@ -731,7 +731,7 @@ describe('the states a view can be expanded in', () => {
   });
 
   it('expands an analysis that has no result to show yet', async () => {
-    const pending = deferred<Record<string, unknown>[]>();
+    const pending = deferred<{ rows: Record<string, unknown>[] }>();
     const user = userEvent.setup();
     render(
       <DataWorkbench
@@ -749,7 +749,7 @@ describe('the states a view can be expanded in', () => {
     expect(screen.queryByRole('table')).toBeNull();
     expect(isExpanded()).toBe(true);
     expect(held()).toEqual(LOCKED);
-    pending.resolve([{ warehouse: 'CN', orders: 2, amount_sum: 30 }]);
+    pending.resolve({ rows: [{ warehouse: 'CN', orders: 2, amount_sum: 30 }] });
   });
 
   it('expands with the view list folded away', async () => {

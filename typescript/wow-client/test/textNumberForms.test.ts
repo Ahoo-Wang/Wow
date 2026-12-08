@@ -170,13 +170,16 @@ describe('exact numbers', () => {
   it("read a dataset's rows with the marks its caller knows", async () => {
     stubFetch(
       () =>
-        new Response(`[{"total":${DECIMAL}}]`, {
+        new Response(`{"list":[{"total":${DECIMAL}}],"limited":false}`, {
           headers: { 'Content-Type': 'application/json' },
         }),
     );
-    const rows = await new DatasetClient(client())
+    const result = await new DatasetClient(client())
       .dataset<{ total: string }>('shop', 'sales', { total: true })
       .list({ filter: filter.matchAll() });
-    expect(rows).toStrictEqual([{ total: DECIMAL }]);
+    expect(result).toStrictEqual({
+      list: [{ total: DECIMAL }],
+      limited: false,
+    });
   });
 });

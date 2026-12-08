@@ -388,10 +388,7 @@
         "required" : false
       } ],
       "response" : {
-        "type" : "array",
-        "items" : {
-          "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.SystemView"
-        }
+        "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.SystemViewList"
       },
       "errors" : [ "view-store.app-required" ],
       "description" : "The system views of the caller's tenant and application, of definitionId when it is given and not blank."
@@ -643,40 +640,50 @@
       "description" : "Gives the aggregate to the owner ownerId.",
       "x-wow-class" : "me.ahoo.wow.api.lifecycle.TransferOwner"
     },
-    "me.ahoo.wow.viewstore.api.SystemView" : {
+    "me.ahoo.wow.viewstore.api.SystemViewList" : {
       "type" : "object",
       "properties" : {
-        "config" : {
-          "type" : "object"
-        },
-        "definitionId" : {
-          "type" : "string"
-        },
-        "id" : {
-          "type" : "string"
-        },
-        "kind" : {
-          "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewKind"
-        },
-        "revision" : {
-          "type" : "string"
-        },
-        "scope" : {
-          "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewAudience"
-        },
-        "source" : {
-          "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.SystemViewSource"
-        },
-        "title" : {
-          "type" : "string"
-        },
-        "version" : {
-          "type" : [ "integer", "null" ],
-          "format" : "int32"
+        "views" : {
+          "type" : "array",
+          "items" : {
+            "type" : "object",
+            "properties" : {
+              "config" : {
+                "type" : "object"
+              },
+              "definitionId" : {
+                "type" : "string"
+              },
+              "id" : {
+                "type" : "string"
+              },
+              "kind" : {
+                "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewKind"
+              },
+              "revision" : {
+                "type" : "string"
+              },
+              "scope" : {
+                "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewAudience"
+              },
+              "source" : {
+                "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.SystemViewSource"
+              },
+              "title" : {
+                "type" : "string"
+              },
+              "version" : {
+                "type" : [ "integer", "null" ],
+                "format" : "int32"
+              }
+            },
+            "required" : [ "config", "definitionId", "id", "kind", "revision", "scope", "title" ],
+            "x-wow-class" : "me.ahoo.wow.viewstore.api.SystemView"
+          }
         }
       },
-      "required" : [ "config", "definitionId", "id", "kind", "revision", "scope", "title" ],
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.SystemView"
+      "required" : [ "views" ],
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.SystemViewList"
     },
     "me.ahoo.wow.viewstore.api.SystemViewSource" : {
       "type" : "string",

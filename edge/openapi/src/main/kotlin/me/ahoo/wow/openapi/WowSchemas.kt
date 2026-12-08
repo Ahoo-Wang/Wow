@@ -40,11 +40,14 @@ internal object WowSchemas {
     const val SNAPSHOT: String = "wow.Snapshot"
     const val EVENT_STREAM: String = "wow.EventStream"
     const val QUERY_REQUEST: String = "wow.QueryRequest"
+    const val LIST_RESULT: String = "wow.ListResult"
     const val PAGED_LIST: String = "wow.PagedList"
     const val CURSOR_PAGE: String = "wow.CursorPage"
     const val COUNT_RESULT: String = "wow.CountResult"
+    const val AGGREGATION_RESULT: String = "wow.AggregationResult"
     const val QUERY_DESCRIPTOR: String = "wow.QueryDescriptor"
     const val DATASET_ENTRY: String = "wow.DatasetEntry"
+    const val DATASET_LIST: String = "wow.DatasetList"
     const val MANIFEST: String = "wow.Manifest"
 
     /** The body of a `POST` service route that takes none: `{}`, sent for the type a `POST` takes (#7331). */
@@ -230,6 +233,11 @@ internal object WowSchemas {
             ),
             listOf("name", "context", "dataset", "path"),
         ),
+        DATASET_LIST to objectSchema(
+            mapOf("datasets" to array(schemaRef(DATASET_ENTRY))),
+            listOf("datasets"),
+            "The datasets the caller sees.",
+        ),
     ) + manifestSchemas()
 
     /**
@@ -267,6 +275,12 @@ internal object WowSchemas {
         SNAPSHOT to snapshotRecord(),
         EVENT_STREAM to eventStreamRecord(),
         QUERY_REQUEST to queryRequest(),
+        LIST_RESULT to objectSchema(
+            mapOf("list" to array(obj()), "limited" to BOOLEAN),
+            listOf("list", "limited"),
+            "The records that matched, up to the query's limit (the server's default when absent); `limited` is " +
+                "true when more records matched than were returned.",
+        ),
         PAGED_LIST to objectSchema(
             mapOf("total" to type("integer", nullable = true), "exact" to BOOLEAN, "list" to array(obj())),
             listOf("list"),
@@ -278,6 +292,11 @@ internal object WowSchemas {
             "One page of a cursor; `nextCursor` is null after the last.",
         ),
         COUNT_RESULT to objectSchema(mapOf("count" to INTEGER, "exact" to BOOLEAN), listOf("count")),
+        AGGREGATION_RESULT to objectSchema(
+            mapOf("rows" to array(type("object"))),
+            listOf("rows"),
+            "The groups and metrics of an aggregation, one row per group.",
+        ),
         QUERY_DESCRIPTOR to type(
             "object",
             description = "What the query model can do on the backend the node runs: operations, fields and limits.",

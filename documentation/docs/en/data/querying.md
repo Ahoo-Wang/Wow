@@ -26,7 +26,7 @@ Group with `terms` on a field, and compute metrics per group:
 }
 ```
 
-The answer is one row per group, holding the group aliases and the metric aliases: `[{ "status": "PUBLISHED", "count": 3, "averagePrice": 7.5 }, …]`. `limit` caps the groups, 100 by default. A `count` query counts the records without grouping them:
+The answer holds one row per group under `rows`, each holding the group aliases and the metric aliases: `{ "rows": [{ "status": "PUBLISHED", "count": 3, "averagePrice": 7.5 }, …] }`. `limit` caps the groups, 100 by default. A `count` query counts the records without grouping them:
 
 <!-- sample: examples/eshop/catalog/catalog-server/src/test/resources/docs/query-language/count.json -->
 

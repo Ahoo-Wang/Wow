@@ -239,11 +239,12 @@ function board(): DashboardViewConfig {
 function sourceAnswering(values: Record<string, number>): ViewSource {
   return testSource({
     aggregate: vi.fn(query =>
-      Promise.resolve(
-        query.groupBy?.[0]?.alias === 'value'
-          ? Object.entries(values).map(([value, count]) => ({ value, count }))
-          : [],
-      ),
+      Promise.resolve({
+        rows:
+          query.groupBy?.[0]?.alias === 'value'
+            ? Object.entries(values).map(([value, count]) => ({ value, count }))
+            : [],
+      }),
     ),
   });
 }

@@ -82,11 +82,11 @@ console.log(page.total, page.list.map(record => record.state.status));
 | 方法 | 返回 |
 | --- | --- |
 | `single` | 唯一匹配的那条记录；没有匹配时为 `undefined`（服务端的 404 `wow.query.not-found` 或 `wow.aggregate.not-found`）；其他 404 仍会 reject |
-| `list` | 至多 `limit` 条记录；没有时取服务的默认上限 |
+| `list` | `{ list, limited }`：至多 `limit` 条记录（没有时取服务的默认上限），以及是否还有更多匹配 |
 | `paged` | 一页，`{ total, exact, list }`；`pagedQuery` 的 `total` 决定总数怎么计：`'bounded'`（服务端的默认）、`'exact'` 或 `'none'` |
 | `cursor` | 一页，以及下一页的 `nextCursor`，最后一页之后为 `null` |
 | `count` | `{ count, exact }` |
-| `aggregate` | 聚合的行：分组和指标。与 `aggregation.*`、`filter.expression` 一样是实验性的（[实验性声明](./compatibility#experimental-declarations)） |
+| `aggregate` | `{ rows }`：聚合的行（分组和指标）。与 `aggregation.*`、`filter.expression` 一样是实验性的（[实验性声明](./compatibility#experimental-declarations)） |
 | `stream` | 以服务端推送事件逐条返回记录 |
 | `describe` | 查询模型的描述符：字段、每个字段接受的操作符、排序和聚合，以及上限 |
 
@@ -109,7 +109,7 @@ const statuses = await orderQueries.list({
   projection: { include: ['aggregateId', 'state.totalAmount'] },
   limit: 50,
 });
-for (const record of statuses) console.log(record.aggregateId, record.state.totalAmount);
+for (const record of statuses.list) console.log(record.aggregateId, record.state.totalAmount);
 ```
 
 这里 `record.state.status` 无法编译：它没有被包含。收窄要求查询写在调用中，并且路径是字面量。用 `listQuery` 或 `pagedQuery` 构建的查询，或只有 `exclude` 的查询，在类型上返回完整的记录。
@@ -168,7 +168,7 @@ const commits = await orderEvents.list(
     sort: [asc('version')],
   }),
 );
-for (const commit of commits)
+for (const commit of commits.list)
   for (const event of commit.events) console.log(commit.version, event.name);
 ```
 
@@ -191,7 +191,7 @@ const sales = datasets.dataset<{ status: string; totalAmount: number }>(
   'sales',
 );
 const rows = await sales.list({ filter: filter.matchAll(), limit: 100 });
-console.log(rows.length);
+console.log(rows.list.length, rows.limited);
 ```
 
 数据集查询在 10.0 中是实验性的：它的 API 仍可能改变。

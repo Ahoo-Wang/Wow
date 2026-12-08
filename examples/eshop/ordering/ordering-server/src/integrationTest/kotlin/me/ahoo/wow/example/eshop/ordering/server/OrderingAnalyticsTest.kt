@@ -74,7 +74,7 @@ class OrderingAnalyticsTest {
         server.bean<HostBackends>().type.assert().isEqualTo("postgres")
         // Each model the node serves answers its descriptor: the orders' snapshots, and the sales dataset it lists.
         get(ORDERS, EMPLOYEE).status.assert().isEqualTo(OK)
-        get("/wow/dataset", EMPLOYEE).body!!.values().map { it["path"].asString() }.assert().contains(SALES)
+        get("/wow/dataset", EMPLOYEE).body!!["datasets"].values().map { it["path"].asString() }.assert().contains(SALES)
     }
 
     @Test
@@ -103,11 +103,11 @@ class OrderingAnalyticsTest {
         // An order's events, for its buyer only.
         val events = post(ORDER_EVENTS, """{"kind":"list","filter":{"op":"id","value":"$his"}}""", bob)
         events.status.assert().isEqualTo(OK)
-        events.body!!.values().first()["events"][0]["name"].asString().assert().isEqualTo(
+        events.body!!["list"].values().first()["events"][0]["name"].asString().assert().isEqualTo(
             "eshop-ordering.order.OrderSubmitted"
         )
-        post(ORDER_EVENTS, """{"kind":"list","filter":{"op":"id","value":"$his"}}""", alice).body!!.values().toList()
-            .assert().isEmpty()
+        post(ORDER_EVENTS, """{"kind":"list","filter":{"op":"id","value":"$his"}}""", alice).body!!["list"].values()
+            .toList().assert().isEmpty()
     }
 
     @Test
@@ -164,7 +164,7 @@ class OrderingAnalyticsTest {
     fun `the sales dataset should be listed and described, with its version as ETag`() {
         val listed = get("/wow/dataset", EMPLOYEE)
         listed.status.assert().isEqualTo(OK)
-        val entry = listed.body!!.values().single { it["name"].asString() == "eshop-ordering.sales" }
+        val entry = listed.body!!["datasets"].values().single { it["name"].asString() == "eshop-ordering.sales" }
         entry["title"].asString().assert().isEqualTo("Sales")
         entry["path"].asString().assert().isEqualTo(SALES)
 
@@ -204,13 +204,14 @@ class OrderingAnalyticsTest {
 
     private fun ids(answer: Answer): List<String> {
         answer.status.assert().describedAs(answer.text).isEqualTo(OK)
-        return answer.body!!.values().map { it["aggregateId"].asString() }
+        return answer.body!!["list"].values().map { it["aggregateId"].asString() }
     }
 
     private fun sales(query: String, caller: Map<String, String>): List<JsonNode> {
         val answer = post(SALES, query, caller)
         answer.status.assert().describedAs(answer.text).isEqualTo(OK)
-        return answer.body!!.values().toList()
+        val field = if ("\"kind\":\"aggregate\"" in query) "rows" else "list"
+        return answer.body!![field].values().toList()
     }
 
     /** Waits until [condition] holds of the rows [query] lists as [caller]: the Sink writes behind the commits. */
@@ -225,7 +226,9 @@ class OrderingAnalyticsTest {
             // Until the Sink has created the view, the dataset's storage is unavailable.
             val answer = post(SALES, query, caller)
             last = answer
-            if (answer.status == OK && condition(answer.body!!.values().toList())) return answer.body!!.values().toList()
+            if (answer.status == OK && condition(answer.body!!["list"].values().toList())) {
+                return answer.body!!["list"].values().toList()
+            }
             Thread.sleep(POLL.toMillis())
         }
         throw AssertionError("The sales dataset never matched; the last answer: $last")

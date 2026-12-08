@@ -26,6 +26,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.PagedList
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
+import me.ahoo.wow.query.ListResult
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.QueryGateway
@@ -73,6 +74,8 @@ class SnapshotPolicyGateway(
     override suspend fun single(query: SingleQuery, caller: QueryCaller): ObjectNode? = throw unqueried()
 
     override fun list(query: ListQuery, caller: QueryCaller): Flow<ObjectNode> = throw unqueried()
+
+    override suspend fun listResult(query: ListQuery, caller: QueryCaller): ListResult = throw unqueried()
 
     override suspend fun paged(query: PagedQuery, caller: QueryCaller): PagedList<ObjectNode> = throw unqueried()
 

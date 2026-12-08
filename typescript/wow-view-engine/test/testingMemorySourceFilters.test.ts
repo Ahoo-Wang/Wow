@@ -208,7 +208,9 @@ describe('memorySource: filters and readings', () => {
     });
 
     it('lowers the clock in a metric’s own filter too', async () => {
-      const [row] = await source.aggregate(
+      const {
+        rows: [row],
+      } = await source.aggregate(
         query([
           {
             type: AggregationMetricType.COUNT,
@@ -293,12 +295,14 @@ describe('memorySource: filters and readings', () => {
             extreme(AggregationFunction.MAX) as AggregationMetric,
           ]),
         ),
-      ).resolves.toEqual([
-        {
-          [AggregationFunction.MIN]: '2026-09-14T11:10:00.000Z',
-          [AggregationFunction.MAX]: '2026-09-16T01:05:00.000Z',
-        },
-      ]);
+      ).resolves.toEqual({
+        rows: [
+          {
+            [AggregationFunction.MIN]: '2026-09-14T11:10:00.000Z',
+            [AggregationFunction.MAX]: '2026-09-16T01:05:00.000Z',
+          },
+        ],
+      });
     });
 
     it('reads an ELEMENT_MATCH predicate relative to the element', async () => {
@@ -333,7 +337,9 @@ describe('memorySource: filters and readings', () => {
     });
 
     it('reads a date group in UTC when it names no zone, as Wow defaults it', async () => {
-      const [row] = await memoryRecords([
+      const {
+        rows: [row],
+      } = await memoryRecords([
         { at: Date.parse('2026-09-14T23:30:00Z') },
       ]).aggregate(
         query([count()], {

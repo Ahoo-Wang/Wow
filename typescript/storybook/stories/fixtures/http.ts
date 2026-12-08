@@ -72,7 +72,7 @@ export function installFetchFixture(): () => void {
               `event:end\ndata:${JSON.stringify({ reason: 'complete' })}\n\n`,
             ]);
           }
-          return jsonResponse(fixturePagedUsers.list);
+          return jsonResponse({ list: fixturePagedUsers.list, limited: false });
         case 'paged':
           return jsonResponse({ ...fixturePagedUsers, exact: true });
         case 'count':

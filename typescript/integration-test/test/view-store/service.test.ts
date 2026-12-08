@@ -161,7 +161,7 @@ describe('a snapshot query client as the view source', () => {
     expect(first.list).toHaveLength(2);
     expect(first.nextCursor).not.toBeNull();
 
-    const rows = await source.aggregate({
+    const { rows } = await source.aggregate({
       filter: mine,
       groupBy: [
         {
