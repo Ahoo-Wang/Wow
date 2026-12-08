@@ -30,7 +30,10 @@ import me.ahoo.wow.api.annotation.WowSpi
  *   tenant. Each aggregate type is stored apart, so a request id reused by two aggregate types of
  *   the context commits twice (makes the reuse the caller's error). A backend whose request key is narrower than the
  *   type, such as MongoDB's, unique within a partition, keeps one request to one aggregate of a creation that names
- *   none by its claims instead ([claimCreation]);
+ *   none by its claims instead ([claimCreation]). The kernel answers a request id reused on another aggregate as what
+ *   the request key meets (#8545): across the type on a key that spans it, within the partition on MongoDB's, where a
+ *   request id reused on an aggregate of another partition is not met, and commits. Such a log can therefore hold one
+ *   (`tenantId`, `requestId`) twice within a type, which a copy into a log whose key spans the type refuses;
  * - an aggregate's first stream is version 1 and each next stream is exactly one more;
  * - a stream lands in the partition [Partitioner] assigns its ref, at a sequence that orders it within the partition:
  *   an aggregate's streams are in version order. [tail] delivers in sequence order, never skips a committed entry,
