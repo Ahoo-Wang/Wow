@@ -151,14 +151,16 @@ internal object PostgresSnapshotQueryExpressions : PostgresQueryExpressions(
  * The SQL expressions of one query table's fields: [columns] holds the column of each top-level physical field, and
  * [columnTypes] its type, `jsonb` for a column a path may go below (see [PostgresSnapshotQueryExpressions], whose
  * table the snapshot queries read; the events model reads the log tables, [PostgresEventQueryExpressions]);
- * [notNullFields] the fields whose column is `NOT NULL`, which the catalog test ties to the tables.
+ * [notNullFields] the fields that hold no `NULL` in the rows the model reads: a column declared `NOT NULL`, or one a
+ * table's CHECK holds within the layout's scope (a log table's stream columns, which a void leaves `NULL`), as the
+ * catalog test ties them to the tables.
  */
 internal open class PostgresQueryExpressions(
     columns: Map<String, String>,
     columnTypes: Map<String, PostgresQueryType>,
     val notNullFields: Set<String> = emptySet(),
 ) {
-    /** Whether the field at the absolute physical [path] is a column that holds no `NULL`. */
+    /** Whether the field at the absolute physical [path] is a column that holds no `NULL` in the rows read. */
     fun notNull(path: QueryField<*>): Boolean = path.path in notNullFields
 
     /** The columns of the system fields, by physical name. */

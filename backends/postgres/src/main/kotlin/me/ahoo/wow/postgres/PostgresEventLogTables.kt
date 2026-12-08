@@ -24,7 +24,8 @@ import java.util.concurrent.ConcurrentHashMap
  * - `wow_log__<context>__partition`: one counter row per partition, the context's, with the partition's lineage:
  *   `parent` (null) and `epoch` (0) for every partition the log is created with, reserved for the
  *   online splits of 10.x;
- * - `wow_log__<context>__<aggregate>`: the streams of one aggregate type ([AggregateLogTable]);
+ * - `wow_log__<context>__<aggregate>`: the streams of one aggregate type, and the voids of its requests
+ *   ([AggregateLogTable]), with `wow_void__<context>__<aggregate>`, the sequence of the voids' positions;
  * - [REGISTRY], shared by every context: which aggregate tables each context's log has, so that a tail finds them all,
  *   and the access walk of each one's type (`access_walk`, a nullable `jsonb` column:
  *   `{schema, heads: {partition: head}, cursor, walked, completed}`, null before the first claim).
@@ -331,7 +332,9 @@ internal class PostgresEventLogTables(val context: String) {
  * the runtime encoded, stored and given back unchanged; only the tail and the recovery read return it. The table has
  * no aggregate name column: the table is the aggregate type. Its keys are the position `(partition, sequence)`, the
  * version `(tenant_id, aggregate_id, version)` and the request `(tenant_id, request_id)`, all within the type, the
- * text ones compared by code point (`COLLATE "C"`, as the snapshots' are), whatever the database's default.
+ * text ones compared by code point (`COLLATE "C"`, as the snapshots' are), whatever the database's default. A void of
+ * a request ([void]) is a row of the request key alone, in partition [VOID_PARTITION] at a position of [voids], every
+ * stream column `NULL`; [shape] allows a row to be either, and the events queries read the streams alone.
  */
 internal class AggregateLogTable(val aggregate: String, val base: String, private val partitions: String) {
     val log = "\"$base\""

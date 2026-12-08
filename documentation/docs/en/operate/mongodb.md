@@ -170,7 +170,7 @@ The stores create their collections and indexes on first use, named as on Postgr
 
 | Collection | Holds |
 | --- | --- |
-| `wow_log__<context>__<aggregate>` | The log of one aggregate type, one document per committed stream, and the placeholders of sequences no stream took |
+| `wow_log__<context>__<aggregate>` | The log of one aggregate type, one document per committed stream, the placeholders of sequences no stream took, and the voids of requests (below) |
 | `wow_log__<context>__partition` | One counter document per partition of the context's log: the sequences given out, and the blocks still open |
 | `wow_log_aggregate` | Which aggregate collections each context's log has |
 | `wow_claim__<context>__<aggregate>` | The claims of the creations of one aggregate type that name no aggregate id, when the type's generator cannot aim at a partition: one document per (tenant, request id), the id every attempt of the request takes |
@@ -183,7 +183,7 @@ The stores create their collections and indexes on first use, named as on Postgr
 | `wow_failure_ledger` | The parked aggregates |
 | `wow_format` | The format version of each structure |
 
-**Voids.** When a command's pending reservation expires and another aggregate takes its key over, Wow voids the first command's request: a document of the request key alone (`partition`, `tenant_id`, `request_id`) and `void: true`, in the request's partition, so that an append of that request still in flight can never commit. A void takes no sequence and has no aggregate or version: no tail, read or query of Wow sees it, and it is never removed. A query written by hand over the log collections does see voids: filter them out with `{version: {$exists: true}}`. This counts them:
+**Voids.** When a command's pending reservation expires and another aggregate takes its key over, Wow voids the first command's request: a document of the request key alone (`partition`, `tenant_id`, `request_id`) and `void: true`, in the partition of the aggregate whose append it is to meet, so that an append of that request still in flight can never commit. A void takes no sequence and has no aggregate or version: no tail, read or query of Wow sees it, and it is never removed. A query written by hand over the log collections does see voids: filter them out with `{version: {$exists: true}}`. This counts them:
 
 ```js
 db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true })

@@ -170,7 +170,7 @@ db.getCollection("wow_log__shop__order").insertOne(
 
 | 集合 | 保存 |
 | --- | --- |
-| `wow_log__<context>__<aggregate>` | 一个聚合类型的日志，每条已提交的流一个文档，以及没有流占用的序号的占位 |
+| `wow_log__<context>__<aggregate>` | 一个聚合类型的日志，每条已提交的流一个文档、没有流占用的序号的占位，以及请求的作废记录（见下文） |
 | `wow_log__<context>__partition` | 上下文日志的每个分区一个计数器文档：已分出的序号，以及尚未封口的段 |
 | `wow_log_aggregate` | 每个上下文的日志有哪些聚合集合 |
 | `wow_snapshot__<context>__<aggregate>` | 每个聚合一个文档：它最新的快照，`_id` 为 `{t: 租户, a: 聚合 ID}` |
@@ -183,7 +183,7 @@ db.getCollection("wow_log__shop__order").insertOne(
 | `wow_failure_ledger` | 停放的聚合 |
 | `wow_format` | 每个结构的格式版本 |
 
-**作废记录。** 一条命令的待定预留过期、键被另一个聚合接手时，Wow 会作废第一条命令的请求：在该请求的分区写入一个只含请求键（`partition`、`tenant_id`、`request_id`）和 `void: true` 的文档，使这个请求仍在途中的追加永远无法提交。作废记录不占序列，也没有聚合和版本：Wow 的尾随读、读取与查询都看不到它，它也永远不会被删除。直接在日志集合上手写的查询会看到作废记录：用 `{version: {$exists: true}}` 把它们过滤掉。下面的语句统计它们：
+**作废记录。** 一条命令的待定预留过期、键被另一个聚合接手时，Wow 会作废第一条命令的请求：在它要拦住的那个聚合的追加所在的分区写入一个只含请求键（`partition`、`tenant_id`、`request_id`）和 `void: true` 的文档，使这个请求仍在途中的追加永远无法提交。作废记录不占序列，也没有聚合和版本：Wow 的尾随读、读取与查询都看不到它，它也永远不会被删除。直接在日志集合上手写的查询会看到作废记录：用 `{version: {$exists: true}}` 把它们过滤掉。下面的语句统计它们：
 
 ```js
 db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true })

@@ -390,8 +390,9 @@ internal class MongoLogCollections(
 
         /**
          * A log collection's indexes, its two unique keys: the version key (one entry an aggregate and version) and
-         * the request key (one request a tenant). Placeholders have no version and no request: the keys cover the
-         * streams alone. Both lead with the partition, so they stay unique on a collection sharded by it.
+         * the request key (one request a tenant). Placeholders have no version and no request: the version key
+         * covers the streams alone, the request key the streams and the voids of requests, which have no version.
+         * Both lead with the partition, so they stay unique on a collection sharded by it.
          */
         val INDEXES = listOf(
             MongoIndexDefinition(
@@ -401,7 +402,7 @@ internal class MongoLogCollections(
             MongoIndexDefinition(Indexes.ascending(PARTITION, TENANT_ID, REQUEST_ID), streams(REQUEST_KEY, REQUEST_ID)),
         )
 
-        /** A unique index named [name] of the documents that have [field], the streams'. */
+        /** A unique index named [name] of the documents that have [field]: the streams', and for a request a void's. */
         fun streams(name: String, field: String): IndexOptions =
             IndexOptions().unique(true).name(name).partialFilterExpression(Filters.exists(field))
     }

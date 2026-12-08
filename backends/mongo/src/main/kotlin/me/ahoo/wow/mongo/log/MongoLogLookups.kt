@@ -40,7 +40,8 @@ import org.bson.conversions.Bson
 
 /**
  * Where an aggregate's streams are in its log collection: its partition, the filter of its streams (over the version
- * key), its current version, the stream of a request and whether the primary holds a stream not yet in a majority.
+ * key), its current version, what holds a request's key (its stream, or a void) and whether the primary holds a stream
+ * not yet in a majority. It writes one thing, the void of a request ([voidIn]), whose answer is such a lookup.
  */
 internal class MongoLogLookups(private val partitions: Int, private val documents: MongoLogDocuments) {
     fun partitionOf(ref: AggregateRef): Int = Partitioner.partitionOf(ref, partitions)

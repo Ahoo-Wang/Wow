@@ -48,9 +48,9 @@ import kotlin.time.Duration.Companion.seconds
  * case is skipped because a backend did not say (#8430). Each skipped case names the hook in its reason.
  *
  * The contract's cases come in families, one class each: [EventLogRecordCases], [EventLogAccessCases],
- * [EventLogEntryCases], [EventLogReadCases], [EventLogBatchCases] and [EventLogWriterCases], then [EventLogSpec] with
- * the uniqueness and concurrency cases. They form one chain, in that order, each extending the one before, because a class has one
- * superclass and JUnit runs the cases a test class inherits. The order means nothing: every family reads only this
+ * [EventLogEntryCases], [EventLogReadCases], [EventLogBatchCases], [EventLogWriterCases] and [EventLogVoidCases], then
+ * [EventLogSpec] with the uniqueness and concurrency cases. They form one chain, in that order, each extending the one
+ * before, because a class has one superclass and JUnit runs the cases a test class inherits. The order means nothing: every family reads only this
  * class's fixtures, hooks and constants, never a member of the family it extends, so any order would run the same
  * cases.
  *

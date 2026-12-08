@@ -62,8 +62,8 @@ internal object PostgresSchema {
     }
 
     /**
-     * What a schema statement makes: a relation [name] (a table or an index) on [table], the table it locks; or, for an
-     * additive column ([column]), that column of [table].
+     * What a schema statement makes: a relation [name] (a table, an index or a sequence) on [table], the table it locks
+     * (a sequence is its own); or, for an additive column ([column]), that column of [table].
      */
     data class Target(val name: String, val table: String, val column: String? = null)
 
@@ -132,7 +132,7 @@ internal object PostgresSchema {
         }
     }
 
-    /** Whether [relation], a table or an index named as a statement names it, exists. */
+    /** Whether [relation], a table, an index or a sequence named as a statement names it, exists. */
     fun exists(connection: Connection, relation: String): Boolean =
         connection.prepareStatement("SELECT to_regclass(?) IS NOT NULL").use { query ->
             query.setString(1, relation)

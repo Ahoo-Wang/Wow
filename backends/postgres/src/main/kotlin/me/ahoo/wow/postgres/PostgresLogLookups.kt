@@ -19,7 +19,7 @@ import java.sql.Connection
 
 /**
  * Where a stream is found in its aggregate's log table by a key: what holds its request's key (the stream, or a void),
- * and the aggregate's version.
+ * and the aggregate's version. It writes one thing, the void of a request ([voidIn]), whose answer is such a lookup.
  */
 internal class PostgresLogLookups(private val logRows: PostgresLogRows) {
     /** What holds the request key `(tenantId, requestId)` in [table]: its stream, a void (a row without a version), or none. */
