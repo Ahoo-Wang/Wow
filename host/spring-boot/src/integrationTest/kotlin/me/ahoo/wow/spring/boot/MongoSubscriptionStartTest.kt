@@ -83,11 +83,14 @@ class MongoSubscriptionStartTest {
                 // Another type of the bank's log, which no subscription of the node handles, written by two other nodes.
                 val probe = AggregateType(BANK, "probe")
                 val a = MongoEventLog(client, HOST_DATABASE, BANK, 1).also { it.createSchema() }
-                a.committed(stream(probe, "a", 1))
+                val first = a.committed(stream(probe, "a", 1))
                 val b = MongoEventLog(client, HOST_DATABASE, BANK, 1)
                 withContext(ExecutionLease.NOT_HELD) { b.committed(stream(probe, "b", 1)) }
 
+                // A's block stays open below B's stream: the node's start is before its next sequence, whatever the
+                // node's own tails do with that block later.
                 val checkpoint = SubscriptionStart.End.checkpointIn(wired, 0)
+                checkpoint.assert().isEqualTo(first)
                 val later = a.committed(stream(probe, "a", 2))
                 (later > checkpoint).assert().describedAs("$later lies after the start $checkpoint").isTrue()
                 wired.handled(checkpoint, "a", 2)

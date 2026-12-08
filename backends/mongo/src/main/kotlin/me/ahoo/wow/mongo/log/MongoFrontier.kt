@@ -30,8 +30,9 @@ import org.bson.Document
 
 /**
  * The frontier of a partition ([MongoEventLog.frontier]): its head, or the sequence before the first one at or below
- * the head where a stream may still land. Blocks are per node, so a node's open block below another node's
- * streams can still take a commit below the head (#8429).
+ * the head where a stream may still land. Sequences are given out ahead of their commits, a block at a time, so an
+ * open block below the head can still take a commit: another node's, or this node's while its group commit writes one
+ * collection after another (#8429).
  *
  * A sequence can take a stream only in a block the counter lists. What takes a block off the list waits until no
  * write of its node can land in it ([MongoTailReads.read], #7597). The read is capped at the counter's own sequence

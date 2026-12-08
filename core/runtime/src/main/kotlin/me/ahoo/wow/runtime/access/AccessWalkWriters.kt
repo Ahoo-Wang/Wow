@@ -53,6 +53,12 @@ internal class AccessWalkWriters(
     /** The lagging writer subscription names last logged for a type; cleared once every writer passes. */
     private val waiting = ConcurrentHashMap<AggregateType, List<String>>()
 
+    /** Forgets what the writers of [type] passed: its walk was claimed again ([AccessWalkClaims.recorded]). */
+    fun forget(type: AggregateType) {
+        passed.remove(type)
+        barriers.remove(type)
+    }
+
     /** Registers [subscription], a stamping target Sink's subscription for [type], as a writer a walk waits for. */
     fun register(type: AggregateType, subscription: String) {
         val list = targets.computeIfAbsent(type) { CopyOnWriteArrayList() }

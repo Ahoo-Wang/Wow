@@ -48,8 +48,8 @@ sealed interface SubscriptionStart {
 
     /**
      * After the entries already committed when the subscription first starts in the partition: after the log's
-     * frontier ([EventLog.frontier]), never past a sequence that can still commit. Where the head is above it (another
-     * node's open block below the head, on MongoDB), the entries committed between them are handled too: starting
+     * frontier ([EventLog.frontier]), never past a sequence that can still commit. Where the head is above it (an open
+     * block below the head, on MongoDB), the entries committed between them are handled too: starting
      * early handles an entry again, starting late would never handle one (#8429).
      */
     @InternalWowApi

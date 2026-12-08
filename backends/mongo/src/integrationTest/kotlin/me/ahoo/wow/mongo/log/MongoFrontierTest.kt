@@ -28,6 +28,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.ExecutionLease
@@ -89,6 +90,49 @@ class MongoFrontierTest : MongoLogFixtures() {
             release.countDown()
             inFlight.await().assert().isInstanceOf(AppendOutcome.Committed::class.java)
             delivered.await().stream.ref.id.assert().isEqualTo("x")
+        }
+
+    @Test
+    fun `one node's group commit across two collections holds the frontier below a stream it wrote first`(): Unit =
+        runBlocking {
+            val context = MongoLogFixture.newContext("frontier")
+            val order = AggregateType(context, ORDER)
+            val cart = AggregateType(context, "cart")
+            // One ordered insertMany per collection: order's streams (1 and 3) first, then cart's (2), held here.
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val log = MongoEventLog(
+                faulty(
+                    many = { documents, insert ->
+                        val held = documents.any {
+                            it.containsKey(MongoEventLog.VERSION) && it.getLong(MongoEventLog.SEQUENCE) == 2L
+                        }
+                        if (held) {
+                            entered.countDown()
+                            release.await(WAIT, TimeUnit.MILLISECONDS)
+                        }
+                        insert(documents)
+                    },
+                ),
+                MongoLogFixture.DATABASE,
+                context,
+                1,
+            ).also { it.createSchema() }
+            val group = listOf(
+                stream("a", 1, aggregate = order),
+                stream("b", 1, aggregate = cart),
+                stream("c", 1, aggregate = order),
+            ).map { Append.of(it) }
+            val appended = async(Dispatchers.IO) { log.appendAll(group) }
+            entered.await(WAIT, TimeUnit.MILLISECONDS).assert().isTrue()
+            log.head(0).assert().isEqualTo(3L)
+
+            val start = log.frontier(0)
+            start.assert().isEqualTo(1L)
+            val delivered = async(Dispatchers.IO) { log.tailed(start, "b") }
+            release.countDown()
+            appended.await().forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
+            delivered.await().position.sequence.assert().isEqualTo(2L)
         }
 
     @Test

@@ -255,6 +255,25 @@ class AccessWalkingTest : AccessWalkingFixtures() {
         }
 
     @Test
+    fun `a log with streams whose frontiers are all 0 claims a walk that is not completed, and walks it`(): Unit =
+        runBlocking {
+            val memory = InMemoryEventLog(partitions = 1)
+            unstamped(memory, listOf("d-1"), "sales")
+            // Its first sequence still in flight on another node (MongoDB, #8429): streams above a frontier at 0.
+            val log = object : EventLog by memory, AccessWalks by memory {
+                override suspend fun frontier(partition: Int): Long = 0L
+            }
+            val walking = walkingOf(log)
+            walking.maintain()
+            memory.walk(type)!!.let {
+                it.heads.assert().isEqualTo(mapOf(0 to 0L))
+                it.walked.assert().isEqualTo(1)
+            }
+            history(memory, "d-1").assert().containsExactly(access("sales"))
+            walking.stop()
+        }
+
+    @Test
     fun `an empty held store claims its walk completed immediately`(): Unit = runBlocking {
         val log = InMemoryEventLog()
         var recorded: AccessWalk? = null

@@ -125,8 +125,8 @@ internal data class ComparisonReport(
  *   [CompareOptions.concurrency] at a time, and the checkpoint ([CompareCheckpoint]) moves after each page, its
  *   counts kept, so a stopped comparison resumes and still reports what it found before. The run's stop signal
  *   ([running]) stops it there.
- * - **Again, only what changed.** A full comparison records, before its first snapshot, where the V10 log ends
- *   ([EventLog.head]), the tool's clock, and the [CompareOptions.fingerprint]; as it goes, the instances that differ. Once it
+ * - **Again, only what changed.** A full comparison records, before its first snapshot, where the V10 log has settled
+ *   ([EventLog.frontier]), the tool's clock, and the [CompareOptions.fingerprint]; as it goes, the instances that differ. Once it
  *   has completed, `compare` compares again only: the 9.x snapshots taken since, less [CompareOptions.lookbackMillis]
  *   ([NineXSnapshotSource.takenSince]); the instances 9.x committed streams of since, on the commit-time index
  *   ([NineXEventSource.committedSince]); those the V10 log holds entries of after the heads ([changedSince]); and those
@@ -318,7 +318,7 @@ internal class StateComparison(
 
     /** Where a comparison on [log] starts: its heads, then the tool's clock, and the options' fingerprint. */
     private suspend fun started(log: EventLog): ComparisonStart =
-        log.heads().let { heads -> ComparisonStart(heads, clock(), options.fingerprint) }
+        log.frontiers().let { heads -> ComparisonStart(heads, clock(), options.fingerprint) }
 
     /**
      * Compares again the instances of [saved]'s aggregate changed on either side since it started ([AgainFrom.since]),

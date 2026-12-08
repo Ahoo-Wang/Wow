@@ -125,6 +125,29 @@ class CatchUpPermitsTest {
         }
 
     @Test
+    fun `a partition's backlog should be measured at its log's head, not at a frontier below it`(): Unit =
+        runBlocking {
+            val zero = idsIn(0, SMALL_BACKLOG + 1)
+            zero.forEach { appender.append(it) }
+            // A sequence still in flight at the start of partition 0 (MongoDB, #8429): its frontier lags the head.
+            val lagging = object : EventLog by log {
+                override suspend fun frontier(partition: Int): Long = 0L
+            }
+            permits.acquire()
+            val runtime = runtime(projector(), log = lagging)
+            runtime.start()
+            try {
+                runtime.startPartition(0)
+                delay(UNPERMITTED)
+                handled.size.assert().isZero()
+                permits.release()
+                eventually { handled.size == SMALL_BACKLOG + 1 }
+            } finally {
+                runtime.stop()
+            }
+        }
+
+    @Test
     fun `a partition past a page should wait for a permit another holds, then take everything`(): Unit =
         runBlocking {
             val (zero, one) = idsIn(0, SMALL_BACKLOG + ENTRIES) to idsIn(1, SMALL_BACKLOG + ENTRIES)

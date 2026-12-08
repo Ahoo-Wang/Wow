@@ -98,10 +98,10 @@ internal data class SnapshotProgress(
  *   [ImportOptions.pageSize] at a time, [ImportOptions.concurrency] at a time, and the checkpoint
  *   ([SnapshotCheckpoint]) moves after each page; [ImportOptions.restart] walks every instance again. An instance the
  *   map excludes ([MigrationPlan.excludes]) has no history in the V10 log, and is passed over.
- * - **Caught up.** A walk records where the V10 log ends, by partition ([EventLog.head]), before its first instance.
- *   Once it has completed, a run catches up instead: it reads the log's entries after those heads, up to the heads it
- *   reads first, writes the snapshot of each instance of the aggregate they hold, as the walk does, and records the
- *   heads it read. So the snapshots written during the dual-run need, at the cut-over, only the instances the log
+ * - **Caught up.** A walk records where the V10 log has settled, by partition ([EventLog.frontier]), before its first
+ *   instance. Once it has completed, a run catches up instead: it reads the log's entries after those frontiers, up to
+ *   the frontiers it reads first, writes the snapshot of each instance of the aggregate they hold, as the walk does,
+ *   and records the frontiers it read. So the snapshots written during the dual-run need, at the cut-over, only the instances the log
  *   changed since. An instance whose log did not change has the history its snapshot was written from: the log only
  *   grows. A model change between two runs is not covered, by the walk as by the catch-up, as [SnapshotStore.save]
  *   never writes again a version the store holds. A snapshot is a cache of the log ([SnapshotStore]): one an
@@ -160,7 +160,7 @@ internal class SnapshotWriter(
                 stopIfAsked(running) { "$aggregate's snapshots caught up and recorded: ${caughtUpNext(caught)}" }
             }
         }
-        var checkpoint = walkFrom(aggregate, saved) ?: target.log.heads().let { SnapshotCheckpoint(heads = it) }
+        var checkpoint = walkFrom(aggregate, saved) ?: target.log.frontiers().let { SnapshotCheckpoint(heads = it) }
         val permits = Semaphore(options.concurrency)
         while (!checkpoint.completed) {
             val page = blocking {
@@ -232,7 +232,7 @@ internal class SnapshotWriter(
         val retried = checkpoint.failedInstances.orEmpty()
         // Before any write: an entry the tail appends while the run writes is after these heads, so the next run reads
         // it, a retried instance's too, which the changed instances below leave out.
-        val heads = target.log.heads()
+        val heads = target.log.frontiers()
         val permits = Semaphore(options.concurrency)
         // Every instance of a step at once, as before the stamps; theirs are written together a page's worth at a time.
         val stamps = StampBuffer(target)

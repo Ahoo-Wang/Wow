@@ -513,8 +513,9 @@ class MongoEventLog(
     /**
      * The highest sequence of a stream in [partition], in one aggregation over the collections this log knows; a
      * placeholder is no stream, and a reader that reads the tail up to the head waits for a stream there. The counter
-     * is the blocks reserved, not the streams written. A stream may still land below it, in another node's open
-     * block: a caller that needs a point nothing lands below any more reads [frontier].
+     * is the blocks reserved, not the streams written. A stream may still land below it, in an open block: another
+     * node's, or this node's while its group commit writes one collection after another. A caller that needs a point
+     * nothing lands below any more reads [frontier].
      *
      * The aggregation also reads the context's registry: a collection another node registered since this log last
      * read it (a new aggregate type's first commit, written by the partition's previous owner) makes it read the
@@ -526,7 +527,10 @@ class MongoEventLog(
         return dispatcher.mongo { tailReads.headOf(partition) }
     }
 
-    /** The head, or below it the sequence before the first that another node's open block may still take ([MongoFrontier]). */
+    /**
+     * The head, capped at the counter's own sequence as read, or below them the sequence before the first that an open
+     * block may still take ([MongoFrontier]).
+     */
     override suspend fun frontier(partition: Int): Long {
         require(partition in 0 until partitions) { "No partition $partition among $partitions." }
         return dispatcher.mongo { frontiers.frontierOf(partition) }

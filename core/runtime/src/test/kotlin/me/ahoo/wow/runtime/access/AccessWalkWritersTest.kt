@@ -427,6 +427,11 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
             unstamped(log, listOf("d-2"), "f")
             checkpoints.save("service/office", AccessStamping.NAME, 0, head)
             writers.ready(type, walk).assert().isTrue()
+            // Claimed again at the same frontiers: the log moved on above them, and the barrier is read anew.
+            writers.forget(type)
+            writers.ready(type, walk).assert().isFalse()
+            checkpoints.save("service/office", AccessStamping.NAME, 0, checkNotNull(log.head(0)))
+            writers.ready(type, walk).assert().isTrue()
         }
 
     @Test
