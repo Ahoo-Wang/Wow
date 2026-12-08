@@ -75,6 +75,17 @@ class ClickHouseEngineTest {
     }
 
     @Test
+    fun `an argument with parentheses of its own should stay one, and a TTL may end the definition`() {
+        ClickHouseEngine.arguments("Distributed", "Distributed('{cluster}', db, t, sipHash64(tenant_id, aggregate_id))")
+            .assert().containsExactly("'{cluster}'", "db", "t", "sipHash64(tenant_id, aggregate_id)")
+        ClickHouseEngine.of("ReplacingMergeTree", "ReplacingMergeTree ORDER BY id TTL $ttl", "id", "").ttl
+            .assert().isEqualTo(ttl)
+        state.mismatch(state.copy(version = "revision")).assert()
+            .isEqualTo("is a ReplacingMergeTree(revision), where the Sink makes a ReplacingMergeTree(version)")
+        ClickHouseEngine.of("Replicated", "Replicated", "", "").engine.assert().isEqualTo("Replicated")
+    }
+
+    @Test
     fun `an engine without arguments or a TTL should have none`() {
         ClickHouseEngine.of("MergeTree", "MergeTree ORDER BY tuple()", "", "").assert()
             .isEqualTo(ClickHouseEngine("MergeTree", null, "", "", null))

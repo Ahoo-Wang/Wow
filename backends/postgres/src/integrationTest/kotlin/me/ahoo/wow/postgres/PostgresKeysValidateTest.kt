@@ -284,6 +284,50 @@ class PostgresKeysValidateTest {
         }
     }
 
+    @Test
+    fun `tables that do not exist differ in every column and index, and statements of no table in nothing`() {
+        val context = PostgresFixture.newContext("shape")
+        val tables = PostgresSnapshotTables(context, "order")
+        val statements = tables.ddl()
+        dataSource.connection.use { connection ->
+            PostgresShape.differences(connection, statements).assert()
+                .contains("${tables.base} lacks the column version (integer NOT NULL)")
+                .anyMatch { it.startsWith("${tables.ownerIndex} does not exist; Wow's schema makes CREATE INDEX") }
+            PostgresShape.differences(connection, statements.filterNot { it.contains("CREATE TABLE") })
+                .assert().isEmpty()
+        }
+    }
+
+    @Test
+    fun `a role that may not create temporary tables should be refused, naming the grant`() {
+        val context = PostgresFixture.newContext("shape")
+        madeLog(context)
+        val statements = listOf(PostgresEventLogTables(context).aggregate("order").ddl())
+        dataSource.connection.use { connection ->
+            val denying = java.lang.reflect.Proxy.newProxyInstance(
+                javaClass.classLoader,
+                arrayOf(java.sql.Connection::class.java),
+            ) { _, method, args ->
+                val result = method.invoke(connection, *(args ?: emptyArray()))
+                if (method.name != "createStatement") return@newProxyInstance result
+                val statement = result as java.sql.Statement
+                java.lang.reflect.Proxy.newProxyInstance(
+                    javaClass.classLoader,
+                    arrayOf(java.sql.Statement::class.java),
+                ) { _, call, callArgs ->
+                    val sql = callArgs?.firstOrNull() as? String
+                    if (call.name == "execute" && sql != null && sql.contains("CREATE TEMP TABLE")) {
+                        throw java.sql.SQLException("permission denied to create temporary tables", "42501")
+                    }
+                    call.invoke(statement, *(callArgs ?: emptyArray()))
+                }
+            } as java.sql.Connection
+            assertThrows<IllegalStateException> { PostgresShape.differences(denying, statements) }.message.assert()
+                .contains("GRANT TEMPORARY ON DATABASE <database> TO <role>")
+            connection.autoCommit.assert().isTrue()
+        }
+    }
+
     /** The name of [table]'s primary key, as PostgreSQL named it. */
     private fun primaryKeyOf(table: String): String = dataSource.connection.use { connection ->
         val sql = "SELECT conname FROM pg_constraint WHERE conrelid = to_regclass(?) AND contype = 'p'"
