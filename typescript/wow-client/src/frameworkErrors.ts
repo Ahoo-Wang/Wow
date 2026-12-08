@@ -83,6 +83,8 @@ export const FrameworkErrorCodes = {
   WAIT_TIMEOUT: 'wow.wait.timeout',
   /** 400 Malformed route request: A service route's parameter or body cannot be read as its type, or the request gives a query parameter the route does not declare, or one twice; the violation names the parameter. */
   ROUTE_MALFORMED: 'wow.route.malformed',
+  /** 404 Route not found: This node does not serve this reserved route on its internal port; retry on another node. */
+  ROUTE_NOT_FOUND: 'wow.route.not-found',
   /** 400 Malformed query: The query body cannot be read as a query. */
   QUERY_MALFORMED: 'wow.query.malformed',
   /** 400 Invalid query: The query failed admission; the problem lists the violations, each with its code (unknown-field, ...). */
@@ -143,6 +145,7 @@ export const FRAMEWORK_RETRIES: ReadonlyMap<string, FrameworkRetry> = new Map<
   ['wow.storage.unavailable', { retry: 'same-request', retryAfterMs: 1000 }],
   ['wow.schedule.not-due', { retry: 'same-request', retryAfterMs: 1000 }],
   ['wow.wait.timeout', { retry: 'same-request', retryAfterMs: 1000 }],
+  ['wow.route.not-found', { retry: 'same-request', retryAfterMs: 1000 }],
   [
     'wow.query.min-version-not-reached',
     { retry: 'new-request', retryAfterMs: 1000 },

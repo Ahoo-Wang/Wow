@@ -139,6 +139,12 @@ internal class CommandHandler(
     /** The commands each service may call on the internal port; every one without. */
     private val permits: CallPermits? = null,
 ) {
+    /** Admits the internal caller and `Wow-Call` header without executing a command, for excluded catch-all paths. */
+    suspend fun authenticateCall(request: ServerRequest) {
+        val caller = authenticator.authenticate(request)
+        headers.call(request, caller, internal)
+    }
+
     suspend fun handle(request: ServerRequest, target: CommandTarget): ServerResponse {
         val caller = authenticator.authenticate(request)
         val call = headers.call(request, caller, internal)

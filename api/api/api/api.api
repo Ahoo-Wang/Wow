@@ -1348,6 +1348,7 @@ public final class me/ahoo/wow/api/result/FrameworkCodes {
 	public static final field REQUEST_MALFORMED Ljava/lang/String;
 	public static final field REQUEST_RATE_LIMITED Ljava/lang/String;
 	public static final field ROUTE_MALFORMED Ljava/lang/String;
+	public static final field ROUTE_NOT_FOUND Ljava/lang/String;
 	public static final field SCHEDULE_JOB_INVALID Ljava/lang/String;
 	public static final field SCHEDULE_NOT_DUE Ljava/lang/String;
 	public static final field STORAGE_UNAVAILABLE Ljava/lang/String;
