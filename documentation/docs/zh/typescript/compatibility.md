@@ -49,7 +49,11 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 
 ### 实验性声明 {#experimental-declarations}
 
-数据集查询、聚合查询及其表达式，连同只由它们引发的查询错误码，是实验性的，与它们的 Kotlin 声明一样（`@ExperimentalWowApi`，见 [API 级别](../reference/api-levels#experimental-declarations)）。它们的 TypeScript 声明带有 `@experimental`，编辑器悬停时会显示。10.0 API 的冻结与补丁版本的兼容都不包括它们：10.x 的任何版本都可能改动或移除它们，并在发布说明中写明。下面的列表由各包的源码生成，附上导入每个声明的入口：
+数据集查询、聚合查询及其表达式（连同只由它们引发的查询错误码）、查询 schema 的值类型与语义类型（`QueryValueType`、`QuerySemanticType`），以及视图引擎构建在聚合协议之上的分析接口面（`ViewSource.aggregate`、`compileAnalysis`、`Analysis*` 配置与能力类型、聚合枚举的 `*Name` 别名），都是实验性的，与它们的 Kotlin 声明一样（`@ExperimentalWowApi`，见 [API 级别](../reference/api-levels#experimental-declarations)）。它们的 TypeScript 声明带有 `@experimental`，编辑器悬停时会显示。10.0 API 的冻结与补丁版本的兼容都不包括它们：10.x 的任何版本都可能改动或移除它们，并在发布说明中写明。
+
+已保存的分析视图（视图存储中的 `AnalysisViewConfig`）直接持久化了聚合协议的线缆名称与结构。当某个 10.x 版本改动或移除该协议的一部分时，打开此前按旧形状保存的分析视图将通不过准入检查：`validateAnalysis` 会报告校验错误，运行时拒绝执行该查询，直到该存储配置按该版本发布说明迁移或重新保存为新形状。
+
+下面的列表由各包的源码生成，附上导入每个声明的入口：
 
 <!-- experimental:begin -->
 <!-- 由 .github/scripts/docs-reference.mjs 依据各包的源码生成；用 `pnpm docs:reference` 重新生成。请勿手改。 -->
@@ -94,6 +98,7 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `DerivedExpressionType` | const | `@ahoo-wang/wow-client/dsl` |
 | `DerivedWindow` | type | `@ahoo-wang/wow-client/dsl` |
 | `DistinctCountAggregationMetric` | interface | `@ahoo-wang/wow-client/dsl` |
+| `DurationSemantic` | interface | `@ahoo-wang/wow-client/dsl` |
 | `EdgeAggregationMetric` | interface | `@ahoo-wang/wow-client/dsl` |
 | `EdgeAggregationOptions` | interface | `@ahoo-wang/wow-client/dsl` |
 | `ExpressionFilter` | type | `@ahoo-wang/wow-client/dsl` |
@@ -106,6 +111,8 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `HistogramAggregationGroup` | type | `@ahoo-wang/wow-client/dsl` |
 | `HistogramAggregationOptions` | interface | `@ahoo-wang/wow-client/dsl` |
 | `NumericAggregationMetric` | interface | `@ahoo-wang/wow-client/dsl` |
+| `NumericDecimal` | interface | `@ahoo-wang/wow-client/dsl` |
+| `NumericMoney` | type | `@ahoo-wang/wow-client/dsl` |
 | `PercentileAggregationMetric` | interface | `@ahoo-wang/wow-client/dsl` |
 | `PercentileAggregationOptions` | interface | `@ahoo-wang/wow-client/dsl` |
 | `QueryErrorCodes.ANY_REQUIRES_SINGLE_VALUE` | property | `@ahoo-wang/wow-client/dsl` |
@@ -120,13 +127,65 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | `QueryErrorCodes.RESIDUAL_GROUPS_EXCEEDED` | property | `@ahoo-wang/wow-client/dsl` |
 | `QueryErrorCodes.TEMPORAL_AGGREGATION_UNSUPPORTED` | property | `@ahoo-wang/wow-client/dsl` |
 | `QueryErrorCodes.TOO_MANY_GROUPS` | property | `@ahoo-wang/wow-client/dsl` |
+| `QuerySemanticType` | type | `@ahoo-wang/wow-client/dsl` |
+| `QuerySemanticTypes` | const | `@ahoo-wang/wow-client/dsl` |
+| `QueryValueType` | type | `@ahoo-wang/wow-client/dsl` |
+| `QueryValueTypes` | const | `@ahoo-wang/wow-client/dsl` |
+| `ReferenceSemantic` | type | `@ahoo-wang/wow-client/dsl` |
 | `RunningFunction` | const | `@ahoo-wang/wow-client/dsl` |
+| `TemporalDate` | interface | `@ahoo-wang/wow-client/dsl` |
+| `TemporalEpoch` | interface | `@ahoo-wang/wow-client/dsl` |
+| `TemporalFormatted` | interface | `@ahoo-wang/wow-client/dsl` |
 | `TermsAggregationGroup` | type | `@ahoo-wang/wow-client/dsl` |
 | `TermsAggregationOptions` | interface | `@ahoo-wang/wow-client/dsl` |
 | `WindowFunction` | const | `@ahoo-wang/wow-client/dsl` |
 | `useAggregateQuery` | function | `@ahoo-wang/wow-react` |
 | `UseAggregateQueryOptions` | interface | `@ahoo-wang/wow-react` |
 | `UseAggregateQueryReturn` | interface | `@ahoo-wang/wow-react` |
+| `AggregationDatePartName` | type | `@ahoo-wang/wow-view-engine` |
+| `AggregationDateUnitName` | type | `@ahoo-wang/wow-view-engine` |
+| `AggregationExpressionOperatorName` | type | `@ahoo-wang/wow-view-engine` |
+| `AggregationFieldCapability` | interface | `@ahoo-wang/wow-view-engine` |
+| `AggregationFunctionName` | type | `@ahoo-wang/wow-view-engine` |
+| `AggregationGroupTypeName` | type | `@ahoo-wang/wow-view-engine` |
+| `AnalysisCapability` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisColumn` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisColumnView` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisDerivedExpression` | type | `@ahoo-wang/wow-view-engine` |
+| `AnalysisElement` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisElementCapability` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisExpression` | type | `@ahoo-wang/wow-view-engine` |
+| `AnalysisGroup` | type | `@ahoo-wang/wow-view-engine` |
+| `AnalysisHavingExpression` | type | `@ahoo-wang/wow-view-engine` |
+| `AnalysisLayout` | type | `@ahoo-wang/wow-view-engine` |
+| `AnalysisLimitBounds` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisLimits` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisMetric` | type | `@ahoo-wang/wow-view-engine` |
+| `AnalysisNamed` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisProjection` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisSort` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisSpec` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisTableSpec` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisTop` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisViewConfig` | interface | `@ahoo-wang/wow-view-engine` |
+| `AnalysisViewRuntime` | type | `@ahoo-wang/wow-view-engine` |
+| `compileAnalysis` | function | `@ahoo-wang/wow-view-engine` |
+| `CompileAnalysisOptions` | interface | `@ahoo-wang/wow-view-engine` |
+| `DateDiffUnitName` | type | `@ahoo-wang/wow-view-engine` |
+| `defaultAnalysisConfig` | function | `@ahoo-wang/wow-view-engine` |
+| `DerivedFormat` | type | `@ahoo-wang/wow-view-engine` |
+| `FieldAnalysisSpec` | interface | `@ahoo-wang/wow-view-engine` |
+| `HavingOperator` | type | `@ahoo-wang/wow-view-engine` |
+| `HavingRow` | interface | `@ahoo-wang/wow-view-engine` |
+| `MetricFunction` | type | `@ahoo-wang/wow-view-engine` |
+| `projectAnalysis` | function | `@ahoo-wang/wow-view-engine` |
+| `ProjectAnalysisOptions` | interface | `@ahoo-wang/wow-view-engine` |
+| `ProjectedAnalysis` | interface | `@ahoo-wang/wow-view-engine` |
+| `SummaryFunction` | type | `@ahoo-wang/wow-view-engine` |
+| `validateAnalysis` | function | `@ahoo-wang/wow-view-engine` |
+| `ValidateAnalysisOptions` | interface | `@ahoo-wang/wow-view-engine` |
+| `ViewSource.aggregate` | method | `@ahoo-wang/wow-view-engine` |
+| `WindowFunctionName` | type | `@ahoo-wang/wow-view-engine` |
 | `datasetCatalogOf` | function | `@ahoo-wang/wow-view-store` |
 
 <!-- experimental:end -->
@@ -144,11 +203,12 @@ pnpm add -D --save-exact @ahoo-wang/wow-generator
 | 要求 | 版本 | 说明 |
 | --- | --- | --- |
 | Node.js | `>=22.12.0` | 在每个包的 `engines` 中声明；生成器的 CLI 也需要它 |
+| 模块格式 | 仅 ES 模块（`"type": "module"`） | 每个发布包都只发布 ES 模块，确保一个应用始终只加载每个包的一份副本。Node.js `>=22.12.0` 上的 CommonJS 代码仍可通过 Node 的 `require(esm)` 无须任何标志直接 `require()` 加载任意包 |
 | 浏览器 | 当前的常青浏览器 | 这些包使用 `fetch`、`ReadableStream`、`TextDecoderStream` 和 `AbortSignal.any`（Chrome 116、Firefox 124、Safari 17.4） |
 | React 和 React DOM（`wow-react`、视图引擎的界面） | `^19.0.0` | 不支持 React 18：构建会导入 `react/compiler-runtime` |
 | React Router（只有 `wow-view-engine/react-router`） | `^7.0.0 \|\| ^8.0.0` | 可选的 peer 依赖：只有那个入口导入它 |
 | mingo（只有 `wow-view-engine/testing`） | `^7.2.4` | 可选的 peer 依赖：只有那个入口导入它，用于 `memorySource` 的查询语义；由宿主的测试安装 |
-| TypeScript | `>=6.0` | CI 以使用者的身份，在 TypeScript 6.0 和最新的 7.x 上对打包后的包做类型检查；`moduleResolution` 为 `Bundler`、`NodeNext` 或 `Node16` |
+| TypeScript | `>=6.0` | CI 以使用者的身份，在 TypeScript 6.0 和最新的 7.x 上对打包后的包做类型检查；`moduleResolution` 为 `Bundler`、`NodeNext`（ESM 及经 `require(esm)` 的 CommonJS）或 `Node16`（ESM） |
 | `@ahoo-wang/fetcher`、`fetcher-eventstream`、`fetcher-decorator` | `^5.1.5 \|\| ^6.0.0 \|\| ^8.0.0-rc.1` | 由应用安装的 peer 依赖。fetcher 没有 7；8 从第一个候选版本起即被接受。CI 在 fetcher 8 上构建和测试，下限作业在 5.1.5 上重新运行测试和包检查（[见下](#fetcher-versions-ci-covers)）；包检查的消费者安装范围内、且是 fetcher `latest` 的最新版本。只有从 OpenAPI 文档生成的客户端才需要 `fetcher-decorator` |
 | `@ahoo-wang/wow-client`（用于其他 Wow 包） | `~x.y.z` | 同一个次版本 |
 

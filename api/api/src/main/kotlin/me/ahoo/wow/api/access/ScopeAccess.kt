@@ -14,6 +14,7 @@
 package me.ahoo.wow.api.access
 
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
  * The default rule: who reads and changes an aggregate that no access policy of its own governs ([AccessPolicy]). A
@@ -41,10 +42,12 @@ object ScopeAccess {
     }
 
     /** Whether [predicate], of the built-in attributes alone, grants access to an aggregate in [aggregate]. */
+    @InternalWowApi
     @JvmStatic
     fun allows(predicate: AccessPredicate, aggregate: Scope): Boolean = predicate.allows { valueOf(it, aggregate) }
 
     /** The value of a built-in [attribute] of an aggregate in [aggregate]; null for any other attribute. */
+    @InternalWowApi
     @JvmStatic
     fun valueOf(attribute: AccessAttribute<*, *>, aggregate: Scope): String? = when (attribute) {
         AccessAttribute.OWNER -> aggregate.ownerId

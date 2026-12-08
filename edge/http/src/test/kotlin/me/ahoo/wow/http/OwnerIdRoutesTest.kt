@@ -146,8 +146,14 @@ class OwnerIdRoutesTest {
         trace.status.assert().describedAs(trace.body.toString()).isEqualTo(200)
         trace.body!!["ref"]["id"].asString().assert().isEqualTo("alice")
         trace.body!!["commits"].size().assert().isEqualTo(2)
+        trace.body!!["next"].isNull.assert().isTrue()
+        val pastHead = node.get("/shop/basket/state/trace?from=3")
+        pastHead.status.assert().isEqualTo(200)
+        pastHead.body!!["commits"].isEmpty.assert().isTrue()
+        pastHead.body!!["next"].isNull.assert().isTrue()
         // Bob has none of his own.
         node.get("/shop/basket/state", user = "bob").assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
+        node.get("/shop/basket/state/trace?from=3", user = "bob").assertCode(404, FrameworkCodes.AGGREGATE_NOT_FOUND)
         // An administrator acting in alice's scope reads hers.
         node.get(
             "/shop/basket/state",

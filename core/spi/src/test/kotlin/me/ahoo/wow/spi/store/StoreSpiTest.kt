@@ -101,6 +101,9 @@ class StoreSpiTest {
             var closes = 0
             val store = object : Store(StoreConfig.of("a", "acme")) {
                 override val location: Any = Any()
+                override val durable: Boolean = true
+
+                override suspend fun probe() = Unit
 
                 override fun closeStore() {
                     closes++
@@ -158,6 +161,9 @@ class StoreSpiTest {
         }
         val store = object : Store(StoreConfig.of("a", "acme")) {
             override val location: Any = Any()
+            override val durable: Boolean = true
+
+            override suspend fun probe() = Unit
 
             override fun closeStore() {
                 closed += "store"
@@ -200,6 +206,9 @@ class StoreSpiTest {
         val schemas = mutableListOf<String>()
         val store = object : Store(StoreConfig.of("mem", "memory", ddl = Ddl.AUTO)) {
             override val location: Any = Any()
+            override val durable: Boolean = false
+
+            override suspend fun probe() = Unit
 
             override fun openCheckpoints(): Opened<CheckpointStore> =
                 Opened.of(mockk<CheckpointStore>()) { schemas += "checkpoints" }
@@ -241,6 +250,9 @@ class StoreSpiTest {
 
     private class Unopened(config: StoreConfig) : Store(config) {
         override val location: Any = Any()
+        override val durable: Boolean = true
+
+        override suspend fun probe() = Unit
 
         override fun openCheckpoints(): Opened<CheckpointStore> = error("unused")
 

@@ -99,7 +99,6 @@ class AnalyticsCatalogConfiguration {
 
     /** The catalog's roles, declared platform roles: the edge refuses a caller of another tenant that holds one. */
     @Bean
-    @OptIn(ExperimentalWowApi::class)
     fun analyticsCatalogPlatformRoles(): PlatformRoles = AnalyticsCatalogRoles.PLATFORM
 
     /**

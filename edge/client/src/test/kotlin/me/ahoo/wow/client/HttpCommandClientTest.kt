@@ -90,18 +90,12 @@ class HttpCommandClientTest {
         mode: ClientMode = ClientMode.Service(SERVICE),
         retry: RetryPolicy = RetryPolicy.of(backoff = 1.milliseconds),
         endpoints: EndpointResolver = EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
-    ) = WowClient.builder()
-        .endpoints(endpoints)
-        .apply {
-            when (mode) {
-                is ClientMode.Service -> service(checkNotNull(mode.service))
-                is ClientMode.User -> user(mode.credential)
-            }
-        }
-        .retry(retry)
-        .contracts(contractOf(BOX, DeliverItems::class.java))
-        .build()
-        .commands
+    ) = WowClient.open(
+        mode,
+        endpoints,
+        WowClientOptions(retry = retry),
+        contracts = contractOf(BOX, DeliverItems::class.java),
+    ).commands
 
     private fun committed(status: CommandResult.Status = CommandResult.Status.SUCCEEDED, error: ErrorInfo? = null) =
         resultOf(ref, status, error)
@@ -181,13 +175,11 @@ class HttpCommandClientTest {
                     ),
                 )
             }
-            val client = WowClient.builder()
-                .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-                .service(SERVICE)
-                .contracts(owned)
-                .build()
-                .commands
-                .of(alice)
+            val client = WowClient.openService(
+                SERVICE,
+                EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+                contracts = owned,
+            ).commands.of(alice)
             client.wait(DeliverItems(listOf("mug")))
             // A trusted caller still names the id.
             client.wait(DeliverItems(listOf("cup")), "alice")
@@ -203,13 +195,11 @@ class HttpCommandClientTest {
     fun `a command whose body names its aggregate should go to its route without an id, its body naming the ref's`(): Unit =
         runBlocking {
             peer.reply(Reply.json(committed()), Reply.json(committed()), Reply.json(committed()))
-            val client = WowClient.builder()
-                .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-                .service(SERVICE)
-                .contracts(contractOf(BOX, Restock::class.java, idProperty = "boxId"))
-                .build()
-                .commands
-                .of(alice)
+            val client = WowClient.openService(
+                SERVICE,
+                EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+                contracts = contractOf(BOX, Restock::class.java, idProperty = "boxId"),
+            ).commands.of(alice)
             client.wait(Restock("a b", 1))
             client.wait(CommandRequest.to(ref, Restock("a b", 2)))
             // A creation whose body names none is sent with the ref's id in its body, the route having none.
@@ -475,9 +465,15 @@ class HttpCommandClientTest {
     fun `a peer that is down should be tried as often as the policy says, then be wow-peer-unavailable`() {
         withRefusingPort { closed ->
             val down = EndpointResolver.of(emptyMap(), mapOf("mail" to URI.create("http://127.0.0.1:$closed")))
-            val client = WowClient.builder().endpoints(down).service("basket-service").connectTimeout(200.milliseconds)
-                .retry(RetryPolicy.of(maxAttempts = 2, backoff = 1.milliseconds))
-                .contracts(contractOf(BOX, DeliverItems::class.java)).build().commands
+            val client = WowClient.openService(
+                "basket-service",
+                down,
+                WowClientOptions(
+                    connectTimeout = 200.milliseconds,
+                    retry = RetryPolicy.of(maxAttempts = 2, backoff = 1.milliseconds),
+                ),
+                contracts = contractOf(BOX, DeliverItems::class.java),
+            ).commands
             // Refused, or never answered, as the platform has it: either way the connection was not made.
             val unreachable = caught<WowProblemException> {
                 runBlocking { client.wait(CommandRequest.to(ref, DeliverItems(emptyList()))) }
@@ -503,9 +499,6 @@ class HttpCommandClientTest {
                     .wait(CommandRequest.to(ref, DeliverItems(emptyList())))
             }
         }.message.assert().contains("wow.peers.mail.public-url")
-        // A client of no identity is not built: its mode is named.
-        caught<IllegalStateException> { WowClient.builder().contracts(emptyList()).build() }
-            .message.assert().contains("service(name)", "user(credential)")
         peer.taken.assert().isEmpty()
     }
 
@@ -517,12 +510,11 @@ class HttpCommandClientTest {
         caught<Misuse.Argument> { runBlocking { client().wait(CommandRequest.to(ref, "no command of a contract")) } }
             .message.assert().contains("No contract names the command java.lang.String of mail.box")
         // A command its contract routes by id alone, sent without one.
-        val sealing = WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-            .service(SERVICE)
-            .contracts(contractOf(BOX, Seal::class.java, creation = Creation.NONE))
-            .build()
-            .commands
+        val sealing = WowClient.openService(
+            SERVICE,
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+            contracts = contractOf(BOX, Seal::class.java, creation = Creation.NONE),
+        ).commands
         caught<Misuse.Argument> { runBlocking { sealing.wait(Seal()) } }
             .message.assert().contains("lists no route without an aggregate id")
         // A command its contract routes without an id alone, sent to an aggregate by its id.
@@ -547,12 +539,11 @@ class HttpCommandClientTest {
                 ),
             ),
         )
-        val bySealRoute = WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-            .service(SERVICE)
-            .contracts(listOf(ManifestFragment("mail-api.jar", unaddressed)))
-            .build()
-            .commands
+        val bySealRoute = WowClient.openService(
+            SERVICE,
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+            contracts = listOf(ManifestFragment("mail-api.jar", unaddressed)),
+        ).commands
         caught<Misuse.Argument> { runBlocking { bySealRoute.wait(CommandRequest.to(ref, Seal())) } }
             .message.assert().contains("lists no route to an aggregate by its id")
         peer.taken.assert().isEmpty()

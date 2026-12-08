@@ -39,14 +39,14 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * A call of a service route as a test gives it to the handler: [caller], acting in [tenantId] and [scope], under
- * [requestId], its reads on [queries] and its commands through [commands].
+ * A call of a service route as a test gives it to the handler: [caller], acting in [target] (null for [caller]'s own
+ * tenant and scope), under [requestId], its reads on [queries] and its commands through [commands].
  *
- * The call acts in its caller's own tenant and scope unless the test names others, as a node's call acts in the
+ * The call acts in its caller's own tenant and scope unless [target] names others, as a node's call acts in the
  * `Wow-Scope` target of a caller that may name one: [RouteCall.caller] stays the caller in its own tenant and scope.
  * Its reads are [queries], the query side before a caller is chosen (what `memoryQueries` gives), asked as [caller] in
- * [tenantId] and [scope]; its commands are [commands] sending as [caller], in [tenantId] and [scope] for what a request
- * leaves out. Both by the rules a node applies to them ([RouteCallQueries], [RouteCallCommands]).
+ * [target]; its commands are [commands] sending as [caller], in [target] for what a request leaves out. Both by the
+ * rules a node applies to them ([RouteCallQueries], [RouteCallCommands]).
  *
  * Left at a default: the anonymous caller ([Caller.ANONYMOUS]), its own tenant and scope, the request id
  * `request-1`, and neither queries nor commands. A handler that reads or sends then fails the test, naming what to
@@ -55,14 +55,13 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 fun routeCall(
     caller: Caller = Caller.ANONYMOUS,
-    tenantId: String = caller.tenantId,
-    scope: Scope = caller.scope,
+    target: TargetScope? = null,
     queries: QueryApi? = null,
     commands: CommandClient? = null,
     requestId: String = "request-1",
 ): RouteCall = TestRouteCall(
     caller = caller,
-    givenTarget = TargetScope.of(tenantId, scope),
+    givenTarget = target,
     tenants = TenantPolicy.CALLERS,
     givenQueries = queries,
     givenCommands = commands,
@@ -79,8 +78,8 @@ fun routeCall(
 @ExperimentalWowApi
 fun routeCall(
     caller: Caller = Caller.ANONYMOUS,
-    target: TargetScope?,
-    reserved: ReservedTargets = ReservedTargets.of(),
+    target: TargetScope? = null,
+    reserved: ReservedTargets,
     queries: QueryApi? = null,
     commands: CommandClient? = null,
     requestId: String = "request-1",

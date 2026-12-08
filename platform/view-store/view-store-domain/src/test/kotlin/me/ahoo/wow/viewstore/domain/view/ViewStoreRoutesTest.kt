@@ -70,7 +70,7 @@ class ViewStoreRoutesTest {
         }
     }
 
-    private fun saved(scope: ViewAudience, title: String) = ViewEntry(
+    private fun saved(scope: ViewAudience, title: String) = ViewEntry.of(
         id = ID,
         definitionId = "orders",
         title = title,
@@ -81,7 +81,7 @@ class ViewStoreRoutesTest {
         version = 1,
     )
 
-    private val system = SystemView(
+    private val system = SystemView.of(
         id = ID,
         definitionId = "orders",
         title = "System",
@@ -103,7 +103,7 @@ class ViewStoreRoutesTest {
         all.view(call("alice"), ID).assert().isEqualTo(personal)
         all.view(call("bob"), ID).assert().isEqualTo(shared)
         ViewStoreRoutes(Reads(system = listOf(system))).view(call("alice"), ID).assert().isEqualTo(
-            ViewEntry(
+            ViewEntry.of(
                 id = ID,
                 definitionId = "orders",
                 title = "System",

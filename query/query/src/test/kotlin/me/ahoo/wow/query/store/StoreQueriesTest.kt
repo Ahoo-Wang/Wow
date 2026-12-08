@@ -43,6 +43,9 @@ class StoreQueriesTest {
         queries.events(StoreQueryOptions.DEFAULT).assert().isNull()
         val store = object : Store(StoreConfig.of("a", "acme")) {
             override val location: Any = Any()
+            override val durable: Boolean = true
+
+            override suspend fun probe() = Unit
 
             override fun openCheckpoints() = error("unused")
 

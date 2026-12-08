@@ -884,8 +884,6 @@ interface FieldDefinition {
     summary?: SummaryFunction[];
     temporal?: FieldTemporal;
     timePrecision?: TimePrecision;
-    variantKey?: string;
-    variants?: string[];
 }
 
 // @public

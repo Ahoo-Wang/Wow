@@ -79,7 +79,7 @@ class QueriedViewReads(
     private fun ObjectNode.toEntry(): ViewEntry {
         val state = this["state"]
         val version = this["version"].asInt()
-        return ViewEntry(
+        return ViewEntry.of(
             id = this["aggregateId"].asString(),
             definitionId = state["definitionId"].asString(),
             title = state["title"].asString(),

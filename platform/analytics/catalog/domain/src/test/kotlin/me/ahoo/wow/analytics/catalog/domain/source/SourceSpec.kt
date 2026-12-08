@@ -49,9 +49,8 @@ import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.STATE_TABLE
 import me.ahoo.wow.analytics.catalog.domain.SourceFixtures.stateRow
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
 import me.ahoo.wow.analytics.catalog.domain.warehouse.TrustedWriters
-import me.ahoo.wow.api.annotation.WowSpi
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
-import me.ahoo.wow.spi.log.EventRecord
+import me.ahoo.wow.api.subscribe.PublishedEvent
 import me.ahoo.wow.test.AggregateSpec
 import me.ahoo.wow.test.aggregateSpec
 import org.junit.jupiter.api.Test
@@ -419,11 +418,10 @@ class SourceSpec {
         }
     }
 
-    @OptIn(WowSpi::class) // a revision as the log holds it
     @Test
     fun `a revision recorded with the former platform key reads as a source with no tenant column declared`() {
         fun revised(key: String) =
-            EventRecord.of("analytics-catalog.source.SourceRevised", 1, """{"references":[],"$key":true}""")
+            PublishedEvent.of("analytics-catalog.source.SourceRevised", 1, """{"references":[],"$key":true}""")
         spec(ORDERS_ID) {
             drafted()
             givenRecords(revised("tenantless"))

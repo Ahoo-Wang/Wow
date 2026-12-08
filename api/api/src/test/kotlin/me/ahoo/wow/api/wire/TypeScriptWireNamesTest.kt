@@ -14,7 +14,6 @@
 package me.ahoo.wow.api.wire
 
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.query.AggregationDatePart
 import me.ahoo.wow.api.query.AggregationDateUnit
 import me.ahoo.wow.api.query.AggregationExpressionOperator
@@ -62,7 +61,6 @@ class TypeScriptWireNamesTest {
             CommandResult.Status::class.java,
             Stage::class.java,
             FunctionKind::class.java,
-            Ownership::class.java,
             FilterOperator::class.java,
             StringComparison::class.java,
             SearchMode::class.java,

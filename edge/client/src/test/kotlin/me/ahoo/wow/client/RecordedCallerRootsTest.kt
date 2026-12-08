@@ -54,12 +54,12 @@ class RecordedCallerRootsTest {
         operator = Operator.system("timer", "t1"),
     )
 
-    private val client = WowClient.builder()
-        .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-        .service("basket-service")
-        .retry(RetryPolicy.of(backoff = 1.milliseconds))
-        .contracts(contractOf(BOX, DeliverItems::class.java))
-        .build()
+    private val client = WowClient.openService(
+        "basket-service",
+        EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+        WowClientOptions(retry = RetryPolicy.of(backoff = 1.milliseconds)),
+        contracts = contractOf(BOX, DeliverItems::class.java),
+    )
 
     private fun rootOfLast() = CallWires.decode(peer.taken.last().headers.getValue(WowHeaders.CALL))
 

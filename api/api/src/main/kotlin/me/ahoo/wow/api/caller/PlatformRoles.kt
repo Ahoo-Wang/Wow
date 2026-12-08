@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.api.caller
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
@@ -30,7 +29,6 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
-@ExperimentalWowApi
 class PlatformRoles @InternalWowApi constructor(val names: Set<String>) {
     init {
         require(names.none { it.isBlank() }) { "A platform role is named: $names" }

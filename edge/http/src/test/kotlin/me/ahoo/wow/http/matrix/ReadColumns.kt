@@ -304,19 +304,20 @@ private class ReadNode(case: ReadCase, withEngine: Boolean = true) {
         val services = DeclaredServices.resolver(TENANT)
         val internalRoutes = peerReadRoutes(http.manifest, http.gateway, services, http.httpQueries, http.reads)
         InternalServer(internalRoutes).use { internal ->
-            val client = WowClient.builder()
-                .endpoints(
-                    EndpointResolver.of(
-                        mapOf(CONTEXT to URI.create("http://${public.address}")),
-                        mapOf(CONTEXT to URI.create("http://${internal.address}")),
-                    ),
+            val endpoints = EndpointResolver.of(
+                mapOf(CONTEXT to URI.create("http://${public.address}")),
+                mapOf(CONTEXT to URI.create("http://${internal.address}")),
+            )
+            val contracts = listOf(ManifestFragment(CONTEXT, http.manifest))
+            val client = if (user) {
+                WowClient.openUser(
+                    UserCredential { mapOf(MatrixCallers.HEADER to case.row.caller) },
+                    endpoints,
+                    contracts = contracts,
                 )
-                .apply {
-                    val credential = UserCredential { mapOf(MatrixCallers.HEADER to case.row.caller) }
-                    if (user) user(credential) else service(serviceOf(case.row.sender))
-                }
-                .contracts(listOf(ManifestFragment(CONTEXT, http.manifest)))
-                .build()
+            } else {
+                WowClient.openService(serviceOf(case.row.sender), endpoints, contracts = contracts)
+            }
             val sender = case.row.sender
             answering { read(case.row.target?.let { client.queries.of(sender, it) } ?: client.queries.of(sender)) }
         }

@@ -19,6 +19,7 @@ import me.ahoo.wow.architecture.ArchitectureRules.MIGRATE_DATA
 import me.ahoo.wow.architecture.ArchitectureRules.MODULES
 import me.ahoo.wow.architecture.ArchitectureRules.QUERY_API
 import me.ahoo.wow.architecture.ArchitectureRules.SPI
+import me.ahoo.wow.architecture.ArchitectureRules.TEST_DSL
 import java.io.File
 
 /**
@@ -40,7 +41,6 @@ object SurfaceRules {
     private val PLATFORM_MESSAGES = listOf(
         "me/ahoo/wow/ops/api/parked/EntryAggregate",
         "me/ahoo/wow/ops/api/parked/EntryRetrySpec",
-        "me/ahoo/wow/ops/api/parked/ParkedEntry",
         "me/ahoo/wow/ops/api/parked/ParkedResolution",
         "me/ahoo/wow/ops/api/parked/ActionRefused",
         "me/ahoo/wow/ops/api/parked/ApplyRetrySpec",
@@ -56,8 +56,6 @@ object SurfaceRules {
         "me/ahoo/wow/ops/api/parked/RetryRequested",
         "me/ahoo/wow/ops/api/parked/Skip",
         "me/ahoo/wow/ops/api/parked/SkipRequested",
-        "me/ahoo/wow/viewstore/api/SystemView",
-        "me/ahoo/wow/viewstore/api/ViewEntry",
         "me/ahoo/wow/viewstore/api/preferences/SetViewPreferences",
         "me/ahoo/wow/viewstore/api/preferences/ViewPreferencesSet",
         "me/ahoo/wow/viewstore/api/view/CreateView",
@@ -322,5 +320,54 @@ object SurfaceRules {
         }
         return unmarked.filter { (name, _) -> name !in allowed }.map { it.second } +
             (allowed.keys - unmarked.map { it.first }.toSet()).map { "stale entry: $it" }
+    }
+
+    private val SPI_REFERENCE = Regex("""me/ahoo/wow/spi/[\w/$]+""")
+
+    /**
+     * The public signatures of `:test-dsl`'s ABI dump that name a type from `:spi` (#8564): the test DSL is a frozen
+     * user-facing surface and must not depend on `@WowSpi` types, which may change in a minor release and force domain
+     * tests to opt in to `WowSpi`. As `dump: class: type`.
+     */
+    fun testDslSpiReferences(repositoryRoot: File): List<String> {
+        val path = "${TEST_DSL.dir}/api/${TEST_DSL.name}.api"
+        val dump = File(repositoryRoot, path).takeIf { it.isFile } ?: return emptyList()
+        var owner = ""
+        return dump.readLines().flatMap { line ->
+            declaredClass(line)?.let { owner = it }
+            if (ABI_SYNTHETIC.containsMatchIn(line)) return@flatMap emptyList()
+            SPI_REFERENCE.findAll(line).map { "$path: $owner: ${it.value}" }.toList()
+        }.distinct()
+    }
+
+    private val PUBLIC_LEVELS = listOf("@ExperimentalWowApi", "@WowSpi")
+
+    /**
+     * Declarations in [MODULES]'s production sources that carry `@InternalWowApi` alongside `@ExperimentalWowApi` or
+     * `@WowSpi` on the same declaration (as `file:line: declaration`): an internal declaration is never a public
+     * experimental or SPI surface. A public `@ExperimentalWowApi` or `@WowSpi` class whose *constructor* alone carries
+     * `@InternalWowApi constructor(...)` is allowed.
+     */
+    fun doublyMarkedDeclarations(repositoryRoot: File): List<String> = MODULES.flatMap { module ->
+        val root = File(repositoryRoot, "${module.dir}/src/main/kotlin")
+        if (!root.isDirectory) return@flatMap emptyList()
+        root.walkTopDown().filter { it.isFile && it.extension == "kt" }.sortedBy { it.path }.flatMap { file ->
+            val path = file.relativeTo(repositoryRoot).invariantSeparatorsPath
+            val lines = file.readLines()
+            lines.mapIndexedNotNull { index, line ->
+                val trimmed = line.trim()
+                val match = TOP_LEVEL.find(trimmed) ?: return@mapIndexedNotNull null
+                val prefix = trimmed.substring(0, match.groups[1]!!.range.first)
+                val annotations = lines.subList(0, index).asReversed()
+                    .map(String::trim)
+                    .takeWhile { it.startsWith("@") || it.startsWith("*") || it.startsWith("/**") }
+                    .filter { it.startsWith("@") }
+                val hasInternal = "@InternalWowApi" in prefix || annotations.any { it.startsWith("@InternalWowApi") }
+                val hasPublicLevel = PUBLIC_LEVELS.any { level ->
+                    level in prefix || annotations.any { it.startsWith(level) }
+                }
+                if (hasInternal && hasPublicLevel) "$path:${index + 1}: $trimmed" else null
+            }
+        }.toList()
     }
 }

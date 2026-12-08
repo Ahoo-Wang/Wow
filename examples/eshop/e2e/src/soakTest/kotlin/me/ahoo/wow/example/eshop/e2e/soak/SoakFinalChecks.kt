@@ -373,9 +373,9 @@ internal class SoakFinalChecks(
         invariants.readModelsConverge.check()
         val node = stack.nodes(context).firstOrNull() ?: return
         val path = "/eshop-$context/$aggregate/$id/state/trace"
-        var from = 1
+        var from: Int? = 1
         var last: JsonNode? = null
-        while (true) {
+        while (from != null) {
             val answer = runCatching { node.service.get("$path?from=$from&limit=$TRACE_PAGE") }.getOrNull()
             if (answer == null || answer.status != OK) {
                 invariants.readModelsConverge.violate(
@@ -387,10 +387,10 @@ internal class SoakFinalChecks(
                 )
                 return
             }
-            val commits = json.readTree(answer.body)["commits"].values().toList()
+            val body = json.readTree(answer.body)
+            val commits = body["commits"].values().toList()
             last = commits.lastOrNull() ?: last
-            if (commits.size < TRACE_PAGE) break
-            from = commits.last()["version"].asInt() + 1
+            from = body["next"]?.takeIf { !it.isNull }?.asInt()
         }
         val replayed = last?.get("state")
         if (replayed != snapshot) {

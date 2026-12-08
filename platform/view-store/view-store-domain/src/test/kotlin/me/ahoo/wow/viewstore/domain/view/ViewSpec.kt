@@ -15,7 +15,6 @@ package me.ahoo.wow.viewstore.domain.view
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
-import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.ReservedTargets
@@ -90,13 +89,13 @@ class ViewSpec {
         block()
     }
 
-    /** The view, created by no user in [ownerId]'s scope from the application, or by [caller] in [scope]. */
+    /** The view, created by no user in [ownerId]'s scope from the application, or by [caller] in [target]. */
     private fun AggregateSpec<ViewState>.created(
         ownerId: String,
         caller: Caller = nobody(owner(ownerId)),
-        scope: Scope? = null,
+        target: TargetScope? = null,
     ) {
-        givenCommands(CreateView("orders", "Orders", recordConfig()), caller = caller, scope = scope)
+        givenCommands(CreateView("orders", "Orders", recordConfig()), target = target, caller = caller)
     }
 
     @Test
@@ -207,7 +206,7 @@ class ViewSpec {
     @Test
     fun `a shared view should be claimed by the user who sends the claim`() = viewSpec {
         created(ViewStoreContext.SHARED_OWNER_ID)
-        whenCommand(ClaimView, caller = reserved(user(BOB), SHARED), scope = SHARED) {
+        whenCommand(ClaimView, target = TargetScope.of(TENANT, SHARED), caller = reserved(user(BOB), SHARED)) {
             expectEvents(ViewClaimed(BOB))
             expectState { audience.assert().isEqualTo(ViewAudience.PERSONAL) }
         }
@@ -224,13 +223,13 @@ class ViewSpec {
     fun `a personal view should not be claimed for another user, nor by nobody`() = viewSpec {
         created(ALICE)
         // Only a caller that crosses scopes names another owner's (a user who does is forbidden at admission).
-        whenCommand(ClaimView, caller = crossing(BOB), scope = owner(ALICE)) {
+        whenCommand(ClaimView, target = TargetScope.of(TENANT, owner(ALICE)), caller = crossing(BOB)) {
             expectRejected(ViewStoreRejections.INVALID) { message.assert().contains("shared") }
         }
         whenCommand(ClaimView, caller = nobody(owner(ALICE))) {
             expectRejected(ViewStoreRejections.OWNER_REQUIRED)
         }
-        whenCommand(ClaimView, caller = crossing("(shared)"), scope = owner(ALICE)) {
+        whenCommand(ClaimView, target = TargetScope.of(TENANT, owner(ALICE)), caller = crossing("(shared)")) {
             expectRejected(ViewStoreRejections.OWNER_REQUIRED)
         }
     }
@@ -240,7 +239,7 @@ class ViewSpec {
         created(ViewStoreContext.SHARED_OWNER_ID)
         boards += BoardReference(ID, "Itself")
         boards += BoardReference("board-1", "Weekly board")
-        whenCommand(ClaimView, caller = reserved(user(BOB), SHARED), scope = SHARED) {
+        whenCommand(ClaimView, target = TargetScope.of(TENANT, SHARED), caller = reserved(user(BOB), SHARED)) {
             expectRejected(ViewStoreRejections.REFERENCED_BY_SHARED_DASHBOARD) {
                 message.assert().contains("Weekly board").contains("board-1").doesNotContain("Itself")
                 extensions.assert().isEqualTo(
@@ -250,7 +249,7 @@ class ViewSpec {
             expectState { audience.assert().isEqualTo(ViewAudience.SHARED) }
         }
         boards.removeAt(1)
-        whenCommand(ClaimView, caller = reserved(user(BOB), SHARED), scope = SHARED) {
+        whenCommand(ClaimView, target = TargetScope.of(TENANT, SHARED), caller = reserved(user(BOB), SHARED)) {
             expectEvents(ViewClaimed(BOB))
         }
     }
@@ -260,16 +259,17 @@ class ViewSpec {
         ViewStoreContext.SYSTEM_TENANT_ID,
         caller = system(nobody()),
     ) {
+        val systemTarget = TargetScope.of(ViewStoreContext.SYSTEM_TENANT_ID, SYSTEM)
         // Every command names the tenant `(platform)` through its reserved scope, as the server's requests do.
-        created(ViewStoreContext.SYSTEM_OWNER_ID, caller = system(nobody()), scope = SYSTEM)
-        whenCommand(SaveView(dashboardConfig("v1")), scope = SYSTEM) {
+        created(ViewStoreContext.SYSTEM_OWNER_ID, caller = system(nobody()), target = systemTarget)
+        whenCommand(SaveView(dashboardConfig("v1")), target = systemTarget) {
             expectEventTypes(ViewSaved::class)
             expectState { audience.assert().isEqualTo(ViewAudience.SYSTEM) }
         }
-        whenCommand(ShareView, scope = SYSTEM) {
+        whenCommand(ShareView, target = systemTarget) {
             expectRejected(ViewStoreRejections.SYSTEM_VIEW_READ_ONLY)
         }
-        whenCommand(ClaimView, caller = system(user(BOB)), scope = SYSTEM) {
+        whenCommand(ClaimView, target = systemTarget, caller = system(user(BOB))) {
             expectRejected(ViewStoreRejections.SYSTEM_VIEW_READ_ONLY)
         }
         // A caller of another tenant naming the system view, in the platform tenant, is refused by the gateway as
@@ -278,13 +278,13 @@ class ViewSpec {
         assertThrownBy<IllegalArgumentException> {
             whenCommand(SaveView(recordConfig()), caller = user(ALICE)) { }
         }.hasMessageContaining(FrameworkCodes.COMMAND_MALFORMED)
-        whenCommand(DeleteAggregate(), caller = system(nobody(app = OTHER_APP)), scope = SYSTEM) {
+        whenCommand(DeleteAggregate(), target = systemTarget, caller = system(nobody(app = OTHER_APP))) {
             expectRejected(ViewStoreRejections.NOT_FOUND)
         }
-        whenCommand(DeleteAggregate(), caller = system(nobody(app = null)), scope = SYSTEM) {
+        whenCommand(DeleteAggregate(), target = systemTarget, caller = system(nobody(app = null))) {
             expectRejected(ViewStoreRejections.APP_REQUIRED)
         }
-        whenCommand(DeleteAggregate(), scope = SYSTEM) {
+        whenCommand(DeleteAggregate(), target = systemTarget) {
             expectEvents(AggregateDeleted())
         }
     }

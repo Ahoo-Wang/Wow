@@ -37,7 +37,11 @@ import { validateTop } from './validateTop.js';
 import { validateSortAndColumns } from './validateSort.js';
 import { validateLimits } from './validateLimits.js';
 
-/** Options of `validateAnalysis`: the limits to hold the config to. */
+/**
+ * Options of `validateAnalysis`: the limits to hold the config to.
+ *
+ * @experimental
+ */
 export interface ValidateAnalysisOptions {
   limits?: Partial<RuntimeLimits>;
 }
@@ -54,6 +58,8 @@ export interface ValidateAnalysisOptions {
  * aliases, the element domain, groups, metrics, having, the per-group top
  * N, sort with columns,
  * and the declared limits.
+ *
+ * @experimental
  */
 export function validateAnalysis(
   definition: DataViewDefinition,

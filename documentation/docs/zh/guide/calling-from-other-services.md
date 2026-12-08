@@ -32,16 +32,16 @@ import me.ahoo.wow.client.WowClient
 import java.net.URI
 
 // In user mode, through the gateway, as the end user whose credential it forwards.
-val asUser = WowClient.builder()
-    .endpoints(EndpointResolver.of(mapOf("eshop-catalog" to URI.create("https://gateway.internal"))))
-    .user(credential)
-    .build()
+val asUser = WowClient.user(
+    credential,
+    EndpointResolver.of(mapOf("eshop-catalog" to URI.create("https://gateway.internal"))),
+)
 
 // In service mode, at the internal port, as the service it names.
-val asService = WowClient.builder()
-    .endpoints(EndpointResolver.of(emptyMap(), mapOf("eshop-catalog" to URI.create("http://catalog.internal:9092"))))
-    .service("storefront-app")
-    .build()
+val asService = WowClient.service(
+    "storefront-app",
+    EndpointResolver.of(emptyMap(), mapOf("eshop-catalog" to URI.create("http://catalog.internal:9092"))),
+)
 ```
 
 `client.commands` 与 Wow 服务里的 `CommandClient` 是同一个，`client.queries` 与 `QueryApi` 是同一个。service 模式下，名字放在每个请求的 `Wow-Service` 请求头里，被调用的服务可以列出这个名字能调用什么（`wow.callers.<service>`）。
@@ -76,7 +76,7 @@ curl -X POST https://gateway.example.com/bank/account/alice/deposit \
   -d '{"amount": 100}'
 ```
 
-丢失答复的客户端用同一个 `Wow-Request-Id` 再次发送命令。换一个新 ID 就成了另一条命令，会再执行一次。全部请求头见 [HTTP API](../reference/http#request-headers)；`WowClient` 会自己发送这些请求头。
+丢失答复的客户端用同一个 `Wow-Request-Id` 再次发送命令。换一个新 ID 就成了另一条命令，会再执行一次。请求 ID 标识的是这次请求：修改后的命令请使用新的 ID 发送，因为同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答（不比较命令体）。全部请求头见 [HTTP API](../reference/http#request-headers)；`WowClient` 会自己发送这些请求头。
 
 ## 读取答复 {#read-the-answer}
 

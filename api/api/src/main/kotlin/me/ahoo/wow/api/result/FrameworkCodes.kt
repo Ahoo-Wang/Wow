@@ -53,6 +53,7 @@ object FrameworkCodes {
     const val COMMAND_BUSY: String = "wow.command.busy"
     const val COMMAND_UNKNOWN: String = "wow.command.unknown"
     const val COMMAND_FAILED: String = "wow.command.failed"
+    const val COMMAND_DECIDE_TIMEOUT: String = "wow.command.decide-timeout"
     const val COMMAND_REFUSED: String = "wow.command.refused"
     const val COMMAND_UNDECLARED_EVENT: String = "wow.command.undeclared-event"
     const val NODE_CLOSING: String = "wow.node.closing"
@@ -115,6 +116,7 @@ object FrameworkCodes {
         COMMAND_BUSY,
         COMMAND_UNKNOWN,
         COMMAND_FAILED,
+        COMMAND_DECIDE_TIMEOUT,
         COMMAND_REFUSED,
         COMMAND_UNDECLARED_EVENT,
         NODE_CLOSING,

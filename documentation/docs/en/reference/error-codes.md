@@ -7,7 +7,7 @@ description: "The framework's error codes with their HTTP statuses, and the code
 
 # Error Codes
 
-Every code the framework answers a request with, as `code` of the `application/problem+json` body and in a command's result, generated from [`FrameworkErrors`](https://github.com/Ahoo-Wang/Wow/blob/main/api/manifest/src/main/kotlin/me/ahoo/wow/manifest/FrameworkErrors.kt). A domain rejection's code is the domain's own; it is answered with 422 unless the host sets another status for it (`wow.http.errors.[<code>].status`). With `If-Match`, `wow.aggregate.version-mismatch` is answered with 412. Every problem carries what a retry may do as its `retry` member: `none`, a retry fails alike; `same-request`, send it again with the same `Wow-Request-Id`; `new-request`, send it again as it is; with `Retry-After` whenever a retry may get past it. A domain's code is `none`.
+Every code the framework answers a request with, as `code` of the `application/problem+json` body and in a command's result, generated from [`FrameworkErrors`](https://github.com/Ahoo-Wang/Wow/blob/main/api/manifest/src/main/kotlin/me/ahoo/wow/manifest/FrameworkErrors.kt). A domain rejection's code is the domain's own; it is answered with 422 unless the host sets another status for it (`wow.http.errors.[<code>].status`). With `If-Match`, `wow.aggregate.version-mismatch` is answered with 412. Every problem carries what a retry may do as its `retry` member: `none`, a retry fails alike; `same-request`, send it again with the same `Wow-Request-Id`; `new-request`, send it again as it is; with `Retry-After` whenever a retry may get past it. A domain's code is `none`. The set of codes is open: a later release may add one, so a client accepts a code it does not know and acts on the problem's `retry` member.
 
 ## Framework codes
 
@@ -33,6 +33,7 @@ Every code the framework answers a request with, as `code` of the `application/p
 | `wow.command.busy` | 429 | `same-request` | Command busy | The command was not taken: its aggregate has too many commands waiting, or the node too many in flight; retry later. |
 | `wow.command.unknown` | 503 | `same-request` | Command outcome unknown | Whether the command committed is unknown; retrying with the same request id is safe. |
 | `wow.command.failed` | 500 | `none` | Command failed | The command's handling failed with an unexpected error; it committed nothing, and a retry fails alike. |
+| `wow.command.decide-timeout` | 504 | `same-request` | Decision timed out | The command's decision did not finish in time (its bound, a store's or a query's time limit, or a call it bounded), so it committed nothing; retrying with the same request id is safe, though what the decision did outside the log may have been done. |
 | `wow.command.refused` | 409 | `none` | Command refused | The aggregate's current state refuses the command (a check of its decide function); the message says why. |
 | `wow.command.undeclared-event` | 500 | `none` | Undeclared event | The command's handling produced an event its decide function or after hooks do not declare, a rejection's events held to the same declaration: a bug in the model, which the message names; it committed nothing. |
 | `wow.node.closing` | 503 | `same-request` | Node closing | The node is shutting down; retry on another node. |

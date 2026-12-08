@@ -12,7 +12,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WowHeaders, WowProblemError } from '../src/index.js';
+import { requestIdOf, WowHeaders, WowProblemError } from '../src/index.js';
 import { ServiceRoutes } from '../src/routes.js';
 import {
   BASE_URL,
@@ -57,9 +57,8 @@ describe('ServiceRoutes', () => {
       {
         path: { day: 'mon day' },
         query: { limit: 3, open: true, skip: undefined },
-        requestId: 'r-1',
       },
-      { scope: { ownerId: 'bob' } },
+      { scope: { ownerId: 'bob' }, requestId: 'r-1' },
     );
     expect(answer).toEqual({ total: 3 });
     expect(requests[0].method).toBe('GET');
@@ -198,5 +197,140 @@ describe('ServiceRoutes', () => {
       `${BASE_URL}/wow/manifest`,
       `${BASE_URL}/shop/summaries/2`,
     ]);
+  });
+
+  it('generates a UUIDv7 request id when omitted, remembers it on failures, and retries same-request with it', async () => {
+    const UUID =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    let attempt = 0;
+    const { requests } = stubFetch(() => {
+      attempt += 1;
+      if (attempt === 1) {
+        return new Response(
+          JSON.stringify({
+            type: 'urn:wow:error:wow.storage.unavailable',
+            title: 'Storage unavailable',
+            status: 503,
+            code: 'wow.storage.unavailable',
+            retry: 'same-request',
+          }),
+          {
+            status: 503,
+            headers: { 'Content-Type': 'application/problem+json' },
+          },
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+    const routes = new ServiceRoutes(client(), { manifest: MANIFEST });
+    const first = await routes
+      .call('shop', 'addNote', { body: { text: 'retry me' } })
+      .catch((error: unknown) => error);
+    expect(first).toBeInstanceOf(WowProblemError);
+    const problem = first as WowProblemError;
+    expect(problem.retry).toBe('same-request');
+    const id = problem.requestId;
+    expect(id).toMatch(UUID);
+    expect(requestIdOf(problem)).toBe(id);
+    expect(requests[0].headers.get(WowHeaders.REQUEST_ID)).toBe(id);
+
+    // Retrying with the id read from the error sends the exact same Wow-Request-Id.
+    await expect(
+      routes.call(
+        'shop',
+        'addNote',
+        { body: { text: 'retry me' } },
+        { requestId: id },
+      ),
+    ).resolves.toBeUndefined();
+    expect(requests[1].headers.get(WowHeaders.REQUEST_ID)).toBe(id);
+  });
+
+  it.each([
+    [
+      'bare 503 proxy error',
+      () => new Response('upstream down', { status: 503 }),
+      'same-request',
+    ],
+    [
+      'network failure',
+      () => Promise.reject(new TypeError('Failed to fetch')),
+      undefined,
+    ],
+    [
+      'malformed 200 JSON body',
+      () =>
+        new Response('not json', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      undefined,
+    ],
+  ])(
+    'remembers the generated request id on %s',
+    async (_label, respond, expectedRetry) => {
+      const UUID =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+      const { requests } = stubFetch(() => respond());
+      const routes = new ServiceRoutes(client(), { manifest: MANIFEST });
+      const failed = await routes
+        .call('shop', 'summary', { path: { day: 'mon' } })
+        .catch((error: unknown) => error);
+      const sentId = requests[0].headers.get(WowHeaders.REQUEST_ID);
+      expect(sentId).toMatch(UUID);
+      expect(requestIdOf(failed)).toBe(sentId);
+      if (expectedRetry !== undefined) {
+        expect(failed).toBeInstanceOf(WowProblemError);
+        expect((failed as WowProblemError).requestId).toBe(sentId);
+        expect((failed as WowProblemError).retry).toBe(expectedRetry);
+      }
+    },
+  );
+
+  it('refuses Wow-Request-Id in headers, and remembers requestId on pre-send and shared Manifest errors', async () => {
+    let answer!: (response: Response) => void;
+    const { requests } = stubFetch(
+      () => new Promise<Response>(resolve => (answer = resolve)),
+    );
+    const known = new ServiceRoutes(client(), { manifest: MANIFEST });
+    const badHeader = await known
+      .call(
+        'shop',
+        'summary',
+        { path: { day: 'mon' } },
+        { requestId: 'r-hdr', headers: { 'wow-request-id': 'other' } },
+      )
+      .catch((error: unknown) => error);
+    expect(badHeader).toBeInstanceOf(TypeError);
+    expect(String(badHeader)).toContain('requestId');
+    expect(requestIdOf(badHeader)).toBe('r-hdr');
+    const missingRoute = await known
+      .call('shop', 'gone', {}, { requestId: 'r-missing' })
+      .catch((error: unknown) => error);
+    expect(requestIdOf(missingRoute)).toBe('r-missing');
+    expect(requests).toHaveLength(0);
+
+    // Concurrent calls waiting on one failed Manifest fetch each get their own error carrying their own requestId.
+    const dynamic = new ServiceRoutes(client());
+    const pending = [
+      dynamic.call(
+        'shop',
+        'summary',
+        { path: { day: 'mon' } },
+        { requestId: 'r-a' },
+      ),
+      dynamic.call(
+        'shop',
+        'summary',
+        { path: { day: 'tue' } },
+        { requestId: 'r-b' },
+      ),
+    ].map(call => call.catch((error: unknown) => error));
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    answer(jsonResponse({ status: 503 }, 503));
+    const [errA, errB] = (await Promise.all(pending)) as WowProblemError[];
+    expect(errA).not.toBe(errB);
+    expect([requestIdOf(errA), requestIdOf(errB)]).toEqual(['r-a', 'r-b']);
+    expect([errA.requestId, errB.requestId]).toEqual(['r-a', 'r-b']);
   });
 });

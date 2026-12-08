@@ -14,7 +14,7 @@
 package me.ahoo.wow.runtime.wait
 
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.spi.log.EventStreamRecord
 
@@ -25,7 +25,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
  * The subscription runtime is one implementation, for the subscriptions of its own service; a Manifest-backed one
  * will answer for other contexts too.
  */
-@WowSpi
+@InternalWowApi
 interface SubscriptionDirectory {
     /** The kind of [subscription] in [context], or null when it is not known. */
     fun kindOf(context: String, subscription: String): FunctionKind?
@@ -54,6 +54,7 @@ interface SubscriptionDirectory {
      */
     suspend fun hasHandled(subscription: String, stream: EventStreamRecord): Boolean
 
+    @InternalWowApi
     companion object {
         /** Knows no subscription. */
         val NONE: SubscriptionDirectory = object : SubscriptionDirectory {

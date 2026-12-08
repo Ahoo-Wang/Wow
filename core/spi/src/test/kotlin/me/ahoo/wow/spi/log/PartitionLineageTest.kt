@@ -13,10 +13,6 @@
 
 package me.ahoo.wow.spi.log
 
-import io.mockk.coEvery
-import io.mockk.every
-import io.mockk.mockk
-import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -50,15 +46,5 @@ class PartitionLineageTest {
         assertThrows<IllegalArgumentException> { PartitionLineage.of(-1, 1) }
         assertThrows<IllegalArgumentException> { PartitionLineage.of(0, -1) }
         assertThrows<IllegalArgumentException> { PartitionLineage.of(null, 1) }
-    }
-
-    @Test
-    fun `a log that stores no lineage answers root for each of its partitions`(): Unit = runBlocking {
-        val log = mockk<EventLog>()
-        every { log.partitions } returns 4
-        coEvery { log.lineage(any()) } coAnswers { callOriginal() }
-        (0 until 4).forEach { log.lineage(it).assert().isEqualTo(PartitionLineage.ROOT) }
-        assertThrows<IllegalArgumentException> { log.lineage(4) }
-        assertThrows<IllegalArgumentException> { log.lineage(-1) }
     }
 }

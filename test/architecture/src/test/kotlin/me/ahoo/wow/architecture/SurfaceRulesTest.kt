@@ -88,6 +88,31 @@ class SurfaceRulesTest {
     fun `an SPI value should be built with of, and every SPI type should say what it is`() {
         SurfaceRules.spiPublicConstructors(repositoryRoot).assert().isEmpty()
         SurfaceRules.unmarkedDeclarations(repositoryRoot).assert().isEmpty()
+        SurfaceRules.doublyMarkedDeclarations(repositoryRoot).assert().isEmpty()
+    }
+
+    @Test
+    fun `doubly marked rule should catch @InternalWowApi alongside @ExperimentalWowApi or @WowSpi`(
+        @TempDir root: File
+    ) {
+        val http = ArchitectureRules.HTTP
+        File(root, "${http.dir}/src/main/kotlin/me/ahoo/wow/http").mkdirs()
+        File(root, "${http.dir}/src/main/kotlin/me/ahoo/wow/http/Routes.kt").writeText(
+            """
+            package me.ahoo.wow.http
+
+            @ExperimentalWowApi
+            @InternalWowApi
+            fun hiddenExperimental() = Unit
+
+            @WowSpi
+            class PublicWithInternalCtor @InternalWowApi constructor(val x: Int)
+            """.trimIndent(),
+        )
+        SurfaceRules.doublyMarkedDeclarations(root).assert()
+            .containsExactly(
+                "${http.dir}/src/main/kotlin/me/ahoo/wow/http/Routes.kt:5: fun hiddenExperimental() = Unit"
+            )
     }
 
     @Test
@@ -173,6 +198,30 @@ class SurfaceRulesTest {
             "api/api/api/api.api: me/ahoo/wow/api/Record: public static synthetic fun copy${'$'}default " +
                 "(Lme/ahoo/wow/api/Record;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/api/Record;",
             "stale exception: ${exceptions.first()}",
+        )
+    }
+
+    @Test
+    fun `the test DSL's ABI should name no SPI type`() {
+        SurfaceRules.testDslSpiReferences(repositoryRoot).assert().isEmpty()
+    }
+
+    @Test
+    fun `test DSL SPI rule should catch any SPI type in a public signature`(@TempDir root: File) {
+        val dsl = ArchitectureRules.TEST_DSL
+        File(root, "${dsl.dir}/api").mkdirs()
+        File(root, "${dsl.dir}/api/${dsl.name}.api").writeText(
+            """
+            public final class me/ahoo/wow/test/AggregateSpec {
+            	public final fun givenRecords ([Lme/ahoo/wow/spi/log/EventRecord;)V
+            	public static synthetic fun givenRecords${'$'}default (Lme/ahoo/wow/test/AggregateSpec;[Lme/ahoo/wow/spi/log/EventRecord;ILjava/lang/Object;)V
+            	public final fun timer (Ljava/lang/String;)Lme/ahoo/wow/spi/timer/Timer;
+            }
+            """.trimIndent(),
+        )
+        SurfaceRules.testDslSpiReferences(root).assert().containsExactly(
+            "${dsl.dir}/api/${dsl.name}.api: me/ahoo/wow/test/AggregateSpec: me/ahoo/wow/spi/log/EventRecord",
+            "${dsl.dir}/api/${dsl.name}.api: me/ahoo/wow/test/AggregateSpec: me/ahoo/wow/spi/timer/Timer",
         )
     }
 

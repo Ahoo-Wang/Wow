@@ -66,18 +66,12 @@ class NamedCommandTest {
         ),
         described: Set<String> = setOf("mail")
     ) =
-        WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-            .apply {
-                when (mode) {
-                    is ClientMode.Service -> service(checkNotNull(mode.service))
-                    is ClientMode.User -> user(mode.credential)
-                }
-            }
-            .contracts(contractOf(BOX, HttpCommandClientTest.DeliverItems::class.java))
-            .manifestPeers(described)
-            .build()
-            .commands
+        WowClient.open(
+            mode,
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+            WowClientOptions(manifestPeers = described),
+            contracts = contractOf(BOX, HttpCommandClientTest.DeliverItems::class.java),
+        ).commands
 
     private fun deliver(items: String = "mug") =
         NamedCommand("mail.box.DeliverItems", WowJson.mapper.readTree("""{"items":["$items"]}"""))
@@ -250,12 +244,12 @@ class NamedCommandTest {
     @Test
     fun `the Manifest of a peer described by it should be read as the caller and kept`(): Unit = runBlocking {
         peer.reply(Reply.json(ManifestTree.write(MANIFEST)))
-        val client = WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-            .service(SERVICE)
-            .contracts(contractOf(BOX, HttpCommandClientTest.DeliverItems::class.java))
-            .manifestPeers(setOf("mail"))
-            .build()
+        val client = WowClient.openService(
+            SERVICE,
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+            WowClientOptions(manifestPeers = setOf("mail")),
+            contracts = contractOf(BOX, HttpCommandClientTest.DeliverItems::class.java),
+        )
         client.manifestOf("mail", alice).assert().isEqualTo(MANIFEST)
         client.manifestOf("mail", alice).assert().isEqualTo(MANIFEST)
         peer.taken.single().path.assert().isEqualTo("/wow/manifest")
@@ -266,15 +260,15 @@ class NamedCommandTest {
             .hasMessageContaining("not described by its Manifest")
         // In user mode, from the public port with the forwarded credential: no root is asserted.
         peer.reply(Reply.json(ManifestTree.write(MANIFEST)))
-        val user = WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-            .user(UserCredential.FORWARDED)
-            .manifestPeers(setOf("mail"))
-            .build()
+        val user = WowClient.user(
+            UserCredential.FORWARDED,
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+            WowClientOptions(manifestPeers = setOf("mail")),
+        )
         withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer alice"))) { user.manifestOf("mail", alice) }
             .assert().isEqualTo(MANIFEST)
         peer.taken.last().headers.containsKey(WowHeaders.CALL).assert().isFalse()
-        val plain = WowClient.builder().endpoints(EndpointResolver.NONE).service("console").build()
+        val plain = WowClient.service("console", EndpointResolver.NONE)
         assertThrownBy<Misuse.Argument> { runBlocking { plain.manifestOf("mail", alice) } }
             .hasMessageContaining("not described by its Manifest")
     }

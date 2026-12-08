@@ -68,10 +68,13 @@ A wait follows sagas across services: after a saga's `handled` hop, the next hop
 Give every command a `Wow-Request-Id`. A retry with the same id is answered as already done, with `duplicate: true` and the original version, and is never decided twice. So:
 
 - `504 wow.wait.timeout`: the command **may have committed**. Retry with the same request id. Wow's Kotlin client leaves this retry to its caller, since only the caller knows whether to wait longer; it sends the 503s and the 429 below again by itself.
+- `504 wow.command.decide-timeout`: the command's decision did not finish in time, and the command **committed nothing**. Retry with the same request id; Wow's Kotlin client leaves it to its caller, as a decision that hangs would hang again.
 - `503 wow.command.unknown`, `wow.storage.unavailable`, `wow.node.closing`: retry with the same request id.
 - `429 wow.command.busy`: retry after `Retry-After`.
 - A gateway's own 502 or 504, a body that is no Wow problem (an ingress's or a load balancer's page): the gateway does not say whether the node behind it took the command, so its outcome is unknown. Sending it again with the same `Wow-Request-Id` is safe, and answers a command that did commit as the duplicate it is. Wow's clients leave this retry to their caller, as for `wow.wait.timeout`.
 - A rejection (`4xx` with a domain code): do not retry; the same request is rejected again.
+
+A request id identifies the request: send a changed command under a new id. The server recognises a reused request id by its command type alone and does not compare the command body, so a retry of the same command type under the same id is answered with the first outcome whatever its body; a different command type under the same id is refused (`409 wow.command.request-id-reused`).
 
 A creating command sent without an id gets one; a retry with the same request id gets the same one.
 

@@ -29,49 +29,28 @@
   "engines": {
     "node": ">=22.12.0"
   },
-  "main": "./dist/index.cjs",
   "module": "./dist/index.es.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "import": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.es.js"
-      },
-      "require": {
-        "types": "./dist/index.d.cts",
-        "default": "./dist/index.cjs"
-      }
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.es.js",
+      "default": "./dist/index.es.js"
     },
     "./dsl": {
-      "import": {
-        "types": "./dist/dsl.d.ts",
-        "default": "./dist/dsl.es.js"
-      },
-      "require": {
-        "types": "./dist/dsl.d.cts",
-        "default": "./dist/dsl.cjs"
-      }
+      "types": "./dist/dsl.d.ts",
+      "import": "./dist/dsl.es.js",
+      "default": "./dist/dsl.es.js"
     },
     "./testing": {
-      "import": {
-        "types": "./dist/testing.d.ts",
-        "default": "./dist/testing.es.js"
-      },
-      "require": {
-        "types": "./dist/testing.d.cts",
-        "default": "./dist/testing.cjs"
-      }
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.es.js",
+      "default": "./dist/testing.es.js"
     },
     "./routes": {
-      "import": {
-        "types": "./dist/routes.d.ts",
-        "default": "./dist/routes.es.js"
-      },
-      "require": {
-        "types": "./dist/routes.d.cts",
-        "default": "./dist/routes.cjs"
-      }
+      "types": "./dist/routes.d.ts",
+      "import": "./dist/routes.es.js",
+      "default": "./dist/routes.es.js"
     },
     "./package.json": "./package.json"
   },

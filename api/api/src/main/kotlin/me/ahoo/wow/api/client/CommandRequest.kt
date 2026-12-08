@@ -137,7 +137,7 @@ class CommandRequest<C : Any> @InternalWowApi constructor(
         fun timeout(timeout: Duration?): Builder<C> = apply { this.timeout = timeout }
 
         /** [timeout] as a [java.time.Duration], for Java callers. */
-        fun timeout(timeout: java.time.Duration?): Builder<C> = apply { this.timeout = timeout?.toKotlinDuration() }
+        fun timeout(timeout: java.time.Duration): Builder<C> = apply { this.timeout = timeout.toKotlinDuration() }
 
         fun requestId(requestId: String?): Builder<C> = apply { this.requestId = requestId }
 

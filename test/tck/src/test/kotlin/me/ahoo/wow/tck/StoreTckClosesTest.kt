@@ -37,8 +37,11 @@ import java.util.concurrent.atomic.AtomicInteger
 class StoreTckClosesTest {
     private class CountingStore(config: StoreConfig, private val closes: AtomicInteger) : Store(config) {
         override val location: Any = "nowhere"
+        override val durable: Boolean = false
         override val holdsLogs: Boolean = false
         override val holdsSnapshots: Boolean = false
+
+        override suspend fun probe() = Unit
 
         private fun refused(): Nothing = throw UnsupportedOperationException("The store $name holds nothing.")
 

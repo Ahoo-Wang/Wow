@@ -179,7 +179,7 @@ for (;;) {
 
 没有成功的调用会 reject，按结果的状态区分，与 Kotlin 的 `CommandClient` 一致：
 
-- 被拒绝的命令，无论是聚合拒绝的（领域的错误码），还是在准入时拒绝的（未知的命令、无效的命令、授权方禁止的调用方），以 `CommandRejectedError` reject：它的 `code`、它的 `result`（尚未决定聚合 ID 时 `ref.id` 为 `null`），以及服务回答了 problem 时的 `problem`。用同一个请求 ID 再次发送，仍会被拒绝。
+- 被拒绝的命令，无论是聚合拒绝的（领域的错误码），还是在准入时拒绝的（未知的命令、无效的命令、授权方禁止的调用方），以 `CommandRejectedError` reject：它的 `code`、它的 `error`（`ErrorInfo`）、它的 `violations`、它的 `result`（尚未决定聚合 ID 时 `ref.id` 为 `null`），以及服务回答了 problem 时的 `problem`。用同一个请求 ID 再次发送，仍会被拒绝。
 - 其他情况以 `WowProblemError` reject：在准入之前被拒绝的请求（无法解析的请求体、边缘拒绝的调用方）、技术性故障（繁忙或正在关闭的节点、宕掉的存储、用完时间的等待）、失败的结果。它带着 RFC 9457 problem、它的 `status`、Wow `code`、`violations`，服务发送了结果时的 `result`，以及 `retry`。
 
 领域的拒绝与生成的契约中的 `<Context>Contract.<Aggregate>.Errors` 比较，框架的拒绝与 `FrameworkErrorCodes` 比较：
@@ -203,10 +203,10 @@ try {
   if (error instanceof CommandRejectedError) {
     switch (error.code) {
       case EshopOrderingContract.Order.Errors.WRONG_AMOUNT:
-        console.warn(error.result.error?.message);
+        console.warn(error.error.message);
         break;
       case FrameworkErrorCodes.COMMAND_INVALID:
-        for (const violation of error.result.error?.violations ?? [])
+        for (const violation of error.violations)
           console.warn(violation.path, violation.message);
         break;
       default:
@@ -220,7 +220,7 @@ try {
 
 命令的整个应答都有界：以它的计划声明的等待再加 5 秒为界，与 Kotlin 客户端一样。没有计划的命令（既无 `wait` 也无 `timeout`）不声明等待，等待服务的默认时长（`wow.wait.default-timeout`），客户端并不知道这个时长，所以以客户端选项的 `defaultWaitMs` 再加同样的 5 秒为界：没有给出时是一分钟，即服务默认等待的最大值，除非服务调大了 `wow.wait.max-timeout`。服务默认等待更久的部署，在构建客户端的选项里设置 `defaultWaitMs`（`new OrderCommandClient({ fetcher, defaultWaitMs: 120_000 })`），或者让每条命令声明它的等待。服务在等待结束时应答 `wow.wait.timeout`，所以到那时仍未应答的节点不会再应答：请求被中止、连接关闭，调用以 `wow.command.unknown` reject。`wait` 或 `send` 的应答在开始之后丢失或无法读取时也是如此。中止请求自己的 `signal` 时，以中止的原因 reject，`requestIdOf` 同样能读出请求 ID。
 
-`WowProblemError` 的 `retry` 说明重试能做什么，由错误目录按它的代码声明：`none`，重试同样失败；`same-request`，以同一个请求 ID 再发；`new-request`，原样再发。客户端不认识的 `retry` 值（更新的服务写出的）按不存在读取：取错误目录为该代码声明的值，与 Kotlin 客户端一样。`retryAfterMs` 说明要先等多久（`Retry-After`，秒数或 HTTP 日期；其他写法按不存在读取，于是采用错误目录的等待）。每条命令都带着一个请求 ID（`Wow-Request-Id`）：选项中给出的，或者客户端生成的 UUIDv7（`newRequestId`，按生成时的毫秒排序，与 Kotlin 客户端一致），两种错误的 `requestId` 都会把它交回来。用同一个 ID 重试，会被当作第一次提交的重复请求来回答，绝不会执行两次，所以用它重试 `wow.command.unknown` 和 `wow.wait.timeout`。重试可能来自别处时（例如页面重新加载），从一开始就传入 `requestId`：
+`WowProblemError` 的 `retry` 说明重试能做什么，由错误目录按它的代码声明：`none`，重试同样失败；`same-request`，以同一个请求 ID 再发；`new-request`，原样再发。客户端不认识的 `retry` 值（更新的服务写出的）按不存在读取：取错误目录为该代码声明的值，与 Kotlin 客户端一样。`retryAfterMs` 说明要先等多久（`Retry-After`，秒数或 HTTP 日期；其他写法按不存在读取，于是采用错误目录的等待）。每条命令都带着一个请求 ID（`Wow-Request-Id`）：选项中给出的，或者客户端生成的 UUIDv7（`newRequestId`，按生成时的毫秒排序，与 Kotlin 客户端一致），两种错误的 `requestId` 都会把它交回来。用同一个 ID 重试，会被当作第一次提交的重复请求来回答，绝不会执行两次，所以用它重试 `wow.command.unknown` 和 `wow.wait.timeout`。请求 ID 标识的是这次请求：修改后的命令请使用新的 ID 发送，因为服务只按命令类型识别复用的 ID、不比较命令体（同一命令类型沿用同一 ID 重试时，无论命令体是什么，都以第一次的结果回答）。重试可能来自别处时（例如页面重新加载），从一开始就传入 `requestId`：
 
 <!-- typecheck-context
 import { OrderCommandClient } from './generated/ordering/index.js';

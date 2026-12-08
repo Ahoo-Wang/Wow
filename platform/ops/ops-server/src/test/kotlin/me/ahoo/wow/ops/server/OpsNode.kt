@@ -105,10 +105,10 @@ class OpsNode(val server: WowServer) : AutoCloseable {
     val topics: InMemoryTopics = server.bean<InMemoryTopics>()
     private val ledger = LedgerSimulator(server.bean<Manifest>(), topics)
     private val peer = lazy {
-        WowClient.builder()
-            .endpoints(EndpointResolver.of(emptyMap(), mapOf(OpsContext.NAME to server.internal.base)))
-            .service(PEER_SERVICE)
-            .build()
+        WowClient.service(
+            PEER_SERVICE,
+            EndpointResolver.of(emptyMap(), mapOf(OpsContext.NAME to server.internal.base)),
+        )
     }
 
     fun post(path: String, body: String, who: Who): Answer = server.http.post(path, body, who.headers)

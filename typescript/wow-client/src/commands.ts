@@ -20,10 +20,12 @@ import {
 } from './answerBound.js';
 import {
   type Answer,
+  newRequestId,
   pathSegment,
   type RequestOptions,
   send,
   type TargetScope,
+  withRequestId,
   type WowClientOptions,
   WowHeaders,
 } from './http.js';
@@ -43,7 +45,6 @@ import {
 import {
   CommandRejectedError,
   FrameworkErrorCodes,
-  rememberRequestId,
   WowProblemError,
 } from './problem.js';
 import {
@@ -190,66 +191,6 @@ export interface TransferOwner {
 /** The body of `wow.lifecycle.TransferSpace`. */
 export interface TransferSpace {
   readonly spaceId: string;
-}
-
-/**
- * A new request id (`Wow-Request-Id`): a UUIDv7 (RFC 9562), the Unix
- * milliseconds it was made in, then random bits. The client generates one
- * for a command sent without; generate it first to retry with it however the
- * request fails.
- *
- * The time comes first so that ids sort by when they were made, as the
- * Kotlin client's do: the service keeps a unique index on the request id,
- * and ids that arrive in order insert at its end rather than at a random
- * page. Ids made within one millisecond share its prefix and order among
- * themselves at random, which keeps them on the same page without a counter
- * shared across calls.
- *
- * The random bits come from `crypto.getRandomValues`, which a page served
- * over plain HTTP has too (it lacks only `randomUUID`), else from
- * `Math.random`.
- */
-export function newRequestId(): string {
-  const bytes = new Uint8Array(16);
-  const crypto = globalThis.crypto;
-  if (typeof crypto?.getRandomValues === 'function') {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let index = 0; index < bytes.length; index++) {
-      bytes[index] = Math.floor(Math.random() * 256);
-    }
-  }
-  // The 48-bit timestamp, big-endian, in the first six bytes.
-  let time = Date.now();
-  for (let index = 5; index >= 0; index--) {
-    bytes[index] = time % 256;
-    time = Math.floor(time / 256);
-  }
-  bytes[6] = (bytes[6] & 0x0f) | 0x70;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0'));
-  return [
-    hex.slice(0, 4),
-    hex.slice(4, 6),
-    hex.slice(6, 8),
-    hex.slice(8, 10),
-    hex.slice(10, 16),
-  ]
-    .map(group => group.join(''))
-    .join('-');
-}
-
-/** Sends with the request id `requestId`, which a failure carries. */
-async function withRequestId<T>(
-  requestId: string,
-  sending: () => Promise<T>,
-): Promise<T> {
-  try {
-    return await sending();
-  } catch (error) {
-    rememberRequestId(error, requestId);
-    throw error;
-  }
 }
 
 /** The prefix of the system commands' names, the lifecycle commands' among them. */
@@ -512,7 +453,8 @@ export class CommandClient {
       } catch (error) {
         if (
           error instanceof WowProblemError &&
-          error.result?.status === CommandResultStatus.REJECTED
+          error.result?.status === CommandResultStatus.REJECTED &&
+          error.result.error != null
         ) {
           throw new CommandRejectedError(error.result, {
             problem: error.problem,
@@ -545,7 +487,7 @@ export class CommandClient {
           requestId,
         );
       }
-      return settled(result as CommandResult<R>);
+      return settled(result as CommandResult<R>, requestId);
     });
   }
 
@@ -657,8 +599,17 @@ export class CommandClient {
  * rejected result rejects with a {@link CommandRejectedError}, a status this
  * client does not know (a newer service's) with a {@link WowProblemError}.
  */
-function settled<R>(result: CommandResult<R>): CommandResult<R> {
+function settled<R>(
+  result: CommandResult<R>,
+  requestId: string,
+): CommandResult<R> {
   if (result.status === CommandResultStatus.REJECTED) {
+    if (result.error == null) {
+      throw unknownOutcome(
+        "The command's rejected answer has no error: whether it committed is unknown.",
+        requestId,
+      );
+    }
     throw new CommandRejectedError(result as RefusedResult);
   }
   if (!KNOWN_STATUSES.has(result.status)) {

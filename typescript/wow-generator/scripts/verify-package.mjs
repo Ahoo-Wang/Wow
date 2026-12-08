@@ -15,13 +15,15 @@
 //
 // Holds the built package to the public surface its source promises:
 //
-// 1. Every file `exports` and `bin` name exists and is not empty.
-// 2. The entry resolves, under both `import` and `require`, to the file it
-//    declares.
-// 3. The entry exports at run time, as ES module and as CommonJS, exactly the
-//    values `test/surface/root.txt` names. The list is written from the source
-//    by `test/publicSurface.test.ts`; this holds the bundle to it, so a build
-//    that drops or adds a binding fails here.
+// 1. Every file `exports` and `bin` name exists and is not empty, and `dist`
+//    ships no CommonJS build (`.cjs` or `.d.cts`).
+// 2. The entry resolves, under both `import` and `require` (via Node's
+//    `require(esm)`), to the same ES module file it declares.
+// 3. The entry exports at run time, under both `import` and `require`,
+//    exactly the values `test/surface/root.txt` names — and the same object
+//    references (one copy of the package). The list is written from the
+//    source by `test/publicSurface.test.ts`; this holds the bundle to it, so
+//    a build that drops or adds a binding fails here.
 // 4. The declarations reachable from the entry's import neither ts-morph nor
 //    `@ahoo-wang/fetcher-openapi`: the public types stay free of both.
 // 5. No declaration map ships: the package holds no `src`, so a map would send
@@ -58,10 +60,9 @@ const require = createRequire(new URL('package.json', packageRoot));
 const root = manifest.exports['.'];
 
 for (const path of [
-  root.import.types,
-  root.import.default,
-  root.require.types,
-  root.require.default,
+  root.types,
+  root.import,
+  root.default,
   ...new Set(Object.values(manifest.bin)),
 ])
   assert.ok(
@@ -72,14 +73,14 @@ for (const path of [
 const esm = import.meta.resolve(name);
 assert.equal(
   esm,
-  new URL(root.import.default, packageRoot).href,
+  new URL(root.import, packageRoot).href,
   `${name} does not resolve to its declared import target`,
 );
 const cjs = require.resolve(name);
 assert.equal(
   cjs,
-  new URL(root.require.default, packageRoot).pathname,
-  `${name} does not resolve to its declared require target`,
+  fileURLToPath(new URL(root.default, packageRoot)),
+  `${name} does not resolve under require to its declared ES module target`,
 );
 
 const values = readFileSync(
@@ -90,30 +91,43 @@ const values = readFileSync(
   .filter(line => line.startsWith('value '))
   .map(line => line.slice('value '.length).trim())
   .sort();
+const esmMod = await import(esm);
+const cjsMod = require(cjs);
 assert.deepEqual(
-  Object.keys(await import(esm)).sort(),
+  Object.keys(esmMod).sort(),
   values,
   `${name} (ES module) does not export the values test/surface/root.txt names`,
 );
 assert.deepEqual(
-  Object.keys(require(cjs)).sort(),
+  Object.keys(cjsMod).sort(),
   values,
-  `${name} (CommonJS) does not export the values test/surface/root.txt names`,
+  `${name} (CommonJS require) does not export the values test/surface/root.txt names`,
+);
+for (const key of values)
+  assert.ok(
+    Object.is(esmMod[key], cjsMod[key]),
+    `${name}.${key} resolved to two copies across import and require`,
+  );
+
+const allDist = readdirSync(new URL('dist/', packageRoot), {
+  recursive: true,
+}).map(String);
+assert.deepEqual(
+  allDist.filter(file => /\.(?:cjs|d\.cts)$/.test(file)),
+  [],
+  'dist holds CommonJS artifacts; package is ESM-only',
 );
 
-const declarationMaps = readdirSync(new URL('dist/', packageRoot), {
-  recursive: true,
-}).filter(file => /\.d\.c?ts\.map$/.test(String(file)));
+const declarationMaps = allDist.filter(file => /\.d\.c?ts\.map$/.test(file));
 assert.deepEqual(declarationMaps, [], 'dist holds declaration maps');
 
 // The public declarations are those reachable from the entry's: they must not
 // import ts-morph or the internal OpenAPI model, whose versions the package
-// would otherwise have to follow in its own public surface.
+// would otherwise have to follow in its own public surface, and every relative
+// specifier must end in `.js` for node16/nodenext resolution.
 const internalModules = new Set(['ts-morph', '@ahoo-wang/fetcher-openapi']);
 const reachable = new Set();
-const pending = [root.import.types, root.require.types].map(
-  path => new URL(path, packageRoot),
-);
+const pending = [new URL(root.types, packageRoot)];
 while (pending.length > 0) {
   const url = pending.pop();
   if (reachable.has(url.href)) continue;
@@ -127,14 +141,16 @@ while (pending.length > 0) {
       `${url.pathname} is reachable from the entry's declarations and imports ${specifier}`,
     );
     if (specifier.startsWith('.')) {
-      pending.push(new URL(specifier.replace(/\.(c?)js$/, '.d.$1ts'), url));
+      assert.ok(
+        specifier.endsWith('.js'),
+        `${url.pathname} has relative specifier ${specifier} without .js extension`,
+      );
+      pending.push(new URL(specifier.replace(/\.js$/, '.d.ts'), url));
     }
   }
 }
 
-const runtimeFiles = readdirSync(new URL('dist/', packageRoot), {
-  recursive: true,
-}).filter(file => /\.c?js$/.test(String(file)));
+const runtimeFiles = allDist.filter(file => /\.c?js$/.test(file));
 for (const file of runtimeFiles) {
   const text = readFileSync(new URL(`dist/${file}`, packageRoot), 'utf8');
   const loaded = [
@@ -187,5 +203,5 @@ try {
 }
 
 console.log(
-  `${name} resolves under import and require, exports at run time exactly the ${values.length} values test/surface/root.txt names, its ${reachable.size} public declaration files import neither ts-morph nor the OpenAPI model, its ${runtimeFiles.length} JavaScript files load no @ahoo-wang package, its ${distFiles.length} dist files hold no package.json metadata, the packed CLI prints ${manifest.version} for --version, and it ships no declaration map.`,
+  `${name} resolves to one ES module under import and require, exports at run time exactly the ${values.length} values test/surface/root.txt names, its ${reachable.size} public declaration files import neither ts-morph nor the OpenAPI model, its ${runtimeFiles.length} JavaScript files load no @ahoo-wang package, its ${distFiles.length} dist files hold no package.json metadata, the packed CLI prints ${manifest.version} for --version, and it ships no CommonJS artifact or declaration map.`,
 );

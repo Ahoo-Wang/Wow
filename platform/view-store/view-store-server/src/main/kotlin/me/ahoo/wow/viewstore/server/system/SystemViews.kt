@@ -45,7 +45,7 @@ object SystemViews {
             ?: ViewConfigs.problemOf(config)
         require(problem == null) { "System view [$id]: $problem" }
         val trimmed = title.trim()
-        return SystemView(
+        return SystemView.of(
             id = id,
             definitionId = definitionId,
             title = trimmed,

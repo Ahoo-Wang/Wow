@@ -240,7 +240,6 @@ export interface ServiceRouteCall {
     readonly body?: unknown;
     readonly path?: Readonly<Record<string, string | number | boolean>>;
     readonly query?: Readonly<Record<string, string | number | boolean | undefined>>;
-    readonly requestId?: string;
 }
 
 // @public
@@ -269,9 +268,14 @@ export interface ServiceRouteNumbers {
 }
 
 // @public
+export interface ServiceRouteOptions extends RequestOptions {
+    readonly requestId?: string;
+}
+
+// @public
 export class ServiceRoutes {
     constructor(options?: WowClientOptions, contract?: ServiceRoutesOptions);
-    call<T = unknown>(context: string, name: string, call?: ServiceRouteCall, options?: RequestOptions): Promise<T | undefined>;
+    call<T = unknown>(context: string, name: string, call?: ServiceRouteCall, options?: ServiceRouteOptions): Promise<T | undefined>;
 }
 
 // @public

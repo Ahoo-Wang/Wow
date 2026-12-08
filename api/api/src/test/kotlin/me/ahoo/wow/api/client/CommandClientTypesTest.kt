@@ -189,7 +189,7 @@ class CommandClientTypesTest {
             )
             CommandRequest.builder(AddItem("d")).timeout(java.time.Duration.ofSeconds(2)).build().timeout
                 .assert().isEqualTo(2.seconds)
-            CommandRequest.builder(AddItem("d")).timeout(null as java.time.Duration?).build().timeout.assert().isNull()
+            CommandRequest.builder(AddItem("d")).timeout(null).build().timeout.assert().isNull()
             assertThrows<IllegalArgumentException> { CommandRequest.of(CommandRequest.of(AddItem("e"))) }
         }
 

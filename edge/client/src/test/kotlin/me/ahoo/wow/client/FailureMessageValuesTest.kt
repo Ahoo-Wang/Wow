@@ -149,12 +149,11 @@ class FailureMessageValuesTest {
             peer.reply(
                 Reply(200, mapOf("Content-Type" to "application/json"), """{"version":"$SECRET"}""".toByteArray()),
             )
-            val client = WowClient.builder()
-                .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-                .service("basket-service")
-                .contracts(contractOf(box, HttpCommandClientTest.DeliverItems::class.java))
-                .build()
-                .commands
+            val client = WowClient.openService(
+                "basket-service",
+                EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+                contracts = contractOf(box, HttpCommandClientTest.DeliverItems::class.java),
+            ).commands
             val problem = runCatching {
                 runBlocking {
                     client.wait(CommandRequest.to(box.ref("t", "b-1"), HttpCommandClientTest.DeliverItems(emptyList())))

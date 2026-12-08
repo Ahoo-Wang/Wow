@@ -118,11 +118,10 @@ class DatasetRoutesTest {
         val services = DeclaredServices.resolver(TENANT)
         val routes = peerReadRoutes(node.manifest, node.gateway, services, node.httpQueries)
         InternalServer(routes).use { server ->
-            val queries = WowClient.builder()
-                .endpoints(EndpointResolver.of(emptyMap(), mapOf(CONTEXT to URI.create("http://${server.address}"))))
-                .service(SERVICE)
-                .build()
-                .queries
+            val queries = WowClient.service(
+                SERVICE,
+                EndpointResolver.of(emptyMap(), mapOf(CONTEXT to URI.create("http://${server.address}"))),
+            ).queries
             val alice = Caller.of(tenantId = TENANT, scope = Scope("alice"), subject = "alice")
             queries.of(
                 alice

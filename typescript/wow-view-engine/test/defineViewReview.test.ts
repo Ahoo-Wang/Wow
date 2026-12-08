@@ -240,36 +240,6 @@ describe('defineView, as reviewed', () => {
     expect(narrowed.views?.[0].timeField).toBe('createdAt');
   });
 
-  it('11: a field only one variant of an entry has is read off that variant', () => {
-    const variants = ordersDescriptor({
-      fields: [
-        describedField('lines', {
-          types: [QueryValueTypes.OBJECT],
-          kind: QueryValueKind.ARRAY,
-        }),
-      ],
-      elements: [{ path: 'lines', filter: true, aggregate: true }],
-      variants: {
-        element: 'lines',
-        discriminator: 'type',
-        values: [
-          {
-            value: 'Shipped',
-            fields: [
-              describedField('weight', { types: [QueryValueTypes.INTEGER] }),
-            ],
-          },
-        ],
-      },
-    });
-    const definition = defineView(
-      variants,
-      spec({ lines: { label: 'Lines', elements: { weight: 'Weight' } } }),
-    );
-    expect(definition.described?.findings).toEqual([]);
-    expect(definition.fields[0].elements?.[0].kind).toBe('number');
-  });
-
   it('12: keeps the order of a list of values, and a value named like a prototype member', () => {
     const numbered = ordersDescriptor({
       fields: [

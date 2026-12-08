@@ -63,8 +63,8 @@ options and result, the loggers, `GeneratorError` and `EXIT_CODES`). The public 
 which imports nothing else from the package; `CodeGenerator` lives in `src/pipeline/codeGenerator.ts`. Its
 exports are listed name by name in `test/surface/root.txt`, which `test/publicSurface.test.ts` writes from
 the source; a new export, or a removed one, changes the list, and the change is made on purpose with `-u`
-and called out in the PR. The build runs `scripts/verify-package.mjs`, which holds the built ES module and
-CommonJS entries to the same list, checks the `bin` files exist, that the declarations reachable from the
+and called out in the PR. The build runs `scripts/verify-package.mjs`, which holds the built ES module
+entry (resolved to the same file under both `import` and `require`) to the same list, checks the `bin` files exist, that the declarations reachable from the
 entry import neither `ts-morph` nor `@ahoo-wang/fetcher-openapi`, that no built file loads an `@ahoo-wang`
 package, that no declaration map ships, that no file under `dist` holds `devDependencies`, `catalog:` or
 `workspace:`, and that the CLI of the packed tarball, unpacked in a temporary directory, prints package.json's

@@ -50,7 +50,7 @@ const order = await orderStates.get(placed.ref.id, {
 
 A version the aggregate does not reach in time rejects with 409 `wow.query.min-version-not-reached`; the problem's `version` is the current one.
 
-`read` answers with the state's entity tag, `etag`; pass it back as `ifNoneMatch` and an unchanged state answers `{ notModified: true }` without a body. `trace(id, { from, to, limit })` reads the commits in between, each with its events and the state after it: 100 per page by default, at most 1,000.
+`read` answers with the state's entity tag, `etag`; pass it back as `ifNoneMatch` and an unchanged state answers `{ notModified: true }` without a body. `trace(id, { from, to, limit })` reads the commits in between, each with its events and the state after it, and `next`, the next page's `from` version or `null` at the end: 100 per page by default, at most 1,000.
 
 ## Query snapshots
 

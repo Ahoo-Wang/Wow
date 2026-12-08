@@ -225,7 +225,8 @@ class ContractDirectoryTest {
 
     @Test
     fun `a Manifest should say nothing of a subscription's progress`(): Unit = runBlocking {
-        directory.hasHandled("StockProjector.onStock", mockk<EventStreamRecord>()).assert().isFalse()
+        directory.asSubscriptionDirectory().hasHandled("StockProjector.onStock", mockk<EventStreamRecord>()).assert()
+            .isFalse()
     }
 
     @Test
@@ -275,9 +276,10 @@ class ContractDirectoryTest {
     @Test
     fun `a chain should follow a saga's hop only into a known context it derives commands of`() {
         val cart = AggregateType("shop", "cart")
-        fun check(vararg hops: Hop): Any = WaitChain.of(WaitPlan.of(*hops), cart, directory, 4).let {
-            (it as? WaitChain.Invalid)?.reason ?: it
-        }
+        fun check(vararg hops: Hop): Any =
+            WaitChain.of(WaitPlan.of(*hops), cart, directory.asSubscriptionDirectory(), 4).let {
+                (it as? WaitChain.Invalid)?.reason ?: it
+            }
         val saga = Hop.handled("OrderSaga.onStock")
         check(Hop.committed(), saga, Hop.committed("inventory")).assert().isInstanceOf(WaitChain::class.java)
         check(Hop.committed(), saga, Hop.accepted("shop"), Hop.committed("shop"))

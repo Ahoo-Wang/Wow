@@ -299,6 +299,7 @@ class ElasticsearchTimeoutsTest {
         HeldServer().use { server ->
             client(server).use { restClient ->
                 val store = warmStore(restClient, timeout = 300.milliseconds)
+                store.durable.assert().isTrue()
                 // 1. The caller fails at its bound while the server holds the request.
                 assertThrownBy<StorageUnavailableException> { runBlocking { store.probe() } }
                 server.requested.get(LONG_SECONDS, TimeUnit.SECONDS)

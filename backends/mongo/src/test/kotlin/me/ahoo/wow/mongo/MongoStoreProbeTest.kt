@@ -58,7 +58,9 @@ class MongoStoreProbeTest {
         val raw = boundedDatabase(client, bounded)
         every { bounded.runCommand(Document("ping", 1)) } returns Document("ok", 1.0)
 
-        store(client, timeout = 3.seconds).probe()
+        val store = store(client, timeout = 3.seconds)
+        store.durable.assert().isTrue()
+        store.probe()
         verify(exactly = 1) { raw.withTimeout(3000L, TimeUnit.MILLISECONDS) }
         verify(exactly = 1) { bounded.runCommand(Document("ping", 1)) }
 

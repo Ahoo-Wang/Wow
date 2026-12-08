@@ -39,6 +39,7 @@ object RequestFacts {
     const val USER_AGENT: String = "user_agent"
 
     /** The facts the framework fills, which no request header sets. */
+    @InternalWowApi
     @JvmField
     val STANDARD: Set<String> = setOf(APP_ID, REMOTE_IP, USER_AGENT)
 
@@ -46,6 +47,7 @@ object RequestFacts {
      * The facts a derived command inherits from the event stream it derives from: what the request
      * was made for, not where it came from, so [REMOTE_IP] and [USER_AGENT] stay with the request that had them.
      */
+    @InternalWowApi
     @JvmField
     val PROPAGATED: Set<String> = setOf(APP_ID)
 

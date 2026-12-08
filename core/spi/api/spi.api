@@ -582,17 +582,17 @@ public abstract interface class me/ahoo/wow/spi/log/EventLog {
 	public abstract fun append (Lme/ahoo/wow/spi/log/EventStreamRecord;[BLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun append$default (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/log/EventStreamRecord;[BLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public fun appendAll (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun appendedElsewhere (Ljava/util/Map;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun appendedElsewhere (Ljava/util/Map;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun claimCreation (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/spi/log/CreationClaim;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun findByRequestId (Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun findByRequestId (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun frontier (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getAppendsAcrossPartitions ()Z
 	public abstract fun getPartitions ()I
-	public fun handedOff (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun handedOff (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun head (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun heads (Ljava/util/Collection;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun lineage (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun lineage (ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun positionOf (Lme/ahoo/wow/api/aggregate/AggregateRef;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun read (Lme/ahoo/wow/api/aggregate/AggregateRef;II)Lkotlinx/coroutines/flow/Flow;
 	public static synthetic fun read$default (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/api/aggregate/AggregateRef;IIILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
@@ -1649,7 +1649,7 @@ public abstract class me/ahoo/wow/spi/store/Store : java/lang/AutoCloseable {
 	public fun facet (Ljava/lang/Class;)Ljava/lang/Object;
 	public final fun getCheckpoints ()Lme/ahoo/wow/spi/subscription/CheckpointStore;
 	public final fun getConfig ()Lme/ahoo/wow/spi/store/StoreConfig;
-	public fun getDurable ()Z
+	public abstract fun getDurable ()Z
 	public fun getHoldsLogs ()Z
 	public fun getHoldsSnapshots ()Z
 	public final fun getLeases ()Lme/ahoo/wow/spi/subscription/LeaseStore;
@@ -1668,7 +1668,7 @@ public abstract class me/ahoo/wow/spi/store/Store : java/lang/AutoCloseable {
 	protected abstract fun openSnapshots (Ljava/lang/String;)Lme/ahoo/wow/spi/store/Opened;
 	protected abstract fun openTimers (Ljava/lang/String;I)Lme/ahoo/wow/spi/store/Opened;
 	public final fun openedLog (Ljava/lang/String;)Lme/ahoo/wow/spi/log/EventLog;
-	public fun probe (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun probe (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun snapshotTails (Ljava/lang/String;)Lme/ahoo/wow/spi/log/SnapshotTailReader;
 	public final fun snapshots (Ljava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotStore;
 	public final fun timers (Ljava/lang/String;I)Lme/ahoo/wow/spi/timer/TimerStore;

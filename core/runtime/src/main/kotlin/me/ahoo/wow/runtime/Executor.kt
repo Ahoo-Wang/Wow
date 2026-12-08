@@ -21,12 +21,15 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.BatchOutcome
 import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.DecideBound
+import me.ahoo.wow.kernel.DecideSlot
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.QueuedCommand
 import me.ahoo.wow.runtime.health.NodeFatals
@@ -40,6 +43,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Runs commands through [kernel], one at a time per aggregate and in arrival order, without one aggregate ever
@@ -71,6 +75,13 @@ import kotlin.time.Duration.Companion.milliseconds
  * A fatal error ([NodeFatals.isFatal]: out of memory, say) a batch meets is recorded as the node's ([fatals]) and fails
  * the batch's leader; the node then hands its partitions off. A [StackOverflowError] fails the batch as any error does.
  *
+ * Each lane bounds its commands' decisions ([DecideSlot]): a decide function and after hooks that are not pure run in
+ * it, and once they have run their aggregate type's bound ([decideTimeout], [DEFAULT_DECIDE_TIMEOUT] by default) the
+ * node's watch ([sweep]) ends them: the command is answered `wow.command.decide-timeout` with nothing appended, and the
+ * lane, its place in the node's bound and the commands behind it move on (#8484). The bound is each attempt's (a
+ * command decided again after a version conflict starts its own), and ends what answers a cancellation or an interrupt:
+ * a call that does neither (a monitor, `Lock.lock`, code that never suspends) holds the lane until it returns.
+ *
  * When [views] are given, each commit's shared state is recorded in them before the lane moves on to the aggregate's
  * next batch, while nothing can change the state: the context's state consumers (the snapshot
  * subscription, the subscriptions of annotated processors) read it. It is taken just before the append
@@ -91,6 +102,11 @@ class Executor(
     private val clock: Clock = Clock.systemUTC(),
     /** Where a batch records the [VirtualMachineError] it meets, which then fails its caller: its node's. */
     private val fatals: NodeFatals = NodeFatals.NONE,
+    /**
+     * How long a decision of each aggregate type may run (`wow.executor.decide-timeout`, or the type's own):
+     * [Duration.INFINITE] for none.
+     */
+    private val decideTimeout: (AggregateType) -> Duration = { DEFAULT_DECIDE_TIMEOUT },
 ) {
     private val lanes = ConcurrentHashMap<AggregateRef, Lane>()
     private val inFlight = AtomicInteger()
@@ -113,6 +129,14 @@ class Executor(
     /** The commands currently waiting in [ref]'s lane queue (excluding the leader's active batch). */
     internal fun queuedIn(ref: AggregateRef): Int =
         lanes[ref]?.let { lane -> synchronized(lane) { lane.queue.size } } ?: 0
+
+    /**
+     * Ends each decision of its lanes that has run its bound by [now] ([System.nanoTime]): what the node's watch runs,
+     * every tenth of the shortest bound ([me.ahoo.wow.kernel.AttemptWatch.periodOf]).
+     */
+    fun sweep(now: Long = System.nanoTime()) {
+        lanes.values.forEach { it.made?.sweep(now) }
+    }
 
     /** Runs [command] through the kernel in its aggregate's lane; [wait] is passed on to [Kernel.execute]. */
     suspend fun execute(model: AggregateModel<*>, command: Command<*>, wait: WaitContext? = null): CommandOutcome {
@@ -186,9 +210,9 @@ class Executor(
         try {
             val appending = views?.let { expecting(it, model) }
             outcomes = if (batch.size == 1) {
-                listOf(BatchOutcome.Done(kernel.execute(model, own.command, own.wait, appending)))
+                listOf(BatchOutcome.Done(kernel.execute(model, own.command, own.wait, lane, appending)))
             } else {
-                kernel.executeBatch(model, batch.map { QueuedCommand(it.command, it.wait, it.trace) }, appending)
+                kernel.executeBatch(model, batch.map { QueuedCommand(it.command, it.wait, it.trace) }, lane, appending)
             }
             if (views != null) {
                 outcomes.forEach { outcome ->
@@ -295,7 +319,7 @@ class Executor(
         }
         var busy = false
         val lane = lanes.compute(ref) { _, lane ->
-            val current = lane ?: Lane()
+            val current = lane ?: Lane(ref.type, decideTimeout)
             if (current.commands >= laneCapacity) {
                 busy = true
             } else {
@@ -335,9 +359,20 @@ class Executor(
     /**
      * [commands] changes only inside [ConcurrentHashMap.compute]; [queue] and [leading] only under the lane's monitor.
      * The lane has a leader while its queue is not empty, and its queue never holds an abandoned command: one is
-     * abandoned only once a batch took it ([abandon]), and the batch never puts it back ([lead]).
+     * abandoned only once a batch took it ([abandon]), and the batch never puts it back ([lead]). Its leader's decision
+     * that is not pure runs in its [slot], made on the first such decision with the bound of the lane's [type]: a lane of
+     * pure commands makes none.
      */
-    private class Lane {
+    private class Lane(private val type: AggregateType, private val decideTimeout: (AggregateType) -> Duration) :
+        DecideBound {
+        /** The slot made, null until a decision that is not pure asks for it; written by the leader, read by the watch. */
+        @Volatile
+        var made: DecideSlot? = null
+            private set
+
+        override fun slot(): DecideSlot? = made
+            ?: decideTimeout(type).takeIf { it.isFinite() }?.let { timeout -> DecideSlot(timeout).also { made = it } }
+
         var commands = 0
         val queue = ArrayDeque<Queued>()
         var leading = false
@@ -365,6 +400,18 @@ class Executor(
 
         /** A batch's commands decide on the same state one after another: 32 take well under a millisecond. */
         const val DEFAULT_MAX_BATCH: Int = 32
+
+        /**
+         * How long a decision may run by default (`wow.executor.decide-timeout`): 2 minutes. A bound frees the
+         * aggregate's lane; it is not the caller's answer, whose wait is bounded already (60 seconds at most), so it
+         * is set above the longest call of Wow's own a decision may make before that call fails in its own class: a
+         * Wow client's command to another context with a wait, up to `wow.wait.max-timeout` (60 seconds) and its
+         * answer's grace (2 seconds). A store call (`operation-timeout`) and a query (`QueryBudget`) fail within 30
+         * seconds. Below 62 seconds, such a decision would be ended while the peer's own answer was still due. It stays
+         * below a subscription handler's timeout (5 minutes), in whose attempt a saga's or the intake's command runs,
+         * so the command is answered before the attempt is cut, and below the liveness stall (3 minutes).
+         */
+        val DEFAULT_DECIDE_TIMEOUT: Duration = 2.minutes
         private const val LOGGED_LANES = 10
         private val logger = KotlinLogging.logger {}
     }
