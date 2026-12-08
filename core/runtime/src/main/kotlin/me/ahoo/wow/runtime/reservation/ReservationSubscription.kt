@@ -51,9 +51,9 @@ import me.ahoo.wow.spi.reservation.ReservationStore
  *   neither ever touches another owner's key, so an old owner running beside
  *   the new one never takes a key from the owner that holds it now. A confirmation gets a free key back
  *   for the committed fact. A key another owner holds is lost to it, which is logged as an error and passed over:
- *   parking cannot get it back. A pending reservation's expiry alone never causes it: it takes a taker that looked
- *   the holder's request up while its append was still in flight past the reservation's time to live, or two
- *   committed facts of a key, the later confirmation then finding the earlier ([ReservationStore.confirm]).
+ *   parking cannot get it back. A pending reservation's expiry never causes it: a taker voids the holder's request
+ *   before it takes the key, so an append of it still in flight then commits nothing (#8491). It takes two committed
+ *   facts of a key, the later confirmation then finding the earlier ([ReservationStore.confirm]).
  * - **Expiry**: a pending reservation that no entry carries (the attempt crashed before appending) is
  *   never confirmed; it expires in the store, and the next reservation of the key, finding its request not
  *   committed, takes it over.
