@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ROOT } from './project-version.mjs';
+import { scopes } from './ci-scope.mjs';
 import { canWrite, workflowJobs } from './test-support/workflow-jobs.mjs';
 
 // Every container image a workflow job pulls is named by digest, and Renovate
@@ -28,7 +29,8 @@ const DOCKERFILE = /(^|\/)(?:[Dd]ocker|[Cc]ontainer)file[^/]*$/;
 const FILES = TRACKED.filter(
   file =>
     DOCKERFILE.test(file) ||
-    (/^(?:\.github|test|deploy)\//.test(file) &&
+    // GitHub's own configuration at .github/'s top and its issue templates name no image a workflow pulls.
+    (/^(?:\.github\/(?!ISSUE_TEMPLATE\/)[^/]+\/|test\/|deploy\/)/.test(file) &&
       /\.(ya?ml|sh|env)$/.test(file)),
 ).sort();
 
@@ -55,16 +57,27 @@ const EXAMPLE = /(?:^|\.)example\.com\//;
 const IMAGE_SITES = [
   // A manifest's or compose file's `image:`, a workflow's `container:` in its string form, an action's `renovate-image:`.
   /^\s*-?\s*(?:image|container|renovate-image):\s*["']?(?<ref>[^\s"'#]+)/,
-  // An `image=` option (setup-buildx's driver-opts).
-  /(?:^|\s)(?:driver-opts:\s*)?image=(?<ref>[^\s"',]+)/,
+  // An `image=` option (setup-buildx's driver-opts) or `--image=` (kubectl run).
+  /(?:^|\s|-)(?:driver-opts:\s*)?image=(?<ref>[^\s"',]+)/,
   // A Docker action by image.
   /^\s*-?\s*uses:\s*["']?docker:\/\/(?<ref>[^\s"'#]+)/,
   // A variable or a workflow's env key naming an image, in a script, a workflow or a Dockerfile's ARG.
   /^\s*(?:export\s+|local\s+|ARG\s+)?[A-Za-z_]*IMAGE[A-Za-z_]*[=:]\s*["']?(?<ref>[^\s"'$]+)/,
   // Any variable whose value has a registry path and a tag.
   /^\s*(?:export\s+|local\s+)?[A-Za-z_][A-Za-z0-9_]*=["']?(?<ref>[a-z0-9][a-z0-9.-]*\/[^\s"'$]*:[^\s"'$]+)/,
-  // A Dockerfile's base.
-  /^FROM\s+(?:--platform=\S+\s+)?(?<ref>[^\s$]+)/,
+];
+
+/**
+ * Where a Dockerfile names an image: its base (its own stages, and `${ARG}`, aside: the ARG's default is read), an
+ * `ARG …IMAGE=` default, a `COPY --from=` or `RUN --mount=…,from=` of an image, and the frontend a `# syntax=`
+ * directive pulls. Each is pulled by the build, image-deploy.yml's beside the registries' credentials.
+ */
+const DOCKERFILE_SITES = [
+  /^FROM\s+(?:--platform=\S+\s+)?(?<ref>[^\s$]+)/i,
+  /^ARG\s+[A-Za-z_]*IMAGE[A-Za-z_]*=["']?(?<ref>[^\s"'$]+)/i,
+  /^(?:COPY|ADD)\s.*--from=(?<ref>[^\s$]+)/i,
+  /^RUN\s.*--mount=\S*\bfrom=(?<ref>[^\s,$]+)/i,
+  /^#\s*syntax\s*=\s*(?<ref>\S+)/i,
 ];
 
 /** The image a `docker run`, `docker pull` or `docker create` names inline, its continuation lines joined. */
@@ -138,14 +151,18 @@ function referencesOf(file) {
     raw.flatMap(line => /^FROM\s.*\sAS\s+(\S+)/i.exec(line)?.[1] ?? []),
   );
   for (const { text: line, number } of logicalLines(raw.join('\n'))) {
-    if (/^\s*#/.test(line) || line.includes('{{') || line.includes('${{')) {
+    const directive = dockerfile && /^#\s*syntax\s*=/i.test(line);
+    if (
+      (/^\s*#/.test(line) && !directive) ||
+      line.includes('{{') ||
+      line.includes('${{')
+    ) {
       continue;
     }
     // A default of a shell or compose variable, `${VAR:-<image>}`, is what runs when nothing sets it.
     const text = line.replace(/\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}]+)\}/g, '$1');
     const refs = new Set();
-    for (const site of IMAGE_SITES) {
-      if (site.source.startsWith('^FROM') !== dockerfile) continue;
+    for (const site of dockerfile ? DOCKERFILE_SITES : IMAGE_SITES) {
       const ref = text.match(site)?.groups.ref;
       if (ref && !stages.has(ref)) refs.add(ref);
     }
@@ -242,6 +259,59 @@ const MARKED = RENOVATE.customManagers
 const UNMANAGED_DOCKERFILES = new Set([
   'test/migration-rehearsal/rehearsal/kind/Dockerfile',
 ]);
+
+/**
+ * The images Renovate is told to leave, each with why: anything else a packageRule turns off fails the rule, since a
+ * pin nothing moves goes stale.
+ */
+const LEFT_ON_PURPOSE = {
+  'kindest/node':
+    'moves with kind (test/rc-drill/versions.env): a digest kind pushed for a newer release would not fit kind v0.33.0',
+};
+
+/** A packageRules glob or `/regex/` name matcher. */
+function nameMatches(patterns, name) {
+  return patterns.some(pattern =>
+    pattern.startsWith('/') ? patternOf(pattern).test(name) : pattern === name,
+  );
+}
+
+/** A packageRules `matchFileNames` glob, in the forms renovate.json uses (`**\/dir/**`, `dir/**`, a path). */
+function fileMatches(globs, file) {
+  return globs.some(glob => {
+    const inner = /^\*\*\/(.+)\/\*\*$/.exec(glob)?.[1];
+    if (inner) return `/${file}`.includes(`/${inner}/`);
+    const prefix = /^(.+)\/\*\*$/.exec(glob)?.[1];
+    if (prefix) return file.startsWith(`${prefix}/`);
+    return glob === file;
+  });
+}
+
+/**
+ * Whether renovate.json leaves the digest update of a reference on: its packageRules in order, the last that matches
+ * and says `enabled` deciding. A rule that names update types without `digest` does not bear on it.
+ */
+function digestUpdatesOn(file, reference, manager) {
+  let enabled = true;
+  for (const rule of RENOVATE.packageRules) {
+    if (!('enabled' in rule)) continue;
+    if (rule.matchDatasources && !rule.matchDatasources.includes('docker'))
+      continue;
+    if (rule.matchManagers && !rule.matchManagers.includes(manager)) continue;
+    if (rule.matchFileNames && !fileMatches(rule.matchFileNames, file))
+      continue;
+    if (
+      rule.matchPackageNames &&
+      !nameMatches(rule.matchPackageNames, reference.name)
+    )
+      continue;
+    if (rule.matchUpdateTypes && !rule.matchUpdateTypes.includes('digest'))
+      continue;
+    if (rule.matchDepTypes) continue;
+    enabled = rule.enabled;
+  }
+  return enabled;
+}
 
 /** The Renovate manager that keeps a reference's digest current, or null. */
 function managerOf(file, reference) {
@@ -349,9 +419,13 @@ test('every image keeps its tag, a version, beside its digest', () => {
 });
 
 test('every pinned image has a Renovate manager that keeps its digest current', () => {
-  const unmanaged = REFERENCES.filter(
-    reference => !managerOf(reference.file, reference),
-  ).map(({ file, line, ref }) => `${file}:${line}: ${ref}`);
+  const unmanaged = REFERENCES.filter(reference => {
+    const manager = managerOf(reference.file, reference);
+    if (!manager) return true;
+    if (manager === 'none, as before') return false;
+    if (reference.name in LEFT_ON_PURPOSE) return false;
+    return !digestUpdatesOn(reference.file, reference, manager);
+  }).map(({ file, line, ref }) => `${file}:${line}: ${ref}`);
   assert.deepEqual(
     unmanaged,
     [],
@@ -454,7 +528,7 @@ test('Renovate moves the service images by digest only, the tooling images by ve
   assert.deepEqual(rules[tooling]?.matchPackageNames, [
     'docker.io/tonistiigi/binfmt',
     'moby/buildkit',
-    'ghcr.io/renovatebot/renovate',
+    'renovate/renovate',
   ]);
   assert.equal(
     rules[tooling].groupName,
@@ -526,11 +600,63 @@ test('renovatebot/github-action runs the very Renovate image renovate.yml names'
   const composed = image?.includes(':') ? image : `${image}:${version ?? '44'}`;
   assert.match(
     composed,
-    /^ghcr\.io\/renovatebot\/renovate:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/,
+    /^renovate\/renovate:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/,
   );
   assert.equal(
     version,
     undefined,
     'renovate-version would be ignored beside a renovate-image that names its tag',
+  );
+});
+
+test('the scan runs on every pull request that touches a file it reads, in workflow-lint', () => {
+  // Every file the scan reads turns the imagePins scope on, and so does Renovate's configuration.
+  const missed = [...FILES, 'renovate.json'].filter(
+    file => !scopes([file]).imagePins,
+  );
+  assert.deepEqual(missed, [], 'ci-scope.mjs IMAGE_PINS_PATH');
+  // ci.yml runs the scan in workflow-lint when the scope is on, and the proof job when its own is.
+  const ci = readFileSync(`${ROOT}/.github/workflows/ci.yml`, 'utf8');
+  assert.match(
+    ci,
+    /^ {6}image-pins: \$\{\{ steps\.scope\.outputs\.imagePins \}\}$/m,
+  );
+  assert.match(
+    ci,
+    /^ {6}image-platforms: \$\{\{ steps\.scope\.outputs\.imagePlatforms \}\}$/m,
+  );
+  const jobs = workflowJobs('ci.yml');
+  assert.match(
+    jobs['workflow-lint'].body,
+    /^ {4}if: .*needs\.scope\.outputs\.image-pins == 'true'/m,
+  );
+  assert.match(
+    jobs['workflow-lint'].body,
+    /^ {8}run: node --test \.github\/scripts\/workflow-images\.test\.mjs$/m,
+  );
+  assert.match(
+    jobs['image-platforms'].body,
+    /^ {4}if: needs\.scope\.outputs\.image-platforms == 'true'$/m,
+  );
+  // ci-gate waits for both, so neither can fail and merge.
+  for (const job of ['workflow-lint', 'image-platforms']) {
+    assert.ok(jobs['ci-gate'].needs.includes(job), `ci-gate needs ${job}`);
+  }
+});
+
+test("gitee-sync.yml mirrors through git-mirror.sh, on the runner's git and ssh, with no container action", () => {
+  const job = workflowJobs('gitee-sync.yml').build;
+  const uses = [...job.body.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map(
+    ([, action]) => action.replace(/@.*/, ''),
+  );
+  // A Docker container action builds or pulls its image beside the key; only checkout, which is JavaScript, runs here.
+  assert.deepEqual(uses, ['actions/checkout']);
+  assert.match(
+    job.body,
+    /^ {8}run: \.github\/scripts\/git-mirror\.sh git@github\.com:Ahoo-Wang\/Wow\.git git@gitee\.com:AhooWang\/Wow\.git$/m,
+  );
+  assert.match(
+    job.body,
+    /SSH_PRIVATE_KEY: \$\{\{ secrets\.SSH_PRIVATE_KEY \}\}/,
   );
 });

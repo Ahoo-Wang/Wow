@@ -122,7 +122,7 @@
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
-      "description": "config:recommended ignores every `test/` directory. The ignorePaths above are its list without `**/test/**`, so that the container images of the scripts and manifests under `test/` that workflows run (the benchmark harness, the migration rehearsal, the MongoDB cluster, the RC drill) stay named by a current digest (#8474); everything else under a `test/` directory stays as ignored as before.",
+      "description": "config:recommended ignores every `test/` directory. The ignorePaths above are its list without `**/test/**`, so that the container images of the scripts and manifests under `test/` that workflows run (the benchmark harness, the migration rehearsal, the MongoDB cluster, the RC drill) stay named by a current digest (#8474); everything else under a `test/` directory stays as ignored as before, but for a security update Renovate's vulnerability alerts force on, as they would anywhere.",
       "matchFileNames": [
         "**/test/**"
       ],
@@ -171,7 +171,7 @@
       "matchPackageNames": [
         "docker.io/tonistiigi/binfmt",
         "moby/buildkit",
-        "ghcr.io/renovatebot/renovate"
+        "renovate/renovate"
       ],
       "matchUpdateTypes": [
         "major",

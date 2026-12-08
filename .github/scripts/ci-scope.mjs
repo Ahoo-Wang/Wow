@@ -134,12 +134,14 @@ const MIGRATE_DATA_IMAGE_PATH =
 const IMAGE_PLATFORMS = 'imagePlatforms';
 // ci.yml's workflow-lint job also holds every image a workflow job pulls to
 // its pin (workflow-images.test.mjs, #8474). Decided apart from RULES, by
-// IMAGE_PINS_PATH: what can name or unpin such an image (every workflow, the
-// manifests, compose files, scripts and Dockerfiles they use, Renovate's
-// configuration), so the guard runs on the pull request that could break it.
+// IMAGE_PINS_PATH: every file that test reads (any YAML, shell or .env file
+// under test/, deploy/ or a directory of .github/ but its issue templates,
+// any Dockerfile) and Renovate's
+// configuration, so the guard runs on the pull request that could break it,
+// a new directory included. workflow-images.test.mjs holds the two equal.
 const IMAGE_PINS = 'imagePins';
 const IMAGE_PINS_PATH =
-  /^(?:renovate\.json$|\.github\/(?:workflows|ga-e2e|image-platforms|helm)\/|deploy\/|test\/(?:benchmarks\/harness|migration-rehearsal|mongo-cluster|rc-drill)\/|(?:.*\/)?(?:[Dd]ocker|[Cc]ontainer)file[^/]*$)/;
+  /^(?:renovate\.json$|(?:\.github\/(?!ISSUE_TEMPLATE\/)[^/]+|test|deploy)\/.*\.(?:ya?ml|sh|env)$|(?:.*\/)?(?:[Dd]ocker|[Cc]ontainer)file[^/]*$)/;
 const IMAGE_PLATFORMS_PATH =
   /^(?:\.github\/image-platforms\/|\.github\/workflows\/(?:ci|image-deploy)\.yml$)/;
 

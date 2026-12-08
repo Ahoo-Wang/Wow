@@ -31,7 +31,21 @@ destination_repo=${2:?usage: git-mirror.sh <source repository> <destination repo
 here=$(cd "$(dirname "$0")" && pwd)
 
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/git-mirror.XXXXXX")
+# Removed however the script ends: bash runs its EXIT trap on the interrupt or termination a cancelled or timed-out
+# step sends too (git-mirror.test.mjs holds it).
 trap 'rm -rf "$work"' EXIT
+
+# A repository over SSH is reached with the key alone: without one, ssh would fall back to whatever the runner has.
+for repo in "$source_repo" "$destination_repo"; do
+  case $repo in
+  git@* | ssh://*)
+    if [ -z "${SSH_PRIVATE_KEY:-}" ]; then
+      echo "git-mirror.sh: $repo is reached over SSH, and SSH_PRIVATE_KEY is empty" >&2
+      exit 1
+    fi
+    ;;
+  esac
+done
 
 if [ -n "${SSH_PRIVATE_KEY:-}" ]; then
   (umask 077 && printf '%s\n' "$SSH_PRIVATE_KEY" >"$work/key")

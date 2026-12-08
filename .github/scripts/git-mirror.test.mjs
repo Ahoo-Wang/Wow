@@ -4,7 +4,7 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmodSync,
@@ -70,8 +70,9 @@ function repositories() {
   // What GitHub advertises beside branches and tags, which a destination may refuse.
   git(work, 'push', '-q', source, 'HEAD:refs/pull/1/head');
   git(work, 'push', '-q', source, 'HEAD:refs/notes/review');
-  // A branch the destination has and the source does not.
+  // A branch and a ref the destination has and the source does not.
   git(work, 'push', '-q', destination, 'HEAD:refs/heads/stale');
+  git(work, 'push', '-q', destination, 'HEAD:refs/notes/destination-only');
   return { directory, source, destination, work };
 }
 
@@ -86,10 +87,17 @@ test('it carries the branches and tags, drops every other ref, and deletes on th
   assert.deepEqual(refs(destination), carried);
   assert.ok(carried.some(ref => ref.startsWith('refs/heads/feature/nested ')));
   assert.ok(carried.some(ref => ref.startsWith('refs/tags/v10.0.1 ')));
-  // A branch deleted at the source is deleted on the destination by the next mirror.
+  assert.ok(!refs(destination).some(ref => ref.startsWith('refs/notes/')));
+  // The next mirror: a branch deleted at the source is deleted on the destination, a rewritten branch and a moved tag
+  // replace what the destination holds (a mirror push forces), a new commit is carried.
   git(work, 'push', '-q', source, ':refs/heads/release-10.0');
   git(work, 'commit', '-q', '--allow-empty', '-m', 'two');
   git(work, 'push', '-q', source, 'main');
+  git(work, 'checkout', '-q', '-b', 'rewritten', 'main~1');
+  git(work, 'commit', '-q', '--allow-empty', '-m', 'rewritten');
+  git(work, 'push', '-q', '--force', source, 'HEAD:refs/heads/feature/nested');
+  git(work, 'tag', '-f', 'v10.0.0', 'HEAD');
+  git(work, 'push', '-q', '--force', source, 'refs/tags/v10.0.0');
   assert.equal(mirror(directory, source, destination).status, 0);
   assert.deepEqual(
     refs(destination),
@@ -140,18 +148,41 @@ exit 255
     'the mirror fails when the host cannot be reached',
   );
   const recorded = readFileSync(log, 'utf8').split('\n');
-  // No ssh configuration of the runner's, then the key from its file alone.
-  assert.deepEqual(recorded.slice(0, 3), ['-F', '/dev/null', '-i']);
+  const keyFile = recorded[3];
+  // ssh keeps the first value it is given of an option: the script's come first, exactly these, and nothing after
+  // them sets a checking option again (git adds only its SendEnv, then the host and its command).
+  assert.deepEqual(recorded.slice(0, 12), [
+    '-F',
+    '/dev/null',
+    '-i',
+    keyFile,
+    '-o',
+    'IdentitiesOnly=yes',
+    '-o',
+    'StrictHostKeyChecking=yes',
+    '-o',
+    `UserKnownHostsFile=${KNOWN_HOSTS}`,
+    '-o',
+    'GlobalKnownHostsFile=/dev/null',
+  ]);
+  const later = recorded.slice(12);
+  assert.ok(
+    !later.some(
+      arg =>
+        /^(?:-F|-i|-o)$|StrictHostKeyChecking|KnownHostsFile|IdentitiesOnly|IdentityFile/.test(
+          arg,
+        ) && arg !== '-o',
+    ) &&
+      later.filter(arg => arg === '-o').length ===
+        later.filter(arg => /^SendEnv=GIT_PROTOCOL$/.test(arg)).length,
+    `nothing after the script's options changes the checking: ${later.join(' ')}`,
+  );
   assert.ok(
     recorded.includes('environment-key='),
     'ssh inherits no SSH_PRIVATE_KEY from its environment',
   );
-  assert.ok(recorded.includes('StrictHostKeyChecking=yes'));
-  assert.ok(recorded.includes(`UserKnownHostsFile=${KNOWN_HOSTS}`));
-  assert.ok(recorded.includes('GlobalKnownHostsFile=/dev/null'));
-  assert.ok(recorded.includes('IdentitiesOnly=yes'));
-  const keyFile = recorded.at(-2);
   assert.equal(recorded.at(-3), '600', "the key file is the owner's alone");
+  assert.equal(recorded.at(-2), keyFile);
   assert.ok(keyFile.startsWith(directory), 'the key file is under RUNNER_TEMP');
   assert.ok(!existsSync(keyFile), 'the key file is removed on exit');
   assert.doesNotMatch(
@@ -159,6 +190,75 @@ exit 255
     /not a key/,
     'the key is never printed',
   );
+});
+
+test("it refuses a repository over SSH without a key, rather than let ssh fall back to the runner's", t => {
+  const { directory, destination } = repositories();
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  for (const key of [undefined, '']) {
+    const env = { ...process.env, RUNNER_TEMP: directory };
+    delete env.SSH_PRIVATE_KEY;
+    if (key !== undefined) env.SSH_PRIVATE_KEY = key;
+    const result = spawnSync(
+      'bash',
+      [SCRIPT, 'git@github.com:mirror-test/source.git', destination],
+      { cwd: directory, encoding: 'utf8', env },
+    );
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /is reached over SSH, and SSH_PRIVATE_KEY is empty/,
+    );
+  }
+});
+
+test('a cancelled or timed-out step removes the key too: the signal reaches the whole process group', async t => {
+  const { directory, destination } = repositories();
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  // An ssh that records the key file's path, then hangs as a slow host would.
+  const bin = join(directory, 'bin');
+  const log = join(directory, 'ssh.log');
+  execFileSync('mkdir', [bin]);
+  writeFileSync(
+    join(bin, 'ssh'),
+    `#!/usr/bin/env bash
+echo "$4" > '${log}'
+sleep 30
+`,
+  );
+  chmodSync(join(bin, 'ssh'), 0o755);
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    rmSync(log, { force: true });
+    const child = spawn(
+      'bash',
+      [SCRIPT, 'git@github.com:mirror-test/source.git', destination],
+      {
+        cwd: directory,
+        detached: true,
+        stdio: 'ignore',
+        env: {
+          ...process.env,
+          RUNNER_TEMP: directory,
+          PATH: `${bin}:${process.env.PATH}`,
+          SSH_PRIVATE_KEY: 'not a key',
+        },
+      },
+    );
+    const exited = new Promise(resolve => child.on('exit', resolve));
+    // Wait on the event the signal must come after: ssh started, the key written.
+    for (let tries = 0; !existsSync(log) && tries < 200; tries++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const keyFile = readFileSync(log, 'utf8').trim();
+    assert.ok(
+      existsSync(keyFile),
+      `the key file exists while ssh runs (${signal})`,
+    );
+    // The runner signals the step's whole process tree.
+    process.kill(-child.pid, signal);
+    await exited;
+    assert.ok(!existsSync(keyFile), `the key file is removed on ${signal}`);
+  }
 });
 
 test('its known hosts are the keys whose fingerprints GitHub and Gitee publish, and only those', () => {
