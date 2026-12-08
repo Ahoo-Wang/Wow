@@ -17,8 +17,10 @@
 # published packages built, the tests of the packages with a fetcher peer, and the tarballs checked as a consumer on the
 # floor. All of it runs code resolved from the registry with no lockfile, so none of it runs on the runner.
 #
-# pnpm comes from corepack, at the version package.json's packageManager names, which corepack fetches from the npm
-# registry and checks against the registry's signature.
+# pnpm comes from corepack, at the version package.json's packageManager names (it carries no hash), which corepack
+# fetches from the npm registry and checks against npm's registry signature with the keys corepack carries (in the
+# digest-pinned image). A wrong signature aborts it; corepack 0.36.0 does not await that check, so a version with no
+# signature at all is not refused. Every other package here is unpinned all the same, and this runs in the container.
 set -euo pipefail
 
 mkdir -p "$HOME/bin"

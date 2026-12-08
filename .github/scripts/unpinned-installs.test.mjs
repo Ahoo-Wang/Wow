@@ -38,9 +38,18 @@ const WORKFLOWS = readdirSync(join(ROOT, '.github/workflows'))
  * fetcher floor's check.
  */
 const UNPINNED = [
-  /\bpnpm\s+(?:i|install)\b(?![^\n]*--frozen-lockfile)/,
-  // npm's own CLI at the exact version NPM_VERSION pins (npm-deploy) is not: its dependencies are bundled in it.
-  /\bnpm\s+(?:i|install)\b(?!\s+(?:--global|-g)\s+"?npm@\$NPM_VERSION"?\s*$)/,
+  // pnpm installing or adding, whatever flags come first, unless frozen (`--frozen-lockfile=false` is not).
+  /\bpnpm(?:\s+-{1,2}[\w-]+(?:=\S+)?)*\s+(?:i|install|add)\b(?![^\n]*--frozen-lockfile(?!=false))/,
+  // npm installing or adding; npm's own CLI at the exact version NPM_VERSION pins (npm-deploy) is not: its
+  // dependencies are bundled in it.
+  /\bnpm(?:\s+-{1,2}[\w-]+(?:=\S+)?)*\s+(?:i|install|add)\b(?!\s+(?:--global|-g)\s+"?npm@\$NPM_VERSION"?\s*$)/,
+  // A package fetched and run by name.
+  /\b(?:npx|pnpx)\b/,
+  /\bpnpm\s+dlx\b/,
+  /\bnpm\s+(?:exec|x)\b/,
+  /\byarn\b/,
+  /\bcorepack\s+(?:\S+\s+)*\S+@/,
+  // The package check's consumer half: everything but `--only static`, which it takes once (checkParts).
   /\bpackage-check\.mjs\b(?![^\n]*--only static)/,
   /\bfetcher-floor-check\.sh\b/,
 ];
@@ -85,31 +94,50 @@ test('a job that runs code no lockfile pins restores and saves no cache, and run
   const problems = [];
   for (const { id, body, steps } of unpinnedJobs()) {
     if (id in KNOWN) continue;
-    // No cache: setup-node's own (cache:, and the package manager cache its packageManager detection turns on), and
-    // no cache action at all.
+    // No cache: setup-node's own (cache:, and the package manager cache its packageManager detection turns on, on
+    // each setup-node), and no cache action in any form.
     if (/^\s*cache:/m.test(body))
       problems.push(`${id}: restores a cache (cache:)`);
+    for (const step of steps)
+      if (
+        /uses: actions\/setup-node@/.test(step) &&
+        !/^\s*package-manager-cache: false\s*$/m.test(step)
+      )
+        problems.push(
+          `${id}: a setup-node without package-manager-cache: false`,
+        );
     if (
-      /uses: actions\/setup-node@/.test(body) &&
-      !/package-manager-cache: false/.test(body)
+      /uses: (?:actions\/cache(?:\/restore|\/save)?|gradle\/actions\/setup-gradle)@/.test(
+        body,
+      )
     )
-      problems.push(`${id}: setup-node without package-manager-cache: false`);
-    if (/uses: (?:actions\/cache|gradle\/actions\/setup-gradle)@/.test(body))
       problems.push(`${id}: restores a cache (a cache action)`);
     // The unpinned code only in run-unpinned.sh, after its `--`.
     const unpinned = steps
       .map((step, index) => ({ text: runText(step), index }))
       .filter(({ text }) => UNPINNED.some(re => re.test(text)));
     for (const { text, index } of unpinned) {
-      const contained = /run-unpinned\.sh\b[^\n]*\s--\s/.exec(text);
-      const outside = contained ? text.slice(0, contained.index) : text;
-      if (!contained || UNPINNED.some(re => re.test(outside)))
-        problems.push(
-          `${id}: step ${index + 1} runs code no lockfile pins outside run-unpinned.sh`,
+      // The wrapper's call is the step's last logical line, and nothing follows it on that line: no second command,
+      // no pipe, no background, no command substitution that runs on the runner around it.
+      const lines = text.split('\n').filter(line => line.trim());
+      const last = lines.at(-1) ?? '';
+      const call =
+        /^\s*(?:run:\s*)?\.github\/scripts\/run-unpinned\.sh\s.*?\s--\s(.*)$/.exec(
+          last,
         );
-      // Its mounts are copies under RUNNER_TEMP, never the workspace.
-      for (const [, dir] of text.matchAll(/--r[ow]\s+"?([^":\s]+)/g))
-        if (!dir.startsWith('$RUNNER_TEMP/'))
+      const before = lines.slice(0, -1).join('\n');
+      if (
+        !call ||
+        /[;&|`]|\$\(/.test(call[1]) ||
+        UNPINNED.some(re => re.test(before)) ||
+        UNPINNED.some(re => re.test(last.slice(0, last.indexOf(' -- '))))
+      )
+        problems.push(
+          `${id}: step ${index + 1} runs code no lockfile pins outside run-unpinned.sh, or after its call`,
+        );
+      // Its mounts are copies strictly under RUNNER_TEMP, never the workspace, never above it.
+      for (const [, dir] of last.matchAll(/--r[ow]\s+"?([^":\s]+)/g))
+        if (!dir.startsWith('$RUNNER_TEMP/') || dir.includes('..'))
           problems.push(
             `${id}: step ${index + 1} mounts ${dir}, not a copy under $RUNNER_TEMP`,
           );
@@ -138,6 +166,9 @@ function runWrapper(args, env = {}) {
     mkdirSync(join(workspace, '.git'), { recursive: true });
     mkdirSync(join(temp, '_runner_file_commands'), { recursive: true });
     mkdirSync(join(temp, 'unpinned'));
+    mkdirSync(join(temp, '_github_workflow'));
+    mkdirSync(join(temp, 'with-git', '.git'), { recursive: true });
+    execFileSync('ln', ['-s', workspace, join(temp, 'link-to-workspace')]);
     // A directory holding a socket, as a docker socket's would.
     mkdirSync(join(temp, 'sock'));
     execFileSync('python3', [
@@ -238,14 +269,36 @@ test('run-unpinned.sh runs the container with nothing of the runner but what it 
 
 test("run-unpinned.sh refuses what a later step could read as code, the runner's own variables and a floating image", () => {
   const cases = [
-    [['--rw', '$WS:/work'], /holds a \.git directory|is in the workspace/],
-    [['--ro', '$WS/.git:/git'], /holds a \.git directory|is in the workspace/],
-    [['--rw', '$TEMP:/work'], /holds \$GITHUB_ENV/],
+    // Only a directory strictly under RUNNER_TEMP, none of the runner's own there.
+    [['--rw', '$WS:/work'], /not strictly under RUNNER_TEMP/],
+    [['--ro', '$WS/.git:/git'], /not strictly under RUNNER_TEMP/],
+    [['--rw', '$TEMP:/work'], /not strictly under RUNNER_TEMP/],
+    [['--rw', '$TEMP/../workspace:/work'], /not strictly under RUNNER_TEMP/],
+    [
+      ['--rw', '$TEMP/link-to-workspace:/work'],
+      /not strictly under RUNNER_TEMP/,
+    ],
+    [['--rw', '$TEMP/_runner_file_commands:/work'], /is the runner's own/],
+    [['--rw', '$TEMP/_github_workflow:/work'], /is the runner's own/],
+    [['--rw', '$TEMP/with-git:/work'], /holds a \.git directory/],
     [['--rw', '$TEMP/sock:/sock'], /holds a socket/],
-    [['--env', 'GITHUB_TOKEN'], /the runner's own variables stay outside/],
+    // Nothing reaches docker's --mount as another key.
+    [
+      ['--rw', '$TEMP/unpinned:/work,source=$WS'],
+      /without a comma, a quote, = or a newline/,
+    ],
+    // Only the variables it allows by name.
+    [
+      ['--env', 'GITHUB_TOKEN'],
+      /only NPM_TARBALL_SHA256 reaches the container/,
+    ],
     [
       ['--env', 'ACTIONS_RUNTIME_TOKEN'],
-      /the runner's own variables stay outside/,
+      /only NPM_TARBALL_SHA256 reaches the container/,
+    ],
+    [
+      ['--env', 'WOW_GRADLE_CACHE_PASSWORD'],
+      /only NPM_TARBALL_SHA256 reaches the container/,
     ],
   ];
   for (const [args, message] of cases) {
@@ -264,6 +317,8 @@ test("run-unpinned.sh refuses what a later step could read as code, the runner's
     'node:24.23.0',
     'node@sha256:9a870218441ce75f25e49dff2ab2a8eefd47004b77da810b4b51986adf4cffcc',
     'node:latest',
+    // Read by docker as a flag (-e …), with the next argument as the image.
+    '-ex:y@sha256:9a870218441ce75f25e49dff2ab2a8eefd47004b77da810b4b51986adf4cffcc',
   ]) {
     const { status, stderr, recorded } = runWrapper([
       '--image',

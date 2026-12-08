@@ -154,10 +154,11 @@ test('every workflow is read whole: each job, its needs and its permissions', ()
 });
 
 test('a job that holds a secret or can write, or builds what one publishes, restores no cache', () => {
-  // A job that runs unpinned code (npm-check in a release; the package and
-  // fetcher-floor jobs of ci.yml, on main and on the tag admission
-  // dispatches) can save a cache entry in its ref's scope with the run's own
-  // token. A restore on a tag falls back to the default branch's scope, and
+  // A job that runs unpinned code on the runner (npm-check and npm-smoke in a
+  // release, #8532) can save a cache entry in its ref's scope with the run's
+  // own token; ci.yml's package and fetcher-floor run theirs in
+  // run-unpinned.sh's container since #8470, which unpinned-installs.test.mjs
+  // holds, and this rule stays as the second wall. A restore on a tag falls back to the default branch's scope, and
   // on main reads main's: read-only only stops a job saving, never restoring.
   // A restored Gradle home, build cache, pnpm store or docker image would
   // then run beside a credential, or reach what is published or deployed.

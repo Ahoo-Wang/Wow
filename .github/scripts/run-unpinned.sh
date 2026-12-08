@@ -19,12 +19,15 @@
 #                   [--env <NAME>]... [--workdir <path>] -- <command> [<argument>]...
 #
 # A container of its own, so its processes cannot see the runner's steps (the run's ACTIONS_RUNTIME_TOKEN is in a later
-# node action step's environment) and cannot outlive the command: the container stops when it ends, and `--rm` removes
-# it. It runs as the runner's user, with every capability dropped, no new privileges and a home of its own on a tmpfs.
-# It gets no environment of the runner's but the variables --env names, no docker socket, and no directory a later step
-# reads as code: a mount may not be or hold the workspace, a .git directory, or the directory of the runner's command
-# files ($GITHUB_ENV, $GITHUB_PATH, $GITHUB_OUTPUT, $GITHUB_STEP_SUMMARY, $GITHUB_STATE). Its verdict is its exit code;
-# what it writes goes to its --rw copies, which nothing on the runner runs afterwards.
+# node action step's environment) and end with the command: the container stops when it ends, and `--rm` removes it.
+# (On a cancel or a timeout the runner kills the docker client, and the container may run on until the job's VM goes
+# away with the job; its own PID namespace still hides every step of the runner's, and nothing reads its copies.) It
+# runs as the runner's user, with every capability dropped, no new privileges and a home of its own on a tmpfs. It gets
+# no environment of the runner's but the variables it allows by name (ALLOWED_ENV), no docker socket, and no directory
+# a later step reads as code: a mount is a directory strictly under RUNNER_TEMP, never one of the runner's own there
+# (_runner_file_commands, which holds $GITHUB_ENV, $GITHUB_PATH and $GITHUB_OUTPUT, _github_workflow, _github_home), and
+# never one holding a .git directory or a socket. Its verdict is its exit code; what it writes goes to its --rw copies,
+# which nothing on the runner runs afterwards, and the runner reads no workflow command from its output.
 set -euo pipefail
 
 fail() {
@@ -32,29 +35,26 @@ fail() {
   exit 2
 }
 
-# A directory, physically resolved, refused when a later step could read what the container writes into it as code.
+# The only variables the container may be given by name.
+ALLOWED_ENV=(NPM_TARBALL_SHA256)
+
+# A directory, physically resolved, that the container may have: strictly under RUNNER_TEMP, and none of the runner's
+# own there, so nothing a later step or post step runs (an action's code, git's configuration, the command files) is in
+# its reach.
 checked_dir() {
-  local dir
+  local dir temp
+  [ -n "${RUNNER_TEMP:-}" ] && [ -d "$RUNNER_TEMP" ] || fail "RUNNER_TEMP is not a directory"
+  temp=$(cd "$RUNNER_TEMP" && pwd -P)
   [ -d "$1" ] || fail "$1 is not a directory"
   dir=$(cd "$1" && pwd -P)
+  case "$dir" in
+  "$temp"/_* | "$temp"/_*/*) fail "$1 is the runner's own ($dir), which it reads after the step" ;;
+  "$temp"/?*) ;;
+  *) fail "$1 is not strictly under RUNNER_TEMP ($dir)" ;;
+  esac
   if [ -n "$(find "$dir" -name .git -print -quit 2>/dev/null)" ]; then
     fail "$1 holds a .git directory, whose configuration and hooks a later git command on the runner would run"
   fi
-  local workspace=${GITHUB_WORKSPACE:-}
-  if [ -n "$workspace" ] && [ -d "$workspace" ]; then
-    workspace=$(cd "$workspace" && pwd -P)
-    case "$dir/" in "$workspace"/* | "$workspace/") fail "$1 is in the workspace, which the runner's later steps use" ;; esac
-    case "$workspace/" in "$dir"/*) fail "$1 holds the workspace, which the runner's later steps use" ;; esac
-  fi
-  local name file parent
-  for name in GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STEP_SUMMARY GITHUB_STATE; do
-    file=${!name:-}
-    [ -n "$file" ] || continue
-    parent=$(dirname "$file")
-    [ -d "$parent" ] || continue
-    parent=$(cd "$parent" && pwd -P)
-    case "$parent/" in "$dir"/*) fail "$1 holds \$$name, a file the runner reads after the step" ;; esac
-  done
   # The docker socket, wherever it is, or any other: a socket in a mount reaches a daemon outside the container.
   if [ -n "$(find "$dir" -type s -print -quit 2>/dev/null)" ]; then
     fail "$1 holds a socket, such as the docker socket"
@@ -81,6 +81,8 @@ while [ $# -gt 0 ]; do
   --rw | --ro)
     spec=${2:?$1 takes <dir>:<path>}
     [[ $spec == *:/* ]] || fail "$1 takes <dir>:<path>, an absolute path in the container"
+    # docker's --mount is a list of key=value pairs split on commas: none of these may reach it as another key.
+    [[ $spec =~ [,\"=] || $spec == *$'\n'* ]] && fail "$1 takes a path without a comma, a quote, = or a newline"
     dir=$(checked_dir "${spec%%:/*}") || exit 2
     mount="type=bind,source=$dir,destination=/${spec#*:/}"
     [ "$1" = --ro ] && mount="$mount,readonly"
@@ -89,8 +91,9 @@ while [ $# -gt 0 ]; do
     ;;
   --env)
     name=${2:?--env takes a variable name}
-    [[ $name =~ ^[A-Z][A-Z0-9_]*$ ]] || fail "--env takes a variable name, not $name"
-    [[ $name =~ ^(GITHUB_|ACTIONS_|RUNNER_) ]] && fail "--env $name: the runner's own variables stay outside"
+    allowed=false
+    for known in "${ALLOWED_ENV[@]}"; do [ "$name" = "$known" ] && allowed=true; done
+    $allowed || fail "--env $name: only ${ALLOWED_ENV[*]} reaches the container; the runner's own and its secrets stay outside"
     envs+=(-e "$name")
     shift 2
     ;;
@@ -105,9 +108,12 @@ while [ $# -gt 0 ]; do
   *) fail "unknown argument $1" ;;
   esac
 done
-[[ $image =~ ^[a-z0-9./-]+:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}$ ]] ||
+[[ $image =~ ^[a-z0-9][a-z0-9./-]*:[A-Za-z0-9_.-]+@sha256:[0-9a-f]{64}$ ]] ||
   fail "--image names the image by its tag and digest, <name>:<version>@sha256:<digest>"
 [ $# -gt 0 ] || fail "no command after --"
+
+# The runner reads no workflow command (::set-output::, ::add-matcher:: and the like) from the container's output.
+echo "::stop-commands::run-unpinned-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 
 exec docker run --rm --init \
   --user "$(id -u):$(id -g)" \

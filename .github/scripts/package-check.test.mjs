@@ -462,6 +462,16 @@ test('--only runs the static checks or the consumer, never both apart from no --
     () => checkParts(['--registry', '--only', 'consumer']),
     /--registry checks only the consumer/,
   );
+  // A second --only would run the first while the line reads as the other (#8470).
+  for (const args of [
+    ['--only', 'consumer', '--only', 'static'],
+    ['--only', 'static', '--tarballs', 'dir', '--only', 'static'],
+  ])
+    assert.throws(
+      () => checkParts(args),
+      /--only is given once/,
+      args.join(' '),
+    );
 });
 
 test('package-check.mjs --tarballs refuses, before its install, a tarball that is not the one packed', () => {

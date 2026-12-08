@@ -224,7 +224,7 @@ test('the fetcher-floor job pins, verifies, tests and smoke-tests the floor, and
     ) + script;
   assert.match(
     job,
-    /run-unpinned\.sh [^\n]*\n?[^\n]*-- bash \.github\/scripts\/fetcher-floor-check\.sh/,
+    /^ {10}\.github\/scripts\/run-unpinned\.sh [^\n]*\\\n {12}-- bash \.github\/scripts\/fetcher-floor-check\.sh$/m,
   );
   const steps = [
     'node .github/scripts/fetcher-floor.mjs pin',
