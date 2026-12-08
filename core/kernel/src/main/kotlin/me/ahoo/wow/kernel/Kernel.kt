@@ -25,6 +25,7 @@ import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.id.Ids
 import me.ahoo.wow.api.lifecycle.RestoreAggregate
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.call.DecidingCommand
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.EventLog
@@ -343,7 +344,7 @@ class Kernel(
         val commandType = model.commandType(command.body.javaClass)
         val lease = currentCoroutineContext()[ExecutionLease]
         val requests = checks.of(model, decider, command, commandType, lease)
-        command.schedule?.let { schedule -> awaitSlot(command, schedule.due, requests)?.let { return it } }
+        command.schedule?.let { schedule -> slots.awaitSlot(command, schedule.due, requests)?.let { return it } }
         return runAdmitted(model, decider, command, commandType, requests, wait, appending)
     }
 
@@ -366,7 +367,16 @@ class Kernel(
         val deciding = DecidingCommand(command.ref, command.requestId)
         var attempts = 0
         while (attempts < maxAttempts) {
-            val (loaded, cached) = source.load(model, requests)
+            val (loaded, cached) = try {
+                source.load(model, requests)
+            } catch (unavailable: StorageUnavailableException) {
+                throw unavailable
+            } catch (
+                @Suppress("TooGenericExceptionCaught") // Thrown unless the request is already committed.
+                failure: Throwable,
+            ) {
+                return requests.loadFailed(failure)
+            }
             // Checked after every load: a reload may hold the request another node committed meanwhile.
             requests.beforeDeciding(loaded)?.let { return it }
             val refused = try {
@@ -381,9 +391,12 @@ class Kernel(
                 return requests.standing(loaded, cached, it) ?: continue
             }
             // Null once it waited for its slot: decided again on a reloaded state, its request checked again.
-            val attempt =
+            val attempt = try {
                 attemptOn(command, loaded, waitBeyondCommitted, encode, declaredTimeOf(model, command, loaded))
-                    ?: continue
+            } catch (notDue: ScheduleNotDueException) {
+                // Its late wait would hold the queue too long: answered as a failure, unless the request is committed.
+                return requests.failed(notDue)
+            } ?: continue
             val prepared = try {
                 preparation.prepare(model, decider, attempt, loaded, command, commandType.name, reach, deciding)
             } catch (
@@ -426,20 +439,6 @@ class Kernel(
         requests.dropping(loaded, cached, prepared.outcome)
     } else {
         requests.standing(loaded, cached, prepared.outcome)
-    }
-
-    /**
-     * Waits for the slot [due], the time [command], sent for a schedule, is due, when the kernel's clock finds it not
-     * due yet ([SlotWaits.awaitDue]); null once due. Its request id is looked up first, so that a duplicate is answered
-     * without waiting: the duplicate answer, or [CommandOutcome.Unknown] when the lookup fails. A command already due
-     * waits for nothing and is looked up after its load, as any command ([RequestCheck.beforeDeciding]).
-     */
-    private suspend fun awaitSlot(command: Command<*>, due: Long, requests: RequestCheck): CommandOutcome? {
-        val now = clock()
-        if (now >= due) return null
-        requests.lookUp()?.let { return it }
-        slots.awaitDue(command, due, now)
-        return null
     }
 
     /**

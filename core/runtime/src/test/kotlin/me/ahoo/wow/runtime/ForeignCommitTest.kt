@@ -340,7 +340,7 @@ class ForeignCommitTest {
     /**
      * Where a lookup that found nothing came before a load (#8507): another node commits the request between the lookup
      * and the load's read, so the state loaded holds it, and only a lookup tells it: without recent requests, or past
-     * them. Each row is answered as the duplicate, its decision not run again on that state.
+     * them. Each row is answered as the duplicate: a decide that does I/O is not run again on that state.
      */
     enum class LookupBeforeLoad {
         /** A command's first load: the request id was looked up before it waited or loaded anything. */
@@ -349,15 +349,16 @@ class ForeignCommitTest {
         /** A scheduled command already due: it waits for nothing, so a lookup before its load saves no wait. */
         SCHEDULED_DUE,
 
-        /** A pure decide refused on a cached state the log has moved past: its refusal's lookup, then a reload. */
+        /** A pure decide refused on a cached state the log has moved past: a lookup on that state, then a reload. */
         RELOAD_AFTER_REFUSAL,
 
-        /** A decide that does I/O refused on a cached state the log has moved past: its lookup, then a reload. */
+        /** A decide that does I/O refused on a cached state the log has moved past: a lookup on it, then a reload. */
         RELOAD_AFTER_IO_REFUSAL,
 
         /**
-         * As [RELOAD_AFTER_REFUSAL], with one recent request kept: another commit follows the request's before the
-         * reload, so the reloaded state's recent requests no longer hold it.
+         * As [RELOAD_AFTER_REFUSAL], with one recent request kept: its refusal's lookup, then a reload. Another commit
+         * follows the request's before the reload, so the reloaded state's recent requests no longer hold it: decided
+         * again (it is pure), refused, and its refusal's lookup on the reloaded state answers it.
          */
         RELOAD_PAST_RECENT_REQUESTS,
     }
@@ -427,9 +428,64 @@ class ForeignCommitTest {
         log.lookups.assert().isEqualTo(lookups)
     }
 
+    /** How the request check answers a load that failed, for a request another node committed. */
+    enum class FailedLoad {
+        /** Without recent requests: nothing looked the request id up before the load. */
+        WITHOUT_RECENT_REQUESTS,
+
+        /** With the recent requests: the load never gave them. */
+        WITH_RECENT_REQUESTS,
+
+        /** A scheduled command already due: it waits for nothing, so nothing looked it up before the load. */
+        SCHEDULED_DUE,
+    }
+
+    @ParameterizedTest
+    @EnumSource(FailedLoad::class)
+    fun `a load that fails for a request another node committed is answered as the duplicate`(
+        place: FailedLoad,
+    ): Unit = runTest {
+        val kept = if (place == FailedLoad.WITHOUT_RECENT_REQUESTS) 0 else Kernel.DEFAULT_RECENT_REQUESTS
+        val owner = Kernel(log, clock = { DUE }, states = states, options = KernelOptions(recentRequests = kept))
+        withContext(ExecutionLease.NOT_HELD) { owner.execute(model, command(Open(10))) }
+        elsewhere(Fill(1), requestId = "r").version.assert().isEqualTo(2)
+        // Run without the lease, the owner reads the log, and that read fails.
+        log.beforeRead = { throw IOException("The read failed.") }
+        val headers = if (place == FailedLoad.SCHEDULED_DUE) {
+            ScheduleContext("$ref#fill@1", "fill", 1, DUE).headers()
+        } else {
+            emptyMap()
+        }
+        val retry = withContext(ExecutionLease.NOT_HELD) {
+            owner.execute(model, Command("c-owner", "r", ref, Fill(1), headers = headers))
+        }
+        (retry as CommandOutcome.AlreadyCommitted).stream.version.assert().isEqualTo(2)
+    }
+
+    @Test
+    fun `a scheduled command already due whose late wait is past the early bound is answered as the duplicate`(): Unit =
+        runTest {
+            // Readings of the owner's clock, in turn: due when the command arrives, then stepped back further than the
+            // longest early wait when its attempt opens and when it would wait.
+            val readings = ArrayDeque<Long>()
+            val owner = Kernel(log, clock = { readings.removeFirstOrNull() ?: FAR }, states = states)
+            withContext(ExecutionLease.HELD) { owner.execute(model, command(Open(10))) }
+            // Committed by another node after the owner's cached state: its recent requests do not hold it.
+            elsewhere(Fill(1), requestId = "r").version.assert().isEqualTo(2)
+            readings.addAll(listOf(FAR, 0, 0))
+            val slot = ScheduleContext("$ref#fill@1", "fill", 1, FAR).headers()
+            val retry = withContext(ExecutionLease.HELD) {
+                owner.execute(model, Command("c-owner", "r", ref, Fill(1), headers = slot))
+            }
+            (retry as CommandOutcome.AlreadyCommitted).stream.version.assert().isEqualTo(2)
+        }
+
     private companion object {
         /** The time a scheduled command's slot is due, within the kernel's longest early wait. */
         const val DUE = 1_000L
+
+        /** The time of a slot further than the kernel's longest early wait from 0. */
+        const val FAR = 60_000L
     }
 
     data class Open(val limit: Int)

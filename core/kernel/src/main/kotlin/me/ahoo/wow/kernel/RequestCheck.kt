@@ -25,7 +25,8 @@ import me.ahoo.wow.spi.log.ExecutionLease
 
 /**
  * How one execution makes sure its request is not committed already: from the
- * aggregate's recent requests where they answer, else by looking the request id up, at most once per state loaded.
+ * aggregate's recent requests where they answer, else by looking the request id up: at most once per state loaded, and
+ * once before a scheduled command waits for its slot.
  *
  * - A request the loaded state's recent requests hold is confirmed by reading its stream at the version they name
  *   (a hash may collide) and answered as a duplicate.
@@ -35,8 +36,8 @@ import me.ahoo.wow.spi.log.ExecutionLease
  *   state loaded, and holding the partition's lease ([ExecutionLease.HELD]) does not make this node the aggregate's
  *   only writer (another node commits without it, [StateCache]), so only the log tells that the request is not
  *   committed.
- * - An outcome that appends nothing (an admission refusal, a rejection, an unchanged one, a failure: a decision
- *   that threw, an append that wrote nothing) never meets the request key, so the request id is looked up before it
+ * - An outcome that appends nothing (an admission refusal, a rejection, an unchanged one, a failure: a load or a
+ *   decision that threw, a late slot wait refused, an append that wrote nothing) never meets the request key, so the request id is looked up before it
  *   is answered: a retry is answered as a duplicate, as before ([failed]).
  * - A lookup speaks for the states loaded before it, never for one loaded after it: another node may commit the
  *   request in between, and the state then loaded holds it (#8507). Each load is checked anew ([beforeDeciding]),
@@ -220,8 +221,18 @@ internal class RequestCheck(
     private suspend fun behindLog(version: Int): Boolean = log.read(ref, version + 1, version + 1).firstOrNull() != null
 
     /**
+     * [failure], which loading the state threw: answered as [failed] answers it, after a lookup made now, since one
+     * made before the load speaks for nothing it would have read. A [StorageUnavailableException] is thrown before
+     * this, without a lookup.
+     */
+    suspend fun loadFailed(failure: Throwable): CommandOutcome {
+        lookedUp = false
+        return failed(failure)
+    }
+
+    /**
      * [failure], which this execution's command failed with, its attempt compensated and nothing of it appended (its
-     * decision threw, or its append wrote nothing): thrown, or the duplicate answer instead when the request is
+     * decision threw, its late slot wait was refused, or its append wrote nothing): thrown, or the duplicate answer instead when the request is
      * committed ([failedDuplicate]).
      */
     suspend fun failed(failure: Throwable): CommandOutcome = failedDuplicate(failure) ?: throw failure
@@ -229,7 +240,7 @@ internal class RequestCheck(
     /**
      * The duplicate answer to [failure], as [failed] answers it, when a lookup finds the request committed: a retry
      * whose original committed fails nothing, whatever deciding it again on a later state met. Null when the request
-     * id was looked up already, when [failure] is a cancellation (the caller's, or under
+     * id was looked up since the state was loaded, when [failure] is a cancellation (the caller's, or under
      * [kotlinx.coroutines.NonCancellable] a backend's, answered as before) or a fatal error, and when it is not
      * committed. A lookup that fails is answered [CommandOutcome.Unknown] (never "committed nothing", #8159), with
      * [failure] suppressed in its cause when [suppressFailure] is true; a [StorageUnavailableException], a

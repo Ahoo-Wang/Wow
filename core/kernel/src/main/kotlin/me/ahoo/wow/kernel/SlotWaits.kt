@@ -23,6 +23,21 @@ import kotlin.time.Duration
  */
 internal class SlotWaits(private val clock: () -> Long, private val maxEarlyWait: Duration) {
     /**
+     * Waits for the slot [due], the time [command], sent for a schedule, is due, when the kernel's clock finds it not
+     * due yet ([awaitDue]); null once due. Its request id is looked up first ([requests]), so that a duplicate is
+     * answered without waiting: the duplicate answer, or [CommandOutcome.Unknown] when the lookup fails; a due further
+     * than [maxEarlyWait] then throws [ScheduleNotDueException]. A command already due waits for nothing: its
+     * request is checked after its load, as any command's ([RequestCheck.beforeDeciding]).
+     */
+    suspend fun awaitSlot(command: Command<*>, due: Long, requests: RequestCheck): CommandOutcome? {
+        val now = clock()
+        if (now >= due) return null
+        requests.lookUp()?.let { return it }
+        awaitDue(command, due, now)
+        return null
+    }
+
+    /**
      * Waits for the slot of [command], which the clock read for its attempt found not yet due ([awaitDue]), and
      * returns null: another node may have committed the request meanwhile, so the command is decided again on a
      * reloaded state, its request checked again on it ([RequestCheck.beforeDeciding]).
