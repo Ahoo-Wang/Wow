@@ -151,7 +151,7 @@ class UnansweredRequestsTest {
             "lastEventTime" to 2,
             "state" to mapOf("items" to 1),
         )
-        peer.reply(cut, Reply.json(listOf(record)))
+        peer.reply(cut, Reply.json(mapOf("list" to listOf(record), "limited" to false)))
         client(attempts = 2).queries.of(Caller.of(tenantId = "t1")).snapshots(BOX).list(ListQuery(MatchAllFilter))
             .toList().map { it.ref.id }.assert().containsExactly("box-1")
         peer.taken.assert().hasSize(2)

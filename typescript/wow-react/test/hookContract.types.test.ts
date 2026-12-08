@@ -32,11 +32,13 @@ import type {
 } from '@ahoo-wang/wow-client';
 import type {
   AggregationQuery,
+  AggregationResult,
   CountQuery,
   CountResult,
   CursorPage,
   CursorQuery,
   ListQuery,
+  ListResult,
   SingleQuery,
   PagedQuery,
   PagedList,
@@ -162,10 +164,10 @@ it('specializes the shared types for each request hook', () => {
     QueryHookReturn<SingleQuery<Fields>, Item | undefined>
   >();
   expectTypeOf<UseListQueryOptions<Item, Fields>>().toEqualTypeOf<
-    QueryHookOptions<ListQuery<Fields>, Item[]>
+    QueryHookOptions<ListQuery<Fields>, ListResult<Item>>
   >();
   expectTypeOf<UseListQueryReturn<Item, Fields>>().toEqualTypeOf<
-    QueryHookReturn<ListQuery<Fields>, Item[]>
+    QueryHookReturn<ListQuery<Fields>, ListResult<Item>>
   >();
   expectTypeOf<UsePagedQueryOptions<Item, Fields>>().toEqualTypeOf<
     QueryHookOptions<PagedQuery<Fields>, PagedList<Item>>
@@ -180,10 +182,10 @@ it('specializes the shared types for each request hook', () => {
     QueryHookReturn<CountQuery<Fields>, CountResult>
   >();
   expectTypeOf<UseAggregateQueryOptions<Item, Fields>>().toEqualTypeOf<
-    QueryHookOptions<AggregationQuery<Fields, string>, Item[]>
+    QueryHookOptions<AggregationQuery<Fields, string>, AggregationResult<Item>>
   >();
   expectTypeOf<UseAggregateQueryReturn<Item, Fields>>().toEqualTypeOf<
-    QueryHookReturn<AggregationQuery<Fields, string>, Item[]>
+    QueryHookReturn<AggregationQuery<Fields, string>, AggregationResult<Item>>
   >();
 });
 

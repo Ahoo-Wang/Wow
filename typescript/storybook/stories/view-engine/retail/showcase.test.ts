@@ -50,9 +50,9 @@ async function answer(id: string): Promise<RecordData[]> {
     kinds: builtinFieldKindRegistry,
     context: { now: new Date(RETAIL_NOW), timeZone: RETAIL_ZONE },
   });
-  return (await retailSource(definition.source as RetailSourceKey).aggregate(
-    query,
-  )) as RecordData[];
+  return (
+    await retailSource(definition.source as RetailSourceKey).aggregate(query)
+  ).rows as RecordData[];
 }
 
 const DAY = 86_400_000;

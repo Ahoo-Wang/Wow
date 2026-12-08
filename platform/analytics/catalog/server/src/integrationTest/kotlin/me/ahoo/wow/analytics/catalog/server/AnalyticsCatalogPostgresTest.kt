@@ -53,7 +53,7 @@ class AnalyticsCatalogPostgresTest {
             )
                 .assertOk()
             eventually("the source listed") {
-                node.sources().json.values().any { it["aggregateId"].asString() == id }
+                node.sources().json["list"].values().any { it["aggregateId"].asString() == id }
             }
             node.state(id)["state"]["tableEngine"].asString().assert().isEqualTo("MergeTree")
         }

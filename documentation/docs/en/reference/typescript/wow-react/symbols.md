@@ -20,14 +20,14 @@ Every name `@ahoo-wang/wow-react` exports — 26 — with its kind and the first
 | `QueryHookReturn` | interface | What every query hook returns. | — |
 | `QueryStatus` | type | Where a query hook stands: | — |
 | `StreamExecutor` | type | Opens the event stream of one query: a query client's `streamRows`, which answers each record with its position, so the hook can say where the stream stopped. | — |
-| `UseAggregateQueryOptions` | interface | Options of `useAggregateQuery`: an aggregation and an `execute` that resolves to its rows, as a query client's `aggregate` does. | — |
-| `UseAggregateQueryReturn` | interface | What `useAggregateQuery` returns: the rows as `result`. | — |
+| `UseAggregateQueryOptions` | interface | Options of `useAggregateQuery`: an aggregation and an `execute` that resolves to its `AggregationResult`, as a query client's `aggregate` does. | — |
+| `UseAggregateQueryReturn` | interface | What `useAggregateQuery` returns: the `AggregationResult` (`{ rows }`) as `result`. | — |
 | `UseCountQueryOptions` | interface | Options of `useCountQuery`: a filter and an `execute` that resolves to how many rows it matches. | — |
 | `UseCountQueryReturn` | interface | What `useCountQuery` returns: the count as `result`. | — |
 | `UseCursorQueryOptions` | interface | Options of `useCursorQuery`: a cursor query without its `cursor`, which the hook owns, and an `execute` that reads one page, as a query client's `cursor` does. | — |
 | `UseCursorQueryReturn` | interface | What `useCursorQuery` returns: the rows of every page read so far, and how to read the next one. | — |
-| `UseListQueryOptions` | interface | Options of `useListQuery`: a list query and an `execute` that resolves to its rows. | — |
-| `UseListQueryReturn` | interface | What `useListQuery` returns: the rows as `result`. | — |
+| `UseListQueryOptions` | interface | Options of `useListQuery`: a list query and an `execute` that resolves to its `ListResult`. | — |
+| `UseListQueryReturn` | interface | What `useListQuery` returns: the `ListResult` (`{ list, limited }`) as `result`. | — |
 | `UsePagedQueryOptions` | interface | Options of `usePagedQuery`: a paged query and an `execute` that resolves to one page. | — |
 | `UsePagedQueryReturn` | interface | What `usePagedQuery` returns: the page (`total` and `list`) as `result`. | — |
 | `UseSingleQueryOptions` | interface | Options of `useSingleQuery`: a single query and an `execute` that resolves to one item, or `undefined` when nothing matches, as a query client's `single` does. | — |

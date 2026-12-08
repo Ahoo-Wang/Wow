@@ -128,10 +128,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "type" : "array",
-                  "items" : {
-                    "$ref" : "#/components/schemas/wow.DatasetEntry"
-                  }
+                  "$ref" : "#/components/schemas/wow.DatasetList"
                 }
               }
             }
@@ -164,7 +161,7 @@
       "post" : {
         "tags" : [ "wow" ],
         "summary" : "Queries a dataset, as a snapshot model is queried.",
-        "description" : "The body's `kind` is the operation: `list` (an array, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (an array of groups). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
+        "description" : "The body's `kind` is the operation: `list` (`{\"list\", \"limited\"}`, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (`{\"rows\"}`). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
         "operationId" : "wow.dataset.query",
         "parameters" : [ {
           "$ref" : "#/components/parameters/context"
@@ -194,9 +191,14 @@
               "application/json" : {
                 "schema" : {
                   "anyOf" : [ {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "object"
+                    "$ref" : "#/components/schemas/wow.ListResult",
+                    "properties" : {
+                      "list" : {
+                        "type" : "array",
+                        "items" : {
+                          "type" : "object"
+                        }
+                      }
                     }
                   }, {
                     "$ref" : "#/components/schemas/wow.PagedList",
@@ -223,10 +225,7 @@
                   }, {
                     "$ref" : "#/components/schemas/wow.CountResult"
                   }, {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "object"
-                    }
+                    "$ref" : "#/components/schemas/wow.AggregationResult"
                   } ]
                 }
               },
@@ -1276,7 +1275,7 @@
       "post" : {
         "tags" : [ "eshop-catalog.brand" ],
         "summary" : "Queries the snapshot model.",
-        "description" : "The body's `kind` is the operation: `list` (an array, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (an array of groups). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
+        "description" : "The body's `kind` is the operation: `list` (`{\"list\", \"limited\"}`, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (`{\"rows\"}`). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
         "operationId" : "eshop-catalog.brand.snapshot.query",
         "parameters" : [ {
           "$ref" : "#/components/parameters/Wow-Scope"
@@ -1307,12 +1306,17 @@
               "application/json" : {
                 "schema" : {
                   "anyOf" : [ {
-                    "type" : "array",
-                    "items" : {
-                      "$ref" : "#/components/schemas/wow.Snapshot",
-                      "properties" : {
-                        "state" : {
-                          "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.catalog.domain.brand.BrandState"
+                    "$ref" : "#/components/schemas/wow.ListResult",
+                    "properties" : {
+                      "list" : {
+                        "type" : "array",
+                        "items" : {
+                          "$ref" : "#/components/schemas/wow.Snapshot",
+                          "properties" : {
+                            "state" : {
+                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.catalog.domain.brand.BrandState"
+                            }
+                          }
                         }
                       }
                     }
@@ -1356,10 +1360,7 @@
                   }, {
                     "$ref" : "#/components/schemas/wow.CountResult"
                   }, {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "object"
-                    }
+                    "$ref" : "#/components/schemas/wow.AggregationResult"
                   } ]
                 }
               },
@@ -1524,7 +1525,7 @@
       "post" : {
         "tags" : [ "eshop-catalog.brand" ],
         "summary" : "Queries the events model.",
-        "description" : "The body's `kind` is the operation: `list` (an array, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (an array of groups). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
+        "description" : "The body's `kind` is the operation: `list` (`{\"list\", \"limited\"}`, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (`{\"rows\"}`). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
         "operationId" : "eshop-catalog.brand.events.query",
         "parameters" : [ {
           "$ref" : "#/components/parameters/Wow-Scope"
@@ -1550,9 +1551,14 @@
               "application/json" : {
                 "schema" : {
                   "anyOf" : [ {
-                    "type" : "array",
-                    "items" : {
-                      "$ref" : "#/components/schemas/wow.EventStream"
+                    "$ref" : "#/components/schemas/wow.ListResult",
+                    "properties" : {
+                      "list" : {
+                        "type" : "array",
+                        "items" : {
+                          "$ref" : "#/components/schemas/wow.EventStream"
+                        }
+                      }
                     }
                   }, {
                     "$ref" : "#/components/schemas/wow.PagedList",
@@ -1579,10 +1585,7 @@
                   }, {
                     "$ref" : "#/components/schemas/wow.CountResult"
                   }, {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "object"
-                    }
+                    "$ref" : "#/components/schemas/wow.AggregationResult"
                   } ]
                 }
               },
@@ -2619,7 +2622,7 @@
       "post" : {
         "tags" : [ "eshop-catalog.category" ],
         "summary" : "Queries the snapshot model.",
-        "description" : "The body's `kind` is the operation: `list` (an array, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (an array of groups). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
+        "description" : "The body's `kind` is the operation: `list` (`{\"list\", \"limited\"}`, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (`{\"rows\"}`). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
         "operationId" : "eshop-catalog.category.snapshot.query",
         "parameters" : [ {
           "$ref" : "#/components/parameters/Wow-Scope"
@@ -2650,12 +2653,17 @@
               "application/json" : {
                 "schema" : {
                   "anyOf" : [ {
-                    "type" : "array",
-                    "items" : {
-                      "$ref" : "#/components/schemas/wow.Snapshot",
-                      "properties" : {
-                        "state" : {
-                          "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.catalog.domain.category.CategoryState"
+                    "$ref" : "#/components/schemas/wow.ListResult",
+                    "properties" : {
+                      "list" : {
+                        "type" : "array",
+                        "items" : {
+                          "$ref" : "#/components/schemas/wow.Snapshot",
+                          "properties" : {
+                            "state" : {
+                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.catalog.domain.category.CategoryState"
+                            }
+                          }
                         }
                       }
                     }
@@ -2699,10 +2707,7 @@
                   }, {
                     "$ref" : "#/components/schemas/wow.CountResult"
                   }, {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "object"
-                    }
+                    "$ref" : "#/components/schemas/wow.AggregationResult"
                   } ]
                 }
               },
@@ -2867,7 +2872,7 @@
       "post" : {
         "tags" : [ "eshop-catalog.category" ],
         "summary" : "Queries the events model.",
-        "description" : "The body's `kind` is the operation: `list` (an array, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (an array of groups). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
+        "description" : "The body's `kind` is the operation: `list` (`{\"list\", \"limited\"}`, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (`{\"rows\"}`). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
         "operationId" : "eshop-catalog.category.events.query",
         "parameters" : [ {
           "$ref" : "#/components/parameters/Wow-Scope"
@@ -2893,9 +2898,14 @@
               "application/json" : {
                 "schema" : {
                   "anyOf" : [ {
-                    "type" : "array",
-                    "items" : {
-                      "$ref" : "#/components/schemas/wow.EventStream"
+                    "$ref" : "#/components/schemas/wow.ListResult",
+                    "properties" : {
+                      "list" : {
+                        "type" : "array",
+                        "items" : {
+                          "$ref" : "#/components/schemas/wow.EventStream"
+                        }
+                      }
                     }
                   }, {
                     "$ref" : "#/components/schemas/wow.PagedList",
@@ -2922,10 +2932,7 @@
                   }, {
                     "$ref" : "#/components/schemas/wow.CountResult"
                   }, {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "object"
-                    }
+                    "$ref" : "#/components/schemas/wow.AggregationResult"
                   } ]
                 }
               },
@@ -4390,7 +4397,7 @@
       "post" : {
         "tags" : [ "eshop-catalog.product" ],
         "summary" : "Queries the snapshot model.",
-        "description" : "The body's `kind` is the operation: `list` (an array, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (an array of groups). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
+        "description" : "The body's `kind` is the operation: `list` (`{\"list\", \"limited\"}`, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (`{\"rows\"}`). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
         "operationId" : "eshop-catalog.product.snapshot.query",
         "parameters" : [ {
           "$ref" : "#/components/parameters/Wow-Scope"
@@ -4421,12 +4428,17 @@
               "application/json" : {
                 "schema" : {
                   "anyOf" : [ {
-                    "type" : "array",
-                    "items" : {
-                      "$ref" : "#/components/schemas/wow.Snapshot",
-                      "properties" : {
-                        "state" : {
-                          "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.catalog.domain.product.ProductState"
+                    "$ref" : "#/components/schemas/wow.ListResult",
+                    "properties" : {
+                      "list" : {
+                        "type" : "array",
+                        "items" : {
+                          "$ref" : "#/components/schemas/wow.Snapshot",
+                          "properties" : {
+                            "state" : {
+                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.catalog.domain.product.ProductState"
+                            }
+                          }
                         }
                       }
                     }
@@ -4470,10 +4482,7 @@
                   }, {
                     "$ref" : "#/components/schemas/wow.CountResult"
                   }, {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "object"
-                    }
+                    "$ref" : "#/components/schemas/wow.AggregationResult"
                   } ]
                 }
               },
@@ -4638,7 +4647,7 @@
       "post" : {
         "tags" : [ "eshop-catalog.product" ],
         "summary" : "Queries the events model.",
-        "description" : "The body's `kind` is the operation: `list` (an array, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (an array of groups). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
+        "description" : "The body's `kind` is the operation: `list` (`{\"list\", \"limited\"}`, or with `Accept: text/event-stream` one `row` event per record), `paged`, `cursor`, `single`, `count` or `aggregate` (`{\"rows\"}`). A streamed `list` is resumable: each `row` event's `id` is the record's position, an opaque cursor token; the stream reads keyset chunks, bounded by time and query permits rather than rows, and ends with an `end` event `{\"reason\", \"resumable\"}` (`complete`, or the resumable `hold-expired`, `permit-reclaimed` and `node-stopping`); the same request with `Last-Event-ID` continues strictly after that position. Chunks are not one snapshot: a record written meanwhile is read when it sorts after the position. A list whose sort cannot order a cursor (or a model whose descriptor says `record.stream.resumable: false`) streams without `id`s, and every `end` it sends says `\"resumable\": false`.",
         "operationId" : "eshop-catalog.product.events.query",
         "parameters" : [ {
           "$ref" : "#/components/parameters/Wow-Scope"
@@ -4664,9 +4673,14 @@
               "application/json" : {
                 "schema" : {
                   "anyOf" : [ {
-                    "type" : "array",
-                    "items" : {
-                      "$ref" : "#/components/schemas/wow.EventStream"
+                    "$ref" : "#/components/schemas/wow.ListResult",
+                    "properties" : {
+                      "list" : {
+                        "type" : "array",
+                        "items" : {
+                          "$ref" : "#/components/schemas/wow.EventStream"
+                        }
+                      }
                     }
                   }, {
                     "$ref" : "#/components/schemas/wow.PagedList",
@@ -4693,10 +4707,7 @@
                   }, {
                     "$ref" : "#/components/schemas/wow.CountResult"
                   }, {
-                    "type" : "array",
-                    "items" : {
-                      "type" : "object"
-                    }
+                    "$ref" : "#/components/schemas/wow.AggregationResult"
                   } ]
                 }
               },
@@ -5419,6 +5430,19 @@
           }
         },
         "required" : [ "name", "context", "dataset", "path" ]
+      },
+      "wow.DatasetList" : {
+        "type" : "object",
+        "description" : "The datasets the caller sees.",
+        "properties" : {
+          "datasets" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/wow.DatasetEntry"
+            }
+          }
+        },
+        "required" : [ "datasets" ]
       },
       "wow.Manifest" : {
         "title" : "Wow Manifest",
@@ -6353,6 +6377,20 @@
         },
         "required" : [ "kind" ]
       },
+      "wow.ListResult" : {
+        "type" : "object",
+        "description" : "The records that matched, up to the query's limit (the server's default when absent); `limited` is true when more records matched than were returned.",
+        "properties" : {
+          "list" : {
+            "type" : "array",
+            "items" : { }
+          },
+          "limited" : {
+            "type" : "boolean"
+          }
+        },
+        "required" : [ "list", "limited" ]
+      },
       "wow.PagedList" : {
         "type" : "object",
         "description" : "One page; `total` is null when the query asked for no total, and a lower bound when `exact` is false.",
@@ -6395,6 +6433,19 @@
           }
         },
         "required" : [ "count" ]
+      },
+      "wow.AggregationResult" : {
+        "type" : "object",
+        "description" : "The groups and metrics of an aggregation, one row per group.",
+        "properties" : {
+          "rows" : {
+            "type" : "array",
+            "items" : {
+              "type" : "object"
+            }
+          }
+        },
+        "required" : [ "rows" ]
       },
       "wow.QueryDescriptor" : {
         "type" : "object",

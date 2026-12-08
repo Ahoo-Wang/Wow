@@ -112,7 +112,9 @@ const BOARD: DashboardViewConfig = dashboardConfig({
 /** A board in `timeZone` whose one panel buckets by `unit`. */
 async function boardIn(timeZone: string, unit: AggregationDateUnitName) {
   const clock = testEnvironment();
-  const source = testSource({ aggregate: vi.fn(() => Promise.resolve([])) });
+  const source = testSource({
+    aggregate: vi.fn(() => Promise.resolve({ rows: [] })),
+  });
   const store = new MemoryViewStore({ instances: [trend(unit)] });
   const engine = new ViewEngine({
     resources: resourcesOf([orders(), overviewDefinition()], () => source),
@@ -331,7 +333,9 @@ describe('a held window on a panel field kept as days (#8060)', () => {
       }),
     };
     const clock = testEnvironment();
-    const source = testSource({ aggregate: vi.fn(() => Promise.resolve([])) });
+    const source = testSource({
+      aggregate: vi.fn(() => Promise.resolve({ rows: [] })),
+    });
     const store = new MemoryViewStore({ instances: [dayTrend] });
     const engine = new ViewEngine({
       resources: resourcesOf([def, overviewDefinition()], () => source),
@@ -463,7 +467,7 @@ describe('a held window on a panel field kept as days (#8060)', () => {
 
     const openBoard = async (config: DashboardViewConfig) => {
       const source = testSource({
-        aggregate: vi.fn(() => Promise.resolve([])),
+        aggregate: vi.fn(() => Promise.resolve({ rows: [] })),
       });
       const store = new MemoryViewStore({ instances: [dayView] });
       const engine = new ViewEngine({

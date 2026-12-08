@@ -382,7 +382,8 @@ describe('DataWorkbench', () => {
               list: [{ id: 'o-1', createdAt: INSTANT }],
             }),
           // Wow answers MIN on a date with the instant it keeps.
-          aggregate: () => Promise.resolve([{ createdAt_min: INSTANT }]),
+          aggregate: () =>
+            Promise.resolve({ rows: [{ createdAt_min: INSTANT }] }),
         }),
       ),
       store: new MemoryViewStore({

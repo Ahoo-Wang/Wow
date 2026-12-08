@@ -101,7 +101,7 @@ class OpsPreReleaseHistoryTest {
             "/ops/parked/events/query",
             """{"kind":"list","filter":{"op":"eq","field":"aggregateId","value":"$id"}}""",
             Who.OPERATOR,
-        ).assertOk().json.values().map { it["events"].values().single() }
+        ).assertOk().json["list"].values().map { it["events"].values().single() }
         history.map { it["name"].asString() }.assert()
             .containsExactly("ops.parked.ParkedRecorded", "ops.parked.SkipRequested")
         history.last()["body"].has("failedAt").assert().isFalse()

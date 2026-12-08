@@ -6,7 +6,7 @@
 | --- | --- |
 | A model's descriptor | `GET {base}/{context}/{aggregate}/{snapshot\|events}/query` (`ETag` = version; `If-None-Match` answers 304 while unchanged) |
 | A query | `POST` on the same route, a JSON body with `kind` |
-| The datasets the caller sees | `GET {base}/wow/dataset` (`name`, `context`, `dataset`, `title`, `path`) |
+| The datasets the caller sees | `GET {base}/wow/dataset` (`{datasets: [{name, context, dataset, title, path}]}`) |
 | A dataset's descriptor and queries | `GET` / `POST {base}/wow/dataset/{context}/{dataset}/query` |
 | One aggregate's state, at a version or time, and its trace | `GET {base}/{context}/{aggregate}/{id}/state`, `?version=`, `?at=`, `…/state/trace` |
 
@@ -34,11 +34,11 @@ Ask for JSON (`Accept: application/json`); `list` can stream as server-sent even
 | `kind` | Properties | Response |
 | --- | --- | --- |
 | `single` | `filter`, `projection`, `sort` | The first record; 404 `wow.query.not-found` when none |
-| `list` | `filter`, `projection`, `sort`, `limit` | An array |
+| `list` | `filter`, `projection`, `sort`, `limit` | `{list, limited}` (`limited: true` when more records matched than were returned) |
 | `paged` | `filter`, `projection`, `sort`, `pagination` `{index (from 1), size}`, `total` (`bounded` default, `exact` usually refused over HTTP, `none`) | `{total, exact, list}` |
 | `cursor` | `filter`, `projection`, `sort`, `size`, `cursor` | `{list, nextCursor}` |
 | `count` | `filter`, `limit` | `{count, exact}` |
-| `aggregate` | `filter`, `elements`, `groupBy`, `metrics`, `sort`, `limit`, `having` | An array of rows keyed by the aliases |
+| `aggregate` | `filter`, `elements`, `groupBy`, `metrics`, `sort`, `limit`, `having` | `{rows}` (one row per group, keyed by the aliases) |
 
 A property a kind does not have is refused (`unknown-property`): send only its own. `filter` is required except in `aggregate`; `{"op": "match-all"}` matches everything. A count stops at its `limit` (or the server's count limit): `exact: false` means "at least".
 

@@ -28,6 +28,7 @@ import me.ahoo.wow.api.query.PagedList
 import me.ahoo.wow.api.query.PagedQuery
 import me.ahoo.wow.api.query.SingleQuery
 import me.ahoo.wow.query.DefaultQueryGateway
+import me.ahoo.wow.query.ListResult
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.QueryGateway
@@ -232,6 +233,9 @@ internal class UnavailableDatasetQueryGateway(
     override fun list(query: ListQuery, caller: QueryCaller): Flow<ObjectNode> = flow {
         throw unavailable(QueryType.LIST, caller)
     }
+
+    override suspend fun listResult(query: ListQuery, caller: QueryCaller): ListResult =
+        throw unavailable(QueryType.LIST, caller)
 
     override suspend fun resumes(query: ListQuery, caller: QueryCaller): Boolean {
         authorize(QueryType.LIST, caller)

@@ -129,9 +129,9 @@ async function answer(
     kinds: builtinFieldKindRegistry,
     context: CONTEXT,
   });
-  return (await retailSource(definition.source as RetailSourceKey).aggregate(
-    query,
-  )) as RecordData[];
+  return (
+    await retailSource(definition.source as RetailSourceKey).aggregate(query)
+  ).rows as RecordData[];
 }
 
 function savedAnalysis(id: string) {

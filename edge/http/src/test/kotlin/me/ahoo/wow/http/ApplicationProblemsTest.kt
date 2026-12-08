@@ -36,6 +36,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.manifest.copyWith
+import me.ahoo.wow.query.ListResult
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryGateway
 import org.junit.jupiter.api.Test
@@ -147,6 +148,8 @@ class ApplicationProblemsTest {
             emit(json.createObjectNode().put("aggregateId", "c-1"))
             throw unreachable()
         }
+
+        override suspend fun listResult(query: ListQuery, caller: QueryCaller): ListResult = throw unreachable()
 
         override suspend fun paged(query: PagedQuery, caller: QueryCaller): PagedList<ObjectNode> = throw unreachable()
 

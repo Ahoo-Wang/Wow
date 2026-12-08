@@ -106,17 +106,9 @@ export interface SetViewPreferences {
  */
 export type ShareView = Record<string, never>;
 
-/** - key: `me.ahoo.wow.viewstore.api.SystemView` */
-export interface SystemView {
-  config: Record<string, unknown>;
-  definitionId: string;
-  id: string;
-  kind: ViewKind;
-  revision: string;
-  scope: ViewAudience;
-  source?: SystemViewSource;
-  title: string;
-  version?: number | null;
+/** - key: `me.ahoo.wow.viewstore.api.SystemViewList` */
+export interface SystemViewList {
+  views: { config: Record<string, unknown>; definitionId: string; id: string; kind: ViewKind; revision: string; scope: ViewAudience; source?: SystemViewSource; title: string; version?: number | null; }[];
 }
 
 

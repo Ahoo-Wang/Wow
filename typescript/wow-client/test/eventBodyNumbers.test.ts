@@ -127,12 +127,17 @@ describe('an event body path in an events query', () => {
   it('reads a terms key and an any value under events as their text where an event marks the path, whichever event declares it otherwise', async () => {
     stubFetch(
       () =>
-        new Response(`[{"amount":${KEY},"refund":${KEY},"note":${KEY}}]`, {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
+        new Response(
+          `{"rows":[{"amount":${KEY},"refund":${KEY},"note":${KEY}}]}`,
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
     );
-    const [row] = await events().aggregate(
+    const {
+      rows: [row],
+    } = await events().aggregate(
       aggregation.query({
         elements: [aggregation.element('events')],
         groupBy: [
@@ -150,12 +155,14 @@ describe('an event body path in an events query', () => {
     // OrderAdjusted marks body.fee; OrderPaid holds an object there.
     const { requests } = stubFetch(
       () =>
-        new Response(`[{"fee":${KEY},"n":1}]`, {
+        new Response(`{"rows":[{"fee":${KEY},"n":1}]}`, {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }),
     );
-    const [row] = await events().aggregate(
+    const {
+      rows: [row],
+    } = await events().aggregate(
       aggregation.query({
         elements: [aggregation.element('events', filter.eq('body.fee', KEY))],
         groupBy: [aggregation.terms('body.fee', 'fee')],

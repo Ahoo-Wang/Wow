@@ -50,6 +50,16 @@ export interface ListQuery<
   limit?: number;
 }
 
+/**
+ * What a `list` query answers: the matching records up to the query's limit
+ * (the server's default when absent), and whether more records matched than
+ * were returned.
+ */
+export interface ListResult<T> {
+  readonly list: readonly T[];
+  readonly limited: boolean;
+}
+
 /** How a paged query counts its total (`TotalMode`). */
 export type TotalMode = 'exact' | 'bounded' | 'none';
 

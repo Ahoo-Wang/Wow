@@ -108,7 +108,7 @@ async function open(
 ) {
   const source: ViewSource = testSource({
     aggregate: vi.fn((query: Parameters<typeof answer>[0]) =>
-      Promise.resolve(answer(query)),
+      Promise.resolve({ rows: answer(query) }),
     ) as ViewSource['aggregate'],
   });
   const config = {

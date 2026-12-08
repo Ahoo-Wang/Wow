@@ -32,18 +32,19 @@ import {
 import type { Place } from './paths.js';
 import { Preferences } from './preferences.js';
 import { Remembered } from './remembered.js';
-import { isStored, systemSummary, viewInstance } from './views.js';
+import {
+  isStored,
+  type SystemView,
+  systemSummary,
+  viewInstance,
+} from './views.js';
 import { ViewCommandClient } from './generated/view-store/view/commandClient.js';
 import {
   ViewSnapshotQueryClient,
   ViewStateClient,
 } from './generated/view-store/view/queryClient.js';
 import { ViewStoreRoutes } from './generated/view-store/routes.js';
-import type {
-  SystemView,
-  ViewEntry,
-  ViewState,
-} from './generated/view-store/types.js';
+import type { ViewEntry, ViewState } from './generated/view-store/types.js';
 import { guard, request } from './errors.js';
 import { ViewWrites, type InstanceWrite } from './viewWrites.js';
 import { scopeAt, SUMMARY_FIELDS, toSummary, type ViewRecord } from './wire.js';
@@ -263,7 +264,7 @@ export class WowViewStore implements ViewStore {
     signal: AbortSignal | undefined,
   ): Promise<{ items: ViewInstanceSummary[]; next: ListAt | null }> {
     if (at.audience === 'system') {
-      const system = await request(() =>
+      const { views: system } = await request(() =>
         this.routes.systemViews({ definitionId }, { signal }),
       );
       for (const view of system) this.rememberSystem(view);

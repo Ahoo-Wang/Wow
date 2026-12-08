@@ -89,8 +89,10 @@ describe('each query hook with a query client', () => {
     });
   });
 
-  it('useListQuery sends the list query and keeps the rows', async () => {
-    const server = fakeServer(() => json([paid, shipped]));
+  it('useListQuery sends the list query and keeps the result', async () => {
+    const server = fakeServer(() =>
+      json({ list: [paid, shipped], limited: true }),
+    );
     const client = orderClient(server);
     const { result } = renderHook(() =>
       useListQuery<OrderState>({
@@ -98,7 +100,12 @@ describe('each query hook with a query client', () => {
         execute: (query, options) => client.list(query, options),
       }),
     );
-    await waitFor(() => expect(result.current.result).toEqual([paid, shipped]));
+    await waitFor(() =>
+      expect(result.current.result).toEqual({
+        list: [paid, shipped],
+        limited: true,
+      }),
+    );
     expect(server.requests[0]).toMatchObject({
       path: '/shop/order/snapshot/query',
       body: { limit: 2, kind: 'list' },
@@ -144,9 +151,9 @@ describe('each query hook with a query client', () => {
     });
   });
 
-  it('useAggregateQuery sends the aggregation and keeps its rows', async () => {
-    const rows = [{ status: 'PAID', orders: 3 }];
-    const server = fakeServer(() => json(rows));
+  it('useAggregateQuery sends the aggregation and keeps its result', async () => {
+    const answer = { rows: [{ status: 'PAID', orders: 3 }] };
+    const server = fakeServer(() => json(answer));
     const client = orderClient(server);
     const byStatus = {
       groupBy: [aggregation.terms('state.status', 'status')],
@@ -160,7 +167,7 @@ describe('each query hook with a query client', () => {
         execute: (query, options) => client.aggregate(query, options),
       }),
     );
-    await waitFor(() => expect(result.current.result).toEqual(rows));
+    await waitFor(() => expect(result.current.result).toEqual(answer));
     expect(server.requests[0]).toMatchObject({
       path: '/shop/order/snapshot/query',
       body: wire(byStatus, 'aggregate'),
@@ -364,15 +371,20 @@ describe('races, aborts and StrictMode', () => {
       }),
     );
     await waitFor(() => expect(server.requests).toHaveLength(1));
-    server.handle(() => json([shipped]));
+    server.handle(() => json({ list: [shipped], limited: false }));
     act(() =>
       result.current.setQuery(listQuery({ filter: filter.id('second') })),
     );
-    await waitFor(() => expect(result.current.result).toEqual([shipped]));
+    await waitFor(() =>
+      expect(result.current.result).toEqual({
+        list: [shipped],
+        limited: false,
+      }),
+    );
     expect(server.requests[0].signal?.aborted).toBe(true);
-    first.resolve(json([paid]));
+    first.resolve(json({ list: [paid], limited: false }));
     await act(() => new Promise(resolve => setTimeout(resolve, 10)));
-    expect(result.current.result).toEqual([shipped]);
+    expect(result.current.result).toEqual({ list: [shipped], limited: false });
     expect(result.current.status).toBe('success');
   });
 
@@ -388,14 +400,19 @@ describe('races, aborts and StrictMode', () => {
       }),
     );
     await waitFor(() => expect(server.requests).toHaveLength(1));
-    server.handle(() => json([shipped]));
+    server.handle(() => json({ list: [shipped], limited: false }));
     act(() =>
       result.current.setQuery(listQuery({ filter: filter.id('second') })),
     );
-    await waitFor(() => expect(result.current.result).toEqual([shipped]));
-    first.resolve(json([paid]));
+    await waitFor(() =>
+      expect(result.current.result).toEqual({
+        list: [shipped],
+        limited: false,
+      }),
+    );
+    first.resolve(json({ list: [paid], limited: false }));
     await act(() => new Promise(resolve => setTimeout(resolve, 10)));
-    expect(result.current.result).toEqual([shipped]);
+    expect(result.current.result).toEqual({ list: [shipped], limited: false });
   });
 
   it('aborts the request in flight on unmount', async () => {

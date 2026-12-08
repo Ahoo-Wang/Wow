@@ -123,7 +123,7 @@ export function memorySource(
       settled(() => {
         // Keyed by the moment asked about, not by the words 「晚于现在」.
         const query = atNow(asked, clock, units);
-        if (!options.remember) return aggregateOver(table, query);
+        if (!options.remember) return { rows: aggregateOver(table, query) };
         const key = JSON.stringify(query);
         let answer = answers.get(key);
         if (!answer) {
@@ -131,7 +131,7 @@ export function memorySource(
           if (answers.size >= MEMO_LIMIT) answers.clear();
           answers.set(key, answer);
         }
-        return structuredClone(answer);
+        return { rows: structuredClone(answer) };
       }),
   };
 }
