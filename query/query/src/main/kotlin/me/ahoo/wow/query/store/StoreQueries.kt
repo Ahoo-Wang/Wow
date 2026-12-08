@@ -99,8 +99,8 @@ object StoreQueryBounds {
  *   name: it is not built again, never unplanned nor dropped, and a report names it as it stands.
  * - **`manageIndexes`.** Under `auto`, builds each planned index that is missing or invalid (dropping the invalid one
  *   first), one at a time, holding the reads and writes of the table or collection back for no longer than a short
- *   bound of the store's, or, where the store may not see its own step wait (MongoDB through a mongos), for no longer
- *   than the transaction it waits behind, which only an operator opens: what it built is
+ *   bound of the store's, or, where the store may not see its own step wait, for no longer than the transaction it
+ *   waits behind, which only an operator opens: what it built is
  *   [created][QueryIndexReport.created], what it found [missing][QueryIndexReport.missing] or
  *   [invalid][QueryIndexReport.invalid]. A valid one is never built again; one another session builds (another node's,
  *   or a session's that outlived its node), or keeps this call from building, is not waited for where the store sees

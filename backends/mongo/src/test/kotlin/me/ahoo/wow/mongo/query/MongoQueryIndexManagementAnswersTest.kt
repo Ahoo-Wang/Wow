@@ -108,6 +108,11 @@ class MongoQueryIndexManagementAnswersTest {
 
     private fun drop() = MongoQueryIndexManagement.dropUnplanned(database, admin, Ddl.AUTO, name, listOf(index))
 
+    private companion object {
+        const val BUILD_MS = 3_000L
+        const val STOP_MS = 300L
+    }
+
     @Test
     fun `through a mongos each planned index is asserted, built on a shard that lacks it, and never watched`() {
         mongos = true
@@ -179,6 +184,26 @@ class MongoQueryIndexManagementAnswersTest {
         }
         manage().created.assert().containsExactly(index.name)
         looks.assert().isGreaterThan(1)
+    }
+
+    @Test
+    fun `a stop that lands while a build is watched leaves at once, the caller's interrupt kept`() {
+        created = {
+            Thread.sleep(BUILD_MS)
+            Document("numIndexesBefore", 1).append("numIndexesAfter", 2)
+        }
+        var left: Throwable? = null
+        val caller = Thread.ofPlatform().start {
+            left = runCatching { manage() }.exceptionOrNull()
+        }
+        Thread.sleep(STOP_MS)
+        val stopped = System.nanoTime()
+        caller.interrupt()
+        caller.join(BUILD_MS)
+        // Out well before the build answers, by the interrupt: the poll did not swallow it.
+        caller.isAlive.assert().isFalse()
+        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - stopped).assert().isLessThan(BUILD_MS - STOP_MS)
+        left.assert().isInstanceOf(InterruptedException::class.java)
     }
 
     @Test

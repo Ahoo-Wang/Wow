@@ -22,6 +22,7 @@ import java.util.UUID
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -55,6 +56,9 @@ internal class MongoIndexBuild(
     private val everyShard: Boolean,
 ) {
     private val tag = "$COMMENT ${UUID.randomUUID()}"
+
+    /** Whether a look at this build failed: warned of once, then only at debug. */
+    private var unwatched = false
 
     /** What a build came to. */
     enum class Outcome {
@@ -133,8 +137,15 @@ internal class MongoIndexBuild(
                 }
                 if (look.ours.isNotEmpty() && waiting.isEmpty() && listed()) return Watch.NONE
             }
-            // Until the next look, or until the command answers: one that stands already answers in milliseconds.
-            runCatching { task.get(POLL.inWholeMilliseconds, TimeUnit.MILLISECONDS) }
+            // Until the next look, or until the command answers: one that stands already answers in milliseconds. A
+            // failure is the command's answer, which run() reads; an interrupt leaves as it came.
+            try {
+                task.get(POLL.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+            } catch (ignored: TimeoutException) {
+                // Not answered yet: looked at again.
+            } catch (ignored: ExecutionException) {
+                return Watch.NONE
+            }
         }
         return Watch.NONE
     }
@@ -167,7 +178,19 @@ internal class MongoIndexBuild(
         val (ours, others) = operations.partition { it.get("command", Document::class.java)?.getString("comment") == tag }
         Look(ours, others)
     } catch (failure: MongoException) {
-        log.warn("The build of the query index {} could not be looked at; looked at again.", index.name, failure)
+        if (unwatched) {
+            log.debug("The build of the query index {} could not be looked at again.", index.name, failure)
+        } else {
+            unwatched = true
+            log.warn(
+                "The build of the query index {} of {} could not be looked at: it goes on unwatched until a look " +
+                    "succeeds, and meanwhile a write may queue behind it while it waits for the collection's lock " +
+                    "behind an open transaction, as through a mongos.",
+                index.name,
+                collection,
+                failure,
+            )
+        }
         null
     }
 
