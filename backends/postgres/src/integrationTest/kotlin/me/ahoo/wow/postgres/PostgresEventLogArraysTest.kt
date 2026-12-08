@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres
 
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.postgres.snapshot.PostgresSnapshotStore
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
@@ -30,6 +31,20 @@ class PostgresEventLogArraysTest : EventLogSpec() {
         PostgresFixture.log(partitions, context, options = PostgresEventLogOptions(arraysAbove = 0))
 
     override val opensOneStorePerContext: Boolean = true
+
+    /** Another node's log binding arrays, its append statements held before they run, as [PostgresEventLogTest]'s. */
+    override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog = PostgresEventLog(
+        holdingWrites(PostgresFixture.dataSource, hold),
+        context,
+        partitions,
+        options = PostgresEventLogOptions(arraysAbove = 0),
+    ).also { it.createSchema() }
+
+    /** As [PostgresEventLogTest]: its own suites hold the refusal of a type. */
+    override fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog? = null
+
+    /** [PostgresEventLogTest] fails the read after a group's statement; the arrays bind that statement alone. */
+    override fun failingReadAfterWrite(context: String, partitions: Int): EventLog? = null
 
     override fun createSnapshots(context: String): SnapshotStore =
         PostgresSnapshotStore(PostgresFixture.dataSource, context, arraysAbove = 0)

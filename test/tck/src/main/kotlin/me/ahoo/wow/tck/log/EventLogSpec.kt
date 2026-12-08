@@ -143,7 +143,11 @@ abstract class EventLogSpec : EventLogBatchCases() {
     fun `concurrent appends to one version let exactly one win`(): Unit = runBlocking {
         val log = createLog()
         log.append(stream("a", 1))
-        val outcomes = coroutineScope { (1..8).map { async { log.append(stream("a", 2)) } }.awaitAll() }
+        // Of two nodes where the backend opens one store per context: the store's key decides, not a node's memory.
+        val nodes = writers(log)
+        val outcomes = coroutineScope {
+            (1..8).map { attempt -> async { nodes[attempt % nodes.size].append(stream("a", 2)) } }.awaitAll()
+        }
         outcomes.count { it is AppendOutcome.Committed }.assert().isEqualTo(1)
         outcomes.filterIsInstance<AppendOutcome.Conflict>().size.assert().isEqualTo(7)
     }
@@ -177,9 +181,13 @@ abstract class EventLogSpec : EventLogBatchCases() {
         runBlocking {
             val log = createLog()
             log.append(stream("a", 1))
+            val nodes = writers(log)
             val outcomes = coroutineScope {
                 (1..8).map { attempt ->
-                    async { log.append(stream("a", 2, requestId = "request").copyWith(commandId = "attempt-$attempt")) }
+                    async {
+                        nodes[attempt % nodes.size]
+                            .append(stream("a", 2, requestId = "request").copyWith(commandId = "attempt-$attempt"))
+                    }
                 }.awaitAll()
             }
             outcomes.count { it is AppendOutcome.Committed }.assert().isEqualTo(1)

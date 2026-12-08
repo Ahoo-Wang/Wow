@@ -16,6 +16,7 @@ package me.ahoo.wow.tck
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.flow.emptyFlow
+import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.log.Append
@@ -26,6 +27,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.tck.log.EventLogSpec
+import me.ahoo.wow.tck.log.HooklessLogSpec
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -108,7 +110,7 @@ class UnwritableTypeTest {
         override suspend fun frontier(partition: Int): Long = head(partition) ?: 0L
     }
 
-    private fun spec(mode: Mode): EventLogSpec = object : EventLogSpec() {
+    private fun spec(mode: Mode): EventLogSpec = object : HooklessLogSpec() {
         override fun createLog(context: String, partitions: Int): EventLog = error("Not used.")
 
         override fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog =
@@ -127,12 +129,12 @@ class UnwritableTypeTest {
             spec(Mode.UNKNOWN)
                 .`a type the store cannot write is unwritable alone in appendAll and throws on append`()
         }
-        // Default unwritableType returns null and skips cleanly.
-        val defaultSpec = object : EventLogSpec() {
+        // A spec whose unwritableType answers null skips the case, naming the hook.
+        val answersNull = object : HooklessLogSpec() {
             override fun createLog(context: String, partitions: Int): EventLog = error("Not used.")
         }
         assertThrows<org.opentest4j.TestAbortedException> {
-            defaultSpec.`a type the store cannot write is unwritable alone in appendAll and throws on append`()
-        }
+            answersNull.`a type the store cannot write is unwritable alone in appendAll and throws on append`()
+        }.message.assert().startsWith("Assumption failed: unwritableType is null")
     }
 }

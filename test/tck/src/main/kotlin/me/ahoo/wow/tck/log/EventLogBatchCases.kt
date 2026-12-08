@@ -63,7 +63,7 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
         val log = createLog(partitions = 4)
         val (before, bad, after) = idsInPartitionZero(3, 4)
         val probe = refused(stream(bad, 1))
-        Assumptions.assumeTrue(probe != null, "This backend stores every stream.")
+        Assumptions.assumeTrue(probe != null, "refused is null: this backend stores every stream.")
         val refused = checkNotNull(probe)
         log.append(refused).assert().isInstanceOf(AppendOutcome.Rejected::class.java)
         log.head(0).assert().isNull()
@@ -82,7 +82,10 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
     @Test
     fun `a type the store cannot write is unwritable alone in appendAll and throws on append`(): Unit = runBlocking {
         val probe = unwritableType(context, partitions = 4, unwritable = other)
-        Assumptions.assumeTrue(probe != null, "This backend has no per-type write refusal.")
+        Assumptions.assumeTrue(
+            probe != null,
+            "unwritableType is null: this backend has no per-type write refusal the kit can reach."
+        )
         val log = checkNotNull(probe)
         val ids = idsInPartitionZero(4, 4)
         val before = ids[0]
@@ -119,7 +122,10 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
     @Test
     fun `a read that fails after appendAll wrote keeps the outcomes the write gave`(): Unit = runBlocking {
         val probe = failingReadAfterWrite(context, partitions = 4)
-        Assumptions.assumeTrue(probe != null, "This backend's appendAll reads nothing after it writes.")
+        Assumptions.assumeTrue(
+            probe != null,
+            "failingReadAfterWrite is null: this backend's appendAll reads nothing after it writes."
+        )
         val log = checkNotNull(probe)
         val (fresh, taken, after) = idsInPartitionZero(3, 4)
         createLog(partitions = 4).append(stream(taken, 1, requestId = "first"))
@@ -142,15 +148,18 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
     }
 
     @Test
-    fun `appendAll sequences a group without gaps`(): Unit = runBlocking {
+    fun `appendAll sequences a group in order, and the next group after it`(): Unit = runBlocking {
+        // A backend may leave sequences unused (MongoDB's blocks): a group's increase, not each by one.
         val log = createLog(partitions = 4)
         val ids = idsInPartitionZero(10, 4)
         val outcomes = log.appendAll(ids.map { Append.of(stream(it, 1)) })
-        outcomes.map { (it as AppendOutcome.Committed).position.sequence }.assert().isEqualTo((1L..10L).toList())
+        val first = outcomes.map { (it as AppendOutcome.Committed).position.sequence }
+        first.assertIncreasingAfter(0L)
         val more = log.appendAll(ids.take(3).map { Append.of(stream(it, 2)) })
-        more.map { (it as AppendOutcome.Committed).position.sequence }.assert().isEqualTo((11L..13L).toList())
+        val second = more.map { (it as AppendOutcome.Committed).position.sequence }
+        second.assertIncreasingAfter(first.last())
         withTimeout(tailTimeout) { log.tail(0).take(13).toList() }.map { it.position.sequence }
-            .assert().isEqualTo((1L..13L).toList())
+            .assert().isEqualTo(first + second)
     }
 
     @Suppress("DestructuringDeclarationWithTooManyEntries")
@@ -158,7 +167,7 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
     fun `appendAll sequences the streams around a conflict in order`(): Unit = runBlocking {
         val log = createLog(partitions = 4)
         val (first, gap, taken, last) = idsInPartitionZero(4, 4)
-        log.append(stream(taken, 1))
+        val before = (log.append(stream(taken, 1)) as AppendOutcome.Committed).position.sequence
         val outcomes = log.appendAll(
             listOf(
                 Append.of(stream(first, 1)),
@@ -171,7 +180,7 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
         outcomes[2].assert().isEqualTo(AppendOutcome.Conflict(1))
         // A backend may leave the conflicting streams' sequences unused: they only increase.
         val committed = listOf(outcomes[0], outcomes[3]).map { (it as AppendOutcome.Committed).position.sequence }
-        committed.assertIncreasingAfter(1L)
+        committed.assertIncreasingAfter(before)
         log.head(0).assert().isEqualTo(committed.last())
         withTimeout(tailTimeout) { log.tail(0).take(3).toList() }.map { it.stream.ref.id }
             .assert().isEqualTo(listOf(taken, first, last))
@@ -181,18 +190,22 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
     fun `appendAll fails alone a stream whose version another writer took since, and commits the others in order`(): Unit = runBlocking {
         // Another node committed a command without the partition's lease: this log still remembers the version
         // before it, so only the store's version key finds the conflict.
-        Assumptions.assumeTrue(opensOneStorePerContext, "This backend's logs are stores of their own.")
+        Assumptions.assumeTrue(
+            opensOneStorePerContext,
+            "opensOneStorePerContext is false: this backend's logs are stores of their own."
+        )
         val log = createLog(partitions = 4)
         val ids = idsInPartitionZero(4, 4)
         val firsts = ids.map { stream(it, 1) }
-        log.appendAll(firsts.map { Append.of(it) })
+        val before = log.appendAll(firsts.map { Append.of(it) })
+            .maxOf { (it as AppendOutcome.Committed).position.sequence }
         createLog(partitions = 4).append(stream(ids[1], 2, requestId = "elsewhere"))
             .assert().isInstanceOf(AppendOutcome.Committed::class.java)
         val outcomes = log.appendAll(ids.map { Append.of(stream(it, 2)) })
         outcomes[1].assert().isEqualTo(AppendOutcome.Conflict(2))
         val committed = listOf(outcomes[0], outcomes[2], outcomes[3])
             .map { (it as AppendOutcome.Committed).position.sequence }
-        committed.assertIncreasingAfter(ids.size.toLong())
+        committed.assertIncreasingAfter(before)
         log.read(type.ref("tenant", ids[1])).toList().map { it.requestId }.assert()
             .containsExactly(firsts[1].requestId, "elsewhere")
         // Where the other writer's stream lies among them is the backend's sequencing.
@@ -205,7 +218,7 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
         // A kernel's batch of one aggregate's commands, beside another aggregate's append.
         val log = createLog(partitions = 4)
         val (hot, other) = idsInPartitionZero(2, 4)
-        log.append(stream(hot, 1))
+        val before = (log.append(stream(hot, 1)) as AppendOutcome.Committed).position.sequence
         val chain = (2..5).map { stream(hot, it) }
         val outcomes = log.appendAll(
             listOf(
@@ -217,7 +230,7 @@ abstract class EventLogBatchCases internal constructor() : EventLogReadCases() {
             ),
         )
         outcomes.forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
-        outcomes.map { (it as AppendOutcome.Committed).position.sequence }.assertIncreasingAfter(1L)
+        outcomes.map { (it as AppendOutcome.Committed).position.sequence }.assertIncreasingAfter(before)
         log.read(type.ref("tenant", hot)).toList().map { it.version }.assert().containsExactly(1, 2, 3, 4, 5)
         (log.append(stream(hot, 6)) as AppendOutcome.Committed).position.sequence
             .assert().isGreaterThan((outcomes.last() as AppendOutcome.Committed).position.sequence)

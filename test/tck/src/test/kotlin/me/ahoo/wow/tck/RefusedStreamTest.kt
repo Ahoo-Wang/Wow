@@ -20,7 +20,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.store.StoreConfig
-import me.ahoo.wow.tck.log.EventLogSpec
+import me.ahoo.wow.tck.log.HooklessLogSpec
 import org.junit.jupiter.api.Test
 
 /**
@@ -42,7 +42,7 @@ class RefusedStreamTest {
     )
     private val refusedEvents = listOf(EventRecord.of("x.aggregate.Named", 1, """{"name":"a\u0000b"}"""))
 
-    private val logSpec = object : EventLogSpec() {
+    private val logSpec = object : HooklessLogSpec() {
         override fun createLog(context: String, partitions: Int): EventLog = error("Not used.")
 
         fun replaced(stream: EventStreamRecord) = stream.withEvents(refusedEvents)

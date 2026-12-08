@@ -44,6 +44,27 @@ class MongoEventLogTest : EventLogSpec() {
 
     override val opensOneStorePerContext: Boolean = true
 
+    /**
+     * Another node's log whose inserts of streams (a document with a `version`, not a placeholder) are held before they
+     * reach the server: the node numbered the stream from its block already, so its sequence is open while it is held.
+     */
+    override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog {
+        val client = faulty(
+            insert = { document, write ->
+                if (document.containsKey(VERSION)) hold()
+                write()
+            },
+            many = { documents, insert ->
+                if (documents.any { it.containsKey(VERSION) }) hold()
+                insert(documents)
+            },
+        )
+        return MongoEventLog(client, MongoLogFixture.DATABASE, context, partitions).also { it.createSchema() }
+    }
+
+    /** Its refusal of a type is held by its own suites (`MongoTypeRefusalTest`, `MongoAppendAllRefusedTypeTest`). */
+    override fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog? = null
+
     override fun createSnapshots(context: String): SnapshotStore =
         MongoSnapshotStore(MongoLogFixture.client, MongoLogFixture.DATABASE, context).also { it.createSchema() }
 
@@ -164,5 +185,8 @@ class MongoEventLogTest : EventLogSpec() {
         const val COMMITS = 5
         const val SETTLE_MS = 100L
         const val QUOTA_EXCEEDED = 12_501
+
+        /** The field of a stream's document that a placeholder has not. */
+        const val VERSION = "version"
     }
 }

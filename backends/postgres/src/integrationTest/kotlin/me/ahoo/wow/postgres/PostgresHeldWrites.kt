@@ -1,0 +1,55 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.postgres
+
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Proxy
+import java.sql.Connection
+import java.sql.PreparedStatement
+import javax.sql.DataSource
+
+/**
+ * [target] whose statements that append streams call [hold] before they run, on the thread that runs them: the
+ * statement that bumps a partition's counter and inserts, for one stream or a group. PostgreSQL takes a stream's
+ * sequence within that statement, holding the counter's row until it commits, so a hold there slows its writer and
+ * leaves no sequence of it open: what the TCK's `holdingLog` asks for where the write takes the sequence.
+ */
+internal fun holdingWrites(target: DataSource, hold: () -> Unit): DataSource =
+    proxied(DataSource::class.java, target) { name, _ ->
+        if (name != "getConnection") return@proxied null
+        val connection = target.connection
+        proxied(Connection::class.java, connection) { method, arguments ->
+            val sql = arguments.singleOrNull() as? String
+            if (method != "prepareStatement" || sql == null || !sql.contains(APPENDS)) return@proxied null
+            val statement = connection.prepareStatement(sql)
+            proxied(PreparedStatement::class.java, statement) { call, _ ->
+                if (call == "executeQuery") hold()
+                null
+            }
+        }
+    }
+
+/** What every statement that appends streams says, and no other: it bumps a partition's counter. */
+private const val APPENDS = "SET sequence = "
+
+private fun <T : Any> proxied(type: Class<T>, delegate: T, intercept: (String, Array<Any?>) -> Any?): T = type.cast(
+    Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, method, args ->
+        val arguments = args ?: emptyArray()
+        intercept(method.name, arguments) ?: try {
+            method.invoke(delegate, *arguments)
+        } catch (thrown: InvocationTargetException) {
+            throw thrown.targetException
+        }
+    },
+)

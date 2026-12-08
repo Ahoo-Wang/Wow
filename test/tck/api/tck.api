@@ -167,15 +167,16 @@ public abstract class me/ahoo/wow/tck/log/EventLogBatchCases : me/ahoo/wow/tck/l
 	public final fun appendAll gives each stream the outcome append would ()V
 	public final fun appendAll refuses a group that holds a stream of another bounded context, before it writes any ()V
 	public final fun appendAll refuses a group whose streams of one aggregate skip a version, before it writes any ()V
+	public final fun appendAll sequences a group in order, and the next group after it ()V
 	public final fun appendAll sequences a group of two aggregate types in order ()V
-	public final fun appendAll sequences a group without gaps ()V
 	public final fun appendAll sequences the streams around a conflict in order ()V
 }
 
 public abstract class me/ahoo/wow/tck/log/EventLogEntryCases : me/ahoo/wow/tck/log/EventLogAccessCases {
 	public final fun a frontier read is never passed by a later commit, and a tail after it delivers every later commit ()V
 	public final fun a partition count that is not a power of two dividing 4096 is refused ()V
-	public final fun an entry lands in its ref's partition, sequenced from 1 ()V
+	public final fun a tail across nodes delivers every commit once and in order, past a writer held in flight ()V
+	public final fun an entry lands in its ref's partition, at increasing sequences from after 0 ()V
 	public final fun an unknown future transport field round-trips unchanged through tail and readEntries ()V
 	public final fun appendAll keeps each stream's transport ()V
 	public final fun appendedElsewhere names a partition another node appended to past its cursor, and none at its heads ()V
@@ -195,15 +196,16 @@ public abstract class me/ahoo/wow/tck/log/EventLogEntryCases : me/ahoo/wow/tck/l
 public abstract class me/ahoo/wow/tck/log/EventLogFixtures {
 	protected static final field Companion Lme/ahoo/wow/tck/log/EventLogFixtures$Companion;
 	protected abstract fun createLog (Ljava/lang/String;I)Lme/ahoo/wow/spi/log/EventLog;
-	protected fun createSnapshots (Ljava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotStore;
-	protected fun failingReadAfterWrite (Ljava/lang/String;I)Lme/ahoo/wow/spi/log/EventLog;
-	protected fun getOpensOneStorePerContext ()Z
+	protected abstract fun createSnapshots (Ljava/lang/String;)Lme/ahoo/wow/spi/snapshot/SnapshotStore;
+	protected abstract fun failingReadAfterWrite (Ljava/lang/String;I)Lme/ahoo/wow/spi/log/EventLog;
+	protected abstract fun getOpensOneStorePerContext ()Z
 	protected fun getTailTimeout-UwyO8pc ()J
-	protected fun refused (Lme/ahoo/wow/spi/log/EventStreamRecord;)Lme/ahoo/wow/spi/log/EventStreamRecord;
+	protected abstract fun holdingLog (Ljava/lang/String;ILkotlin/jvm/functions/Function0;)Lme/ahoo/wow/spi/log/EventLog;
+	protected abstract fun refused (Lme/ahoo/wow/spi/log/EventStreamRecord;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	protected fun snapshotTailsOf (Lme/ahoo/wow/spi/log/EventLog;Lme/ahoo/wow/spi/snapshot/SnapshotStore;)Lme/ahoo/wow/spi/log/SnapshotTailReader;
 	protected final fun stream (Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 	public static synthetic fun stream$default (Lme/ahoo/wow/tck/log/EventLogFixtures;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/aggregate/Scope;Lme/ahoo/wow/api/decide/Causation;Ljava/util/Map;Lme/ahoo/wow/api/aggregate/AggregateType;Lme/ahoo/wow/api/caller/Operator;Ljava/util/Map;ILjava/lang/Object;)Lme/ahoo/wow/spi/log/EventStreamRecord;
-	protected fun unwritableType (Ljava/lang/String;ILme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/spi/log/EventLog;
+	protected abstract fun unwritableType (Ljava/lang/String;ILme/ahoo/wow/api/aggregate/AggregateType;)Lme/ahoo/wow/spi/log/EventLog;
 	protected final fun withEvents (Lme/ahoo/wow/spi/log/EventStreamRecord;Ljava/util/List;)Lme/ahoo/wow/spi/log/EventStreamRecord;
 }
 

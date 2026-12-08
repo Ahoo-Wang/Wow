@@ -54,6 +54,14 @@ class PostgresEventLogTest : EventLogSpec() {
 
     override val opensOneStorePerContext: Boolean = true
 
+    /** Another node's log, its append statements held before they run: PostgreSQL takes the sequence in them. */
+    override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog =
+        PostgresEventLog(holdingWrites(PostgresFixture.dataSource, hold), context, partitions)
+            .also { it.createSchema() }
+
+    /** Its refusal of a type is held by its own suites (`PostgresTypeRefusalTest`, `PostgresAppendAllRefusedTypeTest`). */
+    override fun unwritableType(context: String, partitions: Int, unwritable: AggregateType): EventLog? = null
+
     override fun createSnapshots(context: String): SnapshotStore =
         PostgresSnapshotStore(PostgresFixture.dataSource, context)
 

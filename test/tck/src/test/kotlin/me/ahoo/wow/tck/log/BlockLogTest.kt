@@ -1,0 +1,125 @@
+/*
+ * Copyright [2021-present] [ahoo wang <ahoowang@qq.com> (https://github.com/Ahoo-Wang)].
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package me.ahoo.wow.tck.log
+
+import me.ahoo.test.asserts.assert
+import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.tck.log.BlockStore.Rules
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * The kit's cases of several writers and of sequences a backend leaves unused, held to a log that gives its sequences
+ * out ahead of its writes ([BlockLog]): the contract's log passes them, and each wrong rule fails the case of a held
+ * writer at the assertion that holds it (#8430). A contract spec that no wrong log fails would prove nothing.
+ */
+class BlockLogTest {
+    private fun spec(rules: Rules): EventLogSpec = object : HooklessLogSpec() {
+        private val stores = ConcurrentHashMap<String, BlockStore>()
+        private val nodes = AtomicInteger()
+
+        private fun store(context: String) = stores.computeIfAbsent(context) { BlockStore(rules) }
+
+        override fun createLog(context: String, partitions: Int): EventLog =
+            BlockLog(store(context), nodes.incrementAndGet(), partitions)
+
+        override val opensOneStorePerContext: Boolean = true
+
+        override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog =
+            BlockLog(store(context), nodes.incrementAndGet(), partitions, hold)
+
+        /** A wrong log's tail never gives what it skipped: the case need not wait long to see it. */
+        override val tailTimeout: Duration = 3.seconds
+    }
+
+    @Test
+    fun `a log that keeps the contract passes the case of a writer held in flight`() {
+        spec(
+            Rules.CORRECT
+        ).`a tail across nodes delivers every commit once and in order, past a writer held in flight`()
+    }
+
+    @Test
+    fun `a tail that delivers up to the highest commit, with no rule for an open block, fails the case`() {
+        assertThrows<AssertionError> {
+            spec(Rules.SKIPPING_TAIL)
+                .`a tail across nodes delivers every commit once and in order, past a writer held in flight`()
+        }.message.assert().contains("the tail gives every commit once, in sequence order")
+    }
+
+    @Test
+    fun `a frontier at the head, passed by a write held below it, fails the case`() {
+        assertThrows<AssertionError> {
+            spec(Rules.PASSED_FRONTIER)
+                .`a tail across nodes delivers every commit once and in order, past a writer held in flight`()
+        }.message.assert().contains("committed after the frontier")
+    }
+
+    @Test
+    fun `a log whose keys are each node's own fails the concurrent appends of one version and of one request`() {
+        val spec = spec(Rules.NODE_KEYS)
+        assertThrows<AssertionError> { spec.`concurrent appends to one version let exactly one win`() }
+        assertThrows<AssertionError> {
+            spec.`concurrent appends of one request at one version commit once, the others are duplicates`()
+        }
+    }
+
+    // The cases that read sequences, against a log that leaves every other one unused and gives each node a block.
+
+    @Test
+    fun `the head is the last commit's sequence`() =
+        spec(Rules.CORRECT).`head is the last committed sequence of a partition, null when it is empty`()
+
+    @Test
+    fun `entries land at increasing sequences`() =
+        spec(Rules.CORRECT).`an entry lands in its ref's partition, at increasing sequences from after 0`()
+
+    @Test
+    fun `a tail gives every commit of one node's writers`() =
+        spec(Rules.CORRECT).`tail never skips a committed entry, however appends interleave`()
+
+    @Test
+    fun `a group is sequenced in order`() =
+        spec(Rules.CORRECT).`appendAll sequences a group in order, and the next group after it`()
+
+    @Test
+    fun `a group's commits around a conflict are sequenced after what came before`() =
+        spec(Rules.CORRECT).`appendAll sequences the streams around a conflict in order`()
+
+    @Test
+    fun `a group after another node's commit is sequenced after this node's`() =
+        spec(Rules.CORRECT)
+            .`appendAll fails alone a stream whose version another writer took since, and commits the others in order`()
+
+    @Test
+    fun `an aggregate's streams of a group are sequenced after its last`() =
+        spec(Rules.CORRECT).`appendAll commits an aggregate's consecutive streams together, in order`()
+
+    @Test
+    fun `two nodes' appends of one version let one win`() =
+        spec(Rules.CORRECT).`concurrent appends to one version let exactly one win`()
+
+    @Test
+    fun `two nodes' appends of one request commit once`() =
+        spec(Rules.CORRECT).`concurrent appends of one request at one version commit once, the others are duplicates`()
+
+    @Test
+    fun `a frontier read after two nodes' commits is never passed`() =
+        spec(Rules.CORRECT)
+            .`a frontier read is never passed by a later commit, and a tail after it delivers every later commit`()
+}
