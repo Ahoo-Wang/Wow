@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { ROOT } from '../project-version.mjs';
 
 // Reads the workflows under .github/workflows as text, for the tests that hold
-// their wiring (package-check.test.mjs) and the no-cache rule
+// their wiring (package-deploy.test.mjs) and the no-cache rule
 // (workflow-caches.test.mjs). Test support only: repo-hygiene.mjs's check for
 // CI scripts nothing runs reads .github/scripts/*.mjs alone, and never counts
 // a test as a caller.
