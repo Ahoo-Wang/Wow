@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.problem.ProblemMapper
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.http.caller.Authenticator
@@ -290,7 +291,11 @@ private fun CoRouterFunctionDsl.document(
  * [CallPermits.COMMAND_FORBIDDEN]. A call of a command route the Manifest does not have, in a context it serves, is
  * answered 400 `wow.command.unhandled` with its REJECTED result, not 404: the caller's contract names a
  * command this service does not decide, which a retry does not mend. A caller's request there, any call but the
- * service's own, is the public port's 404 of a path it has no route for (#7692). A path with matrix parameters is refused 400
+ * service's own, is the public port's 404 of a path it has no route for (#7692). Reserved last segments (`query`,
+ * `state`, `trace`, anything starting `wow.`, [CommandRoutes.isReserved]) are excluded from the command catch-all and
+ * answered 404 `wow.route.not-found` (`retry: same-request`, no command result) after authenticating the call, so an
+ * unknown peer read or system route during a rolling update is retried against another node rather than executed as a
+ * command (#8558). A path with matrix parameters is refused 400
  * `wow.request.malformed` before any route ([MatrixParameters]), as on the public port. The streamed answers are
  * produced in [scope], as [wowRoutes]'s are.
  */
@@ -332,13 +337,14 @@ fun callRoutes(
         // command the caller's contract names and this service does not decide, such as one of a newer version of it,
         // the gateway refuses as `wow.command.unhandled` with its REJECTED result, which the calling saga takes as a
         // rejection, not as a failure to retry. A caller's request there is the public port's 404 of a path it has no
-        // route for (#7692).
+        // route for (#7692). Reserved segments (`query`, `state`, `trace`, `wow.*`) are excluded so an unknown peer
+        // read or system route is never executed as a command (#8558).
         manifest.contexts.forEach { context ->
             POST("/${context.name}/{$AGGREGATE}/${CommandRoutes.ID}/{$COMMAND}") { request ->
-                problems.answering { commands.handle(request, unknownTarget(context.name, request, byId = true)) }
+                problems.answering { unknownCall(context.name, request, byId = true, commands, statuses) }
             }
             POST("/${context.name}/{$AGGREGATE}/{$COMMAND}") { request ->
-                problems.answering { commands.handle(request, unknownTarget(context.name, request, byId = false)) }
+                problems.answering { unknownCall(context.name, request, byId = false, commands, statuses) }
             }
         }
     }.filter(MatrixParameters(statuses))
@@ -400,6 +406,29 @@ private class AggregateRouter(
 
 private const val AGGREGATE = "aggregate"
 private const val COMMAND = "command"
+
+/**
+ * Handles a `POST` matching the internal port's catch-all: reserved segments (`query`, `state`, `trace`, `wow.*`) are
+ * never executed as commands and are answered 404 `wow.route.not-found` after authenticating the call (#8558).
+ */
+private suspend fun unknownCall(
+    context: String,
+    request: ServerRequest,
+    byId: Boolean,
+    commands: CommandHandler,
+    statuses: ErrorStatuses,
+): ServerResponse {
+    val command = request.pathVariable(COMMAND)
+    if (CommandRoutes.isReserved(command)) {
+        commands.authenticateCall(request)
+        return internalUnknownRoute(request, statuses)
+    }
+    return commands.handle(request, unknownTarget(context, request, byId))
+}
+
+/** The retryable unknown-route answer of the internal port: 404 `wow.route.not-found`, with no command result. */
+internal suspend fun internalUnknownRoute(request: ServerRequest, statuses: ErrorStatuses): ServerResponse =
+    statuses.problemOf(FrameworkCodes.ROUTE_NOT_FOUND, "No route ${request.method()} ${request.path()}.").respond()
 
 /** The target of a call [request] to a command route of [context] that no route of the Manifest matched. */
 private fun unknownTarget(context: String, request: ServerRequest, byId: Boolean): CommandTarget = CommandTarget(

@@ -518,7 +518,8 @@ class ServiceCallRoutesTest {
         defaults.call("DELETE", "/shop/cart/cart-1", body = null).assertCommandForbidden()
         defaults.call("POST", "/shop/cart/cart-1/wow.lifecycle.transfer-owner", """{"ownerId":"mallory"}""")
             .assertCommandForbidden()
-        defaults.call("POST", "/shop/cart/cart-1/wow.lifecycle.apply-tags", """{"tags":{}}""").assertCommandForbidden()
+        defaults.call("POST", "/shop/cart/cart-1/wow.lifecycle.transfer-space", """{"spaceId":"gold"}""")
+            .assertCommandForbidden()
         // A wildcard alone opens no system command.
         permitted(CallPermits(mapOf("basket-service" to listOf("*")))).call("DELETE", "/shop/cart/cart-1", body = null)
             .assertCommandForbidden()

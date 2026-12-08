@@ -207,6 +207,7 @@ internal class ErrorResponses(
             FrameworkCodes.CALL_COMMAND_FORBIDDEN,
             FrameworkCodes.LEDGER_STALE,
             FrameworkCodes.REQUEST_INVALID,
+            FrameworkCodes.ROUTE_NOT_FOUND,
             FrameworkCodes.SCHEDULE_NOT_DUE,
         )
 

@@ -236,6 +236,13 @@ object FrameworkErrors {
             "A service route's parameter or body cannot be read as its type, or the request gives a query parameter " +
                 "the route does not declare, or one twice; the violation names the parameter.",
         ),
+        ErrorManifest(
+            FrameworkCodes.ROUTE_NOT_FOUND,
+            404,
+            "This node does not serve this reserved route on its internal port; retry on another node.",
+            retry = RetryAdvice.SAME_REQUEST,
+            retryAfter = RETRY_AFTER_SECONDS,
+        ),
         ErrorManifest(FrameworkCodes.QUERY_MALFORMED, 400, "The query body cannot be read as a query."),
         ErrorManifest(
             FrameworkCodes.QUERY_INVALID,
@@ -339,6 +346,7 @@ object FrameworkErrors {
         FrameworkCodes.SUBSCRIPTION_PARKED to "Subscription parked",
         FrameworkCodes.WAIT_TIMEOUT to "Wait timed out",
         FrameworkCodes.ROUTE_MALFORMED to "Malformed route request",
+        FrameworkCodes.ROUTE_NOT_FOUND to "Route not found",
         FrameworkCodes.QUERY_MALFORMED to "Malformed query",
         FrameworkCodes.QUERY_INVALID to "Invalid query",
         FrameworkCodes.QUERY_FAILED to "Query failed",
