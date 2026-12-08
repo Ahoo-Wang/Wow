@@ -88,7 +88,7 @@ import kotlin.time.Duration.Companion.seconds
  * is whole (#6808): the client reads results until `end` and emits results alone, never inferring the end from the
  * plan. A context the endpoints give no URL is an [IllegalStateException].
  *
- * A peer described by its Manifest alone ([WowClient.Builder.manifestPeers]) takes [NamedCommand]s, named by their
+ * A peer described by its Manifest alone ([WowClientOptions.manifestPeers]) takes [NamedCommand]s, named by their
  * type and checked against its Manifest before any request; a command object to it is a configuration error.
  */
 internal class HttpCommandClient(

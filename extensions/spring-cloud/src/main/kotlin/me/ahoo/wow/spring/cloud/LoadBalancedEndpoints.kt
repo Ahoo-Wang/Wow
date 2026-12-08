@@ -30,10 +30,8 @@ import java.util.concurrent.ConcurrentHashMap
  * internal address its [WowInstanceMetadata] names, which a node of a service with wow-spring-cloud registers.
  *
  * ```kotlin
- * WowClient.builder()
- *     .endpoints(LoadBalancedEndpoints.of(loadBalancers, mapOf("bank" to URI.create("lb://bank-service"))))
- *     .service("teller-app")
- *     .build()
+ * val endpoints = LoadBalancedEndpoints.of(loadBalancers, mapOf("bank" to URI.create("lb://bank-service")))
+ * WowClient.service("teller-app", endpoints)
  * ```
  *
  * [loadBalancers] is the application's `ReactiveLoadBalancer.Factory<ServiceInstance>`, the bean

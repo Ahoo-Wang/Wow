@@ -55,13 +55,11 @@ class HttpQueryApiTest {
         peer.close()
     }
 
-    private val queries = WowClient.builder()
-        .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-        .service("reader-service")
-        .retry(RetryPolicy.of(backoff = 1.milliseconds))
-        .build()
-        .queries
-        .of(Caller.of(tenantId = "t1"))
+    private val queries = WowClient.service(
+        "reader-service",
+        EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+        WowClientOptions(retry = RetryPolicy.of(backoff = 1.milliseconds)),
+    ).queries.of(Caller.of(tenantId = "t1"))
 
     private fun record(id: String) = WowJson.mapper.writeValueAsString(
         mapOf(
@@ -220,14 +218,11 @@ class HttpQueryApiTest {
     fun `a stream whose permit was reclaimed should resume after the retry policy's backoff`(): Unit = runBlocking {
         val reclaimed = "event: end\ndata: {\"reason\":\"permit-reclaimed\",\"resumable\":true}\n\n"
         peer.reply(Reply.events(row("b-1"), reclaimed), Reply.events(reclaimed), Reply.events(row("b-2"), complete))
-        val slow = WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-            .service("reader-service")
-            .retry(RetryPolicy.of(backoff = 100.milliseconds))
-            .build()
-            .queries
-            .of(Caller.of(tenantId = "t1"))
-            .snapshots(BOX)
+        val slow = WowClient.service(
+            "reader-service",
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+            WowClientOptions(retry = RetryPolicy.of(backoff = 100.milliseconds)),
+        ).queries.of(Caller.of(tenantId = "t1")).snapshots(BOX)
         val took = measureTime { slow.stream(ListQuery(MatchAllFilter)).toList().assert().hasSize(2) }
         // 100 ms before the first resume and 200 ms before the second, which follows a resume without a row.
         took.assert().isGreaterThanOrEqualTo(300.milliseconds)
@@ -300,10 +295,10 @@ class HttpQueryApiTest {
     @Test
     fun `a service's revealing reads should ask the peer for DISPLAY values, each of them, and only in service mode`():
         Unit = runBlocking {
-        val client = WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-            .service("reader-service")
-            .build()
+        val client = WowClient.service(
+            "reader-service",
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+        )
         val queries = (client.queries as HttpQueryApi).revealing(Caller.ofService("reader-service", "t1"))
         peer.reply(
             Reply.json(listOf(WowJson.mapper.readTree(record("b-1")))),
@@ -328,10 +323,10 @@ class HttpQueryApiTest {
         val claimed = Caller.of(tenantId = "t1", attributes = mapOf("email" to listOf("a@b.c")))
         caught<IllegalArgumentException> { (client.queries as HttpQueryApi).revealing(claimed) }.message.assert()
             .contains("attributes=[email]").doesNotContain("a@b.c")
-        val user = WowClient.builder()
-            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-            .user(UserCredential.NONE)
-            .build()
+        val user = WowClient.user(
+            UserCredential.NONE,
+            EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+        )
         caught<IllegalStateException> {
             (user.queries as HttpQueryApi).revealing(Caller.ofService("reader-service", "t1"))
         }.message.assert().contains("user mode")
@@ -407,14 +402,11 @@ class HttpQueryApiTest {
     @Test
     fun `a peer's events should decode as the classes its contract names, by the names a node answers, and as trees otherwise`(): Unit =
         runBlocking {
-            val events = WowClient.builder()
-                .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-                .service("reader-service")
-                .contracts(listOf(ManifestFragment("test", boxEvents())))
-                .build()
-                .queries
-                .of(Caller.of(tenantId = "t1"))
-                .events(BOX)
+            val events = WowClient.openService(
+                "reader-service",
+                EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+                contracts = listOf(ManifestFragment("test", boxEvents())),
+            ).queries.of(Caller.of(tenantId = "t1")).events(BOX)
             val body = { name: String, value: Any -> mapOf("name" to name, "revision" to 1, "body" to value) }
             peer.reply(
                 Reply.json(

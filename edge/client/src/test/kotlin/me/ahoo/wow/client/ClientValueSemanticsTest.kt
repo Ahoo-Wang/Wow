@@ -18,4 +18,11 @@ import me.ahoo.wow.tck.values.ValueSemanticsSpec
 /** The hand-written equals of the clients compare every field (finding R5.B-13). */
 class ClientValueSemanticsTest : ValueSemanticsSpec() {
     override val packages: List<String> = listOf("me.ahoo.wow")
+
+    override val excluded: Map<String, String> = mapOf(
+        "me.ahoo.wow.client.WowClientOptions#httpClient" to
+            "java.net.http.HttpClient is an abstract JDK resource; ClientSettingsTest compares it",
+        "me.ahoo.wow.client.WowClientOptions#classLoader" to
+            "java.lang.ClassLoader is an abstract JDK class; ClientSettingsTest compares it",
+    )
 }

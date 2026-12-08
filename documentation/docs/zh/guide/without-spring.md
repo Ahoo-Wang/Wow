@@ -16,10 +16,10 @@ Wow 的运行时不依赖 Spring：内核、运行时和后端都是纯 Kotlin�
 <!-- sample: fragment -->
 
 ```kotlin
-val client = WowClient.builder()
-    .endpoints(EndpointResolver.of(emptyMap(), mapOf("ordering" to URI.create("http://ordering:9090"))))
-    .service("basket-service")
-    .build()
+val client = WowClient.service(
+    "basket-service",
+    EndpointResolver.of(emptyMap(), mapOf("ordering" to URI.create("http://ordering:9090"))),
+)
 client.commands.of(caller).wait(SubmitOrder(items), to = OrderingContract.Order.ref(tenant, orderId))
 ```
 

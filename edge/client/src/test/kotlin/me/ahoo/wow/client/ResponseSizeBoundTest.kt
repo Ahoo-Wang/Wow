@@ -49,15 +49,17 @@ class ResponseSizeBoundTest {
         peer.close()
     }
 
-    private fun client(maxResponseBytes: Int = 64, maxEventLineBytes: Int = 64): WowClient = WowClient.builder()
-        .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-        .user(UserCredential.NONE)
-        .contracts(contractOf(BOX, DeliverItems::class.java))
-        .retry(RetryPolicy.of(maxAttempts = 3, backoff = 10.milliseconds))
-        .timeout(5.seconds)
-        .maxResponseBytes(maxResponseBytes)
-        .maxEventLineBytes(maxEventLineBytes)
-        .build()
+    private fun client(maxResponseBytes: Int = 64, maxEventLineBytes: Int = 64): WowClient = WowClient.openUser(
+        UserCredential.NONE,
+        EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+        WowClientOptions(
+            retry = RetryPolicy.of(maxAttempts = 3, backoff = 10.milliseconds),
+            timeout = 5.seconds,
+        ),
+        contracts = contractOf(BOX, DeliverItems::class.java),
+        maxResponseBytes = maxResponseBytes,
+        maxEventLineBytes = maxEventLineBytes,
+    )
 
     private val ref = BOX.ref("t1", "b-1")
     private val command = CommandRequest.to(ref, DeliverItems(listOf("a")))
@@ -180,8 +182,12 @@ class ResponseSizeBoundTest {
 
     @Test
     fun `non-positive response and line size bounds are refused`() {
-        assertThrows<IllegalArgumentException> { WowClient.builder().maxResponseBytes(0) }
-        assertThrows<IllegalArgumentException> { WowClient.builder().maxEventLineBytes(0) }
+        assertThrows<IllegalArgumentException> {
+            WowClient.openService("svc", EndpointResolver.NONE, maxResponseBytes = 0)
+        }
+        assertThrows<IllegalArgumentException> {
+            WowClient.openService("svc", EndpointResolver.NONE, maxEventLineBytes = 0)
+        }
         assertThrows<IllegalArgumentException> {
             HttpTransport(
                 EndpointResolver.NONE,

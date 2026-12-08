@@ -54,12 +54,12 @@ class UnansweredRequestsTest {
     private fun client(
         attempts: Int,
         endpoints: EndpointResolver = EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
-    ) = WowClient.builder()
-        .endpoints(endpoints)
-        .service("reader-service")
-        .contracts(contractOf(BOX, HttpCommandClientTest.DeliverItems::class.java))
-        .retry(RetryPolicy.of(maxAttempts = attempts, backoff = 1.milliseconds))
-        .build()
+    ) = WowClient.openService(
+        "reader-service",
+        endpoints,
+        WowClientOptions(retry = RetryPolicy.of(maxAttempts = attempts, backoff = 1.milliseconds)),
+        contracts = contractOf(BOX, HttpCommandClientTest.DeliverItems::class.java),
+    )
 
     private fun deliver() = CommandRequest.to(ref, HttpCommandClientTest.DeliverItems(emptyList()))
 

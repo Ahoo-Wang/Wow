@@ -44,12 +44,11 @@ class HttpCommandStreamEventsTest {
 
     private val ref = BOX.ref("t1", "a b")
 
-    private val user = WowClient.builder()
-        .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
-        .user(UserCredential.NONE)
-        .contracts(contractOf(BOX, DeliverItems::class.java))
-        .build()
-        .commands
+    private val user = WowClient.openUser(
+        UserCredential.NONE,
+        EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)),
+        contracts = contractOf(BOX, DeliverItems::class.java),
+    ).commands
 
     private fun stream() = user.stream(CommandRequest.to(ref, DeliverItems(emptyList())))
 

@@ -107,7 +107,7 @@ A console, a gateway or a tool may call a peer without its api jar. It lists the
 
 ## Outside a Wow host
 
-An application that is not a Wow service builds the clients itself with `WowClient.builder()`: where each context's service is (`endpoints`), the mode (`service` with the name of the service it calls as, or `user` with the end user's credential), and timeouts. `client.commands` is the same `CommandClient`, and the peers' contracts come from the class path, where such an application puts each api module's feature `contract`. [Call Wow from Other Services](./calling-from-other-services) says which port and identity each kind of caller uses, and what its requests carry.
+An application that is not a Wow service opens the clients itself with `WowClient.service(name, endpoints, options)` (the name of the service it calls as) or `WowClient.user(credential, endpoints, options)` (the end user's credential), passing where each context's service is (`endpoints`) and an optional `WowClientOptions` for timeouts and retries. `client.commands` is the same `CommandClient`, and the peers' contracts come from the class path, where such an application puts each api module's feature `contract`. [Call Wow from Other Services](./calling-from-other-services) says which port and identity each kind of caller uses, and what its requests carry.
 
 ## From Java
 

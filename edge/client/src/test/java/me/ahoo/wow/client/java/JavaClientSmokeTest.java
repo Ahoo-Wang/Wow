@@ -30,14 +30,18 @@ import me.ahoo.wow.client.FakePeer;
 import me.ahoo.wow.client.FakePeerKt;
 import me.ahoo.wow.client.Reply;
 import me.ahoo.wow.client.RetryPolicy;
+import me.ahoo.wow.client.UserCredential;
 import me.ahoo.wow.client.WowClient;
+import me.ahoo.wow.client.WowClientOptions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
+import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.stream.Stream;
@@ -58,19 +62,20 @@ class JavaClientSmokeTest {
     private final AggregateRef ref = parcel.ref("t1", "p-1");
     private final Caller alice = Caller.of("t1");
 
-    private final WowClient client = WowClient.builder()
-        .endpoints(EndpointResolver.of(Map.<String, URI>of("post", peer.getBase()), Map.of("post", peer.getBase())))
-        .service("basket-service")
-        .timeout(Duration.ofSeconds(5))
-        .connectTimeout(Duration.ofSeconds(1))
-        .retry(RetryPolicy.of(1, Duration.ZERO, Duration.ofMillis(1)))
-        .build();
+    private final WowClient client = WowClient.service(
+        "basket-service",
+        EndpointResolver.of(Map.<String, URI>of("post", peer.getBase()), Map.of("post", peer.getBase())),
+        WowClientOptions.DEFAULT
+            .withTimeout(Duration.ofSeconds(5))
+            .withConnectTimeout(Duration.ofSeconds(1))
+            .withRetry(RetryPolicy.of(1, Duration.ZERO, Duration.ofMillis(1))));
     private final JavaCommandClient commands = JavaCommandClient.of(client.getCommands()).of(alice);
     private final JavaTenantSnapshotQueries<ParcelState> parcels =
         JavaQueryApi.of(client.getQueries()).of(alice).snapshots(ParcelState.class);
 
     @AfterEach
     void close() {
+        client.close();
         peer.close();
     }
 
@@ -154,5 +159,37 @@ class JavaClientSmokeTest {
         peer.reply(Reply.Companion.problem(404, Map.of("code", "wow.aggregate.not-found"), null));
         assertNull(parcels.state("p-2"));
         assertTrue(parcels.getType().equals(parcel));
+    }
+
+    @Test
+    void optionsAndModeFactoriesShouldBeCallableFromJava() {
+        EndpointResolver endpoints = EndpointResolver.of(Map.of("post", peer.getBase()), Map.of("post", peer.getBase()));
+        try (WowClient defaultService = WowClient.service("basket-service", endpoints);
+             WowClient defaultUser = WowClient.user(UserCredential.NONE, endpoints)) {
+            assertTrue(defaultService.getCommands() != null);
+            assertTrue(defaultUser.getQueries() != null);
+        }
+        try (HttpClient httpClient = HttpClient.newHttpClient()) {
+            WowClientOptions tuned = WowClientOptions.DEFAULT
+                .withConnectTimeout(Duration.ofSeconds(3))
+                .withTimeout(Duration.ofSeconds(15))
+                .withTimeout("post", Duration.ofSeconds(7))
+                .withRetry(RetryPolicy.NONE)
+                .withHttpClient(httpClient)
+                .withClassLoader(getClass().getClassLoader())
+                .withManifestPeers(Set.of("post"));
+            assertTrue(WowClientOptions.DEFAULT.getManifestPeers().isEmpty());
+            assertEquals(Set.of("post"), tuned.getManifestPeers());
+            assertEquals(RetryPolicy.NONE, tuned.getRetry());
+            assertEquals(httpClient, tuned.getHttpClient());
+            assertEquals(getClass().getClassLoader(), tuned.getClassLoader());
+            try (WowClient configured = WowClient.user(UserCredential.NONE, endpoints, tuned)) {
+                assertTrue(configured.getCommands() != null);
+            }
+        }
+        assertThrows(IllegalArgumentException.class, () -> WowClient.service(" ", endpoints));
+        assertThrows(IllegalArgumentException.class, () -> WowClientOptions.DEFAULT.withTimeout(Duration.ZERO));
+        assertThrows(IllegalArgumentException.class, () -> WowClientOptions.DEFAULT.withConnectTimeout(Duration.ZERO));
+        assertThrows(IllegalArgumentException.class, () -> WowClientOptions.DEFAULT.withTimeout("post", Duration.ZERO));
     }
 }
