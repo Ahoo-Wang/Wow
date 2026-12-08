@@ -82,6 +82,10 @@ import tools.jackson.databind.json.JsonMapper
  * without the mark, or a marked one that carries no caller, is not authorized there.
  * The service's own records, a topic-routed command, a saga's and the ledger's, are not marked, whatever caller they
  * carry, and neither is a relaying node's of an older version.
+ *
+ * [assigned] (an addition within format 1 too) is [Command.assigned]: admission chose the id of a creation that named
+ * none. A reader of an older version ignores it, and one reading an older writer's command reads it unmarked, whose
+ * request found committed on another aggregate is then answered as reused.
  */
 @InternalWowApi
 class CommandWire(
@@ -100,6 +104,7 @@ class CommandWire(
     val actingTenant: String? = null,
     val target: TargetScope? = null,
     val relayed: Boolean = false,
+    val assigned: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean =
         this === other || other is CommandWire && valueFields() == other.valueFields()
@@ -108,10 +113,13 @@ class CommandWire(
 
     // Its command's type alone, not its body, which holds the command's write-only values.
     override fun toString(): String = "CommandWire(" +
-        "type=$type, id=$id, requestId=$requestId, ref=$ref, expectedVersion=$expectedVersion, scope=$scope, headers=$headers, causation=$causation, operator=$operator, replyTo=$replyTo, actingTenant=$actingTenant, target=$target, relayed=$relayed)"
+        "type=$type, id=$id, requestId=$requestId, ref=$ref, expectedVersion=$expectedVersion, scope=$scope, headers=$headers, causation=$causation, operator=$operator, replyTo=$replyTo, actingTenant=$actingTenant, target=$target, relayed=$relayed, assigned=$assigned)"
 
     private fun valueFields(): List<Any?> =
-        listOf(type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo, caller, actingTenant, target, relayed)
+        listOf(
+            type, id, requestId, ref, body, expectedVersion, scope, headers, causation, operator, replyTo, caller,
+            actingTenant, target, relayed, assigned,
+        )
 
     /** This CommandWire with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
@@ -131,6 +139,7 @@ class CommandWire(
         actingTenant: String? = this.actingTenant,
         target: TargetScope? = this.target,
         relayed: Boolean = this.relayed,
+        assigned: Boolean = this.assigned,
     ): CommandWire = CommandWire(
         type,
         id,
@@ -147,6 +156,7 @@ class CommandWire(
         actingTenant,
         target,
         relayed,
+        assigned,
     )
 
     /**
@@ -191,6 +201,7 @@ class CommandWire(
             actingTenant: String? = null,
             target: TargetScope? = null,
             relayed: Boolean = false,
+            assigned: Boolean = false,
         ): CommandWire = CommandWire(
             type,
             id,
@@ -207,6 +218,7 @@ class CommandWire(
             actingTenant,
             target,
             relayed,
+            assigned,
         )
     }
 }
@@ -532,6 +544,7 @@ object ClusterCodec {
             actingTenant = actingTenant,
             target = target,
             relayed = relayed,
+            assigned = command.assigned,
         )
 
     /** How a command's body is read: as admission reads a port's ([CommandBodies]), but for an unknown `null`. */
@@ -612,6 +625,7 @@ object ClusterCodec {
             causation = wire.causation,
             operator = wire.operator,
             caller = wire.caller?.caller(),
+            assigned = wire.assigned,
         )
 }
 

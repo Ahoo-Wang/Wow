@@ -665,6 +665,7 @@ class CommandGateway @InternalWowApi constructor(
             operator = operator,
             wait = plan.within(minOf(plan.timeout, coordinator.options.maxTimeout)),
             caller = caller,
+            assigned = !unaddressed.isAssigned,
         )
         val shards = sharded?.let { ShardedJobs.shardCommands(admitted, it, ids.global::next) }.orEmpty()
         return Admission.Admitted(command.model, admitted, facts.transformedFrom, call, shards)
