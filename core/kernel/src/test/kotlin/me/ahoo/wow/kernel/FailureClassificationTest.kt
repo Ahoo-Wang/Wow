@@ -95,6 +95,11 @@ class FailureClassificationTest {
         val cart = AggregateType("shop", "cart").ref("tenant", "c-1")
         val late = HandlerTimeoutException("shop.saga", cart, 3, 5.seconds)
         classification.classify(late, parkAll).assert().isEqualTo(FailureClass.RECOVERABLE)
+        // Its aggregate's own (#8467), and taken for systemic by neither a list nor a classifier an application plugs in.
+        late.assert().isInstanceOf(AggregateOwnFailure::class.java)
+        val systemicAll = FailureClassification.of(listOf(FailureClassifier { FailureClass.SYSTEMIC }))
+        systemicAll.classify(late, HandlerRetry(systemic = listOf(IllegalStateException::class.java))).assert()
+            .isEqualTo(FailureClass.RECOVERABLE)
         // The handler's own failure of the same class is still its list's.
         classification.classify(IllegalStateException("mine"), parkAll).assert().isEqualTo(FailureClass.UNRECOVERABLE)
     }

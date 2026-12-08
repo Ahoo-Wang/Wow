@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.subscribe.StateEvent
 import me.ahoo.wow.kernel.AggregateModel
+import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.HandlerRetry
 import me.ahoo.wow.kernel.HandlerTimeoutException
 import me.ahoo.wow.kernel.ProcessorBinding
@@ -82,6 +83,8 @@ class BlockingTimeoutSpecTest {
             whenEvent(OrderPaid(1)) {
                 val timedOut = expectRetried() as HandlerTimeoutException
                 timedOut.timeout.assert().isEqualTo(TIMEOUT)
+                // The runtime's own failure of the aggregate (#8467), the same class it throws: retried, then parked.
+                timedOut.assert().isInstanceOf(AggregateOwnFailure::class.java)
                 expectParked(attempt = 2)
             }
         }

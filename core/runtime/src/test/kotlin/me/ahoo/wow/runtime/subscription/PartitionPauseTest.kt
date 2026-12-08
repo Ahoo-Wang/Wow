@@ -20,6 +20,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.kernel.HandlerTimeoutException
+import me.ahoo.wow.spi.StorageTimeoutException
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.FailureClass
@@ -86,6 +88,20 @@ class PartitionPauseTest {
         pause.failed(cart("y"), FailureClass.RECOVERABLE, failure, probing = false).assert().isFalse()
         pause.failed(cart("z"), FailureClass.RECOVERABLE, failure, probing = false).assert().isTrue()
         pause.state!!.reason.assert().startsWith("3 aggregates failed within 10s, the last (")
+    }
+
+    @Test
+    fun `a handler's timeouts on different aggregates pause nothing, a store's timeouts do`() {
+        val pause = pause()
+        listOf("x", "y", "z", "w").forEach {
+            val timedOut = HandlerTimeoutException("projection", cart(it), 1, 5.minutes)
+            pause.failed(cart(it), FailureClass.RECOVERABLE, timedOut, probing = false).assert().isFalse()
+        }
+        pause.isPaused.assert().isFalse()
+        val storeTimedOut = StorageTimeoutException(java.time.Duration.ofSeconds(30))
+        pause.failed(cart("x"), FailureClass.RECOVERABLE, storeTimedOut, probing = false).assert().isFalse()
+        pause.failed(cart("y"), FailureClass.RECOVERABLE, storeTimedOut, probing = false).assert().isFalse()
+        pause.failed(cart("z"), FailureClass.RECOVERABLE, storeTimedOut, probing = false).assert().isTrue()
     }
 
     @Test

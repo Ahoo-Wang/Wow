@@ -175,7 +175,7 @@ internal object BuiltInFailures : FailureClassifier {
  *   used in a way it cannot serve ([Misuse]: a read of a state class no aggregate has, a command to a context no peer
  *   describes).
  * - [FailureClass.RECOVERABLE], an attempt that ran past its budget's timeout ([HandlerTimeoutException]): a failed
- *   attempt like any other, retried within the budget.
+ *   attempt like any other, retried within the budget, and its aggregate's own ([AggregateOwnFailure]).
  */
 internal object KernelFailures {
     fun classify(failure: Throwable): FailureClass? = when (failure) {
@@ -184,6 +184,21 @@ internal object KernelFailures {
         else -> null
     }
 }
+
+/**
+ * A recoverable failure Wow has established is its aggregate's alone, never a sign that what every aggregate of a
+ * partition needs is down: a subscription's partition pause counts it toward no pause, so it is retried within its
+ * budget and then parked, however many aggregates fail so within the window, while the partition goes on with the
+ * rest. Wow's own failures implement it:
+ * - an attempt that ran past its handler's timeout ([HandlerTimeoutException], #8467), which the kernel classifies
+ *   before a handler's lists and every classifier ([KernelFailures]), so none takes it for systemic first: a hung
+ *   aggregate spends its own budget, and a store that hangs for every aggregate fails at its own, shorter, time limit,
+ *   which still counts;
+ * - the command intake's receipt that the receipts topic its record names does not take while the broker answers the
+ *   node (#7804).
+ */
+@InternalWowApi
+interface AggregateOwnFailure
 
 /**
  * A handling that failed for a business reason, which no retry changes: a subscription does not retry it but parks
