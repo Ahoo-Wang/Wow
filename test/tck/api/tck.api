@@ -64,6 +64,11 @@ public final class me/ahoo/wow/tck/StoreTck$PortNames : org/junit/jupiter/api/Di
 	public fun generateDisplayNameForNestedClass (Ljava/util/List;Ljava/lang/Class;)Ljava/lang/String;
 }
 
+public final class me/ahoo/wow/tck/StoreTck$ReservationHolds : me/ahoo/wow/tck/reservation/ReservationHoldsSpec {
+	public fun <init> (Lme/ahoo/wow/tck/StoreTck;)V
+	public final fun holdsLogs ()V
+}
+
 public final class me/ahoo/wow/tck/StoreTck$Reservations : me/ahoo/wow/tck/reservation/ReservationStoreSpec {
 	public fun <init> (Lme/ahoo/wow/tck/StoreTck;)V
 	public final fun holdsLogs ()V
@@ -255,6 +260,27 @@ public abstract class me/ahoo/wow/tck/log/EventLogWriterCases : me/ahoo/wow/tck/
 	public final fun an aggregate's next version, appended by another node, lies after its last and a tail gives them in order ()V
 }
 
+public abstract class me/ahoo/wow/tck/reservation/ReservationHoldsSpec {
+	protected static final field Companion Lme/ahoo/wow/tck/reservation/ReservationHoldsSpec$Companion;
+	public fun <init> ()V
+	public final fun a confirm by an earlier fact keeps a later attempt's hold, and a release after it leaves the key to it ()V
+	public final fun a later attempt's hold of a confirmed key keeps it from a release by an earlier fact ()V
+	public final fun a release and an abandon of the last later hold, run together, free the key ()V
+	public final fun a release by an earlier fact leaves the key to a later attempt, pending as that attempt reserved it ()V
+	public final fun a release or confirm between two attempts gives up the earlier hold and keeps the later one ()V
+	public final fun a renewal for the owner by an attempt it does not hold keeps its holds and adds that one ()V
+	public final fun a renewal for the owner keeps every hold, the committed attempt's renewed ()V
+	public final fun a takeover misses a reservation that changed back to the same owner and expiry ()V
+	protected abstract fun createStore (Ljava/time/Clock;)Lme/ahoo/wow/spi/reservation/ReservationStore;
+	protected final fun getClock ()Lme/ahoo/wow/tck/MutableClock;
+	public final fun the later attempt's own fact, or any version, gives its hold up ()V
+}
+
+protected final class me/ahoo/wow/tck/reservation/ReservationHoldsSpec$Companion {
+	public final fun getTTL-UwyO8pc ()J
+	public final fun getUSER ()Lme/ahoo/wow/api/aggregate/AggregateType;
+}
+
 public abstract class me/ahoo/wow/tck/reservation/ReservationStoreSpec {
 	protected static final field Companion Lme/ahoo/wow/tck/reservation/ReservationStoreSpec$Companion;
 	public fun <init> ()V
@@ -262,7 +288,7 @@ public abstract class me/ahoo/wow/tck/reservation/ReservationStoreSpec {
 	public final fun a key is unique within its aggregate type, however many owners of it ask ()V
 	public final fun a key re-reserved while held confirmed and confirmed again outlives the release of an older fact ()V
 	public final fun a live reservation keeps the key from another owner ()V
-	public final fun a pending key is released by any fact, and any version frees a confirmed one ()V
+	public final fun a pending key is released by the fact of its attempts or a later one, and any version frees a confirmed one ()V
 	public final fun a release frees only a key no later fact confirmed ()V
 	public final fun a reservation is pending until its time to live passes ()V
 	public final fun a reservation is refused a time to live that is not positive and an owner of another type ()V

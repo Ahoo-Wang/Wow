@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.Fatals
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
@@ -73,7 +74,7 @@ internal class AttemptScope(
 
     /** The keys this attempt released ([release]), in the order it released them. */
     val releasedKeys: List<ReservationKey> get() = released.orEmpty()
-    private var hold: String? = null
+    private var attempt: ReservationAttempt? = null
 
     /** The version the attempt's stream committed at, once [afterAppend] runs its actions. */
     private var committed = ReservationStore.UNVERSIONED
@@ -140,22 +141,21 @@ internal class AttemptScope(
             return true
         }
         // The aggregate owns the key, field by field, within its context and tenant. The
-        // attempt holds a pending reservation by a hold of its own, so its compensation gives up its hold only and
-        // never another attempt's of the same aggregate, nor a confirmed key; the hold names the request, so that a
-        // taker of the expired reservation can look its commit up.
+        // attempt holds the reservation by a hold of its own, so its compensation gives up its hold only and
+        // never another attempt's of the same aggregate, nor the key a confirmed reservation keeps; the hold names the
+        // request, so that a taker of the expired reservation can look its commit up, and the version the attempt
+        // commits at, so that a confirm or release by an earlier fact of the owner leaves the key to it (#8497).
         val owner = command.ref
         val scope = ReservationScope.of(owner, reservation)
-        val hold = hold ?: Holds.of(command.requestId).also { hold = it }
+        val attempt = attempt ?: Holds.of(command.requestId, loaded.version + 1).also { attempt = it }
         // The store's failures are the command's, never the caller's refusal, whatever exception they come as.
-        val held = guarded(RESERVATIONS) { keys.reserve(scope, reservation, owner, hold) } ?: return false
+        guarded(RESERVATIONS) { keys.reserve(scope, reservation, owner, attempt) } ?: return false
         // Every fact that claims a key confirms it at its own version, one the owner already holds confirmed too: a
         // release by an older fact of the owner whose fast path failed (A→B→A), which the reservation subscription
         // replays, then never frees the key this fact holds.
         (reserved ?: ArrayList<ReservationKey>().also { reserved = it }) += reservation
-        if (!held.confirmed) {
-            // A confirmed key took no hold of this attempt's: there is nothing to give up.
-            onAppendFailure { keys.abandon(scope, key, owner, hold) }
-        }
+        // Pending or confirmed, the reservation took this attempt's hold: given up when nothing is appended.
+        onAppendFailure { keys.abandon(scope, key, owner, attempt) }
         onCommitted { keys.confirm(scope, key, owner, committed) }
         return true
     }

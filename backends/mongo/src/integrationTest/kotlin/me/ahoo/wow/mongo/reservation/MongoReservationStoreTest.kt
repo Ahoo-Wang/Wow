@@ -21,6 +21,7 @@ import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
@@ -38,7 +39,13 @@ class MongoReservationStoreTest : ReservationStoreSpec() {
     fun `a type's collection is created on its first use, once`(): Unit = runBlocking {
         val type = AggregateType("reservation_first", "user")
         val scope = ReservationScope(type, "t", "names")
-        store().reserve(scope, "k", type.ref("t", "u-1"), "h", TTL).assert().isNotNull()
+        store().reserve(
+            scope,
+            "k",
+            type.ref("t", "u-1"),
+            ReservationAttempt.of("h", "r-h", 1),
+            TTL
+        ).assert().isNotNull()
         store().find(scope, "k")?.owner.assert().isEqualTo(type.ref("t", "u-1"))
         // Every operation finds a reservation by its key: no index but the _id's (and the shard key's when sharded).
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
@@ -69,12 +76,13 @@ class MongoReservationStoreTest : ReservationStoreSpec() {
         val scope = ReservationScope(type, "\$tenant", "field-path-" + System.nanoTime())
         val owner = type.ref("\$tenant.x", "\$id")
         suspend fun reserved(hold: String): Reservation {
-            val outcome = store.reserve(scope, "\$key", owner, hold, TTL)
+            val outcome = store.reserve(scope, "\$key", owner, ReservationAttempt.of(hold, "\$request.$hold", 1), TTL)
             return (outcome as ReserveOutcome.Reserved).reservation
         }
         reserved("\$hold").owner.assert().isEqualTo(owner)
-        reserved("\$hold.2").holds.assert().isEqualTo(setOf("\$hold", "\$hold.2"))
-        store.abandon(scope, "\$key", owner, "\$hold").assert().isTrue()
+        reserved("\$hold.2").holds.map { it.attempt.id to it.attempt.requestId }
+            .assert().containsExactly("\$hold" to "\$request.\$hold", "\$hold.2" to "\$request.\$hold.2")
+        store.abandon(scope, "\$key", owner, ReservationAttempt.of("\$hold", "\$request.\$hold", 1)).assert().isTrue()
         store.confirm(scope, "\$key", owner, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
         reserved("\$hold").confirmed.assert().isEqualTo(true)
         store.find(scope, "\$key")?.owner.assert().isEqualTo(owner)

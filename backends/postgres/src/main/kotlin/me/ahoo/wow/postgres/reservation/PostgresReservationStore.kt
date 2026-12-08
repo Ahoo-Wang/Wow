@@ -23,12 +23,17 @@ import me.ahoo.wow.postgres.inTransaction
 import me.ahoo.wow.postgres.jdbc
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.VirtualThreads
+import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.ReservationAttempt
+import me.ahoo.wow.spi.reservation.ReservationHold
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.schema.EnsuredOnce
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.ResultSet
@@ -40,8 +45,8 @@ import kotlin.time.Duration
  * The [ReservationStore] on PostgreSQL (documentation/designs/01-programming-model.md §7), in the
  * same database as the log: one table per aggregate type, `wow_reservation__<context>__<aggregate>`,
  * created with its format record on the type's first use, as the log's and the snapshots' tables are; in it one row per
- * reserved key, keyed by `(tenant_id, namespace, key)`, its owner in two columns and the holds of a pending reservation
- * in a `text[]` ([PostgresReservationTables]).
+ * reserved key, keyed by `(tenant_id, namespace, key)`, its owner in two columns and the holds of its owner's attempts
+ * in a `jsonb` array, each hold's fields its own ([PostgresReservationTables]).
  *
  * A reserve, a take-over, a confirm and a release are each one autocommitted statement: a reserve is an upsert whose
  * conflict condition admits only the key's owner, and which reads the holder when it is another; a take-over replaces
@@ -88,11 +93,10 @@ class PostgresReservationStore(
         scope: ReservationScope,
         key: String,
         owner: AggregateRef,
-        hold: String,
+        attempt: ReservationAttempt,
         ttl: Duration,
     ): ReserveOutcome {
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
-        require(hold.isNotBlank()) { "A reservation's hold is not blank." }
         requireOwnType(scope, owner)
         return jdbc { connection ->
             val tables = tablesOf(connection, scope.type)
@@ -102,8 +106,9 @@ class PostgresReservationStore(
                 val outcome = connection.prepareStatement(tables.reserve).use { reserve ->
                     var index = reserve.setKey(1, scope, key)
                     index = reserve.setOwner(index, owner)
-                    reserve.setLong(index++, now + ttl.inWholeMilliseconds)
-                    reserve.setString(index++, hold)
+                    val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
+                    reserve.setLong(index++, hold.expiresAt)
+                    reserve.setString(index++, holdJson(hold))
                     reserve.setKey(index, scope, key)
                     reserve.executeQuery().use { rows -> if (rows.next()) outcomeOf(scope, key, rows, now) else null }
                 }
@@ -119,39 +124,47 @@ class PostgresReservationStore(
         scope: ReservationScope,
         key: String,
         owner: AggregateRef,
-        hold: String,
+        attempt: ReservationAttempt,
         ttl: Duration,
         expired: Reservation,
     ): Reservation? {
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
-        require(hold.isNotBlank()) { "A reservation's hold is not blank." }
         requireOwnType(scope, owner)
         val expiresAt = expired.expiresAt ?: return null
         return jdbc { connection ->
             val now = clock.millis()
             connection.prepareStatement(tablesOf(connection, scope.type).takeOver).use { takeOver ->
                 var index = takeOver.setOwner(1, owner)
-                takeOver.setLong(index++, now + ttl.inWholeMilliseconds)
-                takeOver.setString(index++, hold)
+                val hold = ReservationHold(attempt, now + ttl.inWholeMilliseconds)
+                takeOver.setLong(index++, hold.expiresAt)
+                takeOver.setString(index++, holdsJson(expired.holdsTakenOverBy(owner, hold)))
                 index = takeOver.setOwner(takeOver.setKey(index, scope, key), expired.owner)
                 takeOver.setLong(index++, expiresAt)
+                takeOver.setString(index++, holdsJson(expired.holds))
                 takeOver.setLong(index, now)
                 takeOver.executeQuery().use { rows -> if (rows.next()) reservationOf(scope, key, rows) else null }
             }
         }
     }
 
-    override suspend fun abandon(scope: ReservationScope, key: String, owner: AggregateRef, hold: String): Boolean =
+    override suspend fun abandon(
+        scope: ReservationScope,
+        key: String,
+        owner: AggregateRef,
+        attempt: ReservationAttempt,
+    ): Boolean =
         jdbc { connection ->
             val tables = tablesOf(connection, scope.type)
             inTransaction(connection) { bound ->
+                // The holds left and whether the reservation is pending; null when it had no hold of the attempt.
                 val left = bound.prepareStatement(tables.abandon).use { abandon ->
-                    abandon.setString(1, hold)
+                    abandon.setString(1, attempt.id)
                     val index = abandon.setOwner(abandon.setKey(2, scope, key), owner)
-                    abandon.setString(index, hold)
-                    abandon.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) else null }
+                    abandon.setString(index, attempt.id)
+                    abandon.executeQuery().use { rows -> if (rows.next()) rows.getInt(1) to rows.getBoolean(2) else null }
                 }
-                if (left == 0) {
+                // A confirmed reservation stays confirmed without holds; a pending one without holds is freed.
+                if (left == (0 to true)) {
                     bound.prepareStatement(tables.abandoned).use { free ->
                         free.setOwner(free.setKey(1, scope, key), owner)
                         free.executeUpdate()
@@ -197,8 +210,11 @@ class PostgresReservationStore(
     override suspend fun release(scope: ReservationScope, key: String, owner: AggregateRef, version: Int): Boolean =
         jdbc { connection ->
             connection.prepareStatement(tablesOf(connection, scope.type).release).use { release ->
-                release.setInt(release.setOwner(release.setKey(1, scope, key), owner), version)
-                release.executeUpdate() == 1
+                release.setInt(1, version)
+                var index = release.setOwner(release.setKey(2, scope, key), owner)
+                release.setInt(index++, version)
+                repeat(2) { index = release.setOwner(release.setKey(index, scope, key), owner) }
+                release.executeQuery().use { rows -> rows.next() && rows.getLong(1) > 0 }
             }
         }
 
@@ -214,6 +230,11 @@ class PostgresReservationStore(
 
     private companion object {
         const val RESERVE_ATTEMPTS = 8
+        const val ATTEMPT = "attempt"
+        const val REQUEST_ID = "request_id"
+        const val VERSION = "version"
+        const val EXPIRES_AT = "expires_at"
+        val json = WowJson.mapper
         const val CONFIRM_ATTEMPTS = 8
 
         fun requireOwnType(scope: ReservationScope, owner: AggregateRef) =
@@ -244,15 +265,43 @@ class PostgresReservationStore(
             }
         }
 
+        /** [hold] as its `jsonb` object, each field its own. */
+        fun holdJson(hold: ReservationHold): String = json.writeValueAsString(holdNode(hold))
+
+        /** [holds] as their `jsonb` array, in order. */
+        fun holdsJson(holds: List<ReservationHold>): String =
+            json.writeValueAsString(json.createArrayNode().apply { holds.forEach { add(holdNode(it)) } })
+
+        fun holdNode(hold: ReservationHold): ObjectNode = json.createObjectNode()
+            .put(ATTEMPT, hold.attempt.id)
+            .put(REQUEST_ID, hold.attempt.requestId)
+            .put(VERSION, hold.attempt.version)
+            .put(EXPIRES_AT, hold.expiresAt)
+
+        /** The holds of a `holds` column, in order. */
+        fun holdsOf(text: String): List<ReservationHold> {
+            val holds = json.readTree(text)
+            return (0 until holds.size()).map { at -> holdOf(holds.get(at)) }
+        }
+
+        fun holdOf(hold: JsonNode): ReservationHold =
+            ReservationHold(
+                ReservationAttempt(
+                    hold.required(ATTEMPT).asString(),
+                    hold.required(REQUEST_ID).asString(),
+                    hold.required(VERSION).asInt(),
+                ),
+                hold.required(EXPIRES_AT).asLong(),
+            )
+
         fun reservationOf(scope: ReservationScope, key: String, row: ResultSet): Reservation {
-            @Suppress("UNCHECKED_CAST") // A text[] column reads as a String array.
-            val holds = row.getArray("holds").array as Array<String>
+            val holds = holdsOf(row.getString("holds"))
             return Reservation(
                 scope = scope,
                 key = key,
                 owner = scope.type.ref(row.getString("aggregate_tenant_id"), row.getString("aggregate_id")),
                 expiresAt = row.getObject("expires_at") as Long?,
-                holds = holds.toSet(),
+                holds = holds,
                 version = row.getInt("version"),
             )
         }
