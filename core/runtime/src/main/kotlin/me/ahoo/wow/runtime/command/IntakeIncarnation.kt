@@ -32,11 +32,11 @@ import me.ahoo.wow.spi.transport.PartitionedSource
  * and created again under its name holds other commands at the same offsets, so the intake keeps its checkpoints per
  * incarnation, as a topic subscription does ([TopicIncarnations]).
  *
- * The intake's runtime is built with its context and runs in its log group's ownership ([group], whose name it keeps
- * for its parked entries and whose leases it runs under), so the incarnation is resolved once, at its first read of its
- * [checkpoints] as it starts, and kept until the node stops: a command topic created again while the node runs is
+ * The intake's runtime is built with its context and runs in its log group's ownership ([group], whose leases it runs
+ * under and by whose name its runtime keys its checkpoints), so the incarnation is resolved once, at its first read of
+ * its [checkpoints] as it starts, and kept until the node stops: a command topic created again while the node runs is
  * refused by name ([source], [TopicIncarnations.guarded]) until the node starts again, and is then read from where the
- * intake starts, its beginning.
+ * intake starts ([CommandIntake]: the beginning, or the end for the ledger's commands alone).
  *
  * Its checkpoints are offsets of the topic, not positions in the log, so they are kept in a group of the intake's own,
  * `intake:<context>` beside the log group `<context>` ([intakeGroup]), under the incarnation it reads, or under none for
@@ -67,6 +67,13 @@ internal class IntakeIncarnation(
      */
     @Volatile
     var reads: () -> Boolean = { true }
+
+    /**
+     * The group an operator meets the intake under, in its views, parked entries, notices, spans, metrics and health:
+     * its own (`intake:<context>`) under the incarnation it reads once resolved, under none before and for a source
+     * that tells none.
+     */
+    val shown: CheckpointGroup get() = incarnations.groupOf(incarnation)
 
     /** The incarnation the intake reads, once resolved ([resolve]); null before, and for a source that tells none. */
     @Volatile

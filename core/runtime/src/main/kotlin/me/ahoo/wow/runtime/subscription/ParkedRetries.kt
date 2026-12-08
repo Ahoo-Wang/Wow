@@ -66,7 +66,8 @@ import java.util.concurrent.ConcurrentHashMap
  * entry, which stays parked: a cancelled retry counts. One entry is run at most once at a time on a node.
  */
 internal class ParkedRetries(
-    private val group: CheckpointGroup,
+    /** The group its notices name, read at each: the runtime's as it is shown ([SubscriptionRuntime.shown]). */
+    private val group: () -> CheckpointGroup,
     private val ledger: FailureLedger,
     private val options: ParkedRetryOptions,
     private val clock: Clock,
@@ -216,7 +217,7 @@ internal class ParkedRetries(
             "Subscription ${entry.subscription} spent the ${spec.maxRetries} retries of ${entry.ref}: it waits for " +
                 "an operator."
         }
-        notifier.notifyQuietly(ParkedNotice(ParkedNotice.Kind.EXHAUSTED, group, exhausted, spec, clock.millis()))
+        notifier.notifyQuietly(ParkedNotice(ParkedNotice.Kind.EXHAUSTED, group(), exhausted, spec, clock.millis()))
     }
 }
 

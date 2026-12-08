@@ -42,6 +42,7 @@ import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.subscription.SubscriptionId
+import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.TopicAdmin
 import me.ahoo.wow.spi.transport.TopicProducer
 import org.junit.jupiter.api.AfterEach
@@ -77,6 +78,7 @@ abstract class CommandIntakeFixtures {
         admin: TopicAdmin? = null,
         intake: Boolean = true,
         failureClassifiers: List<FailureClassifier> = emptyList(),
+        source: PartitionedSource = topics,
     ): ServiceNode = ServiceNode(
         STOCK_SERVICE,
         name,
@@ -88,7 +90,7 @@ abstract class CommandIntakeFixtures {
         options = options,
         observer = observer,
         contracts = ContractDirectory(manifest),
-        topics = SourceTopics(topics, PREFIX, producer, intake = intake, admin = admin),
+        topics = SourceTopics(source, PREFIX, producer, intake = intake, admin = admin),
         failureClassifiers = failureClassifiers,
     ).also {
         nodes += it

@@ -44,7 +44,11 @@ data class StalledPartition(
  * ([AggregateLanes.attempts]): nothing is kept per entry, and each read walks the workers' lanes. [report] logs one
  * line as a partition starts to be stalled and one as it clears, each once, from the runtime's parked scan.
  */
-internal class StalledPartitions(private val group: CheckpointGroup, private val options: SubscriptionOptions) {
+internal class StalledPartitions(
+    /** The group its partitions are of, read at each: the runtime's as it is shown ([SubscriptionRuntime.shown]). */
+    private val group: () -> CheckpointGroup,
+    private val options: SubscriptionOptions,
+) {
     /** The partitions reported stalled, by subscription and partition: the ones whose clearing is logged. */
     private val reported = ConcurrentHashMap.newKeySet<Pair<String, Int>>()
 
@@ -56,7 +60,7 @@ internal class StalledPartitions(private val group: CheckpointGroup, private val
         if (ran < after) {
             return null
         }
-        return StalledPartition(group, worker.subscription.name, worker.partition, ran, after, lane.ref)
+        return StalledPartition(group(), worker.subscription.name, worker.partition, ran, after, lane.ref)
     }
 
     /** The stalled partitions of [workers] at [now]. */
@@ -74,14 +78,14 @@ internal class StalledPartitions(private val group: CheckpointGroup, private val
         stalled.filter { reported.add(it.subscription to it.partition) }.forEach {
             logger.warn {
                 "Subscription ${it.subscription} has been handling ${it.ref} in partition ${it.partition} of group " +
-                    "${group.display} for ${it.stalledFor}, past its stalled-after of ${it.stalledAfter}: the partition's " +
+                    "${it.group.display} for ${it.stalledFor}, past its stalled-after of ${it.stalledAfter}: the partition's " +
                     "checkpoint waits for it."
             }
         }
         reported.filterNot { it in keys }.forEach { key ->
             reported.remove(key)
             if (key in present) {
-                logger.info { "Subscription ${key.first} is no longer stalled in partition ${key.second} of group ${group.display}." }
+                logger.info { "Subscription ${key.first} is no longer stalled in partition ${key.second} of group ${group().display}." }
             }
         }
     }

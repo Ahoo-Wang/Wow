@@ -304,7 +304,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
         companion object {
             fun of(runtime: SubscriptionRuntime): Scope = Scope(
-                runtime.group,
+                runtime.shown(),
                 { runtime.subscriptionIds },
                 runtime.ledger,
                 runtime.options.parked,

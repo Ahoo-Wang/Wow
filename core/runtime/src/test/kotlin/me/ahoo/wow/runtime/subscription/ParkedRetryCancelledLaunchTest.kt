@@ -49,7 +49,7 @@ class ParkedRetryCancelledLaunchTest {
     private val clock = TestClock()
     private val spec = ParkedRetrySpec(maxRetries = 0)
     private val retries = ParkedRetries(
-        testGroup("group"),
+        { testGroup("group") },
         ledger,
         ParkedRetryOptions(spec),
         clock,
