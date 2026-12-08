@@ -59,7 +59,7 @@ internal class PeerEndpoints(
 
     /** Direct internal-port URI of [node] in [service] when discovery tracks node ids; null otherwise (#7856). */
     suspend fun targetOf(service: String, node: String): URI? =
-        if (discovers) targets.targetOf(service, node) else null
+        if (discovers && service !in seedsByService) targets.targetOf(service, node) else null
 
     /** Seed internal-port URIs of [service] for resolving wait origins (#7856). */
     suspend fun targetsOfService(service: String): List<URI> {

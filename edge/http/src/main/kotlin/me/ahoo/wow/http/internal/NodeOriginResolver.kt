@@ -85,10 +85,17 @@ class NodeOriginResolver(
         @Volatile
         var forced: TimeMark? = null
 
-        val staleNodes: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        /** Node -> address reported unreachable; cleared and evicted under [lock]. */
+        val staleNodes = ConcurrentHashMap<String, String>()
         val warned = AtomicBoolean()
 
         fun fresh(ttl: Duration): Boolean = fetched?.let { it.elapsedNow() < ttl } == true
+
+        fun cached(node: String, ttl: Duration): String? {
+            if (!fresh(ttl)) return null
+            val address = members[node] ?: return null
+            return if (staleNodes[node] == address) null else address
+        }
     }
 
     override suspend fun resolve(origin: Origin): String? {
@@ -104,35 +111,35 @@ class NodeOriginResolver(
             staleLocal.add(origin.node)
             return
         }
-        val peer = peers[origin.service] ?: return
-        peer.staleNodes.add(origin.node)
-        if (peer.members[origin.node] == address) {
-            peer.members = peer.members - origin.node
-        }
+        peers[origin.service]?.staleNodes?.put(origin.node, address)
     }
 
     private suspend fun resolvePeer(origin: Origin): String? {
         val peer = peers.computeIfAbsent(origin.service) { PeerEntry() }
-        if (peer.fresh(cacheTtl) && origin.node !in peer.staleNodes) {
-            peer.members[origin.node]?.let { return it }
-        }
+        peer.cached(origin.node, cacheTtl)?.let { return it }
         return peer.lock.withLock {
-            if (peer.fresh(cacheTtl) && origin.node !in peer.staleNodes) {
-                peer.members[origin.node]?.let { return@withLock it }
+            peer.cached(origin.node, cacheTtl)?.let { return@withLock it }
+            val deadAddress = peer.staleNodes.remove(origin.node)
+            if (deadAddress != null && peer.members[origin.node] == deadAddress) {
+                peer.members = peer.members - origin.node
             }
-            val isStale = peer.staleNodes.remove(origin.node)
             val expired = !peer.fresh(cacheTtl)
             val canForce = peer.forced?.let { it.elapsedNow() < refreshCooldown } != true
             if (!expired && !canForce) {
                 return@withLock peer.members[origin.node]
             }
+            val invalidated = deadAddress != null
+            if (invalidated) {
+                seedsUnreachable(origin.service)
+            }
             tryDirect(origin)?.let { address ->
-                peer.members = peer.members + (origin.node to address)
-                peer.fetched = timeSource.markNow()
+                val now = timeSource.markNow()
+                peer.members = if (expired) mapOf(origin.node to address) else peer.members + (origin.node to address)
+                if (expired) peer.fetched = now else peer.forced = now
                 peer.warned.set(false)
                 return@withLock address
             }
-            refreshFromSeeds(peer, origin, isStale)
+            refreshFromSeeds(peer, origin, expired, invalidated)
         }
     }
 
@@ -146,11 +153,19 @@ class NodeOriginResolver(
         null
     }
 
-    private suspend fun refreshFromSeeds(peer: PeerEntry, origin: Origin, isStale: Boolean): String? {
+    private suspend fun refreshFromSeeds(
+        peer: PeerEntry,
+        origin: Origin,
+        expired: Boolean,
+        invalidated: Boolean,
+    ): String? {
         val seeds = discoverSeeds(peer, origin.service)
         if (seeds.isEmpty()) {
             val now = timeSource.markNow()
-            peer.fetched = now
+            if (expired) {
+                peer.members = emptyMap()
+                peer.fetched = now
+            }
             peer.forced = now
             return null
         }
@@ -160,16 +175,20 @@ class NodeOriginResolver(
             val now = timeSource.markNow()
             peer.members = members
             peer.fetched = now
-            peer.forced = now
+            if (!expired) peer.forced = now
             peer.staleNodes.clear()
             peer.warned.set(false)
             return members[origin.node]
         }
-        seedsUnreachable(origin.service)
-        peer.forced = timeSource.markNow()
-        if (isStale) {
-            peer.members = peer.members - origin.node
+        if (!invalidated) {
+            seedsUnreachable(origin.service)
         }
+        val now = timeSource.markNow()
+        if (expired) {
+            peer.members = emptyMap()
+            peer.fetched = now
+        }
+        peer.forced = now
         return null
     }
 

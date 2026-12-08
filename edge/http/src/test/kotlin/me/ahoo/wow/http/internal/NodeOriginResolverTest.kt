@@ -67,32 +67,74 @@ class NodeOriginResolverTest {
     }
 
     @Test
-    fun `cross-service origins resolve via directTarget first and cache for cacheTtl`(): Unit = runBlocking {
+    fun `cross-service origins resolve via directTarget, invalidate cached discovery on unreachable, and expire cleanly`(): Unit =
+        runBlocking {
+            val clock = TestTimeSource()
+            val registryReads = AtomicInteger()
+            var liveNodes = mapOf(
+                "basket-1" to URI.create("http://10.0.1.5:9092"),
+                "basket-2" to URI.create("http://10.0.1.6:9092"),
+            )
+            // Simulates a cached PeerTargets (like SpringCloudPeerTargets's 30s cache) invalidated by seedsUnreachable.
+            var registryCache: Map<String, URI>? = null
+            val resolver = NodeOriginResolver(
+                service = "payment-service",
+                localMember = { _, _ -> null },
+                directTarget = { service, node ->
+                    if (service != "basket-service") return@NodeOriginResolver null
+                    val cached = registryCache ?: liveNodes.also {
+                        registryCache = it
+                        registryReads.incrementAndGet()
+                    }
+                    cached[node]
+                },
+                seedsUnreachable = { service -> if (service == "basket-service") registryCache = null },
+                cacheTtl = 30.seconds,
+                refreshCooldown = 2.seconds,
+                timeSource = clock,
+            )
+            val one = Origin("basket-service", "basket-1")
+            resolver.resolve(one).assert().isEqualTo("10.0.1.5:9092")
+            resolver.resolve(one).assert().isEqualTo("10.0.1.5:9092")
+            registryReads.get().assert().isEqualTo(1)
+
+            // Unreachable invalidates the cached discovery BEFORE tryDirect and recovers immediately under default 2s cooldown.
+            liveNodes = mapOf("basket-1" to URI.create("http://10.0.1.8:9092"))
+            resolver.unreachable(one, "10.0.1.5:9092")
+            resolver.resolve(one).assert().isEqualTo("10.0.1.8:9092")
+            registryReads.get().assert().isEqualTo(2)
+
+            // A second unreachable within cooldown evicts the dead address without returning it.
+            resolver.unreachable(one, "10.0.1.8:9092")
+            resolver.resolve(one).assert().isNull()
+            registryReads.get().assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `tryDirect refresh after cacheTtl expiry does not extend TTL of stale unrelated entries`(): Unit = runBlocking {
         val clock = TestTimeSource()
-        val directCalls = AtomicInteger()
-        var target: URI? = URI.create("http://10.0.1.5:9092")
+        var liveNodes = mapOf(
+            "basket-1" to URI.create("http://10.0.1.5:9092"),
+            "basket-2" to URI.create("http://10.0.1.6:9092"),
+        )
         val resolver = NodeOriginResolver(
             service = "payment-service",
             localMember = { _, _ -> null },
-            directTarget = { service, node ->
-                directCalls.incrementAndGet()
-                target.takeIf { service == "basket-service" && node == "basket-1" }
-            },
+            directTarget = { service, node -> liveNodes[node].takeIf { service == "basket-service" } },
             cacheTtl = 30.seconds,
             refreshCooldown = 2.seconds,
             timeSource = clock,
         )
-        val origin = Origin("basket-service", "basket-1")
-        resolver.resolve(origin).assert().isEqualTo("10.0.1.5:9092")
-        resolver.resolve(origin).assert().isEqualTo("10.0.1.5:9092")
-        directCalls.get().assert().isEqualTo(1)
+        val one = Origin("basket-service", "basket-1")
+        val two = Origin("basket-service", "basket-2")
+        resolver.resolve(one).assert().isEqualTo("10.0.1.5:9092")
+        resolver.resolve(two).assert().isEqualTo("10.0.1.6:9092")
 
-        // Unreachable invalidates the node entry and refreshes after cooldown.
-        target = URI.create("http://10.0.1.8:9092")
-        resolver.unreachable(origin, "10.0.1.5:9092")
-        clock += 2.seconds
-        resolver.resolve(origin).assert().isEqualTo("10.0.1.8:9092")
-        directCalls.get().assert().isEqualTo(2)
+        // Expire the service entry; basket-2 is gone, basket-1 moved.
+        clock += 31.seconds
+        liveNodes = mapOf("basket-1" to URI.create("http://10.0.1.9:9092"))
+        resolver.resolve(one).assert().isEqualTo("10.0.1.9:9092")
+        resolver.resolve(two).assert().isNull()
     }
 
     private fun membersServer(service: String, members: () -> ClusterMembers): InternalServer =
@@ -134,10 +176,12 @@ class NodeOriginResolverTest {
                             resolver.resolve(Origin("basket-service", "basket-2")).assert().isEqualTo("10.0.2.2:9092")
                             fetches.get().assert().isEqualTo(1)
 
-                            // Malformed member entry was filtered out; unknown node respects cooldown.
+                            // Malformed entry is filtered out; first miss after initial fetch refreshes once,
+                            // then a second miss within refreshCooldown is throttled.
                             resolver.resolve(Origin("basket-service", "basket-bad")).assert().isNull()
+                            fetches.get().assert().isEqualTo(2)
                             resolver.resolve(Origin("basket-service", "basket-gone")).assert().isNull()
-                            fetches.get().assert().isEqualTo(1)
+                            fetches.get().assert().isEqualTo(2)
 
                             // After cooldown, a miss triggers a fresh fetch and picks up a newly joined node.
                             clock += 2.seconds
@@ -148,7 +192,7 @@ class NodeOriginResolverTest {
                                 ),
                             )
                             resolver.resolve(Origin("basket-service", "basket-3")).assert().isEqualTo("10.0.2.9:9092")
-                            fetches.get().assert().isEqualTo(2)
+                            fetches.get().assert().isEqualTo(3)
                         }
                     }
                 }
@@ -227,7 +271,6 @@ class NodeOriginResolverTest {
                             localMember = { _, _ -> null },
                             serviceSeeds = { listOf(URI.create("http://${second.address}")) },
                             cacheTtl = 30.seconds,
-                            refreshCooldown = 0.milliseconds,
                             timeSource = clock,
                         )
                         HttpSignalSender(

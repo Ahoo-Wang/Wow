@@ -60,14 +60,12 @@ class OriginResolutionWiringTest {
                     override suspend fun targetsOf(service: String, context: String): List<URI> =
                         if (service == "discovered-service") listOf(URI.create("http://10.0.5.1:9095")) else emptyList()
 
-                    override suspend fun targetOf(service: String, node: String): URI? =
-                        if (service == "discovered-service" && node == "d-1") {
-                            URI.create(
-                                "http://10.0.5.1:9095"
-                            )
-                        } else {
-                            null
-                        }
+                    override suspend fun targetOf(service: String, node: String): URI? = when (service) {
+                        "discovered-service" -> URI.create("http://10.0.5.1:9095").takeIf { node == "d-1" }
+                        "basket-service" -> URI.create("http://10.0.5.2:9092")
+                        "ordering-service" -> URI.create("http://10.0.5.3:9093")
+                        else -> null
+                    }
 
                     override fun unreachable(service: String, context: String) {
                         unreachableCalls.incrementAndGet()
@@ -90,6 +88,9 @@ class OriginResolutionWiringTest {
             endpoints.targetsOfService("basket-service").assert().containsExactly(URI.create("http://127.0.0.1:9092"))
             // Reverse-mapped from wow.peers.<context>.url via contract
             endpoints.targetsOfService("ordering-service").assert().containsExactly(URI.create("http://127.0.0.1:9093"))
+            // Explicit wow.peer.services and contract-mapped wow.peers win over discovery on targetOf too (#7856).
+            endpoints.targetOf("basket-service", "b-1").assert().isNull()
+            endpoints.targetOf("ordering-service", "o-1").assert().isNull()
             // Discovery fallback for both seed list and direct node lookup
             endpoints.targetsOfService("discovered-service").assert()
                 .containsExactly(URI.create("http://10.0.5.1:9095"))
