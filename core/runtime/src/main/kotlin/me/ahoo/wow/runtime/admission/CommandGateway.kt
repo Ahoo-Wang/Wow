@@ -220,7 +220,7 @@ class CommandGateway @InternalWowApi constructor(
             "Relaying commands to peers requires at least one wait coordinator."
         }
         peerAdmission = peers?.let {
-            PeerAdmission(it, tenants, validators, this.authorizer, bodies, peerCoordinator!!.options)
+            PeerAdmission(it, validators, this.authorizer, bodies, peerCoordinator!!.options)
         }
     }
 

@@ -76,9 +76,9 @@ private val deskManifest = Manifest(
  * that knows the cart from its contract alone ([contractOf]), which admits the command and writes it to
  * `wow.shop.commands`; the cart's service, a node of the case's tenant policy and platform roles, takes it from its
  * intake and decides it, the caller held to those roles there (#7786).
- * The sending service has a policy of its own, which knows nothing of the cart's: both admit the caller's request, the
- * sender by its own policy first and the cart's service again by its own, which decides where the command lands
- * (#7676); a target only the cart's service reserves is refused at the sender (#7740, [KnownDifferences]).
+ * The sending service has a policy of its own, which knows nothing of the cart's: it refuses only what no policy
+ * changes (a subject the framework reserves), and the cart's service alone admits the caller's request by its own
+ * tenant policy and reserved targets, which decides where the command lands (#7676, #7740).
  * Both nodes run over one [InMemoryTopics] and a loopback channel, each signalling the other's waits, and the answer is
  * what the cart's node recorded, or the refusal the sender's gateway answered.
  */

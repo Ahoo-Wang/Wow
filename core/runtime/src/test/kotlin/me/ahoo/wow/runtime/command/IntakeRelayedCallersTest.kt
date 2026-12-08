@@ -198,12 +198,11 @@ class IntakeRelayedCallersTest {
         }
 
     /**
-     * #7676, both ends decide: the relaying node of this release refuses these by its own policy before it writes
-     * anything, and this node refuses them again by its own, whoever wrote the record without that check (a producer,
-     * or a relaying node that did not check), where the release before ran them: the caller's reach across scopes
-     * named in a target, a ref naming another tenant than the caller's on a type of no fixed tenant (marked, and as an
-     * unmarked writer with no acting tenant), the platform backstop by a target, and a subject the framework reserves.
-     * Nothing of them runs. Without a target, a caller's reach is not checked again: the caller is taken as written.
+     * #7676, #7740: the serving node's intake alone decides caller admission by its own tenant policy and reserved
+     * targets, whoever wrote the record (a relaying node or a producer): the caller's reach across scopes named in a
+     * target, a ref naming another tenant than the caller's on a type of no fixed tenant (marked, and as an unmarked
+     * writer with no acting tenant), the platform backstop by a target, and a subject the framework reserves. Nothing
+     * of them runs. Without a target, a caller's reach is not checked again: the caller is taken as written.
      */
     @Test
     fun `what this node's port refuses a caller is refused here, whoever wrote the record without that check`(): Unit =
