@@ -255,6 +255,8 @@ internal class ElasticsearchStore(
 
     override val location: Any get() = restClient
 
+    override val durable: Boolean get() = true
+
     /** Its HTTP pool ([ElasticsearchPool]) and its queries ([ElasticsearchQueries]). */
     override fun <F : Any> facet(type: Class<F>): F? = when (type) {
         StorePool::class.java -> type.cast(pool)

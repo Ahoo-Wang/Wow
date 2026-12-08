@@ -91,6 +91,10 @@ open class AcmeStore(config: StoreConfig) : Store(config) {
 
     override val location: Any get() = this
 
+    override val durable: Boolean get() = true
+
+    override suspend fun probe() = Unit
+
     /** Its queries ([AcmeQueries]); a subclass gives others. */
     protected open val storeQueries: StoreQueries? by lazy { AcmeQueries(this) }
 

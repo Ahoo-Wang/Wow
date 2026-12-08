@@ -232,7 +232,7 @@ class ContractDirectory @InternalWowApi constructor(
      * The context of the command [reference] names, resolved as [commandTypeOf] does; null when it cannot be: a
      * schema reference no Manifest decides, or a system command's name, which is no context's.
      */
-    private fun commandContextOf(reference: String): String? =
+    internal fun commandContextOf(reference: String): String? =
         (commandTypeOf(reference) ?: reference.takeUnless { isPlacedByNoName(it) })?.let { type ->
             commands.contextOf(type) ?: type.substringBefore('.')
         }

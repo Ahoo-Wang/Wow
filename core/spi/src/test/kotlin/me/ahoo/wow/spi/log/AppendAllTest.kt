@@ -131,5 +131,11 @@ class AppendAllTest {
         override suspend fun head(partition: Int): Long? = null
 
         override suspend fun frontier(partition: Int): Long = 0L
+
+        override suspend fun appendedElsewhere(cursors: Map<Int, Long>): Set<Int> = emptySet()
+
+        override suspend fun lineage(partition: Int): PartitionLineage = PartitionLineage.ROOT
+
+        override suspend fun handedOff(partition: Int) = Unit
     }
 }

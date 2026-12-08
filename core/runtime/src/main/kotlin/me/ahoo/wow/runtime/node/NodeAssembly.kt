@@ -277,6 +277,7 @@ internal class NodeAssembly(
         val served = models.mapTo(HashSet()) { it.type.context }
         NodeChecks.commandsAcross(node, contracts, served, sender)
         NodeChecks.calls(node, contracts, served, caller)
+        NodeChecks.timers(node, contracts, manifest, opened, jobs)
     }
 
     init {
