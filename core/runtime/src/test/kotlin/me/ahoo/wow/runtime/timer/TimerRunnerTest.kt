@@ -13,9 +13,7 @@
 
 package me.ahoo.wow.runtime.timer
 
-import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -40,71 +38,63 @@ import kotlin.time.Duration.Companion.seconds
  */
 class TimerRunnerTest : TimerRunnerFixtures() {
     @Test
-    fun `a timer is sent once it is due, and recorded fired with its outcome`(): Unit = runBlocking {
+    fun `a timer is sent once it is due, and recorded fired with its outcome`() = runTimerTest {
         store.put(timer("pay", dueIn = 500.milliseconds))
         runner().startPartition(0)
         // A round read it, not due, and left it in the wheel: a timer leaves the wheel only to be sent.
-        rounds(2)
+        advanceRounds(2)
         runners.single().loaded(0).assert().isEqualTo(1)
         fired.assert().isEmpty()
         clock.advance(500.milliseconds)
-        eventually { status("pay").status == TimerStatus.FIRED }
+        awaitUntil { status("pay").status == TimerStatus.FIRED }
         status("pay").outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
         status("pay").attempts.assert().isEqualTo(1)
-        // Three rounds, not two: a send dispatched in a round runs in its own coroutine, which records it
-        // maybe after the next round starts.
-        rounds(3)
+        advanceRounds(3)
         fired.assert().containsExactly(timer("pay").id)
     }
 
     @Test
-    fun `a rejection is a fired timer, not retried`(): Unit = runBlocking {
+    fun `a rejection is a fired timer, not retried`() = runTimerTest {
         answers["pay"] = TimerOutcomes.REJECTED
         store.put(timer("pay"))
         runner().startPartition(0)
-        eventually { status("pay").status == TimerStatus.FIRED }
+        awaitUntil { status("pay").status == TimerStatus.FIRED }
         status("pay").outcome.assert().isEqualTo(TimerOutcomes.REJECTED)
         clock.advance(10.minutes)
-        // Three rounds, not two: a send dispatched in a round runs in its own coroutine, which records it
-        // maybe after the next round starts.
-        rounds(3)
+        advanceRounds(3)
         fired.size.assert().isEqualTo(1)
         ledger.list(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION)).assert().isEmpty()
     }
 
     @Test
-    fun `a technical failure is retried after its backoff, then parked, retried and skipped`(): Unit = runBlocking {
+    fun `a technical failure is retried after its backoff, then parked, retried and skipped`() = runTimerTest {
         answers["pay"] = IllegalStateException("down")
         val due = timer("pay").dueAt
         store.put(timer("pay"))
         val runner = runner()
         runner.startPartition(0)
-        eventually { status("pay").attempts == 1 }
+        awaitUntil { status("pay").attempts == 1 }
         status("pay").status.assert().isEqualTo(TimerStatus.PENDING)
         status("pay").dueAt.assert().isEqualTo(clock.millis() + 1_000)
         status("pay").outcome.assert().isEqualTo("java.lang.IllegalStateException")
-        // Three rounds, not two: a send dispatched in a round runs in its own coroutine, which records it
-        // maybe after the next round starts.
-        rounds(3)
+        advanceRounds(3)
         fired.size.assert().isEqualTo(1)
         clock.advance(1.seconds)
-        eventually { status("pay").attempts == 2 }
+        awaitUntil { status("pay").attempts == 2 }
         clock.advance(2.seconds)
-        eventually { status("pay").status == TimerStatus.PARKED }
+        awaitUntil { status("pay").status == TimerStatus.PARKED }
         status("pay").attempts.assert().isEqualTo(3)
-        eventually { ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")) != null }
+        awaitUntil { ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")) != null }
         val parked = checkNotNull(ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")))
         parked.reason.assert().startsWith(timer("pay").id)
         clock.advance(10.minutes)
-        // Three rounds, not two: a send dispatched in a round runs in its own coroutine, which records it
-        // maybe after the next round starts.
-        rounds(3)
+        advanceRounds(3)
         fired.size.assert().isEqualTo(3)
 
         answers.remove("pay")
         runner.retry(order("o-1")).assert().isEqualTo(1)
         ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")).assert().isNull()
-        eventually { status("pay").status == TimerStatus.FIRED }
+        awaitUntil { status("pay").status == TimerStatus.FIRED }
         status("pay").outcome.assert().isEqualTo(TimerOutcomes.COMMITTED)
         // Every attempt, retried or retried, was sent for the slot's own due time, and the slot fired as due then.
         sentDue.assert().hasSize(4).allMatch { it == due }
@@ -113,11 +103,11 @@ class TimerRunnerTest : TimerRunnerFixtures() {
 
         answers["remind"] = IllegalStateException("down")
         store.put(timer("remind"))
-        eventually { status("remind").attempts == 1 }
+        awaitUntil { status("remind").attempts == 1 }
         clock.advance(1.seconds)
-        eventually { status("remind").attempts == 2 }
+        awaitUntil { status("remind").attempts == 2 }
         clock.advance(2.seconds)
-        eventually { status("remind").status == TimerStatus.PARKED }
+        awaitUntil { status("remind").status == TimerStatus.PARKED }
         runner.skip(order("o-1")).assert().isEqualTo(1)
         status("remind").status.assert().isEqualTo(TimerStatus.CANCELLED)
         status("remind").outcome.assert().isEqualTo(TimerOutcomes.SKIPPED)
@@ -125,54 +115,53 @@ class TimerRunnerTest : TimerRunnerFixtures() {
     }
 
     @Test
-    fun `a parking the store does not write leaves its ledger entry, which a retry resolves finding nothing parked`():
-        Unit = runBlocking {
+    fun `a parking the store does not write leaves its ledger entry, which a retry resolves finding nothing parked`() =
+        runTimerTest {
+            answers["pay"] = IllegalStateException("down")
+            val refusing = object : TimerStore by store {
+                override suspend fun settle(changes: List<TimerChange>): List<Boolean> =
+                    if (changes.any { it.next.status == TimerStatus.PARKED }) {
+                        changes.map { false }
+                    } else {
+                        store.settle(changes)
+                    }
+            }
+            store.put(timer("pay"))
+            val runner = runner(timers = refusing, loop = loop(maxAttempts = 1))
+            runner.startPartition(0)
+            awaitUntil { ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")) != null }
+            // Still claimed: it is sent again once the claim lapses.
+            status("pay").status.assert().isEqualTo(TimerStatus.FIRING)
+            runner.retry(order("o-1")).assert().isEqualTo(0)
+            ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")).assert().isNull()
+        }
+
+    @Test
+    fun `a timer is never parked without its ledger entry, and is parked once the ledger records it`() = runTimerTest {
         answers["pay"] = IllegalStateException("down")
-        val refusing = object : TimerStore by store {
-            override suspend fun settle(changes: List<TimerChange>): List<Boolean> =
-                if (changes.any { it.next.status == TimerStatus.PARKED }) {
-                    changes.map { false }
-                } else {
-                    store.settle(changes)
-                }
+        val parks = AtomicInteger()
+        val outage = object : FailureLedger by ledger {
+            override suspend fun park(entry: ParkedAggregate): Boolean {
+                if (parks.incrementAndGet() == 1) throw IOException("The ledger is down for one write.")
+                return ledger.park(entry)
+            }
         }
         store.put(timer("pay"))
-        val runner = runner(timers = refusing, loop = loop(maxAttempts = 1))
-        runner.startPartition(0)
-        eventually { ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")) != null }
-        // Still claimed: it is sent again once the claim lapses.
-        status("pay").status.assert().isEqualTo(TimerStatus.FIRING)
-        runner.retry(order("o-1")).assert().isEqualTo(0)
-        ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")).assert().isNull()
+        TimerRunner(SHOP, store, outage, firer, loop(maxAttempts = 1)).also { runners += it }.startPartition(0)
+        // Its parking failed: PENDING again, its last attempt sent again after the backoff.
+        awaitUntil { parks.get() == 1 && status("pay").status == TimerStatus.PENDING }
+        status("pay").attempts.assert().isEqualTo(0)
+        status("pay").dueAt.assert().isEqualTo(clock.millis() + 1_000)
+        store.parked(order("o-1")).assert().isEmpty()
+        clock.advance(1.seconds)
+        awaitUntil { status("pay").status == TimerStatus.PARKED }
+        fired.size.assert().isEqualTo(2)
+        ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")).assert().isNotNull()
     }
 
     @Test
-    fun `a timer is never parked without its ledger entry, and is parked once the ledger records it`(): Unit =
-        runBlocking {
-            answers["pay"] = IllegalStateException("down")
-            val parks = AtomicInteger()
-            val outage = object : FailureLedger by ledger {
-                override suspend fun park(entry: ParkedAggregate): Boolean {
-                    if (parks.incrementAndGet() == 1) throw IOException("The ledger is down for one write.")
-                    return ledger.park(entry)
-                }
-            }
-            store.put(timer("pay"))
-            TimerRunner(SHOP, store, outage, firer, loop(maxAttempts = 1)).also { runners += it }.startPartition(0)
-            // Its parking failed: PENDING again, its last attempt sent again after the backoff.
-            eventually { parks.get() == 1 && status("pay").status == TimerStatus.PENDING }
-            status("pay").attempts.assert().isEqualTo(0)
-            status("pay").dueAt.assert().isEqualTo(clock.millis() + 1_000)
-            store.parked(order("o-1")).assert().isEmpty()
-            clock.advance(1.seconds)
-            eventually { status("pay").status == TimerStatus.PARKED }
-            fired.size.assert().isEqualTo(2)
-            ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")).assert().isNotNull()
-        }
-
-    @Test
-    fun `a parking cut short after its ledger entry is parked again by the next owner of the partition`(): Unit =
-        runBlocking {
+    fun `a parking cut short after its ledger entry is parked again by the next owner of the partition`() =
+        runTimerTest {
             answers["pay"] = IllegalStateException("down")
             // The node dies between the two writes: the ledger records the target, the timer stays claimed.
             val dying = object : TimerStore by store {
@@ -186,20 +175,20 @@ class TimerRunnerTest : TimerRunnerFixtures() {
             store.put(timer("pay"))
             val first = runner(timers = dying, loop = loop(maxAttempts = 1))
             first.startPartition(0)
-            eventually { ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")) != null }
+            awaitUntil { ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")) != null }
             first.stop()
             status("pay").status.assert().isEqualTo(TimerStatus.FIRING)
 
             // The next owner sends it again once the claim lapses, and parks it with its entry.
             runner(loop = loop(maxAttempts = 1)).startPartition(0)
             clock.advance(CLAIM)
-            eventually { status("pay").status == TimerStatus.PARKED }
+            awaitUntil { status("pay").status == TimerStatus.PARKED }
             fired.size.assert().isEqualTo(2)
             ledger.parked(SubscriptionId(SHOP, TimerOptions.PARKED_SUBSCRIPTION), order("o-1")).assert().isNotNull()
         }
 
     @Test
-    fun `a timer cancelled after it was loaded is not sent`(): Unit = runBlocking {
+    fun `a timer cancelled after it was loaded is not sent`() = runTimerTest {
         store.put(timer("pay", dueIn = 500.milliseconds))
         val claims = AtomicInteger()
         val claiming = object : TimerStore by store {
@@ -212,19 +201,19 @@ class TimerRunnerTest : TimerRunnerFixtures() {
         }
         // No poll before it is due: the wheel holds the timer as loaded.
         runner(timers = claiming, loop = loop(pollInterval = 1.minutes)).startPartition(0)
-        eventually { runners.single().loaded(0) == 1 }
+        awaitUntil { runners.single().loaded(0) == 1 }
         store.cancel(order("o-1"), "pay", 2).assert().isTrue()
         clock.advance(500.milliseconds)
         runners.single().partitions.assert().containsExactly(0)
         loops.single().wakeUp()
         // Its claim from the row as loaded failed, and a send whose claim fails ends there: it was not sent.
-        eventually { claims.get() == 1 }
+        awaitUntil { claims.get() == 1 }
         fired.assert().isEmpty()
         status("pay").status.assert().isEqualTo(TimerStatus.CANCELLED)
     }
 
     @Test
-    fun `a claim left by a node that died is sent again once it lapses`(): Unit = runBlocking {
+    fun `a claim left by a node that died is sent again once it lapses`() = runTimerTest {
         val timer = timer("pay")
         store.put(timer)
         // The previous owner claimed it and died before it wrote the outcome.
@@ -232,12 +221,10 @@ class TimerRunnerTest : TimerRunnerFixtures() {
             listOf(TimerChange(timer, timer.copyWith(status = TimerStatus.FIRING, dueAt = clock.millis() + 1_000)))
         )
         runner().startPartition(0)
-        // Three rounds, not two: a send dispatched in a round runs in its own coroutine, which records it
-        // maybe after the next round starts.
-        rounds(3)
+        advanceRounds(3)
         fired.assert().isEmpty()
         clock.advance(1.seconds)
-        eventually { status("pay").status == TimerStatus.FIRED }
+        awaitUntil { status("pay").status == TimerStatus.FIRED }
         fired.assert().containsExactly(timer.id)
         // Claimed anew, it is still sent for the slot's own due time.
         sentDue.assert().containsExactly(timer.dueAt)
@@ -245,13 +232,13 @@ class TimerRunnerTest : TimerRunnerFixtures() {
     }
 
     @Test
-    fun `a timer overdue after an outage is sent at once, unless it expired`(): Unit = runBlocking {
+    fun `a timer overdue after an outage is sent at once, unless it expired`() = runTimerTest {
         store.put(timer("pay"))
         store.put(timer("remind", dueIn = 30.seconds))
         // No owner while the timers fall due.
         clock.advance(1.minutes)
         runner(expiresAfter = 45.seconds).startPartition(0)
-        eventually { status("pay").status != TimerStatus.PENDING && status("remind").status != TimerStatus.PENDING }
+        awaitUntil { status("pay").status != TimerStatus.PENDING && status("remind").status != TimerStatus.PENDING }
         status("pay").status.assert().isEqualTo(TimerStatus.CANCELLED)
         status("pay").outcome.assert().isEqualTo(TimerOutcomes.EXPIRED)
         status("remind").status.assert().isEqualTo(TimerStatus.FIRED)
@@ -259,7 +246,7 @@ class TimerRunnerTest : TimerRunnerFixtures() {
     }
 
     @Test
-    fun `a partition handed over is sent by its new owner, and only the partitions owned are sent`(): Unit = runBlocking {
+    fun `a partition handed over is sent by its new owner, and only the partitions owned are sent`() = runTimerTest {
         store.put(timer("pay", dueIn = 200.milliseconds))
         store.put(timer("other", partition = 1))
         val first = runner()
@@ -267,23 +254,21 @@ class TimerRunnerTest : TimerRunnerFixtures() {
         first.startPartition(0)
         first.partitions.assert().containsExactly(0)
         // A round read it, not due, and left it in the wheel: a timer leaves the wheel only to be sent.
-        rounds(2, loops.first())
+        advanceRounds(2, loops.first())
         first.loaded(0).assert().isEqualTo(1)
         fired.assert().isEmpty()
         first.stopPartition(0)
         first.partitions.assert().isEmpty()
         second.startPartition(0)
         clock.advance(200.milliseconds)
-        eventually { status("pay").status == TimerStatus.FIRED }
-        // Three rounds, not two: a send dispatched in a round runs in its own coroutine, which records it
-        // maybe after the next round starts.
-        rounds(3, loops.last())
+        awaitUntil { status("pay").status == TimerStatus.FIRED }
+        advanceRounds(3, loops.last())
         fired.assert().containsExactly(timer("pay").id)
         status("other").status.assert().isEqualTo(TimerStatus.PENDING)
     }
 
     @Test
-    fun `an outcome that could not be written is sent again`(): Unit = runBlocking {
+    fun `an outcome that could not be written is sent again`() = runTimerTest {
         val failingOnce = object : TimerStore by store {
             @Volatile
             var failed = false
@@ -298,12 +283,12 @@ class TimerRunnerTest : TimerRunnerFixtures() {
         }
         store.put(timer("pay"))
         runner(timers = failingOnce).startPartition(0)
-        eventually { fired.size == 1 }
+        awaitUntil { fired.size == 1 }
         // The write of its outcome failed: the timer stays claimed.
-        eventually { failingOnce.failed }
+        awaitUntil { failingOnce.failed }
         // Its claim lapses, and it is sent again.
         clock.advance(CLAIM)
-        eventually { status("pay").status == TimerStatus.FIRED }
+        awaitUntil { status("pay").status == TimerStatus.FIRED }
         // Sent twice, with the same request id: a target deduplicates the second (ScheduledCommandsTest).
         fired.assert().containsExactly(timer("pay").id, timer("pay").id)
     }

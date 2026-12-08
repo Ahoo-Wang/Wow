@@ -14,7 +14,11 @@
 package me.ahoo.wow.runtime.timer
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
@@ -29,10 +33,13 @@ import me.ahoo.wow.spi.timer.TimerStore
 import org.junit.jupiter.api.AfterEach
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Timers over an in-memory store and ledger, on a clock that stands still until a test moves it, sent by a firer
@@ -57,10 +64,14 @@ abstract class TimerRunnerFixtures {
     /** A send of a timer of that key takes that long on the clock before it answers. */
     protected val takes = ConcurrentHashMap<String, Duration>()
 
+    protected var loopContext: CoroutineContext = Dispatchers.Default
+    protected var loopTimeSource: TimeSource = TimeSource.Monotonic
+    private var firedOrigin: TimeMark = TimeSource.Monotonic.markNow()
+
     protected val firer = TimerFirer { timer ->
         fired += timer.id
         sentDue += timer.context.due
-        firedAt += System.nanoTime()
+        firedAt += firedOrigin.elapsedNow().inWholeNanoseconds
         takes[timer.key]?.let(clock::advance)
         gates[timer.key]?.await()
         when (val answer = answers[timer.key] ?: TimerOutcomes.COMMITTED) {
@@ -77,6 +88,46 @@ abstract class TimerRunnerFixtures {
         loops.forEach { it.close() }
     }
 
+    /** Runs [block] under `runTest` virtual time, wiring every [loop] to the test scheduler and closing loops before exit. */
+    protected fun runTimerTest(block: suspend TestScope.() -> Unit) = runTest {
+        loopContext = StandardTestDispatcher(testScheduler)
+        loopTimeSource = testScheduler.timeSource
+        firedOrigin = testScheduler.timeSource.markNow()
+        try {
+            block()
+        } finally {
+            runners.toList().forEach { it.stop() }
+            loops.toList().forEach { it.close() }
+            runners.clear()
+            loops.clear()
+        }
+    }
+
+    /** Advances virtual time in [step] increments until [condition] holds. */
+    protected suspend fun TestScope.awaitUntil(
+        step: Duration = 1.milliseconds,
+        condition: suspend () -> Boolean,
+    ) {
+        var steps = 0
+        while (true) {
+            testScheduler.runCurrent()
+            if (condition()) return
+            check(steps++ < MAX_VIRTUAL_STEPS) { "Virtual-time condition not met after $steps steps." }
+            testScheduler.advanceTimeBy(step)
+        }
+    }
+
+    /** Advances virtual time until [loop] has run [count] more poll rounds. */
+    protected fun TestScope.advanceRounds(count: Int, loop: TimerLoop = loops.single()) {
+        val target = loop.rounds + count
+        var steps = 0
+        while (loop.rounds < target) {
+            check(steps++ < MAX_VIRTUAL_STEPS) { "Timed out waiting for $count rounds (${loop.rounds}/$target)." }
+            testScheduler.advanceTimeBy(loop.options.pollInterval)
+            testScheduler.runCurrent()
+        }
+    }
+
     protected fun loop(
         expiresAfter: Duration? = null,
         maxAttempts: Int = 3,
@@ -85,6 +136,8 @@ abstract class TimerRunnerFixtures {
         maxBusyRetries: Int = 20,
         fatals: NodeFatals = NodeFatals.NONE,
         parallelism: Int = TimerOptions().parallelism,
+        context: CoroutineContext = loopContext,
+        timeSource: TimeSource = loopTimeSource,
     ): TimerLoop = TimerLoop(
         TimerOptions(
             pollInterval = pollInterval,
@@ -97,7 +150,9 @@ abstract class TimerRunnerFixtures {
             maxBusyRetries = maxBusyRetries,
         ),
         clock,
+        context = context,
         fatals = fatals,
+        timeSource = timeSource,
     ).also { loops += it }
 
     protected fun runner(
@@ -138,7 +193,7 @@ abstract class TimerRunnerFixtures {
     protected companion object {
         const val BACKLOG = 6
         const val RATE = 20.0
-        const val TOLERANCE = 30L
+        const val MAX_VIRTUAL_STEPS = 10_000
         val CLAIM = 2.seconds
     }
 }

@@ -47,7 +47,8 @@ class SubscriptionOrderingTest {
                     overlaps.incrementAndGet()
                 }
                 maxParallel.accumulateAndGet(running.incrementAndGet(), ::maxOf)
-                if (Random.nextBoolean()) delay(1) else yield()
+                val jitter = Random(SEED + entry.ref.id.hashCode() * 31L + entry.version).nextBoolean()
+                if (jitter) delay(1) else yield()
                 running.decrementAndGet()
                 inside.getValue(entry.ref.id).decrementAndGet()
                 handled.record(entry)
@@ -83,5 +84,9 @@ class SubscriptionOrderingTest {
         gate.complete(Unit)
         eventually { handled.versionsOf("slow") == listOf(1) }
         runtime.stop()
+    }
+
+    private companion object {
+        const val SEED = 0x5EEDL
     }
 }

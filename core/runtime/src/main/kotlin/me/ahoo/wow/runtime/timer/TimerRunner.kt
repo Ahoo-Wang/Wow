@@ -48,6 +48,8 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.roundToLong
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
@@ -116,6 +118,7 @@ class TimerRunner(
     private val loop: TimerLoop,
     /** The reasons a failed send parks its target with, and the timer records as its outcome: the node's. */
     private val classification: FailureClassification = RuntimeFailures.DEFAULT,
+    private val timeSource: TimeSource = loop.timeSource,
 ) : PartitionWork {
     private val options: TimerOptions get() = loop.options
     private val parts = ConcurrentHashMap<Int, Part>()
@@ -335,6 +338,7 @@ class TimerRunner(
         val current = slots.current
         if (slots.expired) {
             logger.warn { "The timer ${timer.id} was due ${(now - current.dueAt).milliseconds} ago; it expired." }
+            part.busy.remove(timer.id)
             val next = slots.next?.copyWith(outcome = TimerOutcomes.EXPIRED)
                 ?: current.copyWith(status = TimerStatus.CANCELLED, outcome = TimerOutcomes.EXPIRED)
             settle(part, timer, next)
@@ -540,10 +544,11 @@ class TimerRunner(
 
         /** The time between two sends at the partition's rate, none without one. */
         private val interval: Duration =
-            options.maxFireRate?.let { (MILLIS_PER_SECOND / it).roundToLong().coerceAtLeast(1).milliseconds } ?: Duration.ZERO
+            options.maxFireRate?.let { (NANOS_PER_SECOND / it).roundToLong().coerceAtLeast(1).nanoseconds }
+                ?: Duration.ZERO
 
         /** When the partition may send its next timer, by its rate. */
-        private var next: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow()
+        private var next: TimeMark = timeSource.markNow()
 
         /**
          * The first timer of the wheel, out of it with a permit taken, when it is due by [now] and the rate lets it go
@@ -559,7 +564,8 @@ class TimerRunner(
 
         /** One timer sent: the next one may go [interval] after the later of now and the previous allowance. */
         fun fired() {
-            next = maxOf(next, TimeSource.Monotonic.markNow()) + interval
+            val now = timeSource.markNow()
+            next = (if (next.hasPassedNow()) now else next) + interval
         }
 
         fun untilNextFire(): Duration = (-next.elapsedNow()).coerceAtLeast(Duration.ZERO)
@@ -571,7 +577,7 @@ class TimerRunner(
     private companion object {
         val logger = KotlinLogging.logger {}
         val DUE_ORDER: Comparator<Timer> = compareBy<Timer>({ it.dueAt }, { it.id })
-        const val MILLIS_PER_SECOND = 1_000.0
+        const val NANOS_PER_SECOND = 1_000_000_000.0
     }
 }
 
