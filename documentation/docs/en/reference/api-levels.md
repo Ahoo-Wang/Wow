@@ -26,7 +26,6 @@ The two lists below are generated from the sources of the published modules: the
 
 | Declaration | Kind | Module |
 | --- | --- | --- |
-| `me.ahoo.wow.api.caller.PlatformRoles` | class | `wow-api` |
 | `me.ahoo.wow.api.caller.ReservedTargets` | class | `wow-api` |
 | `me.ahoo.wow.api.read.DatasetName` | class | `wow-api` |
 | `me.ahoo.wow.api.read.QueryModels.datasets` | fun | `wow-api` |

@@ -187,7 +187,7 @@ class JavaFacadeTest {
             .timeout(Duration.ofSeconds(3))
             .build()
         request.plan!!.timeout.assert().isEqualTo(3.seconds)
-        me.ahoo.wow.api.client.CommandRequest.builder("command").timeout(null as Duration?).build().timeout
+        me.ahoo.wow.api.client.CommandRequest.builder("command").timeout(null).build().timeout
             .assert().isNull()
     }
 }

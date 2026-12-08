@@ -13,7 +13,6 @@
 
 package me.ahoo.wow.ops.server
 
-import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
 
@@ -37,7 +36,6 @@ object OpsRoles {
     val READERS: Set<String> = setOf(VIEWER, OPERATOR)
 
     /** The service's platform roles, both of its roles: the node's edge refuses them outside `(platform)`. */
-    @OptIn(ExperimentalWowApi::class)
     @JvmField
     val PLATFORM: PlatformRoles = PlatformRoles.of(READERS)
 }

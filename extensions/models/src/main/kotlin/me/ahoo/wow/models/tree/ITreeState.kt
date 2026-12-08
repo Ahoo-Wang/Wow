@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.models.tree
 
-import java.util.SortedSet
-
 /**
  * The state of a tree: its nodes, flat and ordered ([Info.compareTo]).
  *
@@ -23,5 +21,5 @@ import java.util.SortedSet
  */
 interface ITreeState<F : Flat> {
     val id: String
-    val children: SortedSet<F>
+    val children: Set<F>
 }

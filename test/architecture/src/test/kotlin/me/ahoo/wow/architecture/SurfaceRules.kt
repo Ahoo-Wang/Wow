@@ -40,7 +40,6 @@ object SurfaceRules {
     private val PLATFORM_MESSAGES = listOf(
         "me/ahoo/wow/ops/api/parked/EntryAggregate",
         "me/ahoo/wow/ops/api/parked/EntryRetrySpec",
-        "me/ahoo/wow/ops/api/parked/ParkedEntry",
         "me/ahoo/wow/ops/api/parked/ParkedResolution",
         "me/ahoo/wow/ops/api/parked/ActionRefused",
         "me/ahoo/wow/ops/api/parked/ApplyRetrySpec",
@@ -56,8 +55,6 @@ object SurfaceRules {
         "me/ahoo/wow/ops/api/parked/RetryRequested",
         "me/ahoo/wow/ops/api/parked/Skip",
         "me/ahoo/wow/ops/api/parked/SkipRequested",
-        "me/ahoo/wow/viewstore/api/SystemView",
-        "me/ahoo/wow/viewstore/api/ViewEntry",
         "me/ahoo/wow/viewstore/api/preferences/SetViewPreferences",
         "me/ahoo/wow/viewstore/api/preferences/ViewPreferencesSet",
         "me/ahoo/wow/viewstore/api/view/CreateView",
