@@ -345,3 +345,22 @@ tests:
       - equal:
           path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
           value: "true"
+
+  - it: makes the statement for an empty type, which the Service renders ClusterIP
+    set:
+      networkPolicy.public.onlyGateway: true
+      networkPolicy.public.gatewayNamespace: gateway
+      publicService.type: null
+    asserts:
+      - equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
+
+  - it: refuses the statement for an internal port of the HTTP port's number, which the internal policy admits others to
+    set:
+      networkPolicy.public.onlyGateway: true
+      networkPolicy.public.gatewayNamespace: gateway
+      ports.internal: 8080
+    asserts:
+      - failedTemplate:
+          errorPattern: "ports.internal is ports.http: .*networkPolicy.public.onlyGateway"

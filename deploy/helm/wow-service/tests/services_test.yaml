@@ -21,6 +21,17 @@ tests:
               targetPort: http
               protocol: TCP
 
+  - it: renders an empty type as ClusterIP
+    documentSelector:
+      path: metadata.name
+      value: eshop-ordering-service
+    set:
+      publicService.type: null
+    asserts:
+      - equal:
+          path: spec.type
+          value: ClusterIP
+
   - it: publishes every node of the internal port, ready or not, as the peers' SRV records name them
     documentSelector:
       path: metadata.name

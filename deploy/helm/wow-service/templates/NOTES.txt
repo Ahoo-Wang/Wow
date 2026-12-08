@@ -1,4 +1,5 @@
 {{- $name := include "wow-service.name" . -}}
+{{- $type := toString (.Values.publicService.type | default "ClusterIP") -}}
 {{ $name }} runs as the Deployment {{ $name }} in {{ .Release.Namespace }}.
 
   kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ $name }}
@@ -6,23 +7,31 @@
 Clients reach its public port through the Service {{ $name }} (port {{ .Values.publicService.port }}).
 Its peers find its nodes by the SRV records _internal._tcp.{{ $name }}-cluster.{{ .Release.Namespace }}.svc.
 {{- if .Values.networkPolicy.enabled }}
-Where the cluster's network plugin enforces NetworkPolicy, only the pods of networkPolicy.public.from reach the public
-port, and the internal port admits its own nodes{{ with .Values.partOf }}, the pods of {{ . }}{{ end }} and its peers. A plugin that does not enforce
-them ignores both policies: then keep both ports off every other network by other means.
-{{- if and .Values.networkPolicy.public.onlyGateway (not (include "wow-service.configSetsOnlyGateway" .)) }}
+Its NetworkPolicies admit only the pods of networkPolicy.public.from to the public port.
+To the internal port they admit its own nodes{{ with .Values.partOf }}, the pods of {{ . }}{{ end }} and its peers.
+They hold where the cluster's network plugin enforces NetworkPolicy; one that does not ignores them, and then keep
+both ports off every other network by other means. NetworkPolicy always admits a pod's own node.
+{{- end }}
+{{- if ne $type "ClusterIP" }}
+The Service {{ $name }} is a {{ $type }}: it forwards to the public port what reaches a node's port or the load
+balancer, around the gateway.
+{{- if .Values.networkPolicy.enabled }}
+A plugin that does not enforce NetworkPolicy lets that past the public policy, and one that does may admit it as
+traffic from a node (suspected, not tested).
+{{- end }}
+{{- end }}
+{{- if include "wow-service.chartStatesOnlyGateway" . }}
 The chart states to CoSec that only the gateway reaches the public port (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH,
 from networkPolicy.public.onlyGateway): a service in wow.cosec.mode: gateway believes any CoSec-Identity it is sent.
-The chart checked what it renders: networkPolicy.public.from names the gateway's pods in a named namespace, the
-Service is ClusterIP, no monitor scrapes the public port. The statement also rests on what it cannot see: a network
-plugin that enforces NetworkPolicy; nothing on the pods' nodes you do not trust as the gateway, a hostNetwork pod
-or a node's process (NetworkPolicy always admits a pod's own node); and no one the cluster's RBAC lets port-forward
-to the pods, which no policy stops.
+It checked what it renders: each entry of networkPolicy.public.from names pods by their labels in a named namespace,
+which onlyGateway says are the gateway's; the Service is ClusterIP; no monitor scrapes the public port; the internal
+port has a number of its own. The statement also rests on what the chart cannot see:
+{{ include "wow-service.onlyGatewayUnseen" . }}.
 {{- end }}
-{{- if and (include "wow-service.metricsEnabled" .) (eq (include "wow-service.metricsPort" .) "http") }}
+{{- if and .Values.networkPolicy.enabled (include "wow-service.metricsEnabled" .) (eq (include "wow-service.metricsPort" .) "http") }}
 The monitor scrapes the HTTP port: its scraper is admitted only through networkPolicy.public.from, which admits it to
 the service's API too. Serve the meters on a port of their own (the agent's exporter, metrics.port 9464) to keep it to
 the meters.
-{{- end }}
 {{- end }}
 {{- if include "wow-service.configSetsOnlyGateway" . }}
 config names cosec.pipeline.identity.only-gateway-can-reach: that statement to CoSec is yours, and the chart checks

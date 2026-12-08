@@ -14,6 +14,9 @@ tests:
 
   - it: warns that a monitor on the HTTP port admits its scraper to the API, with the policies on
     set:
+      # Values the chart renders: with the statement, a monitor on the HTTP port is refused (#8456).
+      networkPolicy.public.onlyGateway: false
+      networkPolicy.public.gatewayNamespace: gateway
       metrics.port: 8080
       metrics.path: /actuator/prometheus
       metrics.podMonitor.enabled: true
@@ -30,14 +33,16 @@ tests:
       - notMatchRegexRaw:
           pattern: The monitor scrapes the HTTP port
 
-  - it: says the policies hold where the network plugin enforces them
+  - it: says what the policies admit, and that they hold where the network plugin enforces them
     set:
       networkPolicy.public.onlyGateway: false
     asserts:
       - matchRegexRaw:
-          pattern: "Where the cluster's network plugin enforces NetworkPolicy, only the pods of networkPolicy.public.from reach the public\nport"
+          pattern: "Its NetworkPolicies admit only the pods of networkPolicy.public.from to the public port."
       - matchRegexRaw:
-          pattern: "A plugin that does not enforce\nthem ignores both policies"
+          pattern: "They hold where the cluster's network plugin enforces NetworkPolicy; one that does not ignores them"
+      - matchRegexRaw:
+          pattern: "NetworkPolicy always admits a pod's own node."
       - notMatchRegexRaw:
           pattern: The chart states to CoSec
 
@@ -48,9 +53,44 @@ tests:
       - matchRegexRaw:
           pattern: "The chart states to CoSec that only the gateway reaches the public port"
       - matchRegexRaw:
-          pattern: "the\nService is ClusterIP, no monitor scrapes the public port"
+          pattern: "which onlyGateway says are the gateway's; the Service is ClusterIP; no monitor scrapes the public port"
       - matchRegexRaw:
-          pattern: "a network\nplugin that enforces NetworkPolicy; nothing on the pods' nodes you do not trust as the gateway"
+          pattern: "a network plugin that enforces NetworkPolicy; no other policy that admits more to these pods"
+
+  - it: says nothing of a statement the chart does not write, without the policies
+    set:
+      networkPolicy.enabled: false
+      networkPolicy.public.onlyGateway: true
+    asserts:
+      - notMatchRegexRaw:
+          pattern: The chart states to CoSec
+      - notMatchRegexRaw:
+          pattern: Its NetworkPolicies admit
+
+  - it: says what a NodePort or LoadBalancer lets around the gateway and its policy
+    set:
+      networkPolicy.public.onlyGateway: false
+      publicService.type: LoadBalancer
+    asserts:
+      - matchRegexRaw:
+          pattern: "The Service eshop-ordering-service is a LoadBalancer: it forwards to the public port what reaches a node's port or the load\nbalancer, around the gateway."
+      - matchRegexRaw:
+          pattern: "may admit it as\ntraffic from a node \\(suspected, not tested\\)"
+
+  - it: says what a NodePort lets around the gateway, without the policies
+    set:
+      networkPolicy.enabled: false
+      publicService.type: NodePort
+    asserts:
+      - matchRegexRaw:
+          pattern: "is a NodePort: it forwards to the public port"
+      - notMatchRegexRaw:
+          pattern: past the public policy
+
+  - it: says nothing of the Service's type for a ClusterIP
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "forwards to the public port what reaches a node's port"
 
   - it: says a statement in config is the operator's, checked by nothing
     set:

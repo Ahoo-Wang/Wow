@@ -13,7 +13,7 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  type: {{ .Values.publicService.type }}
+  type: {{ .Values.publicService.type | default "ClusterIP" }}
   selector:
     {{- include "wow-service.selectorLabels" . | nindent 4 }}
   ports:
