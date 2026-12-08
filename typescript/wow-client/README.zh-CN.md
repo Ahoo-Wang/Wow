@@ -5,8 +5,10 @@ Wow 服务路由的 TypeScript 客户端，构建在 Fetcher 之上：命令及�
 DSL（`filter`、`aggregation`、排序、投影、分页）在单独的入口
 `@ahoo-wang/wow-client/dsl`。
 
-Node `>=22.12.0` 或现代浏览器。TypeScript 6 或更高版本：CI 测试 6.0 到最新的 7.x。
-随 Wow 发布，与 Wow 同一个 tag、同一个版本号。
+Node `>=22.12.0` 或现代浏览器。只发布 ES 模块（Node.js `>=22.12.0` 上的
+CommonJS 代码仍可通过 Node 的 `require(esm)` 执行 `require('@ahoo-wang/wow-client')`）。
+TypeScript 6 或更高版本：CI 测试 6.0 到最新的 7.x。随 Wow 发布，与 Wow 同一个
+tag、同一个版本号。
 
 ## 安装
 

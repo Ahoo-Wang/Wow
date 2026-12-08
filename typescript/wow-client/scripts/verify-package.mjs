@@ -15,13 +15,15 @@
 //
 // Holds the built package to the public surface its source promises:
 //
-// 1. Every file `exports` names exists and is not empty.
-// 2. Every entry resolves, under both `import` and `require`, to the file it
-//    declares.
-// 3. Every entry exports at run time, as ES module and as CommonJS, exactly
-//    the values its list under `test/surface/` names. The lists are written
-//    from the source by `test/publicSurface.test.ts`; this holds the bundle
-//    to them, so a build that drops or adds a binding fails here.
+// 1. Every file `exports` names exists and is not empty, and `dist` ships no
+//    CommonJS build (`.cjs` or `.d.cts`).
+// 2. Every entry resolves, under both `import` and `require` (via Node's
+//    `require(esm)`), to the same ES module file it declares.
+// 3. Every entry exports at run time, under both `import` and `require`,
+//    exactly the values its list under `test/surface/` names — and the same
+//    object references (one copy of the package). The lists are written from
+//    the source by `test/publicSurface.test.ts`; this holds the bundle to
+//    them, so a build that drops or adds a binding fails here.
 //
 // It also checks the DSL entry, the declaration maps, tree-shaking and each
 // ES entry's gzipped size (sections 4 to 7 below).
@@ -71,28 +73,23 @@ assert.deepEqual(
 let checked = 0;
 for (const [subpath, conditions] of entries) {
   const specifier = name + subpath.slice(1);
-  for (const { types, default: target } of [
-    conditions.import,
-    conditions.require,
-  ]) {
-    for (const path of [types, target])
-      assert.ok(
-        statSync(new URL(path, packageRoot)).size > 0,
-        `${path} is missing or empty; run the build first`,
-      );
-  }
+  for (const path of [conditions.types, conditions.import, conditions.default])
+    assert.ok(
+      statSync(new URL(path, packageRoot)).size > 0,
+      `${path} is missing or empty; run the build first`,
+    );
 
   const esm = import.meta.resolve(specifier);
   assert.equal(
     esm,
-    new URL(conditions.import.default, packageRoot).href,
+    new URL(conditions.import, packageRoot).href,
     `${specifier} does not resolve to its declared import target`,
   );
   const cjs = require.resolve(specifier);
   assert.equal(
     cjs,
-    new URL(conditions.require.default, packageRoot).pathname,
-    `${specifier} does not resolve to its declared require target`,
+    fileURLToPath(new URL(conditions.default, packageRoot)),
+    `${specifier} does not resolve under require to its declared ES module target`,
   );
 
   const values = readFileSync(
@@ -103,27 +100,40 @@ for (const [subpath, conditions] of entries) {
     .filter(line => line.startsWith('value '))
     .map(line => line.slice('value '.length).trim())
     .sort();
+  const esmMod = await import(esm);
+  const cjsMod = require(cjs);
   assert.deepEqual(
-    Object.keys(await import(esm)).sort(),
+    Object.keys(esmMod).sort(),
     values,
     `${specifier} (ES module) does not export the values ${SURFACE_LISTS[subpath]} names`,
   );
   assert.deepEqual(
-    Object.keys(require(cjs)).sort(),
+    Object.keys(cjsMod).sort(),
     values,
-    `${specifier} (CommonJS) does not export the values ${SURFACE_LISTS[subpath]} names`,
+    `${specifier} (CommonJS require) does not export the values ${SURFACE_LISTS[subpath]} names`,
   );
+  for (const key of values)
+    assert.ok(
+      Object.is(esmMod[key], cjsMod[key]),
+      `${specifier}.${key} resolved to two copies across import and require`,
+    );
   checked += values.length;
 }
+
+const distFiles = readdirSync(new URL('dist/', packageRoot), {
+  recursive: true,
+}).map(String);
+assert.deepEqual(
+  distFiles.filter(file => /\.(?:cjs|d\.cts)$/.test(file)),
+  [],
+  'dist holds CommonJS artifacts; package is ESM-only',
+);
 
 // 4. The DSL entry loads no HTTP code: none of its modules, followed through
 //    the chunks it imports, imports a fetcher package or reflect-metadata.
 const HTTP_PACKAGES =
   /from\s*["'](@ahoo-wang\/fetcher[^"']*|reflect-metadata)["']|require\(["'](@ahoo-wang\/fetcher[^"']*|reflect-metadata)["']\)/;
-for (const path of [
-  manifest.exports['./dsl'].import.default,
-  manifest.exports['./dsl'].require.default,
-]) {
+for (const path of [manifest.exports['./dsl'].import]) {
   const seen = new Set();
   const pending = [new URL(path, packageRoot)];
   while (pending.length > 0) {
@@ -148,10 +158,7 @@ for (const path of [
 //     tool imports it.
 const RUNNERS =
   /from\s*["'](vitest|@vitest\/[^"']*|jest|@jest\/[^"']*|mocha)["']|require\(["'](vitest|@vitest\/[^"']*|jest|@jest\/[^"']*|mocha)["']\)/;
-for (const path of [
-  manifest.exports['./testing'].import.default,
-  manifest.exports['./testing'].require.default,
-]) {
+for (const path of [manifest.exports['./testing'].import]) {
   const seen = new Set();
   const pending = [new URL(path, packageRoot)];
   while (pending.length > 0) {
@@ -174,9 +181,7 @@ for (const path of [
 
 // 5. No declaration map ships: the package holds no `src`, so a map would
 //    send "go to definition" to files that are not there.
-const declarationMaps = readdirSync(new URL('dist/', packageRoot), {
-  recursive: true,
-}).filter(file => /\.d\.c?ts\.map$/.test(String(file)));
+const declarationMaps = distFiles.filter(file => /\.d\.c?ts\.map$/.test(file));
 assert.deepEqual(declarationMaps, [], 'dist holds declaration maps');
 
 // 6. The root entry tree-shakes: an application that imports only the
@@ -214,9 +219,7 @@ const sizes = checkSizes({
       subpath,
       gzippedSize(
         staticClosure(
-          fileURLToPath(
-            new URL(manifest.exports[subpath].import.default, packageRoot),
-          ),
+          fileURLToPath(new URL(manifest.exports[subpath].import, packageRoot)),
         ),
       ),
     ]),
@@ -224,7 +227,7 @@ const sizes = checkSizes({
 });
 
 console.log(
-  `${entries.length} entries resolve under import and require, and export at run time exactly the ${checked} values their surface lists name, the DSL entry loads no HTTP code, the testing entry no test runner, importing only readProblem and Hop loads no fetcher package, no declaration map ships, and the ES entries weigh, gzipped against their ceilings, ${sizes}.`,
+  `${entries.length} ES-only entries resolve to one module under import and require and export at run time exactly the ${checked} values their surface lists name, the DSL entry loads no HTTP code, the testing entry no test runner, importing only readProblem and Hop loads no fetcher package, no CommonJS artifact or declaration map ships, and the ES entries weigh, gzipped against their ceilings, ${sizes}.`,
 );
 
 /**
@@ -238,7 +241,7 @@ async function shake(names) {
   try {
     const entry = join(dir, 'probe.js');
     const root = fileURLToPath(
-      new URL(manifest.exports['.'].import.default, packageRoot),
+      new URL(manifest.exports['.'].import, packageRoot),
     );
     writeFileSync(
       entry,

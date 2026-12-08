@@ -85,7 +85,7 @@ The version follows Wow, so a minor release may contain breaking changes and onl
 
 When packaging generated clients as a shared npm library consumed by multiple frontend applications, declare `@ahoo-wang/wow-client` in `peerDependencies` as a minor-compatible range — `>=10.0.0-rc.1 <10.1.0` during pre-releases, or `~10.0.0` after 10.0.0 GA — rather than pinning an exact version or using a caret range (`^10.0.0`, which would accept breaking minor releases). Pin exact versions of `@ahoo-wang/wow-generator` and `@ahoo-wang/wow-client` in `devDependencies` only so regeneration and compilation stay reproducible without causing unmet peer dependency warnings across frontend applications when upgrading Wow to a newer pre-release or patch release.
 
-Node 22.12 or later is required, and TypeScript 6 or later: CI tests 6.0 through the latest 7.x.
+Node 22.12 or later is required, and TypeScript 6 or later: CI tests 6.0 through the latest 7.x. The package ships ES modules only; CommonJS code on Node.js 22.12+ can still load it through `require()`.
 
 A successful run prints its warnings, if any, and one summary line:
 
