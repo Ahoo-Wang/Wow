@@ -69,12 +69,6 @@ export interface CommandRef {
   readonly id: string | null;
 }
 
-/** The owner and the space an aggregate belongs to, beside its tenant. */
-export interface Scope {
-  readonly ownerId?: string | null;
-  readonly spaceId?: string | null;
-}
-
 /**
  * Who sent a command: the opaque id of the authenticated
  * subject, its own tenant, and whether it acted in another tenant or scope.

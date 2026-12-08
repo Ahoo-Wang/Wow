@@ -1782,14 +1782,6 @@ export interface ScheduleSet {
 }
 
 // @public
-export interface Scope {
-    // (undocumented)
-    readonly ownerId?: string | null;
-    // (undocumented)
-    readonly spaceId?: string | null;
-}
-
-// @public
 interface SearchDescriptor {
     fields: string[];
     modes: (SearchMode | (string & {}))[];
