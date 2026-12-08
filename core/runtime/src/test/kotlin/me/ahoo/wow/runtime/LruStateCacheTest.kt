@@ -14,6 +14,7 @@
 package me.ahoo.wow.runtime
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.CachedState
 import org.junit.jupiter.api.Test
@@ -25,10 +26,10 @@ class LruStateCacheTest {
     @Test
     fun `the least recently used state is evicted first`() {
         val cache = LruStateCache(capacity = 2)
-        cache.put(type.ref("t", "a"), CachedState("a", 1))
-        cache.put(type.ref("t", "b"), CachedState("b", 1))
+        cache.seed(type.ref("t", "a"), CachedState("a", 1))
+        cache.seed(type.ref("t", "b"), CachedState("b", 1))
         cache.put(type.ref("t", "a"), cache.take(type.ref("t", "a"))!!)
-        cache.put(type.ref("t", "c"), CachedState("c", 1))
+        cache.seed(type.ref("t", "c"), CachedState("c", 1))
         cache.take(type.ref("t", "b")).assert().isNull()
         cache.take(type.ref("t", "a"))!!.state.assert().isEqualTo("a")
     }
@@ -36,7 +37,7 @@ class LruStateCacheTest {
     @Test
     fun `a taken state is no longer cached`() {
         val cache = LruStateCache(capacity = 2)
-        cache.put(type.ref("t", "a"), CachedState("a", 1))
+        cache.seed(type.ref("t", "a"), CachedState("a", 1))
         cache.take(type.ref("t", "a")).assert().isNotNull()
         cache.take(type.ref("t", "a")).assert().isNull()
         cache.size.assert().isEqualTo(0)
@@ -47,11 +48,11 @@ class LruStateCacheTest {
         val one = CachedState("a", 1).bytes
         var evicted = 0
         val cache = LruStateCache(maxBytes = 2 * one) { evicted++ }
-        cache.put(type.ref("t", "a"), CachedState("a", 1))
-        cache.put(type.ref("t", "b"), CachedState("b", 1))
+        cache.seed(type.ref("t", "a"), CachedState("a", 1))
+        cache.seed(type.ref("t", "b"), CachedState("b", 1))
         cache.bytes.assert().isEqualTo(2 * one)
         cache.put(type.ref("t", "a"), cache.take(type.ref("t", "a"))!!)
-        cache.put(type.ref("t", "c"), CachedState("c", 1))
+        cache.seed(type.ref("t", "c"), CachedState("c", 1))
         evicted.assert().isEqualTo(1)
         cache.take(type.ref("t", "b")).assert().isNull()
         cache.take(type.ref("t", "a"))!!.state.assert().isEqualTo("a")
@@ -63,17 +64,17 @@ class LruStateCacheTest {
         // A node weighs them by their classes' measured sizes (decision D274): here, a quarter of the fixed estimate.
         val small = CachedState.STATE_BYTES / 4
         val cache = LruStateCache(maxBytes = 2 * CachedState.STATE_BYTES, weigh = { small })
-        repeat(8) { cache.put(type.ref("t", "s-$it"), CachedState(it, 1)) }
+        repeat(8) { cache.seed(type.ref("t", "s-$it"), CachedState(it, 1)) }
         cache.size.assert().isEqualTo(8)
         cache.bytes.assert().isEqualTo(8 * small)
-        cache.put(type.ref("t", "s-8"), CachedState(8, 1))
+        cache.seed(type.ref("t", "s-8"), CachedState(8, 1))
         cache.size.assert().isEqualTo(8)
     }
 
     @Test
     fun `putting a state again weighs it once`() {
         val cache = LruStateCache(maxBytes = 4 * CachedState.STATE_BYTES)
-        repeat(3) { cache.put(type.ref("t", "a"), CachedState(it, 1)) }
+        repeat(3) { cache.seed(type.ref("t", "a"), CachedState(it, 1)) }
         cache.size.assert().isEqualTo(1)
         cache.bytes.assert().isEqualTo(CachedState.STATE_BYTES)
         cache.invalidate(0, 1)
@@ -87,14 +88,14 @@ class LruStateCacheTest {
         assertThrows<IllegalArgumentException> { LruStateCache(capacity = 0) }
         assertThrows<IllegalArgumentException> { LruStateCache(maxBytes = CachedState.STATE_BYTES - 1) }
         val both = LruStateCache(capacity = 2, maxBytes = 1_000 * CachedState.STATE_BYTES)
-        repeat(5) { both.put(type.ref("t", "a-$it"), CachedState(it, 1)) }
+        repeat(5) { both.seed(type.ref("t", "a-$it"), CachedState(it, 1)) }
         both.size.assert().isEqualTo(2)
     }
 
     @Test
     fun `a large cache bounded by bytes is striped within its bytes`() {
         val cache = LruStateCache(maxBytes = 1_000 * CachedState.STATE_BYTES)
-        repeat(5_000) { cache.put(type.ref("t", "a-$it"), CachedState(it, 1)) }
+        repeat(5_000) { cache.seed(type.ref("t", "a-$it"), CachedState(it, 1)) }
         cache.bytes.assert().isLessThanOrEqualTo(1_000 * CachedState.STATE_BYTES)
         cache.size.assert().isGreaterThan(900)
         cache.take(type.ref("t", "a-4999"))!!.state.assert().isEqualTo(4_999)
@@ -107,7 +108,7 @@ class LruStateCacheTest {
         Stripes.of(1_000).assert().isEqualTo(3)
         (0 until 3).sumOf { Stripes.share(1_000, 3, it) }.assert().isEqualTo(1_000)
         val cache = LruStateCache(capacity = 1_000)
-        repeat(5_000) { cache.put(type.ref("t", "a-$it"), CachedState(it, 1)) }
+        repeat(5_000) { cache.seed(type.ref("t", "a-$it"), CachedState(it, 1)) }
         cache.size.assert().isLessThanOrEqualTo(1_000)
         cache.size.assert().isGreaterThan(900)
         // The most recent states stay, whichever stripe they are in.
@@ -117,8 +118,8 @@ class LruStateCacheTest {
     @Test
     fun `a state behind a later stream of its aggregate is dropped, with its bytes`() {
         val cache = LruStateCache(capacity = 4)
-        cache.put(type.ref("t", "a"), CachedState("a", 3))
-        cache.put(type.ref("t", "b"), CachedState("b", 3))
+        cache.seed(type.ref("t", "a"), CachedState("a", 3))
+        cache.seed(type.ref("t", "b"), CachedState("b", 3))
 
         cache.dropBefore(type.ref("t", "a"), 4).assert().isTrue()
 
@@ -130,7 +131,7 @@ class LruStateCacheTest {
     @Test
     fun `a state at the stream's version or after it stays`() {
         val cache = LruStateCache(capacity = 4)
-        cache.put(type.ref("t", "a"), CachedState("a", 3))
+        cache.seed(type.ref("t", "a"), CachedState("a", 3))
 
         cache.dropBefore(type.ref("t", "a"), 3).assert().isFalse()
         cache.dropBefore(type.ref("t", "a"), 2).assert().isFalse()
@@ -140,12 +141,12 @@ class LruStateCacheTest {
     }
 
     @Test
-    fun `a state taken out for a command is left alone, and the command puts back what it decided`() {
+    fun `a state taken out for a command keeps the notice, and the command puts back a state at its version`() {
         val cache = LruStateCache(capacity = 4)
-        cache.put(type.ref("t", "a"), CachedState("a", 3))
+        cache.seed(type.ref("t", "a"), CachedState("a", 3))
         val inFlight = cache.take(type.ref("t", "a"))!!
 
-        cache.dropBefore(type.ref("t", "a"), 4).assert().isFalse()
+        cache.dropBefore(type.ref("t", "a"), 4).assert().isTrue()
         cache.put(type.ref("t", "a"), CachedState("a'", inFlight.version + 2))
 
         cache.take(type.ref("t", "a"))!!.version.assert().isEqualTo(5)
@@ -170,6 +171,12 @@ class LruStateCacheTest {
             (0 until 64).sumOf { cache.take(type.ref("t", "$thread-$it"))!!.state as Int }
         }
         total.assert().isEqualTo(THREADS * PER_THREAD)
+    }
+
+    /** Caches [state] of [ref] as a command does: taken out first, found or not, then put. */
+    private fun LruStateCache.seed(ref: AggregateRef, state: CachedState) {
+        take(ref)
+        put(ref, state)
     }
 
     private companion object {

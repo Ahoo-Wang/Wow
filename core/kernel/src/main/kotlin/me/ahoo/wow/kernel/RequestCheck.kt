@@ -31,13 +31,15 @@ import me.ahoo.wow.spi.log.ExecutionLease
  *   (a hash may collide) and answered as a duplicate.
  * - On a miss, only a pure decide ([DecideFunction.Sync] with only [AfterFunction.Sync] after hooks) goes on
  *   without a lookup: deciding again costs nothing outside the log, and an append meets the request key, the
- *   permanent backstop. A decide that does I/O goes on without one only when the recent requests hold the
- *   aggregate's whole history and this node holds the partition's lease ([ExecutionLease.HELD]): the request is
- *   then surely not the aggregate's (only a request id reused on another aggregate of the type, the caller's error,
- *   still reaches the backstop).
+ *   permanent backstop. A decide that does I/O always looks the request id up: the recent requests are those of the
+ *   state loaded, and holding the partition's lease ([ExecutionLease.HELD]) does not make this node the aggregate's
+ *   only writer (another node commits without it, [StateCache]), so only the log tells that the request is not
+ *   committed.
  * - An outcome that appends nothing (an admission refusal, a rejection, an unchanged one, a failure: a decision
  *   that threw, an append that wrote nothing) never meets the request key, so the request id is looked up before it
  *   is answered: a retry is answered as a duplicate, as before ([failed]).
+ * - A state a lookup proves behind the log (the request it found committed after the state's version) is not cached
+ *   again ([answered]).
  */
 internal class RequestCheck(
     private val log: EventLog,
@@ -56,7 +58,6 @@ internal class RequestCheck(
     /** Whether the decide function and its after hooks do no I/O ([DecideFunction.Sync], [AfterFunction.Sync]). */
     val pure = decider is DecideFunction.Sync &&
         model.afterFunctions(command.body.javaClass).all { it is AfterFunction.Sync }
-    private val leaseHeld = lease?.held == true
 
     /** The aggregate the command is for. */
     val ref = command.ref
@@ -67,6 +68,9 @@ internal class RequestCheck(
     /** Whether the request id was looked up in this execution and found nothing. */
     private var lookedUp = false
 
+    /** The version a lookup found the request committed at; 0 when none did. */
+    private var foundAt = 0
+
     /**
      * The duplicate answer, before the command waits for its slot or loads anything, when the request id must be
      * looked up first: without recent requests ([recentRequests] 0), and for a scheduled command, whose duplicate
@@ -74,6 +78,23 @@ internal class RequestCheck(
      */
     suspend fun beforeWaiting(): CommandOutcome? =
         if (recentRequests == 0 || command.schedule != null) lookUp() else null
+
+    /**
+     * The command waited for its slot after [beforeWaiting] looked its request id up: another node may have committed
+     * the request meanwhile, so a decide that does I/O looks it up again before deciding.
+     */
+    fun waited() {
+        lookedUp = false
+    }
+
+    /**
+     * The append met another stream at its version, and the command is decided again: the stream may be its request
+     * committed by another node, which the conflict's own lookup may have failed to find, so a decide that does I/O
+     * looks the request id up again before deciding.
+     */
+    fun conflicted() {
+        lookedUp = false
+    }
 
     /**
      * The duplicate answer when the request id is committed, [CommandOutcome.Unknown] when the lookup fails with a
@@ -105,7 +126,10 @@ internal class RequestCheck(
             return unknownLookup(lookupFailure, suppress)
         }
         lookedUp = existing == null
-        return existing?.let { duplicateOf(it) }
+        return existing?.let {
+            foundAt = it.version
+            duplicateOf(it)
+        }
     }
 
     /** Answers [CommandOutcome.Unknown] for a non-fatal lookup failure, rethrowing fatal errors unchanged. */
@@ -126,8 +150,7 @@ internal class RequestCheck(
      * [StorageUnavailableException]; null to decide. [loaded] stays cached when the command is answered from it.
      */
     suspend fun beforeDeciding(loaded: CachedState): CommandOutcome? {
-        val recent = loaded.requests
-        val collided = loaded.recentVersionOf(command.requestId)?.let { version ->
+        loaded.recentVersionOf(command.requestId)?.let { version ->
             val existing = try {
                 log.read(command.ref, version, version).firstOrNull()
             } catch (cancelled: CancellationException) {
@@ -135,7 +158,8 @@ internal class RequestCheck(
             } catch (unavailable: StorageUnavailableException) {
                 throw unavailable
             } catch (
-                @Suppress("TooGenericExceptionCaught") // A failed confirmation never answers "committed nothing" (#8159).
+                // A failed confirmation never answers "committed nothing" (#8159).
+                @Suppress("TooGenericExceptionCaught")
                 lookupFailure: Throwable,
             ) {
                 return answered(loaded, unknownLookup(lookupFailure, suppress = null))
@@ -143,10 +167,8 @@ internal class RequestCheck(
             if (existing?.requestId == command.requestId) {
                 return answered(loaded, duplicateOf(existing))
             }
-            true
-        } ?: false
-        val authoritative = leaseHeld && recent?.complete == true && !collided
-        if (lookedUp || pure || authoritative) {
+        }
+        if (lookedUp || pure) {
             return null
         }
         return lookUp()?.let { answered(loaded, it) }
@@ -174,11 +196,8 @@ internal class RequestCheck(
     /** The aggregate's cached state, taken out; none when this execution runs without the lease, dropped. */
     fun cached(): CachedState? = states.take(ref)?.takeIf { caching }
 
-    /**
-     * How many request keys before its snapshot a load reads with the aggregate's tail: one more than are kept,
-     * so that a full window tells a truncated history.
-     */
-    val earlier: Int get() = if (recentRequests == 0) 0 else recentRequests + 1
+    /** How many request keys before its snapshot a load reads with the aggregate's tail: as many as are kept. */
+    val earlier: Int get() = recentRequests
 
     /** [loaded], read with [tail] (a replay's tail holds every stream), with the recent requests derived from it. */
     fun derived(loaded: CachedState, tail: AggregateTail): CachedState =
@@ -248,9 +267,12 @@ internal class RequestCheck(
     private suspend fun refused(loaded: CachedState): CommandOutcome? =
         if (lookedUp) null else lookUp()?.let { answered(loaded, it) }
 
-    /** [outcome], answered without deciding on [loaded], which stays as it was cached. */
+    /**
+     * [outcome], answered without deciding on [loaded], which stays as it was cached, unless a lookup found the request
+     * committed after [loaded]'s version: another node committed to the aggregate meanwhile, and [loaded] is behind.
+     */
     private fun answered(loaded: CachedState, outcome: CommandOutcome): CommandOutcome {
-        if (caching) {
+        if (caching && foundAt <= loaded.version) {
             states.put(command.ref, loaded)
         }
         return outcome

@@ -150,10 +150,7 @@ class KernelRecentRequestsTest {
         // Only the creation loads the aggregate: a replay, which gives every request it ever committed.
         log.reads.assert().containsExactly(1..Int.MAX_VALUE)
         log.appends.assert().isEqualTo(3)
-        states.states.getValue(ref).requests!!.let {
-            it.size.assert().isEqualTo(3)
-            it.complete.assert().isTrue()
-        }
+        states.states.getValue(ref).requests!!.size.assert().isEqualTo(3)
     }
 
     @Test
@@ -189,13 +186,13 @@ class KernelRecentRequestsTest {
         val kernel = kernel(recentRequests = 2)
         val created = kernel.commit(command(CreateCart("ahoo"), requestId = "create"))
         repeat(3) { kernel.commit(command(AddItem("apple", 1))) }
-        states.states.getValue(ref).requests!!.complete.assert().isFalse()
+        states.states.getValue(ref).recentVersionOf("create").assert().isNull()
         log.reset()
         kernel.execute(cartModel, command(CreateCart("ahoo"), requestId = "create"))
             .assert().isEqualTo(CommandOutcome.AlreadyCommitted(created))
         log.lookups.assert().isEqualTo(1)
         log.appends.assert().isZero()
-        // Cold too: the replay keeps the latest two, so it is no longer complete.
+        // Cold too: the replay keeps the latest two, which leave the creation out.
         states.states.clear()
         kernel.execute(cartModel, command(CreateCart("ahoo"), requestId = "create"))
             .assert().isEqualTo(CommandOutcome.AlreadyCommitted(created))
@@ -267,17 +264,15 @@ class KernelRecentRequestsTest {
         }
 
     @Test
-    fun `a decide that does I-O looks its request id up unless the owner holds a complete set`(): Unit = runTest {
+    fun `a decide that does I-O looks its request id up, the partition's owner's too`(): Unit = runTest {
         val kernel = kernel(recentRequests = 2)
         kernel.commit(command(CreateCart("ahoo")))
         log.reset()
         // No lease known (a Local router): looked up.
         kernel.commit(command(CheckStock("apple")))
         log.lookups.assert().isEqualTo(1)
-        // The owner, its set holding the whole history: not looked up.
-        withContext(ExecutionLease.HELD) { kernel.commit(command(CheckStock("apple"))) }
-        log.lookups.assert().isEqualTo(1)
-        // The set left the creation out: looked up again.
+        // The owner, its set holding the whole history: looked up all the same, since another node may have
+        // committed the request without the lease (#8427).
         withContext(ExecutionLease.HELD) { kernel.commit(command(CheckStock("apple"))) }
         log.lookups.assert().isEqualTo(2)
         // A pure decide never is.
@@ -323,7 +318,7 @@ class KernelRecentRequestsTest {
         // As if "collides" hashed like the creation's request id, committed at version 1.
         fun collide(vararg ids: String) {
             val keys = ids.map { CommittedRequest.of(1, it, "example.cart.CreateCart") }
-            states.states.getValue(ref).requests = RecentRequests.of(256, keys, emptyList(), reachedStart = true)
+            states.states.getValue(ref).requests = RecentRequests.of(256, keys, emptyList())
         }
         collide("collides")
         log.reset()
@@ -369,7 +364,7 @@ class KernelRecentRequestsTest {
     }
 
     @Test
-    fun `a snapshot's tail is read with one more earlier request than are kept`(): Unit = runTest {
+    fun `a snapshot's tail is read with as many earlier requests as are kept`(): Unit = runTest {
         val snapshots = InMemorySnapshotStore()
         val codec = EventCodec()
         val writer = Kernel(log)
@@ -378,22 +373,22 @@ class KernelRecentRequestsTest {
         writer.commit(command(AddItem("apple", 1), requestId = "third"))
         snapshots.save(codec.snapshotOf(cartModel, ref, second.state as CartState, 2, second.stream.scope, 0, 0))
         log.reset()
-        // Versions 2 and 3 are the tail, version 1 is the earlier request: all three fit two-plus-one.
+        // Versions 2 and 3 are the tail, version 1 is the earlier request: all three fit in three.
         val kernel = kernel(recentRequests = 3, snapshots = snapshots)
         kernel.execute(cartModel, command(CreateCart("ahoo"), requestId = "create"))
             .assert().isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
-        log.tails.assert().containsExactly(2 to 4)
+        log.tails.assert().containsExactly(2 to 3)
         log.lookups.assert().isZero()
-        states.states.getValue(ref).requests!!.complete.assert().isTrue()
-        // With room for two, the window is full: truncated, so the creation's retry is looked up.
+        states.states.getValue(ref).recentVersionOf("create").assert().isEqualTo(1)
+        // With room for two, the creation is left out, so its retry is looked up.
         states.states.clear()
         log.reset()
         val small = kernel(recentRequests = 2, snapshots = snapshots)
         small.execute(cartModel, command(CreateCart("ahoo"), requestId = "create"))
             .assert().isInstanceOf(CommandOutcome.AlreadyCommitted::class.java)
-        log.tails.assert().containsExactly(2 to 3)
+        log.tails.assert().containsExactly(2 to 2)
         log.lookups.assert().isEqualTo(1)
-        states.states.getValue(ref).requests!!.complete.assert().isFalse()
+        states.states.getValue(ref).recentVersionOf("create").assert().isNull()
     }
 
     @Test

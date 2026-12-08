@@ -216,7 +216,10 @@ class PartitionChangeTest {
         val type = AggregateType("ctx", "agg")
         val refs = (0 until 64).map { type.ref("t", "a-$it") }
         val cache = LruStateCache(capacity = 4_096)
-        refs.forEach { cache.put(it, CachedState(it.id, 1)) }
+        refs.forEach {
+            cache.take(it)
+            cache.put(it, CachedState(it.id, 1))
+        }
         cache.invalidate(1, PARTITIONS)
         val (dropped, kept) = refs.partition { Partitioner.partitionOf(it, PARTITIONS) == 1 }
         dropped.assert().isNotEmpty()

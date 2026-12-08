@@ -90,7 +90,7 @@ class KernelBatchFailedRetryTest {
         kernel.execute(model, Command("open", "open", ref, Open("alice")))
         val originals = requestIds.map { kernel.execute(model, queued(Add(1), it).command) as CommandOutcome.Committed }
         repeat(3) { kernel.execute(model, queued(Add(1)).command) }
-        states.states.getValue(ref).requests!!.complete.assert().isFalse()
+        requestIds.forEach { states.states.getValue(ref).recentVersionOf(it).assert().isNull() }
         log.lookups = 0
         return originals
     }

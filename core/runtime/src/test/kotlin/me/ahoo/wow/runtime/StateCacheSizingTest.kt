@@ -46,7 +46,11 @@ class StateCacheSizingTest {
         var evicted = 0
         val cache = LruStateCache(capacity = 2) { evicted++ }
         val type = AggregateType("test", "counter")
-        (1..5).forEach { cache.put(type.ref("t", "a-$it"), CachedState(it, 1)) }
+        (1..5).forEach {
+            val ref = type.ref("t", "a-$it")
+            cache.take(ref)
+            cache.put(ref, CachedState(it, 1))
+        }
         evicted.assert().isEqualTo(3)
         cache.size.assert().isEqualTo(2)
     }
