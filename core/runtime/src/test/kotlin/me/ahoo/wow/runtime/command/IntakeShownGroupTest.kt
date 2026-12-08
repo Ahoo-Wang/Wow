@@ -85,11 +85,12 @@ class IntakeShownGroupTest : CommandIntakeFixtures() {
             }, { emptyList() }, { emptyList() })
                 .of(listOf(log, intake), sample)
 
+            // The intake's, last: no lag of the log, so not degraded by it; then each group under a name of its own.
+            val commands = health.components.last().component(INTAKE.name)!!
+            commands.details.containsKey("lag").assert().isFalse()
+            commands.status.assert().isEqualTo(HealthStatus.UP)
             health.components.map { it.name }.assert()
                 .containsExactly("$STOCK_SERVICE/$STOCK", "$STOCK_SERVICE/intake:$STOCK")
-            val commands = health.components.last().component(INTAKE.name)!!
-            commands.status.assert().isEqualTo(HealthStatus.UP)
-            commands.details.containsKey("lag").assert().isFalse()
         }
 
     private companion object {
