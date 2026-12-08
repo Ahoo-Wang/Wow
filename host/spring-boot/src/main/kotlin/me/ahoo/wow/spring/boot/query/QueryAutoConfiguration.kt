@@ -499,9 +499,18 @@ class QueryAutoConfiguration {
             properties: QueryProperties,
             reads: ObjectProvider<StateReads>,
             peers: PeerClients,
+            wow: ObjectProvider<WowProperties>,
         ): NodeQueryApi {
             val models = node.contexts.values.flatMap { it.models }
-            val local = configured(QueryProperties.PREFIX) { inProcessQueryApi(engine, models, reads, properties) }
+            val local = configured(QueryProperties.PREFIX) {
+                inProcessQueryApi(
+                    engine,
+                    models,
+                    reads,
+                    properties,
+                    wow.ifAvailable?.http?.errorStatuses().orEmpty(),
+                )
+            }
             // The peer contexts of wow.peers are read over HTTP.
             return if (peers.contexts.isEmpty()) {
                 local
@@ -516,6 +525,7 @@ class QueryAutoConfiguration {
             models: List<AggregateModel<*>>,
             reads: ObjectProvider<StateReads>,
             properties: QueryProperties,
+            statusOverrides: Map<String, Int>,
         ): InProcessQueryApi = InProcessQueryApi(
             engine,
             ReadModels(
@@ -527,6 +537,7 @@ class QueryAutoConfiguration {
             latest = CommittedStateReads { reads.ifAvailable ?: StateReads.NONE },
             defaultListSize = properties.budgets.inProcess.defaultListSize,
             chunkSize = properties.stream.chunkSize,
+            statusOverrides = statusOverrides,
         )
 
         /**

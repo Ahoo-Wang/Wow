@@ -105,6 +105,8 @@ class QueryEngine private constructor(
      * ([QueryType.DESCRIBE][me.ahoo.wow.query.filter.QueryType.DESCRIBE]).
      */
     readAuthorizer: ReadAuthorizer,
+    private val contextErrorStatuses: Map<String, Map<String, Int>> = emptyMap(),
+    private val manifestErrorStatuses: Map<String, Int> = emptyMap(),
 ) {
     /**
      * The read side's scope rules over [tenants] and [crossTenant]: an edge builds its callers with
@@ -138,6 +140,10 @@ class QueryEngine private constructor(
 
     /** Every entry's state reads: read, check against [visibility], mask, observed as the queries are. */
     val reads: ReadFacade = ReadFacade(::visibility, masks, observer, targets, readAuthorizer)
+
+    /** The HTTP status the Manifest's tables declare for [code] in [context], or null when undeclared. */
+    internal fun errorStatus(code: String, context: String? = null): Int? =
+        context?.let { contextErrorStatuses[it]?.get(code) } ?: manifestErrorStatuses[code]
 
     /**
      * Compiles, as a host with reads on starts, the models its query gateways compile (#7725): the snapshot model of
@@ -374,6 +380,8 @@ class QueryEngine private constructor(
                 crossTenant,
                 access,
                 readAuthorizer,
+                manifest.contexts.associate { c -> c.name to c.errors.associate { it.code to it.status } },
+                manifest.errors.associate { it.code to it.status },
             )
         }
 

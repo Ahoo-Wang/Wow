@@ -13,8 +13,13 @@
 
 package me.ahoo.wow.http
 
+import kotlinx.coroutines.flow.toList
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.query.ListQuery
+import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.route.RouteCall
+import me.ahoo.wow.http.ops.OpsPaths
+import me.ahoo.wow.http.ops.parkedRoutes
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.route.ServiceRoutes
 import me.ahoo.wow.kernel.route.RouteRequest
@@ -27,19 +32,29 @@ import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.query.read.InProcessQueryApi
+import me.ahoo.wow.query.read.ReadModels
 import me.ahoo.wow.runtime.admission.CommandAuthorizer
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
+import me.ahoo.wow.runtime.node.ParkedOps
 import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
+import org.springframework.http.MediaType
+import org.springframework.test.web.reactive.server.WebTestClient
 
 /**
- * Command, read, and service-route authorizers share one [Authorization] type and one denial-code rule (#8562):
- * giving the same [Authorization.Denied] with an application code to each produces the exact same problem response.
+ * Command, read, service-route, and parked-ops authorizers share one [Authorization] type and one denial-code rule
+ * (#8562): giving the same [Authorization.Denied] with an application code to each — including through an in-process
+ * `call.queries` read inside a service route — produces the exact same problem response.
  */
 class AuthorizationParityTest {
     private val summaryRoute = ServiceRouteManifest(
         name = "summary",
         route = RouteManifest("GET", "/$CONTEXT/summary"),
+    )
+    private val queryRoute = ServiceRouteManifest(
+        name = "viaQuery",
+        route = RouteManifest("GET", "/$CONTEXT/via-query"),
     )
 
     private val summaryHandler = object : ServiceRouteHandler {
@@ -48,29 +63,60 @@ class AuthorizationParityTest {
         override suspend fun handle(call: RouteCall, request: RouteRequest): Any = mapOf("ok" to true)
     }
 
+    private val queryHandler = object : ServiceRouteHandler {
+        override val context: String = CONTEXT
+        override val name: String = "viaQuery"
+        override suspend fun handle(call: RouteCall, request: RouteRequest): Any =
+            call.queries.snapshots(cartType).list(ListQuery(MatchAllFilter, limit = 10)).toList()
+    }
+
     private fun manifest(): Manifest {
         val base = queryManifest()
         val context = base.contexts.single()
-        return base.copyWith(contexts = listOf(context.copyWith(routes = listOf(summaryRoute))))
+        return base.copyWith(contexts = listOf(context.copyWith(routes = listOf(summaryRoute, queryRoute))))
     }
+
+    private fun parkedRetry(manifest: Manifest, denial: Authorization.Denied): Answer = WebTestClient
+        .bindToRouterFunction(
+            parkedRoutes(
+                ParkedOps.of(emptyList()),
+                manifest,
+                CommandAuthorizer.operational { _, _ -> denial },
+                headerCallers,
+            ),
+        )
+        .build()
+        .post().uri("${OpsPaths.PARKED}/${OpsPaths.RETRY}")
+        .header("X-User", OPERATOR)
+        .contentType(MediaType.APPLICATION_JSON)
+        .bodyValue(
+            """{"subscription":"$CONTEXT.sub","context":"$CONTEXT","aggregate":"cart","tenantId":"$TENANT","id":"c-1"}""",
+        )
+        .answer()
 
     private fun assertSameProblem(denial: Authorization.Denied, expectedStatus: Int, expectedTitle: String? = null) {
         val manifest = manifest()
+        val engine = QueryEngine.Builder(manifest)
+            .snapshots(InMemoryQueryStorage())
+            .readAuthorizers(listOf(ReadAuthorizer { _, _ -> denial }))
+            .build()
+        val inProcessQueries = InProcessQueryApi(engine, ReadModels.NONE)
         val node = HttpNode(
             manifest = manifest,
             authorizer = CommandAuthorizer { _, _ -> denial },
             serviceRoutes = ServiceRoutes(
-                handlers = listOf(summaryHandler),
-                authorizers = listOf(ServiceRouteAuthorizer { _, _ -> denial }),
+                handlers = listOf(summaryHandler, queryHandler),
+                authorizers = listOf(
+                    ServiceRouteAuthorizer { _, action ->
+                        if (action.name == "summary") denial else Authorization.Allowed
+                    },
+                ),
+                queries = inProcessQueries,
             ),
-            queries = {
-                val engine = QueryEngine.Builder(manifest)
-                    .snapshots(InMemoryQueryStorage())
-                    .readAuthorizers(listOf(ReadAuthorizer { _, _ -> denial }))
-                    .build()
-                HttpQueries.of(engine, displayShared = true)
-            },
+            queries = { HttpQueries.of(engine, displayShared = true) },
         )
+
+        val parked = parkedRetry(manifest, denial)
 
         val command = node.post("/$CONTEXT/cart/c-1/add-item", """{"sku":"s-1","quantity":1}""")
         val snapshotQuery = node.post(
@@ -80,8 +126,9 @@ class AuthorizationParityTest {
         val describe = node.get("/$CONTEXT/cart/${QueryRoutes.SNAPSHOT}/query")
         val stateRead = node.get("/$CONTEXT/cart/c-1/state")
         val serviceRoute = node.get("/$CONTEXT/summary")
+        val serviceRouteViaQuery = node.get("/$CONTEXT/via-query")
 
-        val answers = listOf(command, snapshotQuery, describe, stateRead, serviceRoute)
+        val answers = listOf(command, snapshotQuery, describe, stateRead, serviceRoute, serviceRouteViaQuery, parked)
         answers.forEach { answer ->
             answer.status.assert().withFailMessage { answer.body.toString() }.isEqualTo(expectedStatus)
             val body = checkNotNull(answer.body)
@@ -96,7 +143,7 @@ class AuthorizationParityTest {
     }
 
     @Test
-    fun `an undeclared application denial code answers identically across commands, reads and service routes`() {
+    fun `an undeclared application denial code answers identically across commands, reads, routes and ops`() {
         assertSameProblem(
             denial = Authorization.Denied.of("Only clerks may access.", "shop.clerks-only"),
             expectedStatus = 422,
@@ -104,7 +151,7 @@ class AuthorizationParityTest {
     }
 
     @Test
-    fun `a context-declared application denial code answers identically across commands, reads and service routes`() {
+    fun `a context-declared application denial code answers identically across commands, reads, routes and ops`() {
         assertSameProblem(
             denial = Authorization.Denied.of("Only clerks may access.", CART_EMPTY),
             expectedStatus = 409,

@@ -149,6 +149,12 @@ class FrameworkErrorsTest {
             retry.assert().isEqualTo(RetryAdvice.NONE)
             retryAfter.assert().isNull()
         }
+        FrameworkErrors.problemOf("shop.clerks-only", "Only clerks.").apply {
+            status.assert().isEqualTo(FrameworkErrors.DOMAIN_REJECTION_STATUS)
+            retry.assert().isEqualTo(RetryAdvice.NONE)
+            retryAfter.assert().isNull()
+            message.assert().isEqualTo("Only clerks.")
+        }
     }
 
     @Test

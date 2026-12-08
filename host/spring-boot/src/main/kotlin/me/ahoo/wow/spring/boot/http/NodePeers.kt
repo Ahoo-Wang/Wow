@@ -24,6 +24,8 @@ import me.ahoo.wow.client.SilentPeers
 import me.ahoo.wow.client.UserCredential
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.client.WowClientOptions
+import me.ahoo.wow.http.problem.ErrorStatuses
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.admission.CommandGateway
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.contract.ContractDirectory
@@ -210,12 +212,31 @@ internal class NodePeers {
     @Bean
     @ConditionalOnMissingBean
     @InternalWowApi
-    fun wowCommandClient(gateway: ObjectProvider<CommandGateway>, peers: ObjectProvider<PeerClients>): CommandClient =
-        DeferredCommandClient { commandClientOf(gateway.getObject(), peers.getObject()) }
+    fun wowCommandClient(
+        gateway: ObjectProvider<CommandGateway>,
+        peers: ObjectProvider<PeerClients>,
+        manifest: ObjectProvider<Manifest>,
+        properties: WowProperties,
+    ): CommandClient = DeferredCommandClient {
+        commandClientOf(
+            gateway.getObject(),
+            peers.getObject(),
+            manifest.ifAvailable,
+            properties.http.errorStatuses(),
+        )
+    }
 
     private companion object {
-        private fun commandClientOf(gateway: CommandGateway, peers: PeerClients): CommandClient {
-            val local = InProcessCommandClient(gateway)
+        private fun commandClientOf(
+            gateway: CommandGateway,
+            peers: PeerClients,
+            manifest: Manifest?,
+            errorStatuses: Map<String, Int>,
+        ): CommandClient {
+            val statuses = manifest?.let { ErrorStatuses(it, errorStatuses) }
+            val local = InProcessCommandClient(gateway) { code, context ->
+                statuses?.status(code, context) ?: errorStatuses[code]
+            }
             return if (peers.contexts.isEmpty()) local else RoutedCommandClient(local, peers, gateway::aggregatesOf)
         }
     }

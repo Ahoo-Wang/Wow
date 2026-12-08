@@ -371,7 +371,7 @@ private class ParkedHandler(
     private suspend fun authorize(caller: Caller, command: String, ref: AggregateRef) {
         val authorization = authorizer.authorize(caller, actionOf(caller, command, ref))
         if (authorization is Authorization.Denied) {
-            throw ProblemException(statuses.problemOf(authorization.code, authorization.message))
+            throw ProblemException(statuses.problemOf(authorization.code, authorization.message, ref.type.context))
         }
     }
 
