@@ -89,7 +89,7 @@ span 以属性的形式带着上下文、聚合、租户、命令和订阅（`wo
 | `wow.subscription.stalled` | Gauge | 订阅在某个分区最早的一次尝试已运行的秒数，达到它的 stalled-after 及以上时才计 |
 | `wow.subscription.throttled.partitions` | Gauge | 订阅因背压限流的分区数 |
 | `wow.subscription.undecodable.messages` | Counter | 这个版本无法解码的主题消息 |
-| `wow.reservation.losses` | Counter | 待定预留过期后被另一个所有者占用、已提交事实丢失的唯一键 |
+| `wow.reservation.losses` | Counter | 被另一个所有者占用、已提交事实丢失的唯一键 |
 | `wow.timer.delay` | Timer | 定时器在到期时间之后延迟多久触发 |
 | `wow.query.duration` | Timer | 一个查询，从准入到结束 |
 | `wow.query.limit.current` | Gauge | 存储当前的并发查询上限 |

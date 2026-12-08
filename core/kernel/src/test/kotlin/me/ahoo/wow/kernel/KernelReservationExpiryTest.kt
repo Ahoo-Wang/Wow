@@ -367,6 +367,40 @@ class KernelReservationExpiryTest {
     }
 
     @Test
+    fun `every hold's request is voided before the key is taken, and a void that fails takes nothing`() = runTest {
+        crashing.crashing = false
+        listOf("r-a", "r-b").forEachIndexed { index, request ->
+            reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of(request, index + 1), TTL)
+                .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+        }
+        expire()
+        val expired = find("ahoo")
+
+        log.beforeVoid = { throw IOException("The log did not answer.") }
+        runCatching { register("u-2", "ahoo") }.exceptionOrNull().assert().isInstanceOf(IOException::class.java)
+        find("ahoo").assert().isEqualTo(expired)
+
+        register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        listOf("r-a", "r-b").forEach { request ->
+            log.findByRequestId(user("u-1"), request).assert().describedAs(request).isEqualTo(RequestLookup.Voided)
+        }
+    }
+
+    @Test
+    fun `a retry of a request under another id takes over its own earlier attempt's key, voiding nothing`() = runTest {
+        crashing.crashing = false
+        // The first attempt of a creation, under the id its admission aimed, reserved the key and crashed; the retry
+        // is aimed another id. Both meet at the request key, so one commits at most.
+        reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of("r-retried", 1), TTL)
+            .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+        expire()
+
+        register("u-2", "ahoo", request = "r-retried").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        find("ahoo").assert().isEqualTo(Reservation(SCOPE, "ahoo", user("u-2"), null, version = 1))
+        (log.findByRequestId(user("u-1"), "r-retried") as EventStreamRecord).ref.assert().isEqualTo(user("u-2"))
+    }
+
+    @Test
     fun `a holder's request id committed by another aggregate of the type does not keep the holder's key`() = runTest {
         crashing.crashing = false
         register("u-9", "ahoo", request = "r-shared").assert().isInstanceOf(CommandOutcome.Committed::class.java)

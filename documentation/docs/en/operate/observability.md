@@ -89,7 +89,7 @@ The spans carry the context, aggregate, tenant, command and subscription as attr
 | `wow.subscription.stalled` | Gauge | How long, in seconds, a subscription's oldest attempt in a partition has run, once that is its stalled-after or longer |
 | `wow.subscription.throttled.partitions` | Gauge | The partitions a subscription throttles on backpressure |
 | `wow.subscription.undecodable.messages` | Counter | Messages of a topic this version cannot decode |
-| `wow.reservation.losses` | Counter | Unique keys a committed fact lost to another owner after its pending reservation expired |
+| `wow.reservation.losses` | Counter | Unique keys a committed fact lost to another owner |
 | `wow.timer.delay` | Timer | How late a timer fires after its due time |
 | `wow.query.duration` | Timer | A query, from its admission to its end |
 | `wow.query.limit.current` | Gauge | A store's current bound on concurrent queries |

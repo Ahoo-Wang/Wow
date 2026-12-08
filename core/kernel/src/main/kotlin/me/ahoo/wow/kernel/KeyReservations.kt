@@ -44,9 +44,14 @@ import kotlin.time.Duration
  *
  * A key is taken over only once no hold's request can commit after it: each hold's request is voided first
  * ([EventLog.voidRequest]), and an append of it still in flight then meets the void and commits nothing (#8491). A
- * void that finds the request committed answers its stream instead, which is looked at as the lookup's. Holds are
- * looked up before they are voided, so a key renewed for its owner's committed fact leaves the owner's other attempts
- * free to commit.
+ * void that finds the request committed answers its stream instead, which is looked at as the lookup's. A hold of the
+ * taker's own request (a retry, under another aimed id, of a creation whose attempt crashed) is not voided: its
+ * attempts meet at the request key, so one commits at most, and a void would refuse the taker itself.
+ *
+ * Holds are looked up before any is voided, so a key the lookup finds its owner's committed fact holding voids none of
+ * the owner's attempts. A fact that commits, or a reservation its owner renews, only after the lookup can still leave
+ * an attempt of the owner voided while the key stays the owner's: its retry is answered as voided, and sent again
+ * under a new request id.
  */
 internal class KeyReservations(
     private val store: ReservationStore,
@@ -71,7 +76,15 @@ internal class KeyReservations(
                 is ReserveOutcome.Expired -> {
                     val expired = outcome.by
                     val committed = committedWith(expired, key, log::findByRequestId)
-                        ?: committedWith(expired, key, log::voidRequest)
+                        ?: committedWith(expired, key) { holder, requestId ->
+                            if (requestId == attempt.requestId && holder.type == owner.type &&
+                                holder.tenantId == owner.tenantId
+                            ) {
+                                null
+                            } else {
+                                log.voidRequest(holder, requestId)
+                            }
+                        }
                     if (committed == null) {
                         store.takeOver(scope, key.key, owner, attempt, ttl, expired)?.let { return it }
                     } else if (store.takeOver(scope, key.key, expired.owner, committed, ttl, expired) != null) {
