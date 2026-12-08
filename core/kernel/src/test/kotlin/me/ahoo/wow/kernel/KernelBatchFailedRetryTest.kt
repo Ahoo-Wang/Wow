@@ -26,7 +26,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
-import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
 import java.io.IOException
 
@@ -108,7 +108,7 @@ class KernelBatchFailedRetryTest {
         /** What an appendAll answers instead of appending (or throws); null appends. */
         var appending: ((List<Append>) -> List<AppendOutcome>)? = null
 
-        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? {
+        override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
             lookups++
             trail += "lookup $requestId"
             lookupFailure?.let { throw it }

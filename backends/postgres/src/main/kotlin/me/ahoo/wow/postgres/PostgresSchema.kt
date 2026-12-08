@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.postgres
 
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.StorageUnavailableException
 import java.sql.Connection
 import java.sql.SQLException
@@ -35,7 +36,8 @@ import kotlin.time.TimeSource
  * `CREATE INDEX` waits for the table's lock, which another node's `CREATE INDEX CONCURRENTLY` holds while it waits for
  * every open transaction, the first node's among them, and PostgreSQL ends one of them as a deadlock (`40P01`).
  */
-internal object PostgresSchema {
+@InternalWowApi
+object PostgresSchema {
     /** The SQLSTATE of a lock wait that ran past `lock_timeout`. */
     const val LOCK_NOT_AVAILABLE: String = "55P03"
 
@@ -49,12 +51,14 @@ internal object PostgresSchema {
     private val TABLE_LOCK_POLL = 50.milliseconds
 
     /** How long a schema statement waits for a lock, and how many times the step tries again. */
+    @InternalWowApi
     data class LockWait(val timeout: Duration, val attempts: Int, val backoff: Duration) {
         init {
             require(timeout.isPositive()) { "The lock wait is positive." }
             require(attempts >= 1) { "A schema step is tried at least once." }
         }
 
+        @InternalWowApi
         companion object {
             /** Five seconds a lock, five attempts with a backoff doubling from half a second: within a minute. */
             val DEFAULT: LockWait = LockWait(timeout = 5.seconds, attempts = 5, backoff = 500.milliseconds)
@@ -65,6 +69,7 @@ internal object PostgresSchema {
      * What a schema statement makes: a relation [name] (a table or an index) on [table], the table it locks; or, for an
      * additive column ([column]), that column of [table].
      */
+    @InternalWowApi
     data class Target(val name: String, val table: String, val column: String? = null)
 
     private val CREATE_TABLE =

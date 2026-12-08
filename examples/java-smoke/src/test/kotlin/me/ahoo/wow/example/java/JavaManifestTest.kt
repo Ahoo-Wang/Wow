@@ -47,11 +47,11 @@ class JavaManifestTest {
     fun `a Java record's reference should take null, and a primitive its creator takes should be required`() {
         // #7706: what Wow's JSON reads, a reference left out read as null, a primitive left out refused.
         val defs = fragment.path("\$defs")
-        val open = defs.path(OpenAccount::class.java.name)
+        val open = defs.path("smoke.account.OpenAccount")
         open.path("properties").path("owner").path("type").toList().map { it.asString() }.assert()
             .containsExactly("string", "null")
         open.has("required").assert().isFalse()
-        val deposit = defs.path(Deposit::class.java.name)
+        val deposit = defs.path("smoke.account.Deposit")
         deposit.path("properties").path("amount").path("type").asString().assert().isEqualTo("integer")
         deposit.path("required").toList().map { it.asString() }.assert().containsExactly("amount")
     }

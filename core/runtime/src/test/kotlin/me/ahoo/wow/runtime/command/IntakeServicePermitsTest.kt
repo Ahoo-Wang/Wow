@@ -32,6 +32,7 @@ import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -113,24 +114,31 @@ class IntakeServicePermitsTest {
                 aggregates = listOf(
                     AggregateManifest(
                         name = "item",
-                        state = StateManifest(Manifest.schemaRef(StockState::class.java.name)),
+                        state = StateManifest(Manifest.schemaRef("$STOCK.item")),
                         commands = listOf(
-                            CommandManifest("Reserve", schema = Manifest.schemaRef(Reserve::class.java.name), creation = Creation.ALLOWED),
+                            CommandManifest("Reserve", schema = Manifest.schemaRef("$STOCK.item.Reserve"), creation = Creation.ALLOWED),
                             CommandManifest(
                                 "AuditRestock",
-                                schema = Manifest.schemaRef(AuditRestock::class.java.name),
+                                schema = Manifest.schemaRef("$STOCK.item.AuditRestock"),
                                 creation = Creation.ALLOWED,
                                 internal = true,
                                 aliases = listOf("Refill"),
                             ),
                         ) + Lifecycle.COMMANDS.keys.map { SystemCommands.lifecycle(STOCK, "item", it) },
                         events = listOf(
-                            EventManifest("Reserved", schema = Manifest.schemaRef(Reserved::class.java.name)),
-                            EventManifest("Restocked", schema = Manifest.schemaRef(Restocked::class.java.name)),
+                            EventManifest("Reserved", schema = Manifest.schemaRef("$STOCK.item.Reserved")),
+                            EventManifest("Restocked", schema = Manifest.schemaRef("$STOCK.item.Restocked")),
                         ),
                     ),
                 ),
             ),
+        ),
+        defs = mapOf(
+            "$STOCK.item" to mapOf("type" to "object", CLASS_KEYWORD to StockState::class.java.name),
+            "$STOCK.item.Reserve" to mapOf("type" to "object", CLASS_KEYWORD to Reserve::class.java.name),
+            "$STOCK.item.AuditRestock" to mapOf("type" to "object", CLASS_KEYWORD to AuditRestock::class.java.name),
+            "$STOCK.item.Reserved" to mapOf("type" to "object", CLASS_KEYWORD to Reserved::class.java.name),
+            "$STOCK.item.Restocked" to mapOf("type" to "object", CLASS_KEYWORD to Restocked::class.java.name),
         ),
     )
 

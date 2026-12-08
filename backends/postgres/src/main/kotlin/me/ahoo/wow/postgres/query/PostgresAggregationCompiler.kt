@@ -90,6 +90,7 @@ internal class PostgresAggregationCompiler(
         }
 
         val where = ArrayList<String>()
+        layout.scope?.let { where += it }
         where += compiler.filter(query.filter)
         elementFilters.forEach { (alias, filter) ->
             where += "jsonb_typeof($alias.v) = 'object'"

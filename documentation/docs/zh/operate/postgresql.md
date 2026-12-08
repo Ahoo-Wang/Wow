@@ -37,7 +37,7 @@ spring:
 
 | 表 | 保存 |
 | --- | --- |
-| `wow_log__<context>__<aggregate>` | 一个聚合类型的日志：每条已提交的流一行，它的事实放在列里（版本、命令、请求、作用域、因果、操作人，访问属性为 `jsonb`，未盖章时为 `null`），以及它的事件 |
+| `wow_log__<context>__<aggregate>` | 一个聚合类型的日志：每条已提交的流一行（或每条请求的作废记录一行，见下文），它的事实放在列里（版本、命令、请求、作用域、因果、操作人，访问属性为 `jsonb`，未盖章时为 `null`），以及它的事件 |
 | `wow_log__<context>__partition` | 上下文日志的每个分区一行计数器 |
 | `wow_log_aggregate` | 每个上下文的日志有哪些聚合表 |
 | `wow_snapshot__<context>__<aggregate>` | 每个聚合一行：它最新的快照，状态和访问属性为 `jsonb`，直接在原处查询 |
@@ -50,6 +50,12 @@ spring:
 | `wow_format` | 每个结构的格式版本 |
 
 日志表的键是位置（`partition`、`sequence`）、版本（`tenant_id`、`aggregate_id`、`version`）和请求（`tenant_id`、`request_id`）：数据库本身就会拒绝同一版本或同一请求的第二次提交。
+
+**作废记录。** 一条命令的待定预留过期、键被另一个聚合接手时，Wow 会作废第一条命令的请求：写入一行只占住该请求键的记录，使这个请求仍在途中的追加永远无法提交。作废记录的分区为 `-1`，位置紧接该表上一条作废记录之后，流所具有的每一列都是 `NULL`：作废记录就是这一行本身，所以无论用什么方式复制表中的行，作废记录都会完整带过去。Wow 的尾随读、读取与查询都看不到它，它也永远不会被删除。直接在日志表上写的 SQL 会看到作废记录：用 `version IS NOT NULL` 把它们过滤掉。下面的语句统计它们：
+
+```sql
+SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
+```
 
 **在 `wow_snapshot_table` 的记录之下被删除的快照表**不会被重新建出：第一条错过它的语句或下一次启动会把它记为已删除，此后它不再对外服务，直到提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`），那会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。
 

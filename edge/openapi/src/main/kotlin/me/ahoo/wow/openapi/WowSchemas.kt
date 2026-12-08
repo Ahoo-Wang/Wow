@@ -63,7 +63,6 @@ internal object WowSchemas {
     private const val ERROR_INFO = "wow.ErrorInfo"
     private const val VIOLATION = "wow.Violation"
     private const val TRANSFORMED_FROM = "wow.TransformedFrom"
-    private const val SCOPE = "wow.Scope"
     private const val OPERATOR = "wow.Operator"
     private const val COMMIT_VIEW = "wow.CommitView"
     private const val COMMITTED_EVENT = "wow.CommittedEvent"
@@ -199,7 +198,6 @@ internal object WowSchemas {
 
     /** The state reads, and what the framework's endpoints answer. */
     private fun readSchemas(): Map<String, Any?> = linkedMapOf(
-        SCOPE to objectSchema(mapOf("ownerId" to NULLABLE_STRING, "spaceId" to NULLABLE_STRING)),
         OPERATOR to objectSchema(
             mapOf("id" to STRING, "tenantId" to STRING, "actedElsewhere" to BOOLEAN),
             listOf("id", "tenantId"),
@@ -407,21 +405,30 @@ internal object WowSchemas {
             "`requestId`, `traceId` or `errors`.",
     )
 
-    private fun commitView(): Map<String, Any?> = objectSchema(
-        linkedMapOf(
-            "version" to INTEGER,
-            "commitTime" to INTEGER,
-            "commandId" to STRING,
-            "requestId" to STRING,
-            "commandType" to STRING,
-            "events" to array(schemaRef(COMMITTED_EVENT)),
-            "scope" to schemaRef(SCOPE),
+    private fun commitView(): Map<String, Any?> = schemaRef(EVENT_STREAM) + obj(
+        "properties" to linkedMapOf(
+            "access" to access(emptyList(), stream = true),
             "deleted" to BOOLEAN,
-            "access" to ACCESS,
             "state" to obj("description" to "The aggregate's state after the commit."),
-            "operator" to nullable(schemaRef(OPERATOR)),
         ),
-        listOf("version", "commitTime", "commandId", "requestId", "commandType", "events", "scope", "deleted", "state"),
+        "required" to listOf(
+            "aggregateId",
+            "tenantId",
+            "version",
+            "commitTime",
+            "commandId",
+            "requestId",
+            "commandType",
+            "ownerId",
+            "spaceId",
+            "operator",
+            "access",
+            "events",
+            "deleted",
+            "state",
+        ),
+        "description" to "One commit of a state trace: the event stream record, with its access attributes as of " +
+            "that commit, plus the aggregate's deleted mark and state after it.",
     )
 
     private fun snapshotRecord(): Map<String, Any?> = objectSchema(

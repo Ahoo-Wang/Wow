@@ -24,6 +24,8 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -33,7 +35,7 @@ import kotlin.time.TimeSource
  * Unique-key violation classification on the PostgreSQL event log (#7533): a log table whose version or request unique
  * key was renamed, or created as a standalone unique index (including with columns in another order), is classified by
  * its index columns on `23505` just like `PostgresKeys.check` validates it, while default Wow names incur no catalog
- * query and unrelated unique indexes stay [AppendOutcome.Unknown].
+ * query and unrelated unique indexes stay [AppendOutcome.Unknown]. A void (#8491) arbitrates on such a key too.
  */
 class PostgresLogUniqueKeyTest : PostgresLogFixtures() {
     private val dataSource = PostgresFixture.dataSource
@@ -69,6 +71,8 @@ class PostgresLogUniqueKeyTest : PostgresLogFixtures() {
         log.append(stream("o-1", 2, requestId = "req-1", aggregate = order))
             .assert().isInstanceOf(AppendOutcome.AlreadyCommitted::class.java)
         counted.since(beforeSecondConflict).count { "pg_index" in it }.assert().isZero()
+
+        log.assertVoidsMeet(order)
     }
 
     @Test
@@ -232,6 +236,21 @@ class PostgresLogUniqueKeyTest : PostgresLogFixtures() {
         }
         outcomes[0].assert().isEqualTo(AppendOutcome.Conflict(1))
         outcomes[1].assert().isInstanceOf(AppendOutcome.Committed::class.java)
+
+        log.assertVoidsMeet(order)
+    }
+
+    /**
+     * A void arbitrates on the request key's columns, whatever its name or column order: it answers the stream that
+     * holds the key, holds a fresh request's key, and refuses that request's append.
+     */
+    private suspend fun PostgresEventLog.assertVoidsMeet(order: AggregateType) {
+        val held = stream("o-1", 1, requestId = "req-1", aggregate = order)
+        (voidRequest(held.ref, "req-1") as EventStreamRecord).version.assert().isEqualTo(1)
+        val voided = stream("o-void", 1, requestId = "req-void", aggregate = order)
+        voidRequest(voided.ref, "req-void").assert().isEqualTo(RequestLookup.Voided)
+        voidRequest(voided.ref, "req-void").assert().isEqualTo(RequestLookup.Voided)
+        append(voided).assert().isEqualTo(AppendOutcome.Voided)
     }
 
     @Test

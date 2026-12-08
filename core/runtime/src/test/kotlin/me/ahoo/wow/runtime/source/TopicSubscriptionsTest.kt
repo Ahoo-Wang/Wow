@@ -26,9 +26,9 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.transport.EnvelopeCodec
-import me.ahoo.wow.spi.transport.TopicMessage
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Instant
@@ -194,9 +194,11 @@ class TopicSubscriptionsTest : TopicSubscriptionsFixtures() {
         eventually { growing.ownership?.owned == (0 until PARTITIONS).toSet() }
         flaky.failures.get().assert().isEqualTo(3)
         growing.joinState.assert().isEqualTo(TopicSubscriptions.JoinState.READING)
-        val record = EnvelopeCodec.message(orderRecord("o-3", 1))
-        topics.send(topic, TopicMessage.of(record.key, record.value, record.headers, PARTITIONS - 1))
-        eventually { handled.versionsOf("o-3") == listOf(1) }
+        // An order whose log partition, among the grown topic's, is the last, added one.
+        val added = generateSequence(0) { it + 1 }.map { "a-$it" }
+            .first { Partitioner.partitionOf(order(it), PARTITIONS) == PARTITIONS - 1 }
+        topics.send(topic, EnvelopeCodec.placed(orderRecord(added, 1), PARTITIONS))
+        eventually { handled.versionsOf(added) == listOf(1) }
     }
 
     private fun topicSubscriptions(

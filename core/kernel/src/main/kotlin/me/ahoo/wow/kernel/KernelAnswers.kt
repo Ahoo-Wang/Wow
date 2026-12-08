@@ -15,6 +15,7 @@ package me.ahoo.wow.kernel
 
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.lifecycle.Lifecycle
@@ -174,3 +175,15 @@ internal fun settled(existing: EventStreamRecord, commandType: CommandType): Com
     }
 
 internal fun rejected(code: String, message: String) = CommandOutcome.Rejected(Rejection(code, message))
+
+/** The answer to [command] when its request was voided: no attempt of it commits, so it is sent under a new id. */
+internal fun voided(command: Command<*>) = rejected(
+    FrameworkCodes.COMMAND_REQUEST_VOIDED,
+    voidedMessage(command.requestId)
+)
+
+/** The text of [FrameworkCodes.COMMAND_REQUEST_VOIDED] for [requestId]: the kernel and admission answer a voided request alike. */
+@InternalWowApi
+fun voidedMessage(requestId: String): String =
+    "Request $requestId was voided: its key reservation expired before it committed. " +
+        "Send the command again under a new request id."

@@ -14,13 +14,13 @@
 package me.ahoo.wow.manifest.tools
 
 /**
- * The grammar of a key of `$defs`, as Guide › The Manifest and Compatibility gives it: a type's binary name
- * (`a.b.Outer$Inner`, a system command's body keyed by its name, `wow.lifecycle.TransferOwner`), and a parameterized
- * type's arguments' keys in parentheses, joined by commas, an argument nullable where it is used followed by `?`
- * (`a.b.Box(java.lang.String?)`). Nothing else: no mark of a nullable variant of a type (#7293).
+ * The grammar of a key of `$defs`, as Guide › The Manifest and Compatibility gives it: a neutral model name
+ * (`shop.cart`, `shop.cart.AddItem`, `view-store.view`, `wow.lifecycle.TransferOwner`), and a parameterized type's
+ * arguments' keys in parentheses, joined by commas, an argument nullable where it is used followed by `?`
+ * (`shop.cart.Page(shop.cart.Item?)`). Nothing else: no mark of a nullable variant of a type (#7293, #8552).
  */
 object DefsKeys {
-    private val NAME = Regex("[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*")
+    private val NAME = Regex("[A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z_][A-Za-z0-9_-]*)*")
 
     /** Whether [key] is a key of the grammar. */
     fun isKey(key: String): Boolean = keyEnd(key, 0) == key.length

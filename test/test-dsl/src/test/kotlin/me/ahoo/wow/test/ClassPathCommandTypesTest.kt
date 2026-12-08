@@ -117,16 +117,23 @@ class ClassPathCommandTypesTest {
                             mapOf(
                                 "commands" to listOf(
                                     mapOf("idProperty" to "id"),
-                                    mapOf("schema" to "#/\$defs/A"),
-                                    mapOf("schema" to "#/\$defs/B", "idProperty" to "bId"),
+                                    mapOf("schema" to "#/\$defs/shop.order.A"),
+                                    mapOf("schema" to "#/\$defs/shop.order.B", "idProperty" to "bId"),
                                 ),
                             ),
                         ),
                     ),
                 ),
+                "\$defs" to mapOf(
+                    "shop.order.A" to mapOf("type" to "object", "x-wow-class" to "sample.A"),
+                    "shop.order.B" to mapOf("type" to "object", "x-wow-class" to "sample.B"),
+                ),
             ),
-        ).assert().isEqualTo(mapOf("#/\$defs/B" to "bId"))
-        // A command without a schema or a name, a mounted one and a system one name no type.
+        ).assert().isEqualTo(mapOf("sample.B" to "bId"))
+    }
+
+    @Test
+    fun `typesOf should ignore commands without name or schema, mounted, and system`() {
         ClassPathCommandTypes.typesOf(
             mapOf(
                 "contexts" to listOf(
@@ -139,17 +146,23 @@ class ClassPathCommandTypesTest {
                                 "name" to "order",
                                 "commands" to listOf(
                                     mapOf("name" to "X"),
-                                    mapOf("schema" to "#/\$defs/Y"),
-                                    mapOf("name" to "M", "schema" to "#/\$defs/M", "mounted" to true),
-                                    mapOf("name" to "S", "schema" to "#/\$defs/S", "system" to true),
-                                    mapOf("name" to "Z", "schema" to "#/\$defs/Z"),
+                                    mapOf("schema" to "#/\$defs/shop.order.Y"),
+                                    mapOf("name" to "M", "schema" to "#/\$defs/shop.order.M", "mounted" to true),
+                                    mapOf("name" to "S", "schema" to "#/\$defs/shop.order.S", "system" to true),
+                                    mapOf("name" to "Z", "schema" to "#/\$defs/shop.order.Z"),
                                 ),
                             ),
                         ),
                     ),
                 ),
+                "\$defs" to mapOf(
+                    "shop.order.Y" to mapOf("type" to "object", "x-wow-class" to "sample.Y"),
+                    "shop.order.M" to mapOf("type" to "object", "x-wow-class" to "sample.M"),
+                    "shop.order.S" to mapOf("type" to "object", "x-wow-class" to "sample.S"),
+                    "shop.order.Z" to mapOf("type" to "object", "x-wow-class" to "sample.Z"),
+                ),
             ),
-        ).assert().containsExactly(Triple("#/\$defs/Z", "shop.order", "shop.order.Z"))
+        ).assert().containsExactly(Triple("sample.Z", "shop.order", "shop.order.Z"))
     }
 
     class Stock(val id: String)

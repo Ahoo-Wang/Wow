@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.EventCodec
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.ContractException
 import me.ahoo.wow.manifest.EventManifest
@@ -84,7 +85,11 @@ class PeerEventNamesTest {
 
     @Test
     fun `events built from contexts directly should refuse the same, as those of the contracts are`() {
-        assertThrows<IllegalArgumentException> { PeerEvents(listOf(claimed)) }.message.assert()
+        assertThrows<IllegalArgumentException> {
+            PeerEvents(
+                listOf(Manifest(contexts = listOf(claimed)))
+            )
+        }.message.assert()
             .isEqualTo(problems.joinToString("; "))
     }
 
@@ -130,17 +135,21 @@ class PeerEventNamesTest {
                     aggregates = listOf(
                         AggregateManifest(
                             "payment",
-                            state = StateManifest(Manifest.schemaRef("sample.PaymentState")),
+                            state = StateManifest(Manifest.schemaRef("payment.payment")),
                             events = listOf(
                                 EventManifest(
                                     name = "Paid",
                                     aliases = listOf("Settled", "billing.charge.Charged"),
-                                    schema = Manifest.schemaRef(Paid::class.java.name),
+                                    schema = Manifest.schemaRef("payment.payment.Paid"),
                                 ),
                             ),
                         ),
                     ),
                 ),
+            ),
+            defs = mapOf(
+                "payment.payment" to mapOf("type" to "object", CLASS_KEYWORD to "sample.PaymentState"),
+                "payment.payment.Paid" to mapOf("type" to "object", CLASS_KEYWORD to Paid::class.java.name),
             ),
         )
         File(root, PeerContracts.RESOURCE).apply { parentFile.mkdirs() }

@@ -158,6 +158,8 @@ internal object PostgresEventQueryLayout {
         edgeTieBreakers = listOf("aggregate_id", "tenant_id", "version"),
         tenant = EventStreamFields.TENANT_ID,
         record = ::record,
+        // A void ([me.ahoo.wow.spi.log.EventLog.voidRequest]) holds a request key in the table and is no stream.
+        scope = "version IS NOT NULL",
     )
 
     private fun Projection.keepsEvents(): Boolean = if (include.isEmpty()) {

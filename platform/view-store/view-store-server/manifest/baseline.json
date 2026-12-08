@@ -12,7 +12,7 @@
       "name" : "dataset_wording",
       "description" : "A tenant's wording over one dataset in one application",
       "state" : {
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.domain.wording.DatasetWordingState",
+        "schema" : "#/$defs/view-store.dataset_wording",
         "fingerprint" : "1abd5abba062140c"
       },
       "snapshot" : {
@@ -21,7 +21,7 @@
       "commands" : [ {
         "name" : "ClearDatasetWording",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.wording.ClearDatasetWording",
+        "schema" : "#/$defs/view-store.dataset_wording.ClearDatasetWording",
         "creation" : "none",
         "produces" : [ "DatasetWordingCleared" ],
         "routes" : [ {
@@ -35,7 +35,7 @@
       }, {
         "name" : "SetDatasetWording",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.wording.SetDatasetWording",
+        "schema" : "#/$defs/view-store.dataset_wording.SetDatasetWording",
         "creation" : "allowed",
         "produces" : [ "DatasetWordingSet" ],
         "routes" : [ {
@@ -61,13 +61,13 @@
         "name" : "DatasetWordingCleared",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.wording.DatasetWordingCleared",
+        "schema" : "#/$defs/view-store.dataset_wording.DatasetWordingCleared",
         "description" : "A dataset's wording was cleared"
       }, {
         "name" : "DatasetWordingSet",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.wording.DatasetWordingSet",
+        "schema" : "#/$defs/view-store.dataset_wording.DatasetWordingSet",
         "description" : "A dataset's wording was set"
       } ],
       "queries" : [ {
@@ -98,7 +98,7 @@
       "name" : "view",
       "description" : "A saved view of the view engine: a record view, an analysis view or a dashboard",
       "state" : {
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.domain.view.ViewState",
+        "schema" : "#/$defs/view-store.view",
         "fingerprint" : "2c9c6bb78603b672"
       },
       "snapshot" : {
@@ -107,7 +107,7 @@
       "commands" : [ {
         "name" : "ClaimView",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.view.ClaimView",
+        "schema" : "#/$defs/view-store.view.ClaimView",
         "creation" : "none",
         "produces" : [ "ViewClaimed" ],
         "routes" : [ {
@@ -118,7 +118,7 @@
       }, {
         "name" : "CreateView",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.view.CreateView",
+        "schema" : "#/$defs/view-store.view.CreateView",
         "creation" : "required",
         "produces" : [ "ViewCreated" ],
         "routes" : [ {
@@ -132,7 +132,7 @@
       }, {
         "name" : "RenameView",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.view.RenameView",
+        "schema" : "#/$defs/view-store.view.RenameView",
         "creation" : "none",
         "produces" : [ "ViewRenamed" ],
         "routes" : [ {
@@ -143,7 +143,7 @@
       }, {
         "name" : "SaveView",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.view.SaveView",
+        "schema" : "#/$defs/view-store.view.SaveView",
         "creation" : "none",
         "produces" : [ "ViewSaved" ],
         "routes" : [ {
@@ -154,7 +154,7 @@
       }, {
         "name" : "ShareView",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.view.ShareView",
+        "schema" : "#/$defs/view-store.view.ShareView",
         "creation" : "none",
         "produces" : [ "ViewShared" ],
         "routes" : [ {
@@ -197,37 +197,37 @@
         "name" : "ViewAudienceChanged",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.view.ViewAudienceChanged",
+        "schema" : "#/$defs/view-store.view.ViewAudienceChanged",
         "description" : "A 9.x view moved to another audience; history only, never produced"
       }, {
         "name" : "ViewClaimed",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.view.ViewClaimed",
+        "schema" : "#/$defs/view-store.view.ViewClaimed",
         "description" : "A shared view was made personal to toOwnerId, who becomes its owner"
       }, {
         "name" : "ViewCreated",
         "aliases" : [ ],
         "revision" : 2,
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.view.ViewCreated",
+        "schema" : "#/$defs/view-store.view.ViewCreated",
         "description" : "A view was saved"
       }, {
         "name" : "ViewRenamed",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.view.ViewRenamed",
+        "schema" : "#/$defs/view-store.view.ViewRenamed",
         "description" : "A view was renamed"
       }, {
         "name" : "ViewSaved",
         "aliases" : [ ],
         "revision" : 2,
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.view.ViewSaved",
+        "schema" : "#/$defs/view-store.view.ViewSaved",
         "description" : "A view's config was overwritten"
       }, {
         "name" : "ViewShared",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.view.ViewShared",
+        "schema" : "#/$defs/view-store.view.ViewShared",
         "description" : "A view was made shared; its owner becomes (shared)"
       } ],
       "queries" : [ {
@@ -257,7 +257,7 @@
       "name" : "view_preferences",
       "description" : "One owner's view preferences for one definition in one application",
       "state" : {
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.domain.preferences.ViewPreferencesState",
+        "schema" : "#/$defs/view-store.view_preferences",
         "fingerprint" : "0b644bb159eb5311"
       },
       "snapshot" : {
@@ -266,7 +266,7 @@
       "commands" : [ {
         "name" : "SetViewPreferences",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.preferences.SetViewPreferences",
+        "schema" : "#/$defs/view-store.view_preferences.SetViewPreferences",
         "creation" : "allowed",
         "produces" : [ "ViewPreferencesSet" ],
         "routes" : [ {
@@ -292,7 +292,7 @@
         "name" : "ViewPreferencesSet",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.viewstore.api.preferences.ViewPreferencesSet",
+        "schema" : "#/$defs/view-store.view_preferences.ViewPreferencesSet",
         "description" : "A definition's view preferences were set"
       } ],
       "queries" : [ {
@@ -389,7 +389,7 @@
         "required" : false
       } ],
       "response" : {
-        "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.SystemViewList"
+        "$ref" : "#/$defs/view-store.SystemViewList"
       },
       "errors" : [ "view-store.app-required" ],
       "description" : "The system views of the caller's tenant and application, of definitionId when it is given and not blank."
@@ -408,7 +408,7 @@
         "required" : true
       } ],
       "response" : {
-        "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewEntry"
+        "$ref" : "#/$defs/view-store.ViewEntry"
       },
       "errors" : [ "view-store.app-required", "view-store.not-found" ],
       "description" : "The view id as the caller reads it: its own personal view, else a shared view of its tenant, else a system view of its tenant and application; `view-store.not-found` when none is."
@@ -478,6 +478,10 @@
     "code" : "wow.command.request-id-reused",
     "status" : 409,
     "description" : "The request id was used by another command."
+  }, {
+    "code" : "wow.command.request-voided",
+    "status" : 409,
+    "description" : "The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id."
   }, {
     "code" : "wow.command.contended",
     "status" : 409,
@@ -636,18 +640,7 @@
     "retryAfter" : 1
   } ],
   "$defs" : {
-    "me.ahoo.wow.api.lifecycle.TransferOwner" : {
-      "type" : "object",
-      "properties" : {
-        "ownerId" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "ownerId" ],
-      "description" : "Gives the aggregate to the owner ownerId.",
-      "x-wow-class" : "me.ahoo.wow.api.lifecycle.TransferOwner"
-    },
-    "me.ahoo.wow.viewstore.api.SystemViewList" : {
+    "view-store.SystemViewList" : {
       "type" : "object",
       "properties" : {
         "views" : {
@@ -665,16 +658,16 @@
                 "type" : "string"
               },
               "kind" : {
-                "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewKind"
+                "$ref" : "#/$defs/view-store.ViewKind"
               },
               "revision" : {
                 "type" : "string"
               },
               "scope" : {
-                "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewAudience"
+                "$ref" : "#/$defs/view-store.ViewAudience"
               },
               "source" : {
-                "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.SystemViewSource"
+                "$ref" : "#/$defs/view-store.SystemViewSource"
               },
               "title" : {
                 "type" : "string"
@@ -692,17 +685,17 @@
       "required" : [ "views" ],
       "x-wow-class" : "me.ahoo.wow.viewstore.api.SystemViewList"
     },
-    "me.ahoo.wow.viewstore.api.SystemViewSource" : {
+    "view-store.SystemViewSource" : {
       "type" : "string",
       "enum" : [ "configured", "stored" ],
       "x-wow-class" : "me.ahoo.wow.viewstore.api.SystemViewSource"
     },
-    "me.ahoo.wow.viewstore.api.ViewAudience" : {
+    "view-store.ViewAudience" : {
       "type" : "string",
       "enum" : [ "personal", "shared", "system" ],
       "x-wow-class" : "me.ahoo.wow.viewstore.api.ViewAudience"
     },
-    "me.ahoo.wow.viewstore.api.ViewEntry" : {
+    "view-store.ViewEntry" : {
       "type" : "object",
       "properties" : {
         "config" : {
@@ -715,19 +708,19 @@
           "type" : "string"
         },
         "kind" : {
-          "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewKind"
+          "$ref" : "#/$defs/view-store.ViewKind"
         },
         "revision" : {
           "type" : "string"
         },
         "scope" : {
-          "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewAudience"
+          "$ref" : "#/$defs/view-store.ViewAudience"
         },
         "source" : {
           "anyOf" : [ {
             "type" : "null"
           }, {
-            "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.SystemViewSource"
+            "$ref" : "#/$defs/view-store.SystemViewSource"
           } ]
         },
         "title" : {
@@ -741,12 +734,283 @@
       "required" : [ "config", "definitionId", "id", "kind", "revision", "scope", "title" ],
       "x-wow-class" : "me.ahoo.wow.viewstore.api.ViewEntry"
     },
-    "me.ahoo.wow.viewstore.api.ViewKind" : {
+    "view-store.ViewKind" : {
       "type" : "string",
       "enum" : [ "record", "analysis", "dashboard" ],
       "x-wow-class" : "me.ahoo.wow.viewstore.api.ViewKind"
     },
-    "me.ahoo.wow.viewstore.api.preferences.SetViewPreferences" : {
+    "view-store.dataset_wording" : {
+      "type" : "object",
+      "properties" : {
+        "appId" : {
+          "type" : "string"
+        },
+        "dataset" : {
+          "type" : "string"
+        },
+        "fields" : {
+          "type" : [ "object", "null" ]
+        },
+        "isEmpty" : {
+          "type" : "boolean",
+          "readOnly" : true
+        },
+        "recordNoun" : {
+          "type" : [ "string", "null" ]
+        },
+        "title" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "appId", "dataset", "isEmpty" ],
+      "x-wow-class" : "me.ahoo.wow.viewstore.domain.wording.DatasetWordingState"
+    },
+    "view-store.dataset_wording.ClearDatasetWording" : {
+      "type" : "object",
+      "properties" : {
+        "dataset" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "dataset" ],
+      "title" : "Clear the wording of a dataset",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.wording.ClearDatasetWording"
+    },
+    "view-store.dataset_wording.DatasetWordingCleared" : {
+      "type" : "object",
+      "title" : "A dataset's wording was cleared",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.wording.DatasetWordingCleared"
+    },
+    "view-store.dataset_wording.DatasetWordingSet" : {
+      "type" : "object",
+      "properties" : {
+        "appId" : {
+          "type" : "string"
+        },
+        "dataset" : {
+          "type" : "string"
+        },
+        "fields" : {
+          "type" : [ "object", "null" ]
+        },
+        "recordNoun" : {
+          "type" : [ "string", "null" ]
+        },
+        "title" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "appId", "dataset" ],
+      "title" : "A dataset's wording was set",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.wording.DatasetWordingSet"
+    },
+    "view-store.dataset_wording.SetDatasetWording" : {
+      "type" : "object",
+      "properties" : {
+        "dataset" : {
+          "type" : "string"
+        },
+        "fields" : {
+          "type" : [ "object", "null" ]
+        },
+        "recordNoun" : {
+          "type" : [ "string", "null" ]
+        },
+        "title" : {
+          "type" : [ "string", "null" ]
+        }
+      },
+      "required" : [ "dataset" ],
+      "title" : "Set the wording of a dataset",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.wording.SetDatasetWording"
+    },
+    "view-store.view" : {
+      "type" : "object",
+      "properties" : {
+        "appId" : {
+          "type" : "string"
+        },
+        "audience" : {
+          "$ref" : "#/$defs/view-store.ViewAudience"
+        },
+        "config" : {
+          "type" : "object"
+        },
+        "definitionId" : {
+          "type" : "string"
+        },
+        "kind" : {
+          "$ref" : "#/$defs/view-store.ViewKind"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "appId", "audience", "config", "definitionId", "kind", "title" ],
+      "x-wow-class" : "me.ahoo.wow.viewstore.domain.view.ViewState"
+    },
+    "view-store.view.ClaimView" : {
+      "type" : "object",
+      "title" : "Make a shared view personal",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ClaimView"
+    },
+    "view-store.view.CreateView" : {
+      "type" : "object",
+      "properties" : {
+        "config" : {
+          "type" : "object"
+        },
+        "definitionId" : {
+          "type" : "string"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "config", "definitionId", "title" ],
+      "title" : "Create a view",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.CreateView"
+    },
+    "view-store.view.RenameView" : {
+      "type" : "object",
+      "properties" : {
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "title" ],
+      "title" : "Rename a view",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.RenameView"
+    },
+    "view-store.view.SaveView" : {
+      "type" : "object",
+      "properties" : {
+        "config" : {
+          "type" : "object"
+        }
+      },
+      "required" : [ "config" ],
+      "title" : "Save a view's config",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.SaveView"
+    },
+    "view-store.view.ShareView" : {
+      "type" : "object",
+      "title" : "Make a view shared",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ShareView"
+    },
+    "view-store.view.ViewAudienceChanged" : {
+      "type" : "object",
+      "properties" : {
+        "audience" : {
+          "$ref" : "#/$defs/view-store.ViewAudience"
+        },
+        "toOwnerId" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "audience", "toOwnerId" ],
+      "title" : "A 9.x view moved to another audience; history only, never produced",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ViewAudienceChanged"
+    },
+    "view-store.view.ViewClaimed" : {
+      "type" : "object",
+      "properties" : {
+        "toOwnerId" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "toOwnerId" ],
+      "title" : "A shared view was made personal to toOwnerId, who becomes its owner",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ViewClaimed"
+    },
+    "view-store.view.ViewCreated" : {
+      "type" : "object",
+      "properties" : {
+        "appId" : {
+          "type" : "string"
+        },
+        "audience" : {
+          "$ref" : "#/$defs/view-store.ViewAudience"
+        },
+        "config" : {
+          "type" : "object"
+        },
+        "definitionId" : {
+          "type" : "string"
+        },
+        "kind" : {
+          "$ref" : "#/$defs/view-store.ViewKind"
+        },
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "appId", "audience", "config", "definitionId", "kind", "title" ],
+      "title" : "A view was saved",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ViewCreated"
+    },
+    "view-store.view.ViewRenamed" : {
+      "type" : "object",
+      "properties" : {
+        "title" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "title" ],
+      "title" : "A view was renamed",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ViewRenamed"
+    },
+    "view-store.view.ViewSaved" : {
+      "type" : "object",
+      "properties" : {
+        "config" : {
+          "type" : "object"
+        },
+        "kind" : {
+          "$ref" : "#/$defs/view-store.ViewKind"
+        }
+      },
+      "required" : [ "config", "kind" ],
+      "title" : "A view's config was overwritten",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ViewSaved"
+    },
+    "view-store.view.ViewShared" : {
+      "type" : "object",
+      "title" : "A view was made shared; its owner becomes (shared)",
+      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ViewShared"
+    },
+    "view-store.view_preferences" : {
+      "type" : "object",
+      "properties" : {
+        "appId" : {
+          "type" : "string"
+        },
+        "autoRun" : {
+          "type" : [ "boolean", "null" ]
+        },
+        "defaultInstanceId" : {
+          "type" : [ "string", "null" ]
+        },
+        "definitionId" : {
+          "type" : "string"
+        },
+        "lastTabs" : {
+          "type" : [ "object", "null" ],
+          "additionalProperties" : {
+            "type" : "string"
+          }
+        },
+        "order" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          }
+        }
+      },
+      "required" : [ "appId", "definitionId", "order" ],
+      "x-wow-class" : "me.ahoo.wow.viewstore.domain.preferences.ViewPreferencesState"
+    },
+    "view-store.view_preferences.SetViewPreferences" : {
       "type" : "object",
       "properties" : {
         "autoRun" : {
@@ -775,7 +1039,7 @@
       "title" : "Set the view preferences of a definition",
       "x-wow-class" : "me.ahoo.wow.viewstore.api.preferences.SetViewPreferences"
     },
-    "me.ahoo.wow.viewstore.api.preferences.ViewPreferencesSet" : {
+    "view-store.view_preferences.ViewPreferencesSet" : {
       "type" : "object",
       "properties" : {
         "appId" : {
@@ -807,284 +1071,21 @@
       "title" : "A definition's view preferences were set",
       "x-wow-class" : "me.ahoo.wow.viewstore.api.preferences.ViewPreferencesSet"
     },
-    "me.ahoo.wow.viewstore.api.view.ClaimView" : {
-      "type" : "object",
-      "title" : "Make a shared view personal",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ClaimView"
-    },
-    "me.ahoo.wow.viewstore.api.view.CreateView" : {
-      "type" : "object",
-      "properties" : {
-        "config" : {
-          "type" : "object"
-        },
-        "definitionId" : {
-          "type" : "string"
-        },
-        "title" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "config", "definitionId", "title" ],
-      "title" : "Create a view",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.CreateView"
-    },
-    "me.ahoo.wow.viewstore.api.view.RenameView" : {
-      "type" : "object",
-      "properties" : {
-        "title" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "title" ],
-      "title" : "Rename a view",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.RenameView"
-    },
-    "me.ahoo.wow.viewstore.api.view.SaveView" : {
-      "type" : "object",
-      "properties" : {
-        "config" : {
-          "type" : "object"
-        }
-      },
-      "required" : [ "config" ],
-      "title" : "Save a view's config",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.SaveView"
-    },
-    "me.ahoo.wow.viewstore.api.view.ShareView" : {
-      "type" : "object",
-      "title" : "Make a view shared",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ShareView"
-    },
-    "me.ahoo.wow.viewstore.api.view.ViewAudienceChanged" : {
-      "type" : "object",
-      "properties" : {
-        "audience" : {
-          "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewAudience"
-        },
-        "toOwnerId" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "audience", "toOwnerId" ],
-      "title" : "A 9.x view moved to another audience; history only, never produced",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ViewAudienceChanged"
-    },
-    "me.ahoo.wow.viewstore.api.view.ViewClaimed" : {
-      "type" : "object",
-      "properties" : {
-        "toOwnerId" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "toOwnerId" ],
-      "title" : "A shared view was made personal to toOwnerId, who becomes its owner",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ViewClaimed"
-    },
-    "me.ahoo.wow.viewstore.api.view.ViewCreated" : {
-      "type" : "object",
-      "properties" : {
-        "appId" : {
-          "type" : "string"
-        },
-        "audience" : {
-          "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewAudience"
-        },
-        "config" : {
-          "type" : "object"
-        },
-        "definitionId" : {
-          "type" : "string"
-        },
-        "kind" : {
-          "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewKind"
-        },
-        "title" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "appId", "audience", "config", "definitionId", "kind", "title" ],
-      "title" : "A view was saved",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ViewCreated"
-    },
-    "me.ahoo.wow.viewstore.api.view.ViewRenamed" : {
-      "type" : "object",
-      "properties" : {
-        "title" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "title" ],
-      "title" : "A view was renamed",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ViewRenamed"
-    },
-    "me.ahoo.wow.viewstore.api.view.ViewSaved" : {
-      "type" : "object",
-      "properties" : {
-        "config" : {
-          "type" : "object"
-        },
-        "kind" : {
-          "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewKind"
-        }
-      },
-      "required" : [ "config", "kind" ],
-      "title" : "A view's config was overwritten",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ViewSaved"
-    },
-    "me.ahoo.wow.viewstore.api.view.ViewShared" : {
-      "type" : "object",
-      "title" : "A view was made shared; its owner becomes (shared)",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.view.ViewShared"
-    },
-    "me.ahoo.wow.viewstore.api.wording.ClearDatasetWording" : {
-      "type" : "object",
-      "properties" : {
-        "dataset" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "dataset" ],
-      "title" : "Clear the wording of a dataset",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.wording.ClearDatasetWording"
-    },
-    "me.ahoo.wow.viewstore.api.wording.DatasetWordingCleared" : {
-      "type" : "object",
-      "title" : "A dataset's wording was cleared",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.wording.DatasetWordingCleared"
-    },
-    "me.ahoo.wow.viewstore.api.wording.DatasetWordingSet" : {
-      "type" : "object",
-      "properties" : {
-        "appId" : {
-          "type" : "string"
-        },
-        "dataset" : {
-          "type" : "string"
-        },
-        "fields" : {
-          "type" : [ "object", "null" ]
-        },
-        "recordNoun" : {
-          "type" : [ "string", "null" ]
-        },
-        "title" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "required" : [ "appId", "dataset" ],
-      "title" : "A dataset's wording was set",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.wording.DatasetWordingSet"
-    },
-    "me.ahoo.wow.viewstore.api.wording.SetDatasetWording" : {
-      "type" : "object",
-      "properties" : {
-        "dataset" : {
-          "type" : "string"
-        },
-        "fields" : {
-          "type" : [ "object", "null" ]
-        },
-        "recordNoun" : {
-          "type" : [ "string", "null" ]
-        },
-        "title" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "required" : [ "dataset" ],
-      "title" : "Set the wording of a dataset",
-      "x-wow-class" : "me.ahoo.wow.viewstore.api.wording.SetDatasetWording"
-    },
-    "me.ahoo.wow.viewstore.domain.preferences.ViewPreferencesState" : {
-      "type" : "object",
-      "properties" : {
-        "appId" : {
-          "type" : "string"
-        },
-        "autoRun" : {
-          "type" : [ "boolean", "null" ]
-        },
-        "defaultInstanceId" : {
-          "type" : [ "string", "null" ]
-        },
-        "definitionId" : {
-          "type" : "string"
-        },
-        "lastTabs" : {
-          "type" : [ "object", "null" ],
-          "additionalProperties" : {
-            "type" : "string"
-          }
-        },
-        "order" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          }
-        }
-      },
-      "required" : [ "appId", "definitionId", "order" ],
-      "x-wow-class" : "me.ahoo.wow.viewstore.domain.preferences.ViewPreferencesState"
-    },
-    "me.ahoo.wow.viewstore.domain.view.ViewState" : {
-      "type" : "object",
-      "properties" : {
-        "appId" : {
-          "type" : "string"
-        },
-        "audience" : {
-          "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewAudience"
-        },
-        "config" : {
-          "type" : "object"
-        },
-        "definitionId" : {
-          "type" : "string"
-        },
-        "kind" : {
-          "$ref" : "#/$defs/me.ahoo.wow.viewstore.api.ViewKind"
-        },
-        "title" : {
-          "type" : "string"
-        }
-      },
-      "required" : [ "appId", "audience", "config", "definitionId", "kind", "title" ],
-      "x-wow-class" : "me.ahoo.wow.viewstore.domain.view.ViewState"
-    },
-    "me.ahoo.wow.viewstore.domain.wording.DatasetWordingState" : {
-      "type" : "object",
-      "properties" : {
-        "appId" : {
-          "type" : "string"
-        },
-        "dataset" : {
-          "type" : "string"
-        },
-        "fields" : {
-          "type" : [ "object", "null" ]
-        },
-        "isEmpty" : {
-          "type" : "boolean",
-          "readOnly" : true
-        },
-        "recordNoun" : {
-          "type" : [ "string", "null" ]
-        },
-        "title" : {
-          "type" : [ "string", "null" ]
-        }
-      },
-      "required" : [ "appId", "dataset", "isEmpty" ],
-      "x-wow-class" : "me.ahoo.wow.viewstore.domain.wording.DatasetWordingState"
-    },
     "wow.lifecycle.DeleteAggregate" : {
       "type" : "object",
       "description" : "Marks the aggregate deleted; its events stay in the log.",
       "x-wow-class" : "me.ahoo.wow.api.lifecycle.DeleteAggregate"
     },
     "wow.lifecycle.TransferOwner" : {
-      "$ref" : "#/$defs/me.ahoo.wow.api.lifecycle.TransferOwner"
+      "type" : "object",
+      "properties" : {
+        "ownerId" : {
+          "type" : "string"
+        }
+      },
+      "required" : [ "ownerId" ],
+      "description" : "Gives the aggregate to the owner ownerId.",
+      "x-wow-class" : "me.ahoo.wow.api.lifecycle.TransferOwner"
     },
     "wow.snapshot.RebuildSnapshot" : {
       "type" : "object",

@@ -142,7 +142,7 @@ class SealedTypeSchemasTest {
         mapper.writeValueAsString(Polymorphs.property(defs, Ledger::class.java, "payments")).assert()
             .contains("\"amount\":{\"type\":\"integer\"}")
         val declared = mapOf("${Ledger::class.java.name}#payments" to """{"type":"array"}""")
-        val ledger = complete(Ledger::class.java, declared).defs.getValue(Ledger::class.java.name) as Map<*, *>
+        val ledger = SchemaIntrospectorFixtures.defOf(complete(Ledger::class.java, declared), Ledger::class.java)
         (ledger["properties"] as Map<*, *>)["payments"].assert().isEqualTo(mapOf("type" to "array"))
     }
 

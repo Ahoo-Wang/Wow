@@ -21,6 +21,7 @@ import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.WowJson
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.state.PublishedState
 import me.ahoo.wow.spi.state.StateEventPayload
@@ -120,6 +121,21 @@ object EnvelopeCodec {
             EnvelopeHeaders.TYPE to type,
         )
         return TopicMessage(record.ref.toString(), value, headers)
+    }
+
+    /**
+     * [record]'s [message] as Wow publishes it to a state topic: in the partition its context's log of [partitions] gives
+     * its aggregate ([Partitioner.partitionOf]), naming that count (`wow-partitions`, [EnvelopeHeaders.PARTITIONS]), the
+     * placement a reader takes it at.
+     */
+    fun placed(record: StateEventRecord, partitions: Int): TopicMessage {
+        val message = message(record)
+        return TopicMessage.of(
+            message.key,
+            message.value,
+            message.headers + (EnvelopeHeaders.PARTITIONS to partitions.toString()),
+            Partitioner.partitionOf(record.ref, partitions),
+        )
     }
 
     /** The envelope of [record]. */

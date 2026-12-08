@@ -12,7 +12,7 @@
       "name" : "order",
       "description" : "A buyer's order, from its submission to its shipment",
       "state" : {
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.domain.order.OrderState",
+        "schema" : "#/$defs/eshop-ordering.order",
         "fingerprint" : "ff46c67020feb7d3"
       },
       "snapshot" : {
@@ -21,7 +21,7 @@
       "commands" : [ {
         "name" : "AwaitStockValidation",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation",
+        "schema" : "#/$defs/eshop-ordering.order.AwaitStockValidation",
         "creation" : "none",
         "produces" : [ "OrderAwaitingValidation" ],
         "routes" : [ {
@@ -32,7 +32,7 @@
       }, {
         "name" : "CancelOrder",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder",
+        "schema" : "#/$defs/eshop-ordering.order.CancelOrder",
         "creation" : "none",
         "produces" : [ "OrderCancelled" ],
         "routes" : [ {
@@ -43,7 +43,7 @@
       }, {
         "name" : "ConfirmOrderStock",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.ConfirmOrderStock",
+        "schema" : "#/$defs/eshop-ordering.order.ConfirmOrderStock",
         "creation" : "none",
         "produces" : [ "OrderStockConfirmed", "OrderStockItemConfirmed" ],
         "routes" : [ {
@@ -54,7 +54,7 @@
       }, {
         "name" : "PayOrder",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.PayOrder",
+        "schema" : "#/$defs/eshop-ordering.order.PayOrder",
         "creation" : "none",
         "produces" : [ "OrderPaid" ],
         "routes" : [ {
@@ -65,7 +65,7 @@
       }, {
         "name" : "ShipOrder",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.ShipOrder",
+        "schema" : "#/$defs/eshop-ordering.order.ShipOrder",
         "creation" : "none",
         "produces" : [ "OrderShipped" ],
         "routes" : [ {
@@ -76,7 +76,7 @@
       }, {
         "name" : "SubmitOrder",
         "aliases" : [ ],
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder",
+        "schema" : "#/$defs/eshop-ordering.order.SubmitOrder",
         "creation" : "required",
         "produces" : [ "OrderSubmitted" ],
         "routes" : [ {
@@ -142,43 +142,43 @@
         "name" : "OrderAwaitingValidation",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.OrderAwaitingValidation",
+        "schema" : "#/$defs/eshop-ordering.order.OrderAwaitingValidation",
         "description" : "The order awaits its stock validation"
       }, {
         "name" : "OrderCancelled",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.OrderCancelled",
+        "schema" : "#/$defs/eshop-ordering.order.OrderCancelled",
         "description" : "The order was cancelled"
       }, {
         "name" : "OrderPaid",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.OrderPaid",
+        "schema" : "#/$defs/eshop-ordering.order.OrderPaid",
         "description" : "The order was paid"
       }, {
         "name" : "OrderShipped",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.OrderShipped",
+        "schema" : "#/$defs/eshop-ordering.order.OrderShipped",
         "description" : "The order was shipped"
       }, {
         "name" : "OrderStockConfirmed",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.OrderStockConfirmed",
+        "schema" : "#/$defs/eshop-ordering.order.OrderStockConfirmed",
         "description" : "The inventory reserved every product of the order; it awaits its payment"
       }, {
         "name" : "OrderStockItemConfirmed",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.OrderStockItemConfirmed",
+        "schema" : "#/$defs/eshop-ordering.order.OrderStockItemConfirmed",
         "description" : "The inventory reserved one of the order's products"
       }, {
         "name" : "OrderSubmitted",
         "aliases" : [ ],
         "revision" : 1,
-        "schema" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.OrderSubmitted",
+        "schema" : "#/$defs/eshop-ordering.order.OrderSubmitted",
         "description" : "An order was submitted"
       } ],
       "queries" : [ {
@@ -401,6 +401,10 @@
     "status" : 409,
     "description" : "The request id was used by another command."
   }, {
+    "code" : "wow.command.request-voided",
+    "status" : 409,
+    "description" : "The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id."
+  }, {
     "code" : "wow.command.contended",
     "status" : 409,
     "description" : "Concurrent writers kept winning the version; retrying with the same request id is safe.",
@@ -558,12 +562,47 @@
     "retryAfter" : 1
   } ],
   "$defs" : {
-    "me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation" : {
+    "eshop-ordering.order" : {
+      "type" : "object",
+      "properties" : {
+        "cancelReason" : {
+          "type" : [ "string", "null" ]
+        },
+        "confirmedProducts" : {
+          "type" : "array",
+          "items" : {
+            "type" : "string"
+          },
+          "uniqueItems" : true
+        },
+        "items" : {
+          "type" : "array",
+          "items" : {
+            "$ref" : "#/$defs/eshop-ordering.order.OrderItem"
+          }
+        },
+        "paymentId" : {
+          "type" : [ "string", "null" ]
+        },
+        "status" : {
+          "type" : "string",
+          "enum" : [ "SUBMITTED", "AWAITING_VALIDATION", "STOCK_CONFIRMED", "PAID", "SHIPPED", "CANCELLED" ],
+          "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderStatus"
+        },
+        "totalAmount" : {
+          "type" : "number",
+          "format" : "decimal"
+        }
+      },
+      "required" : [ "confirmedProducts", "items", "status", "totalAmount" ],
+      "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.domain.order.OrderState"
+    },
+    "eshop-ordering.order.AwaitStockValidation" : {
       "type" : "object",
       "title" : "Await the stock validation",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation"
     },
-    "me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder" : {
+    "eshop-ordering.order.CancelOrder" : {
       "type" : "object",
       "properties" : {
         "reason" : {
@@ -574,7 +613,7 @@
       "title" : "Cancel the order",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder"
     },
-    "me.ahoo.wow.example.eshop.ordering.api.order.ConfirmOrderStock" : {
+    "eshop-ordering.order.ConfirmOrderStock" : {
       "type" : "object",
       "properties" : {
         "productId" : {
@@ -585,12 +624,12 @@
       "title" : "Confirm a product's stock",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.ConfirmOrderStock"
     },
-    "me.ahoo.wow.example.eshop.ordering.api.order.OrderAwaitingValidation" : {
+    "eshop-ordering.order.OrderAwaitingValidation" : {
       "type" : "object",
       "title" : "The order awaits its stock validation",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderAwaitingValidation"
     },
-    "me.ahoo.wow.example.eshop.ordering.api.order.OrderCancelled" : {
+    "eshop-ordering.order.OrderCancelled" : {
       "type" : "object",
       "properties" : {
         "reason" : {
@@ -601,7 +640,7 @@
       "title" : "The order was cancelled",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderCancelled"
     },
-    "me.ahoo.wow.example.eshop.ordering.api.order.OrderItem" : {
+    "eshop-ordering.order.OrderItem" : {
       "type" : "object",
       "properties" : {
         "productId" : {
@@ -621,7 +660,7 @@
       "required" : [ "productId", "quantity", "unitPrice" ],
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
     },
-    "me.ahoo.wow.example.eshop.ordering.api.order.OrderPaid" : {
+    "eshop-ordering.order.OrderPaid" : {
       "type" : "object",
       "properties" : {
         "amount" : {
@@ -636,17 +675,17 @@
       "title" : "The order was paid",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderPaid"
     },
-    "me.ahoo.wow.example.eshop.ordering.api.order.OrderShipped" : {
+    "eshop-ordering.order.OrderShipped" : {
       "type" : "object",
       "title" : "The order was shipped",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderShipped"
     },
-    "me.ahoo.wow.example.eshop.ordering.api.order.OrderStockConfirmed" : {
+    "eshop-ordering.order.OrderStockConfirmed" : {
       "type" : "object",
       "title" : "The inventory reserved every product of the order; it awaits its payment",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderStockConfirmed"
     },
-    "me.ahoo.wow.example.eshop.ordering.api.order.OrderStockItemConfirmed" : {
+    "eshop-ordering.order.OrderStockItemConfirmed" : {
       "type" : "object",
       "properties" : {
         "productId" : {
@@ -657,13 +696,13 @@
       "title" : "The inventory reserved one of the order's products",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderStockItemConfirmed"
     },
-    "me.ahoo.wow.example.eshop.ordering.api.order.OrderSubmitted" : {
+    "eshop-ordering.order.OrderSubmitted" : {
       "type" : "object",
       "properties" : {
         "items" : {
           "type" : "array",
           "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
+            "$ref" : "#/$defs/eshop-ordering.order.OrderItem"
           }
         }
       },
@@ -671,7 +710,7 @@
       "title" : "An order was submitted",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderSubmitted"
     },
-    "me.ahoo.wow.example.eshop.ordering.api.order.PayOrder" : {
+    "eshop-ordering.order.PayOrder" : {
       "type" : "object",
       "properties" : {
         "amount" : {
@@ -686,18 +725,18 @@
       "title" : "Pay the order",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.PayOrder"
     },
-    "me.ahoo.wow.example.eshop.ordering.api.order.ShipOrder" : {
+    "eshop-ordering.order.ShipOrder" : {
       "type" : "object",
       "title" : "Ship the order",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.ShipOrder"
     },
-    "me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder" : {
+    "eshop-ordering.order.SubmitOrder" : {
       "type" : "object",
       "properties" : {
         "items" : {
           "type" : "array",
           "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
+            "$ref" : "#/$defs/eshop-ordering.order.OrderItem"
           },
           "minItems" : 1
         }
@@ -705,41 +744,6 @@
       "required" : [ "items" ],
       "title" : "Submit an order",
       "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder"
-    },
-    "me.ahoo.wow.example.eshop.ordering.domain.order.OrderState" : {
-      "type" : "object",
-      "properties" : {
-        "cancelReason" : {
-          "type" : [ "string", "null" ]
-        },
-        "confirmedProducts" : {
-          "type" : "array",
-          "items" : {
-            "type" : "string"
-          },
-          "uniqueItems" : true
-        },
-        "items" : {
-          "type" : "array",
-          "items" : {
-            "$ref" : "#/$defs/me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
-          }
-        },
-        "paymentId" : {
-          "type" : [ "string", "null" ]
-        },
-        "status" : {
-          "type" : "string",
-          "enum" : [ "SUBMITTED", "AWAITING_VALIDATION", "STOCK_CONFIRMED", "PAID", "SHIPPED", "CANCELLED" ],
-          "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.api.order.OrderStatus"
-        },
-        "totalAmount" : {
-          "type" : "number",
-          "format" : "decimal"
-        }
-      },
-      "required" : [ "confirmedProducts", "items", "status", "totalAmount" ],
-      "x-wow-class" : "me.ahoo.wow.example.eshop.ordering.domain.order.OrderState"
     },
     "wow.lifecycle.DeleteAggregate" : {
       "type" : "object",

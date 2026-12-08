@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -151,7 +152,13 @@ class MongoShardingTest {
             val type = AggregateType(MongoLogFixture.newContext(), "user")
             val store = MongoReservationStore(client, MongoLogFixture.DATABASE)
             val scope = ReservationScope.of(type, "tenant", "name")
-            store.reserve(scope, "ahoo", type.ref("tenant", "u-1"), "h", TTL).assert().isNotNull()
+            store.reserve(
+                scope,
+                "ahoo",
+                type.ref("tenant", "u-1"),
+                ReservationAttempt.of("h", "r-h", 1),
+                TTL
+            ).assert().isNotNull()
             val name = MongoNames.of("wow_reservation", type.context, type.name)
             keyOf("${MongoLogFixture.DATABASE}.$name").assert()
                 .isEqualTo(Document("tenant_id", 1).append("key", "hashed"))
@@ -178,7 +185,13 @@ class MongoShardingTest {
                 (1..OWNERS).map { owner ->
                     async(Dispatchers.IO) {
                         val ref = type.ref("tenant", "u-$owner")
-                        val held = stores[owner % stores.size].reserve(scope, key, ref, "h-$owner", TTL)
+                        val held = stores[owner % stores.size].reserve(
+                            scope,
+                            key,
+                            ref,
+                            ReservationAttempt.of("h-$owner", "r-h-$owner", 1),
+                            TTL
+                        )
                         if ((held as? ReserveOutcome.Reserved)?.reservation?.owner == ref) key to ref else null
                     }
                 }

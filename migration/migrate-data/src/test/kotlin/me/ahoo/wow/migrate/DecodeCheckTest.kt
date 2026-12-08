@@ -194,11 +194,12 @@ class DecodeCheckTest {
 
         val temp = java.nio.file.Files.createTempFile("imported-keys", ".ndjson")
         try {
-            java.nio.file.Files.writeString(temp, """{"name":"k","key":"$secret","context":123}""" + "\n")
+            val line = """{"name":"k","key":"$secret","context":123}"""
+            java.nio.file.Files.writeString(temp, """{"format":1}""" + "\n" + line + "\n")
             val ex = org.junit.jupiter.api.assertThrows<MigrationException> {
                 kotlinx.coroutines.runBlocking { FileImportedKeys(temp).forEach("k") {} }
             }
-            ex.message.assert().contains("Line 1 of").doesNotContain(secret)
+            ex.message.assert().contains("Line 2 of").doesNotContain(secret)
         } finally {
             java.nio.file.Files.deleteIfExists(temp)
         }

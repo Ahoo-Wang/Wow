@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.TransportCodec
 import me.ahoo.wow.spi.observation.ObservedOutcome
 import me.ahoo.wow.spi.observation.Observer
@@ -143,6 +144,12 @@ internal class Appends(
             attempt.compensate(appended.cause)
             requests.failed(appended.cause)
         }
+
+        // The request was voided: nothing of it is committed and nothing ever will be, so its retries meet the void too.
+        AppendOutcome.Voided -> {
+            attempt.compensate()
+            requests.voided()
+        }
     }
 
     /** [outcome] of [stream]'s append, settled as [append] settles it. */
@@ -174,8 +181,9 @@ internal class Appends(
         if (duplicate.existing.isAppendOf(stream)) committedAt(stream, duplicate) else duplicate
 
     /**
-     * The [conflict] of [stream], unless its request is committed: then a duplicate, or this append itself. A failing
-     * lookup leaves the conflict, decided again as before.
+     * The [conflict] of [stream], unless its request is committed: then a duplicate, or this append itself; or voided,
+     * when the request was voided, which no decision on a later state changes. A failing lookup leaves the conflict,
+     * decided again as before.
      */
     private suspend fun settleConflict(stream: EventStreamRecord, conflict: AppendOutcome.Conflict): AppendOutcome {
         val existing = try {
@@ -190,7 +198,11 @@ internal class Appends(
             logger.debug(failure) { "The request of ${stream.ref}@${stream.version} could not be looked up again." }
             null
         }
-        return existing?.let { duplicateOf(stream, AppendOutcome.AlreadyCommitted(it)) } ?: conflict
+        return when (existing) {
+            null -> conflict
+            is EventStreamRecord -> duplicateOf(stream, AppendOutcome.AlreadyCommitted(existing))
+            RequestLookup.Voided -> AppendOutcome.Voided
+        }
     }
 
     /** Reads the version slot an [unknown] append of [stream] targeted; a failing read leaves it unknown. */
@@ -257,6 +269,9 @@ internal val AppendOutcome.observedName: ObservedOutcome
         is AppendOutcome.Rejected -> ObservedOutcome.REJECTED
         // Observed as the failure it is: its append's observation ends with its cause, as a thrown one's does.
         is AppendOutcome.Unwritable -> ObservedOutcome.ERROR
+
+        // Not appended, for good, as a refused stream is.
+        AppendOutcome.Voided -> ObservedOutcome.REJECTED
     }
 
 /**

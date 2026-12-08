@@ -1,29 +1,9 @@
 {
-  "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Address" : {
-    "type" : "object",
-    "properties" : {
-      "city" : {
-        "type" : "string"
-      },
-      "street" : {
-        "type" : "string",
-        "x-wow-sensitive" : {
-          "level" : "confidential"
-        },
-        "x-wow-mask" : {
-          "keepPrefix" : 0,
-          "keepSuffix" : 0
-        }
-      }
-    },
-    "required" : [ "city", "street" ],
-    "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Address"
-  },
-  "me.ahoo.wow.manifest.tools.QueryKeywordsTest$OrderState" : {
+  "shop.order" : {
     "type" : "object",
     "properties" : {
       "address" : {
-        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryKeywordsTest$Address"
+        "$ref" : "#/$defs/shop.order.Address"
       },
       "backupPhone" : {
         "type" : "string",
@@ -121,13 +101,13 @@
         "format" : "date-time"
       },
       "productIds" : {
-        "x-wow-reference" : {
-          "aggregate" : "product",
-          "context" : "catalog"
-        },
         "type" : "array",
         "items" : {
           "type" : "string"
+        },
+        "x-wow-reference" : {
+          "aggregate" : "product",
+          "context" : "catalog"
         }
       },
       "rate" : {
@@ -147,7 +127,7 @@
         "anyOf" : [ {
           "type" : "null"
         }, {
-          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.QueryKeywordsTest$Address"
+          "$ref" : "#/$defs/shop.order.Address"
         } ],
         "x-wow-alias" : [ "state.deliverTo" ]
       },
@@ -186,5 +166,25 @@
     },
     "required" : [ "address", "backupPhone", "buyer", "buyerId", "createdAt", "currency", "lines", "note", "paid", "password", "phone", "placedAt", "productIds", "rate", "timeout", "tip", "token", "total" ],
     "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$OrderState"
+  },
+  "shop.order.Address" : {
+    "type" : "object",
+    "properties" : {
+      "city" : {
+        "type" : "string"
+      },
+      "street" : {
+        "type" : "string",
+        "x-wow-sensitive" : {
+          "level" : "confidential"
+        },
+        "x-wow-mask" : {
+          "keepPrefix" : 0,
+          "keepSuffix" : 0
+        }
+      }
+    },
+    "required" : [ "city", "street" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsTest$Address"
   }
 }

@@ -42,11 +42,13 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
@@ -54,7 +56,6 @@ import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 
 /** Decisions D38, D50: a decide function reserves and releases unique keys, and the kernel settles them with the append. */
 class KernelReservationTest {
@@ -186,8 +187,13 @@ class KernelReservationTest {
         }
         val kernel = Kernel(log, reservations = taking, observer = observer)
 
-        execute("u-1", Register("ahoo"), on = kernel).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        val logged = kernelErrors {
+            execute("u-1", Register("ahoo"), on = kernel).assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        }
         lost.assert().isEqualTo(listOf("test"))
+        // Named by its scope and owners, never by the key: a reserved key is domain data (#8125).
+        val owner = model.type.ref("t", "u-1")
+        logged.assert().anyMatch { "$owner committed with a key in" in it && "the key is lost" in it && "ahoo" !in it }
     }
 
     @Test
@@ -262,44 +268,6 @@ class KernelReservationTest {
         reservations.release(ReservationScope(model.type, "t", NAMES), "ahoo", model.type.ref("t", "u-1"), 2)
             .assert().isFalse()
         (register("u-2", "ahoo") as CommandOutcome.Rejected).rejection.code.assert().isEqualTo("name.taken")
-    }
-
-    @Test
-    fun `a key freed by an older release before the re-reserving commit confirmed it is reported lost`() = runTest {
-        val scope = ReservationScope(model.type, "t", NAMES)
-        val owner = model.type.ref("t", "u-1")
-        val thief = model.type.ref("t", "u-2")
-        // Between the third entry's re-reservation and its confirm, the subscription replays the second entry's
-        // release, and another aggregate takes the free key.
-        val racing = object : ReservationStore by FailingFirstRelease(reservations, "ahoo") {
-            override suspend fun confirm(
-                scope: ReservationScope,
-                key: String,
-                owner: AggregateRef,
-                version: Int,
-            ): ConfirmOutcome {
-                if (key == "ahoo" && version == 3) {
-                    reservations.release(scope, key, owner, 2).assert().isTrue()
-                    reservations.reserve(scope, key, thief, "thief", 30.seconds)
-                }
-                return reservations.confirm(scope, key, owner, version)
-            }
-        }
-        val lost = mutableListOf<String>()
-        val observer = object : Observer {
-            override fun observed(event: ObservedEvent) {
-                if (event is ObservedEvent.ReservationLost) lost += event.context
-            }
-        }
-        val kernel = Kernel(log, reservations = racing, observer = observer)
-        val logged = kernelErrors {
-            listOf(Register("ahoo"), Rename("bob"), Rename("ahoo")).forEach { body ->
-                execute("u-1", body, on = kernel).assert().isInstanceOf(CommandOutcome.Committed::class.java)
-            }
-        }
-        lost.assert().isEqualTo(listOf("test"))
-        logged.assert().anyMatch { "$owner committed with a key in" in it && "the key is lost" in it && "ahoo" !in it }
-        reservations.find(scope, "ahoo")?.owner.assert().isEqualTo(thief)
     }
 
     /** The kernel's error lines logged while [block] runs. */
@@ -510,7 +478,7 @@ class KernelReservationTest {
                 override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
                     if (hidden) emptyFlow() else log.read(ref, fromVersion, toVersion)
 
-                override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+                override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
                     if (hidden) null else log.findByRequestId(ref, requestId)
             }
             val command = Command("c-1", "r-1", model.type.ref("t", "u-1"), Register("ahoo"))
@@ -534,7 +502,7 @@ class KernelReservationTest {
             scope: ReservationScope,
             key: String,
             owner: AggregateRef,
-            hold: String,
+            attempt: ReservationAttempt,
             ttl: Duration,
         ): Nothing = throw thrown
     }
@@ -574,7 +542,7 @@ class KernelReservationTest {
                 scope: ReservationScope,
                 key: String,
                 owner: AggregateRef,
-                hold: String,
+                attempt: ReservationAttempt,
                 ttl: Duration,
             ): Nothing {
                 reserving.complete(Unit)

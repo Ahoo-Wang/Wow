@@ -20,6 +20,7 @@ import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.migrate.example.NineXExample
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import org.junit.jupiter.api.Test
@@ -201,7 +202,7 @@ class ReservationImporterTest {
         )
 
         store.release(scope("(0)"), "NO-1", owner, ReservationStore.ANY_VERSION)
-        store.reserve(scope("(0)"), "NO-1", owner, "hold", 1.hours)
+        store.reserve(scope("(0)"), "NO-1", owner, ReservationAttempt.of("hold", "r-hold", 1), 1.hours)
         store.release(scope("tenant-b"), "NO-2", ownerB, ReservationStore.ANY_VERSION)
         val result = comparison().compare("order_no")
         result.differ.assert().isEqualTo(2)

@@ -38,7 +38,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 class KafkaPartitionedSourceLifecycleTest {
     @Test
-    fun `poll and readAt translate KafkaException thrown when constructing consumer`(): Unit = runBlocking {
+    fun `poll translates KafkaException thrown when constructing consumer`(): Unit = runBlocking {
         val boom = TimeoutException("metadata fetch timed out")
         val source = KafkaPartitionedSource(
             consumers = { throw boom },
@@ -51,17 +51,10 @@ class KafkaPartitionedSourceLifecycleTest {
         causesOf(pollFailure).any {
             it is TimeoutException && it.message == "metadata fetch timed out"
         }.assert().isTrue()
-
-        val readAtFailure = assertThrows<TransportUnavailableException> {
-            runBlocking { source.readAt("orders", 0, listOf(1L)) }
-        }
-        causesOf(readAtFailure).any {
-            it is TimeoutException && it.message == "metadata fetch timed out"
-        }.assert().isTrue()
     }
 
     @Test
-    fun `poll and readAt close consumer if cancelled while consumer factory completes`(): Unit = runBlocking {
+    fun `poll closes consumer if cancelled while consumer factory completes`(): Unit = runBlocking {
         suspend fun verifyCancelledCreationCloses(run: suspend (KafkaPartitionedSource) -> Unit) {
             val consumer = mockk<Consumer<String, ByteArray>>(relaxed = true)
             val inFactory = CompletableDeferred<Unit>()
@@ -85,11 +78,10 @@ class KafkaPartitionedSourceLifecycleTest {
         }
 
         verifyCancelledCreationCloses { source -> source.read("orders", 0, 0L, 10L).toList() }
-        verifyCancelledCreationCloses { source -> source.readAt("orders", 0, listOf(1L)) }
     }
 
     @Test
-    fun `poll stops at until offset and readAt reads offset while closing consumer`(): Unit = runBlocking {
+    fun `poll stops at until offset while closing consumer`(): Unit = runBlocking {
         val target = TopicPartition("orders", 0)
         val pollConsumer = mockk<Consumer<String, ByteArray>>(relaxed = true)
         every { pollConsumer.beginningOffsets(listOf(target)) } returns mapOf(target to 0L)
@@ -108,20 +100,5 @@ class KafkaPartitionedSourceLifecycleTest {
         val polled = pollSource.read("orders", 0, 0L, 2L).toList()
         polled.map { it.offset }.assert().containsExactly(0L, 1L)
         verify(exactly = 1) { pollConsumer.close(any<CloseOptions>()) }
-
-        val readAtConsumer = mockk<Consumer<String, ByteArray>>(relaxed = true)
-        every { readAtConsumer.beginningOffsets(listOf(target)) } returns mapOf(target to 0L)
-        every { readAtConsumer.endOffsets(listOf(target)) } returns mapOf(target to 3L)
-        every { readAtConsumer.position(target) } returns 2L
-        every { readAtConsumer.poll(any<Duration>()) } returns ConsumerRecords(mapOf(target to listOf(r1)))
-
-        val readAtSource = KafkaPartitionedSource(
-            consumers = { readAtConsumer },
-            pollTimeout = 50.milliseconds,
-            dispatcher = Dispatchers.IO,
-        )
-        val fetched = readAtSource.readAt("orders", 0, listOf(1L))
-        fetched.keys.assert().containsExactly(1L)
-        verify(exactly = 1) { readAtConsumer.close(any<CloseOptions>()) }
     }
 }

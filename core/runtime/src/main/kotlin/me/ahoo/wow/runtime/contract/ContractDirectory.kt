@@ -101,6 +101,9 @@ class ContractDirectory @InternalWowApi constructor(
     /** Every context of [local] and of the [peers], in that order. */
     val allContexts: List<ContextManifest> get() = manifests.flatMap { it.contexts }
 
+    /** [local] and every peer Manifest, in that order. */
+    internal val allManifests: List<Manifest> get() = manifests
+
     /** Every context by its name; on a conflict, which fails the startup, the service's own or the first peer's. */
     private val contexts: Map<String, Owned> = HashMap<String, Owned>().also { contexts ->
         manifests.forEach { manifest ->
@@ -149,21 +152,38 @@ class ContractDirectory @InternalWowApi constructor(
 
     /**
      * The full type name (`ctx.agg.Command`) of the command [reference] names: a schema reference
-     * (`#/$defs/<binary name>`) resolves to the command of that schema, in whichever context decides it; a full type
-     * name is itself when a context decides it. Null when no context of the service or its peers decides it.
+     * (`#/$defs/<key>`) resolves to the command of that schema or its `x-wow-class`, in whichever context decides it;
+     * a full type name is itself when a context decides it. Null when no context of the service or its peers decides it.
      */
     fun commandTypeOf(reference: String): String? = commands.commandTypeOf(reference)
 
+    /** The full type name (`ctx.agg.Command`) of the command class [className] (binary name), or null when none decides it. */
+    @InternalWowApi
+    fun commandTypeOfClass(className: String): String? = commands.commandTypeOfClass(className)
+
     /**
      * The aggregate types whose contract, the service's or a peer's, lists a command of the schema [schema]
-     * (`#/$defs/<binary name>`), a mounted one left out: where a saga sends a command of that class whose ref it
+     * (`#/$defs/<key>`), a mounted one left out: where a saga sends a command of that class whose ref it
      * leaves out. Empty when none does.
      */
     fun aggregatesOf(schema: String): List<AggregateType> =
         commands.aggregatesOf(schema).map { AggregateType(it.substringBefore('.'), it.substringAfter('.')) }
 
+    /** The aggregate types whose contract lists a command of the JVM binary class [className], mounted left out. */
+    @InternalWowApi
+    fun aggregatesOfClass(className: String): List<AggregateType> =
+        commands.aggregatesOfClass(className).map { AggregateType(it.substringBefore('.'), it.substringAfter('.')) }
+
     /** The schema reference of the command type [commandType] (`ctx.agg.Command`), as its context's Manifest gives it. */
     fun schemaOf(commandType: String): String? = commands.schemaOf(commandType)
+
+    /** The JVM binary class name (`x-wow-class`) of the command type [commandType] (`ctx.agg.Command`). */
+    @InternalWowApi
+    fun classNameOf(commandType: String): String? = commands.classNameOf(commandType)
+
+    /** The JVM binary class name (`x-wow-class`) of the schema reference [schema] (`#/$defs/<key>`). */
+    @InternalWowApi
+    fun classNameOfSchema(schema: String): String? = commands.classNameOfSchema(schema)
 
     /**
      * The property of the body of a command of [commandType] (`ctx.agg.Command`) that holds its aggregate's id, as its
@@ -272,7 +292,7 @@ class ContractDirectory @InternalWowApi constructor(
         context.subscriptions.mapNotNull { subscription ->
             val references = subscription.derives.orEmpty() + subscription.rejected.orEmpty() +
                 subscription.committed.orEmpty() + subscription.schedules.orEmpty()
-            val outside = references.filterNot { it in LIFECYCLE_COMMANDS }.mapNotNullTo(sortedSetOf()) { reference ->
+            val outside = references.filterNot(::isLifecycle).mapNotNullTo(sortedSetOf()) { reference ->
                 val type = if (isPlacedByNoName(reference)) commandTypeOf(reference) else reference
                 val target = type?.let { commands.contextOf(it) ?: it.substringBefore('.') } ?: UNKNOWN_CONTEXT
                 target.takeUnless { it in hosted }
@@ -280,6 +300,16 @@ class ContractDirectory @InternalWowApi constructor(
             outside.takeIf { it.isNotEmpty() }?.let { "${context.name}/${subscription.name}" to it }
         }
     }.toMap()
+
+    /** Whether [reference] names a lifecycle command (by system name, system schema key, or `x-wow-class`). */
+    private fun isLifecycle(reference: String): Boolean = reference in LIFECYCLE_NAMES ||
+        (
+            Manifest.isSchemaRef(reference) &&
+                (
+                    Manifest.schemaKey(reference) in LIFECYCLE_NAMES ||
+                        commands.classNameOfSchema(reference) in LIFECYCLE_CLASSES
+                    )
+            )
 
     /**
      * This directory as a [SubscriptionDirectory] on its own, without a live runtime: a Manifest says nothing of a
@@ -435,10 +465,9 @@ class ContractDirectory @InternalWowApi constructor(
         /** The source [fragments] names the service's own Manifest by. */
         const val LOCAL_SOURCE: String = "(the service's Manifest)"
 
-        /** The lifecycle commands by their names and their schemas: no context's. */
-        private val LIFECYCLE_COMMANDS: Set<String> = Lifecycle.COMMANDS.flatMapTo(HashSet()) { (name, type) ->
-            listOf(name, Manifest.schemaRef(type.name))
-        }
+        /** The lifecycle commands by their system names and binary class names: no context's. */
+        private val LIFECYCLE_NAMES: Set<String> = Lifecycle.COMMANDS.keys.toHashSet()
+        private val LIFECYCLE_CLASSES: Set<String> = Lifecycle.COMMANDS.values.mapTo(HashSet()) { it.name }
 
         /**
          * The system commands a saga sends, by their names: an assembled Manifest refers to one by its name

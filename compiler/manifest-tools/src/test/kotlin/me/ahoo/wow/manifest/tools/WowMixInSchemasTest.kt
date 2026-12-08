@@ -132,7 +132,7 @@ class WowMixInSchemasTest {
         ManifestTools.completeFragment(input, output, emptyMap())
 
         val completed = ManifestJson.read(output)
-        val rawSetSchedule = completed.defs.getValue(SetSchedule::class.java.name) as Map<*, *>
+        val rawSetSchedule = SchemaIntrospectorFixtures.defOf(completed, SetSchedule::class.java)
         val setSchedule = Polymorphs.resolved(completed.defs, rawSetSchedule)
         (setSchedule["required"] as List<*>).assert().containsExactlyInAnyOrder("command", "commandType", "key", "rule")
         val ruleSchema = Polymorphs.property(completed.defs, SetSchedule::class.java, "rule")
@@ -173,15 +173,16 @@ class WowMixInSchemasTest {
 
     @Test
     fun `ScheduleRule in nullable, list, map, and concrete positions matches WowJson discriminators`() {
-        val defs = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(RulesHolder::class.java)).defs
-        val holder = defs.getValue(RulesHolder::class.java.name) as Map<*, *>
+        val completed = SchemaIntrospector(javaClass.classLoader).complete(stateFragment(RulesHolder::class.java))
+        val defs = completed.defs
+        val holder = SchemaIntrospectorFixtures.defOf(completed, RulesHolder::class.java)
         val props = holder["properties"] as Map<*, *>
 
         // Nullable ScheduleRule wraps the $ref beside {"type": "null"}
         val optional = props["optional"] as Map<*, *>
         (optional["anyOf"] as List<*>).assert().containsExactlyInAnyOrder(
             mapOf("type" to "null"),
-            mapOf("\$ref" to schemaRef(ScheduleRule::class.java.name)),
+            mapOf("\$ref" to schemaRef("shop.plan.ScheduleRule")),
         )
 
         // Required, list items, and map values all resolve to ScheduleRule with all 3 discriminators

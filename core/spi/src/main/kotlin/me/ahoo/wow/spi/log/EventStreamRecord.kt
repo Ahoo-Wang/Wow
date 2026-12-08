@@ -83,6 +83,8 @@ class EventRecord @InternalWowApi constructor(val name: String, val revision: In
  *   Its events are ordinary events of the aggregate, which projections and sagas handle as any; a retry of the
  *   command is answered with the same rejection.
  *
+ * It is the committed answer of a request's lookup ([RequestLookup]) as it is.
+ *
  * Fields may be added: construct one with [of]; the constructor is internal to Wow.
  */
 @WowSpi
@@ -100,7 +102,7 @@ class EventStreamRecord @InternalWowApi constructor(
     val operator: Operator? = null,
     val access: Map<String, Any?>? = null,
     val accessVersion: Int? = if (access == null) null else version,
-) {
+) : RequestLookup {
     init {
         require(version >= 1) { "An event stream's version starts at 1." }
         require(commandType.isNotBlank()) { "An event stream names the type of its command." }

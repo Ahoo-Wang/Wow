@@ -6,10 +6,16 @@
         {
           "name": "order",
           "commands": [
-            { "name": "Remind", "schema": "#/$defs/me.ahoo.wow.kernel.ProcessorSpecTest$Remind" }
+            { "name": "Remind", "schema": "#/$defs/shop.order.Remind" }
           ]
         }
       ]
     }
-  ]
+  ],
+  "$defs": {
+    "shop.order.Remind": {
+      "type": "object",
+      "x-wow-class": "me.ahoo.wow.kernel.ProcessorSpecTest$Remind"
+    }
+  }
 }

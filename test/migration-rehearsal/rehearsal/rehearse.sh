@@ -332,7 +332,7 @@ v10_lines() { if [ -f "$WORK/v10.out" ]; then wc -l <"$WORK/v10.out" | tr -d ' '
 unstamped() {
   local name="$1" start count
   start="$(now_ms)"
-  count="$(psql_run -d "$TARGET_DB" -c "SELECT count(*) FROM wow_log__example__order WHERE access IS NULL")"
+  count="$(psql_run -d "$TARGET_DB" -c "SELECT count(*) FROM wow_log__example__order WHERE version IS NOT NULL AND access IS NULL")"
   if [ "$count" != 0 ]; then
     record "$name" "$start" 1 "{\"unstamped\":${count:-null}}"
     log "$name: ${count:-?} order streams carry no access attributes"

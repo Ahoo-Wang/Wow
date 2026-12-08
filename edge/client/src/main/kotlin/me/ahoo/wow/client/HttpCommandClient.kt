@@ -281,7 +281,7 @@ internal class HttpCommandClient(
         if (request.type == null && command is NamedCommand) {
             return aggregateTypeOf(command.aggregateType)
         }
-        return typeOf(request) { names.aggregatesOf(Manifest.schemaRef(it.name)).map(::aggregateTypeOf) }
+        return typeOf(request) { names.aggregatesOfClass(it.name).map(::aggregateTypeOf) }
     }
 
     /** The aggregate type `context.aggregate` names. */

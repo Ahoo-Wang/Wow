@@ -16,9 +16,9 @@ package me.ahoo.wow.manifest
 import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
- * The commands of [manifests] by their schemas, the one rule that names a command class: the
- * command of the schema `#/$defs/<binary name>` in whichever context decides it is `<context>.<aggregate>.<Command>`;
- * and their routes by their full type names, the only routes a client sends a command to ([routeOf]).
+ * The commands of [manifests] by their schemas and JVM classes (`x-wow-class`), the one rule that names a command
+ * class: the command of a class in whichever context decides it is `<context>.<aggregate>.<Command>`, and its routes
+ * are looked up by full type name ([routeOf]).
  * A mounted command is only an edge's, which no one sends, and is left out. A system command ([SystemCommands]) is
  * named by its system name on its target ([systemCommandTypeOf]): an aggregate's lifecycle commands and snapshot
  * rebuild, and a context's schedule job commands, whose target is the context's job aggregate
@@ -28,12 +28,20 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 @InternalWowApi
 class CommandIndex(manifests: List<Manifest>) {
     /**
-     * The command of each schema on each aggregate type (`context.aggregate`) that decides one of it, in the order the
-     * Manifests list them: a class several aggregates share has one entry per aggregate. The command a schema names
-     * alone is its first; the aggregates of a schema are its keys.
+     * The command of each schema reference on each aggregate type (`context.aggregate`) that decides one of it, in the
+     * order the Manifests list them.
      */
     private val commandsBySchema = HashMap<String, LinkedHashMap<String, String>>()
+
+    /**
+     * The command of each JVM binary class name (`x-wow-class`) on each aggregate type (`context.aggregate`) that
+     * decides one of it, in the order the Manifests list them: a class several aggregates share has one entry per
+     * aggregate.
+     */
+    private val commandsByClass = HashMap<String, LinkedHashMap<String, String>>()
     private val schemasByCommand = HashMap<String, String>()
+    private val classesByCommand = HashMap<String, String>()
+    private val classesBySchema = HashMap<String, String>()
     private val contextsByCommand = HashMap<String, String>()
     private val routesByCommand = HashMap<String, List<RouteManifest>>()
     private val idPropertiesByCommand = HashMap<String, String>()
@@ -42,6 +50,9 @@ class CommandIndex(manifests: List<Manifest>) {
 
     init {
         manifests.forEach { manifest ->
+            manifest.defs.forEach { (key, _) ->
+                classNameOf(key, manifest.defs)?.let { classesBySchema.putIfAbsent(Manifest.schemaRef(key), it) }
+            }
             manifest.contexts.forEach { context ->
                 context.aggregates.forEach { aggregate ->
                     aggregate.commands.filterNot { it.mounted }.forEach { command ->
@@ -57,6 +68,10 @@ class CommandIndex(manifests: List<Manifest>) {
                         if (command.internal) internalCommands += type
                         commandsBySchema.getOrPut(command.schema, ::LinkedHashMap).putIfAbsent(target, type)
                         schemasByCommand.putIfAbsent(type, command.schema)
+                        schemaClassName(command.schema, manifest.defs)?.let { binary ->
+                            commandsByClass.getOrPut(binary, ::LinkedHashMap).putIfAbsent(target, type)
+                            classesByCommand.putIfAbsent(type, binary)
+                        }
                     }
                 }
                 // The context's schedule job commands, each to the job its route's id names.
@@ -73,22 +88,26 @@ class CommandIndex(manifests: List<Manifest>) {
 
     /**
      * The full type name (`ctx.agg.Command`) of the command [reference] names: a schema reference
-     * (`#/$defs/<binary name>`) resolves to the command of that schema; a full type name is itself when a context
-     * decides it. Null when no context decides it.
+     * (`#/$defs/<key>`) resolves to the command of that schema or its `x-wow-class`; a full type name is itself when
+     * a context decides it. Null when no context decides it.
      */
     fun commandTypeOf(reference: String): String? =
         if (Manifest.isSchemaRef(reference)) {
             commandsBySchema[reference]?.values?.first()
+                ?: classesBySchema[reference]?.let { commandsByClass[it]?.values?.first() }
         } else {
             reference.takeIf { it in schemasByCommand }
         }
 
+    /** The full type name (`ctx.agg.Command`) of the command class [className] (binary name), or null when none decides it. */
+    fun commandTypeOfClass(className: String): String? = commandsByClass[className]?.values?.first()
+
     /**
      * The full type name of the command class [type] on the aggregate type [target] (`context.aggregate`), or null
-     * when that aggregate type decides none of its schema: of a class several aggregates decide, the one of [target].
+     * when that aggregate type decides none of its class: of a class several aggregates decide, the one of [target].
      */
     fun commandTypeOf(target: String, type: Class<*>): String? =
-        commandsBySchema[Manifest.schemaRef(type.name)]?.get(target)
+        commandsByClass[type.name]?.get(target)
 
     /**
      * The full type name of the system command [name] (`wow.lifecycle.DeleteAggregate`, a [SystemCommands] name) on the
@@ -104,10 +123,21 @@ class CommandIndex(manifests: List<Manifest>) {
     fun isInternal(commandType: String): Boolean = commandType in internalCommands
 
     /** The aggregate types (`context.aggregate`) that list a command of the schema [schema], a mounted one left out. */
-    fun aggregatesOf(schema: String): List<String> = commandsBySchema[schema]?.keys?.toList().orEmpty()
+    fun aggregatesOf(schema: String): List<String> =
+        classesBySchema[schema]?.let { commandsByClass[it]?.keys?.toList() }
+            ?: commandsBySchema[schema]?.keys?.toList().orEmpty()
+
+    /** The aggregate types (`context.aggregate`) that list a command of the JVM binary class [className], mounted left out. */
+    fun aggregatesOfClass(className: String): List<String> = commandsByClass[className]?.keys?.toList().orEmpty()
 
     /** The schema reference of the command type [commandType] (`ctx.agg.Command`). */
     fun schemaOf(commandType: String): String? = schemasByCommand[commandType]
+
+    /** The JVM binary class name (`x-wow-class`) of the command type [commandType] (`ctx.agg.Command`). */
+    fun classNameOf(commandType: String): String? = classesByCommand[commandType]
+
+    /** The JVM binary class name (`x-wow-class`) of the schema reference [schema] (`#/$defs/<key>`). */
+    fun classNameOfSchema(schema: String): String? = classesBySchema[schema]
 
     /** The context name of the command type [commandType] (`ctx.agg.Command`), preserving dotted context names. */
     fun contextOf(commandType: String): String? = contextsByCommand[commandType]

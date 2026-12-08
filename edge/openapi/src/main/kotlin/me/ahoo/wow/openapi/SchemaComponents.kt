@@ -22,7 +22,7 @@ import me.ahoo.wow.manifest.SensitiveSchemas
  * are JSON Schema 2020-12, so each is the Manifest's own, with its references (`#/$defs/<key>`) pointing to the
  * component instead (`#/components/schemas/<name>`).
  *
- * A component's name is its key in `$defs`, the binary name of the class (`me.ahoo.shop.Cart$Item`), with every
+ * A component's name is its neutral key in `$defs` (such as `shop.cart.AddItem` or `shop.cart`), with every
  * character OpenAPI does not allow in a name (`[A-Za-z0-9._-]`) written `_`. Should two keys come out the same, or as a
  * [reserved] name (the framework's own, [WowSchemas]), the later key in order gets the first free `_<n>` suffix.
  *

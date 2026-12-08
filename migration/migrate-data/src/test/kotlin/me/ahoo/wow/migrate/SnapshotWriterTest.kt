@@ -293,23 +293,6 @@ class SnapshotWriterTest {
     }
 
     @Test
-    fun `a walk an earlier version completed, recording no heads, is walked again`() = runTest {
-        imported()
-        writer().writeAll(order)
-        checkpoints.update { it.with(order, it.snapshotsOf(order)!!.copy(heads = null)) }
-        writer().writeAll(order).also {
-            it.caughtUp.assert().isFalse()
-            it.skipped.assert().isEqualTo(1)
-            it.done.assert().isTrue()
-        }
-        printed.assert().contains(
-            "example-service.order: its snapshots were written by an earlier version, which recorded no position of " +
-                "the V10 log to catch up from, so every instance is walked again.",
-        )
-        checkpoints.load().snapshotsOf(order)!!.heads.assert().isNotNull()
-    }
-
-    @Test
     fun `an instance the map excludes has no snapshot`() = runTest {
         val empty = streams.first { it.aggregate == order && it.version == 1 }.let {
             it.copy(id = "empty", aggregateId = it.aggregateId.copy(id = ""))

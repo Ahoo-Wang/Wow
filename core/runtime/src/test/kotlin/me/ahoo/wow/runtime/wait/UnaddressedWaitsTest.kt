@@ -147,7 +147,7 @@ class UnaddressedWaitsTest {
             topics.create(ORDER_TOPIC, 1)
             val wait = waitOf(address, Hop.handled("stock.board", STOCK))
             val record = orderRecord("o-1", 1).copyWith(transport = Transport(wait = wait, trace = trace))
-            topics.send(ORDER_TOPIC, EnvelopeCodec.message(record))
+            topics.send(ORDER_TOPIC, EnvelopeCodec.placed(record, 1))
 
             val entry = TopicEntries(ORDER_TOPIC, topics, 1).tail(0, null).take(1).toList().single()
 

@@ -1,5 +1,5 @@
 {
-  "me.ahoo.wow.manifest.tools.QueryShapesTest$InMap" : {
+  "shop.InMap" : {
     "plain" : {
       "k1" : {
         "name" : "a",
@@ -66,7 +66,7 @@
       }
     }
   },
-  "me.ahoo.wow.manifest.tools.QueryShapesTest$InList" : {
+  "shop.InList" : {
     "plain" : [ {
       "name" : "a",
       "count" : 1
@@ -111,7 +111,7 @@
       }
     } ]
   },
-  "me.ahoo.wow.manifest.tools.QueryShapesTest$InNestedMap" : {
+  "shop.InNestedMap" : {
     "plain" : {
       "k1" : {
         "k2" : {
@@ -180,7 +180,7 @@
       }
     }
   },
-  "me.ahoo.wow.manifest.tools.QueryShapesTest$InMapOfList" : {
+  "shop.InMapOfList" : {
     "plain" : {
       "k1" : [ {
         "name" : "a",
@@ -235,7 +235,7 @@
       } ]
     }
   },
-  "me.ahoo.wow.manifest.tools.QueryShapesTest$InListOfMap" : {
+  "shop.InListOfMap" : {
     "plain" : [ {
       "k1" : {
         "name" : "a",

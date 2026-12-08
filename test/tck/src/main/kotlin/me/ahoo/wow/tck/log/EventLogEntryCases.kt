@@ -83,7 +83,7 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
             .assert().isEqualTo(entries.map { it.decodedTransport })
         // read and findByRequestId return facts only: an EventStreamRecord has no place for the transport.
         log.read(carried.ref, 1, 1).toList().single().assertSameAs(carried)
-        checkNotNull(log.findByRequestId(type, "tenant", carried.requestId)).assertSameAs(carried)
+        checkNotNull(log.findByRequestId(type, "tenant", carried.requestId).committed()).assertSameAs(carried)
     }
 
     /**

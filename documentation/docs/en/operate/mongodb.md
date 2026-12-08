@@ -170,7 +170,7 @@ The stores create their collections and indexes on first use, named as on Postgr
 
 | Collection | Holds |
 | --- | --- |
-| `wow_log__<context>__<aggregate>` | The log of one aggregate type, one document per committed stream, and the placeholders of sequences no stream took |
+| `wow_log__<context>__<aggregate>` | The log of one aggregate type, one document per committed stream, the placeholders of sequences no stream took, and the voids of requests (below) |
 | `wow_log__<context>__partition` | One counter document per partition of the context's log: the sequences given out, and the blocks still open |
 | `wow_log_aggregate` | Which aggregate collections each context's log has |
 | `wow_claim__<context>__<aggregate>` | The claims of the creations of one aggregate type that name no aggregate id, when the type's generator cannot aim at a partition: one document per (tenant, request id), the id every attempt of the request takes |
@@ -182,6 +182,12 @@ The stores create their collections and indexes on first use, named as on Postgr
 | `wow_reservation__<context>__<aggregate>` | The unique keys aggregates of one type reserved, one document per (tenant, namespace, key), with its owner |
 | `wow_failure_ledger` | The parked aggregates |
 | `wow_format` | The format version of each structure |
+
+**Voids.** When a command's pending reservation expires and another aggregate takes its key over, Wow voids the first command's request: a document of the request key alone (`partition`, `tenant_id`, `request_id`) and `void: true`, in the partition of the aggregate whose append it is to meet, so that an append of that request still in flight can never commit. A void takes no sequence and has no aggregate or version: no tail, read or query of Wow sees it, and it is never removed. A query written by hand over the log collections does see voids: filter them out with `{version: {$exists: true}}`. This counts them:
+
+```js
+db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true })
+```
 
 A log collection keeps an index for each access attribute an `events` query under an access policy reads, named `access_<name>` and the fingerprint every query index's name ends with (below): a declared attribute's leads with the tenant and holds every stream. The built-in `owner` and `space` are indexed differently. A stream that has one also stores it scoped by its tenant in its own field, `access_key` (the tenant's length, a colon, the tenant, then the value), and `access_owner` and `access_space` are sparse indexes of those keys. So a stream of an aggregate with neither, such as one a job creates, adds no index entry, and an equality or an `$in` on the owner or the space reads the tenant's entries alone, inside an `anyOf` as well. A negation and `isNull` read the attribute itself, by no index of its own, as on PostgreSQL. A query of every tenant (`Wow-Scope: tenant=*`) has no tenant to scope a key with, so its equality on the owner or the space scans the collection. `access_key` is the store's own: no record and no SPI reads it.
 

@@ -19,6 +19,7 @@ import com.tschuchort.compiletesting.configureKsp
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.compiler.model.ModelSymbolProcessorProvider
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.Manifest
 import org.jetbrains.kotlin.compiler.plugin.ExperimentalCompilerApi
 import org.junit.jupiter.api.DynamicTest
@@ -87,7 +88,9 @@ class QueryPathShapesTest {
             DynamicTest.dynamicTest(row.name) {
                 val constants = compiled.constants(row.state)
                 constants.assert().describedAs(row.name).containsExactlyInAnyOrderElementsOf(row.constants)
-                val paths = StateFields.of(Manifest.schemaRef("sample.${row.state}"), completed.defs).map { it.path }
+                val stateKey = completed.defs.entries
+                    .first { (_, v) -> (v as? Map<*, *>)?.get(CLASS_KEYWORD) == "sample.${row.state}" }.key
+                val paths = StateFields.of(Manifest.schemaRef(stateKey), completed.defs).map { it.path }
                 paths.assert().describedAs("${row.name}: the paths of its schema").containsAll(constants)
                 if (row.absent.isNotEmpty()) {
                     paths.assert().describedAs("${row.name}: paths Jackson does not write")

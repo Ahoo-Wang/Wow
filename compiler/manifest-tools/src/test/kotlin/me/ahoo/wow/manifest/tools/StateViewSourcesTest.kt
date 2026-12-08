@@ -18,6 +18,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.annotation.Description
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -80,8 +81,8 @@ class StateViewSourcesTest {
         val fragment = Manifest(contexts = listOf(context))
             .copyWith(
                 defs = mapOf(
-                    "shop.api.cart.Add" to mapOf("type" to "object"),
-                    "shop.api.cart.Added" to mapOf("type" to "object")
+                    "shop.api.cart.Add" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.cart.Add"),
+                    "shop.api.cart.Added" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.cart.Added"),
                 )
             )
         return SchemaIntrospector(javaClass.classLoader).complete(fragment)
@@ -170,7 +171,9 @@ class StateViewSourcesTest {
         val published = listOf(PublishedManifest("cart", "shop.cart", includeState = false))
         views(contract(CartState::class.java, "cart", published = published)).assert().isEmpty()
         val opaque = contract(CartState::class.java, "cart").let {
-            it.copyWith(defs = it.defs + (CartState::class.java.name to mapOf("type" to "object")))
+            it.copyWith(
+                defs = it.defs + ("shop.cart" to mapOf("type" to "object", CLASS_KEYWORD to CartState::class.java.name))
+            )
         }
         views(opaque).assert().isEmpty()
     }
@@ -193,9 +196,10 @@ class StateViewSourcesTest {
             "type" to "object",
             "properties" to mapOf("field" to schema),
             "required" to if (required) listOf("field") else emptyList(),
+            CLASS_KEYWORD to CartState::class.java.name,
         )
         val contract = contract(CartState::class.java, "cart").let {
-            it.copyWith(defs = it.defs + defs + (CartState::class.java.name to state))
+            it.copyWith(defs = it.defs + defs + ("shop.cart" to state))
         }
         return views(contract).single().text
     }
@@ -213,10 +217,11 @@ class StateViewSourcesTest {
                 // A blank word, and one that is no text, say nothing.
                 "plain" to mapOf("type" to "string", "title" to " ", "description" to 7),
             ),
+            CLASS_KEYWORD to CartState::class.java.name,
         )
         val contract = contract(CartState::class.java, "cart").let {
             val item = mapOf("type" to "object", "x-wow-class" to Item::class.java.name)
-            it.copyWith(defs = it.defs + (CartState::class.java.name to state) + (Item::class.java.name to item))
+            it.copyWith(defs = it.defs + ("shop.cart" to state) + (Item::class.java.name to item))
         }
         val text = views(contract).single().text
         text.assert().contains(
@@ -323,9 +328,10 @@ class StateViewSourcesTest {
             "type" to "object",
             "properties" to mapOf("first-name" to mapOf("type" to "string"), "in" to mapOf("type" to "string")),
             "required" to listOf("first-name", "in"),
+            CLASS_KEYWORD to CartState::class.java.name,
         )
         val contract = contract(CartState::class.java, "cart").let {
-            it.copyWith(defs = it.defs + (CartState::class.java.name to state))
+            it.copyWith(defs = it.defs + ("shop.cart" to state))
         }
         views(contract).single().text.assert().contains("val `first-name`: kotlin.String,", "val `in`: kotlin.String,")
     }
@@ -334,7 +340,7 @@ class StateViewSourcesTest {
     fun `a type the schema does not determine should fail the generation, naming the field`() {
         fun failure(schema: Map<String, Any?>, defs: Map<String, Any?> = emptyMap()): String =
             assertThrows<IllegalStateException> { viewOf(schema, defs) }.message!!
-        val field = "${CartState::class.java.name}.field"
+        val field = "shop.cart.field"
         failure(mapOf("type" to "integer")).assert().contains(field, "an integer of no format")
         failure(mapOf("type" to "integer", "format" to "int128")).assert().contains("the format int128")
         failure(mapOf("type" to "object", "properties" to mapOf("a" to mapOf("type" to "string"))))
@@ -393,7 +399,7 @@ class StateViewSourcesTest {
             .contains("    val sides: kotlin.Int,")
         // A view cannot copy a class hierarchy.
         assertThrows<IllegalStateException> { views(contract) }.message.assert().contains(
-            "${PlanState::class.java.name}.main",
+            "shop.plan.main",
             "the polymorphic class ${Shape::class.java.name}, which is not on the api's class path",
         )
     }
@@ -404,10 +410,11 @@ class StateViewSourcesTest {
         val context = contract.contexts.single()
         val cart = context.aggregates.single()
         // Another state class of the same simple name, in the same package.
-        val other = cart.copyWith(name = "other", state = StateManifest(Manifest.schemaRef("shop.domain.CartState")))
+        val other = cart.copyWith(name = "other", state = StateManifest(Manifest.schemaRef("shop.other")))
+        val cartStateDef = SchemaIntrospectorFixtures.defOf(contract, CartState::class.java)
         val clash = contract.copyWith(
             contexts = listOf(context.copyWith(aggregates = listOf(cart, other))),
-            defs = contract.defs + ("shop.domain.CartState" to contract.defs[CartState::class.java.name]),
+            defs = contract.defs + ("shop.other" to (cartStateDef + (CLASS_KEYWORD to "shop.domain.CartState"))),
         )
         assertThrows<IllegalStateException> { views(clash) }.message.assert()
             .contains("would both be viewed as shop.api.cart.CartStateView")

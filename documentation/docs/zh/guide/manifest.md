@@ -171,7 +171,7 @@ Manifest 中的每个名称都遵循同一套语法。编译器要求领域遵�
 
 上下文的名称也由 JVM 的读者（宿主、构建、类路径上的对端契约）按语法把守，不只是生成代码的读者：它为上下文的路由、主题和配置键命名。在一份 Manifest 里，上下文的名称以及上下文内聚合的名称只出现一次：列出两次的 Manifest 会被 JVM 的读者和 TypeScript 生成器拒绝，并指明那个名称，因为两者之一会被当作另一个。
 
-`$defs` 的键是类型的 JVM 二进制名，例如 `a.b.Outer$Inner`。参数化类型的键在括号中加上其类型参数的键，以逗号连接，例如 `a.b.Page(a.b.Item)`；在使用处可为 null 的类型参数后接 `?`，例如 `a.b.Box(java.lang.String?)`。系统命令的请求体以命令的名称为键，例如 `wow.lifecycle.TransferOwner`。schema 以 `#/$defs/<key>` 引用一个定义。这些键在每份文档中都相同，公开端口的和 OpenAPI 文档的也不例外：公开端口略去的是 `x-wow-class` 关键字，即写出这个值的类，契约和内部端口保留它。
+`$defs` 的键是中立、稳定的模型名称，从不含 JVM 包名：聚合状态以聚合类型为键（如 `shop.cart`），领域命令与挂载命令以 `<上下文>.<聚合>.<命令>` 为键（如 `shop.cart.AddItem`），领域事件以 `<上下文>.<聚合>.<事件>` 为键（如 `shop.cart.ItemAdded`），系统命令以系统名称为键（如 `wow.lifecycle.TransferOwner`），嵌套、共享、多态或服务路由类型以所属者的键加上其 `@Name` 或简单名为键（如 `shop.cart.CartItem`、`wow.schedule.JobRule`）。参数化类型的键在括号中加上中立化后的类型参数的键，以逗号连接，例如 `shop.cart.Page(shop.cart.Item)`；在使用处可为 null 的类型参数后接 `?`，例如 `shop.cart.Box(String?)`。schema 以 `#/$defs/<key>` 引用一个定义。这些键在每份文档中都相同，公开端口的和 OpenAPI 文档的也不例外：JVM 二进制类名只写在 `x-wow-class` 关键字中，契约和内部端口保留它，公开端口略去它。
 
 可为 null 的引用写作 `"anyOf": [{"type": "null"}, {"$ref": "#/$defs/<key>"}]`，`null` 选项在前；可为 null 的类型值则在其类型中含有 `null`，例如 `"type": ["string", "null"]`。无论怎样使用，一个类型只有一个定义：没有哪个键指称类型的可为 null 的变体，只在可为 null 处使用的类型也以它自己的键定义，并照此引用。手写的 schema（`schemaOverrides`）可以用 `oneOf` 写可为 null 的引用，或者把引用放在前面：契约生成器和 TypeScript 生成器把每种写法都读作该引用或 `null`。兼容检查把 `anyOf` 写法读作可为 null 的该引用，而把 `oneOf` 按它列出的选项比较。
 

@@ -168,10 +168,9 @@ class IdentityReferenceSchemasTest {
 
     @Test
     fun `ObjectIdGenerators None and JsonIdentityReference alwaysAsId false are not refused`() {
-        val defs = SchemaIntrospector(javaClass.classLoader)
+        val completed = SchemaIntrospector(javaClass.classLoader)
             .complete(stateFragment(NonIdentityState::class.java))
-            .defs
-        val state = defs.getValue(NonIdentityState::class.java.name) as Map<*, *>
+        val state = SchemaIntrospectorFixtures.defOf(completed, NonIdentityState::class.java)
         val props = state["properties"] as Map<*, *>
         props.keys.assert().containsExactlyInAnyOrder("disabled", "plain")
     }
@@ -183,16 +182,20 @@ class IdentityReferenceSchemasTest {
         val intSchema = """{"type":"integer"}"""
         val objSchema = """{"type":"object","properties":{"id":{"type":"integer"}}}"""
 
-        val propDefs = SchemaIntrospector(javaClass.classLoader, mapOf(propertyKey to intSchema))
+        val propCompleted = SchemaIntrospector(javaClass.classLoader, mapOf(propertyKey to intSchema))
             .complete(stateFragment(ReferencedState::class.java))
-            .defs
-        val propSchema = (propDefs.getValue(ReferencedState::class.java.name) as Map<*, *>)["properties"] as Map<*, *>
+        val propSchema = SchemaIntrospectorFixtures.defOf(
+            propCompleted,
+            ReferencedState::class.java
+        )["properties"] as Map<*, *>
         (propSchema["customer"] as Map<*, *>)["type"].assert().isEqualTo("integer")
 
-        val classDefs = SchemaIntrospector(javaClass.classLoader, mapOf(classKey to objSchema))
+        val classCompleted = SchemaIntrospector(javaClass.classLoader, mapOf(classKey to objSchema))
             .complete(stateFragment(TouchCustomer::class.java))
-            .defs
-        val touchProps = (classDefs.getValue(TouchCustomer::class.java.name) as Map<*, *>)["properties"] as Map<*, *>
+        val touchProps = SchemaIntrospectorFixtures.defOf(
+            classCompleted,
+            TouchCustomer::class.java
+        )["properties"] as Map<*, *>
         ((touchProps["customer"] as Map<*, *>)["properties"] as Map<*, *>).keys.assert().containsExactly("id")
 
         // Overriding ReferencedCustomer alone does not describe ReferencedState#customer, which writes an id alone.

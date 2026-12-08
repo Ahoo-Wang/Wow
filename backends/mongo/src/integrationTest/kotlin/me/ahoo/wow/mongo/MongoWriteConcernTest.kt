@@ -36,6 +36,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.reservation.ReservationAttempt
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -101,7 +102,13 @@ class MongoWriteConcernTest {
                 ),
             )
             MongoReservationStore(client, database)
-                .reserve(ReservationScope.of(type, "tenant", "name"), "ahoo", ref, "h", 1.minutes)
+                .reserve(
+                    ReservationScope.of(type, "tenant", "name"),
+                    "ahoo",
+                    ref,
+                    ReservationAttempt.of("h", "r-h", 1),
+                    1.minutes
+                )
             MongoCheckpointStore(client, database).also { it.createSchema() }.save(context, "s", 0, 1)
             MongoLeaseStore(client, database).also { it.createSchema() }.run {
                 acquire(context, 0, "node-1", 1.minutes)

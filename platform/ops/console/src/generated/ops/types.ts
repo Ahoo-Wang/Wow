@@ -3,7 +3,7 @@
 
 /**
  * An action was refused
- * - key: `me.ahoo.wow.ops.api.parked.ActionRefused`
+ * - key: `ops.parked.ActionRefused`
  */
 export interface ActionRefused {
   action: string;
@@ -14,7 +14,7 @@ export interface ActionRefused {
 
 /**
  * Apply a retry spec to a parked entry
- * - key: `me.ahoo.wow.ops.api.parked.ApplyRetrySpec`
+ * - key: `ops.parked.ApplyRetrySpec`
  */
 export interface ApplyRetrySpec {
   claimTtl?: string | null;
@@ -26,7 +26,7 @@ export interface ApplyRetrySpec {
 
 /**
  * A retry spec was requested
- * - key: `me.ahoo.wow.ops.api.parked.ApplyRetrySpecRequested`
+ * - key: `ops.parked.ApplyRetrySpecRequested`
  */
 export interface ApplyRetrySpecRequested {
   claimTtl?: string | null;
@@ -36,7 +36,7 @@ export interface ApplyRetrySpecRequested {
 }
 
 
-/** - key: `me.ahoo.wow.ops.api.parked.EntryAggregate` */
+/** - key: `ops.parked.EntryAggregate` */
 export interface EntryAggregate {
   context: string;
   id: string;
@@ -45,7 +45,7 @@ export interface EntryAggregate {
 }
 
 
-/** - key: `me.ahoo.wow.ops.api.parked.EntryRetrySpec` */
+/** - key: `ops.parked.EntryRetrySpec` */
 export interface EntryRetrySpec {
   applied?: boolean;
   claimTtl: string;
@@ -56,7 +56,7 @@ export interface EntryRetrySpec {
 
 /**
  * Mark a parked entry recoverable or not
- * - key: `me.ahoo.wow.ops.api.parked.MarkRecoverable`
+ * - key: `ops.parked.MarkRecoverable`
  */
 export interface MarkRecoverable {
   failedAt?: string | null;
@@ -66,7 +66,7 @@ export interface MarkRecoverable {
 
 /**
  * A recoverable mark was requested
- * - key: `me.ahoo.wow.ops.api.parked.MarkRecoverableRequested`
+ * - key: `ops.parked.MarkRecoverableRequested`
  */
 export interface MarkRecoverableRequested {
   failedAt: string;
@@ -74,7 +74,7 @@ export interface MarkRecoverableRequested {
 }
 
 
-/** - key: `me.ahoo.wow.ops.api.parked.ParkedEntry` */
+/** - key: `ops.parked.ParkedEntry` */
 export interface ParkedEntry {
   aggregate: EntryAggregate;
   context: string;
@@ -98,7 +98,7 @@ export interface ParkedEntry {
 
 /**
  * A parked entry was recorded
- * - key: `me.ahoo.wow.ops.api.parked.ParkedRecorded`
+ * - key: `ops.parked.ParkedRecorded`
  */
 export interface ParkedRecorded {
   entry: ParkedEntry;
@@ -107,7 +107,7 @@ export interface ParkedRecorded {
 
 /**
  * A parked entry was resolved
- * - key: `me.ahoo.wow.ops.api.parked.ParkedResolved`
+ * - key: `ops.parked.ParkedResolved`
  */
 export interface ParkedResolved {
   failedAt?: string | null;
@@ -116,7 +116,7 @@ export interface ParkedResolved {
 }
 
 
-/** - key: `me.ahoo.wow.ops.domain.parked.ParkedState` */
+/** - key: `ops.parked` */
 export interface ParkedState {
   aggregate: EntryAggregate;
   context: string;
@@ -148,7 +148,7 @@ export interface ParkedState {
 
 /**
  * Retry a parked entry
- * - key: `me.ahoo.wow.ops.api.parked.Retry`
+ * - key: `ops.parked.Retry`
  */
 export interface Retry {
   failedAt?: string | null;
@@ -158,7 +158,7 @@ export interface Retry {
 
 /**
  * A retry was requested
- * - key: `me.ahoo.wow.ops.api.parked.RetryRequested`
+ * - key: `ops.parked.RetryRequested`
  */
 export interface RetryRequested {
   failedAt: string;
@@ -168,7 +168,7 @@ export interface RetryRequested {
 
 /**
  * Skip a parked entry
- * - key: `me.ahoo.wow.ops.api.parked.Skip`
+ * - key: `ops.parked.Skip`
  */
 export interface Skip {
   failedAt: string;
@@ -178,7 +178,7 @@ export interface Skip {
 
 /**
  * A skip was requested
- * - key: `me.ahoo.wow.ops.api.parked.SkipRequested`
+ * - key: `ops.parked.SkipRequested`
  */
 export interface SkipRequested {
   failedAt: string;

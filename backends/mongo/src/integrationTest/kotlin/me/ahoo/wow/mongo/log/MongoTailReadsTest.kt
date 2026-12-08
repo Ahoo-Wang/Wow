@@ -27,6 +27,7 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.PartitionLineage
 import me.ahoo.wow.spi.log.Partitioner
 import org.bson.Document
@@ -81,7 +82,7 @@ class MongoTailReadsTest : MongoLogFixtures() {
         writer.append(stream("a", 2, aggregate = order))
         val entries = withTimeout(TAIL_TIMEOUT_MS) { reader.tail(0).take(3).toList() }
         entries.map { it.stream.ref.type }.assert().containsExactly(order, cart, order)
-        reader.findByRequestId(cart, "tenant", entries[1].stream.requestId)?.ref
+        (reader.findByRequestId(cart, "tenant", entries[1].stream.requestId) as EventStreamRecord?)?.ref
             .assert().isEqualTo(cart.ref("tenant", "b"))
     }
 

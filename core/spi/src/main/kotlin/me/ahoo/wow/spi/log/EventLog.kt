@@ -55,7 +55,8 @@ interface EventLog {
 
     /**
      * Appends [stream] atomically, with [transport] stored beside it as the opaque bytes they are:
-     * [tail] and [readEntries] give them back unchanged, [read] and [findByRequestId] never do.
+     * [tail] and [readEntries] give them back unchanged, [read] and [findByRequestId] never do. A stream whose request
+     * was voided ([voidRequest]) is not appended: [AppendOutcome.Voided].
      */
     suspend fun append(stream: EventStreamRecord, transport: ByteArray? = null): AppendOutcome
 
@@ -160,21 +161,42 @@ interface EventLog {
     suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition?
 
     /**
-     * The stream committed for [requestId] by the aggregate [ref], or by another aggregate of its type and tenant that
-     * an append of [ref] would meet, if any: facts only. This is the stream an append of the request to [ref] would
-     * find already committed. A log whose request key is narrower than the aggregate type, such as MongoDB's, unique
-     * within a partition, reads only what that append meets; by default the type's lookup. The
+     * What holds [requestId]'s key for the aggregate [ref], if anything ([RequestLookup]): the stream committed for it
+     * by [ref], or by another aggregate of its type and tenant that an append of [ref] would meet, or
+     * [RequestLookup.Voided] when the request was voided where that append meets it ([voidRequest]). This is what an
+     * append of the request to [ref] would find. A log whose request key is narrower than the aggregate type, such as
+     * MongoDB's, unique within a partition, reads only what that append meets; by default the type's lookup. The
      * kernel's dedup pre-check and its settling of a conflict call it.
      */
-    suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+    suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
         findByRequestId(ref.type, ref.tenantId, requestId)
 
     /**
-     * The stream committed for [requestId] within [tenantId] in aggregate type [type], if any: facts only. It reads
-     * that type's storage alone, every partition of it. Admission calls it for a creation command that names no
-     * aggregate; a caller that knows the aggregate calls the overload taking its [AggregateRef].
+     * What holds [requestId]'s key within [tenantId] in aggregate type [type], if anything: the stream committed for it,
+     * or [RequestLookup.Voided] ([voidRequest]). It reads that type's storage alone, every partition of it. Admission
+     * calls it for a creation command that names no aggregate; a caller that knows the aggregate calls the overload
+     * taking its [AggregateRef].
      */
-    suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord?
+    suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup?
+
+    /**
+     * Voids [requestId] where an append of it to [ref] meets its request key, unless a stream of it is committed
+     * there: the insert of the void and the lookup of the key are one operation. Answers what then holds the key:
+     * [RequestLookup.Voided] when the void does (this call's, or an earlier one's), else the stream committed for the
+     * request, which keeps it.
+     *
+     * Once voided, a request never commits: an append of it, alone or in a group, answers [AppendOutcome.Voided], and
+     * [findByRequestId] answers [RequestLookup.Voided]. A void is not a stream: [read], [readTail], [readEntries],
+     * [tail], [positionOf], [head], [frontier] and an aggregate listing never see it, and it takes no position in any
+     * partition. It is
+     * never removed, as a creation claim is not ([claimCreation]): a void removed while an attempt of its request is
+     * still in flight would let that attempt commit. A log whose request key is narrower than the aggregate type places
+     * the void where [ref]'s append goes (MongoDB's, in [ref]'s partition).
+     *
+     * It is how a taker of another owner's expired pending reservation keeps the holder's append still in flight from
+     * committing under the key it lost (#8491). A log that wraps another forwards the call: it has no default.
+     */
+    suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup
 
     /**
      * The claim of the aggregate that the creation of request [requestId] within [tenantId] in [type] targets:

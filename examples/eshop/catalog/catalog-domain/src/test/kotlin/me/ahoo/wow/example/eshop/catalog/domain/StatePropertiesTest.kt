@@ -47,9 +47,9 @@ class StatePropertiesTest {
     @Test
     fun `each state's properties should be the paths of its schema`() {
         listOf(
-            ProductStateProperties to "me.ahoo.wow.example.eshop.catalog.domain.product.ProductState",
-            BrandStateProperties to "me.ahoo.wow.example.eshop.catalog.domain.brand.BrandState",
-            CategoryStateProperties to "me.ahoo.wow.example.eshop.catalog.domain.category.CategoryState",
+            ProductStateProperties to "eshop-catalog.product",
+            BrandStateProperties to "eshop-catalog.brand",
+            CategoryStateProperties to "eshop-catalog.category",
         ).forEach { (properties, state) ->
             stateFields(properties).assert().describedAs(state)
                 .containsExactlyInAnyOrderElementsOf(schemaPaths(definition(state), "state"))

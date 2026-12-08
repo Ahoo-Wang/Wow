@@ -47,7 +47,7 @@ internal class PostgresSnapshotSqlCompiler(
         val compiler = PostgresFilterCompiler(query, parameters, layout.expressions)
         val sql = StringBuilder(layout.select(query.query.projection))
             .append(" FROM ").append(table)
-            .append(" WHERE ").append(compiler.filter(query.query.filter))
+            .append(" WHERE ").append(layout.where(compiler.filter(query.query.filter)))
             .append(" ORDER BY ").append(order(query, compiler, query.query.sort, total = true))
         query.query.limit?.let { limit ->
             sql.append(" LIMIT ").append(parameters.bind(SqlParameter.Int8(limit.toLong())))
@@ -61,7 +61,7 @@ internal class PostgresSnapshotSqlCompiler(
         val compiler = PostgresFilterCompiler(query, parameters, layout.expressions)
         val sql = StringBuilder(layout.select(query.query.projection))
             .append(" FROM ").append(table)
-            .append(" WHERE ").append(compiler.filter(query.query.filter))
+            .append(" WHERE ").append(layout.where(compiler.filter(query.query.filter)))
             .append(" ORDER BY ").append(order(query, compiler, query.query.sort, total = true))
             .append(" LIMIT ").append(parameters.bind(SqlParameter.Int8(window.limit.toLong())))
             .append(" OFFSET ").append(parameters.bind(SqlParameter.Int8(window.offset)))
@@ -120,7 +120,7 @@ internal class PostgresSnapshotSqlCompiler(
         val sql = StringBuilder(layout.select(query.query.projection))
         keys.forEachIndexed { index, (value, _) -> sql.append(", ").append(value).append(" AS ").append(key(index)) }
         sql.append(" FROM ").append(table)
-            .append(" WHERE ").append(compiler.filter(query.query.filter))
+            .append(" WHERE ").append(layout.where(compiler.filter(query.query.filter)))
         condition(parameters, keys)?.let { sql.append(" AND ").append(it) }
         sql.append(" ORDER BY ").append(order(query, compiler, query.query.sort, total = false))
             .append(" LIMIT ").append(parameters.bind(SqlParameter.Int8(limit.toLong())))
@@ -134,7 +134,7 @@ internal class PostgresSnapshotSqlCompiler(
     fun count(query: AdmittedQuery<*>, filter: FilterExpression, limit: Long?): SqlStatement {
         val parameters = SqlParameters()
         val compiler = PostgresFilterCompiler(query, parameters, layout.expressions)
-        val where = compiler.filter(filter)
+        val where = layout.where(compiler.filter(filter))
         if (limit == null) return parameters.statement("SELECT count(*) FROM $table WHERE $where")
         val bound = parameters.bind(SqlParameter.Int8(limit))
         return parameters.statement("SELECT count(*) FROM (SELECT 1 FROM $table WHERE $where LIMIT $bound) AS bounded")

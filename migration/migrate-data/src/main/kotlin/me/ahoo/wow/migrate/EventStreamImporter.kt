@@ -63,15 +63,8 @@ internal class EventStreamImporter(
         if (loaded?.completed == true && !options.restart) {
             return stats.report(done = true).also(progress)
         }
-        // An earlier version's single position resumes as one range from there, which holds it from then on.
-        val ranges = loaded?.ranges?.takeUnless { options.restart }
-            ?: if (loaded == null || options.restart) {
-                rangesOf(aggregate, stats)
-            } else {
-                listOf(RangeCheckpoint(after = loaded.after))
-            }
-        val checkpoint = (loaded ?: AggregateCheckpoint(startedAt = clock()))
-            .copy(after = null, completed = false, ranges = ranges)
+        val ranges = loaded?.ranges?.takeUnless { options.restart } ?: rangesOf(aggregate, stats)
+        val checkpoint = (loaded ?: AggregateCheckpoint(startedAt = clock())).copy(completed = false, ranges = ranges)
         save(aggregate, checkpoint)
         val permits = Semaphore(options.concurrency)
         coroutineScope {

@@ -76,8 +76,9 @@ class ImportedKeysTest {
         Files.writeString(path, "{\"name\":\"order_no\",\"cont", StandardOpenOption.APPEND)
         keys.keysOf("order_no").assert().containsExactly(key("order_no", "NO-1"))
 
-        Files.writeString(path, "\n" + Files.readAllLines(path).first() + "\n", StandardOpenOption.APPEND)
-        assertThrows<MigrationException> { keys.keysOf("order_no") }.message!!.assert().contains("Line 2 of $path")
+        // The key line after the format mark, written again after the line it completes, which is broken.
+        Files.writeString(path, "\n" + Files.readAllLines(path)[1] + "\n", StandardOpenOption.APPEND)
+        assertThrows<MigrationException> { keys.keysOf("order_no") }.message!!.assert().contains("Line 3 of $path")
     }
 
     @Test

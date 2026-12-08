@@ -128,7 +128,11 @@ class ParameterMarksTest {
         refusal(fragment(command = TwoPins::class.java)).assert()
             .contains("${TwoPins::class.java.name}: its constructor's parameter second, @JsonProperty")
             .doesNotContain("parameter first")
-        complete(fragment(command = ValidatedPin::class.java)).defs.assert().containsKey(ValidatedPin::class.java.name)
+        SchemaIntrospectorFixtures.defOf(
+            complete(fragment(command = ValidatedPin::class.java)),
+            ValidatedPin::class.java
+        )
+            .assert().isNotEmpty()
     }
 
     @Test
@@ -148,7 +152,8 @@ class ParameterMarksTest {
             StringParam("7777"),
         ).forEach { value ->
             val type = value.javaClass
-            complete(fragment(command = type)).defs.assert().describedAs(type.name).containsKey(type.name)
+            SchemaIntrospectorFixtures.defOf(complete(fragment(command = type)), type).assert()
+                .describedAs(type.name).isNotEmpty()
             WowJson.mapper.writeValueAsString(value).assert().describedAs(type.name).isEqualTo("{}")
         }
     }

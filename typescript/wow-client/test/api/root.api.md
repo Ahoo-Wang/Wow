@@ -438,27 +438,16 @@ export interface CommittedEvent<N extends string = string, B = unknown> {
 }
 
 // @public
-export interface CommitView<S = unknown, E extends CommittedEvent = CommittedEvent, A = AccessValues> {
-    readonly access: A;
-    // (undocumented)
-    readonly commandId: string;
-    // (undocumented)
-    readonly commandType: string;
-    readonly commitTime: number;
+export interface CommitView<S = unknown, E extends CommittedEvent = CommittedEvent, A = AccessValues> extends EventStream<E, A> {
+    readonly access: StreamAccess<A>;
     // (undocumented)
     readonly deleted: boolean;
+    readonly operator: Operator | null;
+    readonly ownerId: string | null;
     // (undocumented)
-    readonly events: readonly E[];
-    // (undocumented)
-    readonly operator?: Operator | null;
-    // (undocumented)
-    readonly requestId: string;
-    // (undocumented)
-    readonly scope: Scope;
+    readonly spaceId: string | null;
     // (undocumented)
     readonly state: S;
-    // (undocumented)
-    readonly version: number;
 }
 
 // @public
@@ -1073,6 +1062,7 @@ export const FrameworkErrorCodes: {
     readonly AGGREGATE_EXISTS: "wow.aggregate.exists";
     readonly AGGREGATE_VERSION_MISMATCH: "wow.aggregate.version-mismatch";
     readonly COMMAND_REQUEST_ID_REUSED: "wow.command.request-id-reused";
+    readonly COMMAND_REQUEST_VOIDED: "wow.command.request-voided";
     readonly COMMAND_CONTENDED: "wow.command.contended";
     readonly AGGREGATE_DELETED: "wow.aggregate.deleted";
     readonly COMMAND_BUSY: "wow.command.busy";
@@ -1790,14 +1780,6 @@ export interface ScheduleSet {
     readonly rule: ScheduleRule;
     // (undocumented)
     readonly target: CommandRef;
-}
-
-// @public
-export interface Scope {
-    // (undocumented)
-    readonly ownerId?: string | null;
-    // (undocumented)
-    readonly spaceId?: string | null;
 }
 
 // @public

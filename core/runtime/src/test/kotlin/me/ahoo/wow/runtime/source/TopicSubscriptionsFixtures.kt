@@ -27,6 +27,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -103,7 +104,9 @@ abstract class TopicSubscriptionsFixtures {
         it.awaitStarted()
     }
 
-    protected suspend fun partitionOf(id: String): Int = topics.partitionOf(ORDER_TOPIC, order(id).toString())
+    /** The partition [id]'s records are in: its log's, as the transport sink places them ([publish]). */
+    protected suspend fun partitionOf(id: String): Int =
+        Partitioner.partitionOf(order(id), topics.partitions(ORDER_TOPIC).size)
 
     protected companion object {
         val BOARD_ID = SubscriptionId(ORDER.context, BOARD)

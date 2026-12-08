@@ -63,10 +63,10 @@ const LONG = '9007199254740993';
 const generation = sharedGeneration(async () => {
   const generated = await generateCompiling(
     MANIFEST,
-    `import { ShapesClient, type MoveHome, type ShapeTree, type WriterShapes } from './out/index.js';
+    `import { ShapesClient, type BoardState, type MoveHome, type ShapeTree } from './out/index.js';
 declare const shapes: ShapesClient;
 // A type used once is written in place: the payment is the state's.
-type ShapePayment = WriterShapes['payment'];
+type ShapePayment = BoardState['payment'];
 // The command's own property beside its unwrapped home's: it takes, and needs, both.
 const body: MoveHome = { sku: 's-1', home_street: 'Main St', home_zip: '100' };
 await shapes.board.commands.moveHome('b1', body);
@@ -92,9 +92,7 @@ describe("the shapes the Manifest's writer writes", () => {
     expect(types).toContain(
       'export type MoveHome = { sku: string; } & { home_street: string; home_zip: string; };',
     );
-    expect(types).toContain(
-      "export type ShapeTreeNode2 = ShapeTreeNode1 & { type: 'node'; };",
-    );
+    expect(types).toContain("export type Node2 = Node1 & { type: 'node'; };");
     expect(types).toContain(
       "payment: ['ShapePayment$Card', { amountMinor: string; }, ...unknown[]] | ['ShapePayment$Cash', { note: string; }, ...unknown[]];",
     );
@@ -125,7 +123,7 @@ console.log(JSON.stringify({ state, sent: requests.filter(r => r.body).map(r => 
     expect(JSON.parse(sent[0])).toEqual(JSON.parse(SAMPLES.body));
     writeFileSync(
       join(output, 'value.ts'),
-      `import type { WriterShapes } from './index.js';\nexport const state: WriterShapes = ${JSON.stringify(state)};\n`,
+      `import type { BoardState } from './index.js';\nexport const state: BoardState = ${JSON.stringify(state)};\n`,
     );
     expect(typeCheck(output, BUNDLER_OPTIONS)).toEqual([]);
   }, 60000);

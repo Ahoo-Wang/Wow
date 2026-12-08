@@ -97,7 +97,7 @@ import java.util.Locale
  *   snapshot model is queried, and `GET /wow/dataset` lists those the caller sees; a dataset that joins or leaves
  *   while the node runs is served or not from then on;
  * - `GET /wow/manifest` answers [manifest] without the `x-wow-class` keyword of its schemas ([withoutClassNames]),
- *   which the internal port's keeps (the keys of its `$defs` are the types' binary names on both ports), unless
+ *   which the internal port's keeps (the keys of its `$defs` are neutral model names on both ports), unless
  *   [WowHttpOptions.manifestEndpoint] is off;
  * - `GET /wow/openapi` answers the OpenAPI 3.1 document of these routes ([openApiOf],.2), the internal commands left
  *   out, unless

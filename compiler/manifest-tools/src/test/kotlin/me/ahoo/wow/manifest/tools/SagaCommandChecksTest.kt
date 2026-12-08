@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.lifecycle.TransferOwner
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.FunctionManifest
@@ -79,7 +80,10 @@ class SagaCommandChecksTest {
                     subscriptions = listOf(saga),
                 ),
             ),
-            defs = referred.associate { Manifest.schemaKey(it) to mapOf("type" to "object") },
+            defs = referred.associate {
+                val key = Manifest.schemaKey(it)
+                key to mapOf("type" to "object", CLASS_KEYWORD to key)
+            },
         )
         val classes = File(directory, "classes")
         ManifestJson.write(fragment, File(classes, "${Manifest.FRAGMENT_DIRECTORY}/shop.json"))
@@ -162,6 +166,10 @@ class SagaCommandChecksTest {
                     aggregates = listOf(aggregate("cart"), aggregate("wishlist")),
                     subscriptions = listOf(saga),
                 ),
+            ),
+            defs = mapOf(
+                CartState::class.java.name to mapOf("type" to "object", CLASS_KEYWORD to CartState::class.java.name),
+                Reserve::class.java.name to mapOf("type" to "object", CLASS_KEYWORD to Reserve::class.java.name),
             ),
         )
         ManifestTools.untakenCommands(manifest, emptyList()).map { it.toString() }.assert().containsExactly(

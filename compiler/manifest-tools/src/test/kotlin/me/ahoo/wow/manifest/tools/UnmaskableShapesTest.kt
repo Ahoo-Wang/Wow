@@ -96,7 +96,7 @@ class UnmaskableShapesTest {
         refusal(stateFragment(Pins::class.java)).assert().contains("shop.plan state: state.pin", "integer")
         refusal(held(Pins::class.java)).assert()
             .contains("shop.plan event Changed: body.pin", "shop.plan command Set: body.pin", "integer")
-        complete(stateFragment(WrittenPins::class.java)).defs.assert().containsKey(WrittenPins::class.java.name)
+        complete(stateFragment(WrittenPins::class.java)).defs.assert().containsKey("shop.plan")
     }
 
     @Test
@@ -120,8 +120,10 @@ class UnmaskableShapesTest {
 
     @Test
     fun `the shapes a read masks should still be marked`() {
-        val properties = complete(stateFragment(Maskable::class.java)).defs[Maskable::class.java.name]
-            .let { (it as Map<*, *>)["properties"] as Map<*, *> }
+        val properties = SchemaIntrospectorFixtures.defOf(
+            complete(stateFragment(Maskable::class.java)),
+            Maskable::class.java
+        )["properties"] as Map<*, *>
         listOf("codes", "byName", "nested").forEach { name ->
             (properties[name] as Map<*, *>)["x-wow-sensitive"].assert().describedAs(name)
                 .isEqualTo(mapOf("level" to "confidential"))

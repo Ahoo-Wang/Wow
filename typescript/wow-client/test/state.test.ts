@@ -17,7 +17,13 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OwnStateClient, StateClient, type SystemEvent } from '../src/index.js';
+import {
+  type CommitView,
+  type EventStream,
+  OwnStateClient,
+  StateClient,
+  type SystemEvent,
+} from '../src/index.js';
 import { snapshotOf } from '../src/testing.js';
 import { BASE_URL, jsonResponse, stubFetch } from './fixtures/fetchStub';
 import { client, PRODUCT, problemResponse } from './fixtures/clients';
@@ -139,27 +145,35 @@ describe('StateClient', () => {
         ref,
         commits: [
           {
+            aggregateId: 'p1',
+            tenantId: '(0)',
             version: 1,
             commitTime: 1000,
             commandId: 'c1',
             requestId: 'r1',
             commandType: 'eshop-catalog.product.CreateProduct',
+            ownerId: null,
+            spaceId: null,
+            operator: null,
+            access: { owner: null, space: null },
             events: [],
-            scope: {},
             deleted: false,
-            access: {},
             state: {},
           },
           {
+            aggregateId: 'p1',
+            tenantId: '(0)',
             version: 2,
             commitTime: 2000,
             commandId: 'c2',
             requestId: 'r2',
             commandType: 'eshop-catalog.product.RenameProduct',
+            ownerId: null,
+            spaceId: null,
+            operator: null,
+            access: { owner: null, space: null },
             events: [],
-            scope: {},
             deleted: false,
-            access: {},
             state: {},
           },
         ],
@@ -171,6 +185,15 @@ describe('StateClient', () => {
     const { requests } = stubFetch(() => jsonResponse(pages[index++]!));
     const states = new StateClient(PRODUCT, client());
     const first = await states.trace('p1', { from: 1, to: 5, limit: 2 });
+    const asStream: EventStream = first.commits[0]!;
+    expect(asStream.aggregateId).toBe('p1');
+    expect(asStream.tenantId).toBe('(0)');
+    expect(asStream.ownerId).toBeNull();
+    expect(asStream.spaceId).toBeNull();
+    expect(asStream.access).toEqual({ owner: null, space: null });
+    const asCommit: CommitView = first.commits[0]!;
+    expect(asCommit.deleted).toBe(false);
+    expect(asCommit.state).toEqual({});
     expect(first.next).toBe(3);
     const end = await states.trace('p1', {
       from: first.next ?? undefined,
@@ -196,15 +219,19 @@ describe('StateClient', () => {
         }
       | SystemEvent;
     const commit = (version: number, events: unknown[]) => ({
+      aggregateId: 'p1',
+      tenantId: '(0)',
       version,
       commitTime: version * 1000,
       commandId: `c${version}`,
       requestId: `r${version}`,
       commandType: 'wow.lifecycle.TransferOwner',
+      ownerId: 'bob',
+      spaceId: null,
+      operator: null,
+      access: { owner: 'bob', space: null },
       events,
-      scope: { ownerId: 'bob' },
       deleted: false,
-      tags: {},
       state: {},
     });
     stubFetch(() =>

@@ -27,6 +27,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.CountedMongo
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.log.VersionPages
 import me.ahoo.wow.tck.containers.WowContainers
@@ -88,10 +89,10 @@ class MongoAggregateReadsTest : MongoLogFixtures() {
                 .assert().isInstanceOf(AppendOutcome.Committed::class.java)
             log.append(stream(b, 1, requestId = "reused", aggregate = order))
                 .assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            log.findByRequestId(order.ref("tenant", a), "reused")?.ref?.id.assert().isEqualTo(a)
-            log.findByRequestId(order.ref("tenant", b), "reused")?.ref?.id.assert().isEqualTo(b)
+            (log.findByRequestId(order.ref("tenant", a), "reused") as EventStreamRecord?)?.ref?.id.assert().isEqualTo(a)
+            (log.findByRequestId(order.ref("tenant", b), "reused") as EventStreamRecord?)?.ref?.id.assert().isEqualTo(b)
             // Without the aggregate the lookup seeks every partition and finds one of them.
-            log.findByRequestId(order, "tenant", "reused")?.ref?.id.assert().isIn(a, b)
+            (log.findByRequestId(order, "tenant", "reused") as EventStreamRecord?)?.ref?.id.assert().isIn(a, b)
         }
 
     @Test

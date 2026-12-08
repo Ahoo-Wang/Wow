@@ -46,9 +46,9 @@ internal object ContractPackages {
      * package the contexts' classes share today, or when it is no Java package name (the one check of its value),
      * naming the segment.
      */
-    fun of(declared: String?, contexts: List<ContextManifest>, module: String): String? {
+    fun of(declared: String?, contexts: List<ContextManifest>, defs: Map<String, Any?>, module: String): String? {
         if (contexts.isEmpty()) return declared
-        checkNotNull(declared) { missing(contexts, module) }
+        checkNotNull(declared) { missing(contexts, defs, module) }
         problem(declared)?.let { problem ->
             error("wow { contractPackage = \"$declared\" } of project '$module' is not a Java package name: $problem.")
         }
@@ -65,9 +65,9 @@ internal object ContractPackages {
         return null
     }
 
-    private fun missing(contexts: List<ContextManifest>, module: String): String {
+    private fun missing(contexts: List<ContextManifest>, defs: Map<String, Any?>, module: String): String {
         val names = contexts.joinToString(" and ") { "${it.name} (${ContractSources.pascal(it.name)}Contract)" }
-        val shared = PeerContracts.packageOf(contexts.flatMap(PeerContracts::classesOf))
+        val shared = PeerContracts.packageOf(contexts.flatMap { PeerContracts.classesOf(it, defs) })
         val line = "wow { contractPackage = \"${shared.ifEmpty { "<package>" }}\" }"
         val value = if (shared.isEmpty()) {
             "Its command and event classes share no package, so choose one: $line"

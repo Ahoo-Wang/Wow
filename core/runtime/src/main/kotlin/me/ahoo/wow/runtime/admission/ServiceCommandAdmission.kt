@@ -142,9 +142,10 @@ internal class ServiceCommandAdmission(
     /**
      * [command], of [model], sent for the [acting] tenant and admitted ([refusalOf]), in its tenant and with its aggregate
      * id assigned when it names none (5): a creation that names no aggregate takes the id its request created, or a new
-     * one.
+     * one. Null when such a creation's request was voided: its caller refuses it as it refuses what [refusalOf] answers,
+     * with [CreationIds.voided].
      */
-    suspend fun <C : Any> assign(model: AggregateModel<*>, command: Command<C>, acting: String?): Command<C> {
+    suspend fun <C : Any> assign(model: AggregateModel<*>, command: Command<C>, acting: String?): Command<C>? {
         val ref = refOf(command, acting)
         return creations.assign(model, if (ref === command.ref) command else command.copyWith(ref = ref))
     }

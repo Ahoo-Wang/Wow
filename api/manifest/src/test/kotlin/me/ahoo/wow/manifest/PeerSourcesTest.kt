@@ -20,10 +20,13 @@ import org.junit.jupiter.api.assertThrows
 
 /** A subscription of another context's events by type reads the aggregates the peer contracts list them under. */
 class PeerSourcesTest {
-    private fun aggregate(name: String, vararg events: String) = AggregateManifest(
+    private fun aggregate(context: String, name: String, vararg events: String) = AggregateManifest(
         name,
-        state = StateManifest(Manifest.schemaRef("sample.${name}State")),
-        events = events.map { EventManifest(name = it.substringAfterLast('.'), schema = Manifest.schemaRef(it)) },
+        state = StateManifest(Manifest.schemaRef("$context.$name")),
+        events = events.map {
+            val simple = it.substringAfterLast('.')
+            EventManifest(name = simple, schema = Manifest.schemaRef("$context.$name.$simple"))
+        },
     )
 
     private val ordering = Manifest(
@@ -31,14 +34,26 @@ class PeerSourcesTest {
             ContextManifest(
                 "ordering",
                 aggregates = listOf(
-                    aggregate("order", "ordering.OrderPaid", "ordering.OrderShipped", "ordering.Shared"),
-                    aggregate("invoice", "ordering.InvoiceSent", "ordering.Shared"),
+                    aggregate("ordering", "order", "ordering.OrderPaid", "ordering.OrderShipped", "ordering.Shared"),
+                    aggregate("ordering", "invoice", "ordering.InvoiceSent", "ordering.Shared"),
                 ),
             ),
         ),
+        defs = mapOf(
+            "ordering.order.OrderPaid" to mapOf("type" to "object", CLASS_KEYWORD to "ordering.OrderPaid"),
+            "ordering.order.OrderShipped" to mapOf("type" to "object", CLASS_KEYWORD to "ordering.OrderShipped"),
+            "ordering.order.Shared" to mapOf("type" to "object", CLASS_KEYWORD to "ordering.Shared"),
+            "ordering.invoice.InvoiceSent" to mapOf("type" to "object", CLASS_KEYWORD to "ordering.InvoiceSent"),
+            "ordering.invoice.Shared" to mapOf("type" to "object", CLASS_KEYWORD to "ordering.Shared"),
+        ),
     )
     private val inventory = Manifest(
-        contexts = listOf(ContextManifest("inventory", aggregates = listOf(aggregate("stock", "inventory.Reserved")))),
+        contexts = listOf(
+            ContextManifest("inventory", aggregates = listOf(aggregate("inventory", "stock", "inventory.Reserved")))
+        ),
+        defs = mapOf(
+            "inventory.stock.Reserved" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.Reserved"),
+        ),
     )
 
     private fun service(vararg schemas: String, nullable: Boolean = true) = Manifest(
@@ -60,6 +75,7 @@ class PeerSourcesTest {
                 ),
             ),
         ),
+        defs = schemas.associateWith { mapOf("type" to "object", CLASS_KEYWORD to it) },
     )
 
     @Test
@@ -100,7 +116,7 @@ class PeerSourcesTest {
                     "type" to "object",
                     "properties" to mapOf("paid" to Manifest.refSchema("ordering.OrderPaid")),
                 ),
-                "ordering.OrderPaid" to mapOf("type" to "object"),
+                "ordering.OrderPaid" to mapOf("type" to "object", CLASS_KEYWORD to "ordering.OrderPaid"),
             ),
         )
         val resolved = PeerSources.resolve(manifest, listOf(ordering))
@@ -160,7 +176,8 @@ class PeerSourcesTest {
         val taken = service("ordering.OrderPaid").let { manifest ->
             manifest.copyWith(
                 defs = mapOf(
-                    "ordering.OrderPaid" to objectSchema + ("properties" to mapOf("p" to Manifest.refSchema("ordering.Paid"))),
+                    "ordering.OrderPaid" to objectSchema + (CLASS_KEYWORD to "ordering.OrderPaid") +
+                        ("properties" to mapOf("p" to Manifest.refSchema("ordering.Paid"))),
                     "ordering.Paid" to objectSchema,
                     "payment.Unreferenced" to objectSchema,
                 ),
@@ -180,5 +197,15 @@ class PeerSourcesTest {
         )
         PeerSources.resolve(shared, listOf(ordering)).defs.keys.assert()
             .containsExactlyInAnyOrder("ordering.Paid", "payment.Unreferenced")
+    }
+
+    @Test
+    fun `resolving an event schema that carries no x-wow-class should fail naming it`() {
+        val withoutClass = service("ordering.OrderPaid").copyWith(
+            defs = mapOf("ordering.OrderPaid" to mapOf("type" to "object")),
+        )
+        assertThrows<ContractException> {
+            PeerSources.resolve(withoutClass, listOf(ordering))
+        }.problems.single().assert().contains("ordering.OrderPaid", CLASS_KEYWORD)
     }
 }

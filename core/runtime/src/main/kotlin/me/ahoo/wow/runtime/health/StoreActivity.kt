@@ -35,6 +35,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.PartitionLineage
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseStore
@@ -335,11 +336,14 @@ private open class TrackedEventLog(
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
         activity.call(::unavailable) { log.positionOf(ref, version) }
 
-    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
         activity.call(::unavailable) { log.findByRequestId(ref, requestId) }
 
-    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         activity.call(::unavailable) { log.findByRequestId(type, tenantId, requestId) }
+
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup =
+        activity.call(::unavailable) { log.voidRequest(ref, requestId) }
 
     override suspend fun claimCreation(
         type: AggregateType,

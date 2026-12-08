@@ -3,7 +3,7 @@
 
 /**
  * Commit an order's reservation
- * - key: `me.ahoo.wow.example.eshop.inventory.api.stock.CommitReservation`
+ * - key: `eshop-inventory.stock.CommitReservation`
  */
 export interface CommitReservation {
   orderId: string;
@@ -12,7 +12,7 @@ export interface CommitReservation {
 
 /**
  * Receive stock
- * - key: `me.ahoo.wow.example.eshop.inventory.api.stock.ReceiveStock`
+ * - key: `eshop-inventory.stock.ReceiveStock`
  */
 export interface ReceiveStock {
   quantity: number;
@@ -21,7 +21,7 @@ export interface ReceiveStock {
 
 /**
  * Release an order's reservation
- * - key: `me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation`
+ * - key: `eshop-inventory.stock.ReleaseReservation`
  */
 export interface ReleaseReservation {
   orderId: string;
@@ -30,7 +30,7 @@ export interface ReleaseReservation {
 
 /**
  * An order's reservation was committed
- * - key: `me.ahoo.wow.example.eshop.inventory.api.stock.ReservationCommitted`
+ * - key: `eshop-inventory.stock.ReservationCommitted`
  */
 export interface ReservationCommitted {
   orderId: string;
@@ -40,7 +40,7 @@ export interface ReservationCommitted {
 
 /**
  * An order's reservation was released
- * - key: `me.ahoo.wow.example.eshop.inventory.api.stock.ReservationReleased`
+ * - key: `eshop-inventory.stock.ReservationReleased`
  */
 export interface ReservationReleased {
   orderId: string;
@@ -50,7 +50,7 @@ export interface ReservationReleased {
 
 /**
  * Reserve stock for an order
- * - key: `me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock`
+ * - key: `eshop-inventory.stock.ReserveStock`
  */
 export interface ReserveStock {
   orderId: string;
@@ -60,7 +60,7 @@ export interface ReserveStock {
 
 /**
  * Stock was received
- * - key: `me.ahoo.wow.example.eshop.inventory.api.stock.StockReceived`
+ * - key: `eshop-inventory.stock.StockReceived`
  */
 export interface StockReceived {
   quantity: number;
@@ -69,7 +69,7 @@ export interface StockReceived {
 
 /**
  * Stock was reserved for an order
- * - key: `me.ahoo.wow.example.eshop.inventory.api.stock.StockReserved`
+ * - key: `eshop-inventory.stock.StockReserved`
  */
 export interface StockReserved {
   orderId: string;
@@ -77,7 +77,7 @@ export interface StockReserved {
 }
 
 
-/** - key: `me.ahoo.wow.example.eshop.inventory.domain.stock.StockState` */
+/** - key: `eshop-inventory.stock` */
 export interface StockState {
   available: number;
   onHand: number;

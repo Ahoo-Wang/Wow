@@ -177,12 +177,12 @@ class FormatShapesTest {
     fun `a property whose schema the module declares should not be looked into`() {
         val declared = mapOf("${InstantOnly::class.java.name}#at" to """{"type":"number"}""")
         SchemaIntrospector(javaClass.classLoader, declared).complete(stateFragment(InstantOnly::class.java)).defs
-            .assert().containsKey(InstantOnly::class.java.name)
+            .assert().containsKey("shop.plan")
     }
 
     @Test
     fun `a @JsonFormat that writes what the schema describes should be generated`() {
-        complete(WrittenAsDescribed::class.java).defs.assert().containsKey(WrittenAsDescribed::class.java.name)
+        complete(WrittenAsDescribed::class.java).defs.assert().containsKey("shop.plan")
     }
 
     @Test

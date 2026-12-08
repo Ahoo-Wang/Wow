@@ -18,7 +18,6 @@ import me.ahoo.wow.spi.sink.Sink
 import me.ahoo.wow.spi.state.StateEventRecord
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.EnvelopeHeaders
-import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
 
 /**
@@ -30,7 +29,7 @@ import me.ahoo.wow.spi.transport.TopicProducer
  * [partitions]), as a command does in its command topic, never to the one the broker's partitioner picks from the key:
  * an aggregate's records stay in one partition, in order, whatever partitions the topic gains later, which receive
  * nothing. Each carries the log's count in the `wow-partitions` header ([EnvelopeHeaders.PARTITIONS]), so a reader
- * tells the records placed so from those its key's hash placed. The topic has at least the log's partitions, which
+ * takes each where its header says ([EnvelopeCodec.placed]). The topic has at least the log's partitions, which
  * the node checks at its start.
  */
 internal class TopicSink(private val producer: TopicProducer, val topic: String, private val partitions: Int) : Sink {
@@ -43,16 +42,7 @@ internal class TopicSink(private val producer: TopicProducer, val topic: String,
         if (records.isEmpty()) {
             return
         }
-        val messages = records.map { record ->
-            val message = EnvelopeCodec.message(record)
-            TopicMessage.of(
-                message.key,
-                message.value,
-                message.headers + (EnvelopeHeaders.PARTITIONS to partitions.toString()),
-                Partitioner.partitionOf(record.ref, partitions),
-            )
-        }
-        producer.send(topic, messages)
+        producer.send(topic, records.map { EnvelopeCodec.placed(it, partitions) })
     }
 
     override fun toString(): String = "TopicSink($topic)"

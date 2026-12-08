@@ -40,6 +40,7 @@ import me.ahoo.wow.runtime.binding.cartModel
 import me.ahoo.wow.runtime.clockOf
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
@@ -106,11 +107,14 @@ class MalformedScheduleHeadersTest {
                 val command = Command("c-$index", "r-$index", ref, AddItems(listOf("apple")))
                 val wire = ClusterCodec.wire(cart, command).copyWith(headers = slot.headers() + header)
                 intake.execute(wire, null)
-                log.findByRequestId(ref, "r-$index")!!.version.assert().describedAs("$header").isEqualTo(index + 1)
+                log.findByRequestId(
+                    ref,
+                    "r-$index"
+                ).committed()!!.version.assert().describedAs("$header").isEqualTo(index + 1)
             }
             val next = Command("c-next", "r-next", ref, AddItems(listOf("pear")))
             intake.execute(ClusterCodec.wire(cart, next), null)
-            log.findByRequestId(ref, "r-next")!!.version.assert().isEqualTo(malformed.size + 1)
+            log.findByRequestId(ref, "r-next").committed()!!.version.assert().isEqualTo(malformed.size + 1)
             // The same command read as scheduled is not decided before its slot is due: what the rows are not.
             val scheduled = Command("c-due", "r-due", ref, AddItems(listOf("plum")))
             runCatching { intake.execute(ClusterCodec.wire(cart, scheduled).copyWith(headers = slot.headers()), null) }
@@ -123,7 +127,7 @@ class MalformedScheduleHeadersTest {
         val ref = ScheduleJobModel.refOf(SHOP, JOB)
         val enable = Command("c-enable", "r-enable", ref, EnableJob(JOB))
         intake.execute(ClusterCodec.wire(jobs, enable), null)
-        log.findByRequestId(ref, "r-enable")!!.version.assert().isEqualTo(1)
+        log.findByRequestId(ref, "r-enable").committed()!!.version.assert().isEqualTo(1)
         val tickSlot = ScheduleContext("timer-1", ScheduleJobs.TICK_KEY, 1, NOW)
         val replyTo = ReplyTo("sales", "OrderSaga.onOrderPlaced", CART.ref(TENANT, "order-1"), 1)
         malformed.forEachIndexed { index, header ->
@@ -143,7 +147,7 @@ class MalformedScheduleHeadersTest {
         // The instance takes its next command: a tick its schedule sent commits.
         val next = Command("c-tick-next", "r-tick-next", ref, TickJob())
         intake.execute(ClusterCodec.wire(jobs, next).copyWith(headers = tickSlot.headers()), null)
-        log.findByRequestId(ref, "r-tick-next")!!.version.assert().isEqualTo(2)
+        log.findByRequestId(ref, "r-tick-next").committed()!!.version.assert().isEqualTo(2)
     }
 
     @Test
@@ -167,7 +171,7 @@ class MalformedScheduleHeadersTest {
             withTimeout(1.seconds) {
                 longWaitIntake.execute(wire, null)
             }
-            log.findByRequestId(ref, "r-min-$index")!!.version.assert().isEqualTo(index + 1)
+            log.findByRequestId(ref, "r-min-$index").committed()!!.version.assert().isEqualTo(index + 1)
         }
     }
 

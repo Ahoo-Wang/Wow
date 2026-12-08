@@ -51,11 +51,11 @@ class InternalCommandsTest {
                     aggregates = listOf(
                         AggregateManifest(
                             "box",
-                            state = StateManifest(Manifest.schemaRef("BoxState")),
+                            state = StateManifest(Manifest.schemaRef("mail.box")),
                             commands = listOf(
                                 CommandManifest(
                                     "Seal",
-                                    schema = Manifest.schemaRef(Seal::class.java.name),
+                                    schema = Manifest.schemaRef("mail.box.Seal"),
                                     routes = CommandRoutes.of("mail", "box", "Seal", Creation.NONE),
                                     internal = true,
                                 ),
@@ -64,6 +64,7 @@ class InternalCommandsTest {
                     ),
                 ),
             ),
+            defs = mapOf("mail.box.Seal" to mapOf("type" to "object", "x-wow-class" to Seal::class.java.name)),
         ),
     )
 

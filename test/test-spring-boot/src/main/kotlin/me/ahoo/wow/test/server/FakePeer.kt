@@ -35,6 +35,7 @@ import me.ahoo.wow.manifest.ClassPathContracts
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.FrameworkErrors
 import me.ahoo.wow.manifest.Manifest
+import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
 import me.ahoo.wow.spi.id.GlobalIdGenerator
@@ -250,7 +251,6 @@ class FakePeer internal constructor(
     private companion object {
         const val LOOPBACK = "127.0.0.1"
         const val ID = "id"
-        const val DEFS_PREFIX = "#/\$defs/"
 
         /** Wow's JSON, refusing a property given twice in one object, as the peer's reader of a request does. */
         val STRICT: ObjectReader = WowJson.mapper.reader().with(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -270,14 +270,21 @@ class FakePeer internal constructor(
         fun commandsOf(contract: Manifest, context: String, classLoader: ClassLoader): List<PeerCommand> =
             contract.contexts.filter { it.name == context }.flatMap { it.aggregates }.flatMap { aggregate ->
                 aggregate.commands.map { command ->
-                    PeerCommand(AggregateType(context, aggregate.name), command, classOf(command.schema, classLoader))
+                    PeerCommand(
+                        AggregateType(context, aggregate.name),
+                        command,
+                        classOf(command.schema, contract.defs, classLoader),
+                    )
                 }
             }
 
-        fun classOf(schema: String, classLoader: ClassLoader): Class<*>? = try {
-            Class.forName(schema.removePrefix(DEFS_PREFIX), false, classLoader)
-        } catch (_: ClassNotFoundException) {
-            null
+        fun classOf(schema: String, defs: Map<String, Any?>, classLoader: ClassLoader): Class<*>? {
+            val binary = schemaClassName(schema, defs) ?: return null
+            return try {
+                Class.forName(binary, false, classLoader)
+            } catch (_: ClassNotFoundException) {
+                null
+            }
         }
     }
 }

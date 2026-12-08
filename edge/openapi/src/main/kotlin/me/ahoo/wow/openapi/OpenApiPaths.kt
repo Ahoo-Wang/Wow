@@ -166,8 +166,8 @@ internal class OpenApiPaths(
         /** A snapshot, as a state read and a snapshot query answer it. */
         val snapshot: Map<String, Any?> = refined(WowSchemas.SNAPSHOT, *snapshotProperties())
 
-        /** One commit of a trace: the aggregate after it. */
-        val commit: Map<String, Any?> = obj("properties" to obj(*snapshotProperties()))
+        /** One commit of a trace: the event stream record plus the aggregate's state after it. */
+        val commit: Map<String, Any?> = obj("properties" to obj(*commitProperties()))
 
         /** An event stream, as an events query answers it. */
         val stream: Map<String, Any?> = declared?.let {
@@ -177,6 +177,11 @@ internal class OpenApiPaths(
         private fun snapshotProperties(): Array<Pair<String, Any?>> = listOfNotNull(
             "state" to state,
             declared?.let { "access" to WowSchemas.access(it, stream = false) },
+        ).toTypedArray()
+
+        private fun commitProperties(): Array<Pair<String, Any?>> = listOfNotNull(
+            "state" to state,
+            declared?.let { "access" to WowSchemas.access(it, stream = true) },
         ).toTypedArray()
     }
 

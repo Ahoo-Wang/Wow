@@ -14,6 +14,7 @@
 package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.WowJson
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -63,7 +64,8 @@ class JavaNullabilityTest {
     private fun defsOf(type: Class<*>): Map<String, Any?> =
         SchemaIntrospector(javaClass.classLoader).complete(QueryKeywordsTest.fragment(type)).defs
 
-    private fun schemaOf(type: Class<*>): Map<*, *> = defsOf(type).getValue(type.name) as Map<*, *>
+    private fun schemaOf(type: Class<*>): Map<*, *> =
+        SchemaIntrospectorFixtures.defOf(Manifest(defs = defsOf(type)), type)
 
     private fun Map<*, *>.properties(): Map<*, *> = this["properties"] as Map<*, *>
 
@@ -132,7 +134,7 @@ class JavaNullabilityTest {
     @Test
     fun `a JSpecify null-marked scope changes nothing, its references take null all the same`() {
         val defs = defsOf(JavaNullMarked::class.java)
-        val record = defs.getValue(JavaNullMarked::class.java.name) as Map<*, *>
+        val record = SchemaIntrospectorFixtures.defOf(Manifest(defs = defs), JavaNullMarked::class.java)
         record.nullables().assert().containsExactly("loose", "marked", "nested", "plain")
         // The classes nested in the scope, the one that leaves it too: each reference takes null.
         listOf("nested", "loose").forEach { name ->

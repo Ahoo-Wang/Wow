@@ -34,6 +34,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
@@ -334,16 +335,21 @@ class RelayedAuthorizationTest {
     private val withWallet: Manifest = stockManifest().let { manifest ->
         val wallet = AggregateManifest(
             "wallet",
-            state = StateManifest(Manifest.schemaRef("walletState")),
+            state = StateManifest(Manifest.schemaRef("$STOCK.wallet")),
             commands = listOf(
-                CommandManifest("Fill", schema = Manifest.schemaRef(Fill::class.java.name), creation = Creation.ALLOWED),
+                CommandManifest("Fill", schema = Manifest.schemaRef("$STOCK.wallet.Fill"), creation = Creation.ALLOWED),
             ) + Lifecycle.COMMANDS.keys.filterNot { it.endsWith("TransferOwner") } // its owner is its id
                 .map { SystemCommands.lifecycle(STOCK, "wallet", it) },
-            events = listOf(EventManifest("Filled", schema = Manifest.schemaRef(Filled::class.java.name))),
+            events = listOf(EventManifest("Filled", schema = Manifest.schemaRef("$STOCK.wallet.Filled"))),
             idSource = AggregateIdSource.OWNER,
         )
         manifest.copyWith(
             contexts = manifest.contexts.map { it.copyWith(aggregates = it.aggregates + wallet) },
+            defs = manifest.defs + mapOf(
+                "$STOCK.wallet" to mapOf("type" to "object", CLASS_KEYWORD to "walletState"),
+                "$STOCK.wallet.Fill" to mapOf("type" to "object", CLASS_KEYWORD to Fill::class.java.name),
+                "$STOCK.wallet.Filled" to mapOf("type" to "object", CLASS_KEYWORD to Filled::class.java.name),
+            ),
         )
     }
 

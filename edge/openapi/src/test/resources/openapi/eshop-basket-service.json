@@ -409,7 +409,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.api.basket.AddBasketItem"
+                "$ref" : "#/components/schemas/eshop-basket.basket.AddBasketItem"
               }
             }
           }
@@ -514,7 +514,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.api.basket.AddBasketItem"
+                "$ref" : "#/components/schemas/eshop-basket.basket.AddBasketItem"
               }
             }
           }
@@ -621,7 +621,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.api.basket.ChangeBasketItemQuantity"
+                "$ref" : "#/components/schemas/eshop-basket.basket.ChangeBasketItemQuantity"
               }
             }
           }
@@ -726,7 +726,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.api.basket.ChangeBasketItemQuantity"
+                "$ref" : "#/components/schemas/eshop-basket.basket.ChangeBasketItemQuantity"
               }
             }
           }
@@ -833,7 +833,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.api.basket.CheckoutBasket"
+                "$ref" : "#/components/schemas/eshop-basket.basket.CheckoutBasket"
               }
             }
           }
@@ -938,7 +938,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.api.basket.CheckoutBasket"
+                "$ref" : "#/components/schemas/eshop-basket.basket.CheckoutBasket"
               }
             }
           }
@@ -1045,7 +1045,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.api.basket.ClearBasket"
+                "$ref" : "#/components/schemas/eshop-basket.basket.ClearBasket"
               }
             }
           }
@@ -1150,7 +1150,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.api.basket.ClearBasket"
+                "$ref" : "#/components/schemas/eshop-basket.basket.ClearBasket"
               }
             }
           }
@@ -1257,7 +1257,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.api.basket.RemoveBasketItem"
+                "$ref" : "#/components/schemas/eshop-basket.basket.RemoveBasketItem"
               }
             }
           }
@@ -1362,7 +1362,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.api.basket.RemoveBasketItem"
+                "$ref" : "#/components/schemas/eshop-basket.basket.RemoveBasketItem"
               }
             }
           }
@@ -2159,7 +2159,7 @@
                   "$ref" : "#/components/schemas/wow.Snapshot",
                   "properties" : {
                     "state" : {
-                      "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
+                      "$ref" : "#/components/schemas/eshop-basket.basket"
                     }
                   }
                 }
@@ -2248,7 +2248,7 @@
                       "items" : {
                         "properties" : {
                           "state" : {
-                            "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
+                            "$ref" : "#/components/schemas/eshop-basket.basket"
                           }
                         }
                       }
@@ -2330,7 +2330,7 @@
                   "$ref" : "#/components/schemas/wow.Snapshot",
                   "properties" : {
                     "state" : {
-                      "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
+                      "$ref" : "#/components/schemas/eshop-basket.basket"
                     }
                   }
                 }
@@ -2417,7 +2417,7 @@
                       "items" : {
                         "properties" : {
                           "state" : {
-                            "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
+                            "$ref" : "#/components/schemas/eshop-basket.basket"
                           }
                         }
                       }
@@ -2506,7 +2506,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
+                              "$ref" : "#/components/schemas/eshop-basket.basket"
                             }
                           }
                         }
@@ -2521,7 +2521,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
+                              "$ref" : "#/components/schemas/eshop-basket.basket"
                             }
                           }
                         }
@@ -2536,7 +2536,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
+                              "$ref" : "#/components/schemas/eshop-basket.basket"
                             }
                           }
                         }
@@ -2546,7 +2546,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
+                        "$ref" : "#/components/schemas/eshop-basket.basket"
                       }
                     }
                   }, {
@@ -2567,7 +2567,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
+                        "$ref" : "#/components/schemas/eshop-basket.basket"
                       }
                     }
                   },
@@ -3157,17 +3157,6 @@
         },
         "required" : [ "type", "title", "status", "retry" ]
       },
-      "wow.Scope" : {
-        "type" : "object",
-        "properties" : {
-          "ownerId" : {
-            "type" : [ "string", "null" ]
-          },
-          "spaceId" : {
-            "type" : [ "string", "null" ]
-          }
-        }
-      },
       "wow.Operator" : {
         "type" : "object",
         "description" : "Who sent a command.",
@@ -3206,53 +3195,31 @@
         "required" : [ "ref", "commits", "next" ]
       },
       "wow.CommitView" : {
-        "type" : "object",
+        "$ref" : "#/components/schemas/wow.EventStream",
         "properties" : {
-          "version" : {
-            "type" : "integer"
-          },
-          "commitTime" : {
-            "type" : "integer"
-          },
-          "commandId" : {
-            "type" : "string"
-          },
-          "requestId" : {
-            "type" : "string"
-          },
-          "commandType" : {
-            "type" : "string"
-          },
-          "events" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/wow.CommittedEvent"
-            }
-          },
-          "scope" : {
-            "$ref" : "#/components/schemas/wow.Scope"
-          },
-          "deleted" : {
-            "type" : "boolean"
-          },
           "access" : {
             "type" : "object",
+            "properties" : {
+              "owner" : {
+                "type" : [ "string", "null" ]
+              },
+              "space" : {
+                "type" : [ "string", "null" ]
+              }
+            },
             "additionalProperties" : {
               "description" : "An access attribute's value: a string, an integer, a boolean or null; an array of them for a multiple one."
             }
           },
+          "deleted" : {
+            "type" : "boolean"
+          },
           "state" : {
             "description" : "The aggregate's state after the commit."
-          },
-          "operator" : {
-            "anyOf" : [ {
-              "$ref" : "#/components/schemas/wow.Operator"
-            }, {
-              "type" : "null"
-            } ]
           }
         },
-        "required" : [ "version", "commitTime", "commandId", "requestId", "commandType", "events", "scope", "deleted", "state" ]
+        "required" : [ "aggregateId", "tenantId", "version", "commitTime", "commandId", "requestId", "commandType", "ownerId", "spaceId", "operator", "access", "events", "deleted", "state" ],
+        "description" : "One commit of a state trace: the event stream record, with its access attributes as of that commit, plus the aggregate's deleted mark and state after it."
       },
       "wow.CommittedEvent" : {
         "type" : "object",
@@ -4385,155 +4352,7 @@
         },
         "required" : [ "ids" ]
       },
-      "me.ahoo.wow.example.eshop.basket.api.basket.AddBasketItem" : {
-        "type" : "object",
-        "properties" : {
-          "productId" : {
-            "type" : "string"
-          },
-          "quantity" : {
-            "type" : "integer",
-            "format" : "int32",
-            "exclusiveMinimum" : 0
-          },
-          "unitPrice" : {
-            "type" : "number",
-            "format" : "decimal",
-            "exclusiveMinimum" : 0
-          }
-        },
-        "required" : [ "productId", "quantity", "unitPrice" ],
-        "title" : "Add an item to the basket"
-      },
-      "me.ahoo.wow.example.eshop.basket.api.basket.BasketCheckedOut" : {
-        "type" : "object",
-        "properties" : {
-          "items" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.api.basket.BasketItem"
-            }
-          }
-        },
-        "required" : [ "items" ],
-        "title" : "The basket was checked out"
-      },
-      "me.ahoo.wow.example.eshop.basket.api.basket.BasketCleared" : {
-        "type" : "object",
-        "title" : "The basket was cleared"
-      },
-      "me.ahoo.wow.example.eshop.basket.api.basket.BasketItem" : {
-        "type" : "object",
-        "properties" : {
-          "productId" : {
-            "type" : "string"
-          },
-          "quantity" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "unitPrice" : {
-            "type" : "number",
-            "format" : "decimal"
-          }
-        },
-        "required" : [ "productId", "quantity", "unitPrice" ]
-      },
-      "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemAdded" : {
-        "type" : "object",
-        "properties" : {
-          "productId" : {
-            "type" : "string"
-          },
-          "quantity" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "unitPrice" : {
-            "type" : "number",
-            "format" : "decimal"
-          }
-        },
-        "required" : [ "productId", "quantity", "unitPrice" ],
-        "title" : "An item was added to the basket"
-      },
-      "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemQuantityChanged" : {
-        "type" : "object",
-        "properties" : {
-          "productId" : {
-            "type" : "string"
-          },
-          "quantity" : {
-            "type" : "integer",
-            "format" : "int32"
-          }
-        },
-        "required" : [ "productId", "quantity" ],
-        "title" : "An item's quantity changed"
-      },
-      "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemRemoved" : {
-        "type" : "object",
-        "properties" : {
-          "productId" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "productId" ],
-        "title" : "An item was removed from the basket"
-      },
-      "me.ahoo.wow.example.eshop.basket.api.basket.ChangeBasketItemQuantity" : {
-        "type" : "object",
-        "properties" : {
-          "productId" : {
-            "type" : "string",
-            "title" : "Product",
-            "description" : "The id of the product whose quantity changes; it is in the basket."
-          },
-          "quantity" : {
-            "type" : "integer",
-            "format" : "int32",
-            "title" : "Quantity",
-            "exclusiveMinimum" : 0
-          }
-        },
-        "required" : [ "productId", "quantity" ],
-        "title" : "Change an item's quantity"
-      },
-      "me.ahoo.wow.example.eshop.basket.api.basket.CheckoutBasket" : {
-        "type" : "object",
-        "title" : "Check the basket out"
-      },
-      "me.ahoo.wow.example.eshop.basket.api.basket.ClearBasket" : {
-        "type" : "object",
-        "title" : "Clear the basket"
-      },
-      "me.ahoo.wow.example.eshop.basket.api.basket.RemoveBasketItem" : {
-        "type" : "object",
-        "properties" : {
-          "productId" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "productId" ],
-        "title" : "Remove an item from the basket"
-      },
-      "me.ahoo.wow.example.eshop.basket.domain.basket.BasketState" : {
-        "type" : "object",
-        "properties" : {
-          "checkouts" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "items" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.basket.api.basket.BasketItem"
-            }
-          }
-        },
-        "required" : [ "checkouts", "items" ]
-      },
-      "me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder" : {
+      "eshop-basket.SubmitOrder" : {
         "type" : "object",
         "properties" : {
           "items" : {
@@ -4562,6 +4381,154 @@
         },
         "required" : [ "items" ],
         "title" : "Submit an order"
+      },
+      "eshop-basket.basket" : {
+        "type" : "object",
+        "properties" : {
+          "checkouts" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/eshop-basket.basket.BasketItem"
+            }
+          }
+        },
+        "required" : [ "checkouts", "items" ]
+      },
+      "eshop-basket.basket.AddBasketItem" : {
+        "type" : "object",
+        "properties" : {
+          "productId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32",
+            "exclusiveMinimum" : 0
+          },
+          "unitPrice" : {
+            "type" : "number",
+            "format" : "decimal",
+            "exclusiveMinimum" : 0
+          }
+        },
+        "required" : [ "productId", "quantity", "unitPrice" ],
+        "title" : "Add an item to the basket"
+      },
+      "eshop-basket.basket.BasketCheckedOut" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/eshop-basket.basket.BasketItem"
+            }
+          }
+        },
+        "required" : [ "items" ],
+        "title" : "The basket was checked out"
+      },
+      "eshop-basket.basket.BasketCleared" : {
+        "type" : "object",
+        "title" : "The basket was cleared"
+      },
+      "eshop-basket.basket.BasketItem" : {
+        "type" : "object",
+        "properties" : {
+          "productId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "unitPrice" : {
+            "type" : "number",
+            "format" : "decimal"
+          }
+        },
+        "required" : [ "productId", "quantity", "unitPrice" ]
+      },
+      "eshop-basket.basket.BasketItemAdded" : {
+        "type" : "object",
+        "properties" : {
+          "productId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "unitPrice" : {
+            "type" : "number",
+            "format" : "decimal"
+          }
+        },
+        "required" : [ "productId", "quantity", "unitPrice" ],
+        "title" : "An item was added to the basket"
+      },
+      "eshop-basket.basket.BasketItemQuantityChanged" : {
+        "type" : "object",
+        "properties" : {
+          "productId" : {
+            "type" : "string"
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [ "productId", "quantity" ],
+        "title" : "An item's quantity changed"
+      },
+      "eshop-basket.basket.BasketItemRemoved" : {
+        "type" : "object",
+        "properties" : {
+          "productId" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "productId" ],
+        "title" : "An item was removed from the basket"
+      },
+      "eshop-basket.basket.ChangeBasketItemQuantity" : {
+        "type" : "object",
+        "properties" : {
+          "productId" : {
+            "type" : "string",
+            "title" : "Product",
+            "description" : "The id of the product whose quantity changes; it is in the basket."
+          },
+          "quantity" : {
+            "type" : "integer",
+            "format" : "int32",
+            "title" : "Quantity",
+            "exclusiveMinimum" : 0
+          }
+        },
+        "required" : [ "productId", "quantity" ],
+        "title" : "Change an item's quantity"
+      },
+      "eshop-basket.basket.CheckoutBasket" : {
+        "type" : "object",
+        "title" : "Check the basket out"
+      },
+      "eshop-basket.basket.ClearBasket" : {
+        "type" : "object",
+        "title" : "Clear the basket"
+      },
+      "eshop-basket.basket.RemoveBasketItem" : {
+        "type" : "object",
+        "properties" : {
+          "productId" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "productId" ],
+        "title" : "Remove an item from the basket"
       },
       "wow.lifecycle.DeleteAggregate" : {
         "type" : "object",
@@ -5130,7 +5097,7 @@
         }
       },
       "eshop-basket.command.409" : {
-        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.",
+        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.request-voided`: The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -5143,7 +5110,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.aggregate.exists", "wow.aggregate.version-mismatch", "wow.command.request-id-reused", "wow.command.contended", "wow.command.refused" ]
+        "x-wow-error-codes" : [ "wow.aggregate.exists", "wow.aggregate.version-mismatch", "wow.command.request-id-reused", "wow.command.request-voided", "wow.command.contended", "wow.command.refused" ]
       },
       "eshop-basket.command.410" : {
         "description" : "`wow.aggregate.deleted`: The aggregate is deleted; only RestoreAggregate applies.",
@@ -5342,7 +5309,7 @@
         }
       },
       "wow.command.409" : {
-        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.",
+        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.request-voided`: The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -5355,7 +5322,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.aggregate.exists", "wow.aggregate.version-mismatch", "wow.command.request-id-reused", "wow.command.contended", "wow.command.refused" ]
+        "x-wow-error-codes" : [ "wow.aggregate.exists", "wow.aggregate.version-mismatch", "wow.command.request-id-reused", "wow.command.request-voided", "wow.command.contended", "wow.command.refused" ]
       },
       "wow.command.410" : {
         "description" : "`wow.aggregate.deleted`: The aggregate is deleted; only RestoreAggregate applies.",

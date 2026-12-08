@@ -22,6 +22,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.snapshot.SnapshotStoreRouter
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -29,6 +30,7 @@ import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.notAppendedAfter
 import me.ahoo.wow.spi.log.readSnapshotTailApart
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
@@ -94,11 +96,20 @@ class LogGroupRouterTest {
         router.readSnapshotTailApart(invoice, me.ahoo.wow.kernel.memory.InMemorySnapshotStore(), 1).tail.streams
             .assert().hasSize(1)
         router.positionOf(invoice, 1)?.sequence.assert().isEqualTo(1L)
-        router.findByRequestId(invoices, "t", "i-1-1")?.ref.assert().isEqualTo(invoice)
+        router.findByRequestId(invoices, "t", "i-1-1").committed()?.ref.assert().isEqualTo(invoice)
         router.findByRequestId(orders, "t", "i-1-1").assert().isNull()
         router.logOf(invoices).assert().isSameAs(grouped)
         router.logOf(orders).assert().isSameAs(default)
         router.partitions.assert().isEqualTo(PARTITIONS)
+    }
+
+    @Test
+    fun `a request is voided in its group's log, where its appends and lookups meet the void`(): Unit = runBlocking {
+        val invoice = invoices.ref("t", "i-9")
+        router.voidRequest(invoice, "i-9-1").assert().isEqualTo(RequestLookup.Voided)
+        grouped.findByRequestId(invoice, "i-9-1").assert().isEqualTo(RequestLookup.Voided)
+        default.findByRequestId(invoice, "i-9-1").assert().isNull()
+        router.append(stream(invoice, version = 1), null).assert().isEqualTo(AppendOutcome.Voided)
     }
 
     @Test
@@ -223,7 +234,7 @@ class LogGroupRouterTest {
     fun `a request of any type is the earliest committed among the groups`(): Unit = runBlocking {
         router.append(stream(invoices.ref("t", "i-1"), requestId = "shared", commitTime = 5), null)
         router.append(stream(orders.ref("t", "o-1"), requestId = "shared", commitTime = 7), null)
-        router.findByRequestId(invoices, "t", "shared")?.ref.assert().isEqualTo(invoices.ref("t", "i-1"))
+        router.findByRequestId(invoices, "t", "shared").committed()?.ref.assert().isEqualTo(invoices.ref("t", "i-1"))
         router.findByRequestId(invoices, "t", "missing").assert().isNull()
     }
 
