@@ -176,62 +176,6 @@ A store under `ddl: validate` or `ddl: none` (`wow.ddl`, or a store's `wow.store
 
 **MongoDB stores are recreated.** The pre-release layout is not read: start from an empty database. The log stores an event's data as `events[].body`; timers and reservations name their aggregate `aggregate: {tenant_id, id}`; `wow_lease_member` is keyed by `service` and records each node's version of Wow (`wow_version`); the failure ledger names `aggregate`; stored enumerations are their lower-kebab names; a timer's null field is left out of its document.
 
-**MongoDB snapshots store `accessNull` for declared null access attributes.** Each snapshot of a type that declares access attributes now stores `accessNull`, a sorted array of the declared attributes held as explicit `null` (unset when none is null), indexed by one partial multikey index `access_null_marker` (`{tenant_id: 1, accessNull: 1, _id: 1}`, partial on `{deleted: false, accessNull: {$exists: true}}`), so a policy's `isNull()` count answers index-only (`COUNT_SCAN`, 0 documents read). A pre-release store is not carried over; to keep an earlier MongoDB database anyway, **stop every node of the earlier version first** — an older node's snapshot `$set` leaves `accessNull` stale when an attribute changes from `null` to a value, which would grant more than the policy allows. Then either start once with `ddl: auto` (which runs the one-time in-place backfill, sets `nulls_marked: true` on `wow_snapshot_table` so later starts never re-scan, and builds `access_null_marker`), or under `ddl: validate` / `none` run the statements below in `mongosh` for each snapshot collection that declares access attributes (substituting its collection name for `wow_snapshot__shop__order`). Until `wow_snapshot_table` records `nulls_marked: true`, snapshot queries fall back to `$exists` + `null`, answering accurately without missing pre-marker snapshots:
-
-<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/access-null-backfill.js -->
-
-```js
-const collection = 'wow_snapshot__shop__order';
-db.getCollection(collection).updateMany(
-  { accessNull: { $exists: false } },
-  [
-    {
-      $set: {
-        accessNull: {
-          $let: {
-            vars: {
-              n: {
-                $sortArray: {
-                  input: {
-                    $map: {
-                      input: {
-                        $filter: {
-                          input: { $objectToArray: { $ifNull: ['$access', {}] } },
-                          cond: {
-                            $and: [
-                              { $eq: ['$$this.v', null] },
-                              { $not: [{ $in: ['$$this.k', ['owner', 'space']] }] },
-                            ],
-                          },
-                        },
-                      },
-                      in: '$$this.k',
-                    },
-                  },
-                  sortBy: 1,
-                },
-              },
-            },
-            in: { $cond: [{ $gt: [{ $size: '$$n' }, 0] }, '$$n', '$$REMOVE'] },
-          },
-        },
-      },
-    },
-  ],
-);
-db.getCollection(collection).createIndex(
-  { tenant_id: 1, accessNull: 1, _id: 1 },
-  {
-    name: 'access_null_marker',
-    partialFilterExpression: { deleted: false, accessNull: { $exists: true } },
-  },
-);
-db.wow_snapshot_table.updateOne(
-  { _id: collection },
-  { $set: { nulls_marked: true } },
-);
-```
-
 **A store kept from a 10.0 pre-release has its checkpoint table recreated.** `wow_checkpoint` keys a checkpoint by its service, its group and its topic's incarnation, each a column of its own (`service`, `lease_group`, `incarnation`). The incarnations a topic's readers met are rows of `wow_topic_incarnation`, no longer checkpoints. A pre-release store is not converted. Before the first start of this version, drop `wow_checkpoint` (on MongoDB, the collection); under `ddl: auto` that start creates it again, and `wow_topic_incarnation` with it. Every subscription then starts by its start policy (`wow.subscriptions.[<context>.<name>].start`): one that starts from the beginning reads its stream again, every record; one that starts from the end leaves what lay between its old checkpoint and the end unread.
 
 **A snapshot table registry names who fills a table by its wire name.** `fill` is `subscription` or `backfill` in every snapshot store, where a pre-release wrote `SUBSCRIPTION`/`BACKFILL`; the stores a 10.0 pre-release wrote are recreated with the upgrade, as its other stores are. **Elasticsearch indices a 10.0 pre-release created are recreated with the upgrade.** The snapshot table registry is mapped `dynamic: false`, as the snapshot and events indices are, so a field a later version adds to a record is stored, not indexed, rather than refused; an existing registry keeps the mapping it was created with. A node writes a record over the one it read, so a claim, a mark, a renewal or a removal's mark keeps a field its version does not know, as PostgreSQL and MongoDB keep a column or a field their writes do not name. A snapshot document names its `stateRevision`, and an events document holding access attributes names the `accessVersion` they are of: a pre-release's document without them is refused rather than read with a default.

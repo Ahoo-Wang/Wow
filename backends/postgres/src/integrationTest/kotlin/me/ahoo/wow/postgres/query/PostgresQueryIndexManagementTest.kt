@@ -46,7 +46,10 @@ class PostgresQueryIndexManagementTest : QueryIndexManagementSpec() {
         return checkNotNull(checkNotNull(store.facet<StoreQueries>()).snapshots(StoreQueryOptions.of(ddl)))
     }
 
-    override fun hold(): AutoCloseable {
+    // A build waits for the long writer: under way, and held there until it ends.
+    override fun holdBuild(): AutoCloseable = holdWrites()
+
+    override fun holdWrites(): AutoCloseable {
         val connection = PostgresFixture.dataSource.connection
         connection.autoCommit = false
         connection.createStatement().use { it.execute("LOCK TABLE $table IN ROW EXCLUSIVE MODE") }

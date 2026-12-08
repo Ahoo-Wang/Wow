@@ -156,7 +156,6 @@ class MongoSnapshotStoreTest : SnapshotStoreSpec() {
                 Updates.combine(
                     Updates.unset("generation"),
                     Updates.unset("removed"),
-                    Updates.unset(MongoSnapshotTables.NULLS_MARKED),
                 ),
             )
             removeTable(type)

@@ -328,13 +328,16 @@ public final class me/ahoo/wow/query/tck/QueryCapabilitiesKt {
 public abstract class me/ahoo/wow/query/tck/QueryIndexManagementSpec : me/ahoo/wow/query/tck/SnapshotQueryFixtures {
 	public fun <init> ()V
 	public final fun a build another manager runs should be answered as building at once, its progress with it ()V
-	public final fun a build behind a long transaction should keep building, however long it waits ()V
 	public final fun a build of an index the plan does not name should be no reason to wait, nor a reason to drop ()V
 	public final fun a changed definition should be built beside the index it replaces, which goes only once it stands ()V
+	public final fun a held build should keep building, however long it is held ()V
 	public final fun a planned index should be built once, under a managed name, and never again ()V
+	public final fun an index exactly as planned should be the planned one whatever its name, where a store holds one of each ()V
 	public final fun an interrupted build should be built again ()V
 	public final fun every planned index another manager's build keeps from a manager should be answered as building at once ()V
-	protected abstract fun hold ()Ljava/lang/AutoCloseable;
+	protected fun getHeldWritesBound-UwyO8pc ()J
+	protected abstract fun holdBuild ()Ljava/lang/AutoCloseable;
+	protected abstract fun holdWrites ()Ljava/lang/AutoCloseable;
 	protected abstract fun identity (Ljava/lang/String;)Ljava/lang/Object;
 	protected abstract fun indexNames ()Ljava/util/Set;
 	protected abstract fun interrupt (Ljava/lang/String;)V
@@ -343,6 +346,7 @@ public abstract class me/ahoo/wow/query/tck/QueryIndexManagementSpec : me/ahoo/w
 	protected abstract fun operatorIndex ()Ljava/lang/String;
 	protected abstract fun queries (Lme/ahoo/wow/spi/Ddl;)Lme/ahoo/wow/query/store/SnapshotStoreQueries;
 	public static synthetic fun queries$default (Lme/ahoo/wow/query/tck/QueryIndexManagementSpec;Lme/ahoo/wow/spi/Ddl;ILjava/lang/Object;)Lme/ahoo/wow/query/store/SnapshotStoreQueries;
+	protected fun sameSpecification (Ljava/lang/String;)Ljava/lang/String;
 	public final fun validate should answer what is missing, building and dropping nothing ()V
 }
 
