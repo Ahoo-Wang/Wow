@@ -94,9 +94,14 @@ function CopyButton({ entry, value }: { entry: RecordKey; value: string }) {
       aria-label={t("copyCause")}
       title={t("copyCause")}
       onClick={() => {
-        void navigator.clipboard?.writeText(value).then(() => {
-          if (mounted.current) setCopied({ entry, value });
-        });
+        void navigator.clipboard
+          ?.writeText(value)
+          .then(() => {
+            if (mounted.current) setCopied({ entry, value });
+          })
+          .catch(() => {
+            // Clipboard permission can be denied; ignore without an unhandled rejection.
+          });
       }}
     >
       {copied ? <Check /> : <Copy />}

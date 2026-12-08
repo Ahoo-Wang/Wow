@@ -24,7 +24,10 @@ import {
 export const HISTORY_LIMIT = 1000;
 
 /** An entry's event streams, oldest first. */
-export type HistorySource = (id: string) => Promise<EventStream[]>;
+export type HistorySource = (
+  id: string,
+  signal?: AbortSignal,
+) => Promise<EventStream[]>;
 
 /**
  * The event streams of parked entry `id`, from the ops service's `events`
@@ -33,11 +36,14 @@ export type HistorySource = (id: string) => Promise<EventStream[]>;
  */
 export function historySource(fetcher: Fetcher): HistorySource {
   const events = new ParkedEventQueryClient({ fetcher });
-  return async (id) =>
-    (await events.list({
-      filter: filter.eq("aggregateId", id),
-      limit: HISTORY_LIMIT,
-    })) as EventStream[];
+  return async (id, signal) =>
+    (await events.list(
+      {
+        filter: filter.eq("aggregateId", id),
+        limit: HISTORY_LIMIT,
+      },
+      signal ? { signal } : undefined,
+    )) as EventStream[];
 }
 
 /** What happened to an entry, as its timeline says it. */

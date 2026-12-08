@@ -178,15 +178,15 @@ function addRequiredJsDoc(
 
 function addJsonJsDoc(
   descriptions: (string | undefined)[],
-  schema: any,
+  schema: Schema,
   propertyName: keyof Schema,
 ) {
-  const json = schema[propertyName];
+  const json: unknown = schema[propertyName];
   if (!json) {
     return;
   }
   if (typeof json !== 'object') {
-    descriptions.push(`- ${propertyName}: \`${json}\``);
+    descriptions.push(`- ${propertyName}: \`${String(json)}\``);
     return;
   }
   jsonJsDoc(descriptions, propertyName, json);
@@ -195,7 +195,7 @@ function addJsonJsDoc(
 function jsonJsDoc(
   descriptions: (string | undefined)[],
   name: string,
-  json: any,
+  json: unknown,
 ) {
   descriptions.push(`- ${name}: `);
   descriptions.push('```json');

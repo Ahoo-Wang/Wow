@@ -11,7 +11,7 @@
  * limitations under the License.
  */
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { asc, filter } from "@ahoo-wang/wow-client/dsl";
 import { type Snapshot, WaitPlan } from "@ahoo-wang/wow-client";
 import {
@@ -101,6 +101,7 @@ export function AdminPage() {
   const { user, clients } = useSession();
   const [feedback, setFeedback] = useState<Feedback>();
   const [stockRevision, setStockRevision] = useState(0);
+  const busyRef = useRef(new Set<string>());
   const [lists, reload] = useLoad(
     async (signal) => {
       const all = { filter: filter.matchAll(), limit: 200 };
@@ -129,6 +130,8 @@ export function AdminPage() {
   );
 
   const act: Act = async (place, action, done, form) => {
+    if (busyRef.current.has(place)) return;
+    busyRef.current.add(place);
     setFeedback(undefined);
     try {
       await action();
@@ -136,6 +139,8 @@ export function AdminPage() {
       setFeedback({ place, done });
     } catch (error) {
       setFeedback({ place, error });
+    } finally {
+      busyRef.current.delete(place);
     }
     reload();
     setStockRevision((revision) => revision + 1);
@@ -242,7 +247,9 @@ export function AdminPage() {
                     id="product-price"
                     name="price"
                     type="number"
+                    min="0"
                     step="0.01"
+                    required
                   />
                 </Field>
                 <ReferenceFields
@@ -526,7 +533,9 @@ function ProductRow({
             <Input
               name="price"
               type="number"
+              min="0"
               step="0.01"
+              required
               className="w-24"
               aria-label={`New price of ${id}`}
             />
@@ -565,6 +574,9 @@ function ProductRow({
             <Input
               name="quantity"
               type="number"
+              min="1"
+              step="1"
+              required
               className="w-20"
               aria-label={`Quantity of ${id} received`}
             />

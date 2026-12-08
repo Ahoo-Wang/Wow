@@ -13,7 +13,7 @@
 
 import type { Reference } from '@ahoo-wang/fetcher-openapi';
 
-export function isReference(schema: any): schema is Reference {
+export function isReference(schema: unknown): schema is Reference {
   return !!(schema && typeof schema === 'object' && '$ref' in schema);
 }
 
