@@ -64,9 +64,11 @@ fun interface QueryIndexDrops {
 @InternalWowApi
 sealed interface QueryIndexDrop {
     /** The plan stood: the unplanned indexes it dropped, by name, none when there were none. */
+    @InternalWowApi
     class Dropped(val names: List<String>) : QueryIndexDrop
 
     /** The plan does not stand: it dropped nothing, and these planned indexes are missing, invalid or building. */
+    @InternalWowApi
     class Unsettled(val missing: List<String>, val invalid: List<String>, val building: List<String>) : QueryIndexDrop
 }
 
