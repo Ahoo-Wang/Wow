@@ -38,7 +38,6 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -298,6 +297,5 @@ class AttemptWatchTest {
 
         /** How long a row waits in real time for what its gates already released. */
         val WITHIN = 5.seconds
-
     }
 }

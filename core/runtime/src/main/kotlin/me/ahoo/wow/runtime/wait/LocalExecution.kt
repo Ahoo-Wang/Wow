@@ -66,12 +66,36 @@ internal class LocalExecution(
      * of this context sends it again later, and the intake of a command another context's timer sent waits for its
      * due time before it runs it, then retries it as any technical failure. An append whose outcome is unknown is [ResultCodes.UNKNOWN], from the
      * kernel. An event the model does not declare for the command ([UndeclaredEventException]) is
-     * [ResultCodes.UNDECLARED_EVENT], with the message that names the model, the command and the event. Any other
+     * [ResultCodes.UNDECLARED_EVENT], with the message that names the model, the command and the event. A decision that did
+     * not finish in time (its bound, a store's time limit or a call it bounded: [DecideTimeoutException]) is
+     * [ResultCodes.DECIDE_TIMEOUT], with its message (#8484). Any other
      * failure of its handling (a decide function or an after hook that throws, a missing
      * dependency), which the kernel compensated, is [ResultCodes.FAILED], logged with its cause and answered without
      * it: the owner of a forwarded command answers it so, not with an error the sender could not tell from a lost
      * reply.
      */
+    /**
+     * The settlement of [command], whose handling failed with [failure] having committed nothing: a decision that did
+     * not finish in time ([DecideTimeoutException]) is [ResultCodes.DECIDE_TIMEOUT], with its message, logged as a
+     * warning (#8484); any other is [ResultCodes.FAILED], logged with its cause and answered without it.
+     */
+    private fun failed(command: Command<*>, function: FunctionInfo, hop: Hop, failure: Exception): Settlement {
+        val result = reachedResult(command, function, hop, clock.millis())
+        if (failure is DecideTimeoutException) {
+            logger.warn { "Command ${command.id} on ${command.ref} failed: ${failure.message}" }
+            return Settlement(result.failed(ResultCodes.DECIDE_TIMEOUT, failure.message!!), cause = failure)
+        }
+        logger.error(failure) { "Command ${command.id} on ${command.ref} failed: its handling threw." }
+        return Settlement(
+            result.failed(
+                ResultCodes.FAILED,
+                "The command failed with an unexpected error in ${function.processor}.${function.name}; " +
+                    "it committed nothing.",
+            ),
+            cause = failure,
+        )
+    }
+
     @Suppress("TooGenericExceptionCaught") // Whatever else the handling throws, the command committed nothing.
     suspend fun execute(model: AggregateModel<*>, command: Command<*>, wait: WaitContext?): Settlement {
         val function = commandFunction(model, command)
@@ -100,24 +124,10 @@ internal class LocalExecution(
             )
         } catch (undeclared: UndeclaredEventException) {
             return undeclared(command, function, hop, undeclared)
-        } catch (late: DecideTimeoutException) {
-            logger.warn { "Command ${command.id} on ${command.ref} failed: ${late.message}" }
-            return Settlement(
-                reachedResult(command, function, hop, clock.millis()).failed(ResultCodes.DECIDE_TIMEOUT, late.message!!),
-                cause = late,
-            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.error(failure) { "Command ${command.id} on ${command.ref} failed: its handling threw." }
-            return Settlement(
-                reachedResult(command, function, hop, clock.millis()).failed(
-                    ResultCodes.FAILED,
-                    "The command failed with an unexpected error in ${function.processor}.${function.name}; " +
-                        "it committed nothing.",
-                ),
-                cause = failure,
-            )
+            return failed(command, function, hop, failure)
         }
         if (outcome is CommandOutcome.Unknown) {
             logger.warn(outcome.cause) { "Whether command ${command.id} on ${command.ref} committed is unknown." }

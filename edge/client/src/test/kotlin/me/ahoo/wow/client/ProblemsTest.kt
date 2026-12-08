@@ -88,7 +88,8 @@ class ProblemsTest {
             // Never sent again by the client at a 504: the caller decides.
             retriesCommand.assert().isFalse()
         }
-        read(503, """{"code":"wow.node.later","retry":"new-request"}""").retry.assert().isEqualTo(RetryAdvice.NEW_REQUEST)
+        read(503, """{"code":"wow.node.later","retry":"new-request"}""").retry.assert()
+            .isEqualTo(RetryAdvice.NEW_REQUEST)
         read(500, """{"code":"wow.command.later","retry":"none"}""").retry.assert().isEqualTo(RetryAdvice.NONE)
     }
 

@@ -40,6 +40,7 @@ import me.ahoo.wow.runtime.command.CommandIntake
 import me.ahoo.wow.runtime.command.IntakeIncarnation
 import me.ahoo.wow.runtime.health.NodeFatal
 import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.runtime.withBoundedLock
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
@@ -368,12 +369,10 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
         }
         val period = AttemptWatch.periodOf(shortest)
         val executors = contexts.values.map { it.executor }
-        background.launch {
-            while (isActive) {
-                delay(period)
-                val now = System.nanoTime()
-                executors.forEach { it.sweep(now) }
-            }
+        background.launchLoop("decisions' watch") {
+            delay(period)
+            val now = System.nanoTime()
+            executors.forEach { it.sweep(now) }
         }
     }
 

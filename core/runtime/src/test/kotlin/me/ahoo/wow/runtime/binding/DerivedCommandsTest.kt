@@ -316,8 +316,9 @@ class DerivedCommandsTest {
             val failure = runCatching { quoting.execute(listOf(command), TENANT, null) }.exceptionOrNull()
 
             failure.assert().isInstanceOf(WowProblemException::class.java)
-            (failure as WowProblemException).code.assert().isEqualTo(FrameworkCodes.COMMAND_FAILED)
-            failure.message.assert().contains("q-1", "DecideTimeoutException")
+            // A decision that did not finish in time (#8484): nothing committed, the same request may be sent again.
+            (failure as WowProblemException).code.assert().isEqualTo(FrameworkCodes.COMMAND_DECIDE_TIMEOUT)
+            failure.message.assert().contains("q-1", "cancelled by a cancellation of its own")
         }
 
     class Charge

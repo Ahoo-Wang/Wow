@@ -39,7 +39,9 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
@@ -145,7 +147,9 @@ class DecideBoundTest {
             executor.activeLanes.assert().isEqualTo(0)
         }
 
+    // A bound of its own, a little over the decision's: were the thread not interrupted, the row fails, never hangs.
     @Test
+    @Timeout(value = 3, unit = TimeUnit.SECONDS)
     fun `a hung blocking decision should have its thread interrupted at its bound`(): Unit = runBlocking {
         val executor = bounded()
         val failure = withTimeout(WITHIN) {
@@ -169,7 +173,9 @@ class DecideBoundTest {
     @Test
     fun `a pure decision should not be bounded, however long it runs`(): Unit = runBlocking {
         val executor = bounded()
-        val slow = withTimeout(WITHIN) { executor.execute(model, command("p", Slow(PAST_THE_BOUND.inWholeMilliseconds))) }
+        val slow = withTimeout(WITHIN) {
+            executor.execute(model, command("p", Slow(PAST_THE_BOUND.inWholeMilliseconds)))
+        }
         slow.assert().isInstanceOf(CommandOutcome.Committed::class.java)
     }
 

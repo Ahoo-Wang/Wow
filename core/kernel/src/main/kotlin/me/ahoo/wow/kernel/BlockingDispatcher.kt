@@ -62,7 +62,8 @@ object BlockingDispatcher {
         context: CoroutineContext = EmptyCoroutineContext,
         block: suspend () -> T,
     ): T {
-        val caller = currentCoroutineContext().minusKey(ContinuationInterceptor) + context
+        // The caller's elements, then those of the dispatcher's context (a kernel's own), then [context]'s.
+        val caller = (currentCoroutineContext() + on + context).minusKey(ContinuationInterceptor)
         var thrown: Throwable? = null
         return try {
             runInterruptible(on) {

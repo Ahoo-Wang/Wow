@@ -92,15 +92,8 @@ internal class Preparation(
             }
         } else {
             observation.observe {
-                if (bound == null) {
+                bounded(bound, command) {
                     withContext(deciding) { decisions.decideAll(model, decider, scope, state, command.body, deciding) }
-                } else {
-                    // Ended by the lane's watch once it runs past the bound: nothing is appended (#8484).
-                    AttemptWatch.watched(bound) {
-                        withContext(deciding) {
-                            decisions.decideAll(model, decider, scope, state, command.body, deciding)
-                        }
-                    } ?: throw DecideTimeoutException.bound(command.body.javaClass, bound.timeout)
                 }
             }
         }
@@ -136,6 +129,21 @@ internal class Preparation(
         return appended(model, loaded, command, commandType, events, rejection, scope.now, reach, writtenAt).also {
             if (trial && it is Prepared.Append) observation.end()
         }
+    }
+
+    /**
+     * The decision [decide] makes of [command]: within [bound] when given, ended by the lane's watch once it runs past
+     * it, the command then failing with nothing appended (#8484).
+     */
+    private suspend inline fun bounded(
+        bound: DecideSlot?,
+        command: Command<*>,
+        crossinline decide: suspend () -> Decision,
+    ): Decision = if (bound == null) {
+        decide()
+    } else {
+        AttemptWatch.watched(bound) { decide() }
+            ?: throw DecideTimeoutException.bound(command.body.javaClass, bound.timeout)
     }
 
     /**
