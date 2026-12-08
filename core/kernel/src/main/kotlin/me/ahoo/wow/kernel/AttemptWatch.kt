@@ -121,6 +121,7 @@ open class AttemptSlot {
         throw cause
     }
 
+    @InternalWowApi
     companion object {
         /** The job of an attempt no watch times: recorded as running, never cancelled. */
         @PublishedApi
@@ -168,6 +169,7 @@ class AttemptWatch(
         slots.forEach { slot -> slot.overdue(now, timeoutNanos)?.cancel(TimedOutAttempt()) }
     }
 
+    @InternalWowApi
     companion object {
         /** The shortest [period]: a watch of a tiny timeout does not spin. */
         val MIN_PERIOD: Duration = 100.milliseconds

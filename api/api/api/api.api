@@ -1329,6 +1329,7 @@ public final class me/ahoo/wow/api/result/FrameworkCodes {
 	public static final field CALL_COMMAND_FORBIDDEN Ljava/lang/String;
 	public static final field COMMAND_BUSY Ljava/lang/String;
 	public static final field COMMAND_CONTENDED Ljava/lang/String;
+	public static final field COMMAND_DECIDE_TIMEOUT Ljava/lang/String;
 	public static final field COMMAND_FAILED Ljava/lang/String;
 	public static final field COMMAND_INVALID Ljava/lang/String;
 	public static final field COMMAND_MALFORMED Ljava/lang/String;
