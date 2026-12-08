@@ -267,17 +267,15 @@ class KernelRecentRequestsTest {
         }
 
     @Test
-    fun `a decide that does I-O looks its request id up unless the owner holds a complete set`(): Unit = runTest {
+    fun `a decide that does I-O looks its request id up, the partition's owner's too`(): Unit = runTest {
         val kernel = kernel(recentRequests = 2)
         kernel.commit(command(CreateCart("ahoo")))
         log.reset()
         // No lease known (a Local router): looked up.
         kernel.commit(command(CheckStock("apple")))
         log.lookups.assert().isEqualTo(1)
-        // The owner, its set holding the whole history: not looked up.
-        withContext(ExecutionLease.HELD) { kernel.commit(command(CheckStock("apple"))) }
-        log.lookups.assert().isEqualTo(1)
-        // The set left the creation out: looked up again.
+        // The owner, its set holding the whole history: looked up all the same, since another node may have
+        // committed the request without the lease (#8427).
         withContext(ExecutionLease.HELD) { kernel.commit(command(CheckStock("apple"))) }
         log.lookups.assert().isEqualTo(2)
         // A pure decide never is.

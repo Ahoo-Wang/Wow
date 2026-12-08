@@ -16,7 +16,6 @@ package me.ahoo.wow.kernel
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.firstOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
@@ -165,6 +164,9 @@ class Kernel(
 
     /** A decision on a loaded state, turned into what it commits. */
     private val preparation = Preparation(codec, observer, options, Decisions(blocking))
+
+    /** How a scheduled command waits for its slot. */
+    private val slots = SlotWaits(clock, options.maxEarlyWait)
 
     /** How each attempt's scope is opened. */
     private val scopes = AttemptScopes(ids, clock, reservations, options, observer, commandTypes, codec)
@@ -342,10 +344,13 @@ class Kernel(
         val lease = currentCoroutineContext()[ExecutionLease]
         val requests = checks.of(model, decider, command, commandType, lease)
         requests.beforeWaiting()?.let { return it }
-        awaitScheduled(command)
+        awaitScheduled(command, requests)
         return runAdmitted(model, decider, command, commandType, requests, wait, appending)
     }
 
+    // One loop of attempts: each branch is an exit with its own outcome, or the next attempt; split, each attempt would
+    // carry a step object on the hot path.
+    @Suppress("CyclomaticComplexMethod")
     private suspend fun <S : Any> runAdmitted(
         model: AggregateModel<S>,
         decider: DecideFunction<S>,
@@ -376,8 +381,10 @@ class Kernel(
             refused?.let {
                 return requests.standing(loaded, cached, it) ?: continue
             }
+            // Null once it waited for its slot: decided again on a reloaded state, its request checked again.
             val attempt =
-                attemptOn(command, loaded, waitBeyondCommitted, encode, declaredTimeOf(model, command, loaded))
+                attemptOn(command, requests, loaded, waitBeyondCommitted, encode, declaredTimeOf(model, command, loaded))
+                    ?: continue
             val prepared = try {
                 preparation.prepare(model, decider, attempt, loaded, command, commandType.name, reach, deciding)
             } catch (
@@ -423,65 +430,37 @@ class Kernel(
     }
 
     /**
-     * Waits for the slot [command] was sent for, when a schedule sent it ([awaitDue]); one no schedule sent goes on at
-     * once. Inlined, so a command that is not scheduled makes no call for it.
+     * Waits for the slot [command] was sent for, when a schedule sent it ([SlotWaits.awaitDue]); one no schedule sent goes on at
+     * once. A command that waited has its request id looked up again before it is decided ([RequestCheck.waited]):
+     * another node may have committed it meanwhile. Inlined, so a command that is not scheduled makes no call for it.
      */
     @Suppress("NOTHING_TO_INLINE")
-    private suspend inline fun awaitScheduled(command: Command<*>) {
-        command.schedule?.let { awaitDue(command, it.due, clock()) }
+    private suspend inline fun awaitScheduled(command: Command<*>, requests: RequestCheck) {
+        command.schedule?.let {
+            val now = clock()
+            if (now < it.due) {
+                slots.awaitDue(command, it.due, now)
+                requests.waited()
+            }
+        }
     }
 
     /**
      * An attempt of [command] on [loaded], at this kernel's time read once, as for any command ([AttemptScopes.openDue]);
-     * a scheduled command that reading finds before its slot's due time is opened late ([openLate]). Inlined, so a
-     * command that is not scheduled makes no call for it.
+     * null when that reading finds a scheduled command before its slot's due time (the clock stepped back while the
+     * state loaded), once it waited for the slot ([SlotWaits.awaitLate]). Inlined, so a command that is not scheduled makes no
+     * call for it.
      */
     @Suppress("NOTHING_TO_INLINE")
     private suspend inline fun attemptOn(
         command: Command<*>,
+        requests: RequestCheck,
         loaded: CachedState,
         wait: WaitContext?,
         noinline encode: (AggregateRef, Any) -> Pair<String, ObjectNode>,
         occurredAt: Long?,
-    ): AttemptScope = scopes.openDue(command, loaded, wait, encode, occurredAt)
-        ?: openLate(command, loaded, wait, encode, occurredAt)
-
-    /**
-     * An attempt of [command] on [loaded], sent for a slot that the clock read for the attempt found not yet due (it
-     * stepped back while the state loaded): opened once it is due again ([awaitDue]), at the reading that found it due.
-     */
-    private suspend fun openLate(
-        command: Command<*>,
-        loaded: CachedState,
-        wait: WaitContext?,
-        encode: (AggregateRef, Any) -> Pair<String, ObjectNode>,
-        occurredAt: Long?,
-    ): AttemptScope {
-        val due = checkNotNull(command.schedule) { "Only a scheduled command is opened late." }.due
-        return scopes.open(command, loaded, wait, encode, awaitDue(command, due, clock()), occurredAt)
-    }
-
-    /**
-     * This kernel's time once [due], the time the slot [command] was sent for is due, has come on its clock, read
-     * [now] at first: a schedule never fires before its time here, whatever the firing node's clock said. One due
-     * later than [maxEarlyWait] from now is not waited for, holding the aggregate's queue: it throws
-     * [ScheduleNotDueException], and its firing runner sends it again later.
-     *
-     * A wait runs on the coroutine's clock, which need not advance as this kernel's does (a wall clock slewed or
-     * stepped back), so the clock is read again after each wait, and the time returned is the reading that found the
-     * slot due: an attempt opened at it never decides, nor commits, before the slot's due time.
-     */
-    private suspend fun awaitDue(command: Command<*>, due: Long, now: Long): Long {
-        var time = now
-        while (time < due) {
-            if (due - time > options.maxEarlyWait.inWholeMilliseconds) {
-                throw ScheduleNotDueException(command.ref, command.requestId, due, time)
-            }
-            delay(due - time)
-            time = clock()
-        }
-        return time
-    }
+    ): AttemptScope? = scopes.openDue(command, loaded, wait, encode, occurredAt)
+        ?: slots.awaitLate(command, requests)
 
     /**
      * The committed state of [ref] at [version], read-only (the state a subscription hands over when

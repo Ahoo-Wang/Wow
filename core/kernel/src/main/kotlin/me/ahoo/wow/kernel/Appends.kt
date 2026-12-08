@@ -125,6 +125,7 @@ internal class Appends(
 
         is AppendOutcome.Conflict -> {
             attempt.compensate()
+            requests.conflicted()
             // Decided again only once compensated, and only while the caller still waits.
             currentCoroutineContext().ensureActive()
             null

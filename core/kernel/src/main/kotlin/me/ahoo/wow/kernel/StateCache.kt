@@ -19,7 +19,6 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.spi.log.EventStreamRecord
-import me.ahoo.wow.spi.log.ExecutionLease
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 
 /**
@@ -28,38 +27,46 @@ import me.ahoo.wow.spi.snapshot.SnapshotRecord
  * The kernel [take]s a state out for one attempt and [put]s it back only when the attempt leaves it valid: committed
  * (the evolved state at the new version), or decided without evolving (rejected, unchanged). Any other end drops it
  * and the next command reloads. With mutable states evolving changes the cached instance itself, so a state
- * must never stay cached through an attempt that may have changed it and did not commit.
+ * must never stay cached through an attempt that may have changed it and did not commit. Every [put] follows a [take]
+ * of the same aggregate in the same execution, whether that take found a state or not.
  *
- * Commands of one aggregate must not run concurrently on one cache (the executor serializes them). Across nodes, a
- * state goes stale when another node commits to its aggregate without the partition's lease (a command it ran
- * locally because its forward surely did not reach the owner): the owner drops it as soon as its tail of the
- * partition reads that commit from the log ([dropBefore]), and until then the stale state costs a version
- * conflict and a reload. A state carries the aggregate's recent requests, which must never be behind the log
- * while the node owns the partition: a node drops the states of a partition whenever it acquires or releases it
- * ([invalidate]).
+ * Commands of one aggregate must not run concurrently on one cache (the executor serializes them). Holding the
+ * partition's lease does not make a node the aggregate's only writer: another node commits without it when its
+ * forward surely did not reach the owner, an old owner may still run commands after its drain gave the lease
+ * up, and clock skew may let two nodes hold it. The state cached here is then behind the log. The owner learns
+ * of such a commit when its tail of the partition reads it from the log ([dropBefore]), and until then the stale
+ * state costs a version conflict and a reload (a command that appends nothing reads the next version first, and a
+ * decide that does I/O looks its request id up, so neither answers from it). A cache that keeps the notices it
+ * cannot apply at once (`LruStateCache` on a node) refuses a [put] of a state taken out before a notice past it; one
+ * that keeps none (the defaults below) leaves its stale states to their conflicts.
  */
 @InternalWowApi
 interface StateCache {
     /** Removes and returns the state of [ref], or null when none is cached. */
     fun take(ref: AggregateRef): CachedState?
 
-    /** Caches [state] of [ref]. */
+    /**
+     * Caches [state] of [ref], taken out by this execution's [take] (or loaded after it found none). A cache that
+     * keeps what it learned while the state was out refuses it when [dropBefore] named a later version of the
+     * aggregate meanwhile, or [invalidate] dropped its partition, and may refuse it whenever it can no longer tell:
+     * the next command reloads.
+     */
     fun put(ref: AggregateRef, state: CachedState)
 
     /**
      * Drops the state of [ref] when it is cached at a version before [version], atomically with [take] and [put]:
-     * a stream of the aggregate at [version] is in the log, so the state is behind it. Whether it dropped one. A
-     * state taken out for a command is not in the cache and is left alone: that command's append meets the version
-     * and conflicts. Drops nothing by default: a cache that cannot drop atomically leaves its stale states to their
-     * conflicts.
+     * a stream of the aggregate at [version] is in the log, so the state is behind it. A state taken out for a command
+     * is not in the cache: the notice is kept for its [put], which is refused unless the state put is at [version] or
+     * after it. Whether it dropped a state, or kept the notice for one taken out. Drops nothing by default: a cache
+     * that cannot drop atomically leaves its stale states to their conflicts.
      */
     fun dropBefore(ref: AggregateRef, version: Int): Boolean = false
 
     /**
      * Drops the states of the aggregates in [partition] of [partitions], as
      * [me.ahoo.wow.spi.log.Partitioner.partitionOf] places them: the node acquired or released the partition, so
-     * another node may have committed to them. A state taken out meanwhile is not put back by a command that runs
-     * without the partition's lease ([ExecutionLease.NOT_HELD]). Drops nothing by default.
+     * another node may have committed to them. A state taken out meanwhile is not put back, whatever lease its command
+     * runs under. Drops nothing by default.
      */
     fun invalidate(partition: Int, partitions: Int) = Unit
 

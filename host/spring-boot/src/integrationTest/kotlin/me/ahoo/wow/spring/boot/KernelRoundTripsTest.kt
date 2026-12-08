@@ -226,12 +226,13 @@ abstract class KernelRoundTripsSpec {
     }
 
     @Test
-    fun `a decide doing I-O skips the lookup only on the partition's owner`(): Unit = runBlocking {
+    fun `a decide doing I-O keeps the lookup, on the partition's owner too`(): Unit = runBlocking {
         val kernel = kernel(256)
         val ref = ref("io")
         kernel.execute(model, command(ref, Add(1)))
         kernel.trips(command(ref, Check(1))).second.assert().isEqualTo(append + 1)
-        withContext(ExecutionLease.HELD) { kernel.trips(command(ref, Check(1))) }.second.assert().isEqualTo(append)
+        // The lease does not make the owner the only writer (#8427).
+        withContext(ExecutionLease.HELD) { kernel.trips(command(ref, Check(1))) }.second.assert().isEqualTo(append + 1)
     }
 
     @Test

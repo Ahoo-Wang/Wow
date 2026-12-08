@@ -113,8 +113,8 @@ fun interface CommandRouter {
  * id, and version-unique keys turn concurrent writers into conflicts that are decided again.
  *
  * A command runs under [ExecutionLease.HELD] when this node holds its partition, else under [ExecutionLease.NOT_HELD]:
- * only the owner's kernel caches the states it loads and lets a decide that does I/O skip the
- * request-id lookup.
+ * only the owner's kernel caches the states it loads. Holding the lease does not make the owner the only writer (a
+ * degraded command commits beside it), so its kernel still looks up the request id of every decide that does I/O.
  */
 @InternalWowApi
 class PartitionedRouter(

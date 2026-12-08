@@ -28,6 +28,23 @@ import kotlin.concurrent.withLock
  * command puts it back, weighed again then. [invalidate] drops a partition's states when the node acquires or releases
  * it, scanning every stripe; [dropBefore] drops one state behind the log, under its stripe's lock.
  *
+ * A state taken out leaves an *out* entry in its place, and so does a miss: it holds no state and no bytes, is no hit
+ * for a later [take], and counts toward neither bound, so it never pushes a cached state out. It keeps what was
+ * learned while the command held the state: the highest version [dropBefore] named, or that [invalidate] dropped its
+ * partition. [put] turns it back into a cached state unless that says the state is behind, and then leaves it out; a
+ * put that finds no entry (its out entry evicted) is refused as well, so losing one only costs the next command a
+ * reload. A state [dropBefore] drops leaves an out entry too, holding the notice. Either way a later put of the same
+ * execution (a batch's next member) at or after the version the notice named still caches its state.
+ *
+ * An out entry whose command ends without a put (a failure, a run without the lease, an explicit drop) stays until
+ * the aggregate's next take, which starts it afresh (the command loads the log after it), or until it is evicted:
+ * passed by a put that makes room, in its turn of the access order like a state (freeing none), or as the eldest
+ * past [OUT_ROOM] out entries in its stripe, found in constant time from the stripe's own list of out entries in the
+ * order they were made. A take in flight is among the youngest entries, since taking moves an entry to the end of
+ * both orders: it is evicted before its put when its stripe's whole room of states was put after it, or more than
+ * [OUT_ROOM] other out entries were made in its stripe after it. Either costs only a reload. At most [OUT_ROOM] out
+ * entries a stripe are kept, each a map entry and a small object beside the key: they are not counted in [bytes].
+ *
  * A large cache is striped by aggregate: each of up to [Stripes.MAX] stripes is an LRU of its share of
  * the bounds under its own lock, so the commands of different aggregates rarely take the same lock. Eviction is then
  * least recently used within a stripe; a cache smaller than two stripes' minimum is one exact LRU.
@@ -59,87 +76,222 @@ class LruStateCache(
         )
     }
 
+    /** The states it holds; out entries are not counted. */
     val size: Int get() = stripes.sumOf { it.size }
 
     /** The estimated bytes of the states it holds. */
     val bytes: Long get() = stripes.sumOf { it.bytes }
 
+    /** The out entries it keeps: states taken out or dropped, and misses, not put back yet. */
+    internal val outs: Int get() = stripes.sumOf { it.outs }
+
     override fun take(ref: AggregateRef): CachedState? = Stripes.pick(stripes, ref).take(ref)
 
     override fun put(ref: AggregateRef, state: CachedState) {
         // Weighed outside the stripe's lock.
-        Stripes.pick(stripes, ref).put(ref, Held(state, weigh(state)))
+        Stripes.pick(stripes, ref).put(ref, state, weigh(state))
     }
 
     override fun invalidate(partition: Int, partitions: Int) {
-        stripes.forEach { stripe -> stripe.removeIf { Partitioner.partitionOf(it, partitions) == partition } }
+        stripes.forEach { stripe -> stripe.invalidate { Partitioner.partitionOf(it, partitions) == partition } }
     }
 
     override fun dropBefore(ref: AggregateRef, version: Int): Boolean =
         Stripes.pick(stripes, ref).dropBefore(ref, version)
 
-    /** A state with the bytes it was weighed at when put. */
-    private class Held(val state: CachedState, val bytes: Long)
+    /**
+     * The entry of the aggregate [ref]: its [state] with the [bytes] it was weighed at when put, or, while [state] is
+     * null, an out entry: [version] the version of the state taken out or dropped (0 for a miss), [behind] the highest
+     * version a stream of the aggregate is known to have in the log since (0 for none, [Int.MAX_VALUE] once its
+     * partition was invalidated), and its place among the stripe's out entries ([older], [younger]).
+     */
+    private class Held(val ref: AggregateRef, var state: CachedState?, var bytes: Long) {
+        var version = 0
+        var behind = 0
+        var older: Held? = null
+        var younger: Held? = null
+    }
 
-    private class Stripe(private val capacity: Int, private val maxBytes: Long, private val evicted: () -> Unit) {
+    private class Stripe(
+        private val capacity: Int,
+        private val maxBytes: Long,
+        private val evicted: () -> Unit,
+    ) {
         private val lock = ReentrantLock()
         private val states = LinkedHashMap<AggregateRef, Held>(INITIAL, LOAD_FACTOR, true)
         private var held = 0L
+        private var cached = 0
+        private var out = 0
 
-        val size: Int get() = lock.withLock { states.size }
+        /** The out entries, from the one made first ([oldestOut]) to the one made last ([youngestOut]). */
+        private var oldestOut: Held? = null
+        private var youngestOut: Held? = null
+
+        val size: Int get() = lock.withLock { cached }
 
         val bytes: Long get() = lock.withLock { held }
 
+        val outs: Int get() = lock.withLock { out }
+
         fun take(ref: AggregateRef): CachedState? = lock.withLock {
-            states.remove(ref)?.let { taken ->
-                held -= taken.bytes
-                taken.state
+            val entry = states[ref]
+            if (entry == null) {
+                // A miss: the command loads the state, and its put finds this entry.
+                val missed = Held(ref, null, 0)
+                states[ref] = missed
+                madeOut(missed)
+                return@withLock null
             }
+            val taken = entry.state
+            if (taken == null) {
+                // An out entry whose command ended without a put, or a state dropped: no hit. This command loads the
+                // log after this take, so what the entry learned before it is in what it loads.
+                unlink(entry)
+                out--
+                entry.version = 0
+                entry.behind = 0
+                madeOut(entry)
+                return@withLock null
+            }
+            entry.state = null
+            entry.version = taken.version
+            entry.behind = 0
+            held -= entry.bytes
+            entry.bytes = 0
+            cached--
+            madeOut(entry)
+            taken
         }
 
-        fun put(ref: AggregateRef, weighed: Held) {
+        fun put(ref: AggregateRef, state: CachedState, bytes: Long) {
             lock.withLock {
-                states.put(ref, weighed)?.let { replaced -> held -= replaced.bytes }
-                held += weighed.bytes
-                val eldest = states.entries.iterator()
-                while ((states.size > capacity || held > maxBytes) && eldest.hasNext()) {
-                    val entry = eldest.next()
-                    // The state just put stays, the eldest is evicted first: it is the last in access order.
-                    if (entry.key == ref) break
-                    eldest.remove()
-                    held -= entry.value.bytes
-                    evicted()
+                // No entry: its out entry was evicted; nothing tells what happened meanwhile.
+                val entry = states[ref] ?: return
+                if (entry.state == null) {
+                    // Behind the log: refused, the entry left out for a later put of the same execution (a batch's
+                    // next member) at or after the version the notice named.
+                    if (entry.behind > state.version) return
+                    unlink(entry)
+                    out--
+                    cached++
+                } else {
+                    // Put again in the same execution (a batch's members): the entry is the command's own.
+                    held -= entry.bytes
                 }
+                entry.state = state
+                entry.bytes = bytes
+                held += bytes
+                evict(ref)
             }
         }
 
+        /** [entry], just made an out entry, the youngest; the eldest past [OUT_ROOM] are evicted, never [entry]. */
+        private fun madeOut(entry: Held) {
+            entry.older = youngestOut
+            entry.younger = null
+            youngestOut?.younger = entry
+            youngestOut = entry
+            if (oldestOut == null) oldestOut = entry
+            out++
+            while (out > OUT_ROOM) {
+                val eldest = checkNotNull(oldestOut) { "The stripe counts more out entries than it lists." }
+                states.remove(eldest.ref)
+                unlink(eldest)
+                out--
+            }
+        }
+
+        /** Takes [entry] out of the list of out entries. */
+        private fun unlink(entry: Held) {
+            val older = entry.older
+            val younger = entry.younger
+            if (older == null) oldestOut = younger else older.younger = younger
+            if (younger == null) youngestOut = older else younger.older = older
+            entry.older = null
+            entry.younger = null
+        }
+
+        /** Evicts the least recently used states, never [ref]'s, while the stripe holds more than its bounds. */
+        private fun evict(ref: AggregateRef) {
+            if (cached <= capacity && held <= maxBytes) return
+            val eldest = states.entries.iterator()
+            while ((cached > capacity || held > maxBytes) && eldest.hasNext()) {
+                val entry = eldest.next()
+                // The state just put stays, the eldest is evicted first: it is the last in access order.
+                if (entry.key == ref) break
+                eldest.remove()
+                val value = entry.value
+                if (value.state == null) {
+                    // Used less recently than every state after it: evicted in its turn, and frees no room.
+                    unlink(value)
+                    out--
+                    continue
+                }
+                cached--
+                held -= value.bytes
+                evicted()
+            }
+        }
+
+        /**
+         * Whether it dropped a cached state, or was the first to tell a state taken out that it is behind: a miss's
+         * entry, or one already told, counts for nothing more.
+         */
         fun dropBefore(ref: AggregateRef, version: Int): Boolean = lock.withLock {
-            val cached = states[ref]
-            if (cached == null || cached.state.version >= version) {
+            val entry = states[ref] ?: return@withLock false
+            val state = entry.state
+            if (state == null) {
+                // Out: its put is refused unless it puts a state at this version or after it.
+                val first = entry.version > 0 && entry.behind <= entry.version && version > entry.version
+                if (version > entry.behind) entry.behind = version
+                return@withLock first
+            }
+            if (state.version >= version) {
                 return@withLock false
             }
-            states.remove(ref)
-            held -= cached.bytes
+            // Dropped, keeping the notice: a put of this execution at this version or after it still caches.
+            entry.state = null
+            entry.version = state.version
+            entry.behind = version
+            held -= entry.bytes
+            entry.bytes = 0
+            cached--
+            madeOut(entry)
             true
         }
 
-        fun removeIf(matches: (AggregateRef) -> Boolean) {
+        /** Drops the states [matches] names, and marks their out entries so that no put brings one back. */
+        fun invalidate(matches: (AggregateRef) -> Boolean) {
             lock.withLock {
                 val all = states.entries.iterator()
                 while (all.hasNext()) {
                     val entry = all.next()
-                    if (matches(entry.key)) {
+                    if (!matches(entry.key)) continue
+                    val value = entry.value
+                    if (value.state == null) {
+                        value.behind = Int.MAX_VALUE
+                    } else {
                         all.remove()
-                        held -= entry.value.bytes
+                        cached--
+                        held -= value.bytes
                     }
                 }
             }
         }
     }
 
-    private companion object {
-        const val INITIAL = 16
-        const val LOAD_FACTOR = 0.75f
+    internal companion object {
+        private const val INITIAL = 16
+        private const val LOAD_FACTOR = 0.75f
+
+        /**
+         * The out entries a stripe keeps at most. The node's commands in flight are bounded by
+         * `wow.executor.max-in-flight` ([InFlightLimit.DEFAULT_MAX] by default), and a full cache has up to
+         * [Stripes.MAX] stripes: under the default bound spread evenly over them, a stripe holds about half this
+         * many takes in flight. Past it a take is evicted before its put, which costs a reload. Each out entry is a
+         * map entry and a small object beside the key: at most about 1.6 MB a cache of sixteen stripes.
+         */
+        const val OUT_ROOM: Int = 512
     }
 }
 
