@@ -176,62 +176,6 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 
 **MongoDB 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate: {tenant_id, id}` 指明其聚合；`wow_lease_member` 以 `service` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate`；存储的枚举值是它们的小写连字符名称；定时器值为 null 的字段不写入文档。
 
-**MongoDB 快照为显式 `null` 的声明访问属性保存 `accessNull`。** 声明了访问属性的聚合类型，其快照文档现在保存 `accessNull`（按名称排序的显式 `null` 声明属性数组，无显式 `null` 时移除），并由部分多键索引 `access_null_marker`（`{tenant_id: 1, accessNull: 1, _id: 1}`，部分过滤 `{deleted: false, accessNull: {$exists: true}}`）覆盖，使策略的 `isNull()` 计数走纯索引扫描（`COUNT_SCAN`，读取 0 份文档）。预发布版存储不带过来；如果仍要保留较早的 MongoDB 数据库，请**先停止所有旧版本节点**——旧节点的快照 `$set` 在属性由 `null` 变为有值时会残留旧的 `accessNull`，导致策略多授予记录。之后以 `ddl: auto` 启动一次（自动执行一次性原地回填、在 `wow_snapshot_table` 上记下 `nulls_marked: true` 以免后续重启重复扫描，并创建 `access_null_marker` 索引），或在 `ddl: validate` / `none` 下对每个声明了访问属性的快照集合在 `mongosh` 中运行下列语句（把 `wow_snapshot__shop__order` 换成对应集合名）。在 `wow_snapshot_table` 记下 `nulls_marked: true` 之前，快照查询自动回退为 `$exists` + `null`，确保答案精确且不遗漏旧快照：
-
-<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/access-null-backfill.js -->
-
-```js
-const collection = 'wow_snapshot__shop__order';
-db.getCollection(collection).updateMany(
-  { accessNull: { $exists: false } },
-  [
-    {
-      $set: {
-        accessNull: {
-          $let: {
-            vars: {
-              n: {
-                $sortArray: {
-                  input: {
-                    $map: {
-                      input: {
-                        $filter: {
-                          input: { $objectToArray: { $ifNull: ['$access', {}] } },
-                          cond: {
-                            $and: [
-                              { $eq: ['$$this.v', null] },
-                              { $not: [{ $in: ['$$this.k', ['owner', 'space']] }] },
-                            ],
-                          },
-                        },
-                      },
-                      in: '$$this.k',
-                    },
-                  },
-                  sortBy: 1,
-                },
-              },
-            },
-            in: { $cond: [{ $gt: [{ $size: '$$n' }, 0] }, '$$n', '$$REMOVE'] },
-          },
-        },
-      },
-    },
-  ],
-);
-db.getCollection(collection).createIndex(
-  { tenant_id: 1, accessNull: 1, _id: 1 },
-  {
-    name: 'access_null_marker',
-    partialFilterExpression: { deleted: false, accessNull: { $exists: true } },
-  },
-);
-db.wow_snapshot_table.updateOne(
-  { _id: collection },
-  { $set: { nulls_marked: true } },
-);
-```
-
 **10.0 预发布版留下的存储，其检查点表与租约表要重建。** `wow_checkpoint` 以服务、组和主题的世代为检查点的键，每一项各占一列（`service`、`lease_group`、`incarnation`），`wow_lease` 以服务和组为租约的键（`service`、`lease_group`）；`wow_lease_member` 按节点所属服务内的名字列出它服务的组。主题的读取方遇到过的世代是 `wow_topic_incarnation` 中的行，不再是检查点；上下文的命令摄入把检查点保存在它自己的组 `intake:<context>` 里。预发布版的存储不做转换。在这个版本第一次启动之前，停下服务的所有节点，删除 `wow_checkpoint`、`wow_lease` 与 `wow_lease_member`（在 MongoDB 上删除这些集合）；在 `ddl: auto` 下，这次启动会重新创建它们，并一同创建 `wow_topic_incarnation`。之后每个订阅按它的起点策略开始（`wow.subscriptions.[<context>.<name>].start`）：从头开始的订阅会重新读取它的流，每一条记录都再读一遍；从末尾开始的订阅不会读取旧检查点与末尾之间的内容。摄入也从它的起点、即开头读取命令主题（只取账本命令的节点则从末尾读取）：主题保留的每条命令都会再取一次，其中已提交的每一条都按重复的请求应答。
 
 **快照表登记以线上名称记录由谁填充。** 每个快照存储里 `fill` 都是 `subscription` 或 `backfill`，预发布版写的是 `SUBSCRIPTION`/`BACKFILL`；10.0 预发布版写的存储随升级重建，与它的其他存储一样。**10.0 预发布版创建的 Elasticsearch 索引随升级重建。** 快照表登记索引的映射改为 `dynamic: false`，与快照索引和事件索引一致，之后版本给记录新增的字段会被存下（不建索引）而不是拒绝；已存在的登记索引保持创建时的映射。节点在它读到的记录之上写入记录，所以认领、标记、续期和删除标记都保留它的版本不认识的字段，与 PostgreSQL 和 MongoDB 保留写入未提及的列或字段一致。快照文档必须带 `stateRevision`，带访问属性的事件文档必须带它们所属的 `accessVersion`：缺少这些字段的预发布版文档会被拒绝，而不是按默认值读取。

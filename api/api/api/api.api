@@ -787,6 +787,12 @@ public abstract interface class me/ahoo/wow/api/id/Ids {
 	public abstract fun next (Lme/ahoo/wow/api/aggregate/AggregateType;)Ljava/lang/String;
 }
 
+public final class me/ahoo/wow/api/index/QueryIndexes {
+	public static final field DROP_UNPLANNED Ljava/lang/String;
+	public static final field INSTANCE Lme/ahoo/wow/api/index/QueryIndexes;
+	public static final field NAMESPACE Ljava/lang/String;
+}
+
 public final class me/ahoo/wow/api/ledger/ApplyParkedRetrySpec : me/ahoo/wow/api/ledger/LedgerCommand {
 	public static final field Companion Lme/ahoo/wow/api/ledger/ApplyParkedRetrySpec$Companion;
 	public fun equals (Ljava/lang/Object;)Z
@@ -1338,6 +1344,7 @@ public final class me/ahoo/wow/api/result/FrameworkCodes {
 	public static final field QUERY_DATASET_NOT_FOUND Ljava/lang/String;
 	public static final field QUERY_DATASET_UNAVAILABLE Ljava/lang/String;
 	public static final field QUERY_FAILED Ljava/lang/String;
+	public static final field QUERY_INDEXES_UNSETTLED Ljava/lang/String;
 	public static final field QUERY_INVALID Ljava/lang/String;
 	public static final field QUERY_MALFORMED Ljava/lang/String;
 	public static final field QUERY_MIN_VERSION_NOT_REACHED Ljava/lang/String;

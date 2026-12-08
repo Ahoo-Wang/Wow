@@ -23,6 +23,7 @@ import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.mongo.snapshot.MongoSnapshotStore
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
+import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.snapshot.SnapshotFill
 import me.ahoo.wow.spi.store.StoreConfig
@@ -56,7 +57,8 @@ class MongoSnapshotQueryIndexHandleTest {
             val schema = QueryFixtures.schema(type, queries.binding(type)!!.storage)
             val plan = QueryIndexPlan.of(schema, listOf(STATUS_INDEX))
             sent.clear()
-            queries.manageIndexes(type, plan).created.assert().contains(STATUS_INDEX.name)
+            val name = queries.manageIndexes(type, plan).created.single()
+            name.assert().startsWith(STATUS_INDEX.name + QueryIndexNames.MARK)
             // The record is read as the index listing is: from the primary, not from a secondary.
             val record = sent.first { it.name == "find" && it.collection == MongoSnapshotStore.TABLES }
             val listing = sent.first { it.name == "listIndexes" }
@@ -70,7 +72,7 @@ class MongoSnapshotQueryIndexHandleTest {
             writes.assert().isNotEmpty()
             writes.map { it.w }.distinct().assert().containsExactly("majority")
             // A query index's build is waited for as long as it takes: one over a large collection outlasts any bound.
-            sent.single { STATUS_INDEX.name in it.indexes }.maxTimeMs.assert().isNull()
+            sent.single { name in it.indexes }.maxTimeMs.assert().isNull()
         }
     }
 

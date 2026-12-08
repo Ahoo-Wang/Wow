@@ -331,7 +331,7 @@ internal object MongoMatchCompiler {
      * An AND of [filter]'s operands: on snapshots when [useNullMarker] holds, each root-level pair `EXISTS f` and
      * `IS_NULL f` of a declared access attribute ([AccessFilters.declaredNulls]) compiles to equality on the snapshot's
      * declared-nulls marker ([MongoSnapshotWrites.ACCESS_NULL]), which `access_null_marker` answers index-only; the
-     * log and pre-backfill snapshot tables keep the two predicates (#7425).
+     * log, which writes no marker, keeps the two predicates (#7425).
      */
     private fun and(
         filter: AndFilter,

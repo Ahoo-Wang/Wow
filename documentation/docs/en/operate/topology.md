@@ -190,7 +190,7 @@ With Spring Boot Actuator on the classpath, the host contributes the node's heal
 ```yaml
 startupProbe:
   httpGet:
-    path: /actuator/health/readiness
+    path: /actuator/health/liveness
     port: http
   periodSeconds: {{ .Values.probes.startup.periodSeconds }}
   failureThreshold: {{ .Values.probes.startup.failureThreshold }}

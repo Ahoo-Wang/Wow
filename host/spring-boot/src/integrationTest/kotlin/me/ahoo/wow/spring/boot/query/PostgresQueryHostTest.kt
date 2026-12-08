@@ -62,7 +62,7 @@ class PostgresQueryHostTest {
 
     @Test
     fun `the declared index should be created at startup and kept by a validating start`() {
-        val report = host.context.getBean(QueryIndexesLifecycle::class.java).reports.getValue(account)
+        val report = host.builtIndexes().reports.getValue(account)
         // The declared name whole, after as much of the table's name as the stem's length leaves, then the fingerprint.
         val index = report.created.single()
         index.assert().startsWith("wow_snapshot__bank__accou_ix_account_owner" + QueryIndexNames.MARK)
@@ -96,7 +96,7 @@ class PostgresQueryHostTest {
     @Test
     fun `the access indexes of the log should be created at startup and kept by a validating start`() {
         val log = "wow_log__bank__account"
-        val indexes = host.context.getBean(QueryIndexesLifecycle::class.java).eventReports.getValue(account).created
+        val indexes = host.builtIndexes().eventReports.getValue(account).created
         indexes.map { it.substringBefore(QueryIndexNames.MARK) }.assert()
             .containsExactlyInAnyOrder("${log}_access_owner", "${log}_access_space")
         host.context.getBean(DataSource::class.java).connection.use { connection ->

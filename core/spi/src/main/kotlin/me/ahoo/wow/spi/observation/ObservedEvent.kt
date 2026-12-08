@@ -215,8 +215,8 @@ sealed class ObservedEvent {
     }
 
     /**
-     * A committed fact of [context] that lost a key it reserved: another owner took the key after the fact's pending
-     * reservation expired, so confirming it could not get it back. Logged as an error too; a count to alert on, since
+     * A committed fact of [context] that lost a key it reserved: another owner holds the key, so confirming it could
+     * not get it back. A pending reservation's expiry alone never causes it: a taker voids the holder's request first. Logged as an error too; a count to alert on, since
      * the fact now breaks the uniqueness it reserved for.
      */
     class ReservationLost @InternalWowApi constructor(val context: String) : ObservedEvent() {

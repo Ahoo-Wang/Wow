@@ -331,8 +331,7 @@ object WowMetrics {
 
     val RESERVATION_LOSSES: MetricSpec = MetricSpec.counter(
         "wow.reservation.losses",
-        "The keys committed facts lost to another owner after their pending reservations expired. Each breaks the " +
-            "uniqueness its fact reserved for: alert on it.",
+        "The keys committed facts lost to another owner. Each breaks the uniqueness its fact reserved for: alert on it.",
         tags = listOf(CONTEXT),
     )
 

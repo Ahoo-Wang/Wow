@@ -69,6 +69,7 @@ class MongoDeclaredIndexOrderTest {
         val schema = QueryFixtures.schema(type, binding.storage)
         val status = QueryIndexDeclaration("ix_status", listOf("state.status"))
         storage.manageIndexes(
+            type.name,
             MongoQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, listOf(status)))
         )
         val namespace = "${MongoLogFixture.DATABASE}.${storage.collection(type.name)}"

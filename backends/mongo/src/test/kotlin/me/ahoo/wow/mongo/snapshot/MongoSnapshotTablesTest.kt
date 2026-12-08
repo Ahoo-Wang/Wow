@@ -109,7 +109,7 @@ class MongoSnapshotTablesTest {
     private fun record(generation: Int = 1, removed: Boolean = false) = Document("_id", STRUCTURE)
         .append("revision", 1).append("rebuilding", false).append("backfilled", true)
         .append("fill", WireNames.of(SnapshotFill.SUBSCRIPTION)).append("generation", generation)
-        .append("removed", removed).append(MongoSnapshotTables.NULLS_MARKED, true)
+        .append("removed", removed)
 
     /**
      * What [reader] reads of a registry whose one record is [record]: every read of a call finds it, a claim finds it
@@ -167,16 +167,6 @@ class MongoSnapshotTablesTest {
     }
 
     @Test
-    fun `a record's access-null mark is read as it is stored, false when none was written`() {
-        val database = database(listOf(record(), record().also { it.remove(MongoSnapshotTables.NULLS_MARKED) }))
-        MongoSnapshotTables.nullsMarked(database, STRUCTURE).assert().isTrue()
-        MongoSnapshotTables.nullsMarked(database, STRUCTURE).assert().isFalse()
-        every { tables.find(any<Bson>()) } returns found(listOf(record().append(MongoSnapshotTables.NULLS_MARKED, 1)))
-        assertThrows<IllegalStateException> { MongoSnapshotTables.nullsMarked(database, STRUCTURE) }
-            .message.assert().contains(STRUCTURE, TABLES, " ${MongoSnapshotTables.NULLS_MARKED} ")
-    }
-
-    @Test
     fun `a mark that cannot land on a record still at its generation should fail naming the record`() {
         val failure = assertThrows<IllegalStateException> {
             snapshotTables(record(generation = 1), record(generation = 1)).checked(STRUCTURE)
@@ -226,9 +216,8 @@ class MongoSnapshotTablesTest {
 
         /** Each defect of a record: the field it names, and the change of a record this version wrote. */
         private val DEFECTS: Map<String, Pair<String, (Document) -> Unit>> = mapOf(
-            // The record 10.0.0-beta.22 wrote: no generation, removed or nulls_marked.
-            "no generation, as 10.0.0-beta.22 wrote it" to
-                ("generation" to without("generation", "removed", MongoSnapshotTables.NULLS_MARKED)),
+            // The record 10.0.0-beta.22 wrote: no generation or removed.
+            "no generation, as 10.0.0-beta.22 wrote it" to ("generation" to without("generation", "removed")),
             "no revision" to ("revision" to without("revision")),
             "no rebuilding" to ("rebuilding" to without("rebuilding")),
             "no backfilled" to ("backfilled" to without("backfilled")),

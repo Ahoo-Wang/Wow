@@ -146,6 +146,12 @@ object OpsPaths {
     /** The node's subscriptions, read-only ([subscriptionRoutes]). */
     const val SUBSCRIPTIONS: String = "/wow/ops/subscriptions"
 
+    /** The node's query indexes: the drop of those its plan no longer names ([queryIndexRoutes]). */
+    const val QUERY_INDEXES: String = "/wow/ops/query-indexes"
+
+    /** The drop of an aggregate type's unplanned query indexes, under [QUERY_INDEXES]. */
+    const val DROP_UNPLANNED: String = "drop-unplanned"
+
     /** A page of the entries. */
     const val LIST: String = "list"
 
@@ -194,7 +200,7 @@ internal object OpsCommands {
 }
 
 /** The operator routes' authorizer when none of the application's decides operational commands: all are refused. */
-private val UNAUTHORIZED =
+internal val UNAUTHORIZED =
     CommandAuthorizer { _, action -> Authorization.Denied(refusedWithoutAuthorizer(action.type.name)) }
 
 private fun refusedWithoutAuthorizer(action: String): String =

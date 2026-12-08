@@ -113,8 +113,7 @@ internal class MongoSnapshotTables(
         try {
             tables.insertOne(
                 Document(ID, structure).append(REVISION, revision).append(REBUILDING, revision != 1)
-                    .append(BACKFILLED, false).append(FILL, WireNames.of(fill)).append(GENERATION, 1)
-                    .append(NULLS_MARKED, true),
+                    .append(BACKFILLED, false).append(FILL, WireNames.of(fill)).append(GENERATION, 1),
             )
         } catch (failure: MongoWriteException) {
             if (!failure.isDuplicateKey()) {
@@ -148,7 +147,6 @@ internal class MongoSnapshotTables(
                 Updates.set(FILL, WireNames.of(SnapshotFill.BACKFILL)),
                 Updates.set(REMOVED, false),
                 Updates.set(GENERATION, generation),
-                Updates.set(NULLS_MARKED, true),
             ),
         )
         return tables.find(Filters.eq(ID, structure)).first()?.let { tableOf(it, store) }
@@ -193,23 +191,6 @@ internal class MongoSnapshotTables(
             val record = database.getCollection(TABLES).find(Filters.eq(ID, structure)).first() ?: return false
             return tableOf(record, store = null).removed || ddl.checks && !indexed(database, structure)
         }
-
-        /**
-         * Whether [structure]'s snapshot table record in [database] records that `accessNull` backfill has completed
-         * ([NULLS_MARKED], #7425): `true` when done, `false` when the record exists without the flag (pre-marker table),
-         * or `null` when no record exists yet.
-         */
-        fun nullsMarked(database: MongoDatabase, structure: String): Boolean? {
-            val record = database.getCollection(TABLES).find(Filters.eq(ID, structure)).first() ?: return null
-            return record.read<Boolean>(NULLS_MARKED, store = null) ?: false
-        }
-
-        /** Records [NULLS_MARKED] `true` on [structure]'s existing record in `wow_snapshot_table`; returns whether one matched. */
-        fun markNullsMarked(database: MongoDatabase, structure: String): Boolean =
-            database.getCollection(TABLES).updateOne(
-                Filters.eq(ID, structure),
-                Updates.set(NULLS_MARKED, true),
-            ).matchedCount > 0
 
         /**
          * The table [record] of [TABLES] records, each field read as it is stored ([read]), of the store named [store]
@@ -267,8 +248,5 @@ internal class MongoSnapshotTables(
         private const val FILL = "fill"
         private const val REMOVED = "removed"
         private const val GENERATION = "generation"
-
-        /** Done-flag recorded on a table's document once every snapshot holds `accessNull` (#7425). */
-        const val NULLS_MARKED = "nulls_marked"
     }
 }
