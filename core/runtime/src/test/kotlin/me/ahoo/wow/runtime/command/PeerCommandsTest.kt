@@ -286,18 +286,10 @@ class PeerCommandsTest {
         sales.gateway.execute(reserve(0)).error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_INVALID)
         sales.gateway.execute(reserve(1, caller = Caller(TENANT, Scope("m"), subject = "mallory")))
             .error!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-        // A target the caller may not name, and a ref of another tenant, are refused by this node's own policy before
-        // anything is written, and again by the peer's (#7676: both ends decide).
-        sales.gateway.execute(
-            ServerCommandRequest.of(
-                Reserve(1),
-                ITEM.ref(TENANT, "i"),
-                caller = clerk,
-                targetScope = TargetScope(TENANT, Scope("x")),
-            ),
-        ).error!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
-        sales.gateway.execute(ServerCommandRequest.of(Reserve(1), ITEM.ref("other", "i"), caller = clerk))
-            .error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+        // A subject the framework reserves is refused before anything is written (#7740); tenant-policy and
+        // reserved-target admission is the serving node's alone (RelayedCallerAdmissionTest).
+        sales.gateway.execute(reserve(1, caller = Caller(TENANT, Scope("clerk"), subject = "system:clerk")))
+            .error!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
         sales.gateway.execute(
             ServerCommandRequest.of(
                 STOCK,

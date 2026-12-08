@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.admission
 
 import me.ahoo.wow.api.aggregate.AggregateIdSource
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
@@ -33,7 +34,6 @@ import me.ahoo.wow.runtime.admission.AdmissionIdentity.ownId
 import me.ahoo.wow.runtime.admission.CommandGateway.Companion.UNADDRESSED
 import me.ahoo.wow.runtime.wait.WaitOptions
 import me.ahoo.wow.spi.json.BodyAggregateIds
-import me.ahoo.wow.spi.tenant.TenantPolicy
 
 /**
  * The admission of a command of a peer context's aggregate, which this node does not serve but sends to that context's
@@ -41,7 +41,6 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
  */
 internal class PeerAdmission(
     private val peers: PeerCommands,
-    private val tenants: TenantPolicy,
     private val validators: List<CommandValidator>,
     private val authorizer: CommandAuthorizer,
     private val bodies: CommandBodies,
@@ -59,23 +58,21 @@ internal class PeerAdmission(
      * call goes to the context that serves the aggregate, not through here. Its plan
      * ([peerPlanProblem]) waits for ACCEPTED, or for the peer's COMMITTED, the default.
      *
-     * Both ends decide whether its caller may send it (#7676): this node admits the caller's request by its own
-     * tenant policy and reserved targets ([CallerAdmission.admit]), as for its own aggregates, refusing at once what
-     * that refuses, and authorizes and validates it in the tenant and scope that admission decides. It relays the
-     * caller as authenticated and the target its request named, apart
-     * ([me.ahoo.wow.runtime.cluster.CommandWire.target]), marked as a caller's request
-     * ([me.ahoo.wow.runtime.cluster.CommandWire.relayed]), and the peer's intake admits it again by its own tenant
-     * policy and reserved targets, as its port admits that caller, which decides where it lands: what only the peer refuses (a tenant
-     * its type does not take, a target only this node reserves) is answered here through the wait. So a target only
-     * the peer reserves is refused here to a caller without reach, until no node of an earlier release is supported
-     * (#7740).
+     * The serving node alone decides caller admission by its own tenant policy and reserved targets (#7676, #7740):
+     * this node refuses only what no policy changes (a subject the framework reserves, [Caller.reservedSubjectRefusal])
+     * and authorizes and validates the command in the tenant and scope the request names. It relays the caller as
+     * authenticated and the target its request named, apart ([me.ahoo.wow.runtime.cluster.CommandWire.target]), marked
+     * as a caller's request ([me.ahoo.wow.runtime.cluster.CommandWire.relayed]), and the peer's intake runs
+     * [CallerAdmission.admit] by its own tenant policy and reserved targets, as its port admits that caller, which
+     * decides where it lands: any refusal there comes back through the command's wait, and a plan that ends at ACCEPTED
+     * does not see it.
      *
-     * Both ends authorize it too (#7739): this node's [authorizer] here, as before, the caller as it authenticated it
-     * and not vouched for ([CommandAction.vouched] false), in the tenant and scope its own admission decided; and the
-     * peer's intake again by the peer's authorizers, told that the caller is one a calling service vouches for, in the
-     * tenant and scope the peer's admission decided, which may differ. A refusal here is answered at once, whatever
-     * the plan; one only the peer gives comes back through the wait, as above, and a plan that ends at ACCEPTED does
-     * not see it. The service as itself is not marked, and the peer authorizes none of its relays.
+     * Both ends authorize it (#7739): this node's [authorizer] here, the caller as it authenticated it and not vouched
+     * for ([CommandAction.vouched] false), in the tenant and scope the request names; and the peer's intake again by
+     * the peer's authorizers, told that the caller is one a calling service vouches for, in the tenant and scope the
+     * peer's admission decided, which may differ. A refusal here is answered at once, whatever the plan; one the peer
+     * gives comes back through the wait, as above, and a plan that ends at ACCEPTED does not see it. The service as
+     * itself is not marked, and the peer authorizes none of its relays.
      */
     @Suppress("CyclomaticComplexMethod", "LongMethod")
     internal suspend fun admitPeer(request: ServerCommandRequest, facts: Facts): Admission {
@@ -130,13 +127,16 @@ internal class PeerAdmission(
                 "A synchronous call goes to the service of ${type.context}, which serves $type.",
             )
         }
-        // Both ends decide (#7676): this node admits the caller by its own policy, as before, and the peer's intake
-        // admits it again by its own, which decides.
-        val answer = CallerAdmission.admit(type, request.caller, target, request.tenantId, tenants)
-        val origin = when (answer) {
-            is CallerAdmission.Refused -> return facts.refuse(answer.code, answer.message)
-            is CallerAdmission -> answer
+        // Only what no policy changes (a subject the framework reserves) is refused here (#7740); the peer's intake
+        // runs CallerAdmission.admit by its own tenant policy and reserved targets, which decides.
+        Caller.reservedSubjectRefusal(request.caller)?.let {
+            return facts.refuse(FrameworkCodes.AUTH_FORBIDDEN, it)
         }
+        val origin = CallerAdmission.of(
+            request.caller,
+            target,
+            tenantId = request.tenantId ?: target?.tenantId ?: request.caller.tenantId,
+        )
         val tenantId = origin.tenantId
         val scope = origin.scope
         facts.ref = type.ref(tenantId, request.aggregateId ?: UNADDRESSED)

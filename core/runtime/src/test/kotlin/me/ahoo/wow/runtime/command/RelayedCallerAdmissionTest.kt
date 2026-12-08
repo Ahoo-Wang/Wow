@@ -47,12 +47,12 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * #7676, both ends decide: a caller's request a sales node relays to the stock's command topic is admitted by the sales
- * node's own tenant policy and reserved targets before anything is written, as before #7676, and again by the stock
- * service's, which is the authority, at its intake. A refusal of the relaying node's is answered at once, whatever the
- * plan; one that lies only at the serving node comes back through the command's wait, and a plan that ends at ACCEPTED
- * does not see it. Beside these, the relaying node's own refusal of a peer's internal command and the mark it writes on
- * a caller's request. [PeerCommandsTest] holds the relay itself.
+ * #7676, #7740: a caller's request a sales node relays to the stock's command topic is refused at the relaying node
+ * only for what no policy changes (a subject the framework reserves), and admitted by the stock service alone at its
+ * intake by its own tenant policy and reserved targets. A refusal at the relaying node is answered at once, whatever
+ * the plan; one at the serving node comes back through the command's wait, and a plan that ends at ACCEPTED does not
+ * see it. Beside these, the relaying node's own refusal of a peer's internal command and the mark it writes on a
+ * caller's request. [PeerCommandsTest] holds the relay itself.
  */
 class RelayedCallerAdmissionTest {
     private val topics = InMemoryTopics(2).also { it.create(COMMANDS, PARTITIONS) }
@@ -138,26 +138,13 @@ class RelayedCallerAdmissionTest {
     }
 
     /**
-     * What the relaying node's own policy refuses is refused there before anything is written, with the code and words
-     * it gave before #7676, and answered at once, even to a plan that ends at ACCEPTED: the caller's reach across
-     * scopes, a ref naming another tenant, the platform backstop, a target naming another tenant than the one this node
-     * fixes for the type, and a subject the framework reserves.
+     * Only what no policy changes (a subject the framework reserves) is refused at the relaying node before anything is
+     * written, at once, even to a plan that ends at ACCEPTED (#7740).
      */
     @Test
-    fun `a relaying node should refuse by its own policy before anything is written, at once`(): Unit = runBlocking {
+    fun `a relaying node should refuse a reserved subject before anything is written, at once`(): Unit = runBlocking {
         stockNode()
         val sales = salesNode()
-        val crossScope = clerk.copyWith(crossScope = true)
-        sales.gateway.execute(reserve(target = TargetScope(TENANT, Scope("x"))))
-            .assertRefused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not act in another scope.")
-        sales.gateway.execute(reserve(tenant = "other")).assertRefused(
-            FrameworkCodes.COMMAND_MALFORMED,
-            "The command's ref names tenant other, but it is sent in tenant $TENANT: a ref's tenant is the caller's, a " +
-                "cross-scope target's or the one fixed for its type.",
-        )
-        sales.gateway.execute(
-            reserve(crossScope, TargetScope(Caller.PLATFORM_TENANT, Scope.NONE)),
-        ).assertRefused(FrameworkCodes.AUTH_FORBIDDEN, backstop(TENANT))
         sales.gateway.execute(reserve(Caller(TENANT, Scope("clerk"), subject = "system:clerk"))).assertRefused(
             FrameworkCodes.AUTH_FORBIDDEN,
             "The caller's subject system:clerk starts with system:, which the framework reserves for its own (a " +
@@ -166,52 +153,73 @@ class RelayedCallerAdmissionTest {
         topics.messages(COMMANDS).assert().isEmpty()
     }
 
-    /** A type this relaying node fixes to a tenant is decided by that, before anything is written, as before #7676. */
-    @Test
-    fun `a relaying node should refuse a target naming another tenant than the one its own policy fixes`(): Unit =
-        runBlocking {
-            stockNode()
-            val sales = salesNode(tenants = TenantPolicy.fixed(mapOf(ITEM to TENANT)))
-            sales.gateway.execute(reserve(clerk.copyWith(crossScope = true), TargetScope("other", Scope.NONE)))
-                .assertRefused(
-                    FrameworkCodes.COMMAND_MALFORMED,
-                    "The tenant of stock.item is fixed to $TENANT; the request names other.",
-                )
-            topics.messages(COMMANDS).assert().isEmpty()
-        }
-
-    /** The backstop of #7346 holds at the relaying node for a type its own policy fixes to the platform tenant. */
-    @Test
-    fun `a relaying node should refuse a caller of another tenant a type its own policy fixes to the platform`(): Unit =
-        runBlocking {
-            stockNode()
-            val sales = salesNode(tenants = TenantPolicy.fixed(mapOf(ITEM to Caller.PLATFORM_TENANT)))
-            sales.gateway.execute(reserve()).assertRefused(FrameworkCodes.AUTH_FORBIDDEN, backstop(TENANT))
-            topics.messages(COMMANDS).assert().isEmpty()
-        }
-
     /**
-     * What #7676 leaves until no node of an earlier release is supported (#7740): a target only the serving service
-     * reserves is refused at the relaying node to a caller without reach, though the serving service's own port
-     * admits it.
+     * Policy-dependent caller admission (cross-scope reach, a ref naming another tenant, and the platform backstop) is
+     * decided by the serving node alone (#7740): answered through the wait, silent at ACCEPTED with an intake WARN.
      */
     @Test
-    fun `a target only the serving node reserves should be refused at the relaying node to a caller without reach`(): Unit =
+    fun `a target the caller may not name should be refused at the serving node, silently at ACCEPTED`(): Unit =
         runBlocking {
-            val stockNode = stockNode(tenants = TenantPolicy.CALLERS.withReserved(listOf(team)))
+            stockNode()
             val sales = salesNode()
-            sales.gateway.execute(reserve(target = team))
-                .assertRefused(FrameworkCodes.AUTH_FORBIDDEN, "The caller may not act in another scope.")
-            topics.messages(COMMANDS).assert().isEmpty()
-            // The stock service's own port admits it.
-            val own = stockNode.gateway.execute(reserve(target = team, wait = WaitPlan.COMMITTED.within(10.seconds)))
-            own.status.assert().describedAs(own.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            sales.assertRefusedOnlyThere(
+                { wait -> reserve(target = TargetScope(TENANT, Scope("x")), wait = wait) },
+                ITEM.ref(TENANT, "i"),
+                FrameworkCodes.AUTH_FORBIDDEN,
+                "The caller may not act in another scope.",
+            )
+        }
+
+    @Test
+    fun `a ref naming another tenant should be refused at the serving node, silently at ACCEPTED`(): Unit =
+        runBlocking {
+            stockNode()
+            val sales = salesNode()
+            sales.assertRefusedOnlyThere(
+                { wait -> reserve(tenant = "other", wait = wait) },
+                ITEM.ref("other", "i"),
+                FrameworkCodes.COMMAND_MALFORMED,
+                "The command's ref names tenant other, but it is sent in tenant $TENANT: a ref's tenant is the " +
+                    "caller's, a cross-scope target's or the one fixed for its type.",
+            )
+        }
+
+    @Test
+    fun `the platform backstop should be refused at the serving node, silently at ACCEPTED`(): Unit =
+        runBlocking {
+            stockNode()
+            val sales = salesNode()
+            val crossScope = clerk.copyWith(crossScope = true)
+            sales.assertRefusedOnlyThere(
+                { wait -> reserve(crossScope, TargetScope(Caller.PLATFORM_TENANT, Scope.NONE), wait = wait) },
+                ITEM.ref(Caller.PLATFORM_TENANT, "i"),
+                FrameworkCodes.AUTH_FORBIDDEN,
+                backstop(TENANT),
+            )
         }
 
     /**
-     * A target only the relaying node reserves passes there and is refused by the serving node, which does not
-     * reserve it: with the default wait, the caller is answered that refusal; with a plan that ends at ACCEPTED it is
-     * silent, the caller SUCCEEDED, nothing runs, and the serving node logs a WARN line.
+     * #7740: a target only the serving service reserves is admitted to a caller without cross-scope reach when relayed
+     * through a node that does not reserve it, matching the serving service's own port.
+     */
+    @Test
+    fun `a target only the serving node reserves should be admitted when relayed for a caller without reach`(): Unit =
+        runBlocking {
+            stockNode(tenants = TenantPolicy.CALLERS.withReserved(listOf(team)))
+            val sales = salesNode()
+            val relayed = sales.gateway.execute(reserve(target = team, wait = WaitPlan.COMMITTED.within(10.seconds)))
+            relayed.status.assert().describedAs(relayed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            val reservation = stock.reservations.single()
+            reservation.ref.assert().isEqualTo(ITEM.ref(TENANT, "i"))
+            reservation.scope.assert().isEqualTo(Scope("(team)"))
+            reservation.operator!!.actedElsewhere.assert().isTrue()
+            reservation.caller.assert().isEqualTo(Caller(TENANT, Scope("(team)"), subject = "clerk"))
+        }
+
+    /**
+     * A target only the relaying node reserves is refused by the serving node, which does not reserve it: with the
+     * default wait, the caller is answered that refusal; with a plan that ends at ACCEPTED it is silent, the caller
+     * SUCCEEDED, nothing runs, and the serving node logs a WARN line.
      */
     @Test
     fun `a target only the relaying node reserves should be refused at the serving node, silently at ACCEPTED`(): Unit =
@@ -227,11 +235,10 @@ class RelayedCallerAdmissionTest {
         }
 
     /**
-     * A tenant only the serving node fixes stays decided there, as the release before decided it (`refOf`, with the
-     * same code and words): through the wait, silent at ACCEPTED.
+     * A tenant only the serving node fixes is decided there: through the wait, silent at ACCEPTED.
      */
     @Test
-    fun `a target naming another tenant than the one the peer fixes stays refused there, as before #7676, silently at ACCEPTED`(): Unit =
+    fun `a target naming another tenant than the one the peer fixes stays refused there, silently at ACCEPTED`(): Unit =
         runBlocking {
             // The peer fixes its type's tenant; the relaying node, which does not know it, relays.
             stockNode(tenants = TenantPolicy { if (it == ITEM) TENANT else null })
@@ -245,58 +252,40 @@ class RelayedCallerAdmissionTest {
         }
 
     /**
-     * A relaying node whose own policy fixes the peer's type (a host of its own: a Spring host fixes only the types it
-     * serves) writes the ref in that tenant, its own admission's, and the serving node decides it by its own: where it
-     * fixes the same tenant the command lands there; where it fixes another, or none, the ref names a tenant it does
-     * not send the command in, `wow.command.malformed`. The release before landed it in the relaying node's tenant
-     * when the serving node fixed none.
+     * The relaying node's own tenant policy does not apply to a peer's type (#7740): the serving node's policy alone
+     * decides where the command lands, whether or not the relaying node fixes that type.
      */
     @Test
-    fun `a peer's type the relaying node fixes should land where the serving node fixes the same tenant`(): Unit =
-        runBlocking {
-            stockNode(tenants = TenantPolicy.fixed(mapOf(ITEM to FIXED)))
-            val sales = salesNode(tenants = TenantPolicy.fixed(mapOf(ITEM to FIXED)))
-            val landed = sales.gateway.execute(reserve(wait = WaitPlan.COMMITTED.within(10.seconds)))
-            landed.status.assert().describedAs(landed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
-            stock.reservations.single().ref.assert().isEqualTo(ITEM.ref(FIXED, "i"))
-        }
-
-    @Test
-    fun `a peer's type the relaying node fixes otherwise than the serving node should be refused there`(): Unit =
+    fun `a peer's type should follow the serving node's tenant policy, never the relaying node's`(): Unit =
         runBlocking {
             stockNode(tenants = TenantPolicy.fixed(mapOf(ITEM to "other")))
             val sales = salesNode(tenants = TenantPolicy.fixed(mapOf(ITEM to FIXED)))
-            sales.gateway.execute(reserve(wait = WaitPlan.COMMITTED.within(10.seconds))).assertRefused(
-                FrameworkCodes.COMMAND_MALFORMED,
-                "The command's ref names tenant $FIXED, but it is sent in tenant other: a ref's tenant is the " +
-                    "caller's, a cross-scope target's or the one fixed for its type.",
-            )
-            stock.decided.assert().isEmpty()
+            val landed = sales.gateway.execute(reserve(wait = WaitPlan.COMMITTED.within(10.seconds)))
+            landed.status.assert().describedAs(landed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            stock.reservations.single().ref.assert().isEqualTo(ITEM.ref("other", "i"))
         }
 
     @Test
-    fun `a peer's type the relaying node fixes and the serving node does not should be refused there`(): Unit =
+    fun `a peer's type fixed only at the relaying node should land in the caller's tenant at the serving node`(): Unit =
         runBlocking {
             stockNode()
-            val sales = salesNode(tenants = TenantPolicy.fixed(mapOf(ITEM to FIXED)))
-            sales.gateway.execute(reserve(wait = WaitPlan.COMMITTED.within(10.seconds))).assertRefused(
-                FrameworkCodes.COMMAND_MALFORMED,
-                "The command's ref names tenant $FIXED, but it is sent in tenant $TENANT: a ref's tenant is the " +
-                    "caller's, a cross-scope target's or the one fixed for its type.",
-            )
-            stock.decided.assert().isEmpty()
+            val sales = salesNode(tenants = TenantPolicy.fixed(mapOf(ITEM to Caller.PLATFORM_TENANT)))
+            val landed = sales.gateway.execute(reserve(wait = WaitPlan.COMMITTED.within(10.seconds)))
+            landed.status.assert().describedAs(landed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
+            stock.reservations.single().ref.assert().isEqualTo(ITEM.ref(TENANT, "i"))
         }
 
     /**
-     * A target of the caller's own tenant and scope that both nodes reserve stays one at the serving node: the command
-     * acts in its own scope, its operator not acting elsewhere (#8167), and the caller recorded there. [PeerCommandsTest]
-     * holds the serving node that reserves none, which drops it.
+     * A target of the caller's own tenant and scope that the serving node reserves stays one at the serving node even
+     * when the relaying node reserves nothing (#7740): the command acts in its own scope, its operator not acting
+     * elsewhere (#8167), and the caller recorded there. [PeerCommandsTest] holds the serving node that reserves none,
+     * which drops it.
      */
     @Test
     fun `a reserved target of the caller's own tenant and scope should stay one where the serving node reserves it`(): Unit =
         runBlocking {
             stockNode(tenants = TenantPolicy.CALLERS.withReserved(listOf(team)))
-            val sales = salesNode(tenants = TenantPolicy.CALLERS.withReserved(listOf(team)))
+            val sales = salesNode()
             val inTeam = Caller(TENANT, Scope("(team)"), subject = "clerk")
             val landed = sales.gateway.execute(reserve(inTeam, team, wait = WaitPlan.COMMITTED.within(10.seconds)))
             landed.status.assert().describedAs(landed.toString()).isEqualTo(CommandResult.Status.SUCCEEDED)
