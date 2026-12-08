@@ -57,5 +57,7 @@ class StreamsLog : EventLog {
 
     override suspend fun head(partition: Int): Long? = unused()
 
+    override suspend fun frontier(partition: Int): Long = unused()
+
     private fun unused(): Nothing = throw UnsupportedOperationException("The events model only reads streams.")
 }

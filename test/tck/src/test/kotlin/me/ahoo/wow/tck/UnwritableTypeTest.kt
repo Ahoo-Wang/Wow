@@ -104,6 +104,8 @@ class UnwritableTypeTest {
 
         override suspend fun head(partition: Int): Long? =
             entries.lastOrNull { it.position.partition == partition }?.position?.sequence
+
+        override suspend fun frontier(partition: Int): Long = head(partition) ?: 0L
     }
 
     private fun spec(mode: Mode): EventLogSpec = object : EventLogSpec() {

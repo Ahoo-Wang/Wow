@@ -111,6 +111,8 @@ internal class TopicEntries(
         }
     }
 
+    override suspend fun headOf(partition: Int): Long = source.offsets(topic, partition).end
+
     override suspend fun partitionOf(ref: AggregateRef): Int = source.partitionOf(topic, ref.toString())
 
     override fun sourcePosition(entry: SourcedEntry): Long = entry.position.sequence - 1

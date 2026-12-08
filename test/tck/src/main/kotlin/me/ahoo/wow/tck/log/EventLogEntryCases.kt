@@ -14,6 +14,7 @@
 package me.ahoo.wow.tck.log
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
@@ -37,6 +38,7 @@ import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.wait.Origin
 import me.ahoo.wow.spi.wait.WaitContext
 import me.ahoo.wow.tck.ExactJson
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -220,6 +222,56 @@ abstract class EventLogEntryCases internal constructor() : EventLogAccessCases()
         log.heads(emptyList()).assert().isEmpty()
         assertThrows<IllegalArgumentException> { runBlocking { log.heads(listOf(0, 4)) } }
     }
+
+    @Test
+    fun `the frontier is 0 for an empty partition, at most the head, and the head with nothing in flight`(): Unit =
+        runBlocking {
+            val log = createLog(partitions = 4)
+            (0 until 4).forEach { log.frontier(it).assert().isZero() }
+            val ids = idsInPartitionZero(3, 4)
+            ids.forEach { log.append(stream(it, 1)) }
+            log.frontier(0).assert().isEqualTo(log.head(0))
+            assertThrows<IllegalArgumentException> { runBlocking { log.frontier(4) } }
+        }
+
+    /**
+     * #8429: a writer may take its sequences ahead (MongoDB's blocks), so a sequence below another writer's commit can
+     * still commit: the frontier is never past it. Two nodes of the service append to one partition, the first one
+     * first; a frontier read after both, and a tail started after it. Every later append of either lands past the
+     * frontier, and the tail delivers each one.
+     */
+    @Test
+    fun `a frontier read is never passed by a later commit, and a tail after it delivers every later commit`(): Unit =
+        runBlocking {
+            Assumptions.assumeTrue(opensOneStorePerContext, "This backend's logs are stores of their own.")
+            val first = createLog(partitions = 1)
+            val second = createLog(context, 1)
+            first.append(stream("a", 1))
+            second.append(stream("b", 1))
+            val frontier = second.frontier(0)
+            (frontier <= second.head(0)!!).assert().describedAs("the frontier $frontier is at most the head").isTrue()
+            val later = 10
+            val tailed = async {
+                withTimeout(tailTimeout) {
+                    second.tail(0, frontier).filter { it.stream.version > 1 }.take(later * 2).toList()
+                }
+            }
+            val committed = coroutineScope {
+                listOf(first to "a", second to "b").map { (log, id) ->
+                    async {
+                        (2..later + 1).map { version ->
+                            (log.append(stream(id, version)) as AppendOutcome.Committed).position.sequence
+                        }
+                    }
+                }.flatMap { it.await() }
+            }
+            committed.forEach { sequence ->
+                (sequence > frontier).assert().describedAs("$sequence committed after the frontier $frontier").isTrue()
+            }
+            val entries = tailed.await()
+            entries.map { it.position.sequence }.assertIncreasingAfter(frontier)
+            entries.map { it.position.sequence }.assert().containsExactlyInAnyOrderElementsOf(committed)
+        }
 
     @Test
     fun `appendedElsewhere names a partition another node appended to past its cursor, and none at its heads`(): Unit =
