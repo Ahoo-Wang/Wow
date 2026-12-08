@@ -355,6 +355,22 @@ abstract class EventQueryBackendSpec : EventMatrixCases() {
     }
 
     @Test
+    fun `a void of a request is no record to a list, a page or a count`() = blocking {
+        val fixture = given()
+        if (!void(type.ref(TENANT, "o1"), "voided-request")) return@blocking
+        fixture.list(ListQuery(MatchAllFilter, limit = MAX_LIST)).map { it.key() }.assert().hasSize(7)
+        fixture.count(MatchAllFilter).assert().isEqualTo(7L)
+        val page = fixture.backend.paged(
+            QueryAdmission.Trusted.paged(
+                PagedQuery(MatchAllFilter, pagination = Pagination(1, MAX_LIST), total = TotalMode.EXACT),
+                fixture.schema,
+            ),
+        )
+        page.total.assert().isEqualTo(7L)
+        Unit
+    }
+
+    @Test
     fun `paged pages commits and counts them`() = blocking {
         val fixture = given()
         val query = PagedQuery(
