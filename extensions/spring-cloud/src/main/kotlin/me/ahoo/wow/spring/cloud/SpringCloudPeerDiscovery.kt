@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.spi.config.configNotNull
+import me.ahoo.wow.spi.config.peerContextKey
 import me.ahoo.wow.spi.peer.PeerDiscovery
 import me.ahoo.wow.spi.peer.PeerDiscoveryConfig
 import me.ahoo.wow.spi.peer.PeerTargets
@@ -121,7 +122,7 @@ internal class SpringCloudPeerTargets(
             } else if (instances != null && instances.isEmpty() && peer.warned.add(Warning.NONE)) {
                 logger.warn {
                     "The service registry has no instance of $service, peer $context: register its nodes there, or " +
-                        "set wow.peers.$context.url."
+                        "set ${peerContextKey(context)}.url."
                 }
             }
             peer.read = clock.markNow()
