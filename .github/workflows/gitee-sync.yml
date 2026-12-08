@@ -8,18 +8,21 @@ on:
       - gh-pages
 #      - gh-pages-with-site-base
   workflow_dispatch:
-# The mirror authenticates with its own SSH key; the job needs no token.
-permissions: {}
+# The mirror authenticates with its own SSH key; the token only reads the repository for the script.
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      # A third-party action holding the mirror's SSH key: pinned to a commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The runner's own git and ssh, with no image (#8474): what wearerequired/git-mirror-action did at 6bbc55f,
+      # whose image was built FROM alpine's floating tag beside this key. Branches and tags only, `push --mirror`;
+      # the host keys are checked against .github/scripts/git-mirror.known_hosts, so a changed one fails the job.
       - name: Sync to Gitee
-        uses: wearerequired/git-mirror-action@6bbc55f2f0082bca533b72dc711f7d37154d40cc # v1.3.1
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-        with:
-          source-repo: "git@github.com:Ahoo-Wang/Wow.git"
-          destination-repo: "git@gitee.com:AhooWang/Wow.git"
+        run: .github/scripts/git-mirror.sh git@github.com:Ahoo-Wang/Wow.git git@gitee.com:AhooWang/Wow.git
