@@ -270,11 +270,11 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
         val old = queries().manageIndexes(type, earlier).created.single()
         val later = blocking { plan(STATUS, AMOUNT_PATH) }
         val new = queries().inspectIndexes(type, later).missing.single()
-        // The build waits for the long transaction, or is put off until it ends: either way it is answered as
-        // building, and a read and a write go by it.
+        // The build waits for the long transaction, or is put off until it ends, or, where the store cannot see its
+        // step wait, waits as long as the store's own bound on the transaction: a read and a write go by it.
         behindWrites("built", { queries().manageIndexes(type, later) }) { answer ->
-            val building = answer?.building ?: queries().inspectIndexes(type, later).building
-            building.any { it.name == new }
+            answer?.let { new in it.created || it.building.any { build -> build.name == new } }
+                ?: queries().inspectIndexes(type, later).building.any { it.name == new }
         }
         settled(later).assert().isEqualTo(report(unplanned = listOf(old)))
         // The drop, in a call of its own, waits for it too, or gives up until it ends, while a read and a write go by.

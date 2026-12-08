@@ -29,20 +29,23 @@ import kotlin.time.TimeSource
 
 /**
  * One build of [index] on [collection] ([MongoQueryIndexManagement]): a `createIndexes` of a comment of its own, by
- * which its operations, on each shard through a mongos ([everyShard]), are told from every other, watched while it
- * runs.
+ * which its operation is told from every other, watched while it runs on a replica set.
  *
  * - **Its first lock.** A build takes the collection's exclusive lock as it starts, and a write that comes while it
  *   waits for it queues behind it: behind a transaction that holds the collection, as long as that transaction lasts.
- *   So its operations still waiting for that lock after [START_LOCK_WAIT] are killed, nothing of the build being done
+ *   So its operation still waiting for that lock after [START_LOCK_WAIT] is killed, nothing of the build being done
  *   yet. The lock may be granted between the look and the kill: the build that had just begun is aborted, and built
  *   again when the caller asks again.
  * - **Another's build.** A `createIndexes` of an index whose build another one already runs waits for that build to
- *   end. Its operation is then not waiting for a lock, and an earlier one of the same index runs on the same server:
- *   it is killed, which leaves the other build running, and the build is answered as that one's.
- * - **Once it started.** On a replica set, once the build is listed, it is no longer looked at: its commit waits for
- *   transactions without holding writes back. Through a mongos, the listing is one shard's, and the build is looked at
- *   once a second until it answers.
+ *   end. Its operation is then not waiting for a lock, and an earlier one of the same index runs: it is killed, which
+ *   leaves the other build running, and the build is answered as that one's.
+ * - **Once it started**, once the build is listed, it is no longer looked at: its commit waits for transactions
+ *   without holding writes back.
+ * - **Through a mongos ([everyShard])** a build is not watched: `$currentOp` shows a shard's operations, and `killOp`
+ *   ends them, only to a user granted `inprog` and `killop` on the cluster, which a node's role is not. A build there
+ *   waits behind a transaction holding the collection on a shard, and writes behind it, as long as the transaction
+ *   lasts: an operator's own, which MongoDB ends at its `transactionLifetimeLimitSeconds` (60 s by default). Wow opens
+ *   none.
  */
 internal class MongoIndexBuild(
     private val database: MongoDatabase,
@@ -88,7 +91,7 @@ internal class MongoIndexBuild(
         log.info("Creating the query index {}.", index)
         val task = FutureTask { database.runCommand(createIndexes()) }
         Thread.ofVirtual().name("wow-index-build").start(task)
-        val watch = watch(task)
+        val watch = if (everyShard) Watch.NONE else watch(task)
         val reply = try {
             task.get()
         } catch (failure: ExecutionException) {
@@ -114,7 +117,6 @@ internal class MongoIndexBuild(
     /** Watches [task] until it answers, or, on a replica set, until the build is listed: what it did to it. */
     private fun watch(task: FutureTask<Document>): Watch {
         var waitingSince: TimeSource.Monotonic.ValueTimeMark? = null
-        var poll = POLL
         while (!task.isDone) {
             val look = look()
             if (look != null) {
@@ -138,25 +140,22 @@ internal class MongoIndexBuild(
                     kill(waiting)
                     return Watch.KILLED
                 }
-                if (look.ours.isNotEmpty() && waiting.isEmpty()) {
-                    if (!everyShard && listed()) return Watch.NONE
-                    poll = if (everyShard) SHARDED_POLL else POLL
-                }
+                if (look.ours.isNotEmpty() && waiting.isEmpty() && listed()) return Watch.NONE
             }
             // Until the next look, or until the command answers: one that stands already answers in milliseconds.
-            runCatching { task.get(poll.inWholeMilliseconds, TimeUnit.MILLISECONDS) }
+            runCatching { task.get(POLL.inWholeMilliseconds, TimeUnit.MILLISECONDS) }
         }
         return Watch.NONE
     }
 
-    /** The operations of `createIndexes` of the index, on each shard through a mongos: this build's, and others'. */
+    /** The operations of `createIndexes` of the index: this build's, and others'. */
     private class Look(val ours: List<Document>, val others: List<Document>) {
         /**
          * Whether this build waits for another's: none of its operations waits for a lock, and an earlier one of the
          * index runs on the same server.
          */
         fun joined(): Boolean = ours.isNotEmpty() && ours.none { it.getBoolean("waitingForLock", false) } &&
-            others.any { other -> ours.any { it.getString("shard") == other.getString("shard") && ageOf(other) > ageOf(it) } }
+            others.any { other -> ours.any { ageOf(other) > ageOf(it) } }
 
         /** How long [operation] has run, as `$currentOp` says it. */
         private fun ageOf(operation: Document): Long = (operation["microsecs_running"] as? Number)?.toLong() ?: 0L
@@ -181,7 +180,7 @@ internal class MongoIndexBuild(
         null
     }
 
-    /** Kills [operations], named `<shard>:<opid>` through a mongos. */
+    /** Kills [operations]. */
     private fun kill(operations: List<Document>) {
         operations.mapNotNull { it["opid"] }.forEach { admin.runCommand(Document("killOp", 1).append("op", it)) }
     }
@@ -236,8 +235,6 @@ internal class MongoIndexBuild(
         private const val INTERRUPTED_PHASE = "interrupted before it finished"
         private val POLL: Duration = 50.milliseconds
 
-        /** How often a build through a mongos is looked at once it started: a shard may still take its lock. */
-        private val SHARDED_POLL: Duration = 1.seconds
         private const val COMMENT = "wow-index-build"
         private const val INTERRUPTED_CODE = 11601
         private const val INDEX_OPTIONS_CONFLICT = 85

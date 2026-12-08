@@ -38,9 +38,11 @@ import kotlin.time.Duration.Companion.seconds
  * One build runs on a collection at a time: while any managed one runs, nothing is started there, and each planned
  * index this call could not start is answered as building, by that build.
  *
- * Through a mongos, a kill ends the build on the shards still waiting, while the others may finish theirs, and
- * `listIndexes` answers from one shard: there, every call under `auto` sends each planned index to every shard again,
- * which builds it where a shard lacks it and answers at once where it stands.
+ * On a sharded cluster an index is asserted, never inferred from the list a mongos gives, which is one shard's: every
+ * call under `auto` sends each planned index to every shard with `createIndexes`, which answers at once where it
+ * stands and builds it on a shard that lacks it, whatever left it lacking (a build that failed on one shard, a node
+ * stopped between shards). `validate` and an inspection read that one shard's list. A build there is not watched
+ * ([MongoIndexBuild]).
  *
  * MongoDB keeps one index per specification and refuses a second under another name: an index exactly as planned
  * under a name the plan does not hold, which an earlier version or an operator built, is that planned index. It is not
