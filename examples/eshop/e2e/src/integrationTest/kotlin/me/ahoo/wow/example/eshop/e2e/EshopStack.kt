@@ -91,8 +91,9 @@ class EshopStack(
 
     private val started = mutableListOf<EshopService>()
 
-    /** Reserved internal port for the basket so other services resolve its wait origins without DNS SRV (#7856). */
+    /** Reserved internal ports so peer services resolve wait origins by node id without DNS SRV (#7856). */
     private val basketInternalPort: Int = freeLoopbackPort()
+    private val orderingFirstPort: Int = freeLoopbackPort()
 
     val catalog: EshopService = start(
         "catalog",
@@ -107,12 +108,12 @@ class EshopStack(
     val inventory: EshopService = start(
         "inventory",
         INVENTORY_MAIN,
-        arguments(INVENTORY_DATABASE) + signalBasket(basketInternalPort),
+        arguments(INVENTORY_DATABASE) + listOf(signalBasket(basketInternalPort), signalOrdering(orderingFirstPort)),
     )
 
     /** The ordering's nodes, by node id; a killed one is removed. */
     val ordering: MutableMap<String, EshopService> = (1..orderingNodes).associateTo(linkedMapOf()) { n ->
-        "ordering-$n" to startOrdering("ordering-$n")
+        "ordering-$n" to startOrdering("ordering-$n", internalPort = if (n == 1) orderingFirstPort else 0)
     }
 
     /**
@@ -132,6 +133,7 @@ class EshopStack(
         arguments(PAYMENT_DATABASE) + listOf(
             "--eshop.payment.gateway.limit=$paymentLimit",
             signalBasket(basketInternalPort),
+            signalOrdering(orderingFirstPort),
         ),
     )
 
@@ -319,7 +321,10 @@ class EshopStack(
         /** Seed URL of the basket's internal port so peer services resolve its wait origins by node id (#7856). */
         fun signalBasket(port: Int): String = "--wow.peer.services.eshop-basket-service=http://127.0.0.1:$port"
 
-        private fun freeLoopbackPort(): Int = ServerSocket().use { socket ->
+        /** Seed URL of an ordering node's internal port so peer services resolve its wait origins by node id (#7856). */
+        fun signalOrdering(port: Int): String = "--wow.peer.services.eshop-ordering-service=http://127.0.0.1:$port"
+
+        internal fun freeLoopbackPort(): Int = ServerSocket().use { socket ->
             socket.reuseAddress = false
             socket.bind(InetSocketAddress("127.0.0.1", 0))
             socket.localPort

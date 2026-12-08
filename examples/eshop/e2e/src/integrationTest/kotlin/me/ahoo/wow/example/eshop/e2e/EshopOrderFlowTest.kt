@@ -87,19 +87,26 @@ class EshopOrderFlowTest {
         }
     }
 
-    private val inventory = EshopService.start("inventory", INVENTORY_MAIN, arguments(INVENTORY_DATABASE))
+    private val basketInternalPort = EshopStack.freeLoopbackPort()
+    private val inventory = EshopService.start(
+        "inventory",
+        INVENTORY_MAIN,
+        arguments(INVENTORY_DATABASE) + EshopStack.signalBasket(basketInternalPort),
+    )
     private val ordering = EshopService.start(
         "ordering",
         ORDERING_MAIN,
         arguments(ORDERING_DATABASE) + listOf(
             "--eshop.ordering.payment-grace-period=${GRACE.toMillis()}ms",
             "--wow.timers.poll-interval=200ms",
+            EshopStack.signalBasket(basketInternalPort),
         ),
     )
     private val basket = EshopService.start(
         "basket",
         BASKET_MAIN,
         arguments(BASKET_DATABASE) + EshopStack.callOrdering(ordering.internalPort),
+        internalPort = basketInternalPort,
     )
 
     @AfterAll
