@@ -21,7 +21,6 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.CommandManifest
-import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.command.CommandSender
 import me.ahoo.wow.runtime.contract.ContractDirectory
@@ -57,7 +56,7 @@ class PeerCommands(
 
     /** The aggregate types of the peer contexts whose contracts list [command], a command class. */
     fun aggregatesOf(command: Class<*>): List<AggregateType> =
-        contracts.aggregatesOf(Manifest.schemaRef(command.name)).filterNot { contracts.isLocal(it.context) }
+        contracts.aggregatesOfClass(command.name).filterNot { contracts.isLocal(it.context) }
 
     /**
      * The command type of [aggregate], of [type], that [request] names: its name (`AddItem`), its full name
@@ -73,13 +72,20 @@ class PeerCommands(
     fun resolve(type: AggregateType, aggregate: AggregateManifest, request: String): PeerCommand? {
         // A system command built from its object is named by its class: the framework names it by its system name.
         val command = SYSTEM_COMMANDS.commands.entries.firstOrNull { it.value.name == request }?.key ?: request
-        val schema = Manifest.schemaRef(command)
         val manifest = aggregate.commands.filterNot { it.mounted }.firstOrNull { it.names(type, command) }
-            ?: aggregate.commands.filterNot { it.mounted }.firstOrNull { it.schema == schema }
+            ?: aggregate.commands.filterNot { it.mounted }.firstOrNull {
+                contracts.classNameOf("$type.${it.name}") == command ||
+                    contracts.classNameOfSchema(it.schema) == command
+            }
             ?: return null
+        val fullName = if (manifest.system) manifest.name else "$type.${manifest.name}"
         return PeerCommand(
-            if (manifest.system) manifest.name else "$type.${manifest.name}",
-            if (manifest.system) systemClassOf(manifest.name) else classOf(manifest.schema),
+            fullName,
+            if (manifest.system) {
+                systemClassOf(manifest.name)
+            } else {
+                classOf(contracts.classNameOf(fullName) ?: contracts.classNameOfSchema(manifest.schema))
+            },
             when (manifest.creation) {
                 Creation.NONE -> Creation.NONE
                 Creation.REQUIRED -> Creation.REQUIRED
@@ -122,8 +128,8 @@ class PeerCommands(
     /** The class of the system command [name] a contract lists; null for one it lists not. */
     private fun systemClassOf(name: String): Class<*>? = SYSTEM_COMMANDS.classOf(name)
 
-    private fun classOf(schema: String): Class<*>? {
-        val binary = Manifest.schemaKey(schema)
+    private fun classOf(binary: String?): Class<*>? {
+        if (binary == null) return null
         return classes.computeIfAbsent(binary) {
             Optional.ofNullable(loadClass(binary))
         }.orElse(null)

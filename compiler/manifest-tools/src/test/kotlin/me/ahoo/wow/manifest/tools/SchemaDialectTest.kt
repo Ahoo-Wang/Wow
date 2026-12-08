@@ -133,6 +133,11 @@ class SchemaDialectTest {
         goldens.map { type ->
             DynamicTest.dynamicTest(type.simpleName) {
                 val written = written(type)
+                val goldenFile = File("src/test/resources$GOLDEN/${type.simpleName}.json")
+                if (System.getProperty("wow-test.snapshot.update").equals("true", ignoreCase = true)) {
+                    goldenFile.parentFile.mkdirs()
+                    goldenFile.writeText(ManifestJson.pretty(written) + "\n")
+                }
                 val resource = javaClass.getResource("$GOLDEN/${type.simpleName}.json")
                 if (resource == null) {
                     // A fixture without its golden: what the writer writes is left in the build, to be checked in.
@@ -142,7 +147,7 @@ class SchemaDialectTest {
                 requireNotNull(
                     resource
                 ) { "the golden fragment of ${type.simpleName}, written to build/dialect-golden" }
-                val golden: Map<String, Any?> = mapper.readValue(resource.readText())
+                val golden: Map<String, Any?> = mapper.readValue(goldenFile.readText())
                 written.assert().describedAs(ManifestJson.pretty(written)).isEqualTo(golden)
                 golden.flatMap { (key, definition) -> failures(definition).map { "$key: $it" } }.assert().isEmpty()
             }

@@ -330,9 +330,10 @@ class ValueShapesTest {
 
     @Test
     fun `a generic value class of platform classes alone is any value, and a declared one stands as a property`() {
-        @Suppress("UNCHECKED_CAST")
-        val platform = complete(VsBoxPlatformProperty::class.java, Payload.STATE, emptyMap())
-            .defs[VsBoxPlatformProperty::class.java.name] as Map<String, Map<String, Any?>>
+        val platform = SchemaIntrospectorFixtures.defOf(
+            complete(VsBoxPlatformProperty::class.java, Payload.STATE, emptyMap()),
+            VsBoxPlatformProperty::class.java,
+        )
         val properties = platform["properties"] as Map<*, *>
         listOf("texts", "any", "kinds", "kind", "boxes", "texts2", "tree", "stars", "phantom").map { properties[it] }.assert()
             .containsOnly(emptyMap<String, Any?>())
@@ -341,9 +342,10 @@ class ValueShapesTest {
             .contains("${VsBoxJavaProperty::class.java.name}#v", JavaCardValue::class.java.name)
         val declared = mapOf(VsBox::class.java.name to CARD_SCHEMA)
 
-        @Suppress("UNCHECKED_CAST")
-        val boxed = complete(VsBoxProperty::class.java, Payload.STATE, declared)
-            .defs[VsBoxProperty::class.java.name] as Map<String, Map<String, Any?>>
+        val boxed = SchemaIntrospectorFixtures.defOf(
+            complete(VsBoxProperty::class.java, Payload.STATE, declared),
+            VsBoxProperty::class.java,
+        )
         ((boxed["properties"] as Map<*, *>)["v"] as Map<*, *>)["properties"].assert().isNotNull()
     }
 
@@ -384,7 +386,7 @@ class ValueShapesTest {
     fun `enumerations of scalar values, a value class's @JsonValue of its own type and disabled @JsonValue are described`() {
         // Not stopped: an enumeration of numbers is a scalar, which the Jackson module describes (as a string).
         complete(VsCountKindProperty::class.java, Payload.STATE, emptyMap()).defs.assert()
-            .containsKey(VsCountKindProperty::class.java.name)
+            .containsKey("shop.plan")
         val sample = VsScalarsProperty(
             "s",
             VsKindKind.ONE,
@@ -437,8 +439,7 @@ class ValueShapesTest {
     private fun problemsOf(manifest: Manifest, sample: Any): List<String> {
         val written = StateJson.mapper.valueToTree<JsonNode>(sample)
         val walk = WrittenWalk(manifest, SENSITIVE)
-        @Suppress("UNCHECKED_CAST")
-        walk.walk(written, manifest.defs[sample.javaClass.name] as Map<String, Any?>, "", marked = false)
+        walk.walk(written, SchemaIntrospectorFixtures.defOf(manifest, sample.javaClass), "", marked = false)
         return walk.problems
     }
 

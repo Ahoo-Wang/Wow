@@ -254,7 +254,7 @@ class HolderShapesTest {
         refusal(HkTypedProperty::class.java).assert().contains("keys a map by ${HkTyped::class.java.name}")
         refusal(HkUnkeyedProperty::class.java).assert().contains("keys a map by ${HkUnkeyed::class.java.name}")
         complete(HsPlatformProperty::class.java, Payload.STATE, emptyMap()).defs.assert()
-            .containsKey(HsPlatformProperty::class.java.name)
+            .containsKey("shop.plan")
     }
 
     /** The message the generation of [type], with the schemas [declared], stops with. */
@@ -321,8 +321,7 @@ class HolderShapesTest {
     private fun problemsOf(manifest: Manifest, sample: Any): List<String> {
         val written = StateJson.mapper.valueToTree<JsonNode>(sample)
         val walk = WrittenWalk(manifest, SENSITIVE)
-        @Suppress("UNCHECKED_CAST")
-        walk.walk(written, manifest.defs[sample.javaClass.name] as Map<String, Any?>, "", marked = false)
+        walk.walk(written, SchemaIntrospectorFixtures.defOf(manifest, sample.javaClass), "", marked = false)
         return walk.problems
     }
 

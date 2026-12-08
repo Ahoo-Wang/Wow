@@ -43,6 +43,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -471,12 +472,23 @@ class KafkaCommandIntakeTest {
             events: List<Class<*>>,
         ) = AggregateManifest(
             name,
-            state = StateManifest(Manifest.schemaRef("${name}State")),
+            state = StateManifest(Manifest.schemaRef("$context.$name")),
             commands = commands.map { (command, creation) ->
-                CommandManifest(command.simpleName, schema = Manifest.schemaRef(command.name), creation = creation)
+                CommandManifest(
+                    command.simpleName,
+                    schema = Manifest.schemaRef("$context.$name.${command.simpleName}"),
+                    creation = creation,
+                )
             } + Lifecycle.COMMANDS.keys.map { SystemCommands.lifecycle(context, name, it) },
-            events = events.map { EventManifest(it.simpleName, schema = Manifest.schemaRef(it.name)) },
+            events = events.map {
+                EventManifest(it.simpleName, schema = Manifest.schemaRef("$context.$name.${it.simpleName}"))
+            },
         )
+
+        private fun classDefs(context: String, aggregate: String, vararg classes: Class<*>): Map<String, Any?> =
+            classes.associate {
+                "$context.$aggregate.${it.simpleName}" to mapOf("type" to "object", CLASS_KEYWORD to it.name)
+            }
 
         fun salesManifest(): Manifest = Manifest(
             service = ServiceInfo(SALES_SERVICE),
@@ -497,6 +509,16 @@ class KafkaCommandIntakeTest {
                     ),
                 ),
             ),
+            defs = classDefs(
+                SALES,
+                "order",
+                PlaceOrder::class.java,
+                CancelOrder::class.java,
+                ConfirmOrder::class.java,
+                OrderPlaced::class.java,
+                OrderCancelled::class.java,
+                OrderConfirmed::class.java,
+            ),
         )
 
         fun stockManifest(): Manifest = Manifest(
@@ -509,11 +531,12 @@ class KafkaCommandIntakeTest {
                             STOCK,
                             "item",
                             listOf(Reserve::class.java to Creation.ALLOWED),
-                            listOf(Reserved::class.java)
+                            listOf(Reserved::class.java),
                         ),
                     ),
                 ),
             ),
+            defs = classDefs(STOCK, "item", Reserve::class.java, Reserved::class.java),
         )
     }
 }

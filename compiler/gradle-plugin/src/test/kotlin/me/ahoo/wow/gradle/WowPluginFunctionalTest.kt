@@ -487,16 +487,16 @@ class WowPluginFunctionalTest {
     @Test
     fun `schemas should follow Jackson, a renamed property included`() {
         val defs = manifest().defs
-        val addItem = defs["sample.AddItem"] as Map<*, *>
+        val addItem = defs["shop.cart.PutItem"] as Map<*, *>
         (addItem["properties"] as Map<*, *>).keys.assert().containsExactlyInAnyOrder("sku", "quantity", "price")
         (addItem["required"] as List<*>).assert().containsExactlyInAnyOrder("sku", "price")
-        ((defs["sample.ItemAdded"] as Map<*, *>)["properties"] as Map<*, *>).keys.assert()
+        ((defs["shop.cart.ItemPut"] as Map<*, *>)["properties"] as Map<*, *>).keys.assert()
             .containsExactlyInAnyOrder("sku", "quantity")
         // Money is written by @JsonValue: its schema is the declared override.
         (addItem["properties"] as Map<*, *>)["price"].assert().isEqualTo(
             mapOf("type" to "string", "pattern" to "^[0-9]+$", "x-wow-class" to "sample.Money")
         )
-        defs.keys.assert().contains("sample.CartState", "billing.AccountState", "billing.OpenAccount")
+        defs.keys.assert().contains("shop.cart", "billing.account", "billing.account.OpenAccount")
     }
 
     @Test

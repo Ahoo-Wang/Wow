@@ -187,7 +187,7 @@ class ValueClassSensitivesTest {
 
     @Suppress("UNCHECKED_CAST")
     private fun propertiesOf(defs: Map<String, Any?>, type: String): Map<String, Map<String, Any?>> =
-        (defs[type] as Map<String, Any?>)["properties"] as Map<String, Map<String, Any?>>
+        SchemaIntrospectorFixtures.defOf(Manifest(defs = defs), type)["properties"] as Map<String, Map<String, Any?>>
 
     private fun propertiesOf(type: Class<*>): Map<String, Map<String, Any?>> =
         propertiesOf(complete(stateFragment(type)).defs, type.name)
@@ -265,7 +265,7 @@ class ValueClassSensitivesTest {
         val defs = complete(stateFragment(ValueClassShapes::class.java)).defs
         assertSnapshot(defs, "value-class-sensitives.defs.json")
         val sample = StateJson.mapper.readValue(StateJson.mapper.writeValueAsString(SAMPLE), Map::class.java)
-        assertSnapshot(mapOf(ValueClassShapes::class.java.name to sample), "value-class-sensitives.samples.json")
+        assertSnapshot(mapOf("shop.plan" to sample), "value-class-sensitives.samples.json")
     }
 
     /** [value], or the snapshot of [name] rewritten from it when the build asks (`-Dwow-test.snapshot.update=true`). */

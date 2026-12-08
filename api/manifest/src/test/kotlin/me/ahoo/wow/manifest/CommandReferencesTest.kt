@@ -40,14 +40,21 @@ class CommandReferencesTest {
                 aggregates = listOf(
                     aggregate(
                         "stock",
-                        command("Reserve", "inventory.api.ReserveStock"),
-                        command("Release", "inventory.api.ReleaseStock"),
-                        command("Audit", "inventory.api.Shared"),
-                        command("Import", "inventory.api.ImportStock", mounted = true),
+                        command("Reserve", "inventory.stock.Reserve"),
+                        command("Release", "inventory.stock.Release"),
+                        command("Audit", "inventory.stock.Audit"),
+                        command("Import", "inventory.stock.Import", mounted = true),
                     ),
-                    aggregate("warehouse", command("Audit", "inventory.api.Shared")),
+                    aggregate("warehouse", command("Audit", "inventory.warehouse.Audit")),
                 ),
             ),
+        ),
+        defs = mapOf(
+            "inventory.stock.Reserve" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.ReserveStock"),
+            "inventory.stock.Release" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.ReleaseStock"),
+            "inventory.stock.Audit" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.Shared"),
+            "inventory.stock.Import" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.ImportStock"),
+            "inventory.warehouse.Audit" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.Shared"),
         ),
     )
 
@@ -155,6 +162,7 @@ class CommandReferencesTest {
             defs = service.defs + mapOf(
                 "inventory.api.ReserveStock" to mapOf(
                     "type" to "object",
+                    CLASS_KEYWORD to "inventory.api.ReserveStock",
                     "properties" to mapOf("line" to mapOf("\$ref" to ref("inventory.api.Line"))),
                 ),
                 "ordering.api.Unreferenced" to mapOf("type" to "object"),
@@ -178,27 +186,43 @@ class CommandReferencesTest {
             "inventory.api.Line",
         )
         // A reference that stays keeps its schema.
-        val ambiguous = ordering(saga(derives = listOf(reserve, ref("inventory.api.Shared"))), "inventory.api.Shared")
+        val ambiguous = ordering(
+            saga(derives = listOf(reserve, ref("inventory.api.Shared"))),
+            "inventory.api.ReserveStock",
+            "inventory.api.Shared",
+        )
         resolve(ambiguous, listOf(inventory)).defs.keys.assert()
             .containsExactlyInAnyOrder("sample.orderState", "ordering.api.CancelOrder", "inventory.api.Shared")
     }
 
     @Test
     fun `a name should be itself, and a reference one Manifest decides its command`() {
+        val reserveDefs = mapOf(
+            "ordering.ReserveStock" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.ReserveStock")
+        )
         CommandReferences(emptyList(), sentByClass).wireNameOf("inventory.stock.Reserve").assert()
             .isEqualTo("inventory.stock.Reserve")
-        CommandReferences(listOf(inventory), sentByClass).wireNameOf(ref("inventory.api.ReserveStock")).assert()
+        CommandReferences(listOf(inventory), sentByClass).wireNameOf(ref("ordering.ReserveStock"), reserveDefs).assert()
             .isEqualTo("inventory.stock.Reserve")
-        CommandReferences(emptyList(), sentByClass).wireNameOf(ref("inventory.api.ReserveStock")).assert().isNull()
-        CommandReferences(emptyList(), sentByClass).wireNameOf(ref(Lifecycle.COMMANDS.values.first().name)).assert()
-            .isEqualTo(Lifecycle.COMMANDS.keys.first())
+        CommandReferences(
+            emptyList(),
+            sentByClass
+        ).wireNameOf(ref("ordering.ReserveStock"), reserveDefs).assert().isNull()
+        val (lifecycleName, lifecycleClass) = Lifecycle.COMMANDS.entries.first()
+        val lifecycleDefs = mapOf(
+            "ordering.Lifecycle" to mapOf("type" to "object", CLASS_KEYWORD to lifecycleClass.name)
+        )
+        CommandReferences(emptyList(), sentByClass).wireNameOf(ref("ordering.Lifecycle"), lifecycleDefs).assert()
+            .isEqualTo(lifecycleName)
     }
 
     @Test
     fun `a system command should be named only by the set its caller gives`() {
         val (name, type) = Lifecycle.COMMANDS.entries.first()
-        CommandReferences(emptyList(), emptyMap()).wireNameOf(ref(type.name)).assert().isNull()
-        CommandReferences(emptyList(), mapOf(type.name to name)).wireNameOf(ref(type.name)).assert().isEqualTo(name)
+        val defs = mapOf("ordering.Lifecycle" to mapOf("type" to "object", CLASS_KEYWORD to type.name))
+        CommandReferences(emptyList(), emptyMap()).wireNameOf(ref("ordering.Lifecycle"), defs).assert().isNull()
+        CommandReferences(emptyList(), mapOf(type.name to name)).wireNameOf(ref("ordering.Lifecycle"), defs).assert()
+            .isEqualTo(name)
     }
 
     @Test
@@ -253,11 +277,12 @@ class CommandReferencesTest {
         ) + extraDefs
         val reserveSchema = mapOf(
             "type" to "object",
+            CLASS_KEYWORD to "inventory.api.ReserveStock",
             "properties" to mapOf("line" to mapOf("\$ref" to ref("inventory.api.Line"))),
         )
         return Manifest(
             contexts = listOf(ContextManifest("ordering", aggregates = listOf(order))),
-            defs = baseKeys.associateWith<String, Any?> { mapOf("type" to "object") } +
+            defs = baseKeys.associateWith<String, Any?> { mapOf("type" to "object", CLASS_KEYWORD to it) } +
                 ("inventory.api.ReserveStock" to reserveSchema),
         )
     }
@@ -317,9 +342,9 @@ class CommandReferencesTest {
         val service = Manifest(
             contexts = listOf(ContextManifest("ordering", commands = listOf(runJob, stopJob))),
             defs = mapOf(
-                "ordering.api.RunJob" to mapOf("type" to "object"),
-                "ordering.api.StopJob" to mapOf("type" to "object"),
-                "inventory.api.ReserveStock" to mapOf("type" to "object"),
+                "ordering.api.RunJob" to mapOf("type" to "object", CLASS_KEYWORD to "ordering.api.RunJob"),
+                "ordering.api.StopJob" to mapOf("type" to "object", CLASS_KEYWORD to "ordering.api.StopJob"),
+                "inventory.api.ReserveStock" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.ReserveStock"),
             ),
         )
         service.schemaRefs.assert().contains(reserve)
@@ -357,6 +382,7 @@ class CommandReferencesTest {
                 ),
                 "inventory.api.ReserveStock" to mapOf(
                     "type" to "object",
+                    CLASS_KEYWORD to "inventory.api.ReserveStock",
                     "properties" to mapOf("line" to Manifest.refSchema("inventory.api.Line")),
                 ),
                 "inventory.api.Line" to mapOf("type" to "object"),

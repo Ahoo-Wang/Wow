@@ -18,7 +18,6 @@ import com.fasterxml.jackson.annotation.JsonIgnore
 import com.fasterxml.jackson.annotation.JsonIgnoreType
 import com.fasterxml.jackson.annotation.JsonProperty
 import me.ahoo.test.asserts.assert
-import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.spi.json.StateJson
 import org.junit.jupiter.api.Test
 import tools.jackson.databind.JsonNode
@@ -102,7 +101,10 @@ class TransientAndIgnoredTypeSchemasTest {
         val completed = SchemaIntrospector(javaClass.classLoader)
             .complete(SchemaIntrospectorFixtures.stateFragment(state))
         SchemaReferences.check(completed, "${state.simpleName}.json")
-        return StateFields.of(Manifest.schemaRef(state.name), completed.defs).map { it.path }
+        return StateFields.of(
+            completed.contexts.single().aggregates.single().state.schema,
+            completed.defs
+        ).map { it.path }
     }
 
     @Test

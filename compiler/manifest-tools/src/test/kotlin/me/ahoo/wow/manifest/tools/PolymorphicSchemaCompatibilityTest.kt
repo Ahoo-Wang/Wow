@@ -89,7 +89,7 @@ class PolymorphicSchemaCompatibilityTest {
 
     /** The manifest with [Payload]'s required `secret` gone, the references to it unchanged. */
     private fun withoutSecret(): Manifest {
-        val key = Payload::class.java.name
+        val key = SchemaIntrospectorFixtures.keyOf(manifest, Payload::class.java)
 
         @Suppress("UNCHECKED_CAST")
         val payload = manifest.defs.getValue(key) as Map<String, Any?>
@@ -121,7 +121,7 @@ class PolymorphicSchemaCompatibilityTest {
 
     @Test
     fun `an additive change inside a polymorphic state's subtype should be reported at its alternative's index`() {
-        val key = Payload::class.java.name
+        val key = SchemaIntrospectorFixtures.keyOf(manifest, Payload::class.java)
 
         @Suppress("UNCHECKED_CAST")
         val payload = manifest.defs.getValue(key) as Map<String, Any?>
@@ -140,7 +140,7 @@ class PolymorphicSchemaCompatibilityTest {
 
     @Test
     fun `a change to a recursive subtype's definition should break`() {
-        val key = "${Inner.Node::class.java.name}-1"
+        val key = manifest.defs.keys.single { it.endsWith(".Node-1") }
 
         @Suppress("UNCHECKED_CAST")
         val node = manifest.defs.getValue(key) as Map<String, Any?>
@@ -194,7 +194,7 @@ class PolymorphicSchemaCompatibilityTest {
             ),
         )
         fun commandOf(schema: Class<*>) = introspected.copyWith(
-            defs = introspected.defs + ("poly.Command" to introspected.defs.getValue(schema.name)),
+            defs = introspected.defs + ("poly.Command" to SchemaIntrospectorFixtures.defOf(introspected, schema)),
             contexts = introspected.contexts.map { context ->
                 context.copyWith(
                     aggregates = context.aggregates.map { aggregate ->
@@ -246,7 +246,7 @@ class PolymorphicSchemaCompatibilityTest {
         )
         ManifestCompatibility.compare(introspected, introspected).changes.assert().isEmpty()
         // Removing Payload.secret breaks through the WRAPPER_ARRAY tuple's position 1 (following any $ref).
-        val key = Payload::class.java.name
+        val key = SchemaIntrospectorFixtures.keyOf(introspected, Payload::class.java)
 
         @Suppress("UNCHECKED_CAST")
         val payload = introspected.defs.getValue(key) as Map<String, Any?>

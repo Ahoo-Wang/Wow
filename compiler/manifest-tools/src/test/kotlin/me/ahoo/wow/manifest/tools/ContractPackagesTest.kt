@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -29,31 +30,36 @@ class ContractPackagesTest {
     @TempDir
     lateinit var directory: File
 
-    /** A context [name] whose commands are the classes [commands]. */
-    private fun context(name: String, vararg commands: String) = ContextManifest(
-        name,
-        aggregates = listOf(
-            AggregateManifest(
-                "cart",
-                state = StateManifest(Manifest.schemaRef("sample.CartState")),
-                commands = commands.map {
-                    CommandManifest(
-                        it.substringAfterLast('.'),
-                        schema = Manifest.schemaRef(it)
-                    )
-                },
+    /** A context [name] whose commands are the classes [commands], with their neutral `$defs` carrying `x-wow-class`. */
+    private fun context(name: String, vararg commands: String): Pair<ContextManifest, Map<String, Any?>> {
+        val defs = commands.associate { binary ->
+            val simple = binary.substringAfterLast('.')
+            "$name.cart.$simple" to mapOf("type" to "object", CLASS_KEYWORD to binary)
+        }
+        val manifest = ContextManifest(
+            name,
+            aggregates = listOf(
+                AggregateManifest(
+                    "cart",
+                    state = StateManifest(Manifest.schemaRef("$name.cart")),
+                    commands = commands.map {
+                        val simple = it.substringAfterLast('.')
+                        CommandManifest(
+                            simple,
+                            schema = Manifest.schemaRef("$name.cart.$simple"),
+                        )
+                    },
+                ),
             ),
-        ),
-    )
+        )
+        return manifest to defs
+    }
 
     @Test
     fun `a module with a context and no package should fail, giving the line with the package its classes share`() {
+        val (ordering, orderingDefs) = context("shop-ordering", "shop.api.cart.AddItem", "shop.api.Pay")
         assertThrows<IllegalStateException> {
-            ContractPackages.of(
-                null,
-                listOf(context("shop-ordering", "shop.api.cart.AddItem", "shop.api.Pay")),
-                ":shop"
-            )
+            ContractPackages.of(null, listOf(ordering), orderingDefs, ":shop")
         }.message.assert().isEqualTo(
             "Project ':shop' sets no contractPackage. It is the package of the code generated for its context " +
                 "shop-ordering (ShopOrderingContract), which other services import, so once it is set it should not " +
@@ -61,21 +67,23 @@ class ContractPackagesTest {
                 "    wow { contractPackage = \"shop.api\" }\n",
         )
         // Classes that share no package: the module chooses one.
+        val (shop, shopDefs) = context("shop", "shop.AddItem", "billing.Pay")
         assertThrows<IllegalStateException> {
-            ContractPackages.of(null, listOf(context("shop", "shop.AddItem", "billing.Pay")), ":shop")
+            ContractPackages.of(null, listOf(shop), shopDefs, ":shop")
         }.message.assert().endsWith(
             "Its command and event classes share no package, so choose one: wow { contractPackage = \"<package>\" }",
         )
         // A module of no context needs none.
-        ContractPackages.of(null, emptyList(), ":empty").assert().isNull()
+        ContractPackages.of(null, emptyList(), emptyMap(), ":empty").assert().isNull()
     }
 
     @Test
     fun `a package should be a Java package name, naming the segment that is not`() {
-        val contexts = listOf(context("shop", "shop.AddItem"))
-        ContractPackages.of("com.example.shop.api", contexts, ":shop").assert().isEqualTo("com.example.shop.api")
+        val (shop, defs) = context("shop", "shop.AddItem")
+        val contexts = listOf(shop)
+        ContractPackages.of("com.example.shop.api", contexts, defs, ":shop").assert().isEqualTo("com.example.shop.api")
         // A Kotlin keyword is a Java identifier: the generated code quotes it.
-        ContractPackages.of("com.example.object", contexts, ":shop").assert().isEqualTo("com.example.object")
+        ContractPackages.of("com.example.object", contexts, defs, ":shop").assert().isEqualTo("com.example.object")
         mapOf(
             "" to "it is empty",
             "com..shop" to "its segment \"\" is not a Java identifier",
@@ -84,7 +92,7 @@ class ContractPackagesTest {
             "com.package" to "its segment \"package\" is a Java keyword",
             "com.null" to "its segment \"null\" is a Java keyword",
         ).forEach { (value, problem) ->
-            assertThrows<IllegalStateException> { ContractPackages.of(value, contexts, ":shop") }.message.assert()
+            assertThrows<IllegalStateException> { ContractPackages.of(value, contexts, defs, ":shop") }.message.assert()
                 .isEqualTo(
                     "wow { contractPackage = \"$value\" } of project ':shop' is not a Java package name: $problem."
                 )

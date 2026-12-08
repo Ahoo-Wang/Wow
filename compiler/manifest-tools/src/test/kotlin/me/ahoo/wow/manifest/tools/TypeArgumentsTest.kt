@@ -119,46 +119,46 @@ class TypeArgumentsTest {
             Submit::class.java
         ).assert().isEqualTo(command)
 
-        val nullableBox = key(Box::class.java, "java.lang.String?")
-        val strictBox = key(Box::class.java, "java.lang.String")
-        property(Submit::class.java.name, "nullable").assert().isEqualTo(ref(nullableBox))
-        property(Submit::class.java.name, "strict").assert().isEqualTo(ref(strictBox))
+        val nullableBox = "audit.item.Box(String?)"
+        val strictBox = "audit.item.Box(String)"
+        property("audit.item.Submit", "nullable").assert().isEqualTo(ref(nullableBox))
+        property("audit.item.Submit", "strict").assert().isEqualTo(ref(strictBox))
         property(nullableBox, "value").assert().isEqualTo(mapOf("type" to listOf("string", "null")))
         property(strictBox, "value").assert().isEqualTo(mapOf("type" to "string"))
-        schema(nullableBox)["x-wow-class"].assert().isEqualTo(nullableBox)
-        schema(strictBox)["x-wow-class"].assert().isEqualTo(strictBox)
+        schema(nullableBox)["x-wow-class"].assert().isEqualTo(key(Box::class.java, "java.lang.String?"))
+        schema(strictBox)["x-wow-class"].assert().isEqualTo(key(Box::class.java, "java.lang.String"))
     }
 
     @Test
     fun `nullability should compose through nested arguments and containers`() {
         // Box<Box<Int?>>: the inner box's argument, at depth.
         val inner = key(Box::class.java, "java.lang.Integer?")
-        val nested = resolved(property(Submit::class.java.name, "nested"))
+        val nested = resolved(property("audit.item.Submit", "nested"))
         nested["x-wow-class"].assert().isEqualTo(key(Box::class.java, inner))
         resolved(nested.property("value")).property("value").assert()
             .isEqualTo(mapOf("type" to listOf("integer", "null"), "format" to "int32"))
         // Box<List<String?>>: a container inside the class keeps its items' nullability.
         val listed = key(Box::class.java, key(List::class.java, "java.lang.String?"))
-        resolved(property(Submit::class.java.name, "listed")).also { it["x-wow-class"].assert().isEqualTo(listed) }
+        resolved(property("audit.item.Submit", "listed")).also { it["x-wow-class"].assert().isEqualTo(listed) }
             .property("value").assert()
             .isEqualTo(mapOf("type" to "array", "items" to mapOf("type" to listOf("string", "null"))))
         // List<Box<Long?>?>: a nullable item of a nullable argument.
         val longBox = key(Box::class.java, "java.lang.Long?")
 
         @Suppress("UNCHECKED_CAST")
-        val items = (property(Submit::class.java.name, "boxes") as Map<String, Any?>)["items"] as Map<String, Any?>
+        val items = (property("audit.item.Submit", "boxes") as Map<String, Any?>)["items"] as Map<String, Any?>
         val alternatives = items["anyOf"] as List<*>
         alternatives.first().assert().isEqualTo(mapOf("type" to "null"))
         resolved(alternatives.last()).also { it["x-wow-class"].assert().isEqualTo(longBox) }.property("value").assert()
             .isEqualTo(mapOf("type" to listOf("integer", "null"), "format" to "int64"))
         // Each argument on its own.
         val pair = key(Pair::class.java, "java.lang.String?", "java.lang.String")
-        val mixed = resolved(property(Submit::class.java.name, "mixed"))
+        val mixed = resolved(property("audit.item.Submit", "mixed"))
         mixed["x-wow-class"].assert().isEqualTo(pair)
         mixed.property("first").assert().isEqualTo(mapOf("type" to listOf("string", "null")))
         mixed.property("second").assert().isEqualTo(mapOf("type" to "string"))
         // A nullable enumeration and a nullable container, written as a nullable property is.
-        resolved(property(Submit::class.java.name, "status")).property("value").assert().isEqualTo(
+        resolved(property("audit.item.Submit", "status")).property("value").assert().isEqualTo(
             mapOf(
                 "anyOf" to listOf(
                     mapOf("type" to "null"),
@@ -170,14 +170,14 @@ class TypeArgumentsTest {
                 ),
             ),
         )
-        resolved(property(Submit::class.java.name, "tags")).property("value").assert()
+        resolved(property("audit.item.Submit", "tags")).property("value").assert()
             .isEqualTo(mapOf("type" to listOf("array", "null"), "items" to mapOf("type" to "string")))
         // A property named `$ref` is a property, its schema's own references restored.
-        resolved(resolved(property(Submit::class.java.name, "link")).property("\$ref")).property("value").assert()
+        resolved(resolved(property("audit.item.Submit", "link")).property("\$ref")).property("value").assert()
             .isEqualTo(mapOf("type" to listOf("string", "null")))
         // A free map: any value, null included, left unsaid.
-        property(Submit::class.java.name, "free").assert().isEqualTo(mapOf("type" to "object"))
-        property(Submit::class.java.name, "loose").assert().isEqualTo(mapOf("type" to "object"))
+        property("audit.item.Submit", "free").assert().isEqualTo(mapOf("type" to "object"))
+        property("audit.item.Submit", "loose").assert().isEqualTo(mapOf("type" to "object"))
         completed.defs.toString().contains("Nullable").assert().isFalse()
     }
 
@@ -246,7 +246,7 @@ class TypeArgumentsTest {
                 "items" to mapOf(
                     "type" to "object",
                     "additionalProperties" to mapOf(
-                        "anyOf" to listOf(mapOf("type" to "null"), mapOf("\$ref" to schemaRef(Reading::class.java.name))),
+                        "anyOf" to listOf(mapOf("type" to "null"), mapOf("\$ref" to schemaRef("shop.box.Reading"))),
                     ),
                 ),
             ),
@@ -262,9 +262,9 @@ class TypeArgumentsTest {
             mapOf("type" to "array", "items" to mapOf("type" to "integer", "format" to "int32")),
         )
         completed.defs.keys.assert().containsExactlyInAnyOrder(
-            ArraysState::class.java.name,
-            ContainersState::class.java.name,
-            Reading::class.java.name,
+            "shop.shelf",
+            "shop.box",
+            "shop.box.Reading",
         )
     }
 }

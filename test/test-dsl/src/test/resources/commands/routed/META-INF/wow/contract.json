@@ -5,22 +5,22 @@
       "aggregates": [
         {
           "name": "shipment",
-          "state": { "schema": "#/$defs/sample.ShipmentState" },
+          "state": { "schema": "#/$defs/shipping.shipment" },
           "commands": [
             {
               "name": "Dispatch",
-              "schema": "#/$defs/me.ahoo.wow.test.UnaddressedSendSpecTest$Dispatch",
+              "schema": "#/$defs/shipping.shipment.Dispatch",
               "routes": [{ "method": "POST", "path": "/shipping/shipment/{id}/dispatch" }]
             },
             {
               "name": "Open",
-              "schema": "#/$defs/me.ahoo.wow.test.UnaddressedSendSpecTest$Open",
+              "schema": "#/$defs/shipping.shipment.Open",
               "creation": "REQUIRED",
               "routes": [{ "method": "POST", "path": "/shipping/shipment/open" }]
             },
             {
               "name": "Route",
-              "schema": "#/$defs/me.ahoo.wow.test.UnaddressedSendSpecTest$Route",
+              "schema": "#/$defs/shipping.shipment.Route",
               "routes": [
                 { "method": "POST", "path": "/shipping/shipment/{id}/route" },
                 { "method": "POST", "path": "/shipping/shipment/route" }
@@ -30,5 +30,23 @@
         }
       ]
     }
-  ]
+  ],
+  "$defs": {
+    "shipping.shipment": {
+      "type": "object",
+      "x-wow-class": "sample.ShipmentState"
+    },
+    "shipping.shipment.Dispatch": {
+      "type": "object",
+      "x-wow-class": "me.ahoo.wow.test.UnaddressedSendSpecTest$Dispatch"
+    },
+    "shipping.shipment.Open": {
+      "type": "object",
+      "x-wow-class": "me.ahoo.wow.test.UnaddressedSendSpecTest$Open"
+    },
+    "shipping.shipment.Route": {
+      "type": "object",
+      "x-wow-class": "me.ahoo.wow.test.UnaddressedSendSpecTest$Route"
+    }
+  }
 }

@@ -1,5 +1,5 @@
 {
-  "me.ahoo.wow.manifest.tools.QueryKeywordsInheritanceTest$InheritedState" : {
+  "shop.order" : {
     "type" : "object",
     "properties" : {
       "accessKeySecret" : {
@@ -23,11 +23,7 @@
         }
       }
     },
-    "required" : [
-      "accessKeySecret",
-      "name",
-      "updatedAt"
-    ],
+    "required" : [ "accessKeySecret", "name", "updatedAt" ],
     "x-wow-class" : "me.ahoo.wow.manifest.tools.QueryKeywordsInheritanceTest$InheritedState"
   }
 }

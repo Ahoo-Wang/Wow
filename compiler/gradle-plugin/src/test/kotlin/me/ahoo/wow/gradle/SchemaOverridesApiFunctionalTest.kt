@@ -137,7 +137,7 @@ class SchemaOverridesApiFunctionalTest {
             root,
             "$modulePath/build/${DomainRole.FRAGMENT_DIRECTORY}/${Manifest.FRAGMENT_DIRECTORY}/$modulePath.json",
         )
-        return ManifestJson.read(fragmentFile).defs["shared.Money"] as Map<*, *>
+        return ManifestJson.read(fragmentFile).defs["shop.order.Money"] as Map<*, *>
     }
 
     private fun runner(root: File, vararg arguments: String): GradleRunner = GradleRunner.create()

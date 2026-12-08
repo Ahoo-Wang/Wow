@@ -44,7 +44,8 @@ data class PinWallet(
  */
 class BuiltStrategyStartTest {
     private val fragment = completed(Declaration(PinWallet::class.java, PinWallet::class.java))
-    private val wallet = PinWallet::class.java.name
+    private val wallet = "shape.wallet"
+    private val noted = "shape.wallet.Noted"
 
     @Test
     fun `the build writes the strategy, and the fragment's own check passes it`() {
@@ -57,7 +58,7 @@ class BuiltStrategyStartTest {
         assertThrows<IllegalStateException> { PayloadMasks(manifest).requireCompiled() }.message.assert().contains(
             "- the state of shape.wallet, #/\$defs/$wallet: Invalid x-wow-mask on [state.pin]: Mask strategy " +
                 "[${PinStrategy::class.java.name}] is not registered",
-            "- the body of event Noted of shape.wallet, #/\$defs/$wallet: Invalid x-wow-mask on [state.pin]",
+            "- the body of event Noted of shape.wallet, #/\$defs/$noted: Invalid x-wow-mask on [state.pin]",
         )
     }
 

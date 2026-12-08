@@ -287,8 +287,10 @@ internal class StateViewSources(
         return defs[state] as? Map<String, Any?> ?: error("The contract defines no schema of the state $state.")
     }
 
-    /** The class of the state [key]: its `x-wow-class`, else the key, its binary name. */
-    private fun classOf(key: String): String = schemaOf(key)[WireTypes.CLASS_KEYWORD] as? String ?: key
+    /** The JVM binary class name of the state [key]: its `x-wow-class`. */
+    private fun classOf(key: String): String = checkNotNull(schemaOf(key)[WireTypes.CLASS_KEYWORD] as? String) {
+        "The contract schema $key carries no ${WireTypes.CLASS_KEYWORD}."
+    }
 
     private companion object {
         const val REF = "\$ref"

@@ -34,7 +34,7 @@ object ContractClasses {
     @JvmStatic
     fun problems(contract: ManifestFragment, locate: (String) -> String?): List<String> =
         contract.manifest.contexts.flatMap { context ->
-            val located = PeerContracts.classesOf(context).associateWith(locate)
+            val located = PeerContracts.classesOf(context, contract.manifest.defs).associateWith(locate)
             val present = located.values.filterNotNull().distinct().sorted()
             val missing = located.filterValues { it == null }.keys.sorted()
             if (present.isEmpty() || missing.isEmpty()) return@flatMap emptyList()

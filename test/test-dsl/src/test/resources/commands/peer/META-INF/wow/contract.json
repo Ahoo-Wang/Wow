@@ -6,30 +6,30 @@
         {
           "name": "stock",
           "state": {
-            "schema": "#/$defs/sample.StockState"
+            "schema": "#/$defs/inventory.stock"
           },
           "commands": [
             {
               "name": "Reserve",
-              "schema": "#/$defs/me.ahoo.wow.test.ClassPathCommandTypesTest$Reserve"
+              "schema": "#/$defs/inventory.stock.Reserve"
             },
             {
               "name": "Note",
-              "schema": "#/$defs/me.ahoo.wow.test.ClassPathCommandTypesTest$Note"
+              "schema": "#/$defs/inventory.stock.Note"
             },
             {
               "name": "Restock",
-              "schema": "#/$defs/me.ahoo.wow.test.ClassPathCommandTypesTest$Restock",
+              "schema": "#/$defs/inventory.stock.Restock",
               "idProperty": "productId"
             },
             {
               "name": "Replenish",
-              "schema": "#/$defs/me.ahoo.wow.test.ClassPathCommandTypesTest$Replenish",
+              "schema": "#/$defs/inventory.stock.Replenish",
               "idProperty": "item"
             },
             {
               "name": "Import",
-              "schema": "#/$defs/me.ahoo.wow.test.ClassPathCommandTypesTest$Import",
+              "schema": "#/$defs/inventory.stock.Import",
               "mounted": true
             }
           ]
@@ -37,12 +37,12 @@
         {
           "name": "warehouse",
           "state": {
-            "schema": "#/$defs/sample.WarehouseState"
+            "schema": "#/$defs/inventory.warehouse"
           },
           "commands": [
             {
               "name": "Note",
-              "schema": "#/$defs/me.ahoo.wow.test.ClassPathCommandTypesTest$Note"
+              "schema": "#/$defs/inventory.warehouse.Note"
             }
           ]
         }
@@ -58,5 +58,39 @@
         }
       ]
     }
-  ]
+  ],
+  "$defs": {
+    "inventory.stock": {
+      "type": "object",
+      "x-wow-class": "sample.StockState"
+    },
+    "inventory.stock.Reserve": {
+      "type": "object",
+      "x-wow-class": "me.ahoo.wow.test.ClassPathCommandTypesTest$Reserve"
+    },
+    "inventory.stock.Note": {
+      "type": "object",
+      "x-wow-class": "me.ahoo.wow.test.ClassPathCommandTypesTest$Note"
+    },
+    "inventory.stock.Restock": {
+      "type": "object",
+      "x-wow-class": "me.ahoo.wow.test.ClassPathCommandTypesTest$Restock"
+    },
+    "inventory.stock.Replenish": {
+      "type": "object",
+      "x-wow-class": "me.ahoo.wow.test.ClassPathCommandTypesTest$Replenish"
+    },
+    "inventory.stock.Import": {
+      "type": "object",
+      "x-wow-class": "me.ahoo.wow.test.ClassPathCommandTypesTest$Import"
+    },
+    "inventory.warehouse": {
+      "type": "object",
+      "x-wow-class": "sample.WarehouseState"
+    },
+    "inventory.warehouse.Note": {
+      "type": "object",
+      "x-wow-class": "me.ahoo.wow.test.ClassPathCommandTypesTest$Note"
+    }
+  }
 }

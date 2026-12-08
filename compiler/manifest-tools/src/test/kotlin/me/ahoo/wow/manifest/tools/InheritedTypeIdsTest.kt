@@ -167,7 +167,10 @@ class InheritedTypeIdsTest {
         Polymorphs.constOf(Polymorphs.property(defs, Board::class.java, "note"), "kind").assert()
             .isEqualTo(board["note"]["kind"].asString())
         // The property's own schema: its type id stands beside the reference to its class's.
-        val holder = Polymorphs.resolved(defs, defs.getValue(Board::class.java.name) as Map<*, *>)
+        val holder = Polymorphs.resolved(
+            defs,
+            SchemaIntrospectorFixtures.defOf(Manifest(defs = defs), Board::class.java)
+        )
         val properties = holder["properties"] as Map<*, *>
         Polymorphs.constOf(properties["circle"] as Map<*, *>, "@class").assert()
             .isEqualTo(board["circle"]["@class"].asString())

@@ -87,8 +87,9 @@ class NullableReferencesTest {
         ),
     )
 
-    @Suppress("UNCHECKED_CAST")
-    private fun def(type: Class<*>): Map<String, Any?> = completed.defs[type.name] as Map<String, Any?>
+    private fun key(type: Class<*>): String = SchemaIntrospectorFixtures.keyOf(completed, type)
+
+    private fun def(type: Class<*>): Map<String, Any?> = SchemaIntrospectorFixtures.defOf(completed, type)
 
     @Suppress("UNCHECKED_CAST")
     private fun property(type: Class<*>, name: String): Map<String, Any?> =
@@ -96,17 +97,17 @@ class NullableReferencesTest {
 
     /** The one spelling of a nullable reference to [type]'s definition. */
     private fun nullable(type: Class<*>): Map<String, Any?> =
-        mapOf("anyOf" to listOf(mapOf("type" to "null"), Manifest.refSchema(type.name)))
+        mapOf("anyOf" to listOf(mapOf("type" to "null"), Manifest.refSchema(key(type))))
 
     @Test
     fun `every key should be of the grammar, and none a nullable variant's`() {
         completed.defs.keys.filterNot(DefsKeys::isKey).assert().isEmpty()
         completed.defs.keys.assert().contains(
-            Rule::class.java.name,
-            Level::class.java.name,
-            Sensitivity::class.java.name,
-            Definition::class.java.name,
-        ).doesNotContain(Once::class.java.name)
+            "jobs.job.Rule",
+            "jobs.job.Level",
+            "jobs.job.Sensitivity",
+            "jobs.job.Definition",
+        ).doesNotContain("jobs.job.Once", Once::class.java.name)
     }
 
     @Test
@@ -128,7 +129,7 @@ class NullableReferencesTest {
     @Test
     fun `a parameterized type of a nullable argument referred to nullable should be its own key, never taken for a variant`() {
         // Its key ends in `?` by the grammar; the variant's key starts with what no key of the grammar starts with.
-        val box = "${Box::class.java.name}(java.lang.String?)"
+        val box = "jobs.job.Box(String?)"
         completed.defs.keys.assert().contains(box)
         listOf(Enable::class.java, Reschedule::class.java).forEach {
             property(it, "box").assert()
@@ -144,7 +145,7 @@ class NullableReferencesTest {
             property(it, "definition").assert().isEqualTo(nullable(Definition::class.java))
         }
         property(State::class.java, "requested").assert().isEqualTo(nullable(Definition::class.java))
-        property(Define::class.java, "definition").assert().isEqualTo(Manifest.refSchema(Definition::class.java.name))
+        property(Define::class.java, "definition").assert().isEqualTo(Manifest.refSchema("jobs.job.Definition"))
         def(Definition::class.java)["type"].assert().isEqualTo("object")
     }
 

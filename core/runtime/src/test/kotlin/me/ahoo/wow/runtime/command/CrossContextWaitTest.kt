@@ -134,7 +134,7 @@ class CrossContextWaitTest {
                             kind = SubscriptionKind.SAGA,
                             source = SubscriptionSource(SALES, listOf("order")),
                             function = FunctionManifest(FunctionKind.SAGA, SALES, "OrderSaga", "onOrderPlaced"),
-                            derives = listOf(Manifest.schemaRef(Reserve::class.java.name)),
+                            derives = listOf(Manifest.schemaRef("$STOCK.item.Reserve")),
                         ),
                     ),
                     published = listOf(PublishedManifest("order", PublishedManifest.defaultTopic(SALES, "order"))),
@@ -291,7 +291,7 @@ class CrossContextWaitTest {
             contexts = salesManifest.contexts.map { context ->
                 context.copyWith(
                     subscriptions = context.subscriptions.map {
-                        it.copyWith(derives = emptyList(), calls = listOf(Manifest.schemaRef(Reserve::class.java.name)))
+                        it.copyWith(derives = emptyList(), calls = listOf(Manifest.schemaRef("$STOCK.item.Reserve")))
                     },
                 )
             },

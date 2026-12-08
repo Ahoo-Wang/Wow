@@ -3,7 +3,7 @@
 
 /**
  * Add an item to the basket
- * - key: `me.ahoo.wow.example.eshop.basket.api.basket.AddBasketItem`
+ * - key: `eshop-basket.basket.AddBasketItem`
  */
 export interface AddBasketItem {
   productId: string;
@@ -14,7 +14,7 @@ export interface AddBasketItem {
 
 /**
  * The basket was checked out
- * - key: `me.ahoo.wow.example.eshop.basket.api.basket.BasketCheckedOut`
+ * - key: `eshop-basket.basket.BasketCheckedOut`
  */
 export interface BasketCheckedOut {
   items: BasketItem[];
@@ -23,11 +23,11 @@ export interface BasketCheckedOut {
 
 /**
  * The basket was cleared
- * - key: `me.ahoo.wow.example.eshop.basket.api.basket.BasketCleared`
+ * - key: `eshop-basket.basket.BasketCleared`
  */
 export type BasketCleared = Record<string, unknown>;
 
-/** - key: `me.ahoo.wow.example.eshop.basket.api.basket.BasketItem` */
+/** - key: `eshop-basket.basket.BasketItem` */
 export interface BasketItem {
   productId: string;
   quantity: number;
@@ -37,7 +37,7 @@ export interface BasketItem {
 
 /**
  * An item was added to the basket
- * - key: `me.ahoo.wow.example.eshop.basket.api.basket.BasketItemAdded`
+ * - key: `eshop-basket.basket.BasketItemAdded`
  */
 export interface BasketItemAdded {
   productId: string;
@@ -48,7 +48,7 @@ export interface BasketItemAdded {
 
 /**
  * An item's quantity changed
- * - key: `me.ahoo.wow.example.eshop.basket.api.basket.BasketItemQuantityChanged`
+ * - key: `eshop-basket.basket.BasketItemQuantityChanged`
  */
 export interface BasketItemQuantityChanged {
   productId: string;
@@ -58,14 +58,14 @@ export interface BasketItemQuantityChanged {
 
 /**
  * An item was removed from the basket
- * - key: `me.ahoo.wow.example.eshop.basket.api.basket.BasketItemRemoved`
+ * - key: `eshop-basket.basket.BasketItemRemoved`
  */
 export interface BasketItemRemoved {
   productId: string;
 }
 
 
-/** - key: `me.ahoo.wow.example.eshop.basket.domain.basket.BasketState` */
+/** - key: `eshop-basket.basket` */
 export interface BasketState {
   checkouts: number;
   items: BasketItem[];
@@ -74,7 +74,7 @@ export interface BasketState {
 
 /**
  * Change an item's quantity
- * - key: `me.ahoo.wow.example.eshop.basket.api.basket.ChangeBasketItemQuantity`
+ * - key: `eshop-basket.basket.ChangeBasketItemQuantity`
  */
 export interface ChangeBasketItemQuantity {
   /**
@@ -89,19 +89,19 @@ export interface ChangeBasketItemQuantity {
 
 /**
  * Check the basket out
- * - key: `me.ahoo.wow.example.eshop.basket.api.basket.CheckoutBasket`
+ * - key: `eshop-basket.basket.CheckoutBasket`
  */
 export type CheckoutBasket = Record<string, never>;
 
 /**
  * Clear the basket
- * - key: `me.ahoo.wow.example.eshop.basket.api.basket.ClearBasket`
+ * - key: `eshop-basket.basket.ClearBasket`
  */
 export type ClearBasket = Record<string, never>;
 
 /**
  * Remove an item from the basket
- * - key: `me.ahoo.wow.example.eshop.basket.api.basket.RemoveBasketItem`
+ * - key: `eshop-basket.basket.RemoveBasketItem`
  */
 export interface RemoveBasketItem {
   productId: string;

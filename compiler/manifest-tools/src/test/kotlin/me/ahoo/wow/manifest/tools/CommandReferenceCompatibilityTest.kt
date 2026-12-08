@@ -15,6 +15,7 @@ package me.ahoo.wow.manifest.tools
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -61,7 +62,10 @@ class CommandReferenceCompatibilityTest {
         // Each side names the command through its own Manifest: the class is the baseline's or the build's.
         @Suppress("UNCHECKED_CAST")
         val recorded = BASELINE.addItem { it.copyWith(schema = ref("old.AddItem")) }
-            .def("old.AddItem", BASELINE.defs.getValue("shop.AddItem") as Map<String, Any?>)
+            .def(
+                "old.AddItem",
+                (BASELINE.defs.getValue("shop.AddItem") as Map<String, Any?>) + (CLASS_KEYWORD to "old.AddItem")
+            )
             .deriving(ref("old.AddItem"))
         changes(recorded, BASELINE.deriving(ref("shop.AddItem"))).assert().isEmpty()
         // By its class on one side and by its name on the other.
@@ -69,7 +73,8 @@ class CommandReferenceCompatibilityTest {
         changes(BASELINE.deriving("shop.cart.AddItem"), BASELINE.deriving(ref("shop.AddItem"))).assert().isEmpty()
         // A system command by its class, as a Manifest recorded it once, and by its system name.
         val (name, type) = Lifecycle.COMMANDS.entries.first()
-        changes(BASELINE.deriving(ref(type.name)), BASELINE.deriving(name)).assert().isEmpty()
+        val withSysDef = BASELINE.def(type.name, mapOf("type" to "object", CLASS_KEYWORD to type.name))
+        changes(withSysDef.deriving(ref(type.name)), BASELINE.deriving(name)).assert().isEmpty()
     }
 
     @Test
@@ -163,13 +168,17 @@ class CommandReferenceCompatibilityTest {
                 aggregates = listOf(
                     AggregateManifest(
                         "stock",
-                        state = StateManifest(ref("inventory.api.StockState")),
+                        state = StateManifest(ref("inventory.stock")),
                         commands = listOf(
-                            CommandManifest(name, aliases = aliases.toList(), schema = ref("inventory.api.Reserve")),
+                            CommandManifest(name, aliases = aliases.toList(), schema = ref("inventory.stock.$name")),
                         ),
                     ),
                 ),
             ),
+        ),
+        defs = mapOf(
+            "inventory.stock" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.StockState"),
+            "inventory.stock.$name" to mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.Reserve"),
         ),
     )
 
@@ -198,7 +207,11 @@ class CommandReferenceCompatibilityTest {
     @Test
     fun `a recorded class reference should be compared under the name the contracts on the class path give it`() {
         // A baseline recorded before the Manifest named the command: the class, where the build writes the name.
-        val recorded = BASELINE.deriving(ref("inventory.api.Reserve"))
+        val recorded = BASELINE.def(
+            "inventory.api.Reserve",
+            mapOf("type" to "object", CLASS_KEYWORD to "inventory.api.Reserve")
+        )
+            .deriving(ref("inventory.api.Reserve"))
         val built = BASELINE.deriving("inventory.stock.Reserve")
         changes(recorded, built, inventory("Reserve")).assert().isEmpty()
         // The contract names the class otherwise than the build refers to: one removed, one added.
