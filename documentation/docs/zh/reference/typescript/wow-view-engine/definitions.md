@@ -11,7 +11,7 @@ description: 'defineView 与它的规格、text 键、FieldKind 与字段类型�
 
 ## defineView {#api-defineView}
 
-`descriptor` 是与定义一起提交的查询描述快照（`GET /<aggregate>/snapshot/schema` 的回答）：模块加载时定义就建好，测试建出来的也是同一份。运行时来源答出的描述还会再收窄它一次，和任何定义一样。
+`descriptor` 是与定义一起提交的查询描述快照（`GET /{context}/{aggregate}/snapshot/query` 的回答）：模块加载时定义就建好，测试建出来的也是同一份。运行时来源答出的描述还会再收窄它一次，和任何定义一样。
 
 - **事实归描述**：路径、类型、取值、敏感性、数组的条目。没列出的字段不出现。描述里没有的路径或取值是准入报告的错误（`DataViewDefinition.described`），从不抛出：一处写错的定义照样加载，并说出错在哪里。
 - **能力不写死**：宿主不收窄的地方，定义取来源授予的全部；收窄的地方，取它的子集。超出快照的能力要求是警告（`definition.field.sort-wider` 等）——路径按什么排序与聚合是存储说了算，换个存储可能就授予了。

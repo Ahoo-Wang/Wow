@@ -28,12 +28,6 @@ import type {
 export interface DescribedField {
   /** The path the source knows the field by, where it was named by an alias. */
   canonical?: string;
-  /**
-   * The variants that have the field, by their discriminator's value, for a
-   * field of an element whose fields differ by variant (#3519): an event
-   * stream's payload field lives in some event types only.
-   */
-  variants?: string[];
   /** Every operator the path admits on its own. */
   operators: ReadonlySet<string>;
   sort: FieldSortDescriptor;
@@ -112,7 +106,7 @@ export function describedField(
       ...(field.semantic ? { semantic: field.semantic } : {}),
       ...(field.enum ? { enum: field.enum } : {}),
     };
-  if (scope !== undefined) return variantField(descriptor, path, scope);
+  if (scope !== undefined) return null;
 
   const matched = dynamicFieldsOf(descriptor, path);
   if (matched.length === 0) return null;
@@ -186,48 +180,6 @@ type AggregateFlag = Exclude<
   keyof FieldAggregateDescriptor,
   'groups' | 'functions'
 >;
-
-/**
- * A field of an element whose fields differ by variant, found in the
- * variants that have it (#3519). Each variant lists it relative to the
- * element with its own types; its operators, sorts and aggregation are the
- * shared path's, so the variants agree on them and the first answers, the
- * operators taken over all of them.
- */
-function variantField(
-  descriptor: QueryModelDescriptor,
-  path: string,
-  scope: string,
-): DescribedField | null {
-  const variants = descriptor.variants;
-  if (!variants || variants.element !== scope) return null;
-  const relative = path.slice(scope.length + 1);
-  const found = variants.values.flatMap(variant => {
-    const field = variant.fields.find(
-      entry =>
-        entry.path === relative || (entry.aliases ?? []).includes(relative),
-    );
-    return field ? [{ value: variant.value, field }] : [];
-  });
-  const first = found[0]?.field;
-  if (!first) return null;
-  const masked = found.find(entry => entry.field.sensitivity)?.field
-    .sensitivity;
-  return {
-    ...(first.path === relative ? {} : { canonical: `${scope}.${first.path}` }),
-    operators: new Set(found.flatMap(entry => entry.field.filter.operators)),
-    sort: first.sort,
-    project: first.project,
-    ...(first.aggregate ? { aggregate: first.aggregate } : {}),
-    ...(first.semantic ? { semantic: first.semantic } : {}),
-    // Masked in any variant is masked: a query cannot say which it reads.
-    ...(masked
-      ? { comparable: masked.comparable, sensitive: true as const }
-      : {}),
-    ...(first.enum ? { enum: first.enum } : {}),
-    variants: found.map(entry => entry.value),
-  };
-}
 
 /**
  * The dynamic patterns a root path falls under; a key a pattern excludes

@@ -12,6 +12,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   QueryConstraintTypes,
@@ -19,7 +20,10 @@ import {
   TimeUnit,
   type DynamicFieldDescriptor,
   type FieldDescriptor,
+  type QueryModelDescriptor,
   type QuerySemanticType,
+  type RecordDescriptor,
+  type StreamDescriptor,
 } from '../../src/dsl.js';
 
 /**
@@ -97,13 +101,92 @@ describe('QueryFieldRoles', () => {
   });
 });
 
-/** The properties of a Kotlin descriptor data class, in source order. */
-function kotlinProperties(className: string): string[] {
+/**
+ * Every `data class` in `QueryModelDescriptor.kt` mapped to its primary
+ * constructor properties in source order.
+ */
+function kotlinDescriptors(): Record<string, string[]> {
   const source = kotlinSource('descriptor/QueryModelDescriptor.kt');
-  const start = source.indexOf(`data class ${className}(`);
-  const body = source.slice(start, source.indexOf('\n)', start));
-  return [...body.matchAll(/^ {4}val (\w+):/gm)].map(([, name]) => name);
+  const descriptors: Record<string, string[]> = {};
+  for (const match of source.matchAll(/data class (\w+)\(/g)) {
+    const name = match[1]!;
+    const open = match.index! + match[0].length - 1;
+    let depth = 0;
+    let close = open;
+    for (let i = open; i < source.length; i += 1) {
+      if (source[i] === '(') depth += 1;
+      else if (source[i] === ')') {
+        depth -= 1;
+        if (depth === 0) {
+          close = i;
+          break;
+        }
+      }
+    }
+    const header = source.slice(open + 1, close);
+    descriptors[name] = [...header.matchAll(/\bval (\w+):/g)].map(
+      ([, prop]) => prop!,
+    );
+  }
+  return descriptors;
 }
+
+/**
+ * Every exported `*Descriptor` interface in `src/dsl/descriptor.ts` and
+ * `src/dsl/fieldDescriptor.ts`, mapped to its property names in source order.
+ */
+function typescriptDescriptors(): Record<string, string[]> {
+  const descriptors: Record<string, string[]> = {};
+  for (const file of ['descriptor.ts', 'fieldDescriptor.ts']) {
+    const text = readFileSync(
+      new URL(`../../src/dsl/${file}`, import.meta.url),
+      'utf8',
+    );
+    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+    for (const statement of source.statements) {
+      if (
+        !ts.isInterfaceDeclaration(statement) ||
+        !statement.modifiers?.some(
+          modifier => modifier.kind === ts.SyntaxKind.ExportKeyword,
+        ) ||
+        !statement.name.text.endsWith('Descriptor')
+      ) {
+        continue;
+      }
+      descriptors[statement.name.text] = statement.members.flatMap(member =>
+        ts.isPropertySignature(member) && ts.isIdentifier(member.name)
+          ? [member.name.text]
+          : [],
+      );
+    }
+  }
+  return descriptors;
+}
+
+const KOTLIN_DESCRIPTORS = kotlinDescriptors();
+const TYPESCRIPT_DESCRIPTORS = typescriptDescriptors();
+
+const QUERY_MODEL_MEMBERS = [
+  'model',
+  'version',
+  'timeZone',
+  'record',
+  'limits',
+  'analysis',
+  'fields',
+  'elements',
+  'dynamic',
+  'constraints',
+] as const;
+
+const RECORD_MEMBERS = [
+  'identity',
+  'paging',
+  'defaultScope',
+  'rootOperators',
+  'search',
+  'stream',
+] as const;
 
 const FIELD_MEMBERS = [
   'path',
@@ -137,17 +220,44 @@ const DYNAMIC_FIELD_MEMBERS = [
   'excludedKeys',
 ] as const;
 
-describe('FieldDescriptor and DynamicFieldDescriptor', () => {
-  it('have the members of the Kotlin data classes', () => {
+describe('QueryModelDescriptor parity with Kotlin', () => {
+  it('declares the exact set of descriptor interfaces Kotlin declares', () => {
+    expect(Object.keys(TYPESCRIPT_DESCRIPTORS).sort()).toEqual(
+      Object.keys(KOTLIN_DESCRIPTORS).sort(),
+    );
+  });
+
+  it.each(Object.keys(KOTLIN_DESCRIPTORS))(
+    '%s has the exact members Kotlin declares',
+    name => {
+      expect(TYPESCRIPT_DESCRIPTORS[name]).toEqual(KOTLIN_DESCRIPTORS[name]);
+    },
+  );
+
+  it('holds the compiled TypeScript interfaces to the Kotlin members', () => {
+    expectTypeOf<(typeof QUERY_MODEL_MEMBERS)[number]>().toEqualTypeOf<
+      keyof QueryModelDescriptor
+    >();
+    expectTypeOf<(typeof RECORD_MEMBERS)[number]>().toEqualTypeOf<
+      keyof RecordDescriptor
+    >();
+    expectTypeOf<RecordDescriptor['stream']>().toEqualTypeOf<
+      StreamDescriptor | undefined
+    >();
+    expectTypeOf<StreamDescriptor>().toEqualTypeOf<{ resumable: boolean }>();
     expectTypeOf<(typeof FIELD_MEMBERS)[number]>().toEqualTypeOf<
       keyof FieldDescriptor
     >();
     expectTypeOf<(typeof DYNAMIC_FIELD_MEMBERS)[number]>().toEqualTypeOf<
       keyof DynamicFieldDescriptor
     >();
-    expect([...FIELD_MEMBERS]).toEqual(kotlinProperties('FieldDescriptor'));
+    expect([...QUERY_MODEL_MEMBERS]).toEqual(
+      KOTLIN_DESCRIPTORS['QueryModelDescriptor'],
+    );
+    expect([...RECORD_MEMBERS]).toEqual(KOTLIN_DESCRIPTORS['RecordDescriptor']);
+    expect([...FIELD_MEMBERS]).toEqual(KOTLIN_DESCRIPTORS['FieldDescriptor']);
     expect([...DYNAMIC_FIELD_MEMBERS]).toEqual(
-      kotlinProperties('DynamicFieldDescriptor'),
+      KOTLIN_DESCRIPTORS['DynamicFieldDescriptor'],
     );
   });
 

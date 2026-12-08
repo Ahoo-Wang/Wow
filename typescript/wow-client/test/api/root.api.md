@@ -1574,7 +1574,6 @@ interface QueryModelDescriptor {
     model: QueryModel;
     record: RecordDescriptor;
     timeZone: string;
-    variants?: VariantsDescriptor;
     version: string;
 }
 
@@ -1634,6 +1633,7 @@ interface RecordDescriptor {
     paging: (PagingMode | (string & {}))[];
     rootOperators: (FilterOperator | (string & {}))[];
     search?: SearchDescriptor;
+    stream?: StreamDescriptor;
 }
 
 // @public
@@ -2012,6 +2012,11 @@ export type StreamAccess<A = AccessValues> = A & {
 };
 
 // @public
+interface StreamDescriptor {
+    resumable: boolean;
+}
+
+// @public
 export interface StreamOptions extends RequestOptions {
     readonly resume?: StreamResumeOptions | false;
 }
@@ -2175,20 +2180,6 @@ export interface TransformedFrom {
     // (undocumented)
     readonly aggregateId?: string | null;
     readonly command: string;
-}
-
-// @public
-interface VariantDescriptor {
-    description?: string;
-    fields: FieldDescriptor[];
-    value: string;
-}
-
-// @public
-interface VariantsDescriptor {
-    discriminator: string;
-    element: string;
-    values: VariantDescriptor[];
 }
 
 // @public
