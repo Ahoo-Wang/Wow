@@ -261,7 +261,11 @@ export interface RecordViewRuntime<
   loadLane(laneId: string): void;
 }
 
-/** An analysis view: a question asked of one source, and its answer. */
+/**
+ * An analysis view: a question asked of one source, and its answer.
+ *
+ * @experimental
+ */
 export type AnalysisViewRuntime = ViewRuntime<AnalysisViewConfig>;
 
 /**

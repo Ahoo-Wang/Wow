@@ -12,6 +12,7 @@ import {
   experimentalOf,
   typescriptPackageDeclarations,
   unmarkedCounterparts,
+  unmarkedExperimentalDependencies,
   withExperimental,
 } from './docs-reference-typescript.mjs';
 
@@ -836,6 +837,18 @@ export function referencePages(root = ROOT) {
         'Add `@experimental` to their TSDoc (D486 ②).',
       ].join('\n'),
     );
+  const unmarkedDeps = unmarkedExperimentalDependencies(root, read, typescript);
+  if (unmarkedDeps.length > 0)
+    throw new Error(
+      [
+        'These TypeScript declarations depend on an @experimental declaration but are not @experimental:',
+        ...unmarkedDeps.map(
+          ({ name, entry, references }) =>
+            `  ${name} (${entry}) -> ${references.join(', ')}`,
+        ),
+        'Add `@experimental` to their TSDoc (or remove the experimental dependency).',
+      ].join('\n'),
+    );
   const typescriptExperimental = experimentalOf(typescript);
   const tree = read(MANIFEST_TREE);
   const manifest = manifestObjects(tree);
@@ -891,7 +904,7 @@ export const SOURCES = {
     "the @ExperimentalWowApi and @WowSpi declarations of the published modules' src/main/kotlin",
   ],
   'compatibility.md': [
-    "the @experimental declarations of typescript/wow-client and typescript/wow-react's src, by the entry their test/api reports export them from",
+    "the @experimental declarations of typescript/wow-client, typescript/wow-react, typescript/wow-view-store and typescript/wow-view-engine's src, by the entry their test/api reports export them from",
   ],
 };
 

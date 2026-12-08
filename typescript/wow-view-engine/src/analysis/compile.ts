@@ -79,7 +79,11 @@ import { momentMetrics } from './metricFormat.js';
 import { hiddenMetricRoom, hiddenMetrics } from './serverLines.js';
 import { topRankMetric, withTopHaving } from './top.js';
 
-/** How `compileAnalysis` compiles a config, beside the config itself. */
+/**
+ * How `compileAnalysis` compiles a config, beside the config itself.
+ *
+ * @experimental
+ */
 export interface CompileAnalysisOptions {
   /** The field kinds conditions are compiled with. */
   kinds: FieldKindRegistry;
@@ -94,6 +98,8 @@ export interface CompileAnalysisOptions {
  * isomorphic to the Wow aggregation protocol and differs only in storing enum
  * values as literals and filters as trees. Admission happened in
  * `validateAnalysis`, so anything invalid here is a programming error.
+ *
+ * @experimental
  */
 export function compileAnalysis(
   definition: DataViewDefinition,

@@ -19,6 +19,8 @@ import type { QuerySemanticType } from './semanticTypes.js';
 /**
  * The value types Wow names in a field's `types`. The set is open, like
  * {@link QueryModels}.
+ *
+ * @experimental
  */
 export const QueryValueTypes = Object.freeze({
   /** A JSON string. */
@@ -33,7 +35,11 @@ export const QueryValueTypes = Object.freeze({
   OBJECT: 'object',
 } as const);
 
-/** A field's value type: one of {@link QueryValueTypes}, or one a server added. */
+/**
+ * A field's value type: one of {@link QueryValueTypes}, or one a server added.
+ *
+ * @experimental
+ */
 export type QueryValueType =
   (typeof QueryValueTypes)[keyof typeof QueryValueTypes] | (string & {});
 
