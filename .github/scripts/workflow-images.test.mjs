@@ -28,11 +28,19 @@ const FILES = execFileSync('git', ['ls-files', '.github', 'test', 'deploy'], {
 
 /**
  * An image reference: an optional registry and path, a name, a tag, and an
- * optional digest. A reference to an image the run builds itself (its tag
- * `local` or `ci`, or a placeholder a script fills) is on no registry.
+ * optional digest (a digest without a tag is caught too). A reference to an
+ * image the run builds itself (its tag `local` or `ci`, or a placeholder a
+ * script fills) is on no registry.
  */
 const REFERENCE =
-  /^(?<name>(?:[a-z0-9][a-z0-9.-]*(?::\d+)?\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*):(?<tag>[A-Za-z0-9_][A-Za-z0-9_.-]*)(?<digest>@sha256:[0-9a-f]{64})?$/;
+  /^(?<name>(?:[a-z0-9][a-z0-9.-]*(?::\d+)?\/)?[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*)(?::(?<tag>[A-Za-z0-9_][A-Za-z0-9_.-]*))?(?<digest>@sha256:[0-9a-f]{64})?$/;
+
+/**
+ * A tag that names a version, at least major.minor, with an optional prefix
+ * (`qemu-v10.2.3`, `v0.35.1`) and variant (`17.12-alpine`): never `latest`, a
+ * major alone (`17-alpine`) or a channel (`buildx-stable-1`), which move.
+ */
+const VERSION = /^(?:[a-z]+-)?v?\d+\.\d+(?:\.\d+)*(?:-[a-z0-9.]+)?$/;
 const BUILT = /^(?:local|ci|baseline|DRILL_[A-Z_]+)$/;
 
 /** Where a line names an image: a key `image:`, an `image=` option, or a variable `…IMAGE=`. */
@@ -85,7 +93,13 @@ function referencesOf(file) {
     }
     for (const ref of found) {
       const parts = ref.match(REFERENCE)?.groups;
-      if (!parts || BUILT.test(parts.tag)) continue;
+      if (
+        !parts ||
+        (!parts.tag && !parts.digest) ||
+        BUILT.test(parts.tag ?? '')
+      ) {
+        continue;
+      }
       references.push({
         ref,
         ...parts,
@@ -205,6 +219,17 @@ test('every image a workflow job pulls is named by digest', () => {
   );
 });
 
+test('every image keeps its tag, a version, beside its digest', () => {
+  const misnamed = REFERENCES.filter(({ tag }) => !VERSION.test(tag ?? '')).map(
+    ({ file, line, ref }) => `${file}:${line}: ${ref}`,
+  );
+  assert.deepEqual(
+    misnamed,
+    [],
+    'name the version the digest is of, <name>:<version>@sha256:<digest>: a bare digest says nothing a reader or Renovate can follow, and a moving tag (latest, a major alone, a channel) says nothing about the bytes',
+  );
+});
+
 test('every pinned image has a Renovate manager that keeps its digest current', () => {
   const unmanaged = REFERENCES.filter(
     reference => !managerOf(reference.file, reference),
@@ -251,7 +276,7 @@ test("the actions that run an image name it: setup-qemu's binfmt, setup-buildx's
   assert.deepEqual(missing, []);
 });
 
-test('Renovate moves the service images by digest only, and the tooling images by version', () => {
+test('Renovate moves the service images by digest only, the tooling images by version, in one weekly group', () => {
   const rules = RENOVATE.packageRules;
   const pin = rules.findIndex(rule => rule.pinDigests === true);
   const digestOnly = rules.findIndex(
@@ -264,7 +289,9 @@ test('Renovate moves the service images by digest only, and the tooling images b
       !rule.matchPackageNames,
   );
   const tooling = rules.findIndex(
-    rule => rule.enabled === true && rule.groupName === 'container tooling',
+    rule =>
+      rule.enabled === true &&
+      rule.matchPackageNames?.includes('docker.io/tonistiigi/binfmt'),
   );
   const testOnly = rules.findIndex(
     rule =>
@@ -272,7 +299,14 @@ test('Renovate moves the service images by digest only, and the tooling images b
       rule.matchFileNames?.includes('test/**') &&
       rule.matchDatasources?.includes('docker'),
   );
+  const npmGroup = rules.find(rule => rule.groupName === 'npm non-major');
   assert.ok(pin >= 0, 'a packageRule pins the digests of the docker images');
+  // One pull request a week for every image the rule covers, on the npm group's day; the Dockerfiles stay with the
+  // dockerfile manager as before.
+  assert.equal(rules[pin].groupName, 'container images');
+  assert.deepEqual(rules[pin].schedule, npmGroup.schedule);
+  assert.ok(!rules[pin].matchManagers.includes('dockerfile'));
+  assert.ok(!rules[testOnly]?.matchManagers?.includes('dockerfile'));
   assert.ok(
     digestOnly >= 0,
     "a packageRule keeps the service images' tags, moving their digest only",
@@ -282,9 +316,14 @@ test('Renovate moves the service images by digest only, and the tooling images b
     'moby/buildkit',
     'ghcr.io/renovatebot/renovate',
   ]);
+  assert.equal(
+    rules[tooling].groupName,
+    undefined,
+    'the tooling images stay in the one group',
+  );
   // A later rule wins: test/'s re-enabling comes before the digest-only rule, which comes before the tooling one.
   assert.ok(
-    testOnly >= 0 && testOnly < digestOnly && digestOnly < tooling,
+    pin < testOnly && testOnly < digestOnly && digestOnly < tooling,
     'the rules are in the order that makes each hold',
   );
 });
