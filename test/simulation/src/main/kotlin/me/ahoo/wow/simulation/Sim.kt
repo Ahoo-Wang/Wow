@@ -15,6 +15,7 @@ package me.ahoo.wow.simulation
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -59,6 +60,7 @@ class Sim(val tape: Tape) {
     }
 
     /** The virtual time, in milliseconds from the run's start. */
+    @OptIn(ExperimentalCoroutinesApi::class)
     val now: Long get() = scheduler.currentTime
 
     /** A dispatcher of the run's scheduler, named [name] in its continuations' names. */

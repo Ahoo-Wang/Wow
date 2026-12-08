@@ -15,6 +15,7 @@ package me.ahoo.wow.simulation
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
@@ -116,6 +117,7 @@ class SimTest {
     }
 
     @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun `a frozen node's seams wait until it is thawed`() {
         val sim = Sim(Tape(intArrayOf()))
         var passed = false
