@@ -176,62 +176,6 @@ A store under `ddl: validate` or `ddl: none` (`wow.ddl`, or a store's `wow.store
 
 **MongoDB stores are recreated.** The pre-release layout is not read: start from an empty database. The log stores an event's data as `events[].body`; timers and reservations name their aggregate `aggregate: {tenant_id, id}`; `wow_lease_member` is keyed by `service` and records each node's version of Wow (`wow_version`); the failure ledger names `aggregate`; stored enumerations are their lower-kebab names; a timer's null field is left out of its document.
 
-**MongoDB snapshots store `accessNull` for declared null access attributes.** Each snapshot of a type that declares access attributes now stores `accessNull`, a sorted array of the declared attributes held as explicit `null` (unset when none is null), indexed by one partial multikey index `access_null_marker` (`{tenant_id: 1, accessNull: 1, _id: 1}`, partial on `{deleted: false, accessNull: {$exists: true}}`), so a policy's `isNull()` count answers index-only (`COUNT_SCAN`, 0 documents read). A pre-release store is not carried over; to keep an earlier MongoDB database anyway, **stop every node of the earlier version first** — an older node's snapshot `$set` leaves `accessNull` stale when an attribute changes from `null` to a value, which would grant more than the policy allows. Then either start once with `ddl: auto` (which runs the one-time in-place backfill, sets `nulls_marked: true` on `wow_snapshot_table` so later starts never re-scan, and builds `access_null_marker`), or under `ddl: validate` / `none` run the statements below in `mongosh` for each snapshot collection that declares access attributes (substituting its collection name for `wow_snapshot__shop__order`). Until `wow_snapshot_table` records `nulls_marked: true`, snapshot queries fall back to `$exists` + `null`, answering accurately without missing pre-marker snapshots:
-
-<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/access-null-backfill.js -->
-
-```js
-const collection = 'wow_snapshot__shop__order';
-db.getCollection(collection).updateMany(
-  { accessNull: { $exists: false } },
-  [
-    {
-      $set: {
-        accessNull: {
-          $let: {
-            vars: {
-              n: {
-                $sortArray: {
-                  input: {
-                    $map: {
-                      input: {
-                        $filter: {
-                          input: { $objectToArray: { $ifNull: ['$access', {}] } },
-                          cond: {
-                            $and: [
-                              { $eq: ['$$this.v', null] },
-                              { $not: [{ $in: ['$$this.k', ['owner', 'space']] }] },
-                            ],
-                          },
-                        },
-                      },
-                      in: '$$this.k',
-                    },
-                  },
-                  sortBy: 1,
-                },
-              },
-            },
-            in: { $cond: [{ $gt: [{ $size: '$$n' }, 0] }, '$$n', '$$REMOVE'] },
-          },
-        },
-      },
-    },
-  ],
-);
-db.getCollection(collection).createIndex(
-  { tenant_id: 1, accessNull: 1, _id: 1 },
-  {
-    name: 'access_null_marker',
-    partialFilterExpression: { deleted: false, accessNull: { $exists: true } },
-  },
-);
-db.wow_snapshot_table.updateOne(
-  { _id: collection },
-  { $set: { nulls_marked: true } },
-);
-```
-
 **A lease or a checkpoint names its group `lease_group`.** `wow_lease` and `wow_checkpoint` name the group a lease or a checkpoint belongs to `lease_group`, on PostgreSQL and on MongoDB, where they named it `subscription_group`; a statement of an operator's over them (those of [Kafka](./kafka), for one) names `lease_group`. A store an earlier 10.0 beta wrote is not carried over, as the other stores of a pre-release are not. To keep one anyway, stop every node of every service whose leases it holds, then run the statements below and start this version. There is no rolling upgrade here: services that share a database share its leases and checkpoints, and a node of either version does not see the leases the other writes, so on MongoDB a partition would have two owners.
 
 On PostgreSQL (a primary key follows its column):

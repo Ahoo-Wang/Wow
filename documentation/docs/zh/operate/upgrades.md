@@ -176,62 +176,6 @@ Java record 的组件或 `@JsonCreator` 参数接收的基本类型（`int`、`l
 
 **MongoDB 存储需要重建。** 预发布版的布局不会被读取：请从空数据库开始。日志把事件数据存为 `events[].body`；定时器与预留以 `aggregate: {tenant_id, id}` 指明其聚合；`wow_lease_member` 以 `service` 为键，并记录每个节点的 Wow 版本（`wow_version`）；失败台账使用 `aggregate`；存储的枚举值是它们的小写连字符名称；定时器值为 null 的字段不写入文档。
 
-**MongoDB 快照为显式 `null` 的声明访问属性保存 `accessNull`。** 声明了访问属性的聚合类型，其快照文档现在保存 `accessNull`（按名称排序的显式 `null` 声明属性数组，无显式 `null` 时移除），并由部分多键索引 `access_null_marker`（`{tenant_id: 1, accessNull: 1, _id: 1}`，部分过滤 `{deleted: false, accessNull: {$exists: true}}`）覆盖，使策略的 `isNull()` 计数走纯索引扫描（`COUNT_SCAN`，读取 0 份文档）。预发布版存储不带过来；如果仍要保留较早的 MongoDB 数据库，请**先停止所有旧版本节点**——旧节点的快照 `$set` 在属性由 `null` 变为有值时会残留旧的 `accessNull`，导致策略多授予记录。之后以 `ddl: auto` 启动一次（自动执行一次性原地回填、在 `wow_snapshot_table` 上记下 `nulls_marked: true` 以免后续重启重复扫描，并创建 `access_null_marker` 索引），或在 `ddl: validate` / `none` 下对每个声明了访问属性的快照集合在 `mongosh` 中运行下列语句（把 `wow_snapshot__shop__order` 换成对应集合名）。在 `wow_snapshot_table` 记下 `nulls_marked: true` 之前，快照查询自动回退为 `$exists` + `null`，确保答案精确且不遗漏旧快照：
-
-<!-- sample: backends/mongo/src/integrationTest/resources/upgrade/access-null-backfill.js -->
-
-```js
-const collection = 'wow_snapshot__shop__order';
-db.getCollection(collection).updateMany(
-  { accessNull: { $exists: false } },
-  [
-    {
-      $set: {
-        accessNull: {
-          $let: {
-            vars: {
-              n: {
-                $sortArray: {
-                  input: {
-                    $map: {
-                      input: {
-                        $filter: {
-                          input: { $objectToArray: { $ifNull: ['$access', {}] } },
-                          cond: {
-                            $and: [
-                              { $eq: ['$$this.v', null] },
-                              { $not: [{ $in: ['$$this.k', ['owner', 'space']] }] },
-                            ],
-                          },
-                        },
-                      },
-                      in: '$$this.k',
-                    },
-                  },
-                  sortBy: 1,
-                },
-              },
-            },
-            in: { $cond: [{ $gt: [{ $size: '$$n' }, 0] }, '$$n', '$$REMOVE'] },
-          },
-        },
-      },
-    },
-  ],
-);
-db.getCollection(collection).createIndex(
-  { tenant_id: 1, accessNull: 1, _id: 1 },
-  {
-    name: 'access_null_marker',
-    partialFilterExpression: { deleted: false, accessNull: { $exists: true } },
-  },
-);
-db.wow_snapshot_table.updateOne(
-  { _id: collection },
-  { $set: { nulls_marked: true } },
-);
-```
-
 **租约与检查点的组名为 `lease_group`。** 在 PostgreSQL 与 MongoDB 上，`wow_lease` 与 `wow_checkpoint` 把租约或检查点所属的组命名为 `lease_group`，以前叫 `subscription_group`；运维人员针对它们的语句（例如 [Kafka](./kafka) 一页中的语句）都改用 `lease_group`。较早的 10.0 beta 写下的存储不会被沿用，与预发布版本的其他存储一样。若仍要保留，先停止以它保存租约的每个服务的每个节点，再运行下面的语句，然后启动本版本。这里没有滚动升级：共用一个数据库的服务共用它的租约与检查点，而任一版本的节点都看不到另一版本写下的租约，因此在 MongoDB 上一个分区会有两个所有者。
 
 在 PostgreSQL 上（主键随列改名）：

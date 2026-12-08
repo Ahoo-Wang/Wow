@@ -27,6 +27,7 @@ import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.SnapshotStoreQueries
 import me.ahoo.wow.spi.Ddl
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -41,12 +42,13 @@ import kotlin.time.TimeSource
  * replaces, which stays valid until it is dropped, and is dropped only once the plan is valid; a build another manager
  * runs is answered as building, at once, never waited for; an interrupted build is built again; no index of a name
  * the store does not manage is dropped; and no build or drop holds back the reads and writes of the table or
- * collection, behind a transaction that holds it for long.
+ * collection, behind a transaction that holds it for long: a build or a drop there waits, building, or is put off
+ * until the transaction ends, as the store does it.
  *
- * A store's test gives its index members under each `ddl` ([queries]), and the fixtures only a store can make: a
- * long transaction that holds its table ([hold]), an index whose build was interrupted ([interrupt]), an index of its
- * operator's own ([operatorIndex]), the names of every index the table holds ([indexNames]) and an index's identity,
- * which a build gives anew ([identity]).
+ * A store's test gives its index members under each `ddl` ([queries]), and the fixtures only a store can make: a build
+ * held while it runs ([holdBuild]), a long transaction that holds its table ([holdWrites]), an index whose build was
+ * interrupted ([interrupt]), an index of its operator's own ([operatorIndex]), the names of every index the table
+ * holds ([indexNames]) and an index's identity, which a build gives anew ([identity]).
  */
 @WowSpi
 abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
@@ -54,12 +56,21 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     protected abstract fun queries(ddl: Ddl = Ddl.AUTO): SnapshotStoreQueries
 
     /**
-     * Opens a transaction that holds [type]'s table or collection as a long writer does, uncommitted, until the handle
-     * closes: a build waits for it to end, reads and other writes do not.
+     * Holds each index build that starts on [type]'s table or collection until the handle closes, as a long writer the
+     * build waits for does: the build is under way, answered as building, and reads and writes go by it.
      */
-    protected abstract fun hold(): AutoCloseable
+    protected abstract fun holdBuild(): AutoCloseable
 
-    /** Leaves the index [name] of [type], built, as an interrupted build leaves it: there, and not usable. */
+    /**
+     * Opens a transaction that holds [type]'s table or collection as a long writer does, uncommitted, until the handle
+     * closes: reads and other writes go by it, and a build or a drop waits for it to end, or is put off until then.
+     */
+    protected abstract fun holdWrites(): AutoCloseable
+
+    /**
+     * Leaves the index [name] of [type], built, as an interrupted build leaves it: there and not usable, or gone, where
+     * the store keeps nothing of a build that did not finish.
+     */
     protected abstract fun interrupt(name: String)
 
     /** Creates an index of the operator's own on [type]'s table or collection, under a name no store manages. */
@@ -70,6 +81,18 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
 
     /** The identity of the index [name], which a build gives anew: equal before and after means not built again. */
     protected abstract fun identity(name: String): Any
+
+    /**
+     * Where the store holds one index of one specification: replaces the index [name] of [type] by one exactly as it,
+     * under a name of the operator's own, and answers that name. Null, by default, for a store that holds several.
+     */
+    protected open fun sameSpecification(name: String): String? = null
+
+    /**
+     * The longest a read or a write may take behind a long transaction while a build or a drop meets it: the store's
+     * own bound on how long a step holds them back, with room for the read and the write themselves.
+     */
+    protected open val heldWritesBound: Duration = ANSWER_BOUND
 
     private suspend fun plan(vararg keys: String): QueryIndexPlan = indexPlan(INDEX to keys.toList())
 
@@ -180,7 +203,7 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     }
 
     @Test
-    fun `a build behind a long transaction should keep building, however long it waits`() {
+    fun `a held build should keep building, however long it is held`() {
         seeded()
         val plan = blocking { plan(STATUS) }
         val name = queries().inspectIndexes(type, plan).missing.single()
@@ -200,10 +223,31 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
         val plan = blocking { plan(STATUS) }
         val name = queries().manageIndexes(type, plan).created.single()
         interrupt(name)
-        queries(Ddl.VALIDATE).manageIndexes(type, plan).assert().isEqualTo(report(invalid = listOf(name)))
-        queries().manageIndexes(type, plan).assert().isEqualTo(report(created = listOf(name), invalid = listOf(name)))
+        // Invalid where the store keeps what an interrupted build left, missing where it keeps nothing of it.
+        val left = queries(Ddl.VALIDATE).manageIndexes(type, plan)
+        left.assert().isIn(report(invalid = listOf(name)), report(missing = listOf(name)))
+        queries().manageIndexes(type, plan)
+            .assert().isEqualTo(report(created = listOf(name), missing = left.missing, invalid = left.invalid))
         // Built again, and valid.
         queries().inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
+    }
+
+    @Test
+    fun `an index exactly as planned should be the planned one whatever its name, where a store holds one of each`() {
+        seeded()
+        val earlier = blocking { plan(STATUS) }
+        val name = queries().manageIndexes(type, earlier).created.single()
+        val twin = sameSpecification(name)
+        assumeTrue(twin != null, "The store holds several indexes of one specification.")
+        indexNames().assert().contains(twin).doesNotContain(name)
+        // It stands as the planned index: nothing is built, missing or unplanned.
+        queries().manageIndexes(type, earlier).assert().isEqualTo(QueryIndexReport.NONE)
+        queries().inspectIndexes(type, earlier).assert().isEqualTo(QueryIndexReport.NONE)
+        // Another plan's drop leaves it alone: its name is the operator's.
+        val later = blocking { plan(AMOUNT_PATH) }
+        queries().manageIndexes(type, later).unplanned.assert().isEmpty()
+        queries().dropUnplannedIndexes(type, later).assert().isEmpty()
+        indexNames().assert().contains(twin)
     }
 
     @Test
@@ -223,25 +267,20 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     fun `no build or drop should hold back the table's reads and writes behind a long transaction`() {
         seeded()
         val earlier = blocking { plan(STATUS) }
-        queries().manageIndexes(type, earlier)
+        val old = queries().manageIndexes(type, earlier).created.single()
         val later = blocking { plan(STATUS, AMOUNT_PATH) }
         val new = queries().inspectIndexes(type, later).missing.single()
-        // The build waits for the long transaction; a read and a write go by it.
-        withHeldBuild(later, new) {
-            readAndWrite("built")
-            queries().inspectIndexes(type, later).building.map { it.name }.assert().containsExactly(new)
+        // The build waits for the long transaction, or is put off until it ends: either way it is answered as
+        // building, and a read and a write go by it.
+        behindWrites("built", { queries().manageIndexes(type, later) }) { answer ->
+            val building = answer?.building ?: queries().inspectIndexes(type, later).building
+            building.any { it.name == new }
         }
-        // The drop waits for it too, in a call of its own, while a read and a write go by.
-        val holder = hold()
-        val dropping = runBlocking {
-            async(Dispatchers.IO) { queries().dropUnplannedIndexes(type, later) }.also {
-                delay(SETTLE)
-                readAndWrite("dropped")
-                it.isActive.assert().isTrue()
-                holder.close()
-            }.await()
-        }
-        dropping.assert().hasSize(1)
+        settled(later).assert().isEqualTo(report(unplanned = listOf(old)))
+        // The drop, in a call of its own, waits for it too, or gives up until it ends, while a read and a write go by.
+        val dropped = behindWrites("dropped", { queries().dropUnplannedIndexes(type, later) }) { true }
+        dropped.ifEmpty { queries().dropUnplannedIndexes(type, later) }.assert().containsExactly(old)
+        queries().inspectIndexes(type, later).assert().isEqualTo(QueryIndexReport.NONE)
     }
 
     private fun report(
@@ -261,9 +300,9 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
             TimeUnit.MILLISECONDS
         )
 
-    /** Reads [type]'s records and writes one, each within [ANSWER_BOUND]: neither waits behind a build or a drop. */
+    /** Reads [type]'s records and writes one within [heldWritesBound]: neither waits behind a build or a drop. */
     private fun readAndWrite(id: String) = blocking {
-        withTimeout(ANSWER_BOUND) {
+        withTimeout(heldWritesBound) {
             withContext(Dispatchers.IO) {
                 given(emptyList()).ids(MatchAllFilter).assert().isNotEmpty()
                 store(listOf(snapshot(id, """{"name":"$id","status":"NEW","amount":1}""")))
@@ -272,11 +311,45 @@ abstract class QueryIndexManagementSpec : SnapshotQueryFixtures() {
     }
 
     /**
-     * Runs a build of [plan] behind a long transaction ([hold]): [during] once [name] is building, then ends the
-     * transaction and answers what the build then left.
+     * Runs [call] behind a long transaction ([holdWrites]): a read and a write ([readAndWrite], [id]) go by once it
+     * waits, then, once [started] says of its answer (null while there is none) that the call met the transaction,
+     * the transaction ends; answers what the call answered.
+     */
+    private fun <T> behindWrites(id: String, call: suspend () -> T, started: (answer: T?) -> Boolean): T {
+        val holder = holdWrites()
+        return runBlocking {
+            val answer = async(Dispatchers.IO) { call() }
+            try {
+                delay(SETTLE)
+                readAndWrite(id)
+                withTimeout(ANSWER_BOUND) {
+                    while (!started(if (answer.isCompleted) answer.await() else null)) {
+                        delay(POLL)
+                    }
+                }
+            } finally {
+                holder.close()
+            }
+            answer.await()
+        }
+    }
+
+    /** What stands of [plan] once each of its builds ended, asked again until none is missing or building. */
+    private fun settled(plan: QueryIndexPlan): QueryIndexReport = blocking {
+        withTimeout(ANSWER_BOUND) {
+            while (queries().manageIndexes(type, plan).let { it.building.isNotEmpty() || it.missing != it.created }) {
+                delay(POLL)
+            }
+        }
+        queries().inspectIndexes(type, plan)
+    }
+
+    /**
+     * Runs a build of [plan] held while it runs ([holdBuild]): [during] once [name] is building, then lets the build
+     * go and answers what it then left.
      */
     private fun withHeldBuild(plan: QueryIndexPlan, name: String, during: () -> Unit): QueryIndexReport {
-        val holder = hold()
+        val holder = holdBuild()
         return runBlocking {
             val building = async(Dispatchers.IO) { queries().manageIndexes(type, plan) }
             try {

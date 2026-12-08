@@ -13,8 +13,6 @@
 
 package me.ahoo.wow.mongo.query
 
-import com.mongodb.client.MongoDatabase
-import com.mongodb.client.model.IndexOptions
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoEventLog
@@ -23,11 +21,9 @@ import me.ahoo.wow.mongo.snapshot.MongoSnapshotWrites
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
 import me.ahoo.wow.query.schema.QueryCardinality
-import me.ahoo.wow.query.store.QueryIndexReport
-import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.spi.access.AccessValues
 import org.bson.Document
-import org.slf4j.LoggerFactory
 
 /**
  * A planned query index of [aggregate] in [context]: its [name], unique within its [collection], and its [keys] in
@@ -61,32 +57,38 @@ data class MongoQueryIndex(
     fun partialFilter(): Document? = partial?.let(::Document)
 
     /** The `createIndexes` specification of the index, as `listIndexes` reports it. */
-    override fun toString(): String = "$collection.$name ${keyDocument().toJson()} " +
-        (partialFilter()?.let { "partialFilterExpression ${it.toJson()}" } ?: "sparse")
-}
+    override fun toString(): String = "$collection.$name ${definition()}"
 
-/** What [MongoSnapshotQueryStorage.manageIndexes] did: the indexes it created, and the ones it found missing or different. */
-@InternalWowApi
-data class MongoQueryIndexReport(
-    val created: List<String> = emptyList(),
-    val missing: List<String> = emptyList(),
-    val invalid: List<String> = emptyList(),
-) {
-    /**
-     * This report as the stores' port says it. MongoDB lists an index once its build has finished, and names no index
-     * after its definition yet (#8435): none is answered as building or unplanned.
-     */
-    fun toPort(): QueryIndexReport = QueryIndexReport(created, missing, invalid, emptyList(), emptyList())
+    /** Everything that decides what the index answers, as one canonical text: its keys, and its filter or sparse. */
+    fun definition(): String =
+        "${keyDocument().toJson()} " + (partialFilter()?.let { "partialFilterExpression ${it.toJson()}" } ?: "sparse")
+
+    internal companion object {
+        /** The index [declared] of a plan, named after its definition ([QueryIndexNames]): a managed index. */
+        fun managed(
+            context: String,
+            aggregate: String,
+            declared: String,
+            keys: List<String>,
+            collection: String = MongoSnapshotStore.collectionName(context, aggregate),
+            partial: Document? = MongoSnapshotStore.notDeleted(),
+            sparse: Boolean = false,
+        ): MongoQueryIndex {
+            val spec = MongoQueryIndex(context, aggregate, declared, keys, collection, partial, sparse)
+            val name = QueryIndexNames.managed(declared, "$collection ${spec.definition()}", declared)
+            return spec.copy(name = name)
+        }
+    }
 }
 
 /**
  * The query indexes of an aggregate type's snapshot collection:
  *
  * ```
- * owner_ix: {tenant_id: 1, owner_id: 1}, partialFilterExpression: {deleted: false}
- * space_ix: {tenant_id: 1, space_id: 1}, partialFilterExpression: {deleted: false}
- * <name>:   {tenant_id: 1, <key>: 1, ..., _id: 1}, partialFilterExpression: {deleted: false}   (each x-wow-index entry)
+ * <name>__wq_<fingerprint>: {tenant_id: 1, <key>: 1, ..., _id: 1}, partialFilterExpression: {deleted: false}
  * ```
+ *
+ * one for each x-wow-index entry.
  *
  * Every index leads with the tenant, which admission adds to every query, and is partial on the snapshots that are not
  * deleted, its default scope: a query whose filter holds `deleted: false` can use it. A key is the document path the
@@ -95,34 +97,30 @@ data class MongoQueryIndexReport(
  * `_id`), so a sort by its keys under the tenant's equality whose tie-breaker runs in the same direction is the index's
  * order, forward or backward, with no sort stage: every sort ends with the tie-breaker in the direction of its last
  * field ([me.ahoo.wow.query.backend.tieBreakerDirection]): a sort by the keys in one direction is read in index order.
- * An existing index of another shape is drift, as any other ([manage]).
  *
- * MongoDB names indexes per collection, so a declared index keeps its own name. The store creates the two scope
- * indexes with the collection; planning them here lets `validate` report them too.
+ * MongoDB names indexes per collection; a planned index's name is its declared one, then the fingerprint of its
+ * definition ([QueryIndexNames]): a changed definition is another index, built beside the one it replaces
+ * ([MongoQueryIndexManagement]). The two scope indexes (`owner_ix`, `space_ix`) are the snapshot store's: it creates
+ * them with the collection and checks them under `validate` ([MongoSnapshotStore.ensure]), and no plan holds them.
  */
 @InternalWowApi
 object MongoQueryIndexes {
-    private val log = LoggerFactory.getLogger(MongoQueryIndexes::class.java)
-
     /** The name of the partial multikey index over snapshots' declared-nulls marker (#7425). */
     const val ACCESS_NULL_INDEX = "access_null_marker"
 
-    /** The index names the store keeps for itself. */
-    private val RESERVED = setOf(MongoSnapshotDocuments.ID + "_", ACCESS_NULL_INDEX)
+    /** The declared names the store keeps for itself. */
+    private val RESERVED = setOf(ACCESS_NULL_INDEX)
 
     /** The paths of the built-in access attributes in a log stream, which a stream leaves out without a value. */
     private val BUILT_IN_ACCESS = listOf(AccessValues.OWNER, AccessValues.SPACE).map { "${MongoEventLog.ACCESS}.$it" }
 
     /**
-     * The indexes of the snapshot collection of [aggregate] in [context]: the two scope indexes, then those of
-     * [plan], keyed by its keys' document paths. Fails on a second multi-valued key (MongoDB cannot index parallel
-     * arrays) and on a name the collection already uses.
+     * The indexes of the snapshot collection of [aggregate] in [context], those of [plan], keyed by its keys'
+     * document paths. Fails on a second multi-valued key (MongoDB cannot index parallel arrays) and on a declared name
+     * another declaration or the store uses.
      */
     fun plan(context: String, aggregate: String, plan: QueryIndexPlan): List<MongoQueryIndex> {
-        val scope = MongoSnapshotStore.SCOPE_INDEXES.map { (name, field) ->
-            MongoQueryIndex(context, aggregate, name, listOf(MongoSnapshotDocuments.TENANT_ID, field))
-        }
-        val names = scope.map { it.name }.toMutableSet()
+        val names = mutableSetOf<String>()
         val declared = plan.indexes.map { index ->
             require(index.name !in RESERVED && names.add(index.name)) {
                 "Index [${index.name}] of $context.$aggregate reuses a name the collection already has."
@@ -137,9 +135,9 @@ object MongoQueryIndexes {
                 val physical = key.physicalField
                 MongoSnapshotDocuments.checked(physical.path)
             } + MongoSnapshotDocuments.tieBreakers
-            MongoQueryIndex(context, aggregate, index.name, paths.distinct())
+            MongoQueryIndex.managed(context, aggregate, index.name, paths.distinct())
         }
-        return scope + declared + markerOf(context, aggregate, plan)
+        return declared + markerOf(context, aggregate, plan)
     }
 
     /**
@@ -157,7 +155,7 @@ object MongoQueryIndexes {
             MongoSnapshotDocuments.tieBreakers
         val partial = MongoSnapshotStore.notDeleted()
             .append(MongoSnapshotWrites.ACCESS_NULL, Document("\$exists", true))
-        return listOf(MongoQueryIndex(context, aggregate, ACCESS_NULL_INDEX, keys, partial = partial))
+        return listOf(MongoQueryIndex.managed(context, aggregate, ACCESS_NULL_INDEX, keys, partial = partial))
     }
 
     /**
@@ -174,7 +172,7 @@ object MongoQueryIndexes {
      * the attribute itself, by no index of its own.
      */
     fun planLog(context: String, aggregate: String, plan: QueryIndexPlan): List<MongoQueryIndex> {
-        val collection = MongoNames.of(MongoEventLog.PREFIX, context, aggregate)
+        val collection = logCollection(context, aggregate)
         val streams = Document(MongoEventLog.VERSION, Document("\$exists", true))
         return plan.indexes.map { index ->
             require(index.keys.count { it.cardinality != QueryCardinality.SINGLE } <= 1) {
@@ -189,81 +187,24 @@ object MongoQueryIndexes {
             // bounds stay in the tenant, and a stream without the attribute adds no entry.
             paths.singleOrNull { it in BUILT_IN_ACCESS }?.let { path ->
                 val key = MongoEventLog.ACCESS_KEY + "." + path.substringAfter('.')
-                return@map MongoQueryIndex(context, aggregate, index.name, listOf(key), collection, null, sparse = true)
+                return@map MongoQueryIndex.managed(
+                    context,
+                    aggregate,
+                    index.name,
+                    listOf(key),
+                    collection,
+                    null,
+                    sparse = true,
+                )
             }
-            MongoQueryIndex(context, aggregate, index.name, paths.distinct(), collection, streams)
+            MongoQueryIndex.managed(context, aggregate, index.name, paths.distinct(), collection, streams)
         }
     }
 
-    /**
-     * Manages [indexes] as [mode] says, collection by collection; see [Ddl]. [ensure] makes sure of a
-     * collection before `auto` creates an index on it, as the snapshot store would, so the collection is never
-     * created without its format record. Without [create], only reports what stands, whatever [mode] allows.
-     */
-    internal fun manage(
-        database: MongoDatabase,
-        mode: Ddl,
-        indexes: List<MongoQueryIndex>,
-        create: Boolean = true,
-        ensure: (index: MongoQueryIndex) -> Unit,
-    ): MongoQueryIndexReport {
-        if (!mode.checks) return MongoQueryIndexReport()
-        val reports = indexes.groupBy { it.collection }.map { (collection, planned) ->
-            manage(database, mode.creates && create, collection, planned, ensure)
-        }
-        return MongoQueryIndexReport(
-            created = reports.flatMap { it.created },
-            missing = reports.flatMap { it.missing },
-            invalid = reports.flatMap { it.invalid },
-        )
-    }
-
-    private fun manage(
-        database: MongoDatabase,
-        creates: Boolean,
-        collection: String,
-        indexes: List<MongoQueryIndex>,
-        ensure: (index: MongoQueryIndex) -> Unit,
-    ): MongoQueryIndexReport {
-        val exists = database.listCollectionNames().into(ArrayList()).contains(collection)
-        val existing = if (exists) {
-            database.getCollection(collection).listIndexes().into(ArrayList()).associateBy { it.getString("name") }
-        } else {
-            emptyMap()
-        }
-        val missing = indexes.filter { it.name !in existing }
-        val invalid = indexes.filter { index -> existing[index.name]?.let { !index.matches(it) } == true }
-        if (!creates) {
-            // Validating reports every missing or invalid index at once: the host refuses the startup naming them.
-            return MongoQueryIndexReport(missing = missing.map { it.name }, invalid = invalid.map { it.name })
-        }
-        if (missing.isEmpty() && invalid.isEmpty()) return MongoQueryIndexReport()
-        ensure(indexes.first())
-        val snapshots = database.getCollection(collection)
-        invalid.forEach { snapshots.dropIndex(it.name) }
-        (invalid + missing).forEach { index ->
-            log.info("Creating the query index {}.", index)
-            // MongoDB builds an index without blocking the snapshot writes (hybrid builds, since 4.2).
-            val options = IndexOptions().name(index.name).sparse(index.sparse)
-            index.partialFilter()?.let(options::partialFilterExpression)
-            snapshots.createIndex(index.keyDocument(), options)
-        }
-        return MongoQueryIndexReport(
-            created = (invalid + missing).map { it.name },
-            missing = missing.map { it.name },
-            invalid = invalid.map { it.name },
-        )
-    }
-
-    /**
-     * Whether [existing], as `listIndexes` reports it, is this index: the same keys in order, the same partial filter,
-     * sparse alike.
-     */
-    private fun MongoQueryIndex.matches(existing: Document): Boolean {
-        val key = existing.get("key", Document::class.java) ?: return false
-        val directions = key.values.map { (it as? Number)?.toInt() }
-        return key.keys.toList() == keys && directions.all { it == 1 } &&
-            existing.get("partialFilterExpression", Document::class.java) == partialFilter() &&
-            existing.getBoolean("sparse", false) == sparse
-    }
+    /** The log collection of [aggregate] in [context]: the collection [planLog]'s indexes are on. */
+    fun logCollection(context: String, aggregate: String): String = MongoNames.of(
+        MongoEventLog.PREFIX,
+        context,
+        aggregate
+    )
 }

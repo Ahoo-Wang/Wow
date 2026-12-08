@@ -17,6 +17,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.query.index.QueryIndexDeclaration
 import me.ahoo.wow.query.index.QueryIndexPlan
+import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.spi.Ddl
 import org.bson.Document
 import org.junit.jupiter.api.Test
@@ -27,14 +28,18 @@ class MongoQueryIndexesTest {
     private fun plan(vararg declarations: QueryIndexDeclaration): List<MongoQueryIndex> =
         MongoQueryIndexes.plan("shop", "order", QueryIndexPlan.of(schema, declarations.toList()))
 
+    /** The index as `listIndexes` reports it, its fingerprint left out: `<stem>__wq_*`. */
+    private fun MongoQueryIndex.spec(): String {
+        QueryIndexNames.isManaged(name).assert().isTrue()
+        return toString().replace(Regex("__wq_[0-9a-f]{16}"), "__wq_*")
+    }
+
     @Test
-    fun `the scope indexes and each declared one lead with the tenant over the snapshots not deleted`() {
+    fun `each declared index leads with the tenant over the snapshots not deleted, the scope indexes left to the store`() {
         val indexes =
             plan(QueryIndexDeclaration("ix_order_state_name", listOf("state.name", "ownerId", "state.amount")))
-        indexes.map { it.toString() }.assert().containsExactly(
-            """wow_snapshot__shop__order.owner_ix {"tenant_id": 1, "owner_id": 1} partialFilterExpression {"deleted": false}""",
-            """wow_snapshot__shop__order.space_ix {"tenant_id": 1, "space_id": 1} partialFilterExpression {"deleted": false}""",
-            """wow_snapshot__shop__order.ix_order_state_name """ +
+        indexes.map { it.spec() }.assert().containsExactly(
+            """wow_snapshot__shop__order.ix_order_state_name__wq_* """ +
                 """{"tenant_id": 1, "state.name": 1, "owner_id": 1, "state.amount": 1, "_id": 1} """ +
                 """partialFilterExpression {"deleted": false}""",
         )
@@ -45,13 +50,29 @@ class MongoQueryIndexesTest {
     }
 
     @Test
+    fun `a name is its declared one and the fingerprint of its definition, the same for the same definition`() {
+        val name = plan(QueryIndexDeclaration("ix_name", listOf("state.name"))).single().name
+        plan(QueryIndexDeclaration("ix_name", listOf("state.name"))).single().name.assert().isEqualTo(name)
+        name.assert().startsWith("ix_name" + QueryIndexNames.MARK)
+        // Another key, another declared name, or another collection is another index.
+        plan(QueryIndexDeclaration("ix_name", listOf("state.status"))).single().name.assert().isNotEqualTo(name)
+        plan(QueryIndexDeclaration("ix_other", listOf("state.name"))).single().name.assert().isNotEqualTo(name)
+        MongoQueryIndexes.plan(
+            "shop",
+            "invoice",
+            QueryIndexPlan.of(schema, listOf(QueryIndexDeclaration("ix_name", listOf("state.name"))))
+        )
+            .single().name.assert().isNotEqualTo(name)
+    }
+
+    @Test
     fun `a type that declares access attributes indexes its snapshots' marker of declared nulls`() {
-        plan(QueryIndexDeclaration("access_region", listOf("access.region"))).last().toString().assert().isEqualTo(
-            """wow_snapshot__shop__order.access_null_marker {"tenant_id": 1, "accessNull": 1, "_id": 1} """ +
+        plan(QueryIndexDeclaration("access_region", listOf("access.region"))).last().spec().assert().isEqualTo(
+            """wow_snapshot__shop__order.access_null_marker__wq_* {"tenant_id": 1, "accessNull": 1, "_id": 1} """ +
                 """partialFilterExpression {"deleted": false, "accessNull": {"${'$'}exists": true}}""",
         )
         plan(QueryIndexDeclaration("ix_region", listOf("access.region"))).map { it.name }
-            .assert().doesNotContain(MongoQueryIndexes.ACCESS_NULL_INDEX)
+            .assert().noneMatch { it.startsWith(MongoQueryIndexes.ACCESS_NULL_INDEX) }
         assertThrownBy<IllegalArgumentException> {
             plan(QueryIndexDeclaration(MongoQueryIndexes.ACCESS_NULL_INDEX, listOf("state.name")))
         }
@@ -63,8 +84,8 @@ class MongoQueryIndexesTest {
             MongoQueryIndexes.planLog("shop", "order", QueryIndexPlan.of(schema, declarations.toList()))
         planLog(QueryIndexDeclaration("access_keywords", listOf("state.keywords"))).single().let { index ->
             index.collection.assert().isEqualTo("wow_log__shop__order")
-            index.toString().assert().isEqualTo(
-                """wow_log__shop__order.access_keywords {"tenant_id": 1, "state.keywords": 1} """ +
+            index.spec().assert().isEqualTo(
+                """wow_log__shop__order.access_keywords__wq_* {"tenant_id": 1, "state.keywords": 1} """ +
                     """partialFilterExpression {"version": {"${'$'}exists": true}}""",
             )
         }
@@ -80,8 +101,6 @@ class MongoQueryIndexesTest {
         refuses(QueryIndexDeclaration("ix", listOf("state.unknown")))
         refuses(QueryIndexDeclaration("ix", listOf("state.issuedAt")))
         refuses(QueryIndexDeclaration("ix", listOf("state.keywords", "state.scores")))
-        refuses(QueryIndexDeclaration("owner_ix", listOf("state.name")))
-        refuses(QueryIndexDeclaration("_id_", listOf("state.name")))
         refuses(QueryIndexDeclaration("ix", listOf("state.name")), QueryIndexDeclaration("ix", listOf("state.status")))
         assertThrownBy<IllegalArgumentException> { QueryIndexDeclaration("", listOf("state.name")) }
         assertThrownBy<IllegalArgumentException> { QueryIndexDeclaration("ix", emptyList()) }

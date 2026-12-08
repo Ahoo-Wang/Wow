@@ -52,6 +52,7 @@ import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.query.schema.QueryModelCompiler
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
+import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
@@ -75,6 +76,7 @@ import kotlin.time.Duration.Companion.seconds
 class MongoEventQueryIndexesTest {
     private val type = AggregateType("it_" + UUID.randomUUID().toString().replace("-", "").take(12), "order")
     private val database = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
+    private val admin = MongoLogFixture.client.getDatabase(ADMIN)
 
     private val manifest = Manifest(
         contexts = listOf(
@@ -125,7 +127,15 @@ class MongoEventQueryIndexesTest {
             QueryIndexDeclaration.BUILT_IN_ACCESS
         val indexes = MongoQueryIndexes.planLog(type.context, type.name, QueryIndexPlan.of(schema(), declarations))
         if (create) {
-            MongoQueryIndexes.manage(database, Ddl.AUTO, indexes) { log.createCollection(type.name) }
+            MongoQueryIndexManagement.manage(
+                database,
+                admin,
+                Ddl.AUTO,
+                collection().namespace.collectionName,
+                indexes
+            ) {
+                log.createCollection(type.name)
+            }
         }
         return log to indexes
     }
@@ -162,7 +172,7 @@ class MongoEventQueryIndexesTest {
             recording.sent.clear()
             val events = MongoQueries(store).events(StoreQueryOptions.DEFAULT)
             events.manageIndexes(type, plan).created.assert().isNotEmpty()
-            // As it then stands, through the port: nothing missing, nothing MongoDB names after its definition yet.
+            // As it then stands, through the port: nothing missing, building or unplanned, and nothing to drop.
             events.inspectIndexes(type, plan).assert().isEqualTo(QueryIndexReport.NONE)
             events.dropUnplannedIndexes(type, plan).assert().isEmpty()
             // Listed from the primary, built at majority, each build waited for without a call's bound.
@@ -176,35 +186,46 @@ class MongoEventQueryIndexesTest {
     }
 
     @Test
-    fun `the access indexes are created as ddl says, the built-ins' indexes of an earlier version replaced`(): Unit =
-        runBlocking {
-            val (log, indexes) = planned(create = false)
-            indexes.map { it.keys }.assert().containsExactly(
-                listOf("tenant_id", "access.region"),
-                listOf("tenant_id", "access.teams"),
-                listOf("access_key.owner"),
-                listOf("access_key.space"),
-            )
-            indexes.filter { it.sparse }.map { it.name }.assert().containsExactly("access_owner", "access_space")
-            // A collection an earlier version wrote keeps the owner's index of other keys under the same name; one of
-            // the space's key that is not sparse, and one of the region's keys without its partial filter, differ too.
-            val partial = Document("version", Document("\$exists", true))
-            val earlier = IndexOptions().name("access_owner").partialFilterExpression(partial)
-            collection().createIndex(Document("tenant_id", 1).append("access.owner", 1), earlier)
-            collection().createIndex(Document("access_key.space", 1), IndexOptions().name("access_space"))
-            val region = Document("tenant_id", 1).append("access.region", 1)
-            collection().createIndex(region, IndexOptions().name("access_region"))
-            val ensured = { _: MongoQueryIndex -> log.createCollection(type.name) }
-            val invalid = MongoQueryIndexReport(
-                missing = listOf("access_teams"),
-                invalid = listOf("access_region", "access_owner", "access_space"),
-            )
-            MongoQueryIndexes.manage(database, Ddl.VALIDATE, indexes, ensure = ensured).assert().isEqualTo(invalid)
-            MongoQueryIndexes.manage(database, Ddl.AUTO, indexes, ensure = ensured).created.assert()
-                .containsExactlyInAnyOrderElementsOf(indexes.map { it.name })
-            MongoQueryIndexes.manage(database, Ddl.VALIDATE, indexes, ensure = ensured)
-                .assert().isEqualTo(MongoQueryIndexReport())
-        }
+    fun `an earlier version's access indexes stay beside the managed ones, one of the same specification standing in`():
+        Unit = runBlocking {
+        val (log, indexes) = planned(create = false)
+        indexes.map { it.keys }.assert().containsExactly(
+            listOf("tenant_id", "access.region"),
+            listOf("tenant_id", "access.teams"),
+            listOf("access_key.owner"),
+            listOf("access_key.space"),
+        )
+        indexes.map { QueryIndexNames.isManaged(it.name) }.distinct().assert().containsExactly(true)
+        indexes.filter { it.sparse }.map { it.name.substringBefore(QueryIndexNames.MARK) }
+            .assert().containsExactly("access_owner", "access_space")
+        // A collection an earlier version wrote holds its indexes under the declared names: the owner's of other
+        // keys, the space's not sparse, the region's without its partial filter, and the teams' as planned.
+        val partial = Document("version", Document("\$exists", true))
+        log.createCollection(type.name)
+        val earlier = IndexOptions().name("access_owner").partialFilterExpression(partial)
+        collection().createIndex(Document("tenant_id", 1).append("access.owner", 1), earlier)
+        collection().createIndex(Document("access_key.space", 1), IndexOptions().name("access_space"))
+        collection().createIndex(
+            Document("tenant_id", 1).append("access.region", 1),
+            IndexOptions().name("access_region")
+        )
+        val teams = IndexOptions().name("access_teams").partialFilterExpression(partial)
+        collection().createIndex(Document("tenant_id", 1).append("access.teams", 1), teams)
+        val name = collection().namespace.collectionName
+        fun manage(ddl: Ddl) = MongoQueryIndexManagement.manage(database, admin, ddl, name, indexes)
+
+        // MongoDB refuses a second index of one specification: the teams' index stands as the planned one.
+        val built = indexes.filterNot { it.keys.contains("access.teams") }.map { it.name }
+        manage(
+            Ddl.VALIDATE
+        ).assert().isEqualTo(QueryIndexReport(emptyList(), built, emptyList(), emptyList(), emptyList()))
+        manage(Ddl.AUTO).created.assert().containsExactlyInAnyOrderElementsOf(built)
+        manage(Ddl.VALIDATE).assert().isEqualTo(QueryIndexReport.NONE)
+        // None of the earlier ones is managed: none is unplanned, and no drop removes one.
+        MongoQueryIndexManagement.dropUnplanned(database, admin, Ddl.AUTO, name, indexes).assert().isEmpty()
+        collection().listIndexes().map { it.getString("name") }.toList().assert()
+            .containsAll(listOf("access_owner", "access_space", "access_region", "access_teams") + built)
+    }
 
     @Test
     fun `the queries under a policy read the access indexes, a built-in's equality its tenant-scoped key`(): Unit =
@@ -214,7 +235,7 @@ class MongoEventQueryIndexesTest {
             fun plan(filter: FilterExpression, tenants: List<String>? = listOf("t3")): String =
                 collection().find(compiled(schema, filter, tenants)).limit(10).explain()
                     .get("queryPlanner", Document::class.java).get("winningPlan", Document::class.java).toJson()
-            fun uses(name: String) = "\"indexName\": \"$name\""
+            fun uses(stem: String) = "\"indexName\": \"$stem${QueryIndexNames.MARK}"
             val single = QueryField("access.region")
             val multiple = QueryField("access.teams")
             val owner = QueryField("access.owner")
@@ -267,7 +288,7 @@ class MongoEventQueryIndexesTest {
         Unit = runBlocking {
         planned()
         val schema = schema()
-        val keys = keysPerIndex()
+        val keys = keysPerIndex().mapKeys { (name, _) -> name.substringBefore(QueryIndexNames.MARK) }
         val stamped = (0 until ROWS).filter { it % UNSTAMPED != 0 }
         keys["access_owner"].assert().isEqualTo(stamped.count { it % NO_SCOPE != 0 })
         keys["access_space"].assert().isEqualTo(stamped.count { it % NO_SCOPE != 0 })

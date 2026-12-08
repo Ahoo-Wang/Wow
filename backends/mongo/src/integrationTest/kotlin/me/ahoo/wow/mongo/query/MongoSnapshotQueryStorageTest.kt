@@ -17,7 +17,6 @@ import com.mongodb.ReadPreference
 import com.mongodb.client.model.Accumulators
 import com.mongodb.client.model.Aggregates
 import com.mongodb.client.model.Filters
-import com.mongodb.client.model.IndexOptions
 import com.mongodb.client.model.Indexes
 import com.mongodb.client.model.Sorts
 import kotlinx.coroutines.flow.toList
@@ -72,6 +71,7 @@ import me.ahoo.wow.query.schema.QueryCapability
 import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
 import me.ahoo.wow.query.schema.QueryViolation
+import me.ahoo.wow.query.store.QueryIndexNames
 import me.ahoo.wow.query.store.QueryIndexReport
 import me.ahoo.wow.query.store.StoreQueryOptions
 import me.ahoo.wow.spi.Ddl
@@ -189,8 +189,12 @@ class MongoSnapshotQueryStorageTest {
         assertThrownBy<IllegalArgumentException> { storage(type).binding(AggregateType("elsewhere", "order")) }
         storage(type).collection(type.name)
             .assert().isEqualTo(MongoSnapshotStore.collectionName(type.context, type.name))
-        val elsewhere = MongoQueryIndexes.plan("elsewhere", "order", QueryIndexPlan.of(schema(type), emptyList()))
-        assertThrownBy<IllegalArgumentException> { storage(type).manageIndexes(elsewhere) }
+        val elsewhere = MongoQueryIndexes.plan(
+            "elsewhere",
+            "order",
+            QueryIndexPlan.of(schema(type), listOf(STATUS_INDEX))
+        )
+        assertThrownBy<IllegalArgumentException> { storage(type).manageIndexes("order", elsewhere) }
     }
 
     @Test
@@ -280,7 +284,7 @@ class MongoSnapshotQueryStorageTest {
             )
             store(type).claim(type, 1, SnapshotFill.SUBSCRIPTION, lower = false)
             database.getCollection(MongoSnapshotStore.collectionName(type.context, type.name)).drop()
-            storage(type).manageIndexes(indexes).assert().isEqualTo(MongoQueryIndexReport())
+            storage(type).manageIndexes(type.name, indexes).assert().isEqualTo(QueryIndexReport.NONE)
             database.listCollectionNames().toList().assert()
                 .doesNotContain(MongoSnapshotStore.collectionName(type.context, type.name))
             store(type).table(type)!!.removed.assert().isTrue()
@@ -306,7 +310,7 @@ class MongoSnapshotQueryStorageTest {
             storeDdl = Ddl.NONE,
         )
         // Not skipped: the declared index is made (and the owner index with the collection's own, as ever).
-        none.manageIndexes(indexes).created.assert().contains(STATUS_INDEX.name)
+        none.manageIndexes(type.name, indexes).created.assert().containsExactlyElementsOf(indexes.map { it.name })
     }
 
     @Test
@@ -315,29 +319,46 @@ class MongoSnapshotQueryStorageTest {
         val schema = schema(type)
         val indexes = MongoQueryIndexes.plan(type.context, type.name, QueryIndexPlan.of(schema, listOf(STATUS_INDEX)))
         val names = indexes.map { it.name }
-        storage(type, MongoQueryOptions(Ddl.NONE)).manageIndexes(indexes).assert().isEqualTo(MongoQueryIndexReport())
+        fun report(
+            created: List<String> = emptyList(),
+            missing: List<String> = emptyList(),
+            unplanned: List<String> = emptyList()
+        ) =
+            QueryIndexReport(created, missing, emptyList(), emptyList(), unplanned)
+        storage(
+            type,
+            MongoQueryOptions(Ddl.NONE)
+        ).manageIndexes(type.name, indexes).assert().isEqualTo(QueryIndexReport.NONE)
         // Before the aggregate's first snapshot the collection does not exist: every index is missing.
-        storage(type, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(indexes)
-            .assert().isEqualTo(MongoQueryIndexReport(missing = names))
-        storage(type).manageIndexes(indexes).assert().isEqualTo(MongoQueryIndexReport(created = names, missing = names))
+        storage(type, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(type.name, indexes)
+            .assert().isEqualTo(report(missing = names))
+        storage(type).manageIndexes(type.name, indexes).assert().isEqualTo(report(created = names, missing = names))
         // auto made sure of the collection as the store does, so the store opens it.
         store(type).save(QueryFixtures.snapshot(type, "a", """{"status":"NEW"}""")).assert().isTrue()
-        storage(type).manageIndexes(indexes).assert().isEqualTo(MongoQueryIndexReport())
-        storage(type, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(indexes)
-            .assert().isEqualTo(MongoQueryIndexReport())
+        storage(type).manageIndexes(type.name, indexes).assert().isEqualTo(QueryIndexReport.NONE)
+        storage(type, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(type.name, indexes)
+            .assert().isEqualTo(QueryIndexReport.NONE)
 
-        // An index of the same name and another definition is reported, and rebuilt by auto.
+        // A changed definition is another index, built beside the one it replaces, which stays until it is dropped.
+        val changed = MongoQueryIndexes.plan(
+            type.context,
+            type.name,
+            QueryIndexPlan.of(schema, listOf(QueryIndexDeclaration(STATUS_INDEX.name, listOf("state.status")))),
+        )
+        val changedNames = changed.map { it.name }
+        changedNames.assert().doesNotContainAnyElementsOf(names)
+        storage(type).manageIndexes(type.name, changed)
+            .assert().isEqualTo(report(created = changedNames, missing = changedNames, unplanned = names))
+        storage(type).inspectIndexes(type.name, changed).assert().isEqualTo(report(unplanned = names))
+        storage(type, MongoQueryOptions(Ddl.VALIDATE)).dropUnplannedIndexes(type.name, changed).assert().isEmpty()
+        storage(type).dropUnplannedIndexes(type.name, changed).assert().isEqualTo(names)
+        storage(type).inspectIndexes(type.name, changed).assert().isEqualTo(QueryIndexReport.NONE)
         val collection = database.getCollection(storage(type).collection(type.name))
-        collection.dropIndex(STATUS_INDEX.name)
-        collection.createIndex(Indexes.ascending("tenant_id", "state.status"), IndexOptions().name(STATUS_INDEX.name))
-        storage(type, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(indexes)
-            .assert().isEqualTo(MongoQueryIndexReport(invalid = listOf(STATUS_INDEX.name)))
-        storage(type).manageIndexes(indexes)
-            .assert().isEqualTo(
-                MongoQueryIndexReport(created = listOf(STATUS_INDEX.name), invalid = listOf(STATUS_INDEX.name))
-            )
-        storage(type, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(indexes)
-            .assert().isEqualTo(MongoQueryIndexReport())
+        collection.listIndexes().map { it.getString("name") }.toList().assert()
+            .doesNotContainAnyElementsOf(names).containsAll(changedNames)
+        storage(type).manageIndexes(type.name, indexes)
+            .assert().isEqualTo(report(created = names, missing = names, unplanned = changedNames))
+        storage(type).dropUnplannedIndexes(type.name, indexes).assert().isEqualTo(changedNames)
         // Through the stores' port: what stands, nothing to drop, and nothing answered under none.
         val mongo = MongoStore(
             StoreConfig.of("main", MongoStoreProvider.TYPE),
@@ -355,8 +376,8 @@ class MongoSnapshotQueryStorageTest {
         val fresh = newType()
         store(fresh).createCollection(fresh.name)
         val planned = MongoQueryIndexes.plan(fresh.context, fresh.name, QueryIndexPlan.of(schema, emptyList()))
-        storage(fresh, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(planned)
-            .assert().isEqualTo(MongoQueryIndexReport())
+        storage(fresh, MongoQueryOptions(Ddl.VALIDATE)).manageIndexes(fresh.name, planned)
+            .assert().isEqualTo(QueryIndexReport.NONE)
     }
 
     @Test
@@ -375,7 +396,7 @@ class MongoSnapshotQueryStorageTest {
         plan(scoped(OwnerIdFilter("owner-7"))).assert().contains("\"indexName\": \"owner_ix\"")
         plan(scoped(SpaceIdFilter("space-7"))).assert().contains("\"indexName\": \"space_ix\"")
         plan(scoped(EqualFilter(STATUS, "S7"), GreaterThanFilter(AMOUNT, 100))).assert()
-            .contains("\"indexName\": \"${STATUS_INDEX.name}\"")
+            .contains("\"indexName\": \"${STATUS_INDEX.name}${QueryIndexNames.MARK}")
         // countDocuments with a limit runs as this pipeline.
         val counted = collection.aggregate(
             listOf(
@@ -384,7 +405,7 @@ class MongoSnapshotQueryStorageTest {
                 Aggregates.group(null, Accumulators.sum("n", 1)),
             ),
         ).explain().toJson()
-        counted.assert().contains("\"indexName\": \"${STATUS_INDEX.name}\"")
+        counted.assert().contains("\"indexName\": \"${STATUS_INDEX.name}${QueryIndexNames.MARK}")
     }
 
     @Test
@@ -398,8 +419,8 @@ class MongoSnapshotQueryStorageTest {
             return collection.find(MongoMatchCompiler.compile(admitted.query.filter, admitted)).limit(10).explain()
                 .winningPlan()
         }
-        val dept = "\"indexName\": \"${DEPT_INDEX.name}\""
-        val region = "\"indexName\": \"${REGION_INDEX.name}\""
+        val dept = "\"indexName\": \"${DEPT_INDEX.name}${QueryIndexNames.MARK}"
+        val region = "\"indexName\": \"${REGION_INDEX.name}${QueryIndexNames.MARK}"
 
         plan(EqualFilter(DEPT, "D7")).assert().contains(dept)
         plan(InFilter(DEPT, listOf("D7", "D8"))).assert().contains(dept)
@@ -480,6 +501,7 @@ class MongoSnapshotQueryStorageTest {
             }
             MongoSnapshotQueryStorage(MongoLogFixture.client, MongoLogFixture.DATABASE, type.context)
                 .manageIndexes(
+                    type.name,
                     MongoQueryIndexes.plan(
                         type.context,
                         type.name,

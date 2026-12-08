@@ -69,29 +69,33 @@ private class MongoEventQueries(private val store: MongoStore, options: StoreQue
     }
 
     override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        manage(type, plan, create = true)
+        MongoQueryIndexManagement.manage(builds, admin, indexDdl, collection(type), planOf(type, plan)) {
+            logOf(type)?.createCollection(type.name)
+        }
 
     override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
-        manage(type, plan, create = false)
+        MongoQueryIndexManagement.manage(builds, admin, indexDdl, collection(type), planOf(type, plan), create = false)
 
-    // No index of a log collection is managed under a name of its own yet (#8435): none is unplanned, none dropped.
-    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> = emptyList()
+    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> =
+        MongoQueryIndexManagement.dropUnplanned(builds, admin, indexDdl, collection(type), planOf(type, plan))
 
-    private fun manage(type: AggregateType, plan: QueryIndexPlan, create: Boolean): QueryIndexReport {
-        if (!indexDdl.checks) return QueryIndexReport.NONE
-        // The database as the stores write it, primary and majority, without a call's bound: a build over a large log
-        // collection outlasts any, and is waited for as long as it takes, as the snapshot queries' are.
-        val database = MongoDatabases.of(store.client, store.database, store.operationTimeout)
-            .withTimeout(0, TimeUnit.MILLISECONDS)
-        val indexes = MongoQueryIndexes.planLog(type.context, type.name, plan)
-        return MongoQueryIndexes.manage(
-            database,
-            indexDdl,
-            indexes,
-            create
-        ) { logOf(type)?.createCollection(type.name) }
-            .toPort()
-    }
+    /**
+     * The database as the stores write it, primary and majority, without a call's bound: a build over a large log
+     * collection outlasts any, and is waited for as long as it takes, as the snapshot queries' are.
+     */
+    private val builds get() = MongoDatabases.of(store.client, store.database, store.operationTimeout)
+        .withTimeout(0, TimeUnit.MILLISECONDS)
+
+    /** The `admin` database, whose `$currentOp` shows a build's progress and whose `killOp` ends a waiting one. */
+    private val admin get() = store.client.getDatabase(ADMIN)
+
+    private fun collection(type: AggregateType) = MongoQueryIndexes.logCollection(type.context, type.name)
+
+    private fun planOf(type: AggregateType, plan: QueryIndexPlan) = MongoQueryIndexes.planLog(
+        type.context,
+        type.name,
+        plan
+    )
 
     private fun logOf(type: AggregateType): MongoEventLog? = store.openedLog(type.context) as? MongoEventLog
 }
@@ -117,19 +121,15 @@ private class MongoSnapshotQueries(private val store: MongoStore, options: Store
 
     override val managesIndexes: Boolean get() = true
 
-    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
-        // The scope indexes come first, then the declared ones; auto makes sure of the collection.
-        val indexes = MongoQueryIndexes.plan(type.context, type.name, plan)
-        if (!queryOptions.indexDdl.checks) return QueryIndexReport.NONE
-        return storage(type.context).manageIndexes(indexes).toPort()
-    }
+    override fun manageIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+        storage(type.context).manageIndexes(type.name, MongoQueryIndexes.plan(type.context, type.name, plan))
 
-    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport {
-        val indexes = MongoQueryIndexes.plan(type.context, type.name, plan)
-        if (!queryOptions.indexDdl.checks) return QueryIndexReport.NONE
-        return storage(type.context).inspectIndexes(indexes).toPort()
-    }
+    override fun inspectIndexes(type: AggregateType, plan: QueryIndexPlan): QueryIndexReport =
+        storage(type.context).inspectIndexes(type.name, MongoQueryIndexes.plan(type.context, type.name, plan))
 
-    // No index of a snapshot collection is managed under a name of its own yet (#8435): none is unplanned, none dropped.
-    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> = emptyList()
+    override fun dropUnplannedIndexes(type: AggregateType, plan: QueryIndexPlan): List<String> =
+        storage(type.context).dropUnplannedIndexes(type.name, MongoQueryIndexes.plan(type.context, type.name, plan))
 }
+
+/** The database whose `$currentOp` and `killOp` index management reads and runs. */
+internal const val ADMIN = "admin"
