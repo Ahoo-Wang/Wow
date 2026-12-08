@@ -121,7 +121,7 @@ test('every metadata version a home holds loses its record, and nothing else', (
   );
 });
 
-/** Each job of each workflow that sets up Gradle: its file, name, whether it only reads the cache, and its text. */
+/** Each job of each workflow that sets up Gradle: its file, name, whether it saves no cache (read-only or disabled), and its text. */
 function gradleJobs() {
   const dir = join(ROOT, '.github/workflows');
   return readdirSync(dir)
@@ -140,7 +140,7 @@ function gradleJobs() {
         return {
           file,
           name: lines[start].trim().slice(0, -1),
-          readOnly: /cache-read-only:\s*true\b/.test(text),
+          readOnly: /cache-(?:read-only|disabled):\s*true\b/.test(text),
           text,
         };
       });

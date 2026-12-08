@@ -463,7 +463,9 @@ const jobs = Object.fromEntries(
     ...deploy
       .slice(deploy.indexOf('\njobs:\n'))
       .matchAll(/^ {2}([\w-]+):\n((?:(?: {4}.*)?\n)+)/gm),
-  ].map(([, name, body]) => {
+  ].map(([, name, text]) => {
+    // Comments are not what a job does.
+    const body = text.replace(/^ *#.*\n/gm, '');
     const needs = /^ {4}needs: (?:\[(.*)\]|(\S+))$/m.exec(body);
     return [
       name,
@@ -488,7 +490,22 @@ function upstream(name, seen = new Set()) {
 }
 /** A step that installs from the npm registry or runs Node.js tooling that may. */
 const NPM =
-  /pnpm\/action-setup|actions\/setup-node|\b(?:npm|pnpm|npx|yarn|corepack)\b|package-check\.mjs/;
+  /pnpm\/action-setup|actions\/setup-node|\b(?:npm|pnpm|npx|yarn|corepack)\b|package-check\.mjs|(?:^|\s)node\s/m;
+/** The jobs that hold a publishing secret or npm's OIDC identity. */
+const holders = Object.keys(jobs).filter(name =>
+  /secrets\.|id-token: write/.test(jobs[name].body),
+);
+/** The commands of a job's `run:` steps, one per line. */
+function commands(body) {
+  return [
+    ...body.matchAll(/^ {8}run: (?:\|\n((?: {10}.*\n|\n)+)|(.*)\n)/gm),
+  ].flatMap(([, block, line]) =>
+    (block ?? line)
+      .split('\n')
+      .map(command => command.trim())
+      .filter(Boolean),
+  );
+}
 
 test('the job that signs installs nothing from npm, before or while it signs', () => {
   const signing = Object.entries(jobs).filter(([, { body }]) =>
@@ -511,11 +528,86 @@ test('the job that signs installs nothing from npm, before or while it signs', (
   for (const step of steps.slice(sign + 1)) assert.doesNotMatch(step, NPM);
 });
 
-test('a job that holds a secret or an OIDC identity never runs the consumer install', () => {
-  for (const [name, { body }] of Object.entries(jobs)) {
-    if (!/secrets\.|id-token: write/.test(body)) continue;
-    assert.doesNotMatch(body, /package-check\.mjs/, name);
-    assert.doesNotMatch(body, /pnpm install|npm ci\b/, name);
+test("a job that holds a secret or an OIDC identity runs no npm tooling but npm-deploy's pinned npm", () => {
+  assert.deepEqual(holders.sort(), [
+    'central-deploy',
+    'github-deploy',
+    'npm-deploy',
+    'preflight',
+  ]);
+  for (const name of holders) {
+    const { body } = jobs[name];
+    assert.deepEqual(
+      commands(body).filter(command =>
+        /(?:^|[\s;&|(])(?:npm|npx|pnpm|yarn|corepack)(?=\s|$)|package-check\.mjs/.test(
+          command,
+        ),
+      ),
+      name === 'npm-deploy' ? ['npm install --global "npm@$NPM_VERSION"'] : [],
+      name,
+    );
+    assert.doesNotMatch(body, /pnpm\/action-setup/, name);
+    if (name !== 'npm-deploy')
+      assert.doesNotMatch(body, /actions\/setup-node/, name);
+  }
+  assert.match(jobs['npm-deploy'].body, /^ {6}NPM_VERSION: \d+\.\d+\.\d+$/m);
+});
+
+test('the jobs that hold a secret, and the job that packs, restore no cache', () => {
+  // Any job of the release that runs unpinned code can write an entry into
+  // the tag's cache scope with the run's own token; a restored Gradle home,
+  // build cache or pnpm store would then run beside a secret, or reach what
+  // is packed.
+  for (const name of [...holders, 'npm-pack']) {
+    const { body, steps } = jobs[name];
+    assert.doesNotMatch(body, /actions\/cache@/, name);
+    for (const step of steps) {
+      if (/actions\/setup-node@/.test(step))
+        assert.doesNotMatch(step, /^ {10}cache:/m, `${name}: setup-node`);
+      if (/setup-gradle@/.test(step))
+        assert.match(
+          step,
+          /^ {10}cache-disabled: true$/m,
+          `${name}: setup-gradle`,
+        );
+    }
+  }
+});
+
+test('every artifact is downloaded by the ID its upload gave, from a job it needs', () => {
+  const downloads = Object.entries(jobs).flatMap(([name, { steps, needs }]) =>
+    steps
+      .filter(step => /actions\/download-artifact@/.test(step))
+      .map(step => ({ name, needs, step })),
+  );
+  assert.deepEqual(
+    downloads.map(({ name }) => name),
+    ['npm-check', 'github-deploy', 'central-deploy', 'npm-deploy'],
+  );
+  for (const { name, needs, step } of downloads) {
+    // A name or a pattern finds whatever a later upload put there.
+    assert.doesNotMatch(step, /^ {10}(?:name|pattern):/m, name);
+    const by =
+      /^ {10}artifact-ids: \$\{\{ needs\.([\w-]+)\.outputs\.artifact-id \}\}$/m.exec(
+        step,
+      );
+    assert.ok(by, `${name} does not download by artifact ID`);
+    const [, from] = by;
+    assert.ok(needs.includes(from), `${name} does not need ${from}`);
+    // The ID is the output of the step in that job that uploaded it.
+    const output =
+      /^ {6}artifact-id: \$\{\{ steps\.([\w-]+)\.outputs\.artifact-id \}\}$/m.exec(
+        jobs[from].body,
+      );
+    assert.ok(output, `${from} has no artifact-id output`);
+    assert.ok(
+      jobs[from].steps.some(
+        upload =>
+          new RegExp(`^ {8}id: ${output[1]}$`, 'm').test(upload) &&
+          /actions\/upload-artifact@/.test(upload),
+      ),
+      `${from}: step ${output[1]} does not upload`,
+    );
   }
 });
 

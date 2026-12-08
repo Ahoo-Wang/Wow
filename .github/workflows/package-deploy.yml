@@ -128,7 +128,7 @@ jobs:
   # output no later job can change, which npm-check and npm-deploy check their
   # copies against. Then the checks that install nothing (the manifests and
   # publint) and the publish dry run. Everything it runs is pinned by the
-  # lockfile (--frozen-lockfile), and it holds no secret.
+  # lockfile (--frozen-lockfile, no restored cache), and it holds no secret.
   npm-pack:
     needs: admission
     runs-on: ubuntu-latest
@@ -149,11 +149,13 @@ jobs:
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
+      # No pnpm store cache: one restored from this tag's scope could have been
+      # written by unpinned code; the store is filled from the registry,
+      # checked against the lockfile's integrity.
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.23.0
-          cache: pnpm
 
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
@@ -198,10 +200,12 @@ jobs:
   # time; then imports and requires every entry, resolves the style sheets,
   # runs the bins and type-checks consumers (package-check.mjs --only
   # consumer). The install runs the install scripts of every dependency, as a
-  # user's does, so that code runs here alone: no secret, nothing uploaded,
-  # and a copy of the tarballs checked against npm-pack's SHA-256 before the
-  # install. The later jobs download npm-pack's and preflight's artifacts by
-  # ID, which nothing uploaded from here can replace.
+  # user's does, so that code runs in a job with no secret that uploads
+  # nothing, on a copy of the tarballs checked against npm-pack's SHA-256
+  # before the install. What it could still reach with the run's own token is
+  # closed off where it is read: the later jobs download npm-pack's and
+  # preflight's artifacts by ID, which nothing uploaded from here can replace,
+  # and the jobs that hold a secret, and npm-pack, restore no cache.
   npm-check:
     needs: npm-pack
     runs-on: ubuntu-latest
@@ -230,15 +234,16 @@ jobs:
           NPM_TARBALL_SHA256: ${{ needs.npm-pack.outputs.sha256 }}
         run: node .github/scripts/package-check.mjs --tarballs "$RUNNER_TEMP/npm-tarballs" --only consumer
 
-  # Builds, signs and checks what the Maven deploy jobs publish. It installs
-  # nothing from npm and runs no Node.js: the signing key is in no job that
-  # runs code the repository does not pin. It runs no tests: admission's full
+  # Builds, signs and checks what the Maven deploy jobs publish. It runs no
+  # Node.js, installs nothing from npm and restores no cache, so no code a
+  # release resolves from the npm registry, or writes into a cache, runs
+  # beside the signing key. It runs no tests: admission's full
   # ci.yml run on this very commit is the release's test gate (`:check
   # :integrationTest` over its shards, on JDK 25 and 21). Run here again, on
   # one runner, the container-backed tests overloaded it (10.0.0-beta.13's run
   # 44970598998 lost its runner after 70 minutes). publicationCheck takes
   # about 1.5 minutes in ci.yml with the build cache; the timeout leaves room
-  # for a build without it.
+  # for this build without it.
   preflight:
     needs: admission
     runs-on: ubuntu-latest
@@ -260,10 +265,14 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      # No cache: an entry in this tag's scope can be written by any job of
+      # the release that runs unpinned code (npm-check, or the package job of
+      # the ci.yml run admission dispatches on the tag), and a restored Gradle
+      # home or build cache would run in this job, beside its secrets.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: true
+          cache-disabled: true
 
       # Builds and signs every publication the deploy jobs upload, publishes
       # them into a scratch repository and checks them: jars, sources,
@@ -312,10 +321,14 @@ jobs:
           server-id: github
           settings-path: ${{ github.workspace }}
 
+      # No cache: an entry in this tag's scope can be written by any job of
+      # the release that runs unpinned code (npm-check, or the package job of
+      # the ci.yml run admission dispatches on the tag), and a restored Gradle
+      # home or build cache would run in this job, beside its secrets.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: true
+          cache-disabled: true
 
       # By ID: the files preflight uploaded, which no later upload replaces.
       - name: Download release artifacts
@@ -354,10 +367,14 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      # No cache: an entry in this tag's scope can be written by any job of
+      # the release that runs unpinned code (npm-check, or the package job of
+      # the ci.yml run admission dispatches on the tag), and a restored Gradle
+      # home or build cache would run in this job, beside its secrets.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: true
+          cache-disabled: true
 
       # By ID: the files preflight uploaded, which no later upload replaces.
       - name: Download release artifacts
