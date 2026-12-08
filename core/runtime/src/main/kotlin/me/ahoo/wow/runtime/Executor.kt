@@ -28,6 +28,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.BatchOutcome
 import me.ahoo.wow.kernel.CachedState
 import me.ahoo.wow.kernel.CommandOutcome
+import me.ahoo.wow.kernel.DecideBound
 import me.ahoo.wow.kernel.DecideSlot
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.QueuedCommand
@@ -133,7 +134,7 @@ class Executor(
      * every tenth of the shortest bound ([me.ahoo.wow.kernel.AttemptWatch.periodOf]).
      */
     fun sweep(now: Long = System.nanoTime()) {
-        DecideSlot.sweep(lanes.values, now)
+        lanes.values.forEach { it.made?.sweep(now) }
     }
 
     /** Runs [command] through the kernel in its aggregate's lane; [wait] is passed on to [Kernel.execute]. */
@@ -317,7 +318,7 @@ class Executor(
         }
         var busy = false
         val lane = lanes.compute(ref) { _, lane ->
-            val current = lane ?: Lane(decideTimeout(ref.type))
+            val current = lane ?: Lane(ref.type, decideTimeout)
             if (current.commands >= laneCapacity) {
                 busy = true
             } else {
@@ -358,9 +359,18 @@ class Executor(
      * [commands] changes only inside [ConcurrentHashMap.compute]; [queue] and [leading] only under the lane's monitor.
      * The lane has a leader while its queue is not empty, and its queue never holds an abandoned command: one is
      * abandoned only once a batch took it ([abandon]), and the batch never puts it back ([lead]). Its leader's decision
-     * runs in it, bounded by [timeout] ([DecideSlot]).
+     * that is not pure runs in its [slot], made on the first such decision with the bound of the lane's [type]: a lane of
+     * pure commands makes none.
      */
-    private class Lane(timeout: Duration) : DecideSlot(timeout) {
+    private class Lane(private val type: AggregateType, private val decideTimeout: (AggregateType) -> Duration) :
+        DecideBound {
+        /** The slot made, null until a decision that is not pure asks for it; written by the leader, read by the watch. */
+        @Volatile
+        var made: DecideSlot? = null
+            private set
+
+        override fun slot(): DecideSlot = made ?: DecideSlot(decideTimeout(type)).also { made = it }
+
         var commands = 0
         val queue = ArrayDeque<Queued>()
         var leading = false

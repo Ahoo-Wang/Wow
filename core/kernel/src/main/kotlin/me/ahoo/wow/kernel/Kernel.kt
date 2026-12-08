@@ -196,8 +196,9 @@ class Kernel(
      * it was given may never commit; it must not throw.
      *
      * [bound], the executor's lane of the aggregate, bounds each decision of a command that is not pure: its decide
-     * function and after hooks run in it ([AttemptWatch.watched]), and once the lane's watch ends them for running past
-     * [DecideSlot.timeout], the command fails with [DecideTimeoutException] having appended nothing (#8484). The append,
+     * function and after hooks run in the lane's slot ([DecideBound.slot], [AttemptWatch.watched]), and once the lane's
+     * watch ends them for running past [DecideSlot.timeout], the command fails with [DecideTimeoutException] having
+     * appended nothing (#8484). The append,
      * the after-append actions and the compensations run past it: never cut, so a command is never answered timed out
      * once it committed. A pure command's decision, which does no I/O and no cancellation could end, is not bounded.
      */
@@ -205,7 +206,7 @@ class Kernel(
         model: AggregateModel<S>,
         admitted: Command<*>,
         wait: WaitContext? = null,
-        bound: DecideSlot? = null,
+        bound: DecideBound? = null,
         appending: ((EventStreamRecord, CachedState) -> Unit)? = null,
     ): CommandOutcome {
         requireExecutable(model, admitted)
@@ -233,7 +234,7 @@ class Kernel(
         wait: WaitContext?,
         appending: ((EventStreamRecord, CachedState) -> Unit)?,
         executing: Observation,
-        bound: DecideSlot?,
+        bound: DecideBound?,
     ): CommandOutcome {
         var committed: CommandOutcome.Committed? = null
         return try {
@@ -284,7 +285,7 @@ class Kernel(
     suspend fun <S : Any> executeBatch(
         model: AggregateModel<S>,
         queued: List<QueuedCommand>,
-        bound: DecideSlot? = null,
+        bound: DecideBound? = null,
         appending: ((EventStreamRecord, CachedState) -> Unit)? = null,
     ): List<BatchOutcome> {
         require(queued.isNotEmpty()) { "A batch holds at least one command." }
@@ -332,7 +333,7 @@ class Kernel(
         entry: QueuedCommand,
         appending: ((EventStreamRecord, CachedState) -> Unit)?,
         executing: Observation,
-        bound: DecideSlot?,
+        bound: DecideBound?,
     ): BatchOutcome = try {
         BatchOutcome.Done(executeObserved(model, entry.command, entry.wait, appending, executing, bound))
     } catch (cancelled: CancellationException) {
@@ -349,7 +350,7 @@ class Kernel(
         admitted: Command<*>,
         wait: WaitContext?,
         appending: ((EventStreamRecord, CachedState) -> Unit)?,
-        bound: DecideSlot?,
+        bound: DecideBound?,
     ): CommandOutcome {
         val command = admitted.narrowedTo(model)
         val decider = model.decider(command.body.javaClass)
@@ -358,8 +359,8 @@ class Kernel(
         val lease = currentCoroutineContext()[ExecutionLease]
         val requests = checks.of(model, decider, command, commandType, lease)
         command.schedule?.let { schedule -> slots.awaitSlot(command, schedule.due, requests)?.let { return it } }
-        // A pure decision does no I/O, and nothing would end it: it is not bounded.
-        val bounding = bound?.takeIf { it.bounded && !requests.pure }
+        // A pure decision does no I/O, and nothing would end it: it is not bounded, and asks for no slot.
+        val bounding = if (requests.pure) null else bound?.slot()?.takeIf { it.bounded }
         return runAdmitted(model, decider, command, commandType, requests, wait, appending, bounding)
     }
 

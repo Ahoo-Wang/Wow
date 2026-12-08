@@ -249,10 +249,18 @@ open class DecideSlot(val timeout: Duration) : AttemptSlot() {
     /** [timeout] in nanoseconds, as a sweep compares it; one no decision reaches when there is none. */
     private val timeoutNanos: Long = if (bounded) timeout.inWholeNanoseconds else Long.MAX_VALUE
 
-    companion object {
-        /** Times out each decision of [slots] that has run its own [timeout] or longer by [now] ([System.nanoTime]). */
-        fun sweep(slots: Collection<DecideSlot>, now: Long) {
-            slots.forEach { slot -> slot.overdue(now, slot.timeoutNanos)?.cancel(TimedOutAttempt()) }
-        }
+    /** Times out the decision running here if it has run its own [timeout] or longer by [now] ([System.nanoTime]). */
+    fun sweep(now: Long) {
+        overdue(now, timeoutNanos)?.cancel(TimedOutAttempt())
     }
+}
+
+/**
+ * Where a command's decision is bounded: an executor's lane, which gives its [DecideSlot] when a decision that is not
+ * pure asks for it ([slot]), so a lane whose commands are all pure records nothing and allocates nothing for it.
+ */
+@InternalWowApi
+fun interface DecideBound {
+    /** The slot the decision runs in, made on its first use; null when the lane bounds none. */
+    fun slot(): DecideSlot?
 }
