@@ -20,7 +20,8 @@ import kotlin.time.Duration
 /**
  * An attempt of [subscription]'s handler at [ref]'s [version] that ran longer than its budget's [timeout]
  * ([HandlerRetry.timeout], `@Retry(timeout)`): it was cancelled and counts as a failed attempt, retried like any other
- * failure. The runtime's subscriptions and the test DSL throw it alike.
+ * failure. It is its aggregate's own ([AggregateOwnFailure]): however many aggregates time out, none pauses the
+ * partition. The runtime's subscriptions and the test DSL throw it alike.
  */
 @InternalWowApi
 class HandlerTimeoutException(
@@ -28,4 +29,5 @@ class HandlerTimeoutException(
     val ref: AggregateRef,
     val version: Int,
     val timeout: Duration,
-) : IllegalStateException("$subscription did not handle $ref@$version within $timeout.")
+) : IllegalStateException("$subscription did not handle $ref@$version within $timeout."),
+    AggregateOwnFailure

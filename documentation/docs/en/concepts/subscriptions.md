@@ -65,7 +65,7 @@ Not every failure is the aggregate's fault, so failures fall into three classes:
 | --- | --- | --- |
 | Unrecoverable | the handler declares the exception as unrecoverable | The aggregate is parked at once, without retrying. |
 | Recoverable | most exceptions | Retried within the budget, then the aggregate is parked. |
-| Systemic | the store is unavailable; a connection is refused; several different aggregates fail in a short time | The whole partition pauses and keeps retrying. No aggregate uses up its budget or is parked for an outage that is not its own. |
+| Systemic | the store is unavailable; a connection is refused; several different aggregates fail in a short time, other than by their handler's timeout | The whole partition pauses and keeps retrying. No aggregate uses up its budget or is parked for an outage that is not its own. |
 
 **Backpressure is not an outage.** A command a saga sends that is refused as busy, a wait that times out, a query refused by a bulkhead: these mean the system is loaded, not broken. The subscription retries that entry with exponential backoff and jitter and slows down the partition, so the system settles under load. If the retries run out, the aggregate is parked as usual; the partition is not paused.
 
