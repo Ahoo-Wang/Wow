@@ -9,7 +9,7 @@ description: 'Every name @ahoo-wang/wow-client exports, generated from its TSDoc
      built declarations; regenerate with
      `pnpm --filter @ahoo-wang/wow-client test:api -u` after a build. -->
 
-Every name `@ahoo-wang/wow-client` exports — 122 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
+Every name `@ahoo-wang/wow-client` exports — 121 — with its kind and the first sentence of its TSDoc, generated from the built declarations. 0 of them are described by hand in the curated pages, linked in the last column; the rest are read from their source through the signature in the [API report](https://github.com/Ahoo-Wang/Wow/blob/main/typescript/wow-client/test/api/root.api.md). This index is English only.
 
 ::: v-pre
 
@@ -33,7 +33,7 @@ Every name `@ahoo-wang/wow-client` exports — 122 — with its kind and the fir
 | `CommandResult` | interface | The one outward result of a command: what it reached at one hop of its wait chain. | — |
 | `CommandResultStatus` | type, const | A `CommandResultStatus` value. | — |
 | `CommandResultStream` | type | The results of a command's event stream (`Accept: text/event-stream`), one per hop, each event named by its stage. | — |
-| `CommitView` | interface | One commit of a state trace: the events of a version and the aggregate after it. | — |
+| `CommitView` | interface | One commit of a state trace: the event stream record, with its access attributes as of that commit (`owner` and `space` included), plus the aggregate's `deleted` mark and `state` after it. | — |
 | `CommittedEvent` | interface | An event as Wow reads it now: under its current name, upgraded to its latest revision. | — |
 | `ContextManifest` | interface | A bounded context: its aggregates, subscriptions, published streams, error codes and job commands. | — |
 | `CreateCommandOptions` | interface | The options of a command that may create its aggregate, with its id or not. | — |
@@ -85,7 +85,6 @@ Every name `@ahoo-wang/wow-client` exports — 122 — with its kind and the fir
 | `ScheduleCancelled` | interface | The body of `wow.schedule.ScheduleCancelled`. | — |
 | `ScheduleRule` | interface | A schedule rule of a snapshot's `schedules`. | — |
 | `ScheduleSet` | interface | The body of `wow.schedule.ScheduleSet`: the aggregate set its schedule `key`, to send `target` the command of type `commandType` (`command` its body, a JSON object) as `rule` says. | — |
-| `Scope` | interface | The owner and the space an aggregate belongs to, beside its tenant. | — |
 | `ServiceManifest` | interface | The service a merged Manifest describes; a fragment has none. | — |
 | `ServiceRouteManifest` | interface | A service route: a route whose handler is the service's own code, its parameters and schemas. | — |
 | `Snapshot` | interface | An aggregate's latest committed state, as a record of the `snapshot` query model and as `GET /{context}/{aggregate}/{id}/state` answer it: the aggregate's system fields and its state. | — |

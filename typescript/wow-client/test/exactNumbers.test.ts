@@ -154,11 +154,13 @@ describe('exact numbers through the clients (review R4-Q, Q-9)', () => {
     };
     const access =
       '"access":{"level":9007199254740993,"grades":[1,2],"region":"east"}';
+    const streamAccess =
+      '"access":{"owner":"o","space":null,"level":9007199254740993,"grades":[1,2],"region":"east"}';
     stubFetch(request =>
       request.url.endsWith('/state')
         ? raw(`{"version":1,${access},"state":{"pages":3}}`)
         : request.url.endsWith('/trace')
-          ? raw(`{"commits":[{${access},"state":{}}]}`)
+          ? raw(`{"commits":[{${streamAccess},"state":{}}]}`)
           : request.url.endsWith('/snapshot/query')
             ? raw(`{"list":[{"aggregateId":"d1",${access}}],"limited":false}`)
             : raw(
@@ -173,7 +175,11 @@ describe('exact numbers through the clients (review R4-Q, Q-9)', () => {
     const state = new StateClient(DOCUMENT, client());
     expect((await state.get('d1')).access).toEqual(expected);
     expect((await state.get('d1')).state).toEqual({ pages: 3 });
-    expect((await state.trace('d1')).commits[0]!.access).toEqual(expected);
+    expect((await state.trace('d1')).commits[0]!.access).toEqual({
+      owner: 'o',
+      space: null,
+      ...expected,
+    });
     const snapshots = await new SnapshotQueryClient(DOCUMENT, client()).list({
       filter: filter.matchAll(),
     });
