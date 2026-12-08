@@ -13,6 +13,7 @@
 
 package me.ahoo.wow.runtime.subscription
 
+import me.ahoo.wow.kernel.AggregateOwnFailure
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.kernel.FailureReasons
 import me.ahoo.wow.runtime.CommandBusyException

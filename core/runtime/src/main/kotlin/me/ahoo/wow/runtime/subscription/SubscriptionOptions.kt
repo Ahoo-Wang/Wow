@@ -280,10 +280,10 @@ private val DEFAULT_STALLED_AFTER: Duration = 1.minutes
  * context) waits for the broker up to the producer's `delivery.timeout.ms` (2 minutes, Kafka's default, which Wow
  * keeps) plus up to `max.block.ms` (1 minute): about 3 minutes before the send fails as the transport's systemic
  * failure, which pauses the partition for as long as the broker is out. A handler timeout below that ends the attempt
- * first, as a recoverable failure: the partition pauses only on the count of failing aggregates, that pause runs out
- * after `wow.subscription.systemic.max-inferred-pause` (1 minute), and every aggregate of the sink parks during the
- * outage. The rest of Wow's work in a handler is bounded lower: a store call at 30 seconds (`operation-timeout`), a
- * saga's call to a peer at 30 seconds (`wow.peer.timeout`), a wait at 60 seconds (`wow.wait.max-timeout`).
+ * first, as its aggregate's own failure ([me.ahoo.wow.kernel.AggregateOwnFailure]), which pauses nothing: every
+ * aggregate of the sink parks on its own budget during the outage. The rest of Wow's work in a handler is bounded
+ * lower: a store call at 30 seconds (`operation-timeout`), a saga's call to a peer at 30 seconds (`wow.peer.timeout`),
+ * a wait at 60 seconds (`wow.wait.max-timeout`).
  *
  * What it costs: a handler that hangs parks its aggregate after its attempts, 5 × 5 minutes and the backoffs, about
  * 25 minutes, during which its entry holds the watermark (the partition stops taking entries once `maxInFlight` wait
@@ -345,10 +345,11 @@ class BackpressureOptions @InternalWowApi constructor(
 
 /**
  * When a subscription pauses a partition on a systemic failure: at once on a failure classified
- * [me.ahoo.wow.spi.subscription.FailureClass.SYSTEMIC]; and when [failingAggregates] different aggregates failed with
- * a recoverable one within [window], with no handling succeeding since (0 turns that off). While paused, one attempt
- * at a time probes whether what failed is back, the first [initialBackoff] after the pause, each next one twice as long
- * after the previous one failed, at most [maxBackoff].
+ * [me.ahoo.wow.spi.subscription.FailureClass.SYSTEMIC]; and when [failingAggregates] different aggregates failed with a
+ * recoverable one within [window], with no handling succeeding since (0 turns that off), a failure Wow has established
+ * is its aggregate's own not counted ([me.ahoo.wow.kernel.AggregateOwnFailure]: a handler's timeout, say). While
+ * paused, one attempt at a time probes whether what failed is back, the first [initialBackoff] after the pause, each
+ * next one twice as long after the previous one failed, at most [maxBackoff].
  *
  * No pause rests on inference alone for longer than [maxInferredPause]: a handler defect that several aggregates meet
  * looks like an outage, and no success may come to end it. Once [maxInferredPause] has passed with no handling
