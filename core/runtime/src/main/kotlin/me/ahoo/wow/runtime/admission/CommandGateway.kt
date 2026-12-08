@@ -489,6 +489,7 @@ class CommandGateway @InternalWowApi constructor(
         }
         val answer = CallerAdmission.admit(
             facts.type,
+            model.ownership,
             sender,
             target,
             request.tenantId,

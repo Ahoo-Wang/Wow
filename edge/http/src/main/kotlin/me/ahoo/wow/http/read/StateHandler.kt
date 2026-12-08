@@ -16,7 +16,6 @@ package me.ahoo.wow.http.read
 import me.ahoo.wow.api.access.ScopeAccess
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.query.QueryErrorCodes
 import me.ahoo.wow.api.read.MinVersionNotReachedException
@@ -100,11 +99,13 @@ import java.time.format.DateTimeParseException
  * parameter of the read, #7661).
  *
  * The ref's tenant and the scope read in are what [targets] decide, as for a query: the caller's, or
- * the ones `Wow-Scope` names for a caller that may act across scopes (403 `wow.auth.forbidden` for another), unless
+ * the ones `Wow-Scope` names for a caller that may act across scopes or a target the service reserves, which opens no
+ * aggregate of its tenant in another tenant than the caller's (403 `wow.auth.forbidden` for another, #8454), unless
  * the aggregate type's tenant is fixed: then it is that tenant, and a `Wow-Scope` that names another
  * is 400 `wow.query.malformed`, as on the query routes. Whatever the caller may not see is 404 `wow.aggregate.not-found`, as a missing state is:
  * a state outside the caller's scope (an owner or a space it names and the state does not have; the
- * caller's owner is not checked for an aggregate of its tenant, as [ownerships] say, and neither is checked for one
+ * caller's owner is not checked for an aggregate of its tenant, as [targets] say ([QueryTargets.ownershipOf], the one
+ * answer their reserved targets' rule reads too), and neither is checked for one
  * an access policy of its own governs, whose policy decides them), and one the
  * snapshot queries of its type hide from the caller (its access policy, the application's query policies). A state
  * at a version or a time, and a trace, are the aggregate's history, which is read as the aggregate is now, by the read
@@ -126,8 +127,7 @@ internal class StateHandler(
     private val authenticator: Authenticator,
     private val headers: RequestHeaders,
     private val statuses: ErrorStatuses,
-    private val targets: QueryTargets = QueryTargets.DEFAULT,
-    private val ownerships: (AggregateType) -> Ownership = { Ownership.OWNER },
+    private val targets: QueryTargets,
     private val queries: HttpQueries = HttpQueries.NONE,
     masks: PayloadMasks = PayloadMasks.NONE,
 ) {
@@ -224,7 +224,7 @@ internal class StateHandler(
         val queryCaller = answering(type) { targets.of(type, caller, target) }.revealedFor(request).vouchedFor(request)
         val acting = checkNotNull(queryCaller.caller)
         // An aggregate's own access policy decides its owner and space, as its snapshot queries' policy does.
-        val scope = queries.access.scopeOf(type, ownerships(type), acting.scope)
+        val scope = queries.access.scopeOf(type, targets.ownershipOf(type), acting.scope)
         val tenant = acting.tenantId
         // By no id, the caller's own aggregate of a type whose id is its owner's.
         val id = request.pathVariables()[CommandHandler.ID] ?: acting.scope.ownerId ?: throw ProblemException(

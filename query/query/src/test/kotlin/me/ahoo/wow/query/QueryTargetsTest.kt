@@ -39,23 +39,27 @@ class QueryTargetsTest {
     )
     private val user = operator.copyWith(crossScope = false)
     private val fixed = TenantPolicy.fixed(mapOf(cart to "platform"))
+    private val defaults = QueryTargets.DEFAULT
+    private val acrossTenants = QueryTargets(TenantPolicy.CALLERS, QueryOwnership.OWNERS, crossTenant = true)
+    private val fixedReads = QueryTargets(fixed, QueryOwnership.OWNERS)
+    private val fixedAcrossTenants = QueryTargets(fixed, QueryOwnership.OWNERS, crossTenant = true)
 
     @Test
     fun `a caller naming nothing reads in its own tenant and scope, on the given entry`() {
-        val mapped = QueryTargets().of(cart, user)
+        val mapped = defaults.of(cart, user)
         mapped.entry.assert().isEqualTo(QueryEntry.HTTP)
         mapped.tenantId.assert().isEqualTo(TENANT)
         mapped.principal.assert().isEqualTo(user.scope)
         mapped.subject.assert().isEqualTo("alice")
         mapped.attributes.assert().isEqualTo(user.attributes)
         mapped.targetScope.assert().isNull()
-        QueryTargets().of(cart, user, entry = QueryEntry.IN_PROCESS).entry.assert().isEqualTo(QueryEntry.IN_PROCESS)
+        defaults.of(cart, user, entry = QueryEntry.IN_PROCESS).entry.assert().isEqualTo(QueryEntry.IN_PROCESS)
     }
 
     @Test
     fun `a cross-scope caller reads in the scope it names`() {
         val target = TargetScope.of("other", Scope("bob"))
-        val across = QueryTargets().of(cart, operator, target)
+        val across = defaults.of(cart, operator, target)
         across.tenantId.assert().isEqualTo("other")
         across.principal.assert().isEqualTo(Scope("bob"))
         across.targetScope.assert().isEqualTo(target)
@@ -64,14 +68,14 @@ class QueryTargetsTest {
 
     @Test
     fun `a caller that may not act across scopes names no other scope and no tenants`() {
-        refusal { QueryTargets().of(cart, user, TargetScope.of("other")) }
+        refusal { defaults.of(cart, user, TargetScope.of("other")) }
             .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
-        refusal { QueryTargets(crossTenant = true).of(cart, user, reads = CrossTenant.ALL) }
+        refusal { acrossTenants.of(cart, user, reads = CrossTenant.ALL) }
             .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
-        refusal { QueryTargets().admit(user, TargetScope.of(scope = Scope("bob"))) }
+        refusal { defaults.admit(user, TargetScope.of(scope = Scope("bob"))) }
             .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
-        QueryTargets().admit(user)
-        QueryTargets().admit(operator, TargetScope.of("other"))
+        defaults.admit(user)
+        defaults.admit(operator, TargetScope.of("other"))
     }
 
     @Test
@@ -79,24 +83,24 @@ class QueryTargetsTest {
         val elsewhere = TargetScope.of("other", Scope("bob"))
         val nobody = QueryCaller(null, QueryEntry.HTTP, targetScope = elsewhere)
         listOf(
-            refusal { QueryTargets().of(cart, user, elsewhere) },
-            refusal { QueryTargets(crossTenant = true).of(cart, user, reads = CrossTenant.ALL) },
-            refusal { QueryTargets().admit(user, elsewhere) },
-            refusal { QueryTargets().recheck(cart, QueryCaller(user, QueryEntry.HTTP, targetScope = elsewhere)) },
-            refusal { QueryTargets().recheck(cart, nobody) },
+            refusal { defaults.of(cart, user, elsewhere) },
+            refusal { acrossTenants.of(cart, user, reads = CrossTenant.ALL) },
+            refusal { defaults.admit(user, elsewhere) },
+            refusal { defaults.recheck(cart, QueryCaller(user, QueryEntry.HTTP, targetScope = elsewhere)) },
+            refusal { defaults.recheck(cart, nobody) },
         ).forEach {
             (it.errorCode to it.message).assert()
                 .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not read in another scope.")
         }
         // The service route's call reads and sends: refused as admission refuses a command's caller.
-        refusal { QueryTargets().acting(user, elsewhere) }.let { it.errorCode to it.message }.assert()
+        refusal { defaults.acting(user, elsewhere) }.let { it.errorCode to it.message }.assert()
             .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not act in another scope.")
     }
 
     @Test
     fun `a target the service reserves is named by any caller, and grants nothing else (#7333)`() {
         val shared = TargetScope.of(scope = Scope("(shared)"))
-        val reserved = QueryTargets(TenantPolicy.CALLERS.withReserved(listOf(shared)), crossTenant = true)
+        val reserved = QueryTargets(TenantPolicy.CALLERS.withReserved(listOf(shared)), QueryOwnership.OWNERS, true)
         val read = reserved.of(cart, user, shared)
         listOf(read.tenantId, read.principal).assert().isEqualTo(listOf(user.tenantId, Scope("(shared)")))
         read.caller!!.crossScope.assert().isFalse()
@@ -105,7 +109,7 @@ class QueryTargetsTest {
         refusal { reserved.of(cart, user, TargetScope.of(scope = Scope("bob"))) }
             .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
         refusal { reserved.of(cart, user, shared, CrossTenant.ALL) }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
-        refusal { QueryTargets().of(cart, user, shared) }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+        refusal { defaults.of(cart, user, shared) }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
         // Whatever the caller's own scope, a reserved target stays one (#7498): its read carries it.
         val asShared = user.copyWith(scope = Scope("(shared)"))
         reserved.of(cart, asShared, shared).targetScope.assert().isSameAs(shared)
@@ -118,7 +122,7 @@ class QueryTargetsTest {
         val team = TargetScope.of(TENANT, Scope("(team)"))
         val shared = TargetScope.of(scope = Scope("(shared)"))
         val policy = TenantPolicy.CALLERS.withReserved(listOf(team, shared))
-        val reads = QueryTargets(policy)
+        val reads = QueryTargets(policy, QueryOwnership.OWNERS)
         // (team) of the caller's tenant, named with it (as before) and without it (refused before): the same read.
         val omitted = TargetScope.of(scope = Scope("(team)"))
         for (named in listOf(team, omitted)) {
@@ -144,7 +148,7 @@ class QueryTargetsTest {
     fun `a reserved target names its tenant for a type fixed to another, whether or not it travelled (#7564)`() {
         val team = TargetScope.of(TENANT, Scope("(team)"))
         val shared = TargetScope.of(scope = Scope("(shared)"))
-        val reads = QueryTargets(fixed.withReserved(listOf(team, shared)))
+        val reads = QueryTargets(fixed.withReserved(listOf(team, shared)), QueryOwnership.OWNERS)
         // Before #7564 the reserved target without its tenant was another scope of no tenant: in the fixed tenant for a
         // cross-scope caller. It names its tenant now, which the fixed type refuses, as the target written out.
         for (named in listOf(team, TargetScope.of(scope = Scope("(team)")))) {
@@ -159,7 +163,7 @@ class QueryTargetsTest {
 
     @Test
     fun `a cross-tenant read is refused while cross-tenant queries are off`() {
-        refusal { QueryTargets().of(cart, operator, reads = CrossTenant.ALL) }
+        refusal { defaults.of(cart, operator, reads = CrossTenant.ALL) }
             .message.assert().contains("wow.query.allow-cross-tenant")
     }
 
@@ -167,12 +171,12 @@ class QueryTargetsTest {
     fun `a cross-tenant read reads its tenants, in the scope it names`() {
         // As `Wow-Scope: tenant=*, owner=?0, space=?0` reads: no owner and no space.
         val header = TargetScope.of(scope = Scope.NONE)
-        val all = QueryTargets(crossTenant = true).of(cart, operator, header, CrossTenant.ALL)
+        val all = acrossTenants.of(cart, operator, header, CrossTenant.ALL)
         all.crossTenant.assert().isEqualTo(CrossTenant.ALL)
         all.tenantId.assert().isNull()
         all.principal.assert().isEqualTo(Scope.NONE)
         // As `Wow-Scope: tenant=*` reads (#7498): the caller's own owner and space, which is no target.
-        val own = QueryTargets(crossTenant = true).of(cart, operator, TargetScope.of(), CrossTenant.ALL)
+        val own = acrossTenants.of(cart, operator, TargetScope.of(), CrossTenant.ALL)
         own.crossTenant.assert().isEqualTo(CrossTenant.ALL)
         own.principal.assert().isEqualTo(operator.scope)
         own.targetScope.assert().isNull()
@@ -181,16 +185,16 @@ class QueryTargetsTest {
     @Test
     fun `a target equal to the caller's own tenant and scope is no target, which any caller names (#7498)`() {
         listOf(TargetScope.of(TENANT), TargetScope.of(TENANT, user.scope), TargetScope.of(scope = user.scope)).forEach {
-            val read = QueryTargets().of(cart, user, it)
+            val read = defaults.of(cart, user, it)
             read.targetScope.assert().describedAs(it.toString()).isNull()
             listOf(read.tenantId, read.principal).assert().isEqualTo(listOf(TENANT, user.scope))
-            QueryTargets().acting(user, it).assert().isEqualTo(user)
-            QueryTargets().admit(user, it)
+            defaults.acting(user, it).assert().isEqualTo(user)
+            defaults.admit(user, it)
         }
         // The caller's own tenant alone, for a type fixed to another: no target, so the fixed tenant holds.
-        QueryTargets(fixed).of(cart, operator, TargetScope.of(TENANT)).tenantId.assert().isEqualTo("platform")
+        fixedReads.of(cart, operator, TargetScope.of(TENANT)).tenantId.assert().isEqualTo("platform")
         // Only a whole equal target: the caller's own tenant beside another scope is still named.
-        refusal { QueryTargets().of(cart, user, TargetScope.of(TENANT, Scope.NONE)) }
+        refusal { defaults.of(cart, user, TargetScope.of(TENANT, Scope.NONE)) }
             .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
     }
 
@@ -200,26 +204,26 @@ class QueryTargetsTest {
         val target = TargetScope.of("other", Scope("bob"))
         val identity = user.copyWith(tenantId = "other", scope = Scope("bob"))
         val built = QueryCaller(identity, QueryEntry.HTTP, targetScope = target)
-        refusal { QueryTargets().recheck(cart, built) }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+        refusal { defaults.recheck(cart, built) }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
     }
 
     @Test
     fun `a fixed tenant narrows a cross-tenant read, and refuses one that leaves it out`() {
-        QueryTargets(fixed, crossTenant = true).of(cart, operator, reads = CrossTenant.ALL)
+        fixedAcrossTenants.of(cart, operator, reads = CrossTenant.ALL)
             .crossTenant.assert().isEqualTo(CrossTenant(setOf("platform")))
-        QueryTargets(fixed, crossTenant = true).of(cart, operator, reads = CrossTenant(setOf("platform", "t2")))
+        fixedAcrossTenants.of(cart, operator, reads = CrossTenant(setOf("platform", "t2")))
             .crossTenant.assert().isEqualTo(CrossTenant(setOf("platform")))
         refusal {
-            QueryTargets(fixed, crossTenant = true).of(cart, operator, reads = CrossTenant(setOf("t2")))
+            fixedAcrossTenants.of(cart, operator, reads = CrossTenant(setOf("t2")))
         }.errorCode.assert().isEqualTo(QueryErrors.MALFORMED)
     }
 
     @Test
     fun `a fixed tenant holds whoever reads, and refuses a target naming another`() {
-        QueryTargets(fixed).of(cart, user).tenantId.assert().isEqualTo("platform")
-        QueryTargets(fixed).of(cart, operator, TargetScope.of("platform")).tenantId.assert().isEqualTo("platform")
-        QueryTargets(fixed).of(AggregateType("shop", "order"), user).tenantId.assert().isEqualTo(TENANT)
-        refusal { QueryTargets(fixed).of(cart, operator, TargetScope.of("other")) }
+        fixedReads.of(cart, user).tenantId.assert().isEqualTo("platform")
+        fixedReads.of(cart, operator, TargetScope.of("platform")).tenantId.assert().isEqualTo("platform")
+        fixedReads.of(AggregateType("shop", "order"), user).tenantId.assert().isEqualTo(TENANT)
+        refusal { fixedReads.of(cart, operator, TargetScope.of("other")) }
             .errorCode.assert().isEqualTo(QueryErrors.MALFORMED)
     }
 
@@ -232,14 +236,14 @@ class QueryTargetsTest {
         val ownTeam = TargetScope.of(TENANT, Scope("(team)"))
         val policy = TenantPolicy.CALLERS.withReserved(listOf(system, shared, ownTeam))
         val ownerships = QueryOwnership { if (it == wording) Ownership.TENANT else Ownership.OWNER }
-        val targets = QueryTargets(policy, ownerships = ownerships)
+        val targets = QueryTargets(policy, ownerships)
 
         // Caller of another tenant without crossScope is refused for TENANT-owned type at both of() and recheck().
         val direct = refusal { targets.of(wording, user, system) }
         (direct.errorCode to direct.message).assert()
             .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not read in another scope.")
         // Even when an edge built the QueryCaller without ownerships, recheck() refuses it (including after copy()).
-        val fromEdge = QueryTargets(policy).of(wording, user, system).copy(vouched = true)
+        val fromEdge = QueryTargets(policy, QueryOwnership.OWNERS).of(wording, user, system).copy(vouched = true)
         val rechecked = refusal { targets.recheck(wording, fromEdge) }
         (rechecked.errorCode to rechecked.message).assert()
             .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not read in another scope.")
@@ -266,6 +270,37 @@ class QueryTargetsTest {
             read.tenantId.assert().isEqualTo(TENANT)
             targets.recheck(wording, read)
         }
+    }
+
+    @Test
+    fun `a call acting in a reserved target of another tenant reads no tenant-owned type there (#8454)`() {
+        val wording = AggregateType("view-store", "dataset-wording")
+        val view = AggregateType("view-store", "view")
+        val system = TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)"))
+        val policy = TenantPolicy.CALLERS.withReserved(listOf(system))
+        val ownerships = QueryOwnership { if (it == wording) Ownership.TENANT else Ownership.OWNER }
+        val targets = QueryTargets(policy, ownerships)
+
+        // A service route's admission asks no type: it lets the call act there, and opens no type by itself.
+        val acting = targets.acting(user, system)
+        acting.tenantId.assert().isEqualTo(Caller.PLATFORM_TENANT)
+        // The call's reads run in process as that acting copy, carrying the caller's own tenant: each read of a type is
+        // held to the rule there, a tenant-owned one refused, an owner-owned one read.
+        val call = QueryCaller(acting, QueryEntry.IN_PROCESS, targetScope = system, originTenantId = user.tenantId)
+        val refused = refusal { targets.recheck(wording, call) }
+        (refused.errorCode to refused.message).assert()
+            .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not read in another scope.")
+        targets.recheck(view, call)
+
+        // A caller that carries a target and not the tenant it came from is refused the tenant-owned type on every
+        // entry: a missing origin opens nothing.
+        for (entry in listOf(QueryEntry.IN_PROCESS, QueryEntry.HTTP)) {
+            val unknown = QueryCaller(acting, entry, targetScope = system)
+            refusal { targets.recheck(wording, unknown) }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+        }
+        // Nor does one with a target and no identity at all, in process as over HTTP.
+        refusal { targets.recheck(wording, QueryCaller(null, QueryEntry.IN_PROCESS, targetScope = system)) }
+            .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
     }
 
     @Test

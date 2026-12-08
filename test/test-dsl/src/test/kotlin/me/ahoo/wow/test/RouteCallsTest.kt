@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.ReservedTargets
@@ -203,7 +204,7 @@ class RouteCallsTest {
             // A scope-only target keeps no tenant, so a fixed-tenant aggregate admits it.
             val ownerOnly = sentTarget(admin, TargetScope.of(scope = Scope("bob")))
             ownerOnly.assert().isEqualTo(TargetScope.of(scope = Scope("bob")))
-            (CallerAdmission.admit(stock, admin, ownerOnly, null, fixed) as CallerAdmission).also {
+            (CallerAdmission.admit(stock, Ownership.OWNER, admin, ownerOnly, null, fixed) as CallerAdmission).also {
                 it.tenantId.assert().isEqualTo("warehouse")
                 it.scope.assert().isEqualTo(Scope("bob"))
                 it.operator?.actedElsewhere.assert().isEqualTo(true)
@@ -212,7 +213,7 @@ class RouteCallsTest {
             // A tenant-less reserved target stays tenant-less and admits a caller without reach into a fixed tenant.
             val sharedTarget = sentTarget(alice, TargetScope.of(scope = shared))
             sharedTarget.assert().isEqualTo(TargetScope.of(scope = shared))
-            (CallerAdmission.admit(stock, alice, sharedTarget, null, fixed) as CallerAdmission).also {
+            (CallerAdmission.admit(stock, Ownership.OWNER, alice, sharedTarget, null, fixed) as CallerAdmission).also {
                 it.tenantId.assert().isEqualTo("warehouse")
                 it.scope.assert().isEqualTo(shared)
                 it.operator?.actedElsewhere.assert().isEqualTo(true)
@@ -221,7 +222,8 @@ class RouteCallsTest {
             // Exact reserved target stays a target even when it is the caller's own tenant and scope.
             sentTarget(viewer, TargetScope.of(scope = shared)).assert().isEqualTo(TargetScope.of(scope = shared))
             sentTarget(teamer, TargetScope.of("acme", team)).assert().isEqualTo(TargetScope.of("acme", team))
-            (CallerAdmission.admit(stock, teamer, TargetScope.of("acme", team), null, fixed) as CallerAdmission.Refused)
+            val teamTarget = TargetScope.of("acme", team)
+            (CallerAdmission.admit(stock, Ownership.OWNER, teamer, teamTarget, null, fixed) as CallerAdmission.Refused)
                 .code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
 
             // The caller's own place written otherwise than as reserved drops to null.

@@ -15,6 +15,7 @@ package me.ahoo.wow.http.matrix
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.PlatformRoles
@@ -77,10 +78,13 @@ sealed interface EntryAnswer {
             facts = command.headers.filterKeys { it in CallerAdmission.FACTS },
         )
 
-        /** What admission decided: the same fields from its answer. */
-        fun admitted(admission: CallerAdmission): Admitted = Admitted(
+        /**
+         * What admission decided: the same fields from its answer, its owner as the kernel keeps it for an aggregate of
+         * [ownership] ([Ownership.scopeOf]).
+         */
+        fun admitted(admission: CallerAdmission, ownership: Ownership): Admitted = Admitted(
             tenant = admission.tenantId,
-            owner = admission.scope.ownerId,
+            owner = ownership.scopeOf(admission.scope).ownerId,
             space = admission.scope.spaceId,
             operator = admission.operator?.id,
             operatorTenant = admission.operator?.tenantId,
@@ -137,6 +141,13 @@ object MatrixCallers {
      */
     val teamer: Caller = Caller.of(tenantId = TENANT, scope = Scope("(team)"), subject = "teamer")
 
+    /** The owner `gina` of [OTHER_TENANT], who may not act across scopes: any caller names a reserved target. */
+    val gina: Caller = Caller.of(tenantId = OTHER_TENANT, scope = Scope("gina"), subject = "gina")
+
+    /** The owner `gadmin` of [OTHER_TENANT], who may act across scopes. */
+    val gadmin: Caller =
+        Caller.of(tenantId = OTHER_TENANT, scope = Scope("gadmin"), subject = "gadmin", crossScope = true)
+
     val all: Map<String, Caller> = mapOf(
         "alice" to alice,
         "admin" to admin,
@@ -148,6 +159,8 @@ object MatrixCallers {
         "viewer" to viewer,
         "teamer" to teamer,
         "chief" to chief,
+        "gina" to gina,
+        "gadmin" to gadmin,
     )
 
     val resolver = CallerResolver { request -> request.headers().firstHeader(HEADER)?.let(all::getValue) }
@@ -174,6 +187,8 @@ class EntryCase(
      * #7786); the sending service of a relay declares none.
      */
     val platformRoles: PlatformRoles = PlatformRoles.NONE,
+    /** Who the cart belongs to besides its tenant, on the node, in its Manifest and in the DSL (#8454). */
+    val ownership: Ownership = Ownership.OWNER,
 ) : MatrixKey {
     val sender: Caller get() = MatrixCallers.all.getValue(caller)
 
@@ -196,6 +211,9 @@ class Outside(val reason: String, val holder: (EntryCase, EntryColumn) -> Unit)
 /** The cart of every case. */
 const val CART = "c-1"
 
+/** A tenant other than [TENANT], whose callers name [TENANT]'s reserved target `(team)` (#8454). */
+const val OTHER_TENANT = "globex"
+
 /**
  * The targets every case's node reserves, which any caller names: the owner `(shared)` with no tenant (the
  * caller's), the owner `(team)` of the tenant acme, and the owner `(system)` of the platform tenant.
@@ -207,7 +225,7 @@ val RESERVED: List<TargetScope> = listOf(
 )
 
 /**
- * A node of [tenants] serving the cart and the service route `relay`, whose handler sends the case's command through
+ * A node of [tenants] serving the cart of [ownership] and the service route `relay`, whose handler sends the case's command through
  * `call.commands` (`/relay/plain/{id}`) or through `call.commands.of(call.caller)` (`/relay/as-caller/{id}`), its
  * commands going through the node's own client, as the host gives its service routes one. With a [seededOwner], its log
  * holds the cart `c-1` of [TENANT] already, at version 1, owned by that owner. Its edge holds every caller to
@@ -217,10 +235,12 @@ fun matrixNode(
     tenants: TenantPolicy = TenantPolicy.CALLERS,
     seededOwner: String? = null,
     platformRoles: PlatformRoles = PlatformRoles.NONE,
+    ownership: Ownership = Ownership.OWNER,
 ): HttpNode {
     lateinit var node: HttpNode
     node = HttpNode(
-        manifest = relayManifest,
+        manifest = relayManifestOf(ownership),
+        ownership = ownership,
         callers = MatrixCallers.resolver,
         options = WowHttpOptions(platformRoles = platformRoles),
         tenants = tenants,
@@ -245,7 +265,7 @@ fun matrixNode(
     return node
 }
 
-private val relayManifest: Manifest = cartManifest().let { manifest ->
+private fun relayManifestOf(ownership: Ownership): Manifest = cartManifest(ownership = ownership).let { manifest ->
     val context = manifest.contexts.single()
     manifest.copyWith(
         contexts = listOf(

@@ -39,6 +39,11 @@ class ReadCase(
     val row: EntryCase,
     val expected: ReadAnswer,
     val outside: Map<ReadColumn, ReadOutside> = emptyMap(),
+    /**
+     * Where the node holds the cart before the read: where [expected] reads, by default; for a refusal, where a read
+     * that should have been refused would find it, so that such a read answers it instead of not finding it.
+     */
+    val seededAt: Allowed? = expected as? Allowed,
 ) : MatrixKey {
     override val key: String get() = row.key
 
@@ -165,5 +170,18 @@ object ReadRows {
         ),
     )
 
-    val ALL: List<ReadCase> = TARGETS + RESERVED + PLATFORM + IDENTITY
+    /**
+     * A reserved target on a cart of its tenant (#8059, #8454): one that names another tenant than the caller's opens
+     * none of its carts, whose reads check no owner; the others read the tenant, no owner restricting them.
+     */
+    private val TENANT_TYPE = listOf(
+        ReadCase(TenantTypeRows.OTHER_TENANT, CANNOT_READ_THERE, seededAt = Allowed("acme", null, null)),
+        ReadCase(TenantTypeRows.PLATFORM, CANNOT_READ_THERE, seededAt = Allowed("(platform)", null, null)),
+        ReadCase(TenantTypeRows.OTHER_TENANT_OWNER_TYPE, Allowed("acme", "(team)", null)),
+        ReadCase(TenantTypeRows.OTHER_TENANT_WITH_REACH, Allowed("acme", null, null)),
+        ReadCase(TenantTypeRows.OWN_TENANT, Allowed("acme", null, null)),
+        ReadCase(TenantTypeRows.NO_TENANT, Allowed("acme", null, null)),
+    )
+
+    val ALL: List<ReadCase> = TARGETS + RESERVED + PLATFORM + IDENTITY + TENANT_TYPE
 }

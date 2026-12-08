@@ -14,6 +14,7 @@
 package me.ahoo.wow.spi.tenant
 
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.ReservedTargets
@@ -108,9 +109,27 @@ fun interface TenantPolicy {
      * Whether [target], which [caller] names, is one this service reserves ([reservedTargets]), by the one rule that
      * matches a reserved target ([ReservedTargets.reserves], #7564): whether or not its tenant, the caller's own,
      * travelled with it.
+     *
+     * It knows no type, and opens none by itself: it admits where a call acts (a service route's, before its handler
+     * reads or sends anything) and which targets a caller may name at all. Each read of a type and each command is then
+     * held to the four-argument [reserves], which asks the type's ownership and the tenant the caller came from.
      */
     fun reserves(caller: Caller, target: TargetScope): Boolean =
         reservedTargets.isNotEmpty() && ReservedTargets(reservedTargets).reserves(caller, target)
+
+    /**
+     * Whether [target], which [caller] names, opens a type of [ownership] to a caller of the tenant [originTenantId]
+     * (#8059, #8454): it is reserved ([reserves]), and, for a type that belongs to its tenant ([Ownership.TENANT]),
+     * names no tenant but [originTenantId]. Such a type checks no owner, so the owner a reserved target names would
+     * restrict nothing in another tenant: it would open the whole of that tenant to any caller. A tenant-less target is
+     * the caller's own tenant. The one rule of a reserved target on a type, which the read side's admission
+     * (`QueryTargets`, every typed read and its recheck) and the write side's (`CallerAdmission`, every command) ask.
+     *
+     * [originTenantId] is the tenant of the caller as its entry authenticated it, before it acted in the target; null
+     * when it is not known, which opens no type of its tenant in a target naming a tenant.
+     */
+    fun reserves(caller: Caller, target: TargetScope, ownership: Ownership, originTenantId: String?): Boolean =
+        reserves(caller, target) && opens(target, ownership, originTenantId)
 
     /** This policy with [targets] reserved too ([reservedTargets]); itself when there are none. */
     fun withReserved(targets: Collection<TargetScope>): TenantPolicy {
@@ -130,6 +149,18 @@ fun interface TenantPolicy {
 
     @InternalWowApi
     companion object {
+        /**
+         * Whether [target], once admitted, opens a type of [ownership] to a caller of the tenant [originTenantId], that
+         * may not act across scopes (#8059, #8454): a type that belongs to its tenant ([Ownership.TENANT]) only in no
+         * tenant but [originTenantId], since it checks no owner; any other type. The half of [reserves] of a type that
+         * the reservation of [target] does not decide: an entry that admitted the target with no type (a service
+         * route's call, `QueryTargets.acting`) asks it of each read of the call in process, whatever policy admitted
+         * it. A null [originTenantId], one not known, opens no such type in a target naming a tenant.
+         */
+        @JvmStatic
+        fun opens(target: TargetScope, ownership: Ownership, originTenantId: String?): Boolean =
+            ownership != Ownership.TENANT || target.tenantId == null || target.tenantId == originTenantId
+
         /**
          * Whether [caller] reaches what is in [tenantId], whatever tenant a type is fixed to: its own
          * tenant, and every tenant for a caller that may act across scopes.

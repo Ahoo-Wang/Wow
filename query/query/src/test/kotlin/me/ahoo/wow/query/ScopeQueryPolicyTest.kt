@@ -78,7 +78,7 @@ class ScopeQueryPolicyTest {
     fun `the caller's tenant, owner and space restrict the query, with the active default`() {
         runTest {
             val caller = QueryCaller(Caller(tenantId = "t1", scope = Scope("o1", "s1")), entry = QueryEntry.HTTP)
-            ScopeQueryPolicy().evaluate(caller, context()).assert().isEqualTo(
+            ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS).evaluate(caller, context()).assert().isEqualTo(
                 AndFilter(
                     listOf(
                         TenantIdFilter("t1"),
@@ -94,7 +94,7 @@ class ScopeQueryPolicyTest {
     @Test
     fun `only the present parts of the caller's scope restrict`() {
         runTest {
-            val policy = ScopeQueryPolicy()
+            val policy = ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS)
             policy.evaluate(QueryCaller(Caller(tenantId = "t1")), context()).assert()
                 .isEqualTo(AndFilter(listOf(TenantIdFilter("t1"), DeletionFilter(DeletionState.ACTIVE))))
             policy.evaluate(QueryCaller(Caller(tenantId = "t1", scope = Scope(spaceId = "s1"))), context()).assert()
@@ -139,7 +139,7 @@ class ScopeQueryPolicyTest {
     @Test
     fun `a query stating its own deletion scope keeps it`() {
         runTest {
-            val policy = ScopeQueryPolicy()
+            val policy = ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS)
             policy.evaluate(QueryCaller.IN_PROCESS, context(DeletionFilter(DeletionState.DELETED))).assert()
                 .isEqualTo(MatchAllFilter)
             policy.evaluate(QueryCaller(Caller(tenantId = "t1")), context(DeletionFilter(DeletionState.ALL))).assert()
@@ -154,7 +154,9 @@ class ScopeQueryPolicyTest {
                 objectFixture("tenantId" to scalarFixture()),
                 model = QueryModel("custom"),
             )
-            ScopeQueryPolicy().evaluate(QueryCaller(Caller(tenantId = "t1")), context(schema = schema))
+            ScopeQueryPolicy(
+                ownerships = QueryOwnership.OWNERS
+            ).evaluate(QueryCaller(Caller(tenantId = "t1")), context(schema = schema))
                 .assert().isEqualTo(TenantIdFilter("t1"))
         }
     }
@@ -163,7 +165,7 @@ class ScopeQueryPolicyTest {
     fun `the tenant comes from the host's tenant policy`() {
         runTest {
             val fixed = TenantPolicy.fixed(mapOf(ManifestFixtures.ORDER to "fixed"))
-            val policy = ScopeQueryPolicy(fixed)
+            val policy = ScopeQueryPolicy(fixed, ownerships = QueryOwnership.OWNERS)
             policy.order.assert().isEqualTo(ScopeQueryPolicy.ORDER)
             policy.evaluate(QueryCaller(Caller(tenantId = "t1")), context(DeletionFilter(DeletionState.ALL))).assert()
                 .isEqualTo(TenantIdFilter("fixed"))
@@ -203,7 +205,7 @@ class ScopeQueryPolicyTest {
                 ManifestFixtures.ORDER,
                 storage.binding(ManifestFixtures.ORDER).backend,
                 FixedQueryModelSchemaProvider(ManifestFixtures.orderSchema()),
-                policies = listOf(ScopeQueryPolicy()),
+                policies = listOf(ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS)),
             )
             suspend fun ids(caller: QueryCaller, filter: FilterExpression = MatchAllFilter) =
                 gateway.list(
@@ -240,7 +242,7 @@ class ScopeQueryPolicyTest {
     fun `a cross-tenant caller is restricted to its tenants, a fixed tenant kept`() {
         runTest {
             val caller = Caller(tenantId = "t1", scope = Scope("o1"), crossScope = true)
-            val policy = ScopeQueryPolicy()
+            val policy = ScopeQueryPolicy(ownerships = QueryOwnership.OWNERS)
             val active = DeletionFilter(DeletionState.ACTIVE)
             policy.evaluate(QueryCaller(caller, crossTenant = CrossTenant.ALL), context()).assert()
                 .isEqualTo(AndFilter(listOf(OwnerIdFilter("o1"), active)))
@@ -257,7 +259,10 @@ class ScopeQueryPolicyTest {
                     ),
                 )
             val fixed = TenantPolicy.fixed(mapOf(ManifestFixtures.ORDER to "fixed"))
-            ScopeQueryPolicy(fixed).evaluate(QueryCaller(caller, crossTenant = CrossTenant.ALL), context()).assert()
+            ScopeQueryPolicy(
+                fixed,
+                ownerships = QueryOwnership.OWNERS
+            ).evaluate(QueryCaller(caller, crossTenant = CrossTenant.ALL), context()).assert()
                 .isEqualTo(AndFilter(listOf(TenantIdFilter("fixed"), OwnerIdFilter("o1"), active)))
             QueryCaller(caller, crossTenant = CrossTenant.ALL).tenantId.assert().isNull()
             QueryCaller(caller, crossTenant = CrossTenant.ALL).inProcess().crossTenant.assert().isNull()
@@ -282,7 +287,7 @@ class ScopeQueryPolicyTest {
                 ManifestFixtures.ORDER,
                 storage.binding(ManifestFixtures.ORDER).backend,
                 FixedQueryModelSchemaProvider(schema),
-                policies = listOf(ScopeQueryPolicy(tenants, crossTenant = true)),
+                policies = listOf(ScopeQueryPolicy(tenants, ownerships = QueryOwnership.OWNERS, crossTenant = true)),
             )
             val sorted = ListQuery(
                 MatchAllFilter,

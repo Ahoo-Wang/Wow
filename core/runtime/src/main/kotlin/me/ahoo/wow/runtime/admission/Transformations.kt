@@ -105,7 +105,8 @@ internal class Transformations(
         // target are those admission admitted for the request, so it refuses nothing else again, for a tenant policy
         // whose `targetOf` answers the same when asked twice, as the framework's does. A result not admitted is the
         // request's refusal, its ref and function the request's.
-        val answer = CallerAdmission.admit(targetType, caller, target, null, tenants, called, acting)
+        val answer =
+            CallerAdmission.admit(targetType, targetModel.ownership, caller, target, null, tenants, called, acting)
         if (answer is CallerAdmission.Refused) return facts.refuse(answer.code, answer.message)
         val targetTenant = (answer as CallerAdmission).tenantId
         facts.function = functionOf(targetType, result.type)

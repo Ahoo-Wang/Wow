@@ -20,8 +20,10 @@ import me.ahoo.wow.api.access.AccessAttribute
 import me.ahoo.wow.api.access.AccessPolicy
 import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.AggregateIdFilter
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.FilterExpression
@@ -29,8 +31,10 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.OwnerIdFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.QueryEntry
+import me.ahoo.wow.query.admission.QueryTargetException
 import me.ahoo.wow.query.cache.QueryCountCache
 import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.dataset.QueryDatasetAccess
@@ -39,6 +43,7 @@ import me.ahoo.wow.query.dataset.QueryDatasetTest
 import me.ahoo.wow.query.dataset.QueryDatasets
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.engine.ReadFacade
+import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.events.UnpinnedEventsPolicy
 import me.ahoo.wow.query.memory.InMemoryDatasetStorage
 import me.ahoo.wow.query.memory.InMemoryEventQueryStorage
@@ -65,6 +70,7 @@ import me.ahoo.wow.query.state.StateVisibility
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.json.query.SnapshotFields
+import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -347,6 +353,53 @@ class AccessQueryEngineTest {
         ids(QueryCaller(Caller.ofService("basket", "acme"))).assert().containsExactlyInAnyOrder("r1", "r2", "r3", "r4")
         ids(QueryCaller.IN_PROCESS).assert().hasSize(5)
     }
+
+    @Test
+    fun `a reserved target of another tenant should open no row of a governed tenant's dataset (#8454)`(): Unit =
+        runBlocking {
+            val rows = InMemoryDatasetStorage()
+            val binding = rows.put(
+                "document_rows",
+                listOf(
+                    WowJson.mapper.createObjectNode().put("row_id", "r1").put("tenant_id", "acme")
+                        .put("document_id", "d-sales"),
+                ),
+            )
+            rows.putAccess(DOCUMENT, "acme", "d-sales", 1, mapOf("department" to "sales"))
+            val dataset = QueryDataset.of(AggregateType("docs", "document_rows")) {
+                tenant("tenant_id")
+                identity("row_id")
+                access("docs.document", "document_id")
+                storage(binding)
+                listOf("row_id", "tenant_id", "document_id").forEach { field(it) { types(QueryValueType.STRING) } }
+            }
+            // The documents belong to their tenant: the dataset's scope restricts no owner, and its rows are theirs.
+            val manifest = MANIFEST.copyWith(
+                contexts = MANIFEST.contexts.map { context ->
+                    context.copyWith(
+                        aggregates = context.aggregates.map {
+                            if (it.name == DOCUMENT.name) it.copyWith(ownership = Ownership.TENANT) else it
+                        },
+                    )
+                },
+            )
+            val team = TargetScope.of("acme", Scope("(team)"))
+            val engine = QueryEngine.Builder(manifest)
+                .tenants(TenantPolicy.CALLERS.withReserved(listOf(team)))
+                .datasets(QueryDatasets(listOf(dataset)), rows)
+                .accessPolicies(listOf(documents), AccessFixtures::aggregatesOf)
+                .build()
+            val gina = Caller.of("globex", Scope("gina"), "gina", attributes = mapOf("departments" to listOf("sales")))
+            // Over HTTP: refused when the caller is built, as the aggregate's own reads are.
+            assertThrows<QueryTargetException> { engine.targets.of(dataset.name, gina, team) }
+                .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+            // In process, a service route's call admitted in the target with no type: refused at the read.
+            val acting = gina.copyWith(tenantId = "acme", scope = Scope("(team)"))
+            val call = QueryCaller(acting, QueryEntry.IN_PROCESS, targetScope = team, originTenantId = "globex")
+            assertThrows<QueryTargetException> {
+                engine.datasets[dataset.name]!!.list(ListQuery(MatchAllFilter, limit = 100), call).toList()
+            }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+        }
 
     @Test
     fun `a dataset bound to an aggregate the node does not have should be refused, now and as it joins`() {

@@ -234,7 +234,7 @@ class QueryNode(
                 ReadFacade(
                     { type -> if (type == cartType) gateway ?: policyGateway else null },
                     PayloadMasks(manifest),
-                    targets = QueryTargets(tenants, crossTenant),
+                    targets = QueryTargets(tenants, QueryOwnership.of(manifest), crossTenant),
                     authorizer = readAuthorizer,
                 )
             },
