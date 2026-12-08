@@ -336,7 +336,8 @@
           "additionalProperties": false,
           "properties": {
             "onlyGateway": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "Whether the chart states to CoSec that only the gateway reaches the public port (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH), which a service in wow.cosec.mode: gateway needs to start. Off by default: set it true once the cluster's network plugin enforces NetworkPolicy and nothing reaches the pods around the pod network; the chart then refuses it where its own objects contradict it."
             },
             "gatewayNamespace": {
               "type": "string",

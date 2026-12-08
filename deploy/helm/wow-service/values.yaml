@@ -130,18 +130,19 @@ networkPolicy:
   public:
     # Whether the chart tells CoSec that only the gateway can reach the public port
     # (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH=true), the statement a service in wow.cosec.mode: gateway needs to
-    # start. It holds only while `from` names the gateway's pods alone: each pod `from` admits can claim any identity to
-    # such a service. The chart refuses it for an entry of `from` that names no pods by their labels (an empty or no
-    # podSelector, an ipBlock), which admits every pod it reaches, and for an entry that names no namespace: pod labels
-    # are their namespace's owner's to set, so a rule by labels in any namespace lets each namespace's owner pass as the
-    # gateway. It refuses it too for a publicService.type other than ClusterIP, which forwards what reaches a node's
-    # port or the load balancer, and for a monitor on the HTTP port, whose scraper `from` would have to admit. The
-    # statement also rests on what the chart cannot see, which its install notes list: a network plugin that enforces
-    # NetworkPolicy, no other policy that admits more to these pods, no second network attached to them, nothing on the
-    # pods' own nodes you do not trust as the gateway, and no one who may port-forward to them or exec into them. Set it
-    # false when any of this does not hold; a service in gateway mode then does not start until you state it yourself
-    # (where it is true) or change its mode.
-    onlyGateway: true
+    # start: without it CoSec refuses to start, naming cosec.pipeline.identity.only-gateway-can-reach. Off by default,
+    # since it is a fact about the network the chart cannot see. Setting it true, you vouch that the cluster's network
+    # plugin enforces NetworkPolicy and that nothing reaches the pods around the pod network: no other policy that
+    # admits more to them, no second network attached to them, nothing on their own nodes you do not trust as the
+    # gateway (NetworkPolicy always admits a pod's own node), and no one who may port-forward to them or exec into them.
+    # The chart then checks what it renders, and refuses the statement where its own objects contradict it: an entry of
+    # `from` that names no pods by their labels (an empty or no podSelector, an ipBlock), which admits every pod it
+    # reaches; an entry that names no namespace, since pod labels are their namespace's owner's to set and a rule by
+    # labels in any namespace lets each namespace's owner pass as the gateway; a publicService.type other than
+    # ClusterIP, which forwards what reaches a node's port or the load balancer; a monitor on the HTTP port, whose
+    # scraper `from` would have to admit; an internal port of the HTTP port's number. A statement you write in config
+    # instead is yours alone: the chart checks none of it.
+    onlyGateway: false
     # The namespace your gateway runs in, when it runs in another namespace from the release: fills the default `from`
     # entry's kubernetes.io/metadata.name without repeating its podSelector. Mutually exclusive with sameNamespace and
     # with a custom `from`.

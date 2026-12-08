@@ -13,7 +13,7 @@ set:
         matchLabels:
           app.kubernetes.io/component: gateway
 tests:
-  - it: holds the JVM's options, the service's name for OpenTelemetry, the shutdown's bounds and the gateway statement
+  - it: holds the JVM's options, the service's name for OpenTelemetry and the shutdown's bounds, and by default no gateway statement
     asserts:
       - equal:
           path: metadata.name
@@ -26,11 +26,20 @@ tests:
             WOW_WAIT_MAXTIMEOUT: 60s
             WOW_CLUSTER_DRAINTIMEOUT: 10s
             WOW_SUBSCRIPTION_STOPTIMEOUT: 10s
-            COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"
+
+  # The statement is the operator's to make (#8456): the chart writes it only once onlyGateway says so.
+  - it: states that only the gateway can reach the public port when the operator sets onlyGateway
+    set:
+      networkPolicy.public.onlyGateway: true
+    asserts:
+      - equal:
+          path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
+          value: "true"
 
   - it: states that only the gateway can reach the public port only while the public NetworkPolicy makes it true
     set:
       networkPolicy.enabled: false
+      networkPolicy.public.onlyGateway: true
     asserts:
       - notExists:
           path: data.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH
@@ -44,6 +53,7 @@ tests:
 
   - it: leaves the gateway statement to the config when it names one, once
     set:
+      networkPolicy.public.onlyGateway: true
       config.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: false
     asserts:
       - equal:
@@ -52,6 +62,7 @@ tests:
 
   - it: leaves the gateway statement to the config under a relaxed Spring spelling without emitting a conflicting key
     set:
+      networkPolicy.public.onlyGateway: true
       config.COSEC_PIPELINE_IDENTITY_ONLY_GATEWAY_CAN_REACH: false
     asserts:
       - equal:

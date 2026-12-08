@@ -111,3 +111,29 @@ tests:
           pattern: network plugin enforces
       - matchRegexRaw:
           pattern: "that statement to CoSec is yours"
+
+  # The statement is off by default (#8456): the notes say what a service in gateway mode then needs.
+  - it: says, by default, that the chart states nothing and what a service in gateway mode needs to start
+    asserts:
+      - matchRegexRaw:
+          pattern: "The chart does not state to CoSec that only the gateway reaches the public port: networkPolicy.public.onlyGateway is\noff."
+      - matchRegexRaw:
+          pattern: "CoSec refuses, naming\ncosec.pipeline.identity.only-gateway-can-reach. Set networkPolicy.public.onlyGateway: true once the cluster's network\nplugin enforces NetworkPolicy"
+      - notMatchRegexRaw:
+          pattern: The chart states to CoSec
+
+  - it: says, without the policies, that a service in gateway mode needs the statement in config
+    set:
+      networkPolicy.enabled: false
+    asserts:
+      - matchRegexRaw:
+          pattern: "Without its NetworkPolicies the chart states nothing to CoSec"
+      - notMatchRegexRaw:
+          pattern: Set networkPolicy.public.onlyGateway
+
+  - it: says nothing of what a service in gateway mode needs when config states it
+    set:
+      config.COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH: "true"
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "does not state to CoSec|states nothing to CoSec"

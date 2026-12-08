@@ -129,7 +129,7 @@ fun startViewStore(
 /**
  * CoSec's statement that only its gateway reaches the node ([IdentityHeader.ONLY_GATEWAY_CAN_REACH_KEY]), which the
  * gateway mode of the `cosec` profile asks of every host: a test is reached by its own client alone. A deployment
- * states it with the wow-service chart's NetworkPolicy.
+ * states it with the wow-service chart's networkPolicy.public.onlyGateway, once its network makes it true.
  */
 private fun gatewayBoundary(profiles: List<String>): Map<String, Any> = if ("cosec" in profiles) {
     // A node behind the gateway is a deployment, development being a profile alone (#6972): memory, named on purpose.

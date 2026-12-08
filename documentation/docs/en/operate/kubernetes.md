@@ -85,6 +85,9 @@ resources:
 #     kubernetes.io/metadata.name: <the gateway's namespace>
 networkPolicy:
   public:
+    # CoSec's gateway mode starts only on the statement that only the gateway reaches the public port; true where the
+    # network plugin enforces NetworkPolicy and nothing reaches the pods around it, as Calico on the GA end-to-end run.
+    onlyGateway: true
     from:
       - podSelector:
           matchLabels:
@@ -270,18 +273,19 @@ networkPolicy:
   public:
     # Whether the chart tells CoSec that only the gateway can reach the public port
     # (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH=true), the statement a service in wow.cosec.mode: gateway needs to
-    # start. It holds only while `from` names the gateway's pods alone: each pod `from` admits can claim any identity to
-    # such a service. The chart refuses it for an entry of `from` that names no pods by their labels (an empty or no
-    # podSelector, an ipBlock), which admits every pod it reaches, and for an entry that names no namespace: pod labels
-    # are their namespace's owner's to set, so a rule by labels in any namespace lets each namespace's owner pass as the
-    # gateway. It refuses it too for a publicService.type other than ClusterIP, which forwards what reaches a node's
-    # port or the load balancer, and for a monitor on the HTTP port, whose scraper `from` would have to admit. The
-    # statement also rests on what the chart cannot see, which its install notes list: a network plugin that enforces
-    # NetworkPolicy, no other policy that admits more to these pods, no second network attached to them, nothing on the
-    # pods' own nodes you do not trust as the gateway, and no one who may port-forward to them or exec into them. Set it
-    # false when any of this does not hold; a service in gateway mode then does not start until you state it yourself
-    # (where it is true) or change its mode.
-    onlyGateway: true
+    # start: without it CoSec refuses to start, naming cosec.pipeline.identity.only-gateway-can-reach. Off by default,
+    # since it is a fact about the network the chart cannot see. Setting it true, you vouch that the cluster's network
+    # plugin enforces NetworkPolicy and that nothing reaches the pods around the pod network: no other policy that
+    # admits more to them, no second network attached to them, nothing on their own nodes you do not trust as the
+    # gateway (NetworkPolicy always admits a pod's own node), and no one who may port-forward to them or exec into them.
+    # The chart then checks what it renders, and refuses the statement where its own objects contradict it: an entry of
+    # `from` that names no pods by their labels (an empty or no podSelector, an ipBlock), which admits every pod it
+    # reaches; an entry that names no namespace, since pod labels are their namespace's owner's to set and a rule by
+    # labels in any namespace lets each namespace's owner pass as the gateway; a publicService.type other than
+    # ClusterIP, which forwards what reaches a node's port or the load balancer; a monitor on the HTTP port, whose
+    # scraper `from` would have to admit; an internal port of the HTTP port's number. A statement you write in config
+    # instead is yours alone: the chart checks none of it.
+    onlyGateway: false
     # The namespace your gateway runs in, when it runs in another namespace from the release: fills the default `from`
     # entry's kubernetes.io/metadata.name without repeating its podSelector. Mutually exclusive with sameNamespace and
     # with a custom `from`.
@@ -321,6 +325,8 @@ networkPolicy:
     public:
       gatewayNamespace: gateway
   ```
+
+  The chart states to CoSec that only the gateway reaches the public port only when you set `networkPolicy.public.onlyGateway: true`; it is off by default, since it is a fact about the network the chart cannot see. A service in gateway mode does not start without it: CoSec refuses, naming `cosec.pipeline.identity.only-gateway-can-reach`. Set it once the cluster's network plugin enforces NetworkPolicy and nothing reaches the pods around the pod network ([Run services in gateway mode](./security#run-services-in-gateway-mode)).
 - `<name>-internal` admits to the internal port the service's own nodes, the pods of its platform (`partOf`, which labels every object `app.kubernetes.io/part-of`), the pods of the peers it calls, which send the wait signals back, and `networkPolicy.internal.from`.
 
 A network plugin that does not enforce NetworkPolicy ignores them: then nothing keeps the internal port to the platform or the public port to the gateway, so keep both off every other network by other means, and do not let the chart state that only the gateway reaches the public port (`onlyGateway`). Where the plugin enforces them, they still always admit traffic from a pod's own node, a `hostNetwork` pod's or a node process's, and they add up: another policy that selects the pods admits more. While the chart states it, the public Service stays `ClusterIP` and no monitor scrapes the HTTP port, or the chart does not render: a NodePort or a LoadBalancer forwards to the pods what reaches a node's port or the load balancer, past the policy on a plugin that does not enforce it, and, on one that does, from a node's address, which many plugins are thought to admit as host traffic (suspected, not tested); a monitor's scraper would have to be admitted to the public port.
@@ -544,7 +550,7 @@ metrics:
 
 Keep the meters on the agent's port. A metrics port of its own is opened on the pod and admitted by `<name>-public` from `networkPolicy.metrics.from` alone, Prometheus' pods by default: the scraper reaches the meters and nothing else. A monitor reads the agent's Prometheus exporter, which is off until `OTEL_METRICS_EXPORTER=prometheus` turns it on: the eShop's values push over OTLP instead, so set it in `config` before you enable a monitor.
 
-With the meters on the HTTP port (`metrics.port` equal to `ports.http`) and the NetworkPolicies on, the scraper is admitted only through `networkPolicy.public.from`, which admits it to the service's API too: the public port believes the `CoSec-Identity` of whatever reaches it. So while the chart states that only the gateway reaches the public port (`networkPolicy.public.onlyGateway`, true by default), it refuses that setup. To choose it, set `onlyGateway: false`: a service in gateway mode then starts only once you state the boundary yourself in `config` (`COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH`), vouching for the scraper, or once it leaves gateway mode. The chart's notes warn of it when it renders that setup.
+With the meters on the HTTP port (`metrics.port` equal to `ports.http`) and the NetworkPolicies on, the scraper is admitted only through `networkPolicy.public.from`, which admits it to the service's API too: the public port believes the `CoSec-Identity` of whatever reaches it. So while the chart states that only the gateway reaches the public port (`networkPolicy.public.onlyGateway: true`), it refuses that setup. To choose it, leave `onlyGateway` off: a service in gateway mode then starts only once you state the boundary yourself in `config` (`COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH`), vouching for the scraper, or once it leaves gateway mode. The chart's notes warn of it when it renders that setup.
 
 Give the monitor the labels your Prometheus selects (`labels`). What to alert on is in [Observability](./observability#what-to-alert-on).
 

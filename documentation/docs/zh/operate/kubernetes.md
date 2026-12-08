@@ -85,6 +85,9 @@ resources:
 #     kubernetes.io/metadata.name: <the gateway's namespace>
 networkPolicy:
   public:
+    # CoSec's gateway mode starts only on the statement that only the gateway reaches the public port; true where the
+    # network plugin enforces NetworkPolicy and nothing reaches the pods around it, as Calico on the GA end-to-end run.
+    onlyGateway: true
     from:
       - podSelector:
           matchLabels:
@@ -270,18 +273,19 @@ networkPolicy:
   public:
     # Whether the chart tells CoSec that only the gateway can reach the public port
     # (COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH=true), the statement a service in wow.cosec.mode: gateway needs to
-    # start. It holds only while `from` names the gateway's pods alone: each pod `from` admits can claim any identity to
-    # such a service. The chart refuses it for an entry of `from` that names no pods by their labels (an empty or no
-    # podSelector, an ipBlock), which admits every pod it reaches, and for an entry that names no namespace: pod labels
-    # are their namespace's owner's to set, so a rule by labels in any namespace lets each namespace's owner pass as the
-    # gateway. It refuses it too for a publicService.type other than ClusterIP, which forwards what reaches a node's
-    # port or the load balancer, and for a monitor on the HTTP port, whose scraper `from` would have to admit. The
-    # statement also rests on what the chart cannot see, which its install notes list: a network plugin that enforces
-    # NetworkPolicy, no other policy that admits more to these pods, no second network attached to them, nothing on the
-    # pods' own nodes you do not trust as the gateway, and no one who may port-forward to them or exec into them. Set it
-    # false when any of this does not hold; a service in gateway mode then does not start until you state it yourself
-    # (where it is true) or change its mode.
-    onlyGateway: true
+    # start: without it CoSec refuses to start, naming cosec.pipeline.identity.only-gateway-can-reach. Off by default,
+    # since it is a fact about the network the chart cannot see. Setting it true, you vouch that the cluster's network
+    # plugin enforces NetworkPolicy and that nothing reaches the pods around the pod network: no other policy that
+    # admits more to them, no second network attached to them, nothing on their own nodes you do not trust as the
+    # gateway (NetworkPolicy always admits a pod's own node), and no one who may port-forward to them or exec into them.
+    # The chart then checks what it renders, and refuses the statement where its own objects contradict it: an entry of
+    # `from` that names no pods by their labels (an empty or no podSelector, an ipBlock), which admits every pod it
+    # reaches; an entry that names no namespace, since pod labels are their namespace's owner's to set and a rule by
+    # labels in any namespace lets each namespace's owner pass as the gateway; a publicService.type other than
+    # ClusterIP, which forwards what reaches a node's port or the load balancer; a monitor on the HTTP port, whose
+    # scraper `from` would have to admit; an internal port of the HTTP port's number. A statement you write in config
+    # instead is yours alone: the chart checks none of it.
+    onlyGateway: false
     # The namespace your gateway runs in, when it runs in another namespace from the release: fills the default `from`
     # entry's kubernetes.io/metadata.name without repeating its podSelector. Mutually exclusive with sameNamespace and
     # with a custom `from`.
@@ -321,6 +325,8 @@ networkPolicy:
     public:
       gatewayNamespace: gateway
   ```
+
+  只有在你设置 `networkPolicy.public.onlyGateway: true` 时，chart 才向 CoSec 声明只有网关能访问公开端口；它默认关闭，因为这是 chart 看不到的网络事实。没有这个声明，网关模式的服务不会启动：CoSec 拒绝启动，并指出 `cosec.pipeline.identity.only-gateway-can-reach`。集群的网络插件执行 NetworkPolicy、且没有东西绕过 Pod 网络到达这些 Pod 后，再设置它（[以网关模式运行服务](./security#run-services-in-gateway-mode)）。
 - `<name>-internal` 放行以下 Pod 访问内部端口：本服务的节点、它所属平台的 Pod（`partOf`，它给每个对象打上 `app.kubernetes.io/part-of` 标签）、它调用的对端的 Pod（对端会回送等待信号），以及 `networkPolicy.internal.from`。
 
 网络插件不执行 NetworkPolicy 时，这些策略不起作用：这时没有东西把内部端口限制在平台之内，也没有东西把公开端口限制给网关，要用别的办法让两个端口都只在该在的网络上可达，并且不要让 chart 声明只有网关能访问公开端口（`onlyGateway`）。网络插件执行这些策略时，它们也总是放行来自 Pod 所在节点的流量，例如 `hostNetwork` 的 Pod 或节点上的进程；而且策略是叠加的：另一条选中这些 Pod 的策略会放行更多。chart 写出这个声明时，公开 Service 要保持 `ClusterIP`，也不能有监控抓取 HTTP 端口，否则 chart 不渲染：NodePort 或 LoadBalancer 会把到达节点端口或负载均衡器的流量转发给 Pod，在不执行策略的插件上绕过策略；在执行策略的插件上，这些流量来自节点的地址，很多插件被认为会把它当作主机流量放行（推测，未经测试）；监控的抓取方则必须被放行到公开端口。
@@ -544,7 +550,7 @@ metrics:
 
 把指标放在 agent 的端口上。独立的指标端口会在 Pod 上打开，并由 `<name>-public` 只按 `networkPolicy.metrics.from`（默认是 Prometheus 的 Pod）放行：抓取方只能访问指标，别的都访问不到。监控对象读的是 agent 的 Prometheus exporter，它要设置 `OTEL_METRICS_EXPORTER=prometheus` 才会打开：eShop 的 values 用的是 OTLP 推送，所以启用监控对象之前，先在 `config` 里设置它。
 
-指标放在 HTTP 端口上（`metrics.port` 等于 `ports.http`）且开启了网络策略时，抓取方只能经 `networkPolicy.public.from` 放行，而这同时把服务的 API 也向它放行：公开端口相信到达它的任何 `CoSec-Identity`。所以 chart 声明只有网关能访问公开端口时（`networkPolicy.public.onlyGateway`，默认为真），它拒绝这种配置。要选它，把 `onlyGateway` 设为 false：网关模式的服务要等你在 `config` 里自己写出边界声明（`COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH`），为抓取方担保，或者离开网关模式，才会启动。chart 渲染这种配置时，它的说明会给出警告。
+指标放在 HTTP 端口上（`metrics.port` 等于 `ports.http`）且开启了网络策略时，抓取方只能经 `networkPolicy.public.from` 放行，而这同时把服务的 API 也向它放行：公开端口相信到达它的任何 `CoSec-Identity`。所以 chart 声明只有网关能访问公开端口时（`networkPolicy.public.onlyGateway: true`），它拒绝这种配置。要选它，就不要打开 `onlyGateway`：网关模式的服务要等你在 `config` 里自己写出边界声明（`COSEC_PIPELINE_IDENTITY_ONLYGATEWAYCANREACH`），为抓取方担保，或者离开网关模式，才会启动。chart 渲染这种配置时，它的说明会给出警告。
 
 给监控对象加上你的 Prometheus 所选择的标签（`labels`）。要对什么告警，见[可观测性](./observability#what-to-alert-on)。
 

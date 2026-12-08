@@ -3,11 +3,13 @@
 # labels (#6935): an entry that admits every pod of a namespace, of every namespace, or of an address range lets each of
 # those pods claim any identity. And only while each names its namespace, by kubernetes.io/metadata.name or by being the
 # release's own: pod labels are their namespace's owner's, so a rule by labels in any namespace lets each namespace's
-# owner pass as the gateway. A suite of its own: the refusal is the chart's validation.
+# owner pass as the gateway. A suite of its own: the refusal is the chart's validation. The statement is off by
+# default (#8456), so the suite states it: a row that turns it off says so.
 suite: the public port's gateway-only statement holds only for the gateway's pods, in a namespace named
 templates:
   - templates/configmap.yaml
 set:
+  networkPolicy.public.onlyGateway: true
   service.name: eshop-ordering-service
   image.repository: ghcr.io/example/eshop-ordering-server
 tests:
