@@ -147,7 +147,7 @@ class EshopStack(
 
     /**
      * The node holding the ordering's command lease of [partition] (`wow_lease`), or null while none holds a live one.
-     * Its lease group is `<service>/<context>`.
+     * Its lease group is the context, of service `eshop-ordering-service`.
      */
     fun orderingOwnerOf(partition: Int): String? =
         DriverManager.getConnection(
@@ -156,11 +156,12 @@ class EshopStack(
             postgres.password
         ).use { connection ->
             connection.prepareStatement(
-                "SELECT owner FROM wow_lease WHERE lease_group = ? AND partition = ? AND expires_at > ?",
+                "SELECT owner FROM wow_lease WHERE service = ? AND lease_group = ? AND partition = ? AND expires_at > ?",
             ).use { statement ->
-                statement.setString(1, "eshop-ordering-service/${ORDER.context}")
-                statement.setInt(2, partition)
-                statement.setLong(3, System.currentTimeMillis())
+                statement.setString(1, "eshop-ordering-service")
+                statement.setString(2, ORDER.context)
+                statement.setInt(3, partition)
+                statement.setLong(4, System.currentTimeMillis())
                 statement.executeQuery().use { rows -> if (rows.next()) rows.getString(1) else null }
             }
         }
