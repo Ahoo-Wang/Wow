@@ -20,7 +20,8 @@ import org.junit.jupiter.api.Test
 class ClickHouseEngineTest {
     private val state = ClickHouseEngine("ReplacingMergeTree", "version", "tenant_id, aggregate_id", "", null)
     private val ttl = "toDateTime(commit_time) + toIntervalSecond(2592000)"
-    private val history = ClickHouseEngine("ReplacingMergeTree", null, "tenant_id, aggregate_id, version", "toYYYYMM(commit_time)", ttl)
+    private val history =
+        ClickHouseEngine("ReplacingMergeTree", null, "tenant_id, aggregate_id, version", "toYYYYMM(commit_time)", ttl)
 
     @Test
     fun `an engine's arguments, partition and TTL should be read from its full definition`() {
@@ -69,7 +70,8 @@ class ClickHouseEngineTest {
         state.copy(partitionKey = "toYYYYMM(commit_time)").mismatch(state).assert()
             .isEqualTo("is partitioned by nothing, where the Sink partitions it by toYYYYMM(commit_time)")
         history.ttlDiffers(history.copy(ttl = null)).assert().isTrue()
-        history.ttlDiffers(history.copy(ttl = "toDateTime(commit_time)  +\ntoIntervalSecond(2592000)")).assert().isFalse()
+        val spaced = history.copy(ttl = "toDateTime(commit_time)  +\ntoIntervalSecond(2592000)")
+        history.ttlDiffers(spaced).assert().isFalse()
     }
 
     @Test

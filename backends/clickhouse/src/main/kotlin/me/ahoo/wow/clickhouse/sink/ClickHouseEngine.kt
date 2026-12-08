@@ -66,6 +66,7 @@ data class ClickHouseEngine(
 
     private fun partitioned(key: String): String = if (key.isEmpty()) "by nothing" else "by $key"
 
+    @InternalWowApi
     companion object {
         /** The prefixes ClickHouse gives a replicated member of the `MergeTree` family. */
         private val REPLICATED = listOf("Replicated", "Shared")
@@ -93,7 +94,7 @@ data class ClickHouseEngine(
         }
 
         /** The arguments [engineFull] gives the engine [engine], split at its top-level commas. */
-        fun arguments(engine: String, engineFull: String): List<String> {
+        internal fun arguments(engine: String, engineFull: String): List<String> {
             if (!engineFull.startsWith("$engine(")) return emptyList()
             var depth = 0
             val arguments = mutableListOf<String>()

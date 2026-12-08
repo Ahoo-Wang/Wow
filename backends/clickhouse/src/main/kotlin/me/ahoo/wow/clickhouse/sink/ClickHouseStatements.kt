@@ -122,7 +122,12 @@ internal class ClientStatements(
     }
 
     /** A row of `system.tables`, its engine's columns. */
-    private class TableRow(val engine: String, val engineFull: String, val sortingKey: String, val partitionKey: String) {
+    private class TableRow(
+        val engine: String,
+        val engineFull: String,
+        val sortingKey: String,
+        val partitionKey: String,
+    ) {
         fun engine(): ClickHouseEngine = ClickHouseEngine.of(engine, engineFull, sortingKey, partitionKey)
     }
 
@@ -131,7 +136,12 @@ internal class ClientStatements(
             "WHERE database = {database:String} AND name = {name:String}",
         mapOf<String, Any>("database" to database, "name" to name),
     ).firstOrNull()?.let {
-        TableRow(it.getString("engine"), it.getString("engine_full"), it.getString("sorting_key"), it.getString("partition_key"))
+        TableRow(
+            it.getString("engine"),
+            it.getString("engine_full"),
+            it.getString("sorting_key"),
+            it.getString("partition_key"),
+        )
     }
 
     /** An identifier as an engine's argument writes it: bare, or in backquotes or single quotes. */

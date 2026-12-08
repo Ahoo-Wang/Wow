@@ -318,7 +318,8 @@ class ClickHouseSink internal constructor(
         if (!ClickHouseSinkSchema.hasFormat(comment)) {
             return "${expected.name} is not of format ${ClickHouseSinkSchema.FORMAT}"
         }
-        expected.columns?.let { expected.mismatch(statements.columns(schema.database, expected.name)) }?.let { return it }
+        expected.columns?.let { expected.mismatch(statements.columns(schema.database, expected.name)) }
+            ?.let { return it }
         return engineProblemOf(expected)
     }
 
@@ -337,16 +338,16 @@ class ClickHouseSink internal constructor(
         if (!ClickHouseSinkSchema.hasFormat(comment)) {
             return "$name is not of format ${ClickHouseSinkSchema.FORMAT}"
         }
-        engineProblemOf(expected)?.let { return it }
-        ttlStatementOf(expected)?.let { statement ->
-            return "$name keeps its rows for another time than history.ttl says, which a Sink with ddl=auto " +
-                "changes: $statement"
-        }
         if (expected.columns == null || newer && name == schema.stateFlat) {
             return null
         }
         val actual = statements.columns(schema.database, name)
         expected.mismatch(actual)?.let { return it }
+        engineProblemOf(expected)?.let { return it }
+        ttlStatementOf(expected)?.let { statement ->
+            return "$name keeps its rows for another time than history.ttl says, which a Sink with ddl=auto " +
+                "changes: $statement"
+        }
         val lacking = expected.lacking(actual)
         val missing = expected.missing(actual)
         if (lacking.isEmpty() && missing.isEmpty()) {
