@@ -107,7 +107,9 @@ internal class MongoLogLookups(private val partitions: Int, private val document
             if (!failure.isDuplicateKey()) throw failure
         }
         // What refused it is on the primary, maybe not yet in a majority (an append or a void in flight): read it there.
-        val primary = deadline.of(collection.log.withReadConcern(ReadConcern.LOCAL).withReadPreference(ReadPreference.primary()))
+        val primary = deadline.of(
+            collection.log.withReadConcern(ReadConcern.LOCAL).withReadPreference(ReadPreference.primary()),
+        )
         return requestIn(collection, ref, requestId, deadline)
             ?: findByRequestIdIn(collection, Filters.eq(PARTITION, partitionOf(ref)), ref.tenantId, requestId, primary)
             ?: throw MongoException("The request key of $requestId refused a void of $ref, and no read found its holder.")

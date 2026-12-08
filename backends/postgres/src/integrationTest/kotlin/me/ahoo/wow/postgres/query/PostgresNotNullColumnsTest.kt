@@ -80,13 +80,14 @@ class PostgresNotNullColumnsTest {
     }
 
     /** Whether [table] in the current schema has the check constraint [name]. */
-    private fun hasCheck(table: String, name: String): Boolean = PostgresFixture.dataSource.connection.use { connection ->
-        connection.prepareStatement(CHECK).use { statement ->
-            statement.setString(1, table)
-            statement.setString(2, name)
-            statement.executeQuery().use { it.next() }
+    private fun hasCheck(table: String, name: String): Boolean =
+        PostgresFixture.dataSource.connection.use { connection ->
+            connection.prepareStatement(CHECK).use { statement ->
+                statement.setString(1, table)
+                statement.setString(2, name)
+                statement.executeQuery().use { it.next() }
+            }
         }
-    }
 
     private companion object {
         val CHECK = """
