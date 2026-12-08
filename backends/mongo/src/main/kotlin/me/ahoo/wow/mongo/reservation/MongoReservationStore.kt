@@ -268,7 +268,7 @@ class MongoReservationStore(
                     return@mongo ConfirmOutcome.Taken(holder)
                 }
             }
-            error("Confirming a key in $scope for $owner kept racing other writers.")
+            error("Confirming $key in $scope for $owner kept racing other writers.")
         }
     }
 

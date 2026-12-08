@@ -55,6 +55,9 @@ class KernelReservationExpiryTest {
     /** Reserves [name], then refuses: the attempt gives its hold up. */
     data class Claim(val name: String)
 
+    /** Commits an event and reserves nothing: its entry carries no transport. */
+    data class Touch(val note: String)
+
     class User(val id: String) {
         var name: String? = null
     }
@@ -67,6 +70,7 @@ class KernelReservationExpiryTest {
                 else -> Decision.reject("taken", body.name)
             }
         }
+        decide<Touch>(Creation.ALLOWED) { _, body -> Decision.events(Registered(body.note)) }
         decideSuspending<Claim> { _, body ->
             reserve(NAMES, body.name)
             Decision.reject("refused", body.name)
@@ -211,12 +215,17 @@ class KernelReservationExpiryTest {
     }
 
     @Test
-    fun `a key whose holder's request committed without it is another owner's once it expired`() = runTest {
+    fun `a key whose holders' requests committed without it is another owner's once it expired`() = runTest {
         crashing.crashing = false
         register("u-1", "bob", request = "r-x").assert().isInstanceOf(CommandOutcome.Committed::class.java)
-        // An earlier attempt of the same request reserved the key, and was decided again without it.
-        reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of("r-x"), TTL)
-            .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+        kernel.execute(model, Command("c-y", "r-y", user("u-1"), Touch("note")))
+            .assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        // Earlier attempts of the same requests reserved the key, and were decided again without it: one committed
+        // another key, the other no key at all.
+        listOf("r-x", "r-y").forEach { request ->
+            reservations.reserve(SCOPE, "ahoo", user("u-1"), Holds.of(request), TTL)
+                .assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
+        }
         expire()
 
         register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)

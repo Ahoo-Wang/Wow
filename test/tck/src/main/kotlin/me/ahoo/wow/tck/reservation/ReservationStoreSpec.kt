@@ -85,14 +85,14 @@ abstract class ReservationStoreSpec {
                 async(Dispatchers.Default) { store.reserve(scope, "alice", owner("user-$owner"), H1, TTL) }
             }.awaitAll()
         }
-        val winners = outcomes.mapNotNull { it.reserved() }
+        val winners = outcomes.mapNotNull { (it as? ReserveOutcome.Reserved)?.reservation }
         winners.size.assert().isEqualTo(1)
         store.find(scope, "alice")?.owner.assert().isEqualTo(winners.single().owner)
     }
 
     @Test
     fun `an expired pending reservation of another owner is reported, never taken, by a reserve`(): Unit = runBlocking {
-        val held = store.reserve(scope, "alice", user1, H1, TTL).reserved()!!
+        val held = store.reserve(scope, "alice", user1, H1, TTL).reserved()
         clock.advance(TTL)
         store.reserve(scope, "alice", user2, H2, TTL).assert().isEqualTo(ReserveOutcome.Expired(held))
         store.reserve(scope, "alice", user2, H2, TTL).assert().isEqualTo(ReserveOutcome.Expired(held))
@@ -103,7 +103,7 @@ abstract class ReservationStoreSpec {
 
     @Test
     fun `a takeover replaces exactly the expired reservation it names`(): Unit = runBlocking {
-        val held = store.reserve(scope, "alice", user1, H1, TTL).reserved()!!
+        val held = store.reserve(scope, "alice", user1, H1, TTL).reserved()
         clock.advance(TTL)
         val expired = (store.reserve(scope, "alice", user2, H2, TTL) as ReserveOutcome.Expired).by
         expired.assert().isEqualTo(held)
@@ -120,12 +120,12 @@ abstract class ReservationStoreSpec {
     @Test
     fun `a takeover misses a reservation that was renewed, confirmed, given up or is still live`(): Unit =
         runBlocking {
-            val live = store.reserve(scope, "alice", user1, H1, TTL).reserved()!!
+            val live = store.reserve(scope, "alice", user1, H1, TTL).reserved()
             store.takeOver(scope, "alice", user2, H2, TTL, live).assert().isNull()
             store.find(scope, "alice").assert().isEqualTo(live)
 
             clock.advance(TTL)
-            val renewed = store.reserve(scope, "alice", user1, H3, TTL).reserved()!!
+            val renewed = store.reserve(scope, "alice", user1, H3, TTL).reserved()
             store.takeOver(scope, "alice", user2, H2, TTL, live).assert().isNull()
             store.find(scope, "alice").assert().isEqualTo(renewed)
             // Expired again, under another expiry than the one the taker read: still not the reservation it names.
@@ -133,13 +133,16 @@ abstract class ReservationStoreSpec {
             store.takeOver(scope, "alice", user2, H2, TTL, live).assert().isNull()
             store.confirm(scope, "alice", user1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
 
-            val confirmed = store.reserve(scope, "carol", user1, H1, TTL).reserved()!!
+            val pending = store.reserve(scope, "carol", user1, H1, TTL).reserved()
             clock.advance(TTL)
             store.confirm(scope, "carol", user1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
+            store.takeOver(scope, "carol", user2, H2, TTL, pending).assert().isNull()
+            // A confirmed reservation never expires: naming one takes nothing.
+            val confirmed = Reservation(scope, "carol", user1, null, version = 1)
             store.takeOver(scope, "carol", user2, H2, TTL, confirmed).assert().isNull()
             store.find(scope, "carol")?.owner.assert().isEqualTo(user1)
 
-            val given = store.reserve(scope, "bob", user1, H1, TTL).reserved()!!
+            val given = store.reserve(scope, "bob", user1, H1, TTL).reserved()
             clock.advance(TTL)
             store.abandon(scope, "bob", user1, H1).assert().isTrue()
             store.takeOver(scope, "bob", user2, H2, TTL, given).assert().isNull()
@@ -148,7 +151,7 @@ abstract class ReservationStoreSpec {
 
     @Test
     fun `concurrent takeovers of one expired reservation let exactly one owner win`(): Unit = runBlocking {
-        val held = store.reserve(scope, "alice", user1, H1, TTL).reserved()!!
+        val held = store.reserve(scope, "alice", user1, H1, TTL).reserved()
         clock.advance(TTL)
         val outcomes = coroutineScope {
             (1..CONTENDERS).map { owner ->
@@ -194,7 +197,7 @@ abstract class ReservationStoreSpec {
 
     @Test
     fun `confirming takes the key over from another owner's expired pending reservation only`(): Unit = runBlocking {
-        val held = store.reserve(scope, "alice", user2, H2, TTL).reserved()!!
+        val held = store.reserve(scope, "alice", user2, H2, TTL).reserved()
         store.confirm(scope, "alice", user1, 1).assert().isEqualTo(ConfirmOutcome.Taken(held))
         store.find(scope, "alice").assert().isEqualTo(held)
         clock.advance(TTL)
@@ -206,7 +209,7 @@ abstract class ReservationStoreSpec {
 
     @Test
     fun `only the owner abandons, confirms or releases a reservation`(): Unit = runBlocking {
-        val held = store.reserve(scope, "alice", user1, H1, TTL).reserved()!!
+        val held = store.reserve(scope, "alice", user1, H1, TTL).reserved()
         store.abandon(scope, "alice", user2, H1).assert().isFalse()
         store.confirm(scope, "alice", user2, 1).assert().isEqualTo(ConfirmOutcome.Taken(held))
         store.release(scope, "alice", user2, 2).assert().isFalse()
@@ -261,11 +264,11 @@ abstract class ReservationStoreSpec {
         store.release(scope, "alice", user1, 2).assert().isTrue()
         store.release(scope, "alice", user1, 2).assert().isFalse()
         store.find(scope, "alice").assert().isNull()
-        store.reserve(scope, "alice", user2, H1, TTL).reserved()?.owner.assert().isEqualTo(user2)
+        store.reserve(scope, "alice", user2, H1, TTL).reserved().owner.assert().isEqualTo(user2)
         store.confirm(scope, "alice", user2, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
         store.release(scope, "alice", user2, 2).assert().isTrue()
         store.find(scope, "alice").assert().isNull()
-        store.reserve(scope, "alice", owner("user-3"), H1, TTL).reserved()?.owner.assert().isEqualTo(owner("user-3"))
+        store.reserve(scope, "alice", owner("user-3"), H1, TTL).reserved().owner.assert().isEqualTo(owner("user-3"))
     }
 
     @Test
@@ -325,7 +328,7 @@ abstract class ReservationStoreSpec {
     fun `namespaces are separate`(): Unit = runBlocking {
         val other = scope.copyWith(namespace = "$namespace-other")
         store.reserve(scope, "alice", user1, H1, TTL)
-        store.reserve(other, "alice", user2, H1, TTL).reserved()?.owner.assert().isEqualTo(user2)
+        store.reserve(other, "alice", user2, H1, TTL).reserved().owner.assert().isEqualTo(user2)
         store.release(scope, "alice", user1, 2).assert().isTrue()
         store.find(other, "alice")?.owner.assert().isEqualTo(user2)
     }
@@ -354,7 +357,7 @@ abstract class ReservationStoreSpec {
         listOf(AggregateType(CONTEXT, "account"), AggregateType("$CONTEXT-other", "user")).forEach { type ->
             val other = scope.copyWith(type = type)
             val elsewhere = type.ref(TENANT, "user-1")
-            store.reserve(other, "alice", elsewhere, H1, TTL).reserved()?.owner.assert().isEqualTo(elsewhere)
+            store.reserve(other, "alice", elsewhere, H1, TTL).reserved().owner.assert().isEqualTo(elsewhere)
             store.confirm(other, "alice", elsewhere, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
             store.find(other, "alice").assert().isEqualTo(Reservation(other, "alice", elsewhere, null, version = 1))
             store.release(other, "alice", elsewhere, 2).assert().isTrue()
@@ -366,13 +369,15 @@ abstract class ReservationStoreSpec {
     fun `a key is unique within its aggregate type, however many owners of it ask`(): Unit = runBlocking {
         val owners = (1..CONTENDERS).map { owner("user-$it") }
         val taken = owners.map { owner ->
-            async(Dispatchers.Default) { store.reserve(scope, "carol", owner, H1, TTL).reserved()?.owner }
+            async(Dispatchers.Default) {
+                (store.reserve(scope, "carol", owner, H1, TTL) as? ReserveOutcome.Reserved)?.reservation?.owner
+            }
         }.awaitAll().filterNotNull()
         taken.assert().hasSize(1)
         store.find(scope, "carol")?.owner.assert().isEqualTo(taken.single())
         val account = scope.copyWith(type = AggregateType(CONTEXT, "account"))
         val accountOwner = account.type.ref(TENANT, "account-1")
-        store.reserve(account, "carol", accountOwner, H1, TTL).reserved()?.owner.assert().isEqualTo(accountOwner)
+        store.reserve(account, "carol", accountOwner, H1, TTL).reserved().owner.assert().isEqualTo(accountOwner)
     }
 
     @Test
@@ -388,7 +393,7 @@ abstract class ReservationStoreSpec {
         store.release(scope, "alice", tenantSlashed, 2).assert().isFalse()
         store.abandon(scope, "alice", tenantSlashed, H1).assert().isFalse()
         store.find(scope, "alice").assert().isEqualTo(reserved)
-        store.reserve(scope, "bob", dotted, "\$hold.x", TTL).reserved()?.owner.assert().isEqualTo(dotted)
+        store.reserve(scope, "bob", dotted, "\$hold.x", TTL).reserved().owner.assert().isEqualTo(dotted)
         store.confirm(scope, "bob", dotted, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
         store.find(scope, "bob").assert().isEqualTo(Reservation(scope, "bob", dotted, null, version = 1))
     }
@@ -397,12 +402,12 @@ abstract class ReservationStoreSpec {
     fun `a system key is unique across tenants and apart from the tenants' own keys`(): Unit = runBlocking {
         val system = scope.copyWith(tenantId = ReservationScope.SYSTEM_TENANT)
         val elsewhere = owner("user-2", tenant = "tenant-b")
-        store.reserve(system, "alice", user1, H1, TTL).reserved()?.scope?.isSystem.assert().isEqualTo(true)
+        store.reserve(system, "alice", user1, H1, TTL).reserved().scope.isSystem.assert().isEqualTo(true)
         store.reserve(system, "alice", elsewhere, H2, TTL).assert().isInstanceOf(ReserveOutcome.Held::class.java)
         store.confirm(system, "alice", user1, 1).assert().isEqualTo(ConfirmOutcome.Confirmed)
         store.reserve(system, "alice", elsewhere, H2, TTL).assert().isInstanceOf(ReserveOutcome.Held::class.java)
         store.find(system, "alice").assert().isEqualTo(Reservation(system, "alice", user1, null, version = 1))
-        store.reserve(scope, "alice", user2, H1, TTL).reserved()?.owner.assert().isEqualTo(user2)
+        store.reserve(scope, "alice", user2, H1, TTL).reserved().owner.assert().isEqualTo(user2)
     }
 
     @Test
@@ -447,10 +452,10 @@ abstract class ReservationStoreSpec {
             user1,
             H1,
             TTL
-        ).reserved()?.version.assert().isEqualTo(ReservationStore.UNVERSIONED)
+        ).reserved().version.assert().isEqualTo(ReservationStore.UNVERSIONED)
         store.release(scope, "alice", user1, 1).assert().isTrue()
         store.confirm(scope, "bob", user1, 7)
-        store.reserve(scope, "bob", user1, H1, TTL).reserved()?.version.assert().isEqualTo(7)
+        store.reserve(scope, "bob", user1, H1, TTL).reserved().version.assert().isEqualTo(7)
         store.release(scope, "bob", user1, ReservationStore.ANY_VERSION).assert().isTrue()
         store.find(scope, "bob").assert().isNull()
     }
@@ -468,10 +473,25 @@ abstract class ReservationStoreSpec {
         }
     }
 
+    @Test
+    fun `a takeover is refused what a reservation is refused`(): Unit = runBlocking {
+        val held = store.reserve(scope, "alice", user1, H1, TTL).reserved()
+        clock.advance(TTL)
+        val account = AggregateType(CONTEXT, "account").ref(TENANT, "u")
+        listOf<suspend () -> Unit>(
+            { store.takeOver(scope, "alice", user2, H2, Duration.ZERO, held) },
+            { store.takeOver(scope, "alice", user2, " ", TTL, held) },
+            { store.takeOver(scope, "alice", account, H2, TTL, held) },
+        ).forEach { takeOver ->
+            assertThrownBy<IllegalArgumentException> { runBlocking { takeOver() } }
+        }
+        store.reserve(scope, "alice", user2, H2, TTL).assert().isEqualTo(ReserveOutcome.Expired(held))
+    }
+
     private fun owner(id: String, tenant: String = TENANT): AggregateRef = USER.ref(tenant, id)
 
-    /** The reservation the owner now holds, or null when the key is another owner's. */
-    private fun ReserveOutcome.reserved(): Reservation? = (this as? ReserveOutcome.Reserved)?.reservation
+    /** The reservation the owner now holds: a reserve expected to take or keep the key. */
+    private fun ReserveOutcome.reserved(): Reservation = (this as ReserveOutcome.Reserved).reservation
 
     protected companion object {
         val TTL = 30.seconds

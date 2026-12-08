@@ -97,7 +97,7 @@ class PostgresReservationStore(
         return jdbc { connection ->
             val tables = tablesOf(connection, scope.type)
             // A holder that went away, or committed after the statement's snapshot, is read again by the next reserve.
-            repeat(WRITE_ATTEMPTS) {
+            repeat(RESERVE_ATTEMPTS) {
                 val now = clock.millis()
                 val outcome = connection.prepareStatement(tables.reserve).use { reserve ->
                     var index = reserve.setKey(1, scope, key)
@@ -171,7 +171,7 @@ class PostgresReservationStore(
         return jdbc { connection ->
             val tables = tablesOf(connection, scope.type)
             // A holder that went away between the upsert and the read is retried: the next upsert takes the key.
-            repeat(WRITE_ATTEMPTS) {
+            repeat(CONFIRM_ATTEMPTS) {
                 val now = clock.millis()
                 val confirmed = connection.prepareStatement(tables.confirm).use { confirm ->
                     val index = confirm.setOwner(confirm.setKey(1, scope, key), owner)
@@ -190,7 +190,7 @@ class PostgresReservationStore(
                     return@jdbc ConfirmOutcome.Taken(holder)
                 }
             }
-            error("Confirming a key in $scope for $owner kept racing other writers.")
+            error("Confirming $key in $scope for $owner kept racing other writers.")
         }
     }
 
@@ -213,7 +213,8 @@ class PostgresReservationStore(
         dispatcher.jdbc { dataSource.autoCommitted(block) }
 
     private companion object {
-        const val WRITE_ATTEMPTS = 8
+        const val RESERVE_ATTEMPTS = 8
+        const val CONFIRM_ATTEMPTS = 8
 
         fun requireOwnType(scope: ReservationScope, owner: AggregateRef) =
             require(owner.type == scope.type) { "$owner reserves keys of its own aggregate type only." }
