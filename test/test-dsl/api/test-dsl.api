@@ -150,6 +150,20 @@ public final class me/ahoo/wow/test/Expectations {
 	public final fun getResults ()Ljava/util/Map;
 }
 
+public final class me/ahoo/wow/test/FilterExpressionsKt {
+	public static final fun expectFilter (Lme/ahoo/wow/api/query/FilterExpression;Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/api/query/FilterExpression;
+	public static final fun expectFilter (Lme/ahoo/wow/api/query/FilterExpression;Lkotlin/reflect/KClass;Lme/ahoo/wow/api/query/QueryField;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/api/query/FieldPredicate;
+	public static synthetic fun expectFilter$default (Lme/ahoo/wow/api/query/FilterExpression;Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/api/query/FilterExpression;
+	public static synthetic fun expectFilter$default (Lme/ahoo/wow/api/query/FilterExpression;Lkotlin/reflect/KClass;Lme/ahoo/wow/api/query/QueryField;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/api/query/FieldPredicate;
+	public static final fun findFilter (Lme/ahoo/wow/api/query/FilterExpression;Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function1;)Lme/ahoo/wow/api/query/FilterExpression;
+	public static final fun findFilter (Lme/ahoo/wow/api/query/FilterExpression;Lkotlin/reflect/KClass;Lme/ahoo/wow/api/query/QueryField;)Lme/ahoo/wow/api/query/FieldPredicate;
+	public static synthetic fun findFilter$default (Lme/ahoo/wow/api/query/FilterExpression;Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lme/ahoo/wow/api/query/FilterExpression;
+	public static final fun findFilters (Lme/ahoo/wow/api/query/FilterExpression;Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function1;)Ljava/util/List;
+	public static final fun findFilters (Lme/ahoo/wow/api/query/FilterExpression;Lkotlin/reflect/KClass;Lme/ahoo/wow/api/query/QueryField;)Ljava/util/List;
+	public static synthetic fun findFilters$default (Lme/ahoo/wow/api/query/FilterExpression;Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/util/List;
+	public static final fun flatten (Lme/ahoo/wow/api/query/FilterExpression;)Ljava/util/List;
+}
+
 public final class me/ahoo/wow/test/ForkAssertionError : java/lang/AssertionError {
 	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
 }
