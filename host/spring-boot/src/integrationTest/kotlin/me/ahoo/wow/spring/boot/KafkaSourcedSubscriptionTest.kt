@@ -269,7 +269,7 @@ class KafkaSourcedSubscriptionTest {
     private companion object {
         const val SERVICE = "board-service"
         const val BOARD = "Board.onOrder"
-        const val PARTITIONS = 3
+        const val PARTITIONS = 4
         val ORDER = AggregateType("sales", "order")
         val BOARD_ID = SubscriptionId(ORDER.context, BOARD)
         val CLUSTER = ClusterOptions(

@@ -105,9 +105,9 @@ class KafkaRecreatedTopicTest {
         admin.createVisible(options, NewTopic(topic, PARTITIONS, 1.toShort()))
         val first = start(topic)
         publish(topic, idsOf("o", 2))
-        eventually { handled.size == 6 }
+        eventually { handled.size == OLD }
         val old = groupOf(topic)
-        eventually { checkpoints.list(old).sumOf { it.position } == 6L }
+        eventually { checkpoints.list(old).sumOf { it.position } == OLD.toLong() }
         first.stop()
 
         recreate(topic)
@@ -116,12 +116,12 @@ class KafkaRecreatedTopicTest {
         publish(topic, recreated)
         start(topic)
 
-        eventually { handled.size == 6 + 15 }
+        eventually { handled.size == OLD + NEW }
         recreated.forEach { versionsOf(it).assert().containsExactly(1) }
         val new = groupOf(topic)
         new.assert().isNotEqualTo(old)
-        eventually { checkpoints.list(new).sumOf { it.position } == 15L }
-        checkpoints.list(old).sumOf { it.position }.assert().isEqualTo(6L)
+        eventually { checkpoints.list(new).sumOf { it.position } == NEW.toLong() }
+        checkpoints.list(old).sumOf { it.position }.assert().isEqualTo(OLD.toLong())
     }
 
     /**
@@ -163,9 +163,9 @@ class KafkaRecreatedTopicTest {
         start(topic, partitionRefreshInterval = 20.seconds, offsetGap = offsetGap)
         val source = started.last().second
         publish(topic, idsOf("o", 2))
-        eventually { handled.size == 6 }
+        eventually { handled.size == OLD }
         val old = groupOf(topic)
-        eventually { checkpoints.list(old).sumOf { it.position } == 6L }
+        eventually { checkpoints.list(old).sumOf { it.position } == OLD.toLong() }
 
         val recreated = idsOf("n", 5)
         recreate(topic)
@@ -174,13 +174,13 @@ class KafkaRecreatedTopicTest {
         // its read fetched it would be read on instead (#7399).
         eventually { source.offsetGaps >= PARTITIONS }
         publish(topic, recreated)
-        handled.size.assert().isEqualTo(6)
-        checkpoints.list(old).sumOf { it.position }.assert().isEqualTo(6L)
+        handled.size.assert().isEqualTo(OLD)
+        checkpoints.list(old).sumOf { it.position }.assert().isEqualTo(OLD.toLong())
 
-        eventually { handled.size == 6 + 15 }
+        eventually { handled.size == OLD + NEW }
         recreated.forEach { versionsOf(it).assert().containsExactly(1) }
-        eventually { checkpoints.list(groupOf(topic)).sumOf { it.position } == 15L }
-        checkpoints.list(old).sumOf { it.position }.assert().isEqualTo(6L)
+        eventually { checkpoints.list(groupOf(topic)).sumOf { it.position } == NEW.toLong() }
+        checkpoints.list(old).sumOf { it.position }.assert().isEqualTo(OLD.toLong())
         recreated.forEach { versionsOf(it).assert().containsExactly(1) }
     }
 
@@ -277,7 +277,13 @@ class KafkaRecreatedTopicTest {
     private companion object {
         const val SERVICE = "board-service"
         const val BOARD = "Board.onOrder"
-        const val PARTITIONS = 3
+        const val PARTITIONS = 4
+
+        /** The records of the first incarnation: two a partition. */
+        const val OLD = PARTITIONS * 2
+
+        /** The records of the topic created again: five a partition, past every old checkpoint. */
+        const val NEW = PARTITIONS * 5
         val ORDER = AggregateType("sales", "order")
         val CLUSTER = ClusterOptions(
             leaseTtl = 3.seconds,

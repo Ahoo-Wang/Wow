@@ -172,8 +172,8 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
         }
 
     @Test
-    fun `a parked entry's later records should be where it was read, even at an offset its partition does not hold`():
-        Unit = runBlocking {
+    fun `a parked entry's later records should be where it was read, its offset held there or not`(): Unit =
+        runBlocking {
             // A topic created again: the partition the entry was read from holds nothing at its offset, nor after it.
             val topic = "wow.sales.recreated.state"
             topics.create(topic, LOG)

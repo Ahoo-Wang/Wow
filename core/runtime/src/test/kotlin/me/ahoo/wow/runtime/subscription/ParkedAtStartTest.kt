@@ -42,6 +42,7 @@ import java.util.concurrent.atomic.AtomicReference
 /** The park states a run of a topic's subscription runtime starts its partitions with, moved entries re-homed. */
 class ParkedAtStartTest {
     private val topics = InMemoryTopics(PARTITIONS).also { it.create(TOPIC, PARTITIONS) }
+
     /** A topic whose partitions grow: a receipts topic, whose receipts its broker places by their keys. */
     private val source = MessageEntries.receipts(TOPIC, topics, PARTITIONS)
     private val ledger = InMemoryFailureLedger()
