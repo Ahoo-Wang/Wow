@@ -269,6 +269,8 @@ class TopicMessagesTest : TopicSubscriptionsFixtures() {
             failing = "o-1" to 2
             topics.publish(*(1..3).map { orderRecord("o-1", it) }.toTypedArray())
             eventually { ledger.parked(BOARD_ID, order("o-1")) != null }
+            // 3 waits behind the parking only once read past it: the checkpoint moving past 3 says it was (#8503).
+            eventually { checkpoints.load(LeaseGroup.topic(SERVICE, ORDER_TOPIC).name, BOARD, partitionOf("o-1")) == 3L }
             val position = ledger.parked(BOARD_ID, order("o-1"))!!.fromPosition!!
             topics.retain(ORDER_TOPIC, partitionOf("o-1"), position + 1)
             failing = null
