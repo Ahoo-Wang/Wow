@@ -33,6 +33,7 @@ import me.ahoo.wow.runtime.access.AccessStampOptions
 import me.ahoo.wow.runtime.access.AccessWalking
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import org.postgresql.ds.PGSimpleDataSource
@@ -71,7 +72,7 @@ abstract class AccessRevisionWalkSpec {
 
     private fun walking(log: EventLog, model: AggregateModel<*>) = AccessWalking(
         "office",
-        "service/office",
+        LeaseGroup.of("service", "office"),
         "n-1",
         listOf(model),
         Kernel(log),

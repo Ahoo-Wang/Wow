@@ -397,6 +397,10 @@ The import also records each key it reserves, before reserving it, so a later im
 - the reserved keys are rows of `wow_migrate_imported_key`;
 - each change is a compare-and-set on the stored version, retried on a conflict.
 
+Both tables are recorded in `wow_format` at format 1, as the stores' are. The tool creates them on PostgreSQL whatever the target's `ddl`; on MongoDB they follow `target.ddl`, as the stores' collections do. A table or collection of either name that exists without its record is refused, as a store refuses one: drop it, and the migration starts again from its 9.x source.
+
+**Read strictly.** A section, property or line this version of the tool does not know refuses the run, naming it: a newer version wrote it, so resume with that version. The tool never rewrites what a newer one wrote without it. The reserved keys' file starts with its format mark, `{"format":1}`, and a file without it is refused.
+
 ### One run of each kind at a time
 
 A run that writes the checkpoints holds the role of its command until it ends:
@@ -423,5 +427,5 @@ A run that writes the checkpoints holds the role of its command until it ends:
   FAILED This run lost its import lease of the checkpoint target:order-service to another run, which has written the checkpoint since (lease epoch 2, this run's 1). It stops without writing.
   ```
 
-The cut-over is kept in the V10 target, beside the log: one checkpoint row per partition, in the group `wow.migrate/<context>` under the name `cutover`, which each pass moves forward and never back. The service's subscriptions see the entries up to it as imported, and its transport sink publishes them marked so ([History imported from 9.x](../guide/published-streams#history-imported-from-9x)). A dry run records none.
+The cut-over is kept in the V10 target, beside the log: one checkpoint row per partition, of no service (`service` `''`, which no node has), in the group `wow.migrate/<context>` under no incarnation and the name `cutover`, which each pass moves forward and never back. The service's subscriptions see the entries up to it as imported, and its transport sink publishes them marked so ([History imported from 9.x](../guide/published-streams#history-imported-from-9x)). A dry run records none.
 

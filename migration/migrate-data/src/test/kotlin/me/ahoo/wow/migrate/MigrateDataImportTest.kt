@@ -24,6 +24,7 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.ImportCutover
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
@@ -208,7 +209,9 @@ internal class MigrateDataImportTest : MigrateDataFixtures() {
 
     /** The cut-over the import recorded in the target's checkpoint store, by partition. */
     private suspend fun cutover(): Map<Int, Long> =
-        checkpointStore.list(ImportCutover.groupOf("example")).associate { it.partition to it.position }
+        checkpointStore.list(
+            CheckpointGroup.of(ImportCutover.groupOf("example"))
+        ).associate { it.partition to it.position }
 
     /** The log's head of each partition that holds an entry. */
     private suspend fun heads(): Map<Int, Long> =

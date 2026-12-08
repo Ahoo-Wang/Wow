@@ -34,6 +34,7 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.ManifestFragment
 import me.ahoo.wow.manifest.ManifestMerger
 import me.ahoo.wow.manifest.ManifestTree
+import me.ahoo.wow.manifest.schemaClassName
 import me.ahoo.wow.query.engine.CommittedStates
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.filter.QueryFilter
@@ -273,11 +274,11 @@ class MemoryQueries @InternalWowApi constructor(
             return MemoryQueries(manifest, declared(manifest, classLoader) + built, access, filters)
         }
 
-        /** The state classes [manifest] names by their binary names that [classLoader] has, by aggregate type. */
+        /** The state classes [manifest] names by `x-wow-class` that [classLoader] has, by aggregate type. */
         private fun declared(manifest: Manifest, classLoader: ClassLoader): Map<AggregateType, Class<*>> =
             manifest.contexts.flatMap { context ->
                 context.aggregates.mapNotNull { aggregate ->
-                    val name = Manifest.schemaKey(aggregate.state.schema)
+                    val name = schemaClassName(aggregate.state.schema, manifest.defs) ?: return@mapNotNull null
                     runCatching { Class.forName(name, false, classLoader) }.getOrNull()
                         ?.let { AggregateType(context.name, aggregate.name) to it }
                 }

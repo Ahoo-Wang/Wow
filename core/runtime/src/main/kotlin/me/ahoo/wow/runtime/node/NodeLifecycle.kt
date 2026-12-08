@@ -287,7 +287,7 @@ internal class NodeLifecycle(private val assembly: NodeAssembly, private val lis
                 IntakeIncarnation.unadoptedAtStart(
                     sources.source,
                     sources.commandsOf(context.context),
-                    context.ownership.group.name,
+                    context.ownership.group,
                     context.backends.checkpoints,
                 )
             }

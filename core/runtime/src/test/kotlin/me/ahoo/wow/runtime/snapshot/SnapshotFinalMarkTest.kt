@@ -36,6 +36,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
+import me.ahoo.wow.runtime.cluster.leaseKey
 import me.ahoo.wow.runtime.ledger.MaintenanceSkips
 import me.ahoo.wow.runtime.ledger.SkipLedger
 import me.ahoo.wow.spi.StorageUnavailableException
@@ -46,6 +47,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
 import me.ahoo.wow.spi.snapshot.SnapshotTable
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -266,7 +268,9 @@ class SnapshotFinalMarkTest {
             // The run ended with the mark that matched nothing, writing nothing more: its lease is free for the node of
             // revision 3, which rewrites `a`.
             store.load(a)!!.stateRevision.assert().isEqualTo(1)
-            leases.owners("$GROUP#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter").assert().isEmpty()
+            leases.owners(
+                "${GROUP.leaseKey}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter"
+            ).assert().isEmpty()
         }
 
     @Test
@@ -280,7 +284,7 @@ class SnapshotFinalMarkTest {
         raised.removedFrom(type).assert().isEqualTo(SnapshotTargets.DEFAULT_STORE)
         // The run ended there, writing nothing more.
         store.load(a)!!.stateRevision.assert().isEqualTo(1)
-        leases.owners("$GROUP#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter").assert().isEmpty()
+        leases.owners("${GROUP.leaseKey}#snapshot-rebuild/${SnapshotTargets.DEFAULT_STORE}/counter").assert().isEmpty()
     }
 
     @Test
@@ -412,7 +416,7 @@ class SnapshotFinalMarkTest {
 
     private companion object {
         const val CONTEXT = "shop"
-        const val GROUP = "service/shop"
+        val GROUP = LeaseGroup.of("service", "shop")
         const val POISON = 13
     }
 }

@@ -106,6 +106,13 @@ abstract class EventQueryFixtures internal constructor() {
     protected open suspend fun stamp(ref: AggregateRef, access: Map<String, Any?>, asOf: Int, from: Int, until: Int):
         Boolean = false
 
+    /**
+     * Voids [requestId] where an append of [ref] meets it, in the log the backend reads (the log's `voidRequest`);
+     * whether the store did. A void holds a request key and is no stream: a backend that reads a log never answers it
+     * as a record. A store that keeps no voids (a Sink) answers false, and the test of a void passes over.
+     */
+    protected open suspend fun void(ref: AggregateRef, requestId: String): Boolean = false
+
     /** The aggregate type of this test: a fresh context, so each test has its own log. */
     protected val type: AggregateType =
         AggregateType("tck_" + UUID.randomUUID().toString().replace("-", "").take(CONTEXT_SUFFIX), "order")

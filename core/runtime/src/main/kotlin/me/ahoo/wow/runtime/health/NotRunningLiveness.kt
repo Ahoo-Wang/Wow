@@ -31,7 +31,7 @@ internal fun notRunningLiveness(
     details: MutableMap<String, Any?>,
 ): ComponentHealth {
     val stalled = ownerships.takeIf { state == ServiceNode.State.STARTING }.orEmpty().mapNotNull { ownership ->
-        ownership.stalledFor?.takeIf { it >= stallTimeout }?.let { ownership.group.name to it }
+        ownership.stalledFor?.takeIf { it >= stallTimeout }?.let { ownership.group.display to it }
     }.maxByOrNull { it.second } ?: return ComponentHealth(NodeHealth.LIVENESS, HealthStatus.UP, details)
     details["group"] = stalled.first
     details["stalledMillis"] = stalled.second.inWholeMilliseconds

@@ -32,7 +32,9 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.SnapshotTailReader
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.timer.TimerStore
 import me.ahoo.wow.tck.containers.WowContainers
@@ -72,8 +74,9 @@ class PostgresNonAutoCommitTest {
     fun `writes are visible from another pool, and the connections go back as they were lent`(): Unit = runBlocking {
         val checkpoints = PostgresCheckpointStore(dataSource).also { it.createSchema() }
         val group = PostgresFixture.newContext("non-autocommit")
-        checkpoints.save(group, "subscription", 0, 42)
-        PostgresCheckpointStore(PostgresFixture.dataSource).load(group, "subscription", 0).assert().isEqualTo(42L)
+        val saved = CheckpointGroup.of(LeaseGroup.of("svc", group))
+        checkpoints.save(saved, "subscription", 0, 42)
+        PostgresCheckpointStore(PostgresFixture.dataSource).load(saved, "subscription", 0).assert().isEqualTo(42L)
 
         val leases = PostgresLeaseStore(dataSource).also { it.createSchema() }
         leases.acquire(group, 0, "node-a", 30.seconds).assert().isNotNull()

@@ -34,6 +34,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.subscription.Lease
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
@@ -268,7 +269,7 @@ class HostHealthTest {
                 log.readEntries(ref, fromVersion, toVersion).collect { emit(it) }
             }
 
-            override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? {
+            override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? {
                 checkLog()
                 return log.findByRequestId(ref, requestId)
             }
@@ -277,7 +278,7 @@ class HostHealthTest {
                 type: AggregateType,
                 tenantId: String,
                 requestId: String,
-            ): EventStreamRecord? {
+            ): RequestLookup? {
                 checkLog()
                 return log.findByRequestId(type, tenantId, requestId)
             }

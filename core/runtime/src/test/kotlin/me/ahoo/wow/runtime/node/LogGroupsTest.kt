@@ -45,6 +45,7 @@ import me.ahoo.wow.manifest.ServiceInfo
 import me.ahoo.wow.manifest.StateManifest
 import me.ahoo.wow.manifest.SystemCommands
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.snapshot.SnapshotTargets
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -53,6 +54,8 @@ import me.ahoo.wow.runtime.timer.TimerOptions
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.TimerStatus
 import org.junit.jupiter.api.AfterEach
@@ -136,10 +139,18 @@ class LogGroupsTest {
             setOf(ORDER, ScheduleJobs.typeOf(CONTEXT), SnapshotRebuilds.typeOf(CONTEXT)),
             setOf(INVOICE),
         )
-        groups.last().subscriptions.group.assert().isEqualTo("$SERVICE/$CONTEXT#$INVOICE_STORE")
+        groups.last().subscriptions.group.assert().isEqualTo(
+            CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE"))
+        )
         groups.forEach { it.subscriptions.subscriptionIds.assert().contains(SubscriptionId.of(CONTEXT, PROJECTOR)) }
-        eventually { invoices.checkpoints.load("$SERVICE/$CONTEXT#$INVOICE_STORE", PROJECTOR, invoicePartition) == 1L }
-        default.checkpoints.load("$SERVICE/$CONTEXT#$INVOICE_STORE", PROJECTOR, invoicePartition).assert().isNull()
+        eventually {
+            invoices.checkpoints.load(CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE")), PROJECTOR, invoicePartition) == 1L
+        }
+        default.checkpoints.load(
+            CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE")),
+            PROJECTOR,
+            invoicePartition
+        ).assert().isNull()
     }
 
     @Test
@@ -151,7 +162,9 @@ class LogGroupsTest {
         eventually { stores.snapshots.load(invoice)?.version == 1 }
         val again = node.send(invoice, Issue(delayMillis = 60_000), WaitPlan.SNAPSHOT)
         again.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        node.context(CONTEXT).log.findByRequestId(INVOICE, TENANT, "i-2-Issue")?.ref.assert().isEqualTo(invoice)
+        node.context(
+            CONTEXT
+        ).log.findByRequestId(INVOICE, TENANT, "i-2-Issue").committed()?.ref.assert().isEqualTo(invoice)
     }
 
     @Test

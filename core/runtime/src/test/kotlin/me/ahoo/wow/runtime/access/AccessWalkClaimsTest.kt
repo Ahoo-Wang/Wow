@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.access
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.runtime.subscription.testLeaseGroup
 import me.ahoo.wow.spi.access.AccessWalk
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
@@ -30,7 +31,14 @@ class AccessWalkClaimsTest {
     @Test
     fun `a walk another schema claimed, or one that starts over, is a claim made since, an advancing one not`() {
         val claimed = ArrayList<AggregateType>()
-        val membership = AccessMembership("g", "n-1", emptyMap(), InMemoryLeaseStore(), 30.seconds, { "here" })
+        val membership = AccessMembership(
+            testLeaseGroup("g"),
+            "n-1",
+            emptyMap(),
+            InMemoryLeaseStore(),
+            30.seconds,
+            { "here" }
+        )
         val claims = AccessWalkClaims(emptyMap(), { null }, membership, onClaimed = { claimed += it })
         val first = AccessWalk("a", mapOf(0 to 3L))
         claims.recorded(type, first)

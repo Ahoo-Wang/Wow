@@ -19,12 +19,13 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  * [SubscriptionManifest.calls], [SubscriptionManifest.rejected], [SubscriptionManifest.committed],
  * [SubscriptionManifest.schedules]), an aggregate schedules ([AggregateManifest.schedules]) and a command transforms
  * to ([CommandManifest.transformsTo]), as some Manifests decide them. A module that does not decide a command refers
- * to it by its class (`#/$defs/<binary name>`, [Manifest.schemaRef]); such a reference names, on the wire:
+ * to it by its schema reference (`#/$defs/<key>`, [Manifest.schemaRef]), whose definition carries `x-wow-class`;
+ * such a reference names, on the wire:
  *
- * - the full type name (`inventory.stock.ReserveStock`) of the one command of that schema an aggregate of the
+ * - the full type name (`inventory.stock.ReserveStock`) of the one command of that `x-wow-class` an aggregate of the
  *   Manifests decides, a mounted command left out as [CommandIndex] leaves it;
- * - the system name (`wow.lifecycle.TransferOwner`) of a system command a saga sends, by its class: no aggregate
- *   lists it under its class, so its owner's registry names it ([systemCommands]);
+ * - the system name (`wow.lifecycle.TransferOwner`) of a system command a saga sends, by its `x-wow-class` or its
+ *   system schema key: no aggregate lists it as a domain command, so its owner's registry names it ([systemCommands]);
  * - nothing when several commands share the class, or none of the Manifests decides it: it stays a schema reference.
  *
  * A reference that is no schema reference is a wire name already.
@@ -35,22 +36,44 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  */
 @InternalWowApi
 class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, String>) {
-    private val names: Map<String, String>
+    private val namesByClass: Map<String, String>
+    private val systemNames: Set<String> = systemCommands.values.toSet()
+    private val classesByRef: Map<String, String>
 
     init {
-        val decided = manifests.flatMap { it.contexts }.flatMap { context ->
-            context.aggregates.flatMap { aggregate ->
-                aggregate.commands.filterNot { it.mounted || it.system }
-                    .map { it.schema to "${context.name}.${aggregate.name}.${it.name}" }
+        val decided = manifests.flatMap { manifest ->
+            manifest.contexts.flatMap { context ->
+                context.aggregates.flatMap { aggregate ->
+                    aggregate.commands.filterNot { it.mounted || it.system }.mapNotNull { command ->
+                        schemaClassName(command.schema, manifest.defs)?.let { binary ->
+                            binary to "${context.name}.${aggregate.name}.${command.name}"
+                        }
+                    }
+                }
             }
         }.groupBy({ it.first }, { it.second }).mapValues { (_, types) -> types.distinct() }
         // No aggregate decides a system command by its class: the two never name one reference.
-        names = systemCommands.mapKeys { Manifest.schemaRef(it.key) } +
-            decided.filterValues { it.size == 1 }.mapValues { it.value.single() }
+        namesByClass = systemCommands + decided.filterValues { it.size == 1 }.mapValues { it.value.single() }
+        classesByRef = HashMap<String, String>().also { map ->
+            manifests.forEach { manifest ->
+                manifest.defs.forEach { (key, _) ->
+                    classNameOf(key, manifest.defs)?.let { map.putIfAbsent(Manifest.schemaRef(key), it) }
+                }
+            }
+        }
     }
 
-    /** The wire name of the command [reference] names; null for a schema reference that names no one command. */
-    fun wireNameOf(reference: String): String? = if (Manifest.isSchemaRef(reference)) names[reference] else reference
+    /**
+     * The wire name of the command [reference] names, reading `x-wow-class` from [defs] when given (else from the
+     * Manifests this instance was built from); null for a schema reference that names no one command.
+     */
+    fun wireNameOf(reference: String, defs: Map<String, Any?> = emptyMap()): String? {
+        if (!Manifest.isSchemaRef(reference)) return reference
+        val key = Manifest.schemaKey(reference)
+        if (key in systemNames) return key
+        val binary = classNameOf(key, defs) ?: classesByRef[reference] ?: return null
+        return namesByClass[binary]
+    }
 
     /**
      * [manifest] with every command its subscriptions, schedules and commands' [CommandManifest.transformsTo] refer to
@@ -65,7 +88,9 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
             } + context.commands.flatMap { it.transformsTo.orEmpty() } + context.subscriptions
                 .flatMap { subscription -> REFERENCES.flatMap { list -> list(subscription).orEmpty() } }
         }
-        if (references.none(names::containsKey)) {
+        val rewritten = references.filter(Manifest::isSchemaRef).distinct()
+            .mapNotNull { ref -> wireNameOf(ref, manifest.defs)?.let { ref to it } }.toMap()
+        if (rewritten.isEmpty()) {
             return manifest
         }
         val named = manifest.copyWith(
@@ -73,18 +98,22 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
                 context.copyWith(
                     aggregates = context.aggregates.map { aggregate ->
                         aggregate.copyWith(
-                            commands = aggregate.commands.map { it.copyWith(transformsTo = named(it.transformsTo)) },
-                            schedules = named(aggregate.schedules),
+                            commands = aggregate.commands.map {
+                                it.copyWith(
+                                    transformsTo = named(it.transformsTo, rewritten)
+                                )
+                            },
+                            schedules = named(aggregate.schedules, rewritten),
                         )
                     },
-                    commands = context.commands.map { it.copyWith(transformsTo = named(it.transformsTo)) },
+                    commands = context.commands.map { it.copyWith(transformsTo = named(it.transformsTo, rewritten)) },
                     subscriptions = context.subscriptions.map {
                         it.copyWith(
-                            derives = named(it.derives),
-                            calls = named(it.calls),
-                            rejected = named(it.rejected),
-                            committed = named(it.committed),
-                            schedules = named(it.schedules),
+                            derives = named(it.derives, rewritten),
+                            calls = named(it.calls, rewritten),
+                            rejected = named(it.rejected, rewritten),
+                            committed = named(it.committed, rewritten),
+                            schedules = named(it.schedules, rewritten),
                         )
                     },
                 )
@@ -93,10 +122,10 @@ class CommandReferences(manifests: List<Manifest>, systemCommands: Map<String, S
         return named.copyWith(defs = PeerContracts.pruneUnusedDefs(manifest, named))
     }
 
-    /** [references] with each named where it has a name, distinct and sorted again; itself when none has. */
-    private fun named(references: List<String>?): List<String>? {
-        if (references == null || references.none(names::containsKey)) return references
-        return references.map { names[it] ?: it }.distinct().sorted()
+    /** [references] with each named where it has a name in [rewritten], distinct and sorted again; itself when none has. */
+    private fun named(references: List<String>?, rewritten: Map<String, String>): List<String>? {
+        if (references == null || references.none(rewritten::containsKey)) return references
+        return references.map { rewritten[it] ?: it }.distinct().sorted()
     }
 }
 

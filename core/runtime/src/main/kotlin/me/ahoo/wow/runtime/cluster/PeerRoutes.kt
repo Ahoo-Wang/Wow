@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.api.annotation.InternalWowApi
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import java.util.concurrent.ConcurrentHashMap
@@ -92,9 +93,9 @@ internal class PeerRoutes(
         if (steppedOut) {
             membership.refresh()
         }
-        val members = membership.membersOf(group.name)
+        val members = membership.membersOf(group.leaseKey)
         val byNode = members.associateBy { it.node }
-        val leased = leases.owners(group.name)
+        val leased = leases.owners(group.leaseKey)
         val owners = leased.mapNotNull { lease -> byNode[lease.owner]?.let { lease.partition to it } }.toMap()
         routes = RouteTable(owners, members)
         greetNew(members, upkeep)
@@ -134,12 +135,12 @@ internal class PeerRoutes(
             seenPeers.remove(peer)
             if (greetings.failed(peer)) {
                 logger.warn(failure) {
-                    "$node failed to greet ${member.node} at ${member.address} in $group for " +
+                    "$node failed to greet ${member.node} at ${member.address} in ${group.display} for " +
                         "${greetings.failingFor(peer)}; retrying on the next round."
                 }
             } else {
                 logger.info {
-                    "$node could not greet ${member.node} at ${member.address} in $group yet ($failure); " +
+                    "$node could not greet ${member.node} at ${member.address} in ${group.display} yet ($failure); " +
                         "retrying on the next round."
                 }
             }
@@ -151,7 +152,7 @@ internal class PeerRoutes(
      * reconciler.
      */
     fun membersRead() {
-        val nodes = membership.membersOf(group.name).mapTo(HashSet()) { it.node }
+        val nodes = membership.membersOf(group.leaseKey).mapTo(HashSet()) { it.node }
         if (nodes != lastMembers) {
             lastMembers = nodes
             wake()

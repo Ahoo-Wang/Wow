@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.node.subscriptionsView
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
@@ -89,8 +90,8 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
             val first = reading("stock-1").also { it.start() }
             send("c-1")
             eventually { "c-1" in stock.decided }
-            val group = first.context(STOCK).group.name
-            // The log subscriptions keep their checkpoints under the log group's name, beside the intake's marker.
+            val group = CheckpointGroup.of(first.context(STOCK).group)
+            // The log subscriptions keep their checkpoints in the log group under no incarnation.
             eventually { logCheckpoints(group).isNotEmpty() }
             first.stop()
             nodes -= first
@@ -132,22 +133,20 @@ class CommandIntakeRecreatedTopicTest : CommandIntakeFixtures() {
 
     /** The intake's checkpoint of item `i-1`'s partition under [incarnation]'s group. */
     private suspend fun checkpointOf(node: ServiceNode, incarnation: String): Long =
-        checkpointIn("${node.context(STOCK).group.name}#$incarnation")
+        checkpointIn(CheckpointGroup.of(node.context(STOCK).group, incarnation))
 
     /**
-     * The intake's checkpoint of item `i-1`'s partition as saved, whichever group keeps it: the log group's name, as
-     * before #7246, or the incarnation's group. The test then runs against either wiring.
+     * The intake's checkpoint of item `i-1`'s partition as saved, whichever group keeps it: the log group under no
+     * incarnation, as before #7246, or the incarnation's group. The test then runs against either wiring.
      */
     private suspend fun savedOf(node: ServiceNode): Long =
-        maxOf(checkpointIn(node.context(STOCK).group.name), checkpointOf(node, A))
+        maxOf(checkpointIn(CheckpointGroup.of(node.context(STOCK).group)), checkpointOf(node, A))
 
-    /** The checkpoints of [group] that are no intake's nor an incarnation's marker: the log subscriptions'. */
-    private suspend fun logCheckpoints(group: String): List<Checkpoint> =
-        stockBackends.backends(STOCK).checkpoints.list(group).filter {
-            it.subscription != CommandIntake.NAME && !it.subscription.startsWith("wow.incarnation#")
-        }
+    /** The checkpoints of [group] that are not the intake's: the log subscriptions'. */
+    private suspend fun logCheckpoints(group: CheckpointGroup): List<Checkpoint> =
+        stockBackends.backends(STOCK).checkpoints.list(group).filter { it.subscription != CommandIntake.NAME }
 
-    private suspend fun checkpointIn(group: String): Long = stockBackends.backends(STOCK).checkpoints.load(
+    private suspend fun checkpointIn(group: CheckpointGroup): Long = stockBackends.backends(STOCK).checkpoints.load(
         group,
         CommandIntake.NAME,
         Partitioner.partitionOf(ITEM.ref(TENANT, "i-1"), PARTITIONS),

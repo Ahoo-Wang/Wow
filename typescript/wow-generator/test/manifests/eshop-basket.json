@@ -14,7 +14,7 @@
           "name": "basket",
           "description": "A buyer's basket before checkout; its id is the buyer's user id",
           "state": {
-            "schema": "#/$defs/me.ahoo.wow.example.eshop.basket.domain.basket.BasketState",
+            "schema": "#/$defs/eshop-basket.basket",
             "fingerprint": "4a27b0fa6932b1fe"
           },
           "snapshot": {
@@ -24,7 +24,7 @@
             {
               "name": "AddBasketItem",
               "aliases": [],
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.basket.api.basket.AddBasketItem",
+              "schema": "#/$defs/eshop-basket.basket.AddBasketItem",
               "creation": "allowed",
               "produces": ["BasketItemAdded"],
               "routes": [
@@ -42,7 +42,7 @@
             {
               "name": "ChangeBasketItemQuantity",
               "aliases": [],
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.basket.api.basket.ChangeBasketItemQuantity",
+              "schema": "#/$defs/eshop-basket.basket.ChangeBasketItemQuantity",
               "creation": "none",
               "produces": ["BasketItemQuantityChanged"],
               "routes": [
@@ -60,7 +60,7 @@
             {
               "name": "CheckoutBasket",
               "aliases": [],
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.basket.api.basket.CheckoutBasket",
+              "schema": "#/$defs/eshop-basket.basket.CheckoutBasket",
               "creation": "none",
               "produces": ["BasketCheckedOut"],
               "routes": [
@@ -78,7 +78,7 @@
             {
               "name": "ClearBasket",
               "aliases": [],
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.basket.api.basket.ClearBasket",
+              "schema": "#/$defs/eshop-basket.basket.ClearBasket",
               "creation": "none",
               "produces": ["BasketCleared"],
               "routes": [
@@ -96,7 +96,7 @@
             {
               "name": "RemoveBasketItem",
               "aliases": [],
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.basket.api.basket.RemoveBasketItem",
+              "schema": "#/$defs/eshop-basket.basket.RemoveBasketItem",
               "creation": "none",
               "produces": ["BasketItemRemoved"],
               "routes": [
@@ -181,35 +181,35 @@
               "name": "BasketCheckedOut",
               "aliases": [],
               "revision": 1,
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.basket.api.basket.BasketCheckedOut",
+              "schema": "#/$defs/eshop-basket.basket.BasketCheckedOut",
               "description": "The basket was checked out"
             },
             {
               "name": "BasketCleared",
               "aliases": [],
               "revision": 1,
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.basket.api.basket.BasketCleared",
+              "schema": "#/$defs/eshop-basket.basket.BasketCleared",
               "description": "The basket was cleared"
             },
             {
               "name": "BasketItemAdded",
               "aliases": [],
               "revision": 1,
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.basket.api.basket.BasketItemAdded",
+              "schema": "#/$defs/eshop-basket.basket.BasketItemAdded",
               "description": "An item was added to the basket"
             },
             {
               "name": "BasketItemQuantityChanged",
               "aliases": [],
               "revision": 1,
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.basket.api.basket.BasketItemQuantityChanged",
+              "schema": "#/$defs/eshop-basket.basket.BasketItemQuantityChanged",
               "description": "An item's quantity changed"
             },
             {
               "name": "BasketItemRemoved",
               "aliases": [],
               "revision": 1,
-              "schema": "#/$defs/me.ahoo.wow.example.eshop.basket.api.basket.BasketItemRemoved",
+              "schema": "#/$defs/eshop-basket.basket.BasketItemRemoved",
               "description": "An item was removed from the basket"
             }
           ],
@@ -369,6 +369,11 @@
       "code": "wow.command.request-id-reused",
       "status": 409,
       "description": "The request id was used by another command."
+    },
+    {
+      "code": "wow.command.request-voided",
+      "status": 409,
+      "description": "The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id."
     },
     {
       "code": "wow.command.contended",
@@ -567,7 +572,24 @@
     }
   ],
   "$defs": {
-    "me.ahoo.wow.example.eshop.basket.api.basket.AddBasketItem": {
+    "eshop-basket.basket": {
+      "type": "object",
+      "properties": {
+        "checkouts": {
+          "type": "integer",
+          "format": "int32"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/eshop-basket.basket.BasketItem"
+          }
+        }
+      },
+      "required": ["checkouts", "items"],
+      "x-wow-class": "me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
+    },
+    "eshop-basket.basket.AddBasketItem": {
       "type": "object",
       "properties": {
         "productId": {
@@ -588,13 +610,13 @@
       "title": "Add an item to the basket",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.AddBasketItem"
     },
-    "me.ahoo.wow.example.eshop.basket.api.basket.BasketCheckedOut": {
+    "eshop-basket.basket.BasketCheckedOut": {
       "type": "object",
       "properties": {
         "items": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/me.ahoo.wow.example.eshop.basket.api.basket.BasketItem"
+            "$ref": "#/$defs/eshop-basket.basket.BasketItem"
           }
         }
       },
@@ -602,12 +624,12 @@
       "title": "The basket was checked out",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.BasketCheckedOut"
     },
-    "me.ahoo.wow.example.eshop.basket.api.basket.BasketCleared": {
+    "eshop-basket.basket.BasketCleared": {
       "type": "object",
       "title": "The basket was cleared",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.BasketCleared"
     },
-    "me.ahoo.wow.example.eshop.basket.api.basket.BasketItem": {
+    "eshop-basket.basket.BasketItem": {
       "type": "object",
       "properties": {
         "productId": {
@@ -625,7 +647,7 @@
       "required": ["productId", "quantity", "unitPrice"],
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.BasketItem"
     },
-    "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemAdded": {
+    "eshop-basket.basket.BasketItemAdded": {
       "type": "object",
       "properties": {
         "productId": {
@@ -644,7 +666,7 @@
       "title": "An item was added to the basket",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemAdded"
     },
-    "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemQuantityChanged": {
+    "eshop-basket.basket.BasketItemQuantityChanged": {
       "type": "object",
       "properties": {
         "productId": {
@@ -659,7 +681,7 @@
       "title": "An item's quantity changed",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemQuantityChanged"
     },
-    "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemRemoved": {
+    "eshop-basket.basket.BasketItemRemoved": {
       "type": "object",
       "properties": {
         "productId": {
@@ -670,7 +692,7 @@
       "title": "An item was removed from the basket",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.BasketItemRemoved"
     },
-    "me.ahoo.wow.example.eshop.basket.api.basket.ChangeBasketItemQuantity": {
+    "eshop-basket.basket.ChangeBasketItemQuantity": {
       "type": "object",
       "properties": {
         "productId": {
@@ -689,17 +711,17 @@
       "title": "Change an item's quantity",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.ChangeBasketItemQuantity"
     },
-    "me.ahoo.wow.example.eshop.basket.api.basket.CheckoutBasket": {
+    "eshop-basket.basket.CheckoutBasket": {
       "type": "object",
       "title": "Check the basket out",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.CheckoutBasket"
     },
-    "me.ahoo.wow.example.eshop.basket.api.basket.ClearBasket": {
+    "eshop-basket.basket.ClearBasket": {
       "type": "object",
       "title": "Clear the basket",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.ClearBasket"
     },
-    "me.ahoo.wow.example.eshop.basket.api.basket.RemoveBasketItem": {
+    "eshop-basket.basket.RemoveBasketItem": {
       "type": "object",
       "properties": {
         "productId": {
@@ -709,23 +731,6 @@
       "required": ["productId"],
       "title": "Remove an item from the basket",
       "x-wow-class": "me.ahoo.wow.example.eshop.basket.api.basket.RemoveBasketItem"
-    },
-    "me.ahoo.wow.example.eshop.basket.domain.basket.BasketState": {
-      "type": "object",
-      "properties": {
-        "checkouts": {
-          "type": "integer",
-          "format": "int32"
-        },
-        "items": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/me.ahoo.wow.example.eshop.basket.api.basket.BasketItem"
-          }
-        }
-      },
-      "required": ["checkouts", "items"],
-      "x-wow-class": "me.ahoo.wow.example.eshop.basket.domain.basket.BasketState"
     },
     "wow.lifecycle.DeleteAggregate": {
       "type": "object",

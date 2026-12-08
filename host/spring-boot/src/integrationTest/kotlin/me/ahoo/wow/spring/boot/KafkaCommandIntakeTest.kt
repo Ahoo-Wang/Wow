@@ -43,6 +43,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -70,7 +71,10 @@ import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
+import me.ahoo.wow.spi.subscription.RecordedIncarnation
 import me.ahoo.wow.tck.containers.WowContainers
 import org.apache.kafka.clients.admin.Admin
 import org.apache.kafka.clients.admin.AdminClientConfig
@@ -409,11 +413,15 @@ class KafkaCommandIntakeTest {
 
     /** A checkpoint store that never saves: the node crashes before each save. */
     private object DroppedCheckpoints : CheckpointStore {
-        override suspend fun load(group: String, subscription: String, partition: Int): Long? = null
+        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? = null
 
-        override suspend fun list(group: String): List<Checkpoint> = emptyList()
+        override suspend fun list(group: CheckpointGroup): List<Checkpoint> = emptyList()
 
-        override suspend fun save(group: String, subscription: String, partition: Int, position: Long) = Unit
+        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) = Unit
+
+        override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) = Unit
+
+        override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = emptyList()
     }
 
     /** Each context's stores in memory, opened once. */
@@ -471,12 +479,23 @@ class KafkaCommandIntakeTest {
             events: List<Class<*>>,
         ) = AggregateManifest(
             name,
-            state = StateManifest(Manifest.schemaRef("${name}State")),
+            state = StateManifest(Manifest.schemaRef("$context.$name")),
             commands = commands.map { (command, creation) ->
-                CommandManifest(command.simpleName, schema = Manifest.schemaRef(command.name), creation = creation)
+                CommandManifest(
+                    command.simpleName,
+                    schema = Manifest.schemaRef("$context.$name.${command.simpleName}"),
+                    creation = creation,
+                )
             } + Lifecycle.COMMANDS.keys.map { SystemCommands.lifecycle(context, name, it) },
-            events = events.map { EventManifest(it.simpleName, schema = Manifest.schemaRef(it.name)) },
+            events = events.map {
+                EventManifest(it.simpleName, schema = Manifest.schemaRef("$context.$name.${it.simpleName}"))
+            },
         )
+
+        private fun classDefs(context: String, aggregate: String, vararg classes: Class<*>): Map<String, Any?> =
+            classes.associate {
+                "$context.$aggregate.${it.simpleName}" to mapOf("type" to "object", CLASS_KEYWORD to it.name)
+            }
 
         fun salesManifest(): Manifest = Manifest(
             service = ServiceInfo(SALES_SERVICE),
@@ -497,6 +516,16 @@ class KafkaCommandIntakeTest {
                     ),
                 ),
             ),
+            defs = classDefs(
+                SALES,
+                "order",
+                PlaceOrder::class.java,
+                CancelOrder::class.java,
+                ConfirmOrder::class.java,
+                OrderPlaced::class.java,
+                OrderCancelled::class.java,
+                OrderConfirmed::class.java,
+            ),
         )
 
         fun stockManifest(): Manifest = Manifest(
@@ -509,11 +538,12 @@ class KafkaCommandIntakeTest {
                             STOCK,
                             "item",
                             listOf(Reserve::class.java to Creation.ALLOWED),
-                            listOf(Reserved::class.java)
+                            listOf(Reserved::class.java),
                         ),
                     ),
                 ),
             ),
+            defs = classDefs(STOCK, "item", Reserve::class.java, Reserved::class.java),
         )
     }
 }

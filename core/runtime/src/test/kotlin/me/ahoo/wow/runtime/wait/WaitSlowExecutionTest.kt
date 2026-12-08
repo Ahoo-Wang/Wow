@@ -28,6 +28,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.subscription.eventually
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicBoolean
@@ -61,7 +62,7 @@ class WaitSlowExecutionTest : WaitCoordinatorFixtures() {
         decideGate.complete(Unit)
         withTimeout(5.seconds) { joining.await() }
         coordinator.executing.assert().isEqualTo(0)
-        log.findByRequestId(command.ref, command.requestId)!!.version.assert().isEqualTo(1)
+        log.findByRequestId(command.ref, command.requestId).committed()!!.version.assert().isEqualTo(1)
         coordinator.join()
     }
 

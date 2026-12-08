@@ -38,6 +38,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.cart
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.ledger.ParkedAmendment
@@ -76,7 +77,7 @@ class LedgerPublisherTest {
     }
     private val spec = ParkedRetrySpec(maxRetries = 2, initialBackoff = 1.hours, claimTtl = 1.seconds)
     private val runtime = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         log,
         InMemoryCheckpointStore(),
         ledger,
@@ -99,7 +100,7 @@ class LedgerPublisherTest {
         // The entry's times from a clock the test sets, not the wall clock (#6639): the record says the same each run.
         val parkedAt = Clock.fixed(Instant.ofEpochMilli(PARKED_AT), ZoneOffset.UTC)
         val fixed = SubscriptionRuntime(
-            "group",
+            testGroup("group"),
             log,
             InMemoryCheckpointStore(),
             ledger,

@@ -20,13 +20,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.sql.Connection
 import java.sql.PreparedStatement
+import java.sql.ResultSet
 import java.sql.SQLException
-import java.sql.Statement
 import javax.sql.DataSource
 
 /**
  * Verifies [PostgresCheckpointTable] suppresses secondary rollback/autoCommit [SQLException]s instead of masking the
- * primary failure (#8342).
+ * primary failure (#8342), in the transaction a key write runs in ([PostgresCheckpointTable.addKeys]).
  */
 class TargetCheckpointTablesCleanupTest {
     @Test
@@ -35,7 +35,7 @@ class TargetCheckpointTablesCleanupTest {
         val rollbackErr = SQLException("rollback failed", "08003")
         val autoCommitErr = SQLException("autoCommit failed", "08003")
         val statement = mockk<PreparedStatement>(relaxed = true) {
-            every { execute() } throws primary
+            every { executeQuery() } throws primary
         }
         val connection = mockk<Connection>(relaxed = true) {
             every { autoCommit } returns true
@@ -49,7 +49,7 @@ class TargetCheckpointTablesCleanupTest {
         }
 
         val thrown = assertThrows<SQLException> {
-            PostgresCheckpointTable(dataSource).createSchema()
+            PostgresCheckpointTable(dataSource).addKeys("m", emptyList()) {}
         }
         (thrown as Throwable).assert().isSameAs(primary)
         thrown.suppressed.toList().assert().containsExactly(rollbackErr, autoCommitErr)
@@ -58,46 +58,36 @@ class TargetCheckpointTablesCleanupTest {
     @Test
     fun `transaction propagates autoCommit restore failure when commit succeeded`() {
         val autoCommitErr = SQLException("autoCommit failed", "08003")
-        val prepared = mockk<PreparedStatement>(relaxed = true) {
-            every { execute() } returns true
-        }
-        val ddlStatement = mockk<Statement>(relaxed = true) {
-            every { execute(any()) } returns false
-        }
         val connection = mockk<Connection>(relaxed = true) {
             every { autoCommit } returns true
             every { autoCommit = false } returns Unit
             every { autoCommit = true } throws autoCommitErr
-            every { prepareStatement(any()) } returns prepared
-            every { createStatement() } returns ddlStatement
+            every { prepareStatement(any()) } returns noFences()
         }
         val dataSource = mockk<DataSource> {
             every { this@mockk.connection } returns connection
         }
 
         val thrown = assertThrows<SQLException> {
-            PostgresCheckpointTable(dataSource).createSchema()
+            PostgresCheckpointTable(dataSource).addKeys("m", emptyList()) {}
         }
         (thrown as Throwable).assert().isSameAs(autoCommitErr)
     }
 
     @Test
     fun `transaction commits and restores autoCommit cleanly and rolls back without suppressed errors on clean cleanup`() {
-        val ddlStatement = mockk<Statement>(relaxed = true) {
-            every { execute(any()) } returns false
-        }
         val okConnection = mockk<Connection>(relaxed = true) {
             every { autoCommit } returns true
-            every { createStatement() } returns ddlStatement
+            every { prepareStatement(any()) } returns noFences()
         }
         val okDataSource = mockk<DataSource> {
             every { this@mockk.connection } returns okConnection
         }
-        PostgresCheckpointTable(okDataSource).createSchema()
+        PostgresCheckpointTable(okDataSource).addKeys("m", emptyList()) {}
 
         val primary = SQLException("statement failed", "08006")
         val failingStatement = mockk<PreparedStatement>(relaxed = true) {
-            every { execute() } throws primary
+            every { executeQuery() } throws primary
         }
         val rollbackOkConn = mockk<Connection>(relaxed = true) {
             every { autoCommit } returns true
@@ -107,9 +97,15 @@ class TargetCheckpointTablesCleanupTest {
             every { this@mockk.connection } returns rollbackOkConn
         }
         val thrown = assertThrows<SQLException> {
-            PostgresCheckpointTable(failingDataSource).createSchema()
+            PostgresCheckpointTable(failingDataSource).addKeys("m", emptyList()) {}
         }
         (thrown as Throwable).assert().isSameAs(primary)
         thrown.suppressed.assert().isEmpty()
+    }
+
+    /** A statement whose query finds no fences, and whose batch writes nothing. */
+    private fun noFences(): PreparedStatement = mockk(relaxed = true) {
+        every { executeQuery() } returns mockk<ResultSet>(relaxed = true) { every { next() } returns false }
+        every { executeBatch() } returns IntArray(0)
     }
 }

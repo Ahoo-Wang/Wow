@@ -15,6 +15,7 @@ package me.ahoo.wow.runtime.subscription
 
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 
 /**
@@ -23,7 +24,7 @@ import me.ahoo.wow.spi.subscription.CheckpointStore
  * `workers` gives those of its run, by subscription and partition; null while it is stopped.
  */
 internal class SubscriptionProgress(
-    private val group: String,
+    private val group: CheckpointGroup,
     private val source: EntrySource,
     private val checkpoints: CheckpointStore,
     private val ledger: FailureLedger,

@@ -25,6 +25,7 @@ import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryTimerStore
 import me.ahoo.wow.kernel.memory.InMemoryTopics
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.copyWith
@@ -349,7 +350,7 @@ class CommandCell(private val row: CommandRow, private val column: CommandColumn
                     },
                 )
             },
-            defs = manifest.defs + (type to mapOf("type" to "object")),
+            defs = manifest.defs + (type to mapOf("type" to "object", CLASS_KEYWORD to type)),
         )
     }
 

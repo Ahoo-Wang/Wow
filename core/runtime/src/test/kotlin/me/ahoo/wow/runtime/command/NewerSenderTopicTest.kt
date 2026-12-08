@@ -33,6 +33,7 @@ import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
@@ -134,23 +135,28 @@ class NewerSenderTopicTest {
                         aggregates = listOf(
                             AggregateManifest(
                                 "cart",
-                                state = StateManifest(Manifest.schemaRef(CartState::class.java.name)),
+                                state = StateManifest(Manifest.schemaRef("$SHOP.cart")),
                                 commands = listOf(
                                     CommandManifest(
                                         "AddItems",
-                                        schema = Manifest.schemaRef(command.name),
+                                        schema = Manifest.schemaRef("$SHOP.cart.AddItems"),
                                         creation = Creation.ALLOWED,
                                     ),
                                 ),
                                 events = listOf(
                                     EventManifest(
                                         "ItemsAdded",
-                                        schema = Manifest.schemaRef(ItemsAdded::class.java.name),
+                                        schema = Manifest.schemaRef("$SHOP.cart.ItemsAdded"),
                                     ),
                                 ),
                             ),
                         ),
                     ),
+                ),
+                defs = mapOf(
+                    "$SHOP.cart" to mapOf("type" to "object", CLASS_KEYWORD to CartState::class.java.name),
+                    "$SHOP.cart.AddItems" to mapOf("type" to "object", CLASS_KEYWORD to command.name),
+                    "$SHOP.cart.ItemsAdded" to mapOf("type" to "object", CLASS_KEYWORD to ItemsAdded::class.java.name),
                 ),
             ),
         ),

@@ -24,6 +24,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.PartitionLineage
+import me.ahoo.wow.spi.log.RequestLookup
 
 /** The streams [add] gives, read by [read]: what the events model reads of a log; it writes and tails nothing. */
 class StreamsLog : EventLog {
@@ -44,7 +45,7 @@ class StreamsLog : EventLog {
 
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? = unused()
 
-    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         unused()
 
     override suspend fun claimCreation(
@@ -53,6 +54,8 @@ class StreamsLog : EventLog {
         requestId: String,
         claim: CreationClaim,
     ): CreationClaim = unused()
+
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup = unused()
 
     override fun tail(partition: Int, after: Long?): Flow<LogEntry> = unused()
 

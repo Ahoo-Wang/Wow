@@ -214,7 +214,7 @@ class EnumNamingSchemasTest {
 
     @Test
     fun `empty @EnumNaming enum completes cleanly and numeric @JsonFormat is still refused`() {
-        complete(EnEmptyHolder::class.java).defs.assert().containsKey(EnEmptyHolder::class.java.name)
+        complete(EnEmptyHolder::class.java).defs.assert().containsKey("shop.plan")
         assertThrownBy<IllegalStateException> { complete(EnNumberHolder::class.java) }
             .message().contains(EnNumberMode::class.java.name)
     }

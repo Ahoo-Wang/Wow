@@ -60,9 +60,9 @@ object ManifestOpenApi {
     const val UNVERSIONED: String = "unversioned"
 
     /**
-     * The document of [manifest]'s routes, as the host serves them per [options]: a public document, so its schemas
-     * carry no `x-wow-class` keyword ([withoutClassNames]); they are keyed, as the Manifest's `$defs` are, by the
-     * types' binary names.
+     * The document of [served]'s routes, as the host serves them per [options]: a public document, so its schemas
+     * carry no `x-wow-class` keyword ([withoutClassNames]); they are keyed, as the Manifest's `$defs` are, by their
+     * neutral model names.
      */
     fun write(served: Manifest, options: OpenApiOptions = OpenApiOptions.of()): Map<String, Any?> {
         val manifest = PublicCommands.of(served.withoutClassNames())

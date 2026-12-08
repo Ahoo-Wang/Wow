@@ -17,7 +17,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.subscribe.CommandReceipt
 import me.ahoo.wow.kernel.HandlingRejectedException
-import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.runtime.contract.ContractDirectory
 import me.ahoo.wow.runtime.subscription.HandledEntry
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -149,10 +148,10 @@ internal class Receipts internal constructor(
      */
     internal fun commandClassOf(commandType: String): Class<*> {
         SystemCommandGroups.SENT_BY_A_SAGA.classOf(commandType)?.let { return it }
-        val schema = checkNotNull(contracts.schemaOf(commandType)) {
+        val binary = checkNotNull(contracts.classNameOf(commandType)) {
             "No Manifest of the service or its peers declares the command type $commandType."
         }
-        return Class.forName(Manifest.schemaKey(schema), false, classLoader)
+        return Class.forName(binary, false, classLoader)
     }
 
     companion object {

@@ -569,6 +569,13 @@ public final class me/ahoo/wow/spi/log/AppendOutcome$Unwritable$Companion {
 	public final fun of (Ljava/lang/Throwable;)Lme/ahoo/wow/spi/log/AppendOutcome$Unwritable;
 }
 
+public final class me/ahoo/wow/spi/log/AppendOutcome$Voided : me/ahoo/wow/spi/log/AppendOutcome {
+	public static final field INSTANCE Lme/ahoo/wow/spi/log/AppendOutcome$Voided;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class me/ahoo/wow/spi/log/AppendOutcomeKt {
 	public static final fun notAppendedAfter (Lme/ahoo/wow/spi/log/EventStreamRecord;Lme/ahoo/wow/spi/log/AppendOutcome;)Lme/ahoo/wow/spi/log/AppendOutcome$Conflict;
 	public static final fun requireChains (Ljava/util/List;)V
@@ -628,6 +635,7 @@ public abstract interface class me/ahoo/wow/spi/log/EventLog {
 	public fun readTail (Lme/ahoo/wow/api/aggregate/AggregateRef;IILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun tail (ILjava/lang/Long;)Lkotlinx/coroutines/flow/Flow;
 	public static synthetic fun tail$default (Lme/ahoo/wow/spi/log/EventLog;ILjava/lang/Long;ILjava/lang/Object;)Lkotlinx/coroutines/flow/Flow;
+	public abstract fun voidRequest (Lme/ahoo/wow/api/aggregate/AggregateRef;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/spi/log/EventRecord {
@@ -645,7 +653,7 @@ public final class me/ahoo/wow/spi/log/EventRecord$Companion {
 	public final fun of (Ljava/lang/String;ILjava/lang/String;)Lme/ahoo/wow/spi/log/EventRecord;
 }
 
-public final class me/ahoo/wow/spi/log/EventStreamRecord {
+public final class me/ahoo/wow/spi/log/EventStreamRecord : me/ahoo/wow/spi/log/RequestLookup {
 	public static final field Companion Lme/ahoo/wow/spi/log/EventStreamRecord$Companion;
 	public static final field REJECTION_CODE Ljava/lang/String;
 	public static final field REJECTION_EXTENSIONS Ljava/lang/String;
@@ -744,6 +752,16 @@ public final class me/ahoo/wow/spi/log/Partitioner {
 	public final fun partitionOfRequest (Lme/ahoo/wow/api/aggregate/AggregateType;Ljava/lang/String;Ljava/lang/String;I)I
 	public final fun requirePartitions (I)I
 	public final fun slotOf (Lme/ahoo/wow/api/aggregate/AggregateRef;)I
+}
+
+public abstract interface class me/ahoo/wow/spi/log/RequestLookup {
+}
+
+public final class me/ahoo/wow/spi/log/RequestLookup$Voided : me/ahoo/wow/spi/log/RequestLookup {
+	public static final field INSTANCE Lme/ahoo/wow/spi/log/RequestLookup$Voided;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class me/ahoo/wow/spi/log/SnapshotTail {
@@ -1807,12 +1825,30 @@ public final class me/ahoo/wow/spi/subscription/Checkpoint$Companion {
 	public final fun of (Ljava/lang/String;IJ)Lme/ahoo/wow/spi/subscription/Checkpoint;
 }
 
+public final class me/ahoo/wow/spi/subscription/CheckpointGroup {
+	public static final field Companion Lme/ahoo/wow/spi/subscription/CheckpointGroup$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDisplay ()Ljava/lang/String;
+	public final fun getGroup ()Lme/ahoo/wow/spi/subscription/LeaseGroup;
+	public final fun getIncarnation ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of (Lme/ahoo/wow/spi/subscription/LeaseGroup;Ljava/lang/String;)Lme/ahoo/wow/spi/subscription/CheckpointGroup;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/subscription/CheckpointGroup$Companion {
+	public final fun of (Lme/ahoo/wow/spi/subscription/LeaseGroup;Ljava/lang/String;)Lme/ahoo/wow/spi/subscription/CheckpointGroup;
+	public static synthetic fun of$default (Lme/ahoo/wow/spi/subscription/CheckpointGroup$Companion;Lme/ahoo/wow/spi/subscription/LeaseGroup;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/spi/subscription/CheckpointGroup;
+}
+
 public abstract interface class me/ahoo/wow/spi/subscription/CheckpointStore {
-	public fun list (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun list (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun load (Ljava/lang/String;Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public abstract fun save (Ljava/lang/String;Ljava/lang/String;IJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
-	public fun saveAll (Ljava/lang/String;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun incarnations (Lme/ahoo/wow/spi/subscription/LeaseGroup;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun list (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun list (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun load (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun recordIncarnation (Lme/ahoo/wow/spi/subscription/LeaseGroup;Ljava/lang/String;JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun save (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/lang/String;IJLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun saveAll (Lme/ahoo/wow/spi/subscription/CheckpointGroup;Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class me/ahoo/wow/spi/subscription/FailureClass : java/lang/Enum {
@@ -1900,6 +1936,21 @@ public final class me/ahoo/wow/spi/subscription/Lease$Companion {
 	public final fun of (Ljava/lang/String;ILjava/lang/String;JJ)Lme/ahoo/wow/spi/subscription/Lease;
 }
 
+public final class me/ahoo/wow/spi/subscription/LeaseGroup {
+	public static final field Companion Lme/ahoo/wow/spi/subscription/LeaseGroup$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDisplay ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getService ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/subscription/LeaseGroup;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/subscription/LeaseGroup$Companion {
+	public final fun of (Ljava/lang/String;Ljava/lang/String;)Lme/ahoo/wow/spi/subscription/LeaseGroup;
+}
+
 public abstract interface class me/ahoo/wow/spi/subscription/LeaseStore {
 	public static final field Companion Lme/ahoo/wow/spi/subscription/LeaseStore$Companion;
 	public static final field EXPIRED_MEMBER_TTLS I
@@ -1938,6 +1989,20 @@ public final class me/ahoo/wow/spi/subscription/Member$Companion {
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;)Lme/ahoo/wow/spi/subscription/Member;
 	public final fun of (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Ljava/lang/String;)Lme/ahoo/wow/spi/subscription/Member;
 	public static synthetic fun of$default (Lme/ahoo/wow/spi/subscription/Member$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/util/Set;Ljava/lang/String;ILjava/lang/Object;)Lme/ahoo/wow/spi/subscription/Member;
+}
+
+public final class me/ahoo/wow/spi/subscription/RecordedIncarnation {
+	public static final field Companion Lme/ahoo/wow/spi/subscription/RecordedIncarnation$Companion;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getIncarnation ()Ljava/lang/String;
+	public final fun getRecordedAt ()J
+	public fun hashCode ()I
+	public static final fun of (Ljava/lang/String;J)Lme/ahoo/wow/spi/subscription/RecordedIncarnation;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class me/ahoo/wow/spi/subscription/RecordedIncarnation$Companion {
+	public final fun of (Ljava/lang/String;J)Lme/ahoo/wow/spi/subscription/RecordedIncarnation;
 }
 
 public final class me/ahoo/wow/spi/subscription/SubscriptionId : java/lang/Comparable {

@@ -37,7 +37,9 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import java.time.Clock
@@ -136,7 +138,7 @@ class PartitionChangeTest {
             ownership.stop()
             ownership.isRunning.assert().isFalse()
             runtime.isRunning.assert().isFalse()
-            leases.owners(GROUP.name).assert().isEmpty()
+            leases.owners(GROUP.leaseKey).assert().isEmpty()
         } finally {
             // Nothing once a stop has run; ends the ownership's loops on the test's scheduler when it did not.
             ownership.abort()
@@ -228,7 +230,7 @@ class PartitionChangeTest {
     }
 
     private fun runtime() = SubscriptionRuntime(
-        "${GROUP.name}#default",
+        CheckpointGroup.of(LeaseGroup.of(GROUP.service, "${GROUP.name}#default")),
         InMemoryEventLog(PARTITIONS),
         InMemoryCheckpointStore(),
         InMemoryFailureLedger(),

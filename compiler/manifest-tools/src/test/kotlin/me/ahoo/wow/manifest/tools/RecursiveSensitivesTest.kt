@@ -100,10 +100,9 @@ class RecursiveSensitivesTest {
 
     @Test
     fun `a type that refers to itself, through a list or a nullable reference, fails the generation`() {
-        val tree = SecretTree::class.java.name
         refusal(SecretTree::class.java).assert().contains(
             "Recursive types that hold a @Sensitive value",
-            "shop.plan state: $tree -> $tree, closed at state.children, holding the @Sensitive value $tree.secret",
+            "shop.plan state: shop.plan -> shop.plan, closed at state.children, holding the @Sensitive value shop.plan.secret",
             "closed at state.next",
             "hold the tree flat",
             "keep the sensitive value out of the recursive type",
@@ -112,10 +111,10 @@ class RecursiveSensitivesTest {
 
     @Test
     fun `types that refer to each other fail the generation, the cycle named`() {
-        val a = MutualA::class.java.name
-        val b = MutualB::class.java.name
         refusal(MutualHolder::class.java).assert()
-            .contains("$a -> $b -> $a, closed at state.a.b.a, holding the @Sensitive value $b.pin")
+            .contains(
+                "shop.plan.MutualA -> shop.plan.MutualB -> shop.plan.MutualA, closed at state.a.b.a, holding the @Sensitive value shop.plan.MutualB.pin"
+            )
     }
 
     @Test
@@ -126,13 +125,13 @@ class RecursiveSensitivesTest {
     @Test
     fun `a recursion through tuple positions or a map's values fails the generation`() {
         refusal(ArrayFormula::class.java).assert().contains("closed at state.expr", "Leaf.value")
-        refusal(MapNode::class.java).assert().contains("closed at state.children", "${MapNode::class.java.name}.code")
+        refusal(MapNode::class.java).assert().contains("closed at state.children", "shop.plan.code")
     }
 
     @Test
     fun `a sensitive value outside the cycle, which its values hold, fails the generation`() {
         refusal(OwnedTree::class.java).assert()
-            .contains("closed at state.children", "holding the @Sensitive value ${TreeOwner::class.java.name}.phone")
+            .contains("closed at state.children", "holding the @Sensitive value shop.plan.TreeOwner.phone")
     }
 
     @Test
@@ -159,14 +158,17 @@ class RecursiveSensitivesTest {
 
     @Test
     fun `a recursion only through a writeOnly property, which no read answers, is generated`() {
-        val loop = complete(stateFragment(InboxLoop::class.java)).defs[InboxLoop::class.java.name] as Map<*, *>
+        val loop = SchemaIntrospectorFixtures.defOf(
+            complete(stateFragment(InboxLoop::class.java)),
+            InboxLoop::class.java
+        )
         ((loop["properties"] as Map<*, *>)["previous"] as Map<*, *>)["writeOnly"].assert().isEqualTo(true)
     }
 
     @Test
     fun `a recursive type of nothing sensitive, beside a sensitive value, is the query module's snapshot`() {
-        val defs = complete(stateFragment(SecretBesideTree::class.java)).defs
-        defs.keys.assert().contains(SecretBesideTree::class.java.name, PlainBranch::class.java.name)
+        val completed = complete(stateFragment(SecretBesideTree::class.java))
+        completed.defs.keys.assert().contains("shop.plan", "shop.plan.PlainBranch")
         val tree = complete(stateFragment(PlainBranch::class.java)).defs
         val mapper = jacksonObjectMapper()
         val snapshot = Path.of("src", "test", "resources", "query-keywords", "recursive-tree.defs.json")

@@ -35,7 +35,6 @@ import me.ahoo.wow.runtime.cluster.ClusterOptions
 import me.ahoo.wow.runtime.cluster.ForwardCommand
 import me.ahoo.wow.runtime.cluster.ForwardEndpoint
 import me.ahoo.wow.runtime.cluster.ForwardReply
-import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.cluster.PartitionedRouter
@@ -51,8 +50,10 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import me.ahoo.wow.spi.wait.Origin
@@ -153,7 +154,7 @@ class SpikeNode(val name: String, private val cluster: SpikeCluster, private val
     private val kernel = Kernel(log, states = LruStateCache(CACHE_CAPACITY))
     private val executor = Executor(kernel)
     private val subscriptions = SubscriptionRuntime(
-        cluster.group.name,
+        CheckpointGroup.of(cluster.group),
         log,
         DeadDropsCheckpoints(stores.checkpoints) { dead },
         stores.ledger,
@@ -245,7 +246,7 @@ class CountingLog(private val delegate: EventLog, private val timeline: Timeline
 /** A [CheckpointStore] that stops saving once its node is dead, as a crashed process would. */
 class DeadDropsCheckpoints(private val delegate: CheckpointStore, private val dead: () -> Boolean) :
     CheckpointStore by delegate {
-    override suspend fun save(group: String, subscription: String, partition: Int, position: Long) {
+    override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
         if (!dead()) {
             delegate.save(group, subscription, partition, position)
         }

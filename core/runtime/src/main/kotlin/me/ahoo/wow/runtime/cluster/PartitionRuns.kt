@@ -27,6 +27,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import kotlin.time.Duration
 import kotlin.time.TimeSource
@@ -121,18 +122,18 @@ internal class PartitionRuns(
             // Lost while it started, to a fence or a renewal: its timers and jobs, should they have started, stop now;
             // the next reconcile stops the rest, as any partition whose lease was lost.
             stopTimers(partition)
-            logger.warn { "$node lost the lease of partition $partition of $group while starting it." }
+            logger.warn { "$node lost the lease of partition $partition of ${group.display} while starting it." }
         } else {
-            logger.info { "$node acquired partition $partition of $group." }
+            logger.info { "$node acquired partition $partition of ${group.display}." }
         }
     }
 
     /** Asks [leases] for [partition] once, through [acquisitions] when present. */
     private suspend fun acquireLease(partition: Int): Lease? {
-        val acquire: suspend () -> Lease? = { leases.acquire(group.name, partition, node, options.leaseTtl) }
+        val acquire: suspend () -> Lease? = { leases.acquire(group.leaseKey, partition, node, options.leaseTtl) }
         val gate = acquisitions ?: return acquire()
         val admission = gate.admit() ?: return null
-        return gate.recorded("an acquisition of partition $partition of $group", admission, acquire)
+        return gate.recorded("an acquisition of partition $partition of ${group.display}", admission, acquire)
     }
 
     /** Closes [gate] for good when the ownership is fenced: it takes no command, and its lease is not renewed. */
@@ -148,7 +149,7 @@ internal class PartitionRuns(
      * stops them, whichever had started, its lease released and its gate removed.
      */
     private suspend fun failedStart(partition: Int, gate: PartitionGate, failure: Exception) {
-        logger.warn(failure) { "$node failed to start partition $partition of $group; releasing it." }
+        logger.warn(failure) { "$node failed to start partition $partition of ${group.display}; releasing it." }
         stopTimers(partition)
         stopIntake(partition)
         stopSubscriptions(partition)
@@ -170,7 +171,7 @@ internal class PartitionRuns(
                 // The intake stops taking the partition's commands, settles those in flight and saves its checkpoint.
                 stopIntake(partition)
                 withTimeoutOrNull(options.drainTimeout) { gate.inFlight.awaitZero() } ?: logger.warn {
-                    "$node handed off partition $partition of $group with commands still in flight."
+                    "$node handed off partition $partition of ${group.display} with commands still in flight."
                 }
                 quietly("close the log's sequences of partition $partition", LOG_RESOLVES) { drained(partition) }
                 stopSubscriptions(partition)
@@ -180,7 +181,7 @@ internal class PartitionRuns(
                     STATES_DROPPED_AGAIN
                 ) { partitionChanged(partition) }
                 gates.remove(partition, gate)
-                logger.info { "$node handed off partition $partition of $group." }
+                logger.info { "$node handed off partition $partition of ${group.display}." }
                 progressed()
             }
         }.awaitAll()
@@ -220,7 +221,7 @@ internal class PartitionRuns(
      */
     private suspend fun release(partition: Int, gate: PartitionGate) {
         gate.released = true
-        quietly("release partition $partition", LEASE_EXPIRES) { leases.release(group.name, partition, node) }
+        quietly("release partition $partition", LEASE_EXPIRES) { leases.release(group.leaseKey, partition, node) }
     }
 
     private suspend fun stopTimers(partition: Int) = timers.forEach { runner ->
@@ -237,9 +238,9 @@ internal class PartitionRuns(
 
     /** Stops the timers, the intake and the subscriptions, each failure logged: a stop leaves none of them running. */
     suspend fun stop() {
-        timers.forEach { quietly("stop the timers of $group", REST_STOPPED) { it.stop() } }
-        quietly("stop the command intake of $group", REST_STOPPED) { intake?.stop() }
-        runtimes.forEach { quietly("stop the subscriptions of $group", REST_STOPPED) { it.stop() } }
+        timers.forEach { quietly("stop the timers of ${group.display}", REST_STOPPED) { it.stop() } }
+        quietly("stop the command intake of ${group.display}", REST_STOPPED) { intake?.stop() }
+        runtimes.forEach { quietly("stop the subscriptions of ${group.display}", REST_STOPPED) { it.stop() } }
     }
 
     /** Forgets every partition at once, as a crash would: the gates are dropped, nothing is stopped or released. */
@@ -288,7 +289,7 @@ internal suspend fun runLogged(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        logger.warn(failure) { "$node failed to $action in $group; $then." }
+        logger.warn(failure) { "$node failed to $action in ${group.display}; $then." }
     }
 }
 

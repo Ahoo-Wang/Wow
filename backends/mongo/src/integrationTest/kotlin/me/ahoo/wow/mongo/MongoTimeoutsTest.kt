@@ -20,6 +20,8 @@ import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.mongo.subscription.MongoCheckpointStore
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.bson.Document
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.milliseconds
@@ -49,7 +51,8 @@ class MongoTimeoutsTest {
         // The schema's commands have five minutes: creating it succeeds.
         store.createSchema()
         // A read has a millisecond, which no round trip fits in.
-        assertThrownBy<StorageUnavailableException> { runBlocking { store.load("timeouts", "probe", 0) } }
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "timeouts"))
+        assertThrownBy<StorageUnavailableException> { runBlocking { store.load(group, "probe", 0) } }
         MongoTimeouts.DDL.inWholeMinutes.assert().isEqualTo(5)
         MongoTimeouts.OPERATION.inWholeSeconds.assert().isEqualTo(30)
     }

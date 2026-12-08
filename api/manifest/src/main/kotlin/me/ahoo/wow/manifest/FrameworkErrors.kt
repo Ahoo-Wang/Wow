@@ -129,6 +129,12 @@ object FrameworkErrors {
         ),
         ErrorManifest(FrameworkCodes.COMMAND_REQUEST_ID_REUSED, 409, "The request id was used by another command."),
         ErrorManifest(
+            FrameworkCodes.COMMAND_REQUEST_VOIDED,
+            409,
+            "The request was voided: its key reservation expired before it committed, and no attempt of it ever " +
+                "commits; send the command again under a new request id.",
+        ),
+        ErrorManifest(
             FrameworkCodes.COMMAND_CONTENDED,
             409,
             "Concurrent writers kept winning the version; retrying with the same request id is safe.",
@@ -346,6 +352,7 @@ object FrameworkErrors {
         FrameworkCodes.AGGREGATE_EXISTS to "Aggregate exists",
         FrameworkCodes.AGGREGATE_VERSION_MISMATCH to "Version mismatch",
         FrameworkCodes.COMMAND_REQUEST_ID_REUSED to "Request id reused",
+        FrameworkCodes.COMMAND_REQUEST_VOIDED to "Request voided",
         FrameworkCodes.COMMAND_CONTENDED to "Command contended",
         FrameworkCodes.AGGREGATE_DELETED to "Aggregate deleted",
         FrameworkCodes.COMMAND_BUSY to "Command busy",

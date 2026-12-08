@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.CommandOutcome
 import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.KernelOptions
@@ -30,6 +31,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationScope
@@ -42,7 +44,7 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Decision D50, #8436, on PostgreSQL as the kernel uses it, its log and its reservations: a committed fact never loses its
  * key because its pending reservation expired before anything confirmed it; a key is another owner's only once the
- * attempt that held it is known not to have committed it.
+ * attempt that held it is known not to have committed it, and never will: its request is voided first (#8491).
  */
 class PostgresReservationExpiryTest {
     data class Register(val name: String)
@@ -54,13 +56,16 @@ class PostgresReservationExpiryTest {
 
     /**
      * The log, with a one-shot gate: the next append commits ([next] true) or not, and is answered unknown either way;
-     * the read that would settle it fails, so the outcome stays unknown, as after a lost reply.
+     * the read that would settle it fails, so the outcome stays unknown, as after a lost reply. [beforeAppend] runs
+     * once in the next append, before it writes, as while the append is in flight.
      */
     private class UnknownAppends(private val delegate: EventLog) : EventLog by delegate {
         var next: Boolean? = null
+        var beforeAppend: (suspend () -> Unit)? = null
         private var failNextRead = false
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+            beforeAppend?.also { beforeAppend = null }?.invoke()
             val commits = next ?: return delegate.append(stream, transport)
             next = null
             if (commits) {
@@ -167,6 +172,23 @@ class PostgresReservationExpiryTest {
             register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
             confirmedBy("u-2", "ahoo")
         }
+
+    @Test
+    fun `an append of the holder in flight past its key's takeover meets the void, and the key stays the taker's`():
+        Unit = runBlocking {
+        crashing.crashing = false
+        // The holder's append is held past its reservation's time to live; another owner takes the key meanwhile.
+        log.beforeAppend = {
+            clock.advance(TTL)
+            register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        }
+        listOf("the held append", "a retry of its request").forEach { attempt ->
+            val voided = register("u-1", "ahoo", request = "r-held") as CommandOutcome.Rejected
+            voided.rejection.code.assert().describedAs(attempt).isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+            confirmedBy("u-2", "ahoo")
+        }
+        log.findByRequestId(user("u-1"), "r-held").assert().isEqualTo(RequestLookup.Voided)
+    }
 
     private companion object {
         const val NAMES = "user.name"

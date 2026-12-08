@@ -21,7 +21,9 @@ import me.ahoo.wow.mongo.CountedMongo
 import me.ahoo.wow.mongo.MongoFormat
 import me.ahoo.wow.mongo.log.MongoLogFixture
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.tck.subscription.CheckpointStoreSpec
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -32,18 +34,21 @@ class MongoCheckpointStoreTest : CheckpointStoreSpec() {
 
     @Test
     fun `creating the schema twice keeps the checkpoints`(): Unit = runBlocking {
-        store.save("schema-twice", "projection", 0, 7)
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "schema-twice"))
+        store.save(group, "projection", 0, 7)
+        store.recordIncarnation(group.group, "i-1", 1)
         MongoCheckpointStore(MongoLogFixture.client, MongoLogFixture.DATABASE).createSchema()
-        store.load("schema-twice", "projection", 0).assert().isEqualTo(7L)
+        store.load(group, "projection", 0).assert().isEqualTo(7L)
+        store.incarnations(group.group).map { it.incarnation }.assert().containsExactly("i-1")
     }
 
     @Test
-    fun `the checkpoint and lease collections record their format`() {
+    fun `the checkpoint, incarnation and lease collections record their format`() {
         // Finding A2-13: a layout change went unnoticed until a read failed.
         store.assert().isNotNull()
         MongoLeaseStore(MongoLogFixture.client, MongoLogFixture.DATABASE).createSchema()
         val formats = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(MongoFormat.COLLECTION)
-        listOf("wow_checkpoint", "wow_lease", "wow_lease_member").forEach { structure ->
+        listOf("wow_checkpoint", "wow_topic_incarnation", "wow_lease", "wow_lease_member").forEach { structure ->
             formats.find(Filters.eq("_id", structure)).first()?.getInteger("version").assert().isEqualTo(1)
         }
     }
@@ -52,7 +57,7 @@ class MongoCheckpointStoreTest : CheckpointStoreSpec() {
     fun `saving the checkpoints of a tick is one round trip`(): Unit = runBlocking {
         // B.D diagnostics: a runtime's periodic save, one update command for all its subscriptions and partitions.
         val counted = MongoCheckpointStore(CountedMongo.client, MongoLogFixture.DATABASE)
-        val group = "one-round-trip"
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "one-round-trip"))
         counted.save(group, "saga", 0, 9)
         val tick = (0 until 8).map { Checkpoint.of(if (it % 2 == 0) "saga" else "projection", it / 2, it + 1L) }
         val sent = CountedMongo.commandsOf { runBlocking { counted.saveAll(group, tick) } }.second
@@ -78,7 +83,7 @@ class MongoCheckpointStoreTest : CheckpointStoreSpec() {
     fun `a subscription's checkpoints are one read of the key's prefix, not of the group's other subscriptions`():
         Unit = runBlocking {
         // A count's validator on a group of 20 subscriptions and 64 partitions: one subscription's 64 keys, of 1,280.
-        val group = "prefix-${System.nanoTime()}"
+        val group = CheckpointGroup.of(LeaseGroup.of("svc", "prefix-${System.nanoTime()}"))
         store.saveAll(group, (0 until 20).flatMap { s -> (0 until 64).map { Checkpoint.of("s$s", it, 1) } })
         store.list(group, "s7").size.assert().isEqualTo(64)
 
@@ -92,7 +97,7 @@ class MongoCheckpointStoreTest : CheckpointStoreSpec() {
         stats.getInteger("totalDocsExamined").assert().isEqualTo(64)
         stats.getInteger("nReturned").assert().isEqualTo(64)
         // What a count read before: the whole group's documents.
-        explained(Filters.eq("lease_group", group)).get("executionStats", Document::class.java)
+        explained(store.groupFilter(group)).get("executionStats", Document::class.java)
             .getInteger("totalDocsExamined").assert().isEqualTo(1_280)
     }
 

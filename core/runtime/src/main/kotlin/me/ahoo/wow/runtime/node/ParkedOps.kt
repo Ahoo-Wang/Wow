@@ -303,7 +303,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
 
         companion object {
             fun of(runtime: SubscriptionRuntime): Scope = Scope(
-                runtime.group,
+                runtime.group.display,
                 { runtime.subscriptionIds },
                 runtime.ledger,
                 runtime.options.parked,
@@ -367,7 +367,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
                         skips.skip(ref, failedAt)
                 }
                 return Scope(
-                    runtime.group,
+                    runtime.group.display,
                     { ids },
                     runtime.ledger,
                     ParkedRetryOptions(spec = ParkedRetrySpec(maxRetries = 0)),
@@ -422,7 +422,7 @@ class ParkedOps internal constructor(private val scopes: () -> List<Scope>) {
             timers: Map<TimerRunner, Pair<SubscriptionRuntime, Int>> = emptyMap(),
         ): ParkedOps {
             val scopes = runtimes.map { Scope.of(it) } +
-                timers.map { (runner, group) -> Scope.of(group.first.group, runner, group.second) }
+                timers.map { (runner, group) -> Scope.of(group.first.group.display, runner, group.second) }
             return ParkedOps { scopes }
         }
 

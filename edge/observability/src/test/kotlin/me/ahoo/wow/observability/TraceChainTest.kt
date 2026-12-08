@@ -70,7 +70,7 @@ class TraceChainTest {
                             kind = SubscriptionKind.SAGA,
                             source = SubscriptionSource(SALES, listOf("order")),
                             function = FunctionManifest(FunctionKind.SAGA, SALES, "OrderSaga", "onOrderPlaced"),
-                            derives = listOf(Manifest.schemaRef(Reserve::class.java.name)),
+                            derives = listOf(Manifest.schemaRef("$STOCK.item.Reserve")),
                         ),
                     ),
                 )

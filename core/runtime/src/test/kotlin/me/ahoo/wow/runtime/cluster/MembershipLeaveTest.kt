@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import org.junit.jupiter.api.Test
@@ -52,13 +53,13 @@ class MembershipLeaveTest {
         val membership = membership(store, UnconfinedTestDispatcher(testScheduler))
         val ended = listOf(CompletableDeferred<String>(), CompletableDeferred())
         ended.forEach { told -> membership.whenEnded(backgroundScope) { told.complete(it) } }
-        membership.join(GROUP.name) {}
-        membership.join(PAYMENTS.name) {}
+        membership.join(GROUP.leaseKey) {}
+        membership.join(PAYMENTS.leaseKey) {}
         store.members(GROUP.service).map { it.node }.assert().containsExactly(NODE)
 
         val errors = errorsOf {
-            membership.leave(PAYMENTS.name)
-            membership.leave(GROUP.name)
+            membership.leave(PAYMENTS.leaseKey)
+            membership.leave(GROUP.leaseKey)
         }
 
         store.members(GROUP.service).assert().describedAs("the record after the leave").isEmpty()
@@ -113,7 +114,7 @@ class MembershipLeaveTest {
                 val membership = membership(store, StandardTestDispatcher(testScheduler))
                 val ended = CompletableDeferred<String>()
                 membership.whenEnded(backgroundScope) { ended.complete(it) }
-                membership.join(GROUP.name) {}
+                membership.join(GROUP.leaseKey) {}
                 try {
                     store.breaks(loop, failure)
                     delay(1.minutes)
@@ -121,7 +122,7 @@ class MembershipLeaveTest {
                     ended.isCompleted.assert().describedAs("$loop, ${failure.javaClass.simpleName}").isTrue()
                     ended.getCompleted().assert().isEqualTo(loop.why)
                 } finally {
-                    membership.abort(GROUP.name)
+                    membership.abort(GROUP.leaseKey)
                 }
             }
         }
@@ -133,10 +134,10 @@ class MembershipLeaveTest {
         val membership = membership(store, StandardTestDispatcher(testScheduler))
         val ended = CompletableDeferred<String>()
         membership.whenEnded(backgroundScope) { ended.complete(it) }
-        membership.join(GROUP.name) {}
-        membership.leave(GROUP.name)
+        membership.join(GROUP.leaseKey) {}
+        membership.leave(GROUP.leaseKey)
         // The leave's stop marked the loops it stopped; the new ones it does not concern.
-        membership.join(GROUP.name) {}
+        membership.join(GROUP.leaseKey) {}
         try {
             store.breaks(Loop.HEARTBEATS, LinkageError("The lease store's driver has no such method."))
             delay(1.minutes)
@@ -144,7 +145,7 @@ class MembershipLeaveTest {
             ended.isCompleted.assert().isTrue()
             ended.getCompleted().assert().isEqualTo(Loop.HEARTBEATS.why)
         } finally {
-            membership.abort(GROUP.name)
+            membership.abort(GROUP.leaseKey)
         }
     }
 
@@ -232,7 +233,7 @@ class MembershipLeaveTest {
             }
         }
         val membership = membership(cancellingStore, UnconfinedTestDispatcher(testScheduler))
-        val joining = launch { membership.join(GROUP.name) {} }
+        val joining = launch { membership.join(GROUP.leaseKey) {} }
         enteredMembers.await()
         // Heartbeat wrote the member record before refresh() suspended.
         inner.members(GROUP.service).map { it.node }.assert().containsExactly(NODE)
@@ -260,18 +261,20 @@ class MembershipLeaveTest {
                 }
             }
             val membership = membership(cancellingStore, UnconfinedTestDispatcher(testScheduler))
-            membership.join(GROUP.name) {}
+            membership.join(GROUP.leaseKey) {}
             blockRefresh = true
-            val joining = launch { membership.join(PAYMENTS.name) {} }
+            val joining = launch { membership.join(PAYMENTS.leaseKey) {} }
             enteredMembers.await()
-            inner.members(GROUP.service).single().groups.assert().containsExactlyInAnyOrder(GROUP.name, PAYMENTS.name)
+            inner.members(
+                GROUP.service
+            ).single().groups.assert().containsExactlyInAnyOrder(GROUP.leaseKey, PAYMENTS.leaseKey)
 
             joining.cancel()
             joining.join()
 
             // Rollback ran heartbeat() under NonCancellable: GROUP stays joined, PAYMENTS is gone.
-            inner.members(GROUP.service).single().groups.assert().containsExactly(GROUP.name)
-            membership.leave(GROUP.name)
+            inner.members(GROUP.service).single().groups.assert().containsExactly(GROUP.leaseKey)
+            membership.leave(GROUP.leaseKey)
         }
 
     @Test
@@ -283,7 +286,7 @@ class MembershipLeaveTest {
             override suspend fun leave(service: String, node: String) = throw rollbackFailure
         }
         val membership = membership(failingStore, UnconfinedTestDispatcher(testScheduler))
-        val caught = runCatching { membership.join(GROUP.name) {} }.exceptionOrNull()
+        val caught = runCatching { membership.join(GROUP.leaseKey) {} }.exceptionOrNull()
         caught.assert().isInstanceOf(IllegalStateException::class.java)
         caught!!.message.assert().isEqualTo("refresh failed")
         caught.suppressedExceptions.assert().containsExactly(rollbackFailure)

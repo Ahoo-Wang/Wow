@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import kotlin.time.Duration
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -97,14 +98,14 @@ internal class GroupFence(
             return
         }
         val since = fencedAt ?: return
-        membership.stuck(group.name, false)
+        membership.stuck(group.leaseKey, false)
         fencedAt = null
         val fencedFor = since.elapsedNow()
         logger.warn {
-            "$node finished a step of its reconcile of $group again after $fencedFor fenced; it is back among the " +
+            "$node finished a step of its reconcile of ${group.display} again after $fencedFor fenced; it is back among the " +
                 "members, and its next reconcile stops the partitions it gave up and takes its share back."
         }
-        observer.observed(ObservedEvent.OwnershipRecovered(group.name, fencedFor.inWholeMilliseconds))
+        observer.observed(ObservedEvent.OwnershipRecovered(group.display, fencedFor.inWholeMilliseconds))
         wake()
     }
 
@@ -112,13 +113,13 @@ internal class GroupFence(
         // Set before the walk: a gate put after it sees the fence when its start asks.
         fencedAt = timeSource.markNow()
         logger.warn {
-            "$node has finished no step of its reconcile of $group for $stalled; it leaves the members and gives up " +
+            "$node has finished no step of its reconcile of ${group.display} for $stalled; it leaves the members and gives up " +
                 "its leases: its partitions take no command from now on, and each lease expires within " +
                 "${options.leaseTtl} once its commands in flight end, for the others to take. Its subscriptions keep " +
                 "running until the reconcile moves again; one finishing no step for wow.health.liveness.stall-timeout " +
                 "fails the node's liveness, so its orchestrator restarts it."
         }
-        observer.observed(ObservedEvent.OwnershipFenced(group.name, stalled.inWholeMilliseconds))
+        observer.observed(ObservedEvent.OwnershipFenced(group.display, stalled.inWholeMilliseconds))
         gates.forEach { (partition, gate) ->
             gate.accepting = false
             if (upkeep == null) {
@@ -128,13 +129,13 @@ internal class GroupFence(
                 upkeep.launch { stopTimers(partition) }
             }
         }
-        membership.stuck(group.name, true)
+        membership.stuck(group.leaseKey, true)
     }
 
     /** Leaves [gate]'s lease unrenewed once its commands in flight end, or the drain timeout passes. */
     private suspend fun giveUp(partition: Int, gate: PartitionGate) {
         withTimeoutOrNull(options.drainTimeout) { gate.inFlight.awaitZero() } ?: logger.warn {
-            "$node gives up the lease of partition $partition of $group with commands still in flight."
+            "$node gives up the lease of partition $partition of ${group.display} with commands still in flight."
         }
         gate.lost = true
         // Closed again: a start that ended meanwhile opened it.
@@ -149,7 +150,9 @@ internal class GroupFence(
                     runner.stopPartition(partition)
                 }
             }
-        } ?: logger.warn { "$node did not stop the timers of partition $partition of $group within the drain timeout." }
+        } ?: logger.warn {
+            "$node did not stop the timers of partition $partition of ${group.display} within the drain timeout."
+        }
     }
 
     private companion object {

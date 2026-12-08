@@ -397,6 +397,10 @@ V10 订阅的名字是 `<processor>.<function>`。
 - 预留的键是 `wow_migrate_imported_key` 里的行；
 - 每次改动都是对所存版本的比较并交换，冲突时重试。
 
+这两张表都以格式 1 记录在 `wow_format` 里，与各存储的表一样。在 PostgreSQL 上，无论目标的 `ddl` 怎么设，工具都会自己创建它们；在 MongoDB 上，它们与各存储的集合一样遵循 `target.ddl`。已存在却没有格式记录的同名表或集合会被拒绝，与存储拒绝这类表的方式相同：删掉它，迁移会从它的 9.x 源头重新开始。
+
+**严格读取。** 本版本工具不认识的段、属性或行会使运行被拒绝，并指出它：那是更新的版本写的，请用那个版本继续。工具绝不会在去掉它不认识的内容之后改写更新版本写下的东西。预留键文件以格式标记 `{"format":1}` 开头，没有该标记的文件会被拒绝。
+
 ### 每类运行同时只有一个 {#one-run-of-each-kind-at-a-time}
 
 写检查点的运行在结束之前一直持有其命令的角色：
@@ -423,5 +427,5 @@ V10 订阅的名字是 `<processor>.<function>`。
   FAILED This run lost its import lease of the checkpoint target:order-service to another run, which has written the checkpoint since (lease epoch 2, this run's 1). It stops without writing.
   ```
 
-切换点保存在 V10 目标里、日志旁边：每个分区一行检查点，组为 `wow.migrate/<context>`，名为 `cutover`，每一轮只会把它往前移，从不后退。服务的订阅把它及之前的条目视为导入的，它的传输 Sink 也把它们标为导入的发布出去（[从 9.x 导入的历史](../guide/published-streams#history-imported-from-9x)）。演练运行（dry run）不记录切换点。
+切换点保存在 V10 目标里、日志旁边：每个分区一行检查点，不属于任何服务（`service` 为 `''`，没有节点会用它），组为 `wow.migrate/<context>`，不带代，名为 `cutover`，每一轮只会把它往前移，从不后退。服务的订阅把它及之前的条目视为导入的，它的传输 Sink 也把它们标为导入的发布出去（[从 9.x 导入的历史](../guide/published-streams#history-imported-from-9x)）。演练运行（dry run）不记录切换点。
 

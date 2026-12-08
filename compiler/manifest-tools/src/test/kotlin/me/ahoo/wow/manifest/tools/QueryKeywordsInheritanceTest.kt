@@ -457,10 +457,20 @@ class QueryKeywordsInheritanceTest {
 
     @Test
     fun `the inherited state schema should be the snapshot the query engine reads`() {
-        val snapshot = javaClass.getResourceAsStream("/query-keywords/inherited-state.defs.json")!!.use {
-            tools.jackson.module.kotlin.jacksonObjectMapper().readValue(it, Map::class.java)
+        val mapper = tools.jackson.module.kotlin.jacksonObjectMapper()
+        val defs = complete(InheritedState::class.java).defs
+        val file = java.nio.file.Path.of(
+            "src",
+            "test",
+            "resources",
+            "query-keywords",
+            "inherited-state.defs.json"
+        ).toFile()
+        if (System.getProperty("wow-test.snapshot.update").equals("true", ignoreCase = true)) {
+            file.writeText(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(defs) + "\n")
         }
-        complete(InheritedState::class.java).defs.assert().isEqualTo(snapshot)
+        val snapshot = mapper.readValue(file, Map::class.java)
+        defs.assert().isEqualTo(snapshot)
     }
 
     @Test
@@ -483,7 +493,7 @@ class QueryKeywordsInheritanceTest {
 
     private fun complete(state: Class<*>): Manifest = introspector.complete(QueryKeywordsTest.fragment(state))
 
-    private fun state(state: Class<*>): Map<*, *> = complete(state).defs[state.name] as Map<*, *>
+    private fun state(state: Class<*>): Map<*, *> = SchemaIntrospectorFixtures.defOf(complete(state), state)
 
     private fun property(state: Class<*>, name: String): Map<*, *> =
         (state(state)["properties"] as Map<*, *>)[name] as Map<*, *>

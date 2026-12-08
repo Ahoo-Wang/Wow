@@ -36,6 +36,7 @@ import org.bson.BsonString
 import org.bson.Document
 import org.bson.conversions.Bson
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.util.concurrent.TimeUnit
 
 /**
@@ -43,7 +44,9 @@ import java.util.concurrent.TimeUnit
  * mongos's per-shard replies, an interrupted or refused build, a drop given up, a build's progress the user may not see.
  * The integration tests hold the same against a real server where one can be made to answer so; these hold the
  * answers a test server cannot be made to give at will (a shard that lacks an index, an unauthorized `$currentOp`).
+ * A wrong assumption about a build or a stop fails its row within the class's timeout, never holds the test task.
  */
+@Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class MongoQueryIndexManagementAnswersTest {
     private val index = MongoQueryIndex.managed("ctx", "order", "ix_status", listOf("tenant_id", "state.status"))
     private val old = MongoQueryIndex.managed("ctx", "order", "ix_status", listOf("tenant_id", "state.amount"))

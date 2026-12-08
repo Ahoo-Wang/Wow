@@ -249,7 +249,7 @@ class StateQueryFieldsTest {
     @Test
     fun `a path with no constant, or a state with no constants at all, passes`(@TempDir dir: File) {
         complete(dir, ShortState::class.java).contexts.single().aggregates.single().state.schema
-            .assert().isEqualTo(Manifest.schemaRef(ShortState::class.java.name))
+            .assert().isEqualTo(Manifest.schemaRef("shop.plan"))
         complete(dir, BareState::class.java)
     }
 

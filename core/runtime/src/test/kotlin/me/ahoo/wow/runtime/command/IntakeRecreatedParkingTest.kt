@@ -36,11 +36,13 @@ import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.SubscriptionWorker
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testLeaseGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -123,7 +125,7 @@ class IntakeRecreatedParkingTest {
         incarnation: String?,
         options: SubscriptionOptions = testOptions(maxAttempts = 1),
     ): SubscriptionRuntime = SubscriptionRuntime(
-        incarnation?.let { "stock#$it" } ?: "stock",
+        CheckpointGroup.of(testLeaseGroup("stock"), incarnation.orEmpty()),
         MessageEntries.commands(COMMANDS, topics, PARTITIONS, incarnation = { incarnation }),
         checkpoints,
         ledger,
@@ -214,7 +216,7 @@ class IntakeRecreatedParkingTest {
 
         val restarted = intake(b, B)
         send(b, "c-4")
-        eventually { (checkpoints.load("stock#$B", NAME, partition) ?: 0L) == 3L }
+        eventually { (checkpoints.load(CheckpointGroup.of(testLeaseGroup("stock"), B), NAME, partition) ?: 0L) == 3L }
         failing = emptySet()
         restarted.retry(NAME, ref).assert().isEqualTo(RetryOutcome.RESOLVED)
         handled.assert().containsExactly("c-2", "c-3", "c-4")
@@ -225,7 +227,7 @@ class IntakeRecreatedParkingTest {
         val (b, inB) = parkedAgainInB()
         // c-3 held back: passed over behind the parking, the checkpoint past it. Queued behind c-2 still, it would be
         // run after the skip, which goes first in the aggregate's lane, and be handled as any command after it (#7448).
-        eventually { (checkpoints.load("stock#$B", NAME, partition) ?: 0L) == 2L }
+        eventually { (checkpoints.load(CheckpointGroup.of(testLeaseGroup("stock"), B), NAME, partition) ?: 0L) == 2L }
         handled.assert().isEmpty()
 
         // What the operator sees, and skips, is the parking that failed in this topic, not the earlier topic's.
@@ -303,7 +305,9 @@ class IntakeRecreatedParkingTest {
             // nor parked, so the checkpoint is still before it.
             inB.stop()
             parked().assert().isNull()
-            (checkpoints.load("stock#$B", NAME, partition) ?: 0L).assert().isEqualTo(0L)
+            (checkpoints.load(CheckpointGroup.of(testLeaseGroup("stock"), B), NAME, partition) ?: 0L).assert().isEqualTo(
+                0L
+            )
 
             // The next start reads c-2 again, and parks it with no earlier entry left.
             val restarted = intake(b, B)

@@ -20,7 +20,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.runtime.cluster.leaseKey
 import me.ahoo.wow.runtime.health.launchLoop
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import kotlin.time.Duration
 import kotlin.time.TimeMark
@@ -35,7 +37,7 @@ import kotlin.time.TimeSource
  * longer than [ttl].
  */
 internal class SnapshotMembership(
-    private val group: String,
+    private val group: LeaseGroup,
     private val node: String,
     private val revisions: Map<AggregateType, Int>,
     private val leases: LeaseStore,
@@ -114,7 +116,8 @@ internal class SnapshotMembership(
         revisions.forEach { (type, revision) -> leases.leave(memberGroup(type, revision), node) }
     }
 
-    private fun memberGroup(type: AggregateType, revision: Int): String = "$group#snapshot/${type.name}@$revision"
+    private fun memberGroup(type: AggregateType, revision: Int): String =
+        LeaseGroup.of(group.service, "${group.name}#snapshot/${type.name}@$revision").leaseKey
 
     private companion object {
         /** How many heartbeats a membership's TTL holds: one may fail, and the next keeps it. */

@@ -409,7 +409,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation"
+                "$ref" : "#/components/schemas/eshop-ordering.order.AwaitStockValidation"
               }
             }
           }
@@ -516,7 +516,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder"
+                "$ref" : "#/components/schemas/eshop-ordering.order.CancelOrder"
               }
             }
           }
@@ -623,7 +623,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.api.order.ConfirmOrderStock"
+                "$ref" : "#/components/schemas/eshop-ordering.order.ConfirmOrderStock"
               }
             }
           }
@@ -730,7 +730,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.api.order.PayOrder"
+                "$ref" : "#/components/schemas/eshop-ordering.order.PayOrder"
               }
             }
           }
@@ -837,7 +837,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.api.order.ShipOrder"
+                "$ref" : "#/components/schemas/eshop-ordering.order.ShipOrder"
               }
             }
           }
@@ -944,7 +944,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder"
+                "$ref" : "#/components/schemas/eshop-ordering.order.SubmitOrder"
               }
             }
           }
@@ -1049,7 +1049,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder"
+                "$ref" : "#/components/schemas/eshop-ordering.order.SubmitOrder"
               }
             }
           }
@@ -1654,7 +1654,7 @@
                   "$ref" : "#/components/schemas/wow.Snapshot",
                   "properties" : {
                     "state" : {
-                      "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.domain.order.OrderState"
+                      "$ref" : "#/components/schemas/eshop-ordering.order"
                     }
                   }
                 }
@@ -1743,7 +1743,7 @@
                       "items" : {
                         "properties" : {
                           "state" : {
-                            "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.domain.order.OrderState"
+                            "$ref" : "#/components/schemas/eshop-ordering.order"
                           }
                         }
                       }
@@ -1832,7 +1832,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.domain.order.OrderState"
+                              "$ref" : "#/components/schemas/eshop-ordering.order"
                             }
                           }
                         }
@@ -1847,7 +1847,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.domain.order.OrderState"
+                              "$ref" : "#/components/schemas/eshop-ordering.order"
                             }
                           }
                         }
@@ -1862,7 +1862,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.domain.order.OrderState"
+                              "$ref" : "#/components/schemas/eshop-ordering.order"
                             }
                           }
                         }
@@ -1872,7 +1872,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.domain.order.OrderState"
+                        "$ref" : "#/components/schemas/eshop-ordering.order"
                       }
                     }
                   }, {
@@ -1893,7 +1893,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.domain.order.OrderState"
+                        "$ref" : "#/components/schemas/eshop-ordering.order"
                       }
                     }
                   },
@@ -3669,7 +3669,7 @@
         },
         "required" : [ "ids" ]
       },
-      "me.ahoo.wow.example.eshop.inventory.api.stock.CommitReservation" : {
+      "eshop-ordering.CommitReservation" : {
         "type" : "object",
         "properties" : {
           "orderId" : {
@@ -3679,7 +3679,7 @@
         "required" : [ "orderId" ],
         "title" : "Commit an order's reservation"
       },
-      "me.ahoo.wow.example.eshop.inventory.api.stock.ReleaseReservation" : {
+      "eshop-ordering.ReleaseReservation" : {
         "type" : "object",
         "properties" : {
           "orderId" : {
@@ -3689,7 +3689,7 @@
         "required" : [ "orderId" ],
         "title" : "Release an order's reservation"
       },
-      "me.ahoo.wow.example.eshop.inventory.api.stock.ReserveStock" : {
+      "eshop-ordering.ReserveStock" : {
         "type" : "object",
         "properties" : {
           "orderId" : {
@@ -3704,11 +3704,44 @@
         "required" : [ "orderId", "quantity" ],
         "title" : "Reserve stock for an order"
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.AwaitStockValidation" : {
+      "eshop-ordering.order" : {
+        "type" : "object",
+        "properties" : {
+          "cancelReason" : {
+            "type" : [ "string", "null" ]
+          },
+          "confirmedProducts" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            },
+            "uniqueItems" : true
+          },
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/eshop-ordering.order.OrderItem"
+            }
+          },
+          "paymentId" : {
+            "type" : [ "string", "null" ]
+          },
+          "status" : {
+            "type" : "string",
+            "enum" : [ "SUBMITTED", "AWAITING_VALIDATION", "STOCK_CONFIRMED", "PAID", "SHIPPED", "CANCELLED" ]
+          },
+          "totalAmount" : {
+            "type" : "number",
+            "format" : "decimal"
+          }
+        },
+        "required" : [ "confirmedProducts", "items", "status", "totalAmount" ]
+      },
+      "eshop-ordering.order.AwaitStockValidation" : {
         "type" : "object",
         "title" : "Await the stock validation"
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.CancelOrder" : {
+      "eshop-ordering.order.CancelOrder" : {
         "type" : "object",
         "properties" : {
           "reason" : {
@@ -3718,7 +3751,7 @@
         "required" : [ "reason" ],
         "title" : "Cancel the order"
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.ConfirmOrderStock" : {
+      "eshop-ordering.order.ConfirmOrderStock" : {
         "type" : "object",
         "properties" : {
           "productId" : {
@@ -3728,11 +3761,11 @@
         "required" : [ "productId" ],
         "title" : "Confirm a product's stock"
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.OrderAwaitingValidation" : {
+      "eshop-ordering.order.OrderAwaitingValidation" : {
         "type" : "object",
         "title" : "The order awaits its stock validation"
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.OrderCancelled" : {
+      "eshop-ordering.order.OrderCancelled" : {
         "type" : "object",
         "properties" : {
           "reason" : {
@@ -3742,7 +3775,7 @@
         "required" : [ "reason" ],
         "title" : "The order was cancelled"
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.OrderItem" : {
+      "eshop-ordering.order.OrderItem" : {
         "type" : "object",
         "properties" : {
           "productId" : {
@@ -3761,7 +3794,7 @@
         },
         "required" : [ "productId", "quantity", "unitPrice" ]
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.OrderPaid" : {
+      "eshop-ordering.order.OrderPaid" : {
         "type" : "object",
         "properties" : {
           "amount" : {
@@ -3775,15 +3808,15 @@
         "required" : [ "amount", "paymentId" ],
         "title" : "The order was paid"
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.OrderShipped" : {
+      "eshop-ordering.order.OrderShipped" : {
         "type" : "object",
         "title" : "The order was shipped"
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.OrderStockConfirmed" : {
+      "eshop-ordering.order.OrderStockConfirmed" : {
         "type" : "object",
         "title" : "The inventory reserved every product of the order; it awaits its payment"
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.OrderStockItemConfirmed" : {
+      "eshop-ordering.order.OrderStockItemConfirmed" : {
         "type" : "object",
         "properties" : {
           "productId" : {
@@ -3793,20 +3826,20 @@
         "required" : [ "productId" ],
         "title" : "The inventory reserved one of the order's products"
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.OrderSubmitted" : {
+      "eshop-ordering.order.OrderSubmitted" : {
         "type" : "object",
         "properties" : {
           "items" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
+              "$ref" : "#/components/schemas/eshop-ordering.order.OrderItem"
             }
           }
         },
         "required" : [ "items" ],
         "title" : "An order was submitted"
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.PayOrder" : {
+      "eshop-ordering.order.PayOrder" : {
         "type" : "object",
         "properties" : {
           "amount" : {
@@ -3820,56 +3853,23 @@
         "required" : [ "amount", "paymentId" ],
         "title" : "Pay the order"
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.ShipOrder" : {
+      "eshop-ordering.order.ShipOrder" : {
         "type" : "object",
         "title" : "Ship the order"
       },
-      "me.ahoo.wow.example.eshop.ordering.api.order.SubmitOrder" : {
+      "eshop-ordering.order.SubmitOrder" : {
         "type" : "object",
         "properties" : {
           "items" : {
             "type" : "array",
             "items" : {
-              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
+              "$ref" : "#/components/schemas/eshop-ordering.order.OrderItem"
             },
             "minItems" : 1
           }
         },
         "required" : [ "items" ],
         "title" : "Submit an order"
-      },
-      "me.ahoo.wow.example.eshop.ordering.domain.order.OrderState" : {
-        "type" : "object",
-        "properties" : {
-          "cancelReason" : {
-            "type" : [ "string", "null" ]
-          },
-          "confirmedProducts" : {
-            "type" : "array",
-            "items" : {
-              "type" : "string"
-            },
-            "uniqueItems" : true
-          },
-          "items" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.ordering.api.order.OrderItem"
-            }
-          },
-          "paymentId" : {
-            "type" : [ "string", "null" ]
-          },
-          "status" : {
-            "type" : "string",
-            "enum" : [ "SUBMITTED", "AWAITING_VALIDATION", "STOCK_CONFIRMED", "PAID", "SHIPPED", "CANCELLED" ]
-          },
-          "totalAmount" : {
-            "type" : "number",
-            "format" : "decimal"
-          }
-        },
-        "required" : [ "confirmedProducts", "items", "status", "totalAmount" ]
       },
       "wow.lifecycle.DeleteAggregate" : {
         "type" : "object",
@@ -4448,7 +4448,7 @@
         }
       },
       "eshop-ordering.command.409" : {
-        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.\n`eshop-ordering.order.wrong-status`: The order's status does not allow the command.",
+        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.request-voided`: The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.\n`eshop-ordering.order.wrong-status`: The order's status does not allow the command.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -4461,7 +4461,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.aggregate.exists", "wow.aggregate.version-mismatch", "wow.command.request-id-reused", "wow.command.contended", "wow.command.refused", "eshop-ordering.order.wrong-status" ]
+        "x-wow-error-codes" : [ "wow.aggregate.exists", "wow.aggregate.version-mismatch", "wow.command.request-id-reused", "wow.command.request-voided", "wow.command.contended", "wow.command.refused", "eshop-ordering.order.wrong-status" ]
       },
       "eshop-ordering.command.410" : {
         "description" : "`wow.aggregate.deleted`: The aggregate is deleted; only RestoreAggregate applies.",
@@ -4660,7 +4660,7 @@
         }
       },
       "wow.command.409" : {
-        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.",
+        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.request-voided`: The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -4673,7 +4673,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.aggregate.exists", "wow.aggregate.version-mismatch", "wow.command.request-id-reused", "wow.command.contended", "wow.command.refused" ]
+        "x-wow-error-codes" : [ "wow.aggregate.exists", "wow.aggregate.version-mismatch", "wow.command.request-id-reused", "wow.command.request-voided", "wow.command.contended", "wow.command.refused" ]
       },
       "wow.command.410" : {
         "description" : "`wow.aggregate.deleted`: The aggregate is deleted; only RestoreAggregate applies.",

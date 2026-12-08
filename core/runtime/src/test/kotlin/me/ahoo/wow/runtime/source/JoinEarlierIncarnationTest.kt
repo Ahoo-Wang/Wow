@@ -23,6 +23,8 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.transport.PartitionedSource
 import org.junit.jupiter.api.AfterEach
@@ -42,7 +44,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Earlier-incarnation warnings are logged before workers handle records.
  */
 class JoinEarlierIncarnationTest : TopicSubscriptionsFixtures() {
-    private val base = "$SERVICE/topic:$ORDER_TOPIC"
+    private val base = LeaseGroup.of(SERVICE, "topic:$ORDER_TOPIC")
     private val logged = CopyOnWriteArrayList<LoggedEvents>()
 
     @AfterEach
@@ -78,8 +80,13 @@ class JoinEarlierIncarnationTest : TopicSubscriptionsFixtures() {
         topics.publish(*before.map { orderRecord(it, 1) }.toTypedArray())
         (0 until PARTITIONS).forEach { partition ->
             val end = topics.offsets(ORDER_TOPIC, partition).end
-            checkpoints.save(if (partition < 2) "$base#$A" else base, BOARD, partition, end)
-            checkpoints.save(base, OTHER, partition, end)
+            checkpoints.save(
+                if (partition < 2) CheckpointGroup.of(base, A) else CheckpointGroup.of(base),
+                BOARD,
+                partition,
+                end
+            )
+            checkpoints.save(CheckpointGroup.of(base), OTHER, partition, end)
         }
         val read = mapOf(BOARD to CopyOnWriteArrayList<String>(), OTHER to CopyOnWriteArrayList<String>())
         val readers = read.keys.map { name ->
@@ -117,14 +124,19 @@ class JoinEarlierIncarnationTest : TopicSubscriptionsFixtures() {
             val incarnations = TopicIncarnations(ORDER_TOPIC, base, checkpoints)
             incarnations.record(A)
             (0 until PARTITIONS).forEach { partition ->
-                checkpoints.save("$base#$A", BOARD, partition, 5L)
-                checkpoints.save("$base#$A", OTHER, partition, 5L)
+                checkpoints.save(CheckpointGroup.of(base, A), BOARD, partition, 5L)
+                checkpoints.save(CheckpointGroup.of(base, A), OTHER, partition, 5L)
             }
             val before = (0 until 16).map { "o-$it" }
             topics.publish(*before.map { orderRecord(it, 1) }.toTypedArray())
             // BOARD already checkpointed partitions 0 and 1 of B at their end (e.g. rolling deploy / partial start).
             (0 until 2).forEach { partition ->
-                checkpoints.save("$base#$B", BOARD, partition, topics.offsets(ORDER_TOPIC, partition).end)
+                checkpoints.save(
+                    CheckpointGroup.of(base, B),
+                    BOARD,
+                    partition,
+                    topics.offsets(ORDER_TOPIC, partition).end
+                )
             }
 
             val read = mapOf(
@@ -135,7 +147,7 @@ class JoinEarlierIncarnationTest : TopicSubscriptionsFixtures() {
             )
             // Also give OVERRIDE_END checkpoints in A, and verify explicit `start: end` still overrides to End.
             (0 until PARTITIONS).forEach { partition ->
-                checkpoints.save("$base#$A", OVERRIDE_END, partition, 5L)
+                checkpoints.save(CheckpointGroup.of(base, A), OVERRIDE_END, partition, 5L)
             }
             val warnings = LoggedEvents.of<TopicSubscriptions>().also { logged += it }
             val warnedBeforeFirstHandle = AtomicBoolean(false)
@@ -184,11 +196,11 @@ class JoinEarlierIncarnationTest : TopicSubscriptionsFixtures() {
     fun `partial unnamed adoption flags only missing subscription-partition pairs and keeps mixed flag on combined refusal`(): Unit =
         runBlocking {
             val incarnations = TopicIncarnations(ORDER_TOPIC, base, checkpoints)
-            checkpoints.save(base, BOARD, 0, 3L)
-            checkpoints.save(base, BOARD, 1, 5L)
-            checkpoints.save(base, OTHER, 0, 2L)
+            checkpoints.save(CheckpointGroup.of(base), BOARD, 0, 3L)
+            checkpoints.save(CheckpointGroup.of(base), BOARD, 1, 5L)
+            checkpoints.save(CheckpointGroup.of(base), OTHER, 0, 2L)
             incarnations.record(A)
-            checkpoints.save("$base#$A", BOARD, 0, 9L)
+            checkpoints.save(CheckpointGroup.of(base, A), BOARD, 0, 9L)
 
             val refusal = assertThrows<UnadoptedCheckpointsException> { incarnations.requireAdopted(A) }
             refusal.mixed.assert().isTrue()

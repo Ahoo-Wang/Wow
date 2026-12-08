@@ -6,11 +6,11 @@
       "aggregates": [
         {
           "name": "parcel",
-          "state": { "schema": "#/$defs/me.ahoo.wow.client.java.ParcelState" },
+          "state": { "schema": "#/$defs/post.parcel" },
           "commands": [
             {
               "name": "SendParcel",
-              "schema": "#/$defs/me.ahoo.wow.client.java.SendParcel",
+              "schema": "#/$defs/post.parcel.SendParcel",
               "creation": "allowed",
               "routes": [
                 { "method": "POST", "path": "/post/parcel/{id}/send-parcel" },
@@ -21,5 +21,15 @@
         }
       ]
     }
-  ]
+  ],
+  "$defs": {
+    "post.parcel": {
+      "type": "object",
+      "x-wow-class": "me.ahoo.wow.client.java.ParcelState"
+    },
+    "post.parcel.SendParcel": {
+      "type": "object",
+      "x-wow-class": "me.ahoo.wow.client.java.SendParcel"
+    }
+  }
 }

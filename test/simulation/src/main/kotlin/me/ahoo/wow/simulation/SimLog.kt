@@ -29,6 +29,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.requireChains
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -136,6 +137,9 @@ class SimStore(
  *   thread its step is the commit's.
  * - A read has a seam before the store serves it, where a failure throws [IOException], and one after, its answer on
  *   its way back: the store is read at the step the read is recorded ([Read]), and the caller goes on later.
+ * - A void of a request is a write: a failure at the seam before it throws and writes nothing, one at the seam after
+ *   it throws once the void is written, its answer lost, as a store's timeout leaves it. The caller voids again, and
+ *   the second void answers the first.
  * - With [versionFirst], an append of a version already taken is a conflict before its request key is checked, as
  *   some stores report it; otherwise the request key comes first, as the in-memory log checks. Only a single append
  *   is checked so: a group goes to the store as it is.
@@ -216,11 +220,18 @@ class SimLog(
     override suspend fun positionOf(ref: AggregateRef, version: Int): LogPosition? =
         reading("positionOf", ref) { store.log.positionOf(ref, version) }
 
-    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
         reading("findByRequestId", ref) { store.log.findByRequestId(ref, requestId) }
 
-    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+    override suspend fun findByRequestId(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
         reading("findByRequestId", null) { store.log.findByRequestId(type, tenantId, requestId) }
+
+    override suspend fun voidRequest(ref: AggregateRef, requestId: String): RequestLookup {
+        failedAt("voidRequest.before")?.let { throw it }
+        val held = store.log.voidRequest(ref, requestId)
+        failedAt("voidRequest.after")?.let { throw it }
+        return held
+    }
 
     override suspend fun head(partition: Int): Long? = reading("head", null) { store.log.head(partition) }
 

@@ -26,8 +26,7 @@ import java.util.concurrent.ConcurrentHashMap
  * - [startedAt] is when its full import first started, by the tool's clock: the tail scans from there, less its
  *   look-back window, so nothing committed while the full import ran is missed;
  * - [ranges] are the ranges of ids the full import walks at once ([ImportOptions.readParallelism]), chosen when it
- *   first starts and kept until it completes, each with where it stands; [completed] is set once every range is.
- *   [after] is the single position an earlier version walked by: such a checkpoint resumes as one range from there;
+ *   first starts and kept until it completes, each with where it stands; [completed] is set once every range is;
  * - [tailedTo] is the latest commit time the tail has read, and [tailedAt] when its last pass ended, by the tool's
  *   clock: the final pass (`import --final`) takes the tail as continuous only when that pass is recent.
  *
@@ -36,7 +35,6 @@ import java.util.concurrent.ConcurrentHashMap
  */
 internal data class AggregateCheckpoint(
     val startedAt: Long,
-    val after: NineXAggregateId? = null,
     val completed: Boolean = false,
     val tailedTo: Long? = null,
     val tailedAt: Long? = null,
@@ -68,17 +66,16 @@ internal data class RangeCheckpoint(
  *
  * What a comparison again ([StateComparison]) compares since: [since], where the full comparison started, or the last
  * comparison again; and [differs], the instances found differing, by 9.x aggregate id, each with its kinds of
- * difference, null once more than [StateComparison.MAX_RECORDED] did. A checkpoint an earlier version wrote has
- * neither. [again] is where a comparison again stopped half-way stands, null once it completed.
+ * difference, null once more than [StateComparison.MAX_RECORDED] did. [again] is where a comparison again stopped
+ * half-way stands, null once it completed.
  *
  * [failed] counts the instances that failed ([orFailed]: a 9.x snapshot that does not read, a V10 state that does not
  * rebuild, or a state that does not compare), which were not compared, and [failedInstances] names them by 9.x
  * aggregate id, a comparison again comparing them again; it is null once more than [StateComparison.MAX_RECORDED]
- * failed, too many to record, and the next comparison then compares in full. A checkpoint written before these fields
- * has neither, and reads as no instance failed, which it is: until then a failure ended the comparison before its
- * checkpoint moved past the instance, so a resumed comparison compares it again.
+ * failed, too many to record, and the next comparison then compares in full.
  */
 internal data class CompareCheckpoint(
+    val since: ComparisonStart,
     val sample: Int = 100,
     val after: NineXAggregateId? = null,
     val completed: Boolean = false,
@@ -86,7 +83,6 @@ internal data class CompareCheckpoint(
     val compared: Long = 0,
     val differing: Long = 0,
     val kinds: Map<String, Long> = emptyMap(),
-    val since: ComparisonStart? = null,
     val differs: Map<String, List<String>>? = null,
     val failed: Long = 0,
     val failedInstances: List<String>? = emptyList(),
@@ -119,19 +115,19 @@ internal data class ComparisonStart(val heads: Map<Int, Long>, val at: Long, val
  * instance the walk went past, in the import's id order, and [completed] is set once it has gone past every one,
  * whether or not each snapshot was written. [heads] is where the V10 log had settled, by partition: its frontiers when
  * the walk started (#8429), or the heads the last catch-up of a completed walk read through. What the log holds after
- * them is what a catch-up writes. A checkpoint an earlier version wrote has none.
+ * them is what a catch-up writes.
  *
  * [failed] counts the instances whose snapshot could not be written, and [failedInstances] names them, the next run
  * writing them first ([SnapshotWriter]); it is null once more than [SnapshotWriter.MAX_FAILED] failed, too many to
- * record, and the next run then walks every instance again from the same [heads]. A checkpoint without it has none.
+ * record, and the next run then walks every instance again from the same [heads].
  */
 internal data class SnapshotCheckpoint(
+    val heads: Map<Int, Long>,
     val after: NineXAggregateId? = null,
     val completed: Boolean = false,
     val written: Long = 0,
     val skipped: Long = 0,
     val failed: Long = 0,
-    val heads: Map<Int, Long>? = null,
     val failedInstances: List<NineXAggregateId>? = emptyList(),
 )
 
@@ -190,9 +186,9 @@ internal data class ExportCheckpoint(
  * The checkpoints of a migration, by 9.x aggregate (`contextName.aggregateName`), in format [format]: the import's
  * ([aggregates]), the state comparison's ([compared]), the snapshot writing's ([snapshots]) and the import check's
  * ([coverage]); and the reservation import's by 9.x `PrepareKey` name ([reservations]); and the compensation import's
- * ([compensation]); and the rollback export's by V10 context ([exports]). All but [aggregates] joined format 1 as
- * optional properties (.2, 8b.4, 8c.1, -Q2c, the import check): a file without them reads as before, and the `tags`
- * of a file the removed tags backfill wrote is ignored.
+ * ([compensation]); and the rollback export's by V10 context ([exports]). It is read strictly ([read]): a property
+ * this version does not know, a newer version's, refuses the run rather than being dropped when the file is written
+ * again.
  */
 internal data class ImportCheckpoints(
     val format: Int = FORMAT,
@@ -242,6 +238,10 @@ internal data class ImportCheckpoints(
 
     companion object {
         const val FORMAT: Int = 1
+
+        /** The checkpoints [text] holds, [what] they are, read strictly ([MigrationJson.stored]). */
+        fun read(text: String, what: String): ImportCheckpoints =
+            MigrationJson.stored(text, ImportCheckpoints::class.java, what)
     }
 }
 
@@ -314,7 +314,7 @@ internal class FileCheckpointRepository(
         blocking { locked { change(read()).also { write(it) } } }
 
     private fun read(): ImportCheckpoints = if (Files.exists(file)) {
-        WowJson.mapper.readValue(file.toFile(), ImportCheckpoints::class.java)
+        ImportCheckpoints.read(file.toFile().readText(), "The checkpoint file $file")
     } else {
         ImportCheckpoints()
     }

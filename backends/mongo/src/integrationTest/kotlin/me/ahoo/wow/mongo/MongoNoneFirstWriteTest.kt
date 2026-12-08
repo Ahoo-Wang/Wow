@@ -34,6 +34,8 @@ import me.ahoo.wow.mongo.subscription.MongoCheckpointStore
 import me.ahoo.wow.mongo.subscription.MongoLeaseStore
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 
@@ -41,7 +43,7 @@ import kotlin.time.Duration.Companion.seconds
  * Under `ddl: none` a missing structure fails at its first use (#7545): MongoDB creates a collection that does not
  * exist on its first insert with the `_id` index alone, so each store's first write to a collection whose writes stand
  * on a unique key is refused, naming the collection and the key, when the collection does not exist or lacks the key;
- * nothing is written.
+ * nothing is written. A void of a request (#8491) is such a first write too.
  */
 class MongoNoneFirstWriteTest {
     private val client = MongoLogFixture.client
@@ -88,6 +90,30 @@ class MongoNoneFirstWriteTest {
                 runBlocking { log.append(stream(AggregateType(context, ORDER).ref("t", "a"))) }
             }.hasMessageContaining("The index request_key of ${logName(context)} is missing")
                 .hasMessageContaining("ddl none")
+        }
+
+    @Test
+    fun `a first void into a log collection that does not exist, or without its request key, is refused`(): Unit =
+        runBlocking {
+            // A void stands on the request key alone: inserted with no key, it would hold nothing.
+            val database = newDatabase()
+            val context = MongoLogFixture.newContext("none")
+            val ref = AggregateType(context, ORDER).ref("t", "a")
+            assertThrownBy<IllegalStateException> {
+                runBlocking { log(database, context, Ddl.NONE).voidRequest(ref, "voided") }
+            }.hasMessageContaining("The collection ${logName(context)} does not exist")
+                .hasMessageContaining("request_key")
+                .hasMessageContaining("ddl none")
+            collectionExists(database, logName(context)).assert().isFalse()
+
+            val keyless = newDatabase()
+            log(keyless, context, Ddl.AUTO, listOf(ORDER))
+            client.getDatabase(keyless).getCollection(logName(context)).dropIndex("request_key")
+            assertThrownBy<IllegalStateException> {
+                runBlocking { log(keyless, context, Ddl.NONE).voidRequest(ref, "voided") }
+            }.hasMessageContaining("The index request_key of ${logName(context)} is missing")
+                .hasMessageContaining("ddl none")
+            client.getDatabase(keyless).getCollection(logName(context)).countDocuments().assert().isZero()
         }
 
     @Test
@@ -151,7 +177,8 @@ class MongoNoneFirstWriteTest {
         runBlocking {
             val database = newDatabase()
             val checkpoints = MongoCheckpointStore(client, database, ddl = Ddl.NONE).also { it.createSchema() }
-            assertThrownBy<IllegalStateException> { runBlocking { checkpoints.save("g", "s", 0, 5) } }
+            val group = CheckpointGroup.of(LeaseGroup.of("svc", "g"))
+            assertThrownBy<IllegalStateException> { runBlocking { checkpoints.save(group, "s", 0, 5) } }
                 .hasMessageContaining("The collection wow_checkpoint does not exist")
                 .hasMessageContaining("checkpoint_key")
                 .hasMessageContaining("ddl none")
@@ -159,8 +186,27 @@ class MongoNoneFirstWriteTest {
 
             createByHand(database, "wow_checkpoint")
             assertThrownBy<IllegalStateException> {
-                runBlocking { checkpoints.saveAll("g", listOf(Checkpoint.of("s", 0, 5))) }
+                runBlocking { checkpoints.saveAll(group, listOf(Checkpoint.of("s", 0, 5))) }
             }.hasMessageContaining("The index checkpoint_key of wow_checkpoint is missing")
+                .hasMessageContaining("ddl none")
+        }
+
+    @Test
+    fun `a first incarnation record on a database without the collection, or without its key, is refused`(): Unit =
+        runBlocking {
+            val database = newDatabase()
+            val checkpoints = MongoCheckpointStore(client, database, ddl = Ddl.NONE).also { it.createSchema() }
+            val group = LeaseGroup.of("svc", "topic:t")
+            assertThrownBy<IllegalStateException> { runBlocking { checkpoints.recordIncarnation(group, "i-1", 1) } }
+                .hasMessageContaining("The collection wow_topic_incarnation does not exist")
+                .hasMessageContaining("topic_incarnation_key")
+                .hasMessageContaining("ddl none")
+            collectionExists(database, "wow_topic_incarnation").assert().isFalse()
+
+            createByHand(database, "wow_topic_incarnation")
+            assertThrownBy<IllegalStateException> {
+                runBlocking { checkpoints.recordIncarnation(group, "i-1", 1) }
+            }.hasMessageContaining("The index topic_incarnation_key of wow_topic_incarnation is missing")
                 .hasMessageContaining("ddl none")
         }
 

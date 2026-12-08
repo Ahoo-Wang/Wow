@@ -15,6 +15,7 @@ package me.ahoo.wow.gradle
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -236,15 +237,25 @@ class WowApiPluginTest {
 
     private fun contractFile(name: String, vararg classes: String): File =
         File(directory, "contracts/$name/contract.json").also { file ->
+            val stateKey = "$name.cart"
             val aggregate = AggregateManifest(
                 name = "cart",
-                state = StateManifest(Manifest.schemaRef("sample.CartState")),
-                commands = classes.map { CommandManifest(it.substringAfterLast('.'), schema = Manifest.schemaRef(it)) },
+                state = StateManifest(Manifest.schemaRef(stateKey)),
+                commands = classes.map {
+                    val simple = it.substringAfterLast('.')
+                    CommandManifest(simple, schema = Manifest.schemaRef("$name.cart.$simple"))
+                },
             )
+            val defs = buildMap<String, Any?> {
+                put(stateKey, mapOf("type" to "object", CLASS_KEYWORD to "sample.CartState"))
+                classes.forEach {
+                    put("$name.cart.${it.substringAfterLast('.')}", mapOf("type" to "object", CLASS_KEYWORD to it))
+                }
+            }
             ManifestJson.write(
                 Manifest(
                     contexts = listOf(ContextManifest(name, aggregates = listOf(aggregate))),
-                    defs = mapOf("sample.CartState" to mapOf("type" to "object")),
+                    defs = defs,
                 ),
                 file,
             )
@@ -279,7 +290,7 @@ class WowApiPluginTest {
         File(output, "stale.txt").exists().assert().isFalse()
         val contract = ManifestJson.read(File(output, PeerContracts.RESOURCE))
         contract.contexts.map { it.name }.assert().containsExactly("shop")
-        contract.defs.keys.assert().containsExactly("sample.CartState")
+        contract.defs.keys.assert().containsExactlyInAnyOrder("shop.cart", "shop.cart.AddItem")
     }
 
     @Test

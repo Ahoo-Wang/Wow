@@ -409,7 +409,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified"
+                "$ref" : "#/components/schemas/eshop-payment.payment.ChargebackNotified"
               }
             }
           }
@@ -515,7 +515,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified"
+                "$ref" : "#/components/schemas/eshop-payment.payment.ChargebackNotified"
               }
             }
           }
@@ -623,7 +623,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment"
+                "$ref" : "#/components/schemas/eshop-payment.payment.RefundPayment"
               }
             }
           }
@@ -730,7 +730,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment"
+                "$ref" : "#/components/schemas/eshop-payment.payment.RequestPayment"
               }
             }
           }
@@ -835,7 +835,7 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment"
+                "$ref" : "#/components/schemas/eshop-payment.payment.RequestPayment"
               }
             }
           }
@@ -1440,7 +1440,7 @@
                   "$ref" : "#/components/schemas/wow.Snapshot",
                   "properties" : {
                     "state" : {
-                      "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState"
+                      "$ref" : "#/components/schemas/eshop-payment.payment"
                     }
                   }
                 }
@@ -1529,7 +1529,7 @@
                       "items" : {
                         "properties" : {
                           "state" : {
-                            "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState"
+                            "$ref" : "#/components/schemas/eshop-payment.payment"
                           }
                         }
                       }
@@ -1618,7 +1618,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState"
+                              "$ref" : "#/components/schemas/eshop-payment.payment"
                             }
                           }
                         }
@@ -1633,7 +1633,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState"
+                              "$ref" : "#/components/schemas/eshop-payment.payment"
                             }
                           }
                         }
@@ -1648,7 +1648,7 @@
                           "$ref" : "#/components/schemas/wow.Snapshot",
                           "properties" : {
                             "state" : {
-                              "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState"
+                              "$ref" : "#/components/schemas/eshop-payment.payment"
                             }
                           }
                         }
@@ -1658,7 +1658,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState"
+                        "$ref" : "#/components/schemas/eshop-payment.payment"
                       }
                     }
                   }, {
@@ -1679,7 +1679,7 @@
                     "$ref" : "#/components/schemas/wow.Snapshot",
                     "properties" : {
                       "state" : {
-                        "$ref" : "#/components/schemas/me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState"
+                        "$ref" : "#/components/schemas/eshop-payment.payment"
                       }
                     }
                   },
@@ -3455,92 +3455,7 @@
         },
         "required" : [ "ids" ]
       },
-      "me.ahoo.wow.example.eshop.payment.api.payment.PaymentFailed" : {
-        "type" : "object",
-        "properties" : {
-          "reason" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "reason" ],
-        "title" : "The gateway declined a payment"
-      },
-      "me.ahoo.wow.example.eshop.payment.api.payment.PaymentRefunded" : {
-        "type" : "object",
-        "properties" : {
-          "reason" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "reason" ],
-        "title" : "A payment was refunded"
-      },
-      "me.ahoo.wow.example.eshop.payment.api.payment.PaymentRequested" : {
-        "type" : "object",
-        "properties" : {
-          "amount" : {
-            "type" : "number",
-            "format" : "decimal"
-          },
-          "orderId" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "amount", "orderId" ],
-        "title" : "A payment was requested"
-      },
-      "me.ahoo.wow.example.eshop.payment.api.payment.PaymentSucceeded" : {
-        "type" : "object",
-        "properties" : {
-          "transactionId" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "transactionId" ],
-        "title" : "The gateway approved a payment"
-      },
-      "me.ahoo.wow.example.eshop.payment.api.payment.RefundPayment" : {
-        "type" : "object",
-        "properties" : {
-          "reason" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "reason" ],
-        "title" : "Refund a payment"
-      },
-      "me.ahoo.wow.example.eshop.payment.api.payment.RequestPayment" : {
-        "type" : "object",
-        "properties" : {
-          "amount" : {
-            "type" : "number",
-            "format" : "decimal",
-            "exclusiveMinimum" : 0
-          },
-          "orderId" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "amount", "orderId" ],
-        "title" : "Request a payment"
-      },
-      "me.ahoo.wow.example.eshop.payment.domain.payment.ChargebackNotified" : {
-        "type" : "object",
-        "properties" : {
-          "disputeId" : {
-            "type" : "string"
-          },
-          "merchantReference" : {
-            "type" : "string"
-          },
-          "reason" : {
-            "type" : "string"
-          }
-        },
-        "required" : [ "disputeId", "merchantReference", "reason" ],
-        "description" : "The payment gateway's chargeback callback, in the gateway's shape: the buyer disputed a payment with their bank, which took the money back. Mounted under the payment's routes, it is no command of the payment's; the payment server's transformer turns it into the `RefundPayment` of the payment merchantReference names (the gateway knows a payment by the reference it was charged under, the payment's id), and keeps disputeId in the command's headers, so the payment's event stream says which dispute refunded it."
-      },
-      "me.ahoo.wow.example.eshop.payment.domain.payment.PaymentState" : {
+      "eshop-payment.payment" : {
         "type" : "object",
         "properties" : {
           "amount" : {
@@ -3562,6 +3477,91 @@
           }
         },
         "required" : [ "amount", "orderId", "status" ]
+      },
+      "eshop-payment.payment.ChargebackNotified" : {
+        "type" : "object",
+        "properties" : {
+          "disputeId" : {
+            "type" : "string"
+          },
+          "merchantReference" : {
+            "type" : "string"
+          },
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "disputeId", "merchantReference", "reason" ],
+        "description" : "The payment gateway's chargeback callback, in the gateway's shape: the buyer disputed a payment with their bank, which took the money back. Mounted under the payment's routes, it is no command of the payment's; the payment server's transformer turns it into the `RefundPayment` of the payment merchantReference names (the gateway knows a payment by the reference it was charged under, the payment's id), and keeps disputeId in the command's headers, so the payment's event stream says which dispute refunded it."
+      },
+      "eshop-payment.payment.PaymentFailed" : {
+        "type" : "object",
+        "properties" : {
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "reason" ],
+        "title" : "The gateway declined a payment"
+      },
+      "eshop-payment.payment.PaymentRefunded" : {
+        "type" : "object",
+        "properties" : {
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "reason" ],
+        "title" : "A payment was refunded"
+      },
+      "eshop-payment.payment.PaymentRequested" : {
+        "type" : "object",
+        "properties" : {
+          "amount" : {
+            "type" : "number",
+            "format" : "decimal"
+          },
+          "orderId" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "amount", "orderId" ],
+        "title" : "A payment was requested"
+      },
+      "eshop-payment.payment.PaymentSucceeded" : {
+        "type" : "object",
+        "properties" : {
+          "transactionId" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "transactionId" ],
+        "title" : "The gateway approved a payment"
+      },
+      "eshop-payment.payment.RefundPayment" : {
+        "type" : "object",
+        "properties" : {
+          "reason" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "reason" ],
+        "title" : "Refund a payment"
+      },
+      "eshop-payment.payment.RequestPayment" : {
+        "type" : "object",
+        "properties" : {
+          "amount" : {
+            "type" : "number",
+            "format" : "decimal",
+            "exclusiveMinimum" : 0
+          },
+          "orderId" : {
+            "type" : "string"
+          }
+        },
+        "required" : [ "amount", "orderId" ],
+        "title" : "Request a payment"
       },
       "wow.lifecycle.DeleteAggregate" : {
         "type" : "object",
@@ -4140,7 +4140,7 @@
         }
       },
       "eshop-payment.command.409" : {
-        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.\n`eshop-payment.payment.wrong-status`: The payment's status does not allow the command.",
+        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.request-voided`: The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.\n`eshop-payment.payment.wrong-status`: The payment's status does not allow the command.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -4153,7 +4153,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.aggregate.exists", "wow.aggregate.version-mismatch", "wow.command.request-id-reused", "wow.command.contended", "wow.command.refused", "eshop-payment.payment.wrong-status" ]
+        "x-wow-error-codes" : [ "wow.aggregate.exists", "wow.aggregate.version-mismatch", "wow.command.request-id-reused", "wow.command.request-voided", "wow.command.contended", "wow.command.refused", "eshop-payment.payment.wrong-status" ]
       },
       "eshop-payment.command.410" : {
         "description" : "`wow.aggregate.deleted`: The aggregate is deleted; only RestoreAggregate applies.",
@@ -4351,7 +4351,7 @@
         }
       },
       "wow.command.409" : {
-        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.",
+        "description" : "`wow.aggregate.exists`: The aggregate already exists.\n`wow.aggregate.version-mismatch`: The aggregate is not at the expected version (412 when the request carried If-Match).\n`wow.command.request-id-reused`: The request id was used by another command.\n`wow.command.request-voided`: The request was voided: its key reservation expired before it committed, and no attempt of it ever commits; send the command again under a new request id.\n`wow.command.contended`: Concurrent writers kept winning the version; retrying with the same request id is safe.\n`wow.command.refused`: The aggregate's current state refuses the command (a check of its decide function); the message says why.",
         "headers" : {
           "Retry-After" : {
             "$ref" : "#/components/headers/Retry-After"
@@ -4364,7 +4364,7 @@
             }
           }
         },
-        "x-wow-error-codes" : [ "wow.aggregate.exists", "wow.aggregate.version-mismatch", "wow.command.request-id-reused", "wow.command.contended", "wow.command.refused" ]
+        "x-wow-error-codes" : [ "wow.aggregate.exists", "wow.aggregate.version-mismatch", "wow.command.request-id-reused", "wow.command.request-voided", "wow.command.contended", "wow.command.refused" ]
       },
       "wow.command.410" : {
         "description" : "`wow.aggregate.deleted`: The aggregate is deleted; only RestoreAggregate applies.",

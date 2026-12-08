@@ -32,6 +32,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.AccessStamped.Cause
 import me.ahoo.wow.spi.subscription.FailureClass
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -82,7 +83,7 @@ class AccessWalkPressureTest : AccessWalkingFixtures() {
         time: TimeSource = walkTime,
     ) = AccessWalking(
         "office",
-        "service/office",
+        LeaseGroup.of("service", "office"),
         "n-1",
         listOf(model),
         Kernel(log),

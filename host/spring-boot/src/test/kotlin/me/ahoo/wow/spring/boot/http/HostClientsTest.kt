@@ -92,13 +92,9 @@ class HostClientsTest {
         bank.close()
     }
 
-    /** The bank's contract as its api jar would carry it: its schemas named by the classes' binary names. */
+    /** The bank's contract as its api jar would carry it, resolving classes via `x-wow-class`. */
     private val contracts: ContractDirectory = run {
-        val defs = "#/" + '$' + "defs/"
         val text = javaClass.getResource("/META-INF/wow/manifest/host-test-bank.json")!!.readText()
-            .replace(Regex("\"" + Regex.escape(defs) + "(\\w+)\"")) {
-                "\"" + defs + "me.ahoo.wow.spring.boot." + it.groupValues[1] + "\""
-            }
         val manifest = ManifestTree.read(WowJson.mapper.readValue(text, Map::class.java), ManifestTree.REFUSE)
         ContractDirectory(Manifest(service = ServiceInfo(SERVICE)), listOf(ManifestFragment("bank-api", manifest)))
     }
@@ -121,7 +117,7 @@ class HostClientsTest {
     private val dave = Caller.of(scope = Scope("dave"), subject = "dave")
 
     /** The aggregate types the contracts on the class path list a command class for. */
-    private val types: (Class<*>) -> List<AggregateType> = { contracts.aggregatesOf(Manifest.schemaRef(it.name)) }
+    private val types: (Class<*>) -> List<AggregateType> = { contracts.aggregatesOfClass(it.name) }
     private val account = AggregateType(BANK, "account")
 
     @Test

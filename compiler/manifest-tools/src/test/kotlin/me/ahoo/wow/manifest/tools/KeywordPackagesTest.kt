@@ -17,6 +17,7 @@ import com.tschuchort.compiletesting.KotlinCompilation
 import com.tschuchort.compiletesting.SourceFile
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -50,7 +51,9 @@ class KeywordPackagesTest {
                     ),
                 ),
             ),
-        ).copyWith(defs = mapOf("audit.object.Create" to mapOf("type" to "object")))
+        ).copyWith(
+            defs = mapOf("audit.object.Create" to mapOf("type" to "object", CLASS_KEYWORD to "audit.object.Create"))
+        )
         val contract = SchemaIntrospector(javaClass.classLoader).complete(fragment)
         return ContractSources.of(contract, mapOf("audit" to contractPackage), queryFields = true) { false }
     }

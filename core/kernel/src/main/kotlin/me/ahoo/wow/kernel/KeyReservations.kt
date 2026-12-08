@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.firstOrNull
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
@@ -40,9 +42,16 @@ import kotlin.time.Duration
  * between (confirmed, released, renewed) is never overwritten: the key is reserved again. The lookups are paid on that
  * path only: a free key, or the owner's own, costs the one reserve it always did.
  *
- * The lookup reads the log as it stands: an append of a holder still in flight then, which commits after it, is not
- * seen, and that fact loses its key ([confirm] reports it). It takes an attempt alive past [ttl], a stalled append; an
- * append has no declared bound to rule it out (#8491).
+ * A key is taken over only once no hold's request can commit after it: each hold's request is voided first
+ * ([EventLog.voidRequest]), and an append of it still in flight then meets the void and commits nothing (#8491). A
+ * void that finds the request committed answers its stream instead, which is looked at as the lookup's. A hold of the
+ * taker's own request (a retry, under another aimed id, of a creation whose attempt crashed) is not voided: its
+ * attempts meet at the request key, so one commits at most, and a void would refuse the taker itself.
+ *
+ * Holds are looked up before any is voided, so a key the lookup finds its owner's committed fact holding voids none of
+ * the owner's attempts. A fact that commits, or a reservation its owner renews, only after the lookup can still leave
+ * an attempt of the owner voided while the key stays the owner's: its retry is answered as voided, and sent again
+ * under a new request id.
  */
 internal class KeyReservations(
     private val store: ReservationStore,
@@ -66,7 +75,15 @@ internal class KeyReservations(
                 is ReserveOutcome.Reserved -> return outcome.reservation
                 is ReserveOutcome.Expired -> {
                     val expired = outcome.by
-                    val committed = committedWith(expired, key)
+                    val committed = committedWith(expired, key, log::findByRequestId)
+                        ?: committedWith(expired, key) { holder, requestId ->
+                            // The taker's own request: a scope's owners are all of its type, so its tenant tells it.
+                            if (requestId == attempt.requestId && holder.tenantId == owner.tenantId) {
+                                null
+                            } else {
+                                log.voidRequest(holder, requestId)
+                            }
+                        }
                     if (committed == null) {
                         store.takeOver(scope, key.key, owner, attempt, ttl, expired)?.let { return it }
                     } else if (store.takeOver(scope, key.key, expired.owner, committed, ttl, expired) != null) {
@@ -81,14 +98,18 @@ internal class KeyReservations(
     }
 
     /**
-     * The attempt of [expired] whose request committed a stream with [key], or null when none did: a hold whose request
-     * has no stream of [expired]'s owner never committed it yet, and one whose request committed without the key
-     * never will, a request committing once. A stream found but not read back fails the lookup: it is never taken for
-     * one without the key.
+     * The attempt of [expired] whose request committed a stream with [key], or null when none did, as [held] answers
+     * what holds each hold's request key: a hold whose request has no stream of [expired]'s owner never committed it
+     * yet (and, once voided, never will), one whose request committed without the key never will, a request committing
+     * once. A stream found but not read back fails the lookup: it is never taken for one without the key.
      */
-    private suspend fun committedWith(expired: Reservation, key: ReservationKey): ReservationAttempt? {
+    private suspend fun committedWith(
+        expired: Reservation,
+        key: ReservationKey,
+        held: suspend (AggregateRef, String) -> RequestLookup?,
+    ): ReservationAttempt? {
         for (hold in expired.holds) {
-            val stream = log.findByRequestId(expired.owner, hold.attempt.requestId)
+            val stream = (held(expired.owner, hold.attempt.requestId) as? EventStreamRecord)
                 ?.takeIf { it.ref == expired.owner } ?: continue
             val entry = checkNotNull(log.readEntries(stream.ref, stream.version, stream.version).firstOrNull()) {
                 "${stream.ref}@${stream.version} is committed, but its entry could not be read."

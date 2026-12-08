@@ -93,7 +93,10 @@ export class ViewCommandClient {
     return this.commands.wait({ ...options, command: LifecycleCommands.DELETE_AGGREGATE, type: { context: 'view-store', name: 'view' }, aggregateId: id });
   }
 
-  /** The lifecycle command `wow.lifecycle.TransferOwner`. */
+  /**
+   * Gives the aggregate to the owner ownerId.
+   * The lifecycle command `wow.lifecycle.TransferOwner`.
+   */
   transferOwner(id: string, body: TransferOwner, options?: CommandOptions): Promise<CommandResult> {
     return this.commands.wait({ ...options, command: LifecycleCommands.TRANSFER_OWNER, type: { context: 'view-store', name: 'view' }, aggregateId: id, body });
   }

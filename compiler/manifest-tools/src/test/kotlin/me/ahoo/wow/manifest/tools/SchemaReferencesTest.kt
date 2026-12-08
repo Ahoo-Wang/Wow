@@ -95,8 +95,12 @@ class SchemaReferencesTest {
             """"enum":["$legacy"],"default":"$legacy","examples":["$legacy"],"description":"$legacy",""" +
             """"title":"$legacy","x-wow-note":"$legacy"}}}"""
         ManifestTools.completeFragment(skeleton, output, mapOf(LedgerState::class.java.name to declared))
-        val id = (ManifestJson.read(output).defs[LedgerState::class.java.name] as Map<*, *>)["properties"]
-            .let { (it as Map<*, *>)["id"] as Map<*, *> }
+        val id = (
+            SchemaIntrospectorFixtures.defOf(
+                ManifestJson.read(output),
+                LedgerState::class.java
+            )["properties"] as Map<*, *>
+            )["id"] as Map<*, *>
         id["const"].assert().isEqualTo(legacy)
         id["title"].assert().isEqualTo(legacy)
     }

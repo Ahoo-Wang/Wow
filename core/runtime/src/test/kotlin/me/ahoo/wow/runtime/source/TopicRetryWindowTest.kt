@@ -18,8 +18,8 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.LoggedEvents
-import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.fastOptions
+import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.Subscription
@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.log.VersionPages
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionedSource
 import me.ahoo.wow.spi.transport.SourceMessage
@@ -138,7 +139,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
         val endOffset = topics.offsets(ORDER_TOPIC, partitionOf("o-1")).end
         eventually { ledger.parked(BOARD_ID, order("o-1"))?.fromVersion == 2 }
         eventually {
-            checkpoints.load(LeaseGroup.topic(SERVICE, ORDER_TOPIC).name, BOARD, partitionOf("o-1")) == endOffset
+            checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1")) == endOffset
         }
         first.stop()
         started.remove(first)
@@ -253,7 +254,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
             val endOffset = topics.offsets(ORDER_TOPIC, partition).end
             eventually { ledger.parked(BOARD_ID, order("o-1"))?.fromVersion == 5 }
             eventually {
-                checkpoints.load(LeaseGroup.topic(SERVICE, ORDER_TOPIC).name, BOARD, partition) == endOffset
+                checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partition) == endOffset
             }
             first.stop()
             started.remove(first)
@@ -355,7 +356,7 @@ class TopicRetryWindowTest : TopicSubscriptionsFixtures() {
         val endOffset = topics.offsets(ORDER_TOPIC, partitionOf("o-1")).end
         eventually { ledger.parked(BOARD_ID, order("o-1"))?.fromVersion == 2 }
         eventually {
-            checkpoints.load(LeaseGroup.topic(SERVICE, ORDER_TOPIC).name, BOARD, partitionOf("o-1")) == endOffset
+            checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf("o-1")) == endOffset
         }
         first.stop()
         started.remove(first)

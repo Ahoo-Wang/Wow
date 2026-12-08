@@ -45,6 +45,7 @@ import me.ahoo.wow.spi.snapshot.SnapshotRebuildStore
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -365,7 +366,7 @@ class SnapshotRewriteSkipsTest {
 
     private companion object {
         const val CONTEXT = "shop"
-        const val GROUP = "service/shop"
+        val GROUP = LeaseGroup.of("service", "shop")
         const val POISON = 13
     }
 }

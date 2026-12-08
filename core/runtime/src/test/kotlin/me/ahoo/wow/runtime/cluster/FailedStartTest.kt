@@ -24,6 +24,8 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.minutes
@@ -91,7 +93,7 @@ class FailedStartTest {
             assertThrows<IllegalStateException> { ownership.start() }
             ownership.isRunning.assert().isFalse()
             ownership.owned.assert().isEmpty()
-            store.owners(GROUP.name).assert().isEmpty()
+            store.owners(GROUP.leaseKey).assert().isEmpty()
             runtime.isRunning.assert().isFalse()
 
             ownership.start()
@@ -117,7 +119,7 @@ class FailedStartTest {
     }
 
     private fun TestScope.runtime() = SubscriptionRuntime(
-        GROUP.name,
+        CheckpointGroup.of(GROUP),
         InMemoryEventLog(PARTITIONS),
         InMemoryCheckpointStore(),
         InMemoryFailureLedger(),

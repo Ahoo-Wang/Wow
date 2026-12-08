@@ -34,6 +34,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.cart
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
@@ -114,7 +115,15 @@ class AtOnceSkipStaleTest {
         val options = testOptions(maxAttempts = 1).copyWith(parked = ParkedRetryOptions(spec, scanInterval = 1.hours))
         val clock = clockOf { now.get() }
         val checkpoints = InMemoryCheckpointStore()
-        return SubscriptionRuntime("group", log, checkpoints, ledger, listOf(subscription), options, clock).also {
+        return SubscriptionRuntime(
+            testGroup("group"),
+            log,
+            checkpoints,
+            ledger,
+            listOf(subscription),
+            options,
+            clock
+        ).also {
             runtime = it
             it.start(setOf(0, 1))
         }

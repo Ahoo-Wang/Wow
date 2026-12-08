@@ -181,7 +181,10 @@ class QueryIndexesTest {
                 ),
             )
         }
-        (introspector.complete(declared).defs[DeclaredRegionKeys::class.java.name] as Map<*, *>)["x-wow-index"].assert()
+        SchemaIntrospectorFixtures.defOf(
+            introspector.complete(declared),
+            DeclaredRegionKeys::class.java
+        )["x-wow-index"].assert()
             .isEqualTo(listOf(index("ix_order_access_region_last_event_time", "access.region", "lastEventTime")))
         failure(RegionKeys::class.java).assert().contains("has the unknown key [access.region]")
     }
@@ -253,9 +256,9 @@ class QueryIndexesTest {
                 ContextManifest(name = "billing", aggregates = listOf(aggregate("invoice", AnotherState2::class.java))),
             ),
         )
-        val defs = introspector.complete(manifest).defs
+        val completed = introspector.complete(manifest)
         listOf(AnotherState::class.java, AnotherState2::class.java).forEach { state ->
-            (defs[state.name] as Map<*, *>)["x-wow-index"].assert().isEqualTo(
+            SchemaIntrospectorFixtures.defOf(completed, state)["x-wow-index"].assert().isEqualTo(
                 listOf(index("by_status", "state.status"))
             )
         }
@@ -314,7 +317,7 @@ class QueryIndexesTest {
         AggregateManifest(name = name, state = StateManifest(schemaRef(state.name)))
 
     private fun state(state: Class<*>): Map<*, *> =
-        introspector.complete(QueryKeywordsTest.fragment(state)).defs[state.name] as Map<*, *>
+        SchemaIntrospectorFixtures.defOf(introspector.complete(QueryKeywordsTest.fragment(state)), state)
 
     private fun failure(state: Class<*>): String? =
         assertThrows<IllegalStateException> { introspector.complete(QueryKeywordsTest.fragment(state)) }.message

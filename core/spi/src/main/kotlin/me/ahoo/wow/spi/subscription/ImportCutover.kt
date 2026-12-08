@@ -17,8 +17,9 @@ import me.ahoo.wow.api.annotation.InternalWowApi
 
 /**
  * Where a context's log ends the history migrate-data imported from 9.x: in each partition, the log's head after
- * the latest import or tail pass, kept as a checkpoint row of the store beside the log (group [groupOf], subscription
- * [SUBSCRIPTION]), which each pass moves forward. A context that was never migrated has none.
+ * the latest import or tail pass, kept as a checkpoint row of the store beside the log (group [groupOf], no
+ * incarnation, subscription [SUBSCRIPTION]), which each pass moves forward. A context that was never migrated has
+ * none.
  *
  * An entry at or before it is an imported one: 9.x already acted on it. The log's subscriptions see it so
  * (`SubscribedEntry.imported`), and the transport sink publishes it marked
@@ -27,8 +28,11 @@ import me.ahoo.wow.api.annotation.InternalWowApi
  */
 @InternalWowApi
 object ImportCutover {
-    /** The checkpoint group of [context]'s cut-over, apart from every subscription group (`<service>/<context>`). */
-    fun groupOf(context: String): String = "wow.migrate/$context"
+    /**
+     * The lease group of [context]'s cut-over: of no service (`''`), which no node has, since every service of the
+     * context reads it; its name `wow.migrate/<context>`, apart from every subscription group.
+     */
+    fun groupOf(context: String): LeaseGroup = LeaseGroup("", "wow.migrate/$context")
 
     /** The subscription name of the cut-over's rows in its group. */
     const val SUBSCRIPTION: String = "cutover"

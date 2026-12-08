@@ -21,6 +21,7 @@ import me.ahoo.wow.kernel.AggregateModelBuilder
 import me.ahoo.wow.kernel.UnreadableEventException
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
@@ -238,13 +239,15 @@ internal object EventVersions {
      */
     fun contractOf(row: EventRow, version: Version): Manifest {
         val model = model(row, version)
-        val events = listOfNotNull(eventOf(row, version), CartEvent.Marked::class.java).map { type ->
+        val types = listOfNotNull(eventOf(row, version), CartEvent.Marked::class.java)
+        val events = types.map { type ->
             val event = model.eventType(type)
+            val simple = event.name.substringAfterLast('.')
             EventManifest(
-                name = event.name.substringAfterLast('.'),
+                name = simple,
                 aliases = if (event.aliases.isEmpty()) emptyList() else listOf(row.alias!!),
                 revision = event.revision,
-                schema = Manifest.schemaRef(type.name),
+                schema = Manifest.schemaRef("${CART.context}.${CART.name}.$simple"),
             )
         }
         return Manifest(
@@ -254,7 +257,7 @@ internal object EventVersions {
                     aggregates = listOf(
                         AggregateManifest(
                             CART.name,
-                            state = StateManifest(Manifest.schemaRef(Cart::class.java.name)),
+                            state = StateManifest(Manifest.schemaRef("${CART.context}.${CART.name}")),
                             events = events,
                             retired = model.retiredEvents.toList(),
                         ),
@@ -262,6 +265,13 @@ internal object EventVersions {
                     published = listOf(PublishedManifest(CART.name, TOPIC, includeState = false)),
                 ),
             ),
+            defs = buildMap {
+                put("${CART.context}.${CART.name}", mapOf("type" to "object", CLASS_KEYWORD to Cart::class.java.name))
+                types.forEach { type ->
+                    val simple = model.eventType(type).name.substringAfterLast('.')
+                    put("${CART.context}.${CART.name}.$simple", mapOf("type" to "object", CLASS_KEYWORD to type.name))
+                }
+            },
         )
     }
 }

@@ -31,7 +31,7 @@ class SharedTailTest {
     private val ledger = InMemoryFailureLedger()
 
     private fun runtime(subscriptions: List<Subscription>, options: SubscriptionOptions = testOptions()) =
-        SubscriptionRuntime("group", log, checkpoints, ledger, subscriptions, options)
+        SubscriptionRuntime(testGroup("group"), log, checkpoints, ledger, subscriptions, options)
 
     private suspend fun appendAcross(count: Int) = repeat(count) { appender.append("a${it % 16}") }
 

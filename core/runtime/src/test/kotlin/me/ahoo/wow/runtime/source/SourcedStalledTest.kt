@@ -119,14 +119,14 @@ class SourcedStalledTest {
 
             eventually { node.stalled.isNotEmpty() }
             val stalled = node.stalled.single()
-            stalled.group.assert().isEqualTo(subscriptions.runtime!!.group)
+            stalled.group.assert().isEqualTo(subscriptions.runtime!!.group.display)
             stalled.subscription.assert().isEqualTo("Board.onOrder")
 
             // The health reads each runtime's own report: none is given to it here.
             val health = NodeHealth(node, NodeSampler(node), HealthOptions(storeDownAfter = Duration.ZERO))
             health.sample()
             val board = health.health().component(NodeHealth.SUBSCRIPTIONS)!!
-                .component(subscriptions.runtime!!.group)!!.component("Board.onOrder")!!
+                .component(subscriptions.runtime!!.group.display)!!.component("Board.onOrder")!!
             board.status.assert().isEqualTo(HealthStatus.DEGRADED)
             @Suppress("UNCHECKED_CAST")
             (board.details["stalled"] as List<Map<String, Any?>>).single()["partition"].assert()

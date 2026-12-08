@@ -285,8 +285,10 @@ class ContractShapesStep4Test {
         assertThrows<IllegalStateException> { complete(event = S4UnwrappedPinEvent::class.java) }
             .message.orEmpty().assert().contains("pin")
         // 3. @JsonInclude(CUSTOM) only controls omission, not wire type: accepted and kept optional
-        val customInclude = complete(event = S4CustomIncludeEvent::class.java)
-            .defs.getValue(S4CustomIncludeEvent::class.java.name) as Map<*, *>
+        val customInclude = SchemaIntrospectorFixtures.defOf(
+            complete(event = S4CustomIncludeEvent::class.java),
+            S4CustomIncludeEvent::class.java,
+        )
         (customInclude["required"] as List<*>).assert().containsExactly("id")
         // 4. Holder property @JsonIgnoreProperties(allowSetters = true)
         assertThrows<IllegalStateException> { complete(event = S4HolderIgnoredPinEvent::class.java) }

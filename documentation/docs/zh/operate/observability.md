@@ -89,7 +89,7 @@ span 以属性的形式带着上下文、聚合、租户、命令和订阅（`wo
 | `wow.subscription.stalled` | Gauge | 订阅在某个分区最早的一次尝试已运行的秒数，达到它的 stalled-after 及以上时才计 |
 | `wow.subscription.throttled.partitions` | Gauge | 订阅因背压限流的分区数 |
 | `wow.subscription.undecodable.messages` | Counter | 这个版本无法解码的主题消息 |
-| `wow.reservation.losses` | Counter | 待定预留过期后被另一个所有者占用、已提交事实丢失的唯一键 |
+| `wow.reservation.losses` | Counter | 被另一个所有者占用、已提交事实丢失的唯一键 |
 | `wow.timer.delay` | Timer | 定时器在到期时间之后延迟多久触发 |
 | `wow.query.duration` | Timer | 一个查询，从准入到结束 |
 | `wow.query.limit.current` | Gauge | 存储当前的并发查询上限 |
@@ -126,6 +126,6 @@ Saga 的 `@OnRejected` 处理函数接受、未派生任何命令的拒绝，会
 | `wow.subscription.backlog` 持续增长 | 某个订阅落后了 | 它的落后量、处理函数的延迟、节点的执行器 |
 | `wow.timer.delay` 持续增长 | 定时器触发得晚了 | 节点的负载、定时器的存储 |
 | `wow.subscription.offset.gaps` 大于 0 | 某个订阅跳过了数据，或停在已过保留期的数据上 | 主题的保留期 |
-| `wow.reservation.losses` 大于 0 | 有唯一键被两个聚合同时依赖 | 指明键的范围与双方所有者的错误日志；卡住的追加，或迟到重放的释放 |
+| `wow.reservation.losses` 大于 0 | 有唯一键被两个聚合同时依赖 | 指明键的范围与双方所有者的错误日志；迟到重放的释放，或两个都提交了这个键的事实（卡住的追加不会再导致它：接手键之前它的请求已被作废） |
 | `wow.node.fatal.errors` 大于 0 | 某个节点内存耗尽，或遇到了 JVM 的其他致命错误，已交出它的分区，等待重启 | 它的 ERROR 日志；堆的大小（[Kubernetes](./kubernetes#memory)） |
 | `error.type=wow.command.busy` 的 `wow.command.refusals` | 节点在负载下拒绝命令 | 节点数、存储的延迟 |

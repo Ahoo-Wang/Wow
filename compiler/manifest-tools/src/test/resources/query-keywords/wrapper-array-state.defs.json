@@ -1,5 +1,21 @@
 {
-  "me.ahoo.wow.manifest.tools.ArrayShape" : {
+  "shop.plan" : {
+    "type" : "object",
+    "properties" : {
+      "main" : {
+        "$ref" : "#/$defs/shop.plan.ArrayShape"
+      },
+      "shapes" : {
+        "type" : "array",
+        "items" : {
+          "$ref" : "#/$defs/shop.plan.ArrayShape"
+        }
+      }
+    },
+    "required" : [ "main", "shapes" ],
+    "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShapes"
+  },
+  "shop.plan.ArrayShape" : {
     "anyOf" : [ {
       "type" : "array",
       "prefixItems" : [ {
@@ -41,21 +57,5 @@
       "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape$Pin"
     } ],
     "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShape"
-  },
-  "me.ahoo.wow.manifest.tools.ArrayShapes" : {
-    "type" : "object",
-    "properties" : {
-      "main" : {
-        "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.ArrayShape"
-      },
-      "shapes" : {
-        "type" : "array",
-        "items" : {
-          "$ref" : "#/$defs/me.ahoo.wow.manifest.tools.ArrayShape"
-        }
-      }
-    },
-    "required" : [ "main", "shapes" ],
-    "x-wow-class" : "me.ahoo.wow.manifest.tools.ArrayShapes"
   }
 }

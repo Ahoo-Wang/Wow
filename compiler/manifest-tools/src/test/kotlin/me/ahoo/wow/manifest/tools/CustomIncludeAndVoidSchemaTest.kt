@@ -200,11 +200,11 @@ class CustomIncludeAndVoidSchemaTest {
         val completed = complete(state = CiOrderState::class.java)
         SchemaReferences.check(completed, "trade.json")
 
-        val roleKey = CiPartnerRole::class.java.name
+        val roleKey = "trade.order.CiPartnerRole"
         val roleRef = schemaRef(roleKey)
         completed.defs.containsKey(roleKey).assert().isTrue()
 
-        val stateSchema = completed.defs.getValue(CiOrderState::class.java.name) as Map<*, *>
+        val stateSchema = SchemaIntrospectorFixtures.defOf(completed, CiOrderState::class.java)
         // fallbackRole (@JsonInclude(CUSTOM)), tags (@JsonInclude(NON_EMPTY)), and computedRole (@JsonInclude(CUSTOM))
         // are omitted by Jackson on the wire and must not be marked required; alwaysWritten stays required.
         (stateSchema["required"] as List<*>).assert()
@@ -223,7 +223,7 @@ class CustomIncludeAndVoidSchemaTest {
     @Test
     fun `keeps non-null creator parameter without default required even with class-level @JsonInclude(NON_NULL)`() {
         val completed = complete(state = CiNonNullClassCommand::class.java)
-        val schema = completed.defs.getValue(CiNonNullClassCommand::class.java.name) as Map<*, *>
+        val schema = SchemaIntrospectorFixtures.defOf(completed, CiNonNullClassCommand::class.java)
         (schema["required"] as List<*>).assert().containsExactly("id")
     }
 
@@ -272,22 +272,23 @@ class CustomIncludeAndVoidSchemaTest {
             event = CiPaymentOrderCreated::class.java,
             overrides = mapOf("${CiPaymentOrderCreated::class.java.name}#paidAt" to """{"type":"null"}"""),
         )
-        val eventProps = (overridden.defs.getValue(CiPaymentOrderCreated::class.java.name) as Map<*, *>)["properties"]
+        val eventProps = SchemaIntrospectorFixtures.defOf(overridden, CiPaymentOrderCreated::class.java)["properties"]
             as Map<*, *>
         eventProps["paidAt"].assert().isEqualTo(mapOf("type" to "null", "readOnly" to true))
     }
 
     @Test
     fun `property-level schemaOverrides with $ref preserves target in $defs without inlining single remaining use`() {
-        val roleKey = CiPartnerRole::class.java.name
+        val roleKey = "trade.order.CiPartnerRole"
         val roleRef = schemaRef(roleKey)
-        val overrides = mapOf("${CiViewedPartner::class.java.name}#role" to """{"${'$'}ref":"$roleRef"}""")
+        val rawRoleRef = schemaRef(CiPartnerRole::class.java.name)
+        val overrides = mapOf("${CiViewedPartner::class.java.name}#role" to """{"${'$'}ref":"$rawRoleRef"}""")
 
         // Case 1: role has 1 natural reference (CiOverrideOrderState.primaryRole) + 1 override $ref.
         val completed = complete(state = CiOverrideOrderState::class.java, overrides = overrides)
         SchemaReferences.check(completed, "trade.json")
         completed.defs.containsKey(roleKey).assert().isTrue()
-        val stateProps = (completed.defs.getValue(CiOverrideOrderState::class.java.name) as Map<*, *>)["properties"]
+        val stateProps = SchemaIntrospectorFixtures.defOf(completed, CiOverrideOrderState::class.java)["properties"]
             as Map<*, *>
         stateProps["primaryRole"].assert().isEqualTo(mapOf("\$ref" to roleRef))
         val partnerProps = (stateProps["partner"] as Map<*, *>)["properties"] as Map<*, *>
@@ -300,7 +301,7 @@ class CustomIncludeAndVoidSchemaTest {
 
         // Case 3: nested $ref inside anyOf in property-level override also keeps target in $defs.
         val nullableOverrides = mapOf(
-            "${CiViewedPartner::class.java.name}#role" to """{"anyOf":[{"type":"null"},{"${'$'}ref":"$roleRef"}]}""",
+            "${CiViewedPartner::class.java.name}#role" to """{"anyOf":[{"type":"null"},{"${'$'}ref":"$rawRoleRef"}]}""",
         )
         val nested = complete(state = CiNestedOverrideState::class.java, overrides = nullableOverrides)
         SchemaReferences.check(nested, "trade.json")
@@ -318,7 +319,7 @@ class CustomIncludeAndVoidSchemaTest {
         )
         SchemaReferences.check(withExisting, "trade.json")
         withExisting.defs["CustomPartnerRole"].assert().isEqualTo(existingRoleDef)
-        val existingStateSchema = withExisting.defs.getValue(CiSingleOverrideState::class.java.name) as Map<*, *>
+        val existingStateSchema = SchemaIntrospectorFixtures.defOf(withExisting, CiSingleOverrideState::class.java)
         val existingStateProps = existingStateSchema["properties"] as Map<*, *>
         val existingPartnerProps = (existingStateProps["partner"] as Map<*, *>)["properties"] as Map<*, *>
         existingPartnerProps["role"].assert().isEqualTo(mapOf("\$ref" to "#/\$defs/CustomPartnerRole"))
@@ -355,7 +356,7 @@ class CustomIncludeAndVoidSchemaTest {
             classLoader = unlinkableLoader,
         )
         completed.defs.containsKey(unlinkableKey).assert().isFalse()
-        val stateProps = (completed.defs.getValue(CiSingleOverrideState::class.java.name) as Map<*, *>)["properties"]
+        val stateProps = SchemaIntrospectorFixtures.defOf(completed, CiSingleOverrideState::class.java)["properties"]
             as Map<*, *>
         val partnerProps = (stateProps["partner"] as Map<*, *>)["properties"] as Map<*, *>
         partnerProps["role"].assert().isEqualTo(mapOf("\$ref" to unlinkableRef))

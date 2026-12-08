@@ -151,7 +151,7 @@ class QueryShapesTest {
     @Test
     fun `the defs of every container of every value should be the snapshot the query module reads`() {
         val defs = defsOf()
-        defs.assert().isEqualTo(snapshot("query-shapes.defs.json"))
+        defs.assert().isEqualTo(snapshot("query-shapes.defs.json", defs))
         // The sensitive and temporal properties keep their keywords under every container, a value used once inlined.
         defs.forEach { (state, stateDefs) ->
             mapper.writeValueAsString(stateDefs).assert().describedAs(state)
@@ -162,24 +162,29 @@ class QueryShapesTest {
     @Test
     fun `a state of every container of every value should be the sample the query module reads`() {
         val samples = SAMPLES.entries.associate { (state, sample) ->
-            state.name to mapper.readValue(StateJson.mapper.writeValueAsString(sample), Map::class.java)
+            "shop.${state.simpleName}" to mapper.readValue(StateJson.mapper.writeValueAsString(sample), Map::class.java)
         }
-        samples.assert().isEqualTo(snapshot("query-shapes.samples.json"))
+        samples.assert().isEqualTo(snapshot("query-shapes.samples.json", samples))
     }
 
     private val mapper = jacksonObjectMapper()
 
-    private fun snapshot(name: String): Map<*, *> =
-        javaClass.getResourceAsStream("/query-keywords/$name")!!.use { mapper.readValue(it, Map::class.java) }
+    private fun snapshot(name: String, actual: Map<String, Any?>): Map<*, *> {
+        val file = java.nio.file.Path.of("src", "test", "resources", "query-keywords", name).toFile()
+        if (System.getProperty("wow-test.snapshot.update").equals("true", ignoreCase = true)) {
+            file.writeText(mapper.writerWithDefaultPrettyPrinter().writeValueAsString(actual) + "\n")
+        }
+        return mapper.readValue(file, Map::class.java)
+    }
 
     companion object {
         /** The schema of [Sku], as `wow { schemaOverrides }` declares a value class's. */
         private val OVERRIDES = mapOf(Sku::class.java.name to """{"type":"string"}""")
 
-        /** The `$defs` `manifest-tools` writes for each state of [SAMPLES], by the state's class name. */
+        /** The `$defs` `manifest-tools` writes for each state of [SAMPLES], by the state's `$defs` key. */
         fun defsOf(): Map<String, Map<String, Any?>> = SAMPLES.keys.associate { state ->
-            state.name to SchemaIntrospector(QueryShapesTest::class.java.classLoader, OVERRIDES)
-                .complete(QueryKeywordsTest.fragment(state)).defs
+            "shop.${state.simpleName}" to SchemaIntrospector(QueryShapesTest::class.java.classLoader, OVERRIDES)
+                .complete(QueryKeywordsTest.fragment(state, aggregate = state.simpleName)).defs
         }
 
         private val plain = Plain("a", 1)

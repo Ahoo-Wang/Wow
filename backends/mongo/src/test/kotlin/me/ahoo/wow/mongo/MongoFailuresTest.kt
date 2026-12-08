@@ -51,6 +51,8 @@ import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.reservation.ReservationScope
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.bson.BsonDocument
 import org.bson.BsonInt32
@@ -186,7 +188,7 @@ class MongoFailuresTest {
         // Review A.5: they ran on withContext, so a server that could not be selected stayed the driver's exception.
         val calls: List<suspend () -> Any?> = listOf(
             { MongoLeaseStore(unreachable, "wow", dispatcher = Dispatchers.IO).owners("shop") },
-            { MongoCheckpointStore(unreachable, "wow", Dispatchers.IO).load("shop", "projection", 0) },
+            { MongoCheckpointStore(unreachable, "wow", Dispatchers.IO).load(SHOP, "projection", 0) },
             {
                 MongoFailureLedger(unreachable, "wow", dispatcher = Dispatchers.IO)
                     .parked(SubscriptionId("shop", "projection"), cart.ref("t", "c"))
@@ -305,7 +307,7 @@ class MongoFailuresTest {
                 MongoSnapshotStore(closed, "wow", "shop", dispatcher = Dispatchers.IO, sharding = UNSHARDED).load(ref)
             },
             "the leases" to { MongoLeaseStore(closed, "wow", dispatcher = Dispatchers.IO).owners("shop") },
-            "the checkpoints" to { MongoCheckpointStore(closed, "wow", Dispatchers.IO).load("shop", "projection", 0) },
+            "the checkpoints" to { MongoCheckpointStore(closed, "wow", Dispatchers.IO).load(SHOP, "projection", 0) },
             "the ledger" to {
                 MongoFailureLedger(closed, "wow", dispatcher = Dispatchers.IO)
                     .parked(SubscriptionId("shop", "projection"), ref)
@@ -359,6 +361,9 @@ class MongoFailuresTest {
     private companion object {
         /** Not sharded: a store that may shard asks the server as it is built, which fails on this one. */
         val UNSHARDED = MongoSharding.NONE
+
+        /** The checkpoint group the checkpoint store's calls name. */
+        val SHOP = CheckpointGroup.of(LeaseGroup.of("svc", "shop"))
 
         const val MAX_TIME_EXPIRED = 50
         const val INTERRUPTED_DUE_TO_REPL_STATE_CHANGE = 11602

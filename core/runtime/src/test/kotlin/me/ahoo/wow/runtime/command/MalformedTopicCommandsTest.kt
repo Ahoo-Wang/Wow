@@ -36,6 +36,7 @@ import me.ahoo.wow.runtime.clockOf
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.CommandWire
 import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.node.SourceTopics
 import me.ahoo.wow.runtime.wait.SignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
@@ -107,7 +108,7 @@ class MalformedTopicCommandsTest {
             log.findByRequestId(command.ref, command.requestId).assert().isNull()
             // The same command without the property is the sender's to send again: it is executed.
             intake.execute(ClusterCodec.wire(cart, command), null)
-            log.findByRequestId(command.ref, command.requestId)!!.version.assert().isEqualTo(1)
+            log.findByRequestId(command.ref, command.requestId).committed()!!.version.assert().isEqualTo(1)
         }
 
     @Test

@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.cluster.ForwardCommand
 import me.ahoo.wow.runtime.cluster.Hrw
 import me.ahoo.wow.runtime.cluster.Refusal
 import me.ahoo.wow.runtime.cluster.fastOptions
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.log.HandoffOptions
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
@@ -146,7 +147,7 @@ class ServiceNodeTest : ServiceNodeFixtures() {
         val backends = InMemoryBackends()
         val node = node("node-1", BANK, LEDGER, backends = backends)
         node.contexts.keys.assert().containsExactlyInAnyOrder(BANK, LEDGER)
-        node.context(LEDGER).group.name.assert().isEqualTo("$NODE_SERVICE/$LEDGER")
+        node.context(LEDGER).group.display.assert().isEqualTo("$NODE_SERVICE/$LEDGER")
         node.start()
 
         val bank = node.gateway.execute(deposit(BANK, id = "a-1"))
@@ -163,7 +164,7 @@ class ServiceNodeTest : ServiceNodeFixtures() {
             AggregateType(LEDGER, "account"),
             TENANT,
             ledger.requestId
-        )!!.version.assert().isEqualTo(1)
+        ).committed()!!.version.assert().isEqualTo(1)
         backends.opened.getValue(BANK).leases.owners("$NODE_SERVICE/$BANK").size.assert().isEqualTo(8)
         backends.opened.getValue(LEDGER).leases.owners("$NODE_SERVICE/$LEDGER").size.assert().isEqualTo(8)
 

@@ -13,8 +13,10 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.api.lifecycle.Lifecycle
 import me.ahoo.wow.api.result.FunctionKind
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.ErrorManifest
@@ -91,10 +93,10 @@ internal object CompatibilityFixtures {
         ),
         errors = listOf(ErrorManifest("wow.command.invalid", 400)),
         defs = mapOf(
-            "shop.CartState" to schema("items" to mapOf("type" to "array", "items" to STRING)),
-            "shop.AddItem" to schema("productId" to STRING, required = listOf("productId")),
-            "shop.ItemAdded" to schema("productId" to STRING, required = listOf("productId")),
-            DELETE to mapOf("type" to "object"),
+            "shop.CartState" to (schema("items" to mapOf("type" to "array", "items" to STRING)) + (CLASS_KEYWORD to "shop.CartState")),
+            "shop.AddItem" to (schema("productId" to STRING, required = listOf("productId")) + (CLASS_KEYWORD to "shop.AddItem")),
+            "shop.ItemAdded" to (schema("productId" to STRING, required = listOf("productId")) + (CLASS_KEYWORD to "shop.ItemAdded")),
+            DELETE to mapOf("type" to "object", CLASS_KEYWORD to Lifecycle.COMMANDS.getValue(DELETE).name),
         ),
     )
 

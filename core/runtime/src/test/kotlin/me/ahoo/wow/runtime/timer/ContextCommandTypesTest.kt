@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.timer
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.Manifest
@@ -67,7 +68,6 @@ class ContextCommandTypesTest {
 
     @Test
     fun `a peer's command class two of its aggregates decide is named on the one it is scheduled to`() {
-        val schema = Manifest.schemaRef(Refresh::class.java.name)
         val peer = Manifest(
             contexts = listOf(
                 ContextManifest(
@@ -75,11 +75,17 @@ class ContextCommandTypesTest {
                     aggregates = listOf("alpha", "beta").map { name ->
                         AggregateManifest(
                             name,
-                            state = StateManifest(Manifest.schemaRef("peer.$name.State")),
-                            commands = listOf(CommandManifest("Refresh", schema = schema)),
+                            state = StateManifest(Manifest.schemaRef("peer.$name")),
+                            commands = listOf(
+                                CommandManifest("Refresh", schema = Manifest.schemaRef("peer.$name.Refresh"))
+                            ),
                         )
                     },
                 ),
+            ),
+            defs = mapOf(
+                "peer.alpha.Refresh" to mapOf("type" to "object", CLASS_KEYWORD to Refresh::class.java.name),
+                "peer.beta.Refresh" to mapOf("type" to "object", CLASS_KEYWORD to Refresh::class.java.name),
             ),
         )
         val types = ContextCommandTypes(

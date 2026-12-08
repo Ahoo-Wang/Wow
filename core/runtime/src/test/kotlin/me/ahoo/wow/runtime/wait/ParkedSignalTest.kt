@@ -31,6 +31,7 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.wait.Origin
@@ -60,7 +61,7 @@ class ParkedSignalTest {
         error("jdbc:postgresql://10.0.3.5:5432 refused ${it.ref}")
     }
     private val runtime = SubscriptionRuntime(
-        "shop",
+        testGroup("shop"),
         log,
         InMemoryCheckpointStore(),
         ledger,

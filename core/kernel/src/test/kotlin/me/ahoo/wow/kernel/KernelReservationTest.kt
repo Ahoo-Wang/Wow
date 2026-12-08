@@ -42,6 +42,7 @@ import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.LogEntry
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.log.Transport
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
@@ -477,7 +478,7 @@ class KernelReservationTest {
                 override fun read(ref: AggregateRef, fromVersion: Int, toVersion: Int): Flow<EventStreamRecord> =
                     if (hidden) emptyFlow() else log.read(ref, fromVersion, toVersion)
 
-                override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? =
+                override suspend fun findByRequestId(ref: AggregateRef, requestId: String): RequestLookup? =
                     if (hidden) null else log.findByRequestId(ref, requestId)
             }
             val command = Command("c-1", "r-1", model.type.ref("t", "u-1"), Register("ahoo"))

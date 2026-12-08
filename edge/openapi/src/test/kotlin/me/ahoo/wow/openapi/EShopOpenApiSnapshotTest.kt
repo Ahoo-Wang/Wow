@@ -57,6 +57,8 @@ class EShopOpenApiSnapshotTest {
         OpenApiChecks.mapper.writeValueAsString(manifest.defs).assert().contains("\"$CLASS_KEYWORD\"")
         OpenApiChecks.mapper.writeValueAsString(ManifestOpenApi.write(manifest)).assert()
             .doesNotContain("\"$CLASS_KEYWORD\"")
+            .doesNotContain("me.ahoo.wow.")
+            .doesNotContain("java.")
     }
 
     @Test

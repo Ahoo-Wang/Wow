@@ -43,6 +43,8 @@ import me.ahoo.wow.mongo.subscription.MongoCheckpointStore
 import me.ahoo.wow.mongo.subscription.MongoLeaseStore
 import me.ahoo.wow.mongo.timer.MongoTimerStore
 import me.ahoo.wow.spi.Ddl
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import kotlin.time.Duration.Companion.seconds
@@ -142,7 +144,7 @@ class MongoNoneWritesOnlyTest {
             boundsOfListing(acquired).single().assert().isNotNull().isPositive()
                 .isLessThanOrEqualTo(TTL.inWholeMilliseconds)
             val saved = CountedMongo.begin()
-            checkpoints.save("g", "s", 0, 5)
+            checkpoints.save(CheckpointGroup.of(LeaseGroup.of("svc", "g")), "s", 0, 5)
             boundsOfListing(saved).single().assert().isNotNull().isGreaterThan(TTL.inWholeMilliseconds)
                 .isLessThanOrEqualTo(TIMEOUT.inWholeMilliseconds)
         }

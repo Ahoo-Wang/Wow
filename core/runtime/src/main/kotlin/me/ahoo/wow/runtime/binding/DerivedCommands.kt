@@ -30,6 +30,7 @@ import me.ahoo.wow.api.subscribe.ExecutionId
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.HandlingRejectedException
 import me.ahoo.wow.runtime.admission.AdmissionIdentity
+import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.ServiceCommandAdmission
 import me.ahoo.wow.runtime.client.InProcessCommandClient
 import me.ahoo.wow.runtime.cluster.ReplyTo
@@ -154,13 +155,15 @@ internal class DerivedCommands(
      */
     private suspend fun executeHere(derived: Command<*>, acting: String, wait: WaitContext?): Outcome {
         val model = models.getValue(derived.ref.type)
-        admission.refusalOf(model, derived, acting)?.let { refused ->
+        val refusedBy = { refused: ErrorInfo ->
             val type = model.commandType(derived.body.javaClass).name
             val rejection = Rejection(refused.code, refused.message)
-            return Outcome(derived.id, rejected = Rejected(derived, rejection, type, violations = refused.violations))
+            Outcome(derived.id, rejected = Rejected(derived, rejection, type, violations = refused.violations))
         }
+        admission.refusalOf(model, derived, acting)?.let { return refusedBy(it) }
         // In its tenant; a creation that names no aggregate takes the id its request created, or a new one.
         val command = admission.assign(model, derived, acting)
+            ?: return refusedBy(CreationIds.voided(derived.requestId))
         val settlement = coordinator.forward(model, command, wait)
         failureOf(command, settlement)?.let { throw it }
         val commandType = model.commandType(command.body.javaClass).name

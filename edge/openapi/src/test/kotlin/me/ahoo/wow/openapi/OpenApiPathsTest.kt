@@ -145,6 +145,7 @@ class OpenApiPathsTest {
                 FrameworkCodes.AGGREGATE_EXISTS,
                 FrameworkCodes.AGGREGATE_VERSION_MISMATCH,
                 FrameworkCodes.COMMAND_REQUEST_ID_REUSED,
+                FrameworkCodes.COMMAND_REQUEST_VOIDED,
                 FrameworkCodes.COMMAND_CONTENDED,
                 FrameworkCodes.COMMAND_REFUSED,
                 "shop.cart.full",

@@ -382,11 +382,10 @@ class ReferenceShapesTest {
             ),
         )
 
-    @Suppress("UNCHECKED_CAST")
     private fun schemaOf(
         manifest: Manifest,
         type: Class<*>
-    ): Map<String, Any?> = manifest.defs[type.name] as Map<String, Any?>
+    ): Map<String, Any?> = SchemaIntrospectorFixtures.defOf(manifest, type)
 
     private companion object {
         const val NUMBER = "N-1"

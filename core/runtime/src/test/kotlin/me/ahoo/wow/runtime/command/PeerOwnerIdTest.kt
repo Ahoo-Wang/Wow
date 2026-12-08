@@ -31,6 +31,7 @@ import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryTopics
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.EventManifest
 import me.ahoo.wow.manifest.Manifest
@@ -97,7 +98,16 @@ class PeerOwnerIdTest {
 
     private val manifest: Manifest = stockManifest().let { stock ->
         val context = stock.contexts.single()
-        stock.copyWith(contexts = listOf(context.copyWith(aggregates = context.aggregates + basketManifest())))
+        stock.copyWith(
+            contexts = listOf(context.copyWith(aggregates = context.aggregates + basketManifest())),
+            defs = stock.defs + mapOf(
+                "$STOCK.basket" to mapOf("type" to "object", CLASS_KEYWORD to "basketState"),
+                "$STOCK.basket.OpenBasket" to mapOf("type" to "object", CLASS_KEYWORD to OpenBasket::class.java.name),
+                "$STOCK.basket.PutItem" to mapOf("type" to "object", CLASS_KEYWORD to PutItem::class.java.name),
+                "$STOCK.basket.BasketOpened" to mapOf("type" to "object", CLASS_KEYWORD to BasketOpened::class.java.name),
+                "$STOCK.basket.ItemPut" to mapOf("type" to "object", CLASS_KEYWORD to ItemPut::class.java.name),
+            ),
+        )
     }
 
     @AfterEach
@@ -286,19 +296,19 @@ class PeerOwnerIdTest {
 
     private fun basketManifest() = AggregateManifest(
         "basket",
-        state = StateManifest(Manifest.schemaRef("basketState")),
+        state = StateManifest(Manifest.schemaRef("$STOCK.basket")),
         commands = listOf(
             CommandManifest(
                 OpenBasket::class.java.simpleName,
-                schema = Manifest.schemaRef(OpenBasket::class.java.name),
+                schema = Manifest.schemaRef("$STOCK.basket.OpenBasket"),
                 creation = Creation.REQUIRED,
             ),
-            CommandManifest(PutItem::class.java.simpleName, schema = Manifest.schemaRef(PutItem::class.java.name)),
+            CommandManifest(PutItem::class.java.simpleName, schema = Manifest.schemaRef("$STOCK.basket.PutItem")),
         ) + (Lifecycle.COMMANDS.keys - Lifecycle.TRANSFER_OWNER).map {
             SystemCommands.lifecycle(STOCK, "basket", it, owned = true)
         },
         events = listOf(BasketOpened::class.java, ItemPut::class.java)
-            .map { EventManifest(it.simpleName, schema = Manifest.schemaRef(it.name)) },
+            .map { EventManifest(it.simpleName, schema = Manifest.schemaRef("$STOCK.basket.${it.simpleName}")) },
         idSource = AggregateIdSource.OWNER,
     )
 

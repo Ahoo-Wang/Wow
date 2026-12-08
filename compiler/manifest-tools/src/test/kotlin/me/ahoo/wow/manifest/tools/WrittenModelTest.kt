@@ -683,7 +683,10 @@ class WrittenModelTest {
             val text = requireNotNull(javaClass.getResource("/dialect/golden/${type.simpleName}.json")).readText()
             val definitions: Map<String, Map<String, Any?>> = WowJson.mapper.readValue(text)
             val model = WrittenModel.of(type)
-            model.objects.mapNotNull { owner -> definitions[owner.type.rawClass.name]?.let { owner to it } }
+            val byClass = definitions.values
+                .mapNotNull { def -> (def["x-wow-class"] as? String)?.let { it to def } }
+                .toMap()
+            model.objects.mapNotNull { owner -> byClass[owner.type.rawClass.name]?.let { owner to it } }
                 .flatMap { (owner, definition) -> differencesOf(model, owner, definition) }
         }
         differences.assert().isEqualTo(knownDifferences)

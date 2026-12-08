@@ -52,6 +52,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.transport.TopicMessage
 import me.ahoo.wow.spi.transport.TopicProducer
@@ -481,7 +482,7 @@ class TopicWaitProgressTest {
     private val held = HeldDeadlines()
 
     private fun runtime(name: String, entries: EntrySource, subscription: Subscription) = SubscriptionRuntime(
-        name,
+        testGroup(name),
         entries,
         InMemoryCheckpointStore(),
         InMemoryFailureLedger(),

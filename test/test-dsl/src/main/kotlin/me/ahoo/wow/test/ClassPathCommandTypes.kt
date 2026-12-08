@@ -25,8 +25,8 @@ import java.util.concurrent.ConcurrentHashMap
  * Names the commands a saga under test derives as the runtime does, from what a domain module's
  * test class path carries: the Manifest fragments of its own modules (each [ModelProvider.fragment]) and the peer
  * contracts of the api jars it depends on ([CONTRACT], one per jar). A command class is decided by the aggregates
- * whose contract lists its schema (`#/$defs/<binary name>`), a mounted command left out, so a handler
- * that leaves a command's ref out sends it where the service would, to the aggregate its body names when its
+ * whose contract lists a command whose schema definition carries its `x-wow-class`, a mounted command left out, so a
+ * handler that leaves a command's ref out sends it where the service would, to the aggregate its body names when its
  * contract reads the id from there ([aggregateIdOf]). A command's name on a target ([nameOf]) is the one the target's
  * contract gives its class, as a node's contract directory names it, and none when that contract lists no command of
  * the class or no contract on the class path describes the target: a schedule of it is then the code's mistake, as on a
@@ -41,24 +41,24 @@ import java.util.concurrent.ConcurrentHashMap
 internal class ClassPathCommandTypes(
     private val aggregates: Map<String, List<AggregateType>>,
     private val errors: Map<String, Set<String>> = emptyMap(),
-    /** The property each command's body names its aggregate in, by its schema, for those whose body does. */
+    /** The property each command's body names its aggregate in, by its binary class name, for those whose body does. */
     private val idProperties: Map<String, String> = emptyMap(),
-    /** The schemas of the commands every route of which names an aggregate id ([needsAggregateId]). */
+    /** The binary class names of the commands every route of which names an aggregate id ([needsAggregateId]). */
     private val addressedById: Set<String> = emptySet(),
     /**
-     * The full type name (`ctx.agg.Command`) of each schema's command on each aggregate type (`ctx.agg`) whose contract
+     * The full type name (`ctx.agg.Command`) of each command class on each aggregate type (`ctx.agg`) whose contract
      * lists it, a mounted or system command left out, the first contract's on a conflict: a node's `CommandIndex`.
      */
-    private val typesBySchema: Map<String, Map<String, String>> = emptyMap(),
+    private val typesByClass: Map<String, Map<String, String>> = emptyMap(),
 ) : CommandTypes {
     override fun nameOf(target: AggregateType, command: Class<*>): String? =
-        typesBySchema["$DEFS_PREFIX${command.name}"]?.get(target.toString())
+        typesByClass[command.name]?.get(target.toString())
 
     override fun aggregatesOf(command: Class<*>): List<AggregateType> =
-        aggregates["$DEFS_PREFIX${command.name}"].orEmpty()
+        aggregates[command.name].orEmpty()
 
     override fun aggregateIdOf(target: AggregateType, command: Any): String? =
-        idProperties["$DEFS_PREFIX${command.javaClass.name}"]?.let {
+        idProperties[command.javaClass.name]?.let {
             BodyAggregateIds.ofCommand(command, it)
         }
 
@@ -68,7 +68,7 @@ internal class ClassPathCommandTypes(
      * admission generates, an `@Unaddressed` command, whose transformer finds its aggregate, and a command of an
      * aggregate whose id is its owner's. False for a class no contract on the class path lists.
      */
-    fun needsAggregateId(command: Class<*>): Boolean = "$DEFS_PREFIX${command.name}" in addressedById
+    fun needsAggregateId(command: Class<*>): Boolean = command.name in addressedById
 
     /**
      * The rejection codes the context of [type] declares, by its Manifest on the class path; null when none
@@ -108,6 +108,7 @@ internal class ClassPathCommandTypes(
         const val CONTRACT: String = "META-INF/wow/contract.json"
 
         private const val DEFS_PREFIX = "#/\$defs/"
+        private const val CLASS_KEYWORD = "x-wow-class"
 
         private val mapper = JsonMapper.builder().build()
 
@@ -125,17 +126,17 @@ internal class ClassPathCommandTypes(
             val errors = LinkedHashMap<String, MutableSet<String>>()
             val idProperties = LinkedHashMap<String, String>()
             val addressedById = LinkedHashSet<String>()
-            val typesBySchema = LinkedHashMap<String, LinkedHashMap<String, String>>()
+            val typesByClass = LinkedHashMap<String, LinkedHashMap<String, String>>()
             (fragments + contracts).distinct().forEach { resource ->
                 val manifest = runCatching {
                     resource.openStream().use { mapper.readValue(it.readBytes(), Map::class.java) }
                 }.getOrNull() ?: return@forEach
-                commandsOf(manifest).forEach { (schema, type) -> aggregates.getOrPut(schema, ::LinkedHashSet) += type }
+                commandsOf(manifest).forEach { (binary, type) -> aggregates.getOrPut(binary, ::LinkedHashSet) += type }
                 errorsOf(manifest).forEach { (context, codes) -> errors.getOrPut(context, ::LinkedHashSet) += codes }
                 idProperties += idPropertiesOf(manifest)
                 addressedById += addressedByIdOf(manifest)
-                typesOf(manifest).forEach { (schema, target, type) ->
-                    typesBySchema.getOrPut(schema, ::LinkedHashMap).putIfAbsent(target, type)
+                typesOf(manifest).forEach { (binary, target, type) ->
+                    typesByClass.getOrPut(binary, ::LinkedHashMap).putIfAbsent(target, type)
                 }
             }
             return ClassPathCommandTypes(
@@ -143,7 +144,7 @@ internal class ClassPathCommandTypes(
                 errors,
                 idProperties,
                 addressedById,
-                typesBySchema,
+                typesByClass,
             )
         }
 
@@ -154,21 +155,31 @@ internal class ClassPathCommandTypes(
                 name to context.objects("errors").mapNotNull { it["code"] as? String }
             }.toMap()
 
-        /** Each command a Manifest's contexts list, by its schema, with the aggregate type that decides it. */
+        /** The JVM binary class name (`x-wow-class`) of a schema reference in [manifest]'s `$defs`, or null. */
+        private fun classNameOf(manifest: Map<*, *>, schema: String?): String? {
+            val key = schema?.takeIf { it.startsWith(DEFS_PREFIX) }?.removePrefix(DEFS_PREFIX) ?: return null
+            val def = (manifest["\$defs"] as? Map<*, *>)?.get(key) as? Map<*, *> ?: return null
+            return def[CLASS_KEYWORD] as? String
+        }
+
+        /** Each command a Manifest's contexts list, by its binary class name (`x-wow-class`), with the aggregate type. */
         internal fun commandsOf(manifest: Map<*, *>): List<Pair<String, AggregateType>> =
             manifest.objects("contexts").flatMap { context ->
                 val contextName = context["name"] as? String ?: return@flatMap emptyList()
                 context.objects("aggregates").flatMap { aggregate ->
                     val aggregateName = aggregate["name"] as? String ?: return@flatMap emptyList()
                     aggregate.objects("commands").filterNot { it["mounted"] == true }.mapNotNull { command ->
-                        (command["schema"] as? String)?.let { it to AggregateType(contextName, aggregateName) }
+                        classNameOf(
+                            manifest,
+                            command["schema"] as? String
+                        )?.let { it to AggregateType(contextName, aggregateName) }
                     }
                 }
             }
 
         /**
-         * Each command a Manifest's aggregates list, a mounted or system one left out: its schema, its aggregate type
-         * (`ctx.agg`) and its full type name (`ctx.agg.Command`).
+         * Each command a Manifest's aggregates list, a mounted or system one left out: its binary class name
+         * (`x-wow-class`), its aggregate type (`ctx.agg`) and its full type name (`ctx.agg.Command`).
          */
         internal fun typesOf(manifest: Map<*, *>): List<Triple<String, String, String>> =
             manifest.objects("contexts").flatMap { context ->
@@ -177,27 +188,30 @@ internal class ClassPathCommandTypes(
                     val target = "$contextName.${aggregate["name"] as? String ?: return@flatMap emptyList()}"
                     aggregate.objects("commands").filterNot { it["mounted"] == true || it["system"] == true }
                         .mapNotNull { command ->
-                            val schema = command["schema"] as? String ?: return@mapNotNull null
+                            val binary = classNameOf(manifest, command["schema"] as? String) ?: return@mapNotNull null
                             val name = command["name"] as? String ?: return@mapNotNull null
-                            Triple(schema, target, "$target.$name")
+                            Triple(binary, target, "$target.$name")
                         }
                 }
             }
 
-        /** The property each command of a Manifest's aggregates names its aggregate in, by its schema. */
+        /** The property each command of a Manifest's aggregates names its aggregate in, by its binary class name. */
         internal fun idPropertiesOf(manifest: Map<*, *>): Map<String, String> =
             manifest.objects("contexts").flatMap { it.objects("aggregates") }.flatMap { it.objects("commands") }
                 .mapNotNull { command ->
-                    val schema = command["schema"] as? String ?: return@mapNotNull null
-                    (command["idProperty"] as? String)?.let { schema to it }
+                    val binary = classNameOf(manifest, command["schema"] as? String) ?: return@mapNotNull null
+                    (command["idProperty"] as? String)?.let { binary to it }
                 }.toMap()
 
-        /** The schemas of a Manifest's commands that list routes, each naming an aggregate id (`{id}`). */
+        /** The binary class names of a Manifest's commands that list routes, each naming an aggregate id (`{id}`). */
         internal fun addressedByIdOf(manifest: Map<*, *>): Set<String> =
             manifest.objects("contexts").flatMap { it.objects("aggregates") }.flatMap { it.objects("commands") }
                 .mapNotNull { command ->
                     val routes = command.objects("routes").mapNotNull { it["path"] as? String }
-                    (command["schema"] as? String)?.takeIf { routes.isNotEmpty() && routes.all { ID in it } }
+                    classNameOf(
+                        manifest,
+                        command["schema"] as? String
+                    )?.takeIf { routes.isNotEmpty() && routes.all { ID in it } }
                 }.toSet()
 
         private const val ID = "{id}"

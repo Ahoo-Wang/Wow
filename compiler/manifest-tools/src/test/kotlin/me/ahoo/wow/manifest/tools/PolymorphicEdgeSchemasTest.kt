@@ -220,7 +220,7 @@ class PolymorphicEdgeSchemasTest {
 
     @Suppress("UNCHECKED_CAST")
     private fun rawProperty(defs: Map<String, Any?>, holder: Class<*>, name: String): Map<String, Any?> {
-        val owner = Polymorphs.resolved(defs, defs.getValue(holder.name) as Map<*, *>)
+        val owner = Polymorphs.resolved(defs, SchemaIntrospectorFixtures.defOf(Manifest(defs = defs), holder))
         return (owner["properties"] as Map<String, Any?>).getValue(name) as Map<String, Any?>
     }
 

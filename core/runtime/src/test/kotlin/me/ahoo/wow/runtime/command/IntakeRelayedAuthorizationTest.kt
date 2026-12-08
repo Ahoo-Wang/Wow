@@ -65,7 +65,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.log.CreationClaim
-import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.wait.Origin
@@ -164,7 +164,7 @@ class IntakeRelayedAuthorizationTest {
 
     /** The store a creation that names no aggregate looks its request up in: each lookup is a step. */
     private val committed = object : CommittedRequests {
-        override suspend fun find(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? {
+        override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? {
             steps += "store"
             return CommittedRequests.NONE.find(type, tenantId, requestId)
         }

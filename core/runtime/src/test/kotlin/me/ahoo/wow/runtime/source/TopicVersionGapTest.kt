@@ -20,8 +20,8 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.ledger.LedgerRequest
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.LoggedEvents
-import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.fastOptions
+import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.subscription.LogSource
 import me.ahoo.wow.runtime.subscription.ParkedRetryOptions
@@ -39,6 +39,7 @@ import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.ledger.ParkedAmendment
 import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.state.StateEventPayload
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.FailureClassifier
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionedSource
@@ -94,7 +95,7 @@ class TopicVersionGapTest : TopicSubscriptionsFixtures() {
     }.offset
 
     private suspend fun checkpoint(id: String): Long? =
-        checkpoints.load(LeaseGroup.topic(SERVICE, ORDER_TOPIC).name, BOARD, partitionOf(id))
+        checkpoints.load(CheckpointGroup.of(topicGroup(SERVICE, ORDER_TOPIC)), BOARD, partitionOf(id))
 
     @Test
     fun `a version the topic did not deliver should park the aggregate there, the records after it held`(): Unit =

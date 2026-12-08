@@ -29,11 +29,18 @@ class PeerContractsTest {
             context,
             listOf(cart),
             defs = mapOf(
-                "sample.CartState" to mapOf("type" to "object", "\$defs" to mapOf("x" to Manifest.refSchema("sample.Item"))),
-                "sample.Item" to mapOf("type" to "object"),
-                "sample.CreateCart" to mapOf("type" to "object"),
-                "sample.Import" to mapOf("type" to "object"),
-                "sample.Unreferenced" to mapOf("type" to "object"),
+                "sample.CartState" to mapOf(
+                    "type" to "object",
+                    CLASS_KEYWORD to "sample.CartState",
+                    "\$defs" to mapOf("x" to Manifest.refSchema("sample.Item")),
+                ),
+                "sample.Item" to mapOf("type" to "object", CLASS_KEYWORD to "sample.Item"),
+                "sample.CreateCart" to mapOf("type" to "object", CLASS_KEYWORD to "sample.CreateCart"),
+                "sample.AddItem" to mapOf("type" to "object", CLASS_KEYWORD to "sample.AddItem"),
+                "sample.CartCreated" to mapOf("type" to "object", CLASS_KEYWORD to "sample.CartCreated"),
+                "sample.ItemAdded" to mapOf("type" to "object", CLASS_KEYWORD to "sample.ItemAdded"),
+                "sample.Import" to mapOf("type" to "object", CLASS_KEYWORD to "sample.Import"),
+                "sample.Unreferenced" to mapOf("type" to "object", CLASS_KEYWORD to "sample.Unreferenced"),
             ),
         )
         val scheduled = SubscriptionManifest(
@@ -95,7 +102,14 @@ class PeerContractsTest {
         scheduled.job.assert().isNull()
         scheduled.start.assert().isNull()
         // The referenced schemas and those they refer to; neither the mounted command's nor an unreferenced one.
-        contract.defs.keys.assert().containsExactly("sample.CartState", "sample.CreateCart", "sample.Item")
+        contract.defs.keys.assert().containsExactly(
+            "sample.AddItem",
+            "sample.CartCreated",
+            "sample.CartState",
+            "sample.CreateCart",
+            "sample.Item",
+            "sample.ItemAdded",
+        )
     }
 
     @Test
@@ -117,7 +131,13 @@ class PeerContractsTest {
         aggregate.state.schema.assert().isEqualTo(Manifest.schemaRef("sample.CartState"))
         // An object of undisclosed structure, and none of the definitions only the state refers to.
         contract.defs["sample.CartState"].assert().isEqualTo(mapOf("type" to "object"))
-        contract.defs.keys.assert().containsExactly("sample.CartState", "sample.CreateCart")
+        contract.defs.keys.assert().containsExactly(
+            "sample.AddItem",
+            "sample.CartCreated",
+            "sample.CartState",
+            "sample.CreateCart",
+            "sample.ItemAdded",
+        )
     }
 
     @Test
@@ -141,7 +161,14 @@ class PeerContractsTest {
         }
         val contract = PeerContracts.contractOf(listOf(stateless))
         contract.defs["sample.CartState"].assert().isEqualTo(mapOf("type" to "object"))
-        contract.defs.keys.assert().containsExactly("sample.CartState", "sample.CreateCart", "sample.Item")
+        contract.defs.keys.assert().containsExactly(
+            "sample.AddItem",
+            "sample.CartCreated",
+            "sample.CartState",
+            "sample.CreateCart",
+            "sample.Item",
+            "sample.ItemAdded",
+        )
     }
 
     @Test
@@ -157,7 +184,12 @@ class PeerContractsTest {
                 )
             ),
         )
-        PeerContracts.contractOf(listOf(stateless)).defs.keys.assert().containsExactly("sample.CreateCart")
+        PeerContracts.contractOf(listOf(stateless)).defs.keys.assert().containsExactly(
+            "sample.AddItem",
+            "sample.CartCreated",
+            "sample.CreateCart",
+            "sample.ItemAdded",
+        )
     }
 
     @Test
@@ -169,7 +201,8 @@ class PeerContractsTest {
 
     @Test
     fun `the classes of a context should be its commands' and events'`() {
-        PeerContracts.classesOf(PeerContracts.contractOf(listOf(fragment())).contexts.single()).assert()
+        val contract = PeerContracts.contractOf(listOf(fragment()))
+        PeerContracts.classesOf(contract.contexts.single(), contract.defs).assert()
             .containsExactly("sample.CreateCart", "sample.AddItem", "sample.CartCreated", "sample.ItemAdded")
     }
 
@@ -212,6 +245,10 @@ class PeerContractsTest {
                         ),
                     ),
                 ),
+                defs = mapOf(
+                    "other.LogState" to mapOf("type" to "object", CLASS_KEYWORD to "other.LogState"),
+                    "other.Write" to mapOf("type" to "object", CLASS_KEYWORD to "other.Write"),
+                ),
             ),
         )
         val assembled = PeerContracts.assemble(":api", listOf(ManifestFragment("shop", contract), sales, foreign)) {
@@ -251,9 +288,11 @@ class PeerContractsTest {
     fun `each state the contract publishes should be viewed as its class's name followed by View`() {
         val defs = mapOf(
             "shop.OrderState" to fields + (CLASS_KEYWORD to "shop.domain.Order"),
-            "shop.CartState" to fields,
-            "shop.Empty" to mapOf("type" to "object"),
-            "shop.Secret" to fields,
+            "shop.CartState" to fields + (CLASS_KEYWORD to "shop.domain.CartState"),
+            "shop.Empty" to mapOf("type" to "object", CLASS_KEYWORD to "shop.domain.Empty"),
+            "shop.Secret" to fields + (CLASS_KEYWORD to "shop.domain.Secret"),
+            "shop.api.orderCreated" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.orderCreated"),
+            "shop.api.cartCreated" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.cartCreated"),
         )
         val context = viewed(
             "order" to "shop.OrderState",
@@ -277,7 +316,12 @@ class PeerContractsTest {
                 },
             )
         }
-        PeerContracts.viewsOf(scattered, mapOf("shop.OrderState" to fields), "shop.contract").assert()
+        val defs = mapOf(
+            "shop.OrderState" to fields + (CLASS_KEYWORD to "shop.OrderState"),
+            "shop.api.orderCreated" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.orderCreated"),
+            "Moved" to mapOf("type" to "object", CLASS_KEYWORD to "Moved"),
+        )
+        PeerContracts.viewsOf(scattered, defs, "shop.contract").assert()
             .isEqualTo(mapOf("order" to "shop.contract.OrderStateView"))
         assertThrows<IllegalStateException> { PeerContracts.contractPackageOf(scattered, emptyMap()) }
             .message.assert().isEqualTo(
@@ -288,16 +332,28 @@ class PeerContractsTest {
 
     @Test
     fun `a state two aggregates share, or two states of one view name, should have no view`() {
-        val shared = viewed("order" to "shop.OrderState", "copy" to "shop.OrderState")
+        val shared = viewed("order" to "shop.order", "copy" to "shop.copy")
         assertThrows<IllegalStateException> {
-            PeerContracts.viewsOf(shared, mapOf("shop.OrderState" to fields), "shop.contract")
+            PeerContracts.viewsOf(
+                shared,
+                mapOf(
+                    "shop.order" to fields + (CLASS_KEYWORD to "shop.OrderState"),
+                    "shop.copy" to fields + (CLASS_KEYWORD to "shop.OrderState"),
+                ),
+                "shop.contract",
+            )
         }
             .message.assert().contains("share the state shop.OrderState")
-        val clash = viewed("order" to "shop.a.OrderState", "other" to "shop.b.OrderState")
+        val clash = viewed("order" to "shop.order", "other" to "shop.other")
         assertThrows<IllegalStateException> {
             PeerContracts.viewsOf(
                 clash,
-                mapOf("shop.a.OrderState" to fields, "shop.b.OrderState" to fields),
+                mapOf(
+                    "shop.order" to fields + (CLASS_KEYWORD to "shop.a.OrderState"),
+                    "shop.other" to fields + (CLASS_KEYWORD to "shop.b.OrderState"),
+                    "shop.api.orderCreated" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.orderCreated"),
+                    "shop.api.otherCreated" to mapOf("type" to "object", CLASS_KEYWORD to "shop.api.otherCreated"),
+                ),
                 "shop.contract"
             )
         }.message.assert().contains("would both be viewed as shop.api.OrderStateView")
@@ -312,7 +368,14 @@ class PeerContractsTest {
             owned::contains
         )!!
         assembled.contexts.map { it.name }.assert().containsExactly("shop")
-        assembled.defs.keys.assert().containsExactly("sample.CartState", "sample.CreateCart", "sample.Item")
+        assembled.defs.keys.assert().containsExactly(
+            "sample.AddItem",
+            "sample.CartCreated",
+            "sample.CartState",
+            "sample.CreateCart",
+            "sample.Item",
+            "sample.ItemAdded",
+        )
         assembled.errors.assert().isEqualTo(Manifests.fragment().errors)
         // A context with none of its classes is another api module's.
         PeerContracts.assemble(":other-api", listOf(contract("shop", "shop"))) { false }.assert().isNull()
@@ -405,5 +468,21 @@ class PeerContractsTest {
             .assert().containsExactly("context stock is declared by the contracts inventory-api and warehouse-api")
         PeerContracts.RESOURCE.assert().isEqualTo("META-INF/wow/contract.json")
         PeerContracts.STATE_VIEWS_RESOURCE.assert().isEqualTo("META-INF/wow/state-views.txt")
+    }
+
+    @Test
+    fun `stateViews should fail naming a state schema that carries no x-wow-class`() {
+        val noClass = ContextManifest(
+            "shop",
+            aggregates = listOf(
+                AggregateManifest("cart", state = StateManifest(Manifest.schemaRef("shop.cart"))),
+            ),
+        )
+        val defs = mapOf(
+            "shop.cart" to mapOf("type" to "object", "properties" to mapOf("id" to mapOf("type" to "string"))),
+        )
+        assertThrows<IllegalStateException> {
+            PeerContracts.viewsOf(noClass, defs, "sample")
+        }.message.assert().contains("shop.cart", CLASS_KEYWORD)
     }
 }

@@ -49,6 +49,7 @@ import me.ahoo.wow.runtime.subscription.RunEntry
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionOptions
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.spi.json.WowJson
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
@@ -565,7 +566,7 @@ class SinkSubscriptionTest {
         val reader = SharedStateReader(NAME, listOf(model), kernel, codec, views)
         val subscription = SinkSubscription(NAME, type, Paced(MAX_BATCH, 1.seconds), reader, masks = null).subscription
         fun runtime(timeout: Duration) = SubscriptionRuntime(
-            "shop",
+            testGroup("shop"),
             InMemoryEventLog(1),
             InMemoryCheckpointStore(),
             InMemoryFailureLedger(),
@@ -577,8 +578,8 @@ class SinkSubscriptionTest {
         refused.message.assert().contains("handler timeout of 1.5s")
         refused.message.assert().contains("wow.subscription.retry.timeout")
         // Half the timeout, and no timeout at all, take it.
-        runtime(2.seconds).group.assert().isEqualTo("shop")
-        runtime(Duration.INFINITE).group.assert().isEqualTo("shop")
+        runtime(2.seconds).group.assert().isEqualTo(testGroup("shop"))
+        runtime(Duration.INFINITE).group.assert().isEqualTo(testGroup("shop"))
     }
 
     @Test

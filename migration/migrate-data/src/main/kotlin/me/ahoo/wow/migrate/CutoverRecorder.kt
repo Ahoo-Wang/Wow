@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.ahoo.wow.spi.log.LogPosition
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.ImportCutover
 import java.util.concurrent.ConcurrentHashMap
@@ -69,7 +70,7 @@ internal class CutoverRecorder(
                 val checkpoints = moved.map { (partition, sequence) ->
                     Checkpoint.of(ImportCutover.SUBSCRIPTION, partition, sequence)
                 }
-                store().saveAll(ImportCutover.groupOf(context), checkpoints)
+                store().saveAll(CheckpointGroup.of(ImportCutover.groupOf(context)), checkpoints)
                 saved.putAll(moved)
             }
         }

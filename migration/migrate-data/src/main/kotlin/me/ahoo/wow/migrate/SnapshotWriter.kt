@@ -107,8 +107,7 @@ internal data class SnapshotProgress(
  *   change between two runs is not covered, by the walk as by the catch-up, as [SnapshotStore.save] never writes again
  *   a version the store holds. A snapshot is a cache of the log ([SnapshotStore]): one an
  *   append in flight leaves behind (MongoDB's head may count a sequence above one still landing) only makes
- *   the host replay that instance's log after it. A completed walk without heads (an earlier version's) is walked
- *   again.
+ *   the host replay that instance's log after it.
  * - **Every failure reported, and written first next time.** An instance whose state does not rebuild, an event its
  *   model does not read or an instance missing from the log, which 9.x wrote after the import and the tail brings in,
  *   is [report]ed with the reason, and the walk goes on. A walk that met any completes all the same, keeping its heads,
@@ -154,10 +153,9 @@ internal class SnapshotWriter(
             storeOf(aggregatePlan.target.context),
         )
         val saved = checkpoints.load().snapshotsOf(aggregate)?.takeUnless { options.restart }
-        val heads = saved?.heads
-        if (saved?.completed == true && heads != null && saved.failedInstances != null) {
+        if (saved?.completed == true && saved.failedInstances != null) {
             // A catch-up records where it stands once, at its end: it stops there.
-            return catchUp(target, saved, heads).also(progress).also { caught ->
+            return catchUp(target, saved, saved.heads).also(progress).also { caught ->
                 stopIfAsked(running) { "$aggregate's snapshots caught up and recorded: ${caughtUpNext(caught)}" }
             }
         }
@@ -195,26 +193,17 @@ internal class SnapshotWriter(
 
     /**
      * Where a walk of [aggregate] starts from [saved], its checkpoint: where a walk stopped half-way stands; the heads of
-     * a completed walk that failed too many instances to record them, which is walked again; none for a new walk, or
-     * one in place of a completed walk an earlier version recorded without heads.
+     * a completed walk that failed too many instances to record them, which is walked again; none for a new walk.
      */
     private fun walkFrom(aggregate: NineXAggregate, saved: SnapshotCheckpoint?): SnapshotCheckpoint? {
         if (saved?.completed != true) {
             return saved
         }
-        val heads = saved.heads
-        if (heads == null) {
-            report(
-                "$aggregate: its snapshots were written by an earlier version, which recorded no position of the " +
-                    "V10 log to catch up from, so every instance is walked again.",
-            )
-            return null
-        }
         report(
             "$aggregate: the last walk could not write the snapshots of more than $MAX_FAILED instances, too many " +
                 "to record, so every instance is walked again; the catch-up then starts where that walk started.",
         )
-        return SnapshotCheckpoint(heads = heads)
+        return SnapshotCheckpoint(heads = saved.heads)
     }
 
     /**

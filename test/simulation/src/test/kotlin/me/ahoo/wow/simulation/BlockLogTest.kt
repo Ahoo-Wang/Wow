@@ -154,6 +154,14 @@ class BlockLogTest {
     }
 
     @Test
+    fun `a log that keys a request within a partition passes the cases of a request voided in two partitions`() {
+        // As MongoDB keys a request: each partition's void holds that partition's appends alone.
+        val spec = spec(Rules.NODE_CLAIMS)
+        spec.`voids of one request in two partitions each refuse the append that meets them`()
+        spec.`a request committed in one partition and voided in another is its stream to the type's lookup`()
+    }
+
+    @Test
     fun `a tail resumes after an entry's sequence where sequences are left unused`() =
         spec(Rules.CORRECT).`tail resumes after a position with the same entries`()
 

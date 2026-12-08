@@ -20,6 +20,7 @@ import me.ahoo.wow.kernel.Dependencies
 import me.ahoo.wow.kernel.MissingDependencyException
 import me.ahoo.wow.kernel.ModelProvider
 import me.ahoo.wow.manifest.AggregateManifest
+import me.ahoo.wow.manifest.CLASS_KEYWORD
 import me.ahoo.wow.manifest.CommandManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.ContractException
@@ -157,7 +158,7 @@ class ManifestLoaderTest {
             "bank",
             bank.copyWith(
                 contexts = bank.contexts.map { it.copyWith(subscriptions = listOf(saga)) },
-                defs = bank.defs + sent.values.associate { it.name to mapOf("type" to "object") },
+                defs = bank.defs + sent.values.associate { it.name to mapOf("type" to "object", CLASS_KEYWORD to it.name) },
             ),
         )
         val manifest = ManifestLoader(classLoader(BankModels::class.java)).load(ServiceInfo(NODE_SERVICE, "1.0.0"))
@@ -408,14 +409,21 @@ class ManifestLoaderTest {
                     aggregates = listOf(
                         AggregateManifest(
                             "invoice",
-                            state = StateManifest(Manifest.schemaRef("billing.InvoiceState")),
+                            state = StateManifest(Manifest.schemaRef("billing.invoice")),
                             commands = classes.map {
-                                CommandManifest(it.substringAfterLast('.'), schema = Manifest.schemaRef(it))
+                                val simple = it.substringAfterLast('.')
+                                CommandManifest(simple, schema = Manifest.schemaRef("billing.invoice.$simple"))
                             },
                         ),
                     ),
                 ),
             ),
+            defs = buildMap {
+                put("billing.invoice", mapOf("type" to "object", CLASS_KEYWORD to "billing.InvoiceState"))
+                classes.forEach {
+                    put("billing.invoice.${it.substringAfterLast('.')}", mapOf("type" to "object", CLASS_KEYWORD to it))
+                }
+            },
         )
         write("META-INF/wow/contract.json", mapper.writeValueAsBytes(ManifestTree.write(peer)))
     }
@@ -461,7 +469,7 @@ class ManifestLoaderTest {
             "bank",
             bank.copyWith(
                 contexts = bank.contexts.map { it.copyWith(subscriptions = listOf(peerHandler)) },
-                defs = bank.defs + ("billing.Charged" to mapOf("type" to "object")),
+                defs = bank.defs + ("billing.Charged" to mapOf("type" to "object", CLASS_KEYWORD to "billing.Charged")),
             ),
         )
         val classLoader = classLoader(BankModels::class.java)

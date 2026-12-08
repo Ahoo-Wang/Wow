@@ -96,7 +96,7 @@ private fun logViews(
                     partition,
                     watermark,
                     runs = true,
-                    head = sample.heads[runtime.group to partition],
+                    head = sample.heads[runtime.group.display to partition],
                     paused = paused[key],
                     throttled = throttled[key],
                 )
@@ -104,9 +104,9 @@ private fun logViews(
         }
         SubscriptionView(
             id,
-            runtime.group,
+            runtime.group.display,
             SubscriptionView.Source.LOG,
-            sample.parked[ParkedSubscription(runtime.group, name)],
+            sample.parked[ParkedSubscription(runtime.group.display, name)],
             views,
         )
     }
@@ -117,9 +117,9 @@ private fun topicViews(runtime: SubscriptionRuntime, sample: NodeSample): List<S
     runtime.subscriptionIds.map { id ->
         SubscriptionView(
             id,
-            runtime.group,
+            runtime.group.display,
             SubscriptionView.Source.TOPIC,
-            sample.parked[ParkedSubscription(runtime.group, id.name)],
+            sample.parked[ParkedSubscription(runtime.group.display, id.name)],
             topicPartitions(runtime, id.name),
         )
     }

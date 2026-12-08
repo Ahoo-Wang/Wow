@@ -32,6 +32,7 @@ import me.ahoo.wow.runtime.schedule.PartitionJobs
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import java.time.Clock
@@ -180,9 +181,9 @@ class PartitionJobsOwnershipTest {
     private fun TestScope.jobs(): PartitionJobs = checkNotNull(
         PartitionJobs.of(
             NODE,
-            GROUP.context,
+            GROUP.name,
             listOf(sweep),
-            listOf(ScheduleJobModel.model(GROUP.context, listOf(sweep))),
+            listOf(ScheduleJobModel.model(GROUP.name, listOf(sweep))),
             ServiceNodeOptions(),
             PARTITIONS,
             GlobalIdGenerator.UUID_V7,

@@ -39,6 +39,7 @@ import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.admission.CommittedRequests
 import me.ahoo.wow.runtime.admission.CreationIds
 import me.ahoo.wow.runtime.admission.admissionOf
+import me.ahoo.wow.runtime.committed
 import me.ahoo.wow.runtime.wait.LocalSignalSender
 import me.ahoo.wow.runtime.wait.SubscriptionDirectory
 import me.ahoo.wow.runtime.wait.WaitCoordinator
@@ -106,10 +107,31 @@ class DerivedCommandsTest {
                 )
             val add = Command("c-new", "c-new", CART.unassigned(TENANT), AddItems(listOf("apple")))
             creating.execute(listOf(add), TENANT, null).executed.assert().containsExactly("c-new")
-            log.findByRequestId(CART, TENANT, "c-new")!!.ref.id.assert().isEqualTo("cart-n1")
+            log.findByRequestId(CART, TENANT, "c-new").committed()!!.ref.id.assert().isEqualTo("cart-n1")
             // Handling the commit again derives the same request: it finds the cart it created and draws no id.
             creating.execute(listOf(add), TENANT, null).executed.assert().containsExactly("c-new")
             drawn.assert().isEqualTo(1)
+        }
+
+    @Test
+    fun `a derived creation whose request was voided is rejected to the saga with COMMAND_REQUEST_VOIDED`(): Unit =
+        runBlocking {
+            var drawn = 0
+            val ids = IdGenerators(aggregates = AggregateIdGenerator { "cart-n${++drawn}" })
+            val creating =
+                DerivedCommands(
+                    listOf(cart),
+                    coordinator,
+                    admission = admissionOf(CreationIds(ids, CommittedRequests.of(log)))
+                )
+            log.voidRequest(CART.ref(TENANT, "cart-voided"), "c-voided")
+            val add = Command("c-voided", "c-voided", CART.unassigned(TENANT), AddItems(listOf("apple")))
+
+            val outcome = creating.execute(listOf(add), TENANT, null)
+
+            outcome.rejected.single().rejection.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+            outcome.committed.assert().isEmpty()
+            drawn.assert().isEqualTo(0)
         }
 
     @Test

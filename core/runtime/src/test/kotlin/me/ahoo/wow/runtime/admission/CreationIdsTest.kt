@@ -24,6 +24,7 @@ import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.spi.id.AggregateIdGenerator
@@ -32,6 +33,7 @@ import me.ahoo.wow.spi.log.CreationClaim
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
 
@@ -76,24 +78,24 @@ class CreationIdsTest {
     @Test
     fun `a request that committed keeps its id within its scope, any other draws a new one`(): Unit = runBlocking {
         committed("r-1", "o-1", Scope("alice", "s-1"))
-        creations.idOf(type, "t", "r-1", Scope("alice", "s-1")).assert().isEqualTo("o-1")
-        creations.idOf(type, "t", "r-1").assert().isEqualTo("o-1")
+        checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice", "s-1"))).assert().isEqualTo("o-1")
+        checkNotNull(creations.idOf(type, "t", "r-1")).assert().isEqualTo("o-1")
         drawn.assert().isEqualTo(0)
-        creations.idOf(type, "t", "r-1", Scope("bob", "s-1")).assert().isEqualTo("order-n1")
-        creations.idOf(type, "t", "r-1", Scope("alice", "s-2")).assert().isEqualTo("order-n2")
+        checkNotNull(creations.idOf(type, "t", "r-1", Scope("bob", "s-1"))).assert().isEqualTo("order-n1")
+        checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice", "s-2"))).assert().isEqualTo("order-n2")
         // An aggregate of its tenant checks the space alone (decision D189).
-        creations.idOf(type, "t", "r-1", Scope("bob", "s-1"), Ownership.TENANT).assert().isEqualTo("o-1")
-        creations.idOf(type, "t", "r-2").assert().isEqualTo("order-n3")
-        creations.idOf(type, "other", "r-1").assert().isEqualTo("order-n4")
+        checkNotNull(creations.idOf(type, "t", "r-1", Scope("bob", "s-1"), Ownership.TENANT)).assert().isEqualTo("o-1")
+        checkNotNull(creations.idOf(type, "t", "r-2")).assert().isEqualTo("order-n3")
+        checkNotNull(creations.idOf(type, "other", "r-1")).assert().isEqualTo("order-n4")
     }
 
     @Test
     fun `a command that names its aggregate is kept, one that names none is given its id`(): Unit = runBlocking {
         val named = Command("c-1", "r-1", type.ref("t", "o-9"), Open())
-        creations.assign(model, named).assert().isSameAs(named)
+        checkNotNull(creations.assign(model, named)).assert().isSameAs(named)
         val unnamed = Command("c-2", "r-2", type.unassigned("t"), Open())
         unnamed.ref.isAssigned.assert().isFalse()
-        val assigned = creations.assign(model, unnamed)
+        val assigned = checkNotNull(creations.assign(model, unnamed))
         assigned.ref.assert().isEqualTo(type.ref("t", "order-n1"))
         assigned.copyWith(ref = unnamed.ref).assert().isEqualTo(unnamed)
         runCatching { creations.assign(model, Command("c-3", "r-3", type.unassigned("t"), Touch())) }
@@ -113,14 +115,34 @@ class CreationIdsTest {
                 evolve<Opened> { }
             }
             val unnamed = Command("c-1", "r-1", basket.type.unassigned("t"), Touch(), scope = Scope("alice", "s-1"))
-            creations.assign(basket, unnamed).ref.assert().isEqualTo(basket.type.ref("t", "alice"))
+            checkNotNull(creations.assign(basket, unnamed)).ref.assert().isEqualTo(basket.type.ref("t", "alice"))
             val opening = Command("c-2", "r-2", basket.type.unassigned("t"), Open(), scope = Scope(ownerId = "bob"))
-            creations.assign(basket, opening).ref.assert().isEqualTo(basket.type.ref("t", "bob"))
+            checkNotNull(creations.assign(basket, opening)).ref.assert().isEqualTo(basket.type.ref("t", "bob"))
             drawn.assert().isEqualTo(0)
             val named = Command("c-3", "r-3", basket.type.ref("t", "carol"), Touch(), scope = Scope(ownerId = "alice"))
-            creations.assign(basket, named).assert().isSameAs(named)
+            checkNotNull(creations.assign(basket, named)).assert().isSameAs(named)
             runCatching { creations.assign(basket, Command("c-4", "r-4", basket.type.unassigned("t"), Touch())) }
                 .exceptionOrNull()!!.message.assert().contains("has no owner to take it from")
+        }
+
+    @Test
+    fun `a voided request takes no id, nothing drawn or claimed, and is refused with COMMAND_REQUEST_VOIDED`(): Unit =
+        runBlocking {
+            val claims = Claims()
+            claims.log.voidRequest(type.ref("t", "o-1"), "r-1")
+            val creations = drawing(claims)
+
+            creations.idOf(type, "t", "r-1", Scope("alice", "s-1")).assert().isNull()
+            creations.assign(
+                model,
+                Command("c-1", "r-1", type.ref("t", AggregateRef.UNASSIGNED), Open())
+            ).assert().isNull()
+
+            drawn.assert().isEqualTo(0)
+            claims.held.assert().isEmpty()
+            val refusal = CreationIds.voided("r-1")
+            refusal.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+            refusal.message.assert().contains("r-1").contains("new request id")
         }
 
     /** The ids of [committed], drawn as `<type>-n<count>`. */
@@ -128,11 +150,11 @@ class CreationIdsTest {
         CreationIds(IdGenerators(aggregates = AggregateIdGenerator { "${it.name}-n${++drawn}" }), committed)
 
     /** A log of four partitions that claims, as MongoDB's: the request's first claim holds. */
-    private inner class Claims(private val log: InMemoryEventLog = InMemoryEventLog(partitions = PARTITIONS)) :
+    private inner class Claims(val log: InMemoryEventLog = InMemoryEventLog(partitions = PARTITIONS)) :
         CommittedRequests {
         val held = ConcurrentHashMap<String, CreationClaim>()
 
-        override suspend fun find(type: AggregateType, tenantId: String, requestId: String): EventStreamRecord? =
+        override suspend fun find(type: AggregateType, tenantId: String, requestId: String): RequestLookup? =
             log.findByRequestId(type, tenantId, requestId)
 
         override suspend fun claim(
@@ -152,15 +174,15 @@ class CreationIdsTest {
         runBlocking {
             val claims = Claims()
             val creations = drawing(claims)
-            creations.idOf(type, "t", "r-1", Scope("alice", "s-1")).assert().isEqualTo("order-n1")
+            checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice", "s-1"))).assert().isEqualTo("order-n1")
             // A retry while the first attempt is still deciding: nothing committed yet, the claim holds.
-            creations.idOf(type, "t", "r-1", Scope("alice", "s-1")).assert().isEqualTo("order-n1")
-            creations.idOf(type, "t", "r-1", Scope("alice")).assert().isEqualTo("order-n1")
+            checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice", "s-1"))).assert().isEqualTo("order-n1")
+            checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice"))).assert().isEqualTo("order-n1")
             drawn.assert().isEqualTo(3)
             claims.held.values.single().assert().isEqualTo(CreationClaim.of("order-n1", Scope("alice", "s-1")))
             // Another request, tenant or type claims apart.
-            creations.idOf(type, "t", "r-2", Scope("alice", "s-1")).assert().isEqualTo("order-n4")
-            creations.idOf(type, "other", "r-1", Scope("alice", "s-1")).assert().isEqualTo("order-n5")
+            checkNotNull(creations.idOf(type, "t", "r-2", Scope("alice", "s-1"))).assert().isEqualTo("order-n4")
+            checkNotNull(creations.idOf(type, "other", "r-1", Scope("alice", "s-1"))).assert().isEqualTo("order-n5")
         }
 
     @Test
@@ -168,12 +190,14 @@ class CreationIdsTest {
         runBlocking {
             val claims = Claims()
             val creations = drawing(claims)
-            val claimed = creations.idOf(type, "t", "r-1", Scope("alice", "s-1"))
-            val stranger = creations.idOf(type, "t", "r-1", Scope("bob", "s-1"))
+            val claimed = checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice", "s-1")))
+            val stranger = checkNotNull(creations.idOf(type, "t", "r-1", Scope("bob", "s-1")))
             stranger.assert().isNotEqualTo(claimed)
             claims.partitionOf(type.ref("t", stranger)).assert().isEqualTo(claims.partitionOf(type.ref("t", claimed)))
             // An aggregate of its tenant checks the space alone (decision D189): the claim answers it.
-            creations.idOf(type, "t", "r-1", Scope("bob", "s-1"), Ownership.TENANT).assert().isEqualTo(claimed)
+            checkNotNull(
+                creations.idOf(type, "t", "r-1", Scope("bob", "s-1"), Ownership.TENANT)
+            ).assert().isEqualTo(claimed)
         }
 
     @Test
@@ -195,7 +219,7 @@ class CreationIdsTest {
                 ),
                 null,
             )
-            val stranger = creations.idOf(type, "t", "r-1", Scope("bob", "s-1"))
+            val stranger = checkNotNull(creations.idOf(type, "t", "r-1", Scope("bob", "s-1")))
             stranger.assert().isNotEqualTo("o-1")
             claims.partitionOf(type.ref("t", stranger)).assert().isEqualTo(claims.partitionOf(type.ref("t", "o-1")))
             claims.held.assert().isEmpty()
@@ -212,7 +236,7 @@ class CreationIdsTest {
                 IdGenerators(aggregates = AggregateIdGenerator { if (drawn++ == 0) "order-0" else elsewhere }),
                 claims,
             )
-            creations.idOf(type, "t", "r-1", Scope("alice")).assert().isEqualTo("order-0")
+            checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice"))).assert().isEqualTo("order-0")
             assertThrownBy<IllegalStateException> { runBlocking { creations.idOf(type, "t", "r-1", Scope("bob")) } }
                 .hasMessageContaining("gave no id in partition")
         }
@@ -223,11 +247,11 @@ class CreationIdsTest {
             val claims = Claims()
             val creations = CreationIds(IdGenerators.DEFAULT, claims)
             val partition = Partitioner.partitionOfRequest(type, "t", "r-1", PARTITIONS)
-            val attempts = (1..8).map { creations.idOf(type, "t", "r-1", Scope("alice", "s-1")) }
+            val attempts = (1..8).map { checkNotNull(creations.idOf(type, "t", "r-1", Scope("alice", "s-1"))) }
             attempts.toSet().assert().hasSize(8)
             attempts.forEach { claims.partitionOf(type.ref("t", it)).assert().isEqualTo(partition) }
             // A caller of another scope is aimed there too: the request key meets it, as besides gives it.
-            val stranger = creations.idOf(type, "t", "r-1", Scope("bob"))
+            val stranger = checkNotNull(creations.idOf(type, "t", "r-1", Scope("bob")))
             claims.partitionOf(type.ref("t", stranger)).assert().isEqualTo(partition)
             claims.held.assert().isEmpty()
         }
@@ -238,7 +262,7 @@ class CreationIdsTest {
             val log = InMemoryEventLog(partitions = PARTITIONS)
             val creations = CreationIds(IdGenerators.DEFAULT, Claims(log))
             committedIn(log, "o-1", Scope("alice", "s-1"))
-            val stranger = creations.idOf(type, "t", "r-1", Scope("bob", "s-1"))
+            val stranger = checkNotNull(creations.idOf(type, "t", "r-1", Scope("bob", "s-1")))
             stranger.assert().isNotEqualTo("o-1")
             Partitioner.partitionOf(type.ref("t", stranger), PARTITIONS).assert()
                 .isEqualTo(Partitioner.partitionOf(type.ref("t", "o-1"), PARTITIONS))

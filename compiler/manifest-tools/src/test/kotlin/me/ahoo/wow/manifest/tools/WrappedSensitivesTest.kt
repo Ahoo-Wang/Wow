@@ -101,7 +101,7 @@ class WrappedSensitivesTest {
 
     @Suppress("UNCHECKED_CAST")
     private fun propertiesOf(defs: Map<String, Any?>, type: String): Map<String, Map<String, Any?>> =
-        (defs[type] as Map<String, Any?>)["properties"] as Map<String, Map<String, Any?>>
+        SchemaIntrospectorFixtures.defOf(Manifest(defs = defs), type)["properties"] as Map<String, Map<String, Any?>>
 
     private fun propertiesOf(type: Class<*>): Map<String, Map<String, Any?>> =
         propertiesOf(complete(stateFragment(type)).defs, type.name)

@@ -38,6 +38,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.ObservedEvent.MaintenanceSkipped.Work
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -83,7 +84,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
 
     private fun walkingOf(log: EventLog, read: Boolean = true) = AccessWalking(
         "office",
-        "service/office",
+        LeaseGroup.of("service", "office"),
         "n-1",
         listOf(if (read) model else reader),
         Kernel(log),
@@ -208,7 +209,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         runBlocking { walkingOf(log).retry(AggregateType("office", "other").ref("tenant", "a")) }.assert().isFalse()
         val plain = AccessWalking(
             "office",
-            "service/office",
+            LeaseGroup.of("service", "office"),
             "n-1",
             listOf(model),
             Kernel(log),
@@ -226,7 +227,7 @@ class AccessWalkSkipsTest : AccessWalkingFixtures() {
         unstamped(log, listOf("b"), "finance", POISON)
         val walking = AccessWalking(
             "office",
-            "service/office",
+            LeaseGroup.of("service", "office"),
             "n-1",
             listOf(reader),
             Kernel(log),
