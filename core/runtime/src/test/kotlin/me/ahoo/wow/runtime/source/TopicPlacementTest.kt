@@ -143,7 +143,7 @@ class TopicPlacementTest : TopicSubscriptionsFixtures() {
             eventually { ledger.parked(BOARD_ID, order(unplaced)) != null }
             ledger.parked(BOARD_ID, order(unplaced))!!.reason.assert().isEqualTo(
                 "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; " +
-                    "caused by ${UnplacedRecordException::class.java.name}",
+                    "caused by me.ahoo.wow.runtime.source.UnplacedRecordException",
             )
             handled.versionsOf(unplaced).assert().isEmpty()
         }
