@@ -315,6 +315,12 @@ class BaselinesTest {
     fun `Baseline read decodes Long line values and exposes file and reason on UnreadableBaselineException`(
         @TempDir directory: File,
     ) {
+        Baseline(BASELINE, 10).generatorRevision.assert().isEqualTo(SchemaIntrospector.REVISION)
+        Baseline.of(BASELINE.copyWith(service = null), null).let { nameless ->
+            nameless.manifest.service.assert().isNull()
+            nameless.line.assert().isNull()
+            nameless.generatorRevision.assert().isEqualTo(SchemaIntrospector.REVISION)
+        }
         assertThrows<IllegalArgumentException> { Baseline.of(BASELINE, 10, generatorRevision = 0) }
         val file = File(directory, "baseline.json")
         file.writeText("""{"format":1,"line":2147483648,"generatorRevision":1,"contexts":[]}""")
