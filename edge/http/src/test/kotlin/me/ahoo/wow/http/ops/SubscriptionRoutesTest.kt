@@ -46,7 +46,9 @@ import me.ahoo.wow.runtime.subscription.ThrottledPartition
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.springframework.test.web.reactive.server.WebTestClient
@@ -62,12 +64,12 @@ class SubscriptionRoutesTest {
     private var down = false
 
     private val store = object : CheckpointStore by checkpoints {
-        override suspend fun list(group: String): List<Checkpoint> {
+        override suspend fun list(group: CheckpointGroup): List<Checkpoint> {
             if (down) throw StorageUnavailableException("The checkpoints are unavailable.")
             return checkpoints.list(group)
         }
 
-        override suspend fun list(group: String, subscription: String): List<Checkpoint> {
+        override suspend fun list(group: CheckpointGroup, subscription: String): List<Checkpoint> {
             if (down) throw StorageUnavailableException("The checkpoints are unavailable.")
             return checkpoints.list(group, subscription)
         }
@@ -109,8 +111,8 @@ class SubscriptionRoutesTest {
     @Test
     fun `an operator reads each subscription where it stands`(): Unit =
         runBlocking {
-            checkpoints.save(GROUP, "wow.snapshot", 1, 3)
-            checkpoints.save(GROUP, "Old.onAdded", 0, 5)
+            checkpoints.save(CheckpointGroup.of(LEASE_GROUP), "wow.snapshot", 1, 3)
+            checkpoints.save(CheckpointGroup.of(LEASE_GROUP), "Old.onAdded", 0, 5)
 
             val answer = read()
 
@@ -216,6 +218,7 @@ class SubscriptionRoutesTest {
     private fun json(value: Any): String = HttpJson.mapper.writeValueAsString(value)
 
     private companion object {
-        const val GROUP = "shop-service/shop"
+        val LEASE_GROUP = LeaseGroup.of("shop-service", "shop")
+        val GROUP = LEASE_GROUP.display
     }
 }

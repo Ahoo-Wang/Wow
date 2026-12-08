@@ -35,7 +35,6 @@ import me.ahoo.wow.runtime.binding.SHOP_SERVICE
 import me.ahoo.wow.runtime.binding.cartModel
 import me.ahoo.wow.runtime.binding.orderModel
 import me.ahoo.wow.runtime.binding.shopManifest
-import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.LoopbackClusterChannel
 import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.cluster.fastOptions
@@ -53,6 +52,8 @@ import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.runtime.wait.WaitDeadlines
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import org.junit.jupiter.api.Test
@@ -220,7 +221,7 @@ class BoundedLockHandOverTest {
         }
         val group = LeaseGroup(SHOP_SERVICE, SHOP)
         val runtime = SubscriptionRuntime(
-            group.name,
+            CheckpointGroup.of(group),
             InMemoryEventLog(partitions = 1),
             InMemoryCheckpointStore(),
             InMemoryFailureLedger(),

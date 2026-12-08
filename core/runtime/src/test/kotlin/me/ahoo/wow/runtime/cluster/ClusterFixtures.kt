@@ -61,8 +61,10 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.ExecutionLease
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.snapshot.SnapshotStore
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import java.time.Clock
@@ -246,7 +248,7 @@ class TestCluster(
     fun partitionOf(id: String): Int = Partitioner.partitionOf(TestNode.ref(id), partitions)
 
     /** The lease holders of each partition, from the store. */
-    suspend fun owners(): Map<Int, String> = leases.owners(group.name).associate { it.partition to it.owner }
+    suspend fun owners(): Map<Int, String> = leases.owners(group.leaseKey).associate { it.partition to it.owner }
 
     /**
      * Waits until every running node holds exactly its HRW share among the running nodes, and has read the routes
@@ -414,12 +416,12 @@ class EventCheckpoints(
     private val events: MutableList<String>,
     private val delegate: CheckpointStore = me.ahoo.wow.kernel.memory.InMemoryCheckpointStore(),
 ) : CheckpointStore by delegate {
-    override suspend fun save(group: String, subscription: String, partition: Int, position: Long) {
+    override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
         delegate.save(group, subscription, partition, position)
         events += "checkpoint $partition $position"
     }
 
-    override suspend fun saveAll(group: String, checkpoints: List<me.ahoo.wow.spi.subscription.Checkpoint>) {
+    override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<me.ahoo.wow.spi.subscription.Checkpoint>) {
         checkpoints.forEach { save(group, it.subscription, it.partition, it.position) }
     }
 }

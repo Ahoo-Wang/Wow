@@ -33,7 +33,7 @@ class SubscriptionOrderingTest {
     private val handled = Handled()
 
     private fun runtime(vararg subscriptions: Subscription) =
-        SubscriptionRuntime("group", log, checkpoints, ledger, subscriptions.toList(), testOptions())
+        SubscriptionRuntime(testGroup("group"), log, checkpoints, ledger, subscriptions.toList(), testOptions())
 
     @Test
     fun `one aggregate's entries are handled one at a time and in version order`(): Unit = runBlocking {

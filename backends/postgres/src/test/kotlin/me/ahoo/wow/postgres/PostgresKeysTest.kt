@@ -64,8 +64,10 @@ class PostgresKeysTest {
         columnsOf(PostgresReservationTables("shop", "order").ddl).assert()
             .containsExactly(setOf("tenant_id", "namespace", "key"))
         columnsOf(PostgresFailureLedgerTables("wow_failure_ledger").ddls).assert().hasSize(1)
-        columnsOf(listOf(PostgresCheckpointStore.DDL)).assert()
-            .containsExactly(setOf("lease_group", "subscription", "partition"))
+        columnsOf(PostgresCheckpointStore.DDL).assert().containsExactly(
+            setOf("service", "lease_group", "incarnation", "subscription", "partition"),
+            setOf("service", "lease_group", "incarnation"),
+        )
         columnsOf(PostgresLeaseStore.DDL).assert()
             .containsExactly(setOf("lease_group", "partition"), setOf("service", "node"))
     }
@@ -84,7 +86,7 @@ class PostgresKeysTest {
             "timers" to PostgresTimerTables("shop").aggregate("order").ddl(),
             "reservations" to PostgresReservationTables("shop", "order").ddl,
             "failure ledger" to PostgresFailureLedgerTables("wow_failure_ledger").ddls,
-            "checkpoints" to listOf(PostgresCheckpointStore.DDL),
+            "checkpoints and incarnations" to PostgresCheckpointStore.DDL,
             "leases and members" to PostgresLeaseStore.DDL,
         )
         stores.mapValues { (_, ddl) -> columnsOf(ddl) }.assert().isEqualTo(
@@ -114,7 +116,10 @@ class PostgresKeysTest {
                         "aggregate_id",
                     ),
                 ),
-                "checkpoints" to listOf(setOf("lease_group", "subscription", "partition")),
+                "checkpoints and incarnations" to listOf(
+                    setOf("service", "lease_group", "incarnation", "subscription", "partition"),
+                    setOf("service", "lease_group", "incarnation"),
+                ),
                 "leases and members" to listOf(setOf("lease_group", "partition"), setOf("service", "node")),
             ),
         )

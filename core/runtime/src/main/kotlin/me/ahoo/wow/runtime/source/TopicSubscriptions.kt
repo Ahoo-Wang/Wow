@@ -33,9 +33,9 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.kernel.FailureClassification
 import me.ahoo.wow.runtime.cluster.ClusterOptions
-import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.PartitionOwnership
 import me.ahoo.wow.runtime.cluster.ServiceMembership
+import me.ahoo.wow.runtime.cluster.topicGroup
 import me.ahoo.wow.runtime.health.NodeFatals
 import me.ahoo.wow.runtime.health.launchLoop
 import me.ahoo.wow.runtime.subscription.EntrySource
@@ -55,7 +55,9 @@ import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.transport.PartitionedSource
 import java.time.Clock
@@ -69,10 +71,11 @@ import kotlin.time.Duration
  * in the ledger), with no Kafka consumer group:
  *
  * - **Assignment**: the topic's partitions are leased in the lease group `(service, "topic:<topic>")`
- *   ([LeaseGroup.topic]) and spread over the service's nodes by HRW, by the same [PartitionOwnership] as a context's
+ *   ([topicGroup]) and spread over the service's nodes by HRW, by the same [PartitionOwnership] as a context's
  *   log; the node reads the partitions it holds, each assigned to its consumer by hand.
- * - **Offsets**: each subscription's checkpoint per partition is in [checkpoints], under the lease group's name: the
- *   offset to read next, saved once every record before it is done with. Nothing is committed to Kafka.
+ * - **Offsets**: each subscription's checkpoint per partition is in [checkpoints], in the lease group under the
+ *   topic's incarnation ([TopicIncarnations.groupOf]): the offset to read next, saved once every record before it is
+ *   done with. Nothing is committed to Kafka.
  * - **One reader per (node, topic)**: one [SubscriptionRuntime] reads each held partition once and fans its records
  *   out to every subscription of the topic.
  * - **Parking**: an aggregate parked by one of them is recorded in [ledger] with the offset of its record; retrying it
@@ -188,10 +191,10 @@ class TopicSubscriptions internal constructor(
     )
 
     /** The lease group of the topic's partitions: `(service, "topic:<topic>")`. */
-    val group: LeaseGroup = LeaseGroup.topic(service, topic)
+    val group: LeaseGroup = topicGroup(service, topic)
 
     /** The topic's incarnations: each one's checkpoint group, and the guard of its reads. */
-    private val incarnations = TopicIncarnations(topic, group.name, checkpoints)
+    private val incarnations = TopicIncarnations(topic, group, checkpoints, clock = clock)
 
     val subscriptions: List<Subscription> = subscriptions.toList()
 
@@ -244,11 +247,11 @@ class TopicSubscriptions internal constructor(
     val runtime: SubscriptionRuntime? get() = running?.runtime
 
     /**
-     * The group its subscriptions run in now, as their checkpoints, parked entries, notices, metrics and views name it:
-     * the group of the incarnation its runtime reads ([TopicIncarnations.groupOf]), which a join of another
-     * incarnation changes; the lease group's name until it reads one.
+     * The group its subscriptions run in now, as their parked entries, notices, metrics and views print it
+     * ([CheckpointGroup.display]): the checkpoint group of the incarnation its runtime reads
+     * ([TopicIncarnations.groupOf]), which a join of another incarnation changes; the lease group's until it reads one.
      */
-    internal val runtimeGroup: String get() = runtime?.group ?: group.name
+    internal val runtimeGroup: String get() = runtime?.group?.display ?: group.display
 
     /** The partitions of the topic its subscriptions have paused on a systemic failure here. */
     override fun paused(): List<PausedPartition> = runtime?.paused().orEmpty()
@@ -268,7 +271,7 @@ class TopicSubscriptions internal constructor(
     suspend fun start(): Unit = lifecycle.withLock {
         check(scope == null) { "The subscriptions of $topic on $node are already started." }
         check(!steppedOut) { "$node stepped out of the group of $topic after a fatal error." }
-        val root = CoroutineScope(context + SupervisorJob() + fatals.contextOf(Component.OWNERSHIP, group.name))
+        val root = CoroutineScope(context + SupervisorJob() + fatals.contextOf(Component.OWNERSHIP, group.display))
         scope = root
         started = CompletableDeferred()
         joinFailures = 0
@@ -312,7 +315,11 @@ class TopicSubscriptions internal constructor(
         if (warnEarlier) {
             tellEarlier(incarnation, left)
         }
-        val run = retryForever(options.readRetry, { "join $group over $partitions partitions" }, ::joinFailed) {
+        val run = retryForever(
+            options.readRetry,
+            { "join ${group.display} over $partitions partitions" },
+            ::joinFailed
+        ) {
             joinOver(partitions, incarnation)
         }
         running = run
@@ -359,7 +366,7 @@ class TopicSubscriptions internal constructor(
             leases,
             cluster,
             runtime,
-            context + fatals.contextOf(Component.OWNERSHIP, group.name),
+            context + fatals.contextOf(Component.OWNERSHIP, group.display),
             membership = membership,
             observer = observer,
         )

@@ -30,6 +30,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.timer.TimerRunner
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -82,7 +83,7 @@ class GroupFenceTest {
             gate.open.assert().isFalse()
             runCurrent()
             gate.lost.assert().isTrue()
-            coVerify(exactly = 1) { membership.stuck(GROUP.name, true) }
+            coVerify(exactly = 1) { membership.stuck(GROUP.leaseKey, true) }
             // Checked again while still stuck: fenced once.
             fence.check(backgroundScope)
             events.filterIsInstance<ObservedEvent.OwnershipFenced>().assert().hasSize(1)
@@ -91,10 +92,10 @@ class GroupFenceTest {
             delay(5.seconds)
             fence.check(backgroundScope)
             fence.fenced.assert().isFalse()
-            coVerify(exactly = 1) { membership.stuck(GROUP.name, false) }
+            coVerify(exactly = 1) { membership.stuck(GROUP.leaseKey, false) }
             events.assert().containsExactly(
-                ObservedEvent.OwnershipFenced(GROUP.name, 61_000),
-                ObservedEvent.OwnershipRecovered(GROUP.name, 5_000),
+                ObservedEvent.OwnershipFenced(GROUP.display, 61_000),
+                ObservedEvent.OwnershipRecovered(GROUP.display, 5_000),
             )
             woken.assert().isEqualTo(1)
         }

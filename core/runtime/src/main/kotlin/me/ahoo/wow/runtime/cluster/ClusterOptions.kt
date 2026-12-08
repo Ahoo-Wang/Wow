@@ -15,48 +15,26 @@ package me.ahoo.wow.runtime.cluster
 
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The lease group of one bounded context in one service: the nodes of [service] share the partitions
- * of [context]'s log, and command routing and every subscription of the context share their owners. A service that
- * hosts several contexts has one group, with its own partitions and leases, per context.
- *
- * The partitions of another context's published topic that the service's subscriptions read are leased the same way,
- * in the group [topic] names, `(service, "topic:<name>")`.
+ * The lease group of the partitions of [topic] that [service]'s subscriptions read, `topic:<topic>` within the
+ * service. A bounded context's own group is `LeaseGroup.of(service, context)`: the nodes of the service share the
+ * partitions of the context's log, and command routing and every subscription of the context share their owners.
  */
 @InternalWowApi
-class LeaseGroup @InternalWowApi constructor(val service: String, val context: String) {
-    init {
-        require(service.isNotBlank()) { "A lease group names its service." }
-        require(context.isNotBlank()) { "A lease group names its context." }
-    }
+fun topicGroup(service: String, topic: String): LeaseGroup = LeaseGroup.of(service, "topic:$topic")
 
-    /** The group as the lease store keys it: `service/context`. */
-    val name: String get() = "$service/$context"
-
-    override fun toString(): String = name
-
-    override fun equals(other: Any?): Boolean =
-        this === other || other is LeaseGroup && valueFields() == other.valueFields()
-
-    override fun hashCode(): Int = valueFields().hashCode()
-
-    private fun valueFields(): List<Any?> = listOf(service, context)
-
-    @InternalWowApi
-    companion object {
-        /** A LeaseGroup of the given fields; parameters added later come last, with a default. */
-        @JvmStatic
-        fun of(service: String, context: String): LeaseGroup = LeaseGroup(service, context)
-
-        /** The lease group of the partitions of [topic] that [service]'s subscriptions read. */
-        @JvmStatic
-        fun topic(service: String, topic: String): LeaseGroup = LeaseGroup(service, "topic:$topic")
-    }
-}
+/**
+ * The key the lease store keeps this group's leases and memberships under, `<service>/<name>`: the one place it is
+ * built. Pull request 2 of #8544 replaces it with the service and the name as columns of their own, as the checkpoints
+ * keep them.
+ */
+@InternalWowApi
+val LeaseGroup.leaseKey: String get() = "$service/$name"
 
 /**
  * The tuning of partition ownership and the cluster channel on one node.

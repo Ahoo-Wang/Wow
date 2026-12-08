@@ -15,32 +15,49 @@ package me.ahoo.wow.spi.subscription
 
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.test.asserts.assertThrownBy
 import org.junit.jupiter.api.Test
 
 /** The defaults a backend gets when it overrides only what a [CheckpointStore] must have. */
 class CheckpointStoreTest {
     /** A store of the required methods alone, its checkpoints in a list. */
     private val store = object : CheckpointStore {
-        val saved = mutableListOf<Pair<String, Checkpoint>>()
+        val saved = mutableListOf<Pair<CheckpointGroup, Checkpoint>>()
 
-        override suspend fun load(group: String, subscription: String, partition: Int): Long? = saved
+        override suspend fun load(group: CheckpointGroup, subscription: String, partition: Int): Long? = saved
             .lastOrNull { (of, it) -> of == group && it.subscription == subscription && it.partition == partition }
             ?.second?.position
 
-        override suspend fun list(group: String): List<Checkpoint> = saved.filter { it.first == group }.map { it.second }
+        override suspend fun list(group: CheckpointGroup): List<Checkpoint> =
+            saved.filter { it.first == group }.map { it.second }
 
-        override suspend fun save(group: String, subscription: String, partition: Int, position: Long) {
+        override suspend fun save(group: CheckpointGroup, subscription: String, partition: Int, position: Long) {
             saved += group to Checkpoint.of(subscription, partition, position)
         }
+
+        override suspend fun recordIncarnation(group: LeaseGroup, incarnation: String, at: Long) = Unit
+
+        override suspend fun incarnations(group: LeaseGroup): List<RecordedIncarnation> = emptyList()
     }
+
+    private val g = CheckpointGroup.of(LeaseGroup.of("svc", "g"))
 
     @Test
     fun `a subscription's checkpoints default to the group's list, filtered to it`(): Unit = runBlocking {
         val saved = listOf(Checkpoint.of("saga", 0, 3), Checkpoint.of("saga", 1, 5), Checkpoint.of("other", 0, 7))
-        store.saveAll("g", saved)
-        store.save("h", "saga", 0, 9)
-        store.list("g", "saga").assert()
+        store.saveAll(g, saved)
+        store.save(CheckpointGroup.of(LeaseGroup.of("svc", "h")), "saga", 0, 9)
+        store.list(g, "saga").assert()
             .containsExactlyInAnyOrder(Checkpoint.of("saga", 0, 3), Checkpoint.of("saga", 1, 5))
-        store.list("g", "none").assert().isEmpty()
+        store.list(g, "none").assert().isEmpty()
+    }
+
+    @Test
+    fun `a group prints its parts for logs, a tool's own group its name alone, an incarnation after a hash`() {
+        LeaseGroup.of("svc", "topic:t").display.assert().isEqualTo("svc/topic:t")
+        LeaseGroup.of("", "wow.migrate/shop").display.assert().isEqualTo("wow.migrate/shop")
+        CheckpointGroup.of(LeaseGroup.of("svc", "topic:t")).display.assert().isEqualTo("svc/topic:t")
+        CheckpointGroup.of(LeaseGroup.of("svc", "topic:t"), "id-1").display.assert().isEqualTo("svc/topic:t#id-1")
+        assertThrownBy<IllegalArgumentException> { LeaseGroup.of("svc", " ") }
     }
 }

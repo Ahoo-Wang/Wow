@@ -25,6 +25,7 @@ import me.ahoo.wow.spi.access.AccessWalk
 import me.ahoo.wow.spi.access.AccessWalks
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
 
@@ -125,7 +126,7 @@ class AccessWalkCreationTest : AccessWalkingFixtures() {
             val first = walking(log, leases)
             val second = AccessWalking(
                 "office",
-                "service/office",
+                LeaseGroup.of("service", "office"),
                 "n-2",
                 listOf(model),
                 Kernel(log),

@@ -43,6 +43,7 @@ import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.log.Append
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -692,7 +693,7 @@ class WaitHandedResultsTest {
             }
             val snapshots = Subscription("wow.snapshot", SubscriptionFilter("shop"), kind = FunctionKind.SYSTEM) { }
             val runtime = SubscriptionRuntime(
-                "shop",
+                testGroup("shop"),
                 slowAppend,
                 InMemoryCheckpointStore(),
                 InMemoryFailureLedger(),

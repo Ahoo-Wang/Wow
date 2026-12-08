@@ -41,6 +41,7 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent.Fatal.Component
 import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.ImportCutover
 import me.ahoo.wow.spi.subscription.SubscriptionId
@@ -72,7 +73,7 @@ import kotlin.coroutines.CoroutineContext
  */
 @InternalWowApi
 class SubscriptionRuntime internal constructor(
-    val group: String,
+    val group: CheckpointGroup,
     private val source: EntrySource,
     private val checkpoints: CheckpointStore,
     internal val ledger: FailureLedger,
@@ -97,7 +98,7 @@ class SubscriptionRuntime internal constructor(
      * over as imported ([SubscribedEntry.imported]). Null for a runtime that reads a topic; a context that was never
      * migrated has no row in it, so none of its entries is.
      */
-    private val cutover: String? = null,
+    private val cutover: CheckpointGroup? = null,
     /**
      * The node's permits of partitions reading behind their head ([SubscriptionOptions.maxCatchUps]), which every
      * runtime of the node shares; null for no bound.
@@ -113,7 +114,7 @@ class SubscriptionRuntime internal constructor(
 ) : SubscriptionDirectory, SubscriptionPauses {
     /** The runtime of a context's own [log]; the internal constructor takes any source, a topic's among them. */
     constructor(
-        group: String,
+        group: CheckpointGroup,
         log: EventLog,
         checkpoints: CheckpointStore,
         ledger: FailureLedger,
@@ -125,7 +126,7 @@ class SubscriptionRuntime internal constructor(
         notifier: ParkedNotifier = ParkedNotifier.NONE,
         observer: Observer = Observer.NONE,
         classification: FailureClassification = RuntimeFailures.DEFAULT,
-        cutover: String? = null,
+        cutover: CheckpointGroup? = null,
         catchUps: Semaphore? = null,
         fatals: NodeFatals = NodeFatals.NONE,
     ) : this(
@@ -147,14 +148,14 @@ class SubscriptionRuntime internal constructor(
     )
 
     private val lifecycle = Mutex()
-    private val retries = ParkedRetries(group, ledger, options.parked, clock, notifier)
+    private val retries = ParkedRetries(group.display, ledger, options.parked, clock, notifier)
     private val subscriptions = LinkedHashMap<String, Subscription>()
 
     /** The registered subscriptions by name, read by waits from any thread. */
     private val directory = ConcurrentHashMap<String, Subscription>()
 
     /** The checkpoints the group's subscriptions left behind under a name it no longer has. */
-    private val orphanCheckpoints = GroupOrphans(group, ledger, directory)
+    private val orphanCheckpoints = GroupOrphans(group.display, ledger, directory)
 
     /** Where each subscription starts in a partition, and the partition's cut-over. */
     private val workerStarts = WorkerStarts(group, source, checkpoints, options, cutover, earlierReaders)
@@ -169,19 +170,18 @@ class SubscriptionRuntime internal constructor(
     private val progressOf = SubscriptionProgress(group, source, checkpoints, ledger, directory) { running?.workers }
 
     /** The partitions whose oldest attempt has run its stalled-after: read on demand, logged from the parked scan. */
-    private val stalls = StalledPartitions(group, options)
+    private val stalls = StalledPartitions(group.display, options)
 
     /** Whether the first start told of the checkpoints no subscription of the group has. */
     private var orphansTold = false
 
     init {
-        require(group.isNotBlank()) { "A subscription group needs a name." }
         subscriptions.forEach(::register)
     }
 
     private fun register(subscription: Subscription) {
         require(subscriptions.putIfAbsent(subscription.name, subscription) == null) {
-            "Subscription ${subscription.name} is already registered in group $group."
+            "Subscription ${subscription.name} is already registered in group ${group.display}."
         }
         // A retry budget that does not add up fails the assembly, not the first partition the node acquires.
         val retry = options.retryOf(subscription)
@@ -204,10 +204,10 @@ class SubscriptionRuntime internal constructor(
 
     /** Starts reading [partitions], each subscription from its checkpoint; more can be started later. */
     suspend fun start(partitions: Set<Int> = emptySet()): Unit = lifecycle.withLock {
-        check(running == null) { "Subscription group $group is already running." }
+        check(running == null) { "Subscription group ${group.display} is already running." }
         partitions.forEach(::requirePartition)
         val root = SupervisorJob()
-        val scope = CoroutineScope(context + root + fatals.contextOf(Component.SUBSCRIPTION, group))
+        val scope = CoroutineScope(context + root + fatals.contextOf(Component.SUBSCRIPTION, group.display))
         val run = Running(root, scope, ParkedAtStart(source, ledger, scope))
         var started = false
         try {
@@ -259,7 +259,9 @@ class SubscriptionRuntime internal constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            logger.warn(failure) { "Failed to scan the parked entries of group $group; retrying on the next scan." }
+            logger.warn(failure) {
+                "Failed to scan the parked entries of group ${group.display}; retrying on the next scan."
+            }
         }
     }
 
@@ -287,7 +289,7 @@ class SubscriptionRuntime internal constructor(
         try {
             val starts = workerStarts.startsIn(run.parked, run.joined, named, partition)
             lifecycle.withLock {
-                val current = checkNotNull(running) { "Subscription group $group is not running." }
+                val current = checkNotNull(running) { "Subscription group ${group.display} is not running." }
                 if (current.partitions.containsKey(partition)) {
                     return@withLock
                 }
@@ -314,7 +316,7 @@ class SubscriptionRuntime internal constructor(
     private suspend fun claim(partition: Int, begun: CompletableDeferred<Unit>): Pair<Running, List<Subscription>>? {
         while (true) {
             val stopping = lifecycle.withLock {
-                val current = checkNotNull(running) { "Subscription group $group is not running." }
+                val current = checkNotNull(running) { "Subscription group ${group.display} is not running." }
                 current.stopping[partition] ?: when {
                     current.partitions.containsKey(partition) -> return null
                     current.starting.putIfAbsent(partition, begun) != null -> null
@@ -454,7 +456,7 @@ class SubscriptionRuntime internal constructor(
         }
         workers.filter { it.running.value > 0 }.forEach {
             logger.warn {
-                "Subscription ${it.subscription.name} of group $group stopped partition ${it.partition} with " +
+                "Subscription ${it.subscription.name} of group ${group.display} stopped partition ${it.partition} with " +
                     "${it.running.value} handlings still running after ${options.stopTimeout}: they are abandoned, " +
                     "and the next owner handles their entries again from the checkpoint."
             }
@@ -485,7 +487,7 @@ class SubscriptionRuntime internal constructor(
      * does not run its partition here (now): its owner skips it on a request, never resolved behind the owner's back.
      */
     suspend fun skip(subscription: String, ref: AggregateRef, failedAt: Long? = null): Boolean {
-        requireNotNull(subscriptions[subscription]) { "No subscription $subscription in group $group." }
+        requireNotNull(subscriptions[subscription]) { "No subscription $subscription in group ${group.display}." }
         val place = placeOf(subscription, ref) as? Place.Run ?: return false
         return place.worker.skip(ref, failedAt)
     }
@@ -571,7 +573,7 @@ class SubscriptionRuntime internal constructor(
         val partition = part.partition
         val subscription = start.subscription
         return SubscriptionWorker(
-            group = group,
+            group = group.display,
             subscription = subscription,
             partition = partition,
             source = source,

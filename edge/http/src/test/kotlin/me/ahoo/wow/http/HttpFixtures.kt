@@ -83,6 +83,7 @@ import me.ahoo.wow.runtime.state.KernelStateReads
 import me.ahoo.wow.runtime.state.ReplayGate
 import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.wait.HeldDeadlines
 import me.ahoo.wow.runtime.wait.LocalSignalSender
 import me.ahoo.wow.runtime.wait.SignalSender
@@ -442,7 +443,8 @@ class HttpNode(
         }
     }
     private val subscriptionRuntime = subscriptions.takeIf { it.isNotEmpty() }?.let {
-        SubscriptionRuntime(CONTEXT, log, InMemoryCheckpointStore(), InMemoryFailureLedger(), it, signals = signals)
+        val group = testGroup(CONTEXT)
+        SubscriptionRuntime(group, log, InMemoryCheckpointStore(), InMemoryFailureLedger(), it, signals = signals)
     }
     private val coordinator = WaitCoordinator(
         Executor(kernel, limit = inFlight),

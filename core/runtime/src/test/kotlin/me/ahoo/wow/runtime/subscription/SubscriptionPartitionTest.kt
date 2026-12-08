@@ -30,7 +30,7 @@ class SubscriptionPartitionTest {
 
     /** Checkpoints are saved only by a stop, so each save shows one. */
     private val runtime = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         log,
         checkpoints,
         InMemoryFailureLedger(),

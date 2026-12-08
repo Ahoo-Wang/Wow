@@ -21,6 +21,7 @@ import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.LoggedEvents
 import me.ahoo.wow.runtime.clockOf
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -121,7 +122,7 @@ class ReleasedLeaseRenewalTest {
 
             gate.lost.assert().isFalse()
             assertNothingLost()
-            inner.owners(GROUP.name).assert().isEmpty()
+            inner.owners(GROUP.leaseKey).assert().isEmpty()
         }
 
     @Test
@@ -133,7 +134,7 @@ class ReleasedLeaseRenewalTest {
             runs.acquire(0, null)
 
             assertNothingLost()
-            inner.owners(GROUP.name).assert().isEmpty()
+            inner.owners(GROUP.leaseKey).assert().isEmpty()
         }
 
     /**
@@ -148,19 +149,19 @@ class ReleasedLeaseRenewalTest {
         woken.assert().isEqualTo(0)
         gates.assert().isEmpty()
         renewals.renew()
-        inner.owners(GROUP.name).single().let {
+        inner.owners(GROUP.leaseKey).single().let {
             it.owner.assert().isEqualTo(NODE)
             it.expiresAt.assert().isEqualTo(expiry)
         }
         now = expiry
-        inner.acquire(GROUP.name, 0, OTHER, options.leaseTtl).assert().isNotNull()
+        inner.acquire(GROUP.leaseKey, 0, OTHER, options.leaseTtl).assert().isNotNull()
     }
 
     @Test
     fun `a hand-off whose release fails leaves its lease to expire, its gate gone, unrenewed and unreported`():
         Unit = runBlocking {
         runs.acquire(0, null)
-        val expiry = inner.owners(GROUP.name).single().expiresAt
+        val expiry = inner.owners(GROUP.leaseKey).single().expiresAt
         releaseFails = true
         roundWhileReleased(0)
 
@@ -177,7 +178,7 @@ class ReleasedLeaseRenewalTest {
         // Its expiry is the acquisition's, read in the round while the release is under way.
         var expiry = 0L
         afterRelease = {
-            expiry = inner.owners(GROUP.name).single().expiresAt
+            expiry = inner.owners(GROUP.leaseKey).single().expiresAt
             gates.containsKey(0).assert().isTrue()
             renewals.renew()
         }
@@ -192,8 +193,8 @@ class ReleasedLeaseRenewalTest {
         runBlocking {
             val draining = runs { partition ->
                 // The lease expires and another node takes the partition while this one drains it.
-                now = inner.owners(GROUP.name).single().expiresAt
-                inner.acquire(GROUP.name, partition, OTHER, options.leaseTtl).assert().isNotNull()
+                now = inner.owners(GROUP.leaseKey).single().expiresAt
+                inner.acquire(GROUP.leaseKey, partition, OTHER, options.leaseTtl).assert().isNotNull()
                 renewals.renew()
             }
             draining.acquire(0, null)
@@ -206,7 +207,7 @@ class ReleasedLeaseRenewalTest {
             woken.assert().isEqualTo(1)
             warnings.messages.single { "lost the lease" in it }.assert().contains("partition 0")
             // Its release took nothing from the node that holds the partition now.
-            inner.owners(GROUP.name).single().owner.assert().isEqualTo(OTHER)
+            inner.owners(GROUP.leaseKey).single().owner.assert().isEqualTo(OTHER)
             gates.assert().isEmpty()
         }
 

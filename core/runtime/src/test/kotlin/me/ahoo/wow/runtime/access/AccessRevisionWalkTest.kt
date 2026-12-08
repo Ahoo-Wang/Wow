@@ -23,6 +23,7 @@ import me.ahoo.wow.kernel.Kernel
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 
 /**
@@ -48,7 +49,7 @@ class AccessRevisionWalkTest : AccessWalkingFixtures() {
         snapshots: AccessSnapshots = AccessSnapshots.NONE,
     ) = AccessWalking(
         "office",
-        "service/office",
+        LeaseGroup.of("service", "office"),
         node,
         listOf(model),
         Kernel(log),

@@ -30,6 +30,7 @@ import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.runtime.clockOf
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import me.ahoo.wow.spi.subscription.Member
 import org.junit.jupiter.api.Test
@@ -80,7 +81,7 @@ class AccessWalkMembershipTest : AccessWalkingFixtures() {
     /** A node of [model] on the test's virtual time, as its lease store is. */
     private fun TestScope.node(log: InMemoryEventLog, model: AggregateModel<*>, node: String, leases: LeaseStore) =
         AccessWalking(
-            "office", "service/office", node, listOf(model), Kernel(log), { log }, leases, defaults,
+            "office", LeaseGroup.of("service", "office"), node, listOf(model), Kernel(log), { log }, leases, defaults,
             time = testScheduler.timeSource,
         )
 

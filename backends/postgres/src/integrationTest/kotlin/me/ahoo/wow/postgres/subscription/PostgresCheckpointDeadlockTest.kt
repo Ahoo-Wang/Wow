@@ -23,6 +23,8 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.postgres.PostgresFixture
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.tck.containers.WowContainers
 import org.junit.jupiter.api.Test
 import java.sql.Connection
@@ -148,7 +150,7 @@ class PostgresCheckpointDeadlockTest {
     }
 
     private companion object {
-        const val GROUP = "cross"
+        val GROUP = CheckpointGroup.of(LeaseGroup.of("svc", "cross"))
         const val SUBSCRIPTIONS = 10
         const val PARTITIONS = 64
 

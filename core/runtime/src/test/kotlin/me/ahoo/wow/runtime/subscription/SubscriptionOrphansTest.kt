@@ -24,6 +24,7 @@ import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
@@ -37,14 +38,14 @@ class SubscriptionOrphansTest {
     @Test
     fun `a start warns once of the checkpoints and parked entries under names the group no longer has`(): Unit =
         runBlocking {
-            checkpoints.save(GROUP, "Cart.onAdded", 0, 4)
-            checkpoints.save(GROUP, "Old.onAdded", 1, 9)
-            checkpoints.save(GROUP, "Old.onAdded", 0, 5)
-            checkpoints.save(GROUP, "Gone.onAdded", 0, 2)
-            checkpoints.save(GROUP, "wow.snapshot.rebuild", 0, 7)
+            checkpoints.save(CheckpointGroup.of(GROUP), "Cart.onAdded", 0, 4)
+            checkpoints.save(CheckpointGroup.of(GROUP), "Old.onAdded", 1, 9)
+            checkpoints.save(CheckpointGroup.of(GROUP), "Old.onAdded", 0, 5)
+            checkpoints.save(CheckpointGroup.of(GROUP), "Gone.onAdded", 0, 2)
+            checkpoints.save(CheckpointGroup.of(GROUP), "wow.snapshot.rebuild", 0, 7)
             ledger.park(ParkedAggregate(SubscriptionId("shop", "Old.onAdded"), cart("x1"), 0, 1, "failed", 0))
             val runtime = SubscriptionRuntime(
-                GROUP,
+                CheckpointGroup.of(GROUP),
                 log,
                 checkpoints,
                 ledger,
@@ -58,7 +59,7 @@ class SubscriptionOrphansTest {
                 runtime.stop()
             }
             warnings.single().assert().contains(
-                "Subscription group $GROUP has checkpoints of subscriptions it no longer has: " +
+                "Subscription group ${GROUP.display} has checkpoints of subscriptions it no longer has: " +
                     "Gone.onAdded (partition 0 at 2; 0 parked); " +
                     "Old.onAdded (partition 0 at 5, partition 1 at 9; 1 parked).",
                 "pin its @Name to the old one",
@@ -69,14 +70,14 @@ class SubscriptionOrphansTest {
     fun `a sink's other generation is an orphan with its parked entries, and no other name of Wow's is`(): Unit =
         runBlocking {
             // The Elasticsearch sink raised to 2: its generation 1 left behind.
-            checkpoints.save(GROUP, "wow.elasticsearch-sink@2.account", 0, 4)
-            checkpoints.save(GROUP, "wow.elasticsearch-sink.account", 0, 3)
+            checkpoints.save(CheckpointGroup.of(GROUP), "wow.elasticsearch-sink@2.account", 0, 4)
+            checkpoints.save(CheckpointGroup.of(GROUP), "wow.elasticsearch-sink.account", 0, 3)
             // The ClickHouse sink lowered back to 1: the generation 3 it ran left behind.
-            checkpoints.save(GROUP, "wow.clickhouse-sink.account", 1, 2)
-            checkpoints.save(GROUP, "wow.clickhouse-sink@3.account", 1, 6)
+            checkpoints.save(CheckpointGroup.of(GROUP), "wow.clickhouse-sink.account", 1, 2)
+            checkpoints.save(CheckpointGroup.of(GROUP), "wow.clickhouse-sink@3.account", 1, 6)
             // Wow's names of no sink this group runs.
-            checkpoints.save(GROUP, "wow.transport-sink.account", 0, 8)
-            checkpoints.save(GROUP, "wow.snapshot.rebuild", 0, 9)
+            checkpoints.save(CheckpointGroup.of(GROUP), "wow.transport-sink.account", 0, 8)
+            checkpoints.save(CheckpointGroup.of(GROUP), "wow.snapshot.rebuild", 0, 9)
             ledger.park(
                 ParkedAggregate(
                     SubscriptionId("shop", "wow.elasticsearch-sink.account"),
@@ -88,7 +89,7 @@ class SubscriptionOrphansTest {
                 ),
             )
             val runtime = SubscriptionRuntime(
-                GROUP,
+                CheckpointGroup.of(GROUP),
                 log,
                 checkpoints,
                 ledger,
@@ -100,13 +101,13 @@ class SubscriptionOrphansTest {
             )
             runtime.orphans(runtime.saved(), maxParked = 10).assert().containsExactly(
                 OrphanCheckpoints(
-                    GROUP,
+                    GROUP.display,
                     "wow.clickhouse-sink@3.account",
                     listOf(Checkpoint.of("wow.clickhouse-sink@3.account", 1, 6)),
                     0,
                 ),
                 OrphanCheckpoints(
-                    GROUP,
+                    GROUP.display,
                     "wow.elasticsearch-sink.account",
                     listOf(Checkpoint.of("wow.elasticsearch-sink.account", 0, 3)),
                     1,
@@ -125,13 +126,13 @@ class SubscriptionOrphansTest {
     fun `a snapshot backfill's other generation is an orphan while the table's generation runs, and no other`(): Unit =
         runBlocking {
             // The table renewed at 2: the backfill of generation 1 left behind.
-            checkpoints.save(GROUP, "wow.snapshot#account", 0, 3)
+            checkpoints.save(CheckpointGroup.of(GROUP), "wow.snapshot#account", 0, 3)
             // Another store's table whose generation 3 a lowered key left behind, its generation 1 running.
-            checkpoints.save(GROUP, "wow.snapshot:search#account@3", 1, 5)
+            checkpoints.save(CheckpointGroup.of(GROUP), "wow.snapshot:search#account@3", 1, 5)
             // The backfill of a table this group fills no more.
-            checkpoints.save(GROUP, "wow.snapshot#order", 0, 7)
+            checkpoints.save(CheckpointGroup.of(GROUP), "wow.snapshot#order", 0, 7)
             val runtime = SubscriptionRuntime(
-                GROUP,
+                CheckpointGroup.of(GROUP),
                 log,
                 checkpoints,
                 ledger,
@@ -153,9 +154,9 @@ class SubscriptionOrphansTest {
 
     @Test
     fun `a group whose checkpoints are all its subscriptions' warns of nothing`(): Unit = runBlocking {
-        checkpoints.save(GROUP, "Cart.onAdded", 0, 4)
+        checkpoints.save(CheckpointGroup.of(GROUP), "Cart.onAdded", 0, 4)
         val runtime = SubscriptionRuntime(
-            GROUP,
+            CheckpointGroup.of(GROUP),
             log,
             checkpoints,
             ledger,
@@ -171,13 +172,13 @@ class SubscriptionOrphansTest {
     @Test
     fun `the orphans hold their positions and parked entries up to a limit, and a runtime sharing its group's checkpoints tells none`(): Unit =
         runBlocking {
-            checkpoints.save(GROUP, "Cart.onAdded", 0, 4)
-            checkpoints.save(GROUP, "Old.onAdded", 1, 9)
+            checkpoints.save(CheckpointGroup.of(GROUP), "Cart.onAdded", 0, 4)
+            checkpoints.save(CheckpointGroup.of(GROUP), "Old.onAdded", 1, 9)
             repeat(
                 3
             ) { ledger.park(ParkedAggregate(SubscriptionId("shop", "Old.onAdded"), cart("x$it"), 0, 1, "failed", 0)) }
             val runtime = SubscriptionRuntime(
-                GROUP,
+                CheckpointGroup.of(GROUP),
                 log,
                 checkpoints,
                 ledger,
@@ -185,11 +186,11 @@ class SubscriptionOrphansTest {
                 testOptions(),
             )
             runtime.orphans(runtime.saved(), maxParked = 2).assert().containsExactly(
-                OrphanCheckpoints(GROUP, "Old.onAdded", listOf(Checkpoint.of("Old.onAdded", 1, 9)), 2),
+                OrphanCheckpoints(GROUP.display, "Old.onAdded", listOf(Checkpoint.of("Old.onAdded", 1, 9)), 2),
             )
             // A context's intake runs in its default log group's name, whose runtime tells the group's orphans.
             val intake = SubscriptionRuntime(
-                GROUP,
+                CheckpointGroup.of(GROUP),
                 LogSource(log),
                 checkpoints,
                 ledger,
@@ -222,6 +223,6 @@ class SubscriptionOrphansTest {
     }
 
     private companion object {
-        const val GROUP = "shop-group"
+        val GROUP = testLeaseGroup("shop-group")
     }
 }

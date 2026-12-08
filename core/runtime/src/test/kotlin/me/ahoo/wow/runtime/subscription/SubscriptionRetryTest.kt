@@ -62,7 +62,7 @@ class SubscriptionRetryTest {
             maxAttempts = 3
         )
     ) =
-        SubscriptionRuntime("group", log, checkpoints, ledger, subscriptions, options, Clock.systemUTC())
+        SubscriptionRuntime(testGroup("group"), log, checkpoints, ledger, subscriptions, options, Clock.systemUTC())
 
     @Test
     fun `a slow handler times out and parks after its own budget while another keeps the global one`(): Unit =
@@ -186,7 +186,7 @@ class SubscriptionRetryTest {
             // An aggregate of the same partition, in a lane of its own.
             val other = (1..100).map { "y$it" }.first { Partitioner.partitionOf(cart(it), 2) == partition }
             val runtime = SubscriptionRuntime(
-                "group",
+                testGroup("group"),
                 log,
                 checkpoints,
                 ledger,
@@ -216,7 +216,7 @@ class SubscriptionRetryTest {
             )
             fatals.count.assert().isEqualTo(1)
             // The partition's next owner handles the entry again, from the checkpoint.
-            checkpoints.load("group", "fatal", partition)!!.assert().isLessThan(first)
+            checkpoints.load(testGroup("group"), "fatal", partition)!!.assert().isLessThan(first)
         }
 
     @Test
@@ -233,7 +233,7 @@ class SubscriptionRetryTest {
             handled.record(entry)
         }
         val runtime = SubscriptionRuntime(
-            "group",
+            testGroup("group"),
             log,
             checkpoints,
             ledger,
@@ -272,7 +272,7 @@ class SubscriptionRetryTest {
             }
             // A group of its own, so the subscription reads the log from its start.
             val runtime = SubscriptionRuntime(
-                "group-$fatal",
+                testGroup("group-$fatal"),
                 failing,
                 checkpoints,
                 ledger,
@@ -294,7 +294,7 @@ class SubscriptionRetryTest {
 
     private suspend fun reachedEnd(subscription: String): Boolean = setOf(0, 1).all { partition ->
         val end = appender.ends[partition] ?: 0L
-        end == 0L || checkpoints.load("group", subscription, partition) == end
+        end == 0L || checkpoints.load(testGroup("group"), subscription, partition) == end
     }
 
     @Test

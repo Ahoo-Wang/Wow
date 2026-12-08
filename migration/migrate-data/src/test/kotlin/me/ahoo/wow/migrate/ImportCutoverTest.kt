@@ -18,6 +18,7 @@ import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.migrate.example.NineXExample
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.ImportCutover
 import org.junit.jupiter.api.Test
 
@@ -125,7 +126,9 @@ internal class ImportCutoverTest : EventStreamImporterFixtures() {
 
     /** The cut-over recorded in [store], by partition. */
     private suspend fun cutover(): Map<Int, Long> =
-        store.list(ImportCutover.groupOf(NineXExample.CONTEXT)).associate { it.partition to it.position }
+        store.list(
+            CheckpointGroup.of(ImportCutover.groupOf(NineXExample.CONTEXT))
+        ).associate { it.partition to it.position }
 
     /** The log's head of each partition that holds an entry. */
     private suspend fun heads(): Map<Int, Long> =

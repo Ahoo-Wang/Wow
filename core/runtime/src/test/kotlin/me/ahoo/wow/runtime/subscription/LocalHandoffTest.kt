@@ -46,7 +46,7 @@ class LocalHandoffTest {
         HandoffLog(store, "shop", HandoffOptions(gapWait = gapWait, probeInterval = probeInterval), reads)
 
     private fun runtime(log: EventLog, vararg handled: Handled) = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         log,
         checkpoints,
         InMemoryFailureLedger(),

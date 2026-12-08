@@ -278,7 +278,7 @@ class SubscriptionStartTest {
                 ),
             )
             val runtime = SubscriptionRuntime(
-                "group",
+                testGroup("group"),
                 log,
                 checkpoints,
                 ledger,
@@ -300,7 +300,7 @@ class SubscriptionStartTest {
             append(2, from = 11)
             val again = Handled()
             val restarted = SubscriptionRuntime(
-                "group",
+                testGroup("group"),
                 log,
                 checkpoints,
                 ledger,

@@ -31,6 +31,8 @@ import me.ahoo.wow.postgres.timer.PostgresTimerStore
 import me.ahoo.wow.query.admission.QueryAdmission
 import me.ahoo.wow.spi.StorageBusyException
 import me.ahoo.wow.spi.StorageUnavailableException
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
@@ -145,7 +147,7 @@ class PostgresFailuresTest {
         val down = failing(refused)
         val calls: List<suspend () -> Any?> = listOf(
             { PostgresLeaseStore(down, dispatcher = Dispatchers.IO).owners("shop") },
-            { PostgresCheckpointStore(down, Dispatchers.IO).load("shop", "projection", 0) },
+            { PostgresCheckpointStore(down, Dispatchers.IO).load(SHOP, "projection", 0) },
             {
                 PostgresFailureLedger(
                     down,
@@ -188,6 +190,11 @@ class PostgresFailuresTest {
 
     private fun failing(failure: SQLException): DataSource = mockk {
         every { connection } throws failure
+    }
+
+    private companion object {
+        /** The checkpoint group the checkpoint store's calls name. */
+        val SHOP = CheckpointGroup.of(LeaseGroup.of("svc", "shop"))
     }
 }
 

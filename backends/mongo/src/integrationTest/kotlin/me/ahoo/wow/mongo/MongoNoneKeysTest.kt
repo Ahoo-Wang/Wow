@@ -33,6 +33,8 @@ import me.ahoo.wow.mongo.subscription.MongoCheckpointStore
 import me.ahoo.wow.mongo.subscription.MongoLeaseStore
 import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.bson.Document
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.seconds
@@ -88,7 +90,7 @@ class MongoNoneKeysTest {
         val database = newDatabase()
         MongoCheckpointStore(client, database).createSchema()
         val checkpoints = MongoCheckpointStore(counted, database, ddl = Ddl.NONE).also { it.createSchema() }
-        checkedOnce("wow_checkpoint") { checkpoints.save("g", "s", it, 5) }
+        checkedOnce("wow_checkpoint") { checkpoints.save(CheckpointGroup.of(LeaseGroup.of("svc", "g")), "s", it, 5) }
     }
 
     @Test

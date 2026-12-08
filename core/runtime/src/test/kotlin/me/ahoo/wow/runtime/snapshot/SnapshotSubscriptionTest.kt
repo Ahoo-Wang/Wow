@@ -29,6 +29,7 @@ import me.ahoo.wow.kernel.memory.InMemoryFailureLedger
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.Test
@@ -162,7 +163,7 @@ class SnapshotSubscriptionTest : SnapshotSubscriptionFixtures() {
 
         val ledger = InMemoryFailureLedger()
         val running = SubscriptionRuntime(
-            "shop",
+            testGroup("shop"),
             log,
             InMemoryCheckpointStore(),
             ledger,

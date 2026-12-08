@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.runTest
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.kernel.memory.InMemoryLeaseStore
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -181,7 +182,7 @@ class LeaseRenewalTest {
                 ownership.runIfAccepting(0) { "ran" }.assert().isNull()
                 rounds.filter { it.failed == PARTITIONS }.assert().isNotEmpty()
                 // Not released: the store still names this node until the leases expire.
-                delegate.owners(GROUP.name).map { it.owner }.toSet().assert().containsExactly(NODE)
+                delegate.owners(GROUP.leaseKey).map { it.owner }.toSet().assert().containsExactly(NODE)
 
                 down = false
                 delay(5.seconds)

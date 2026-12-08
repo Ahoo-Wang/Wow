@@ -36,6 +36,8 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.spi.ledger.ParkedAggregate
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spring.boot.security.DevelopmentCallerResolver
 import me.ahoo.wow.viewstore.api.ViewStoreContext
@@ -55,7 +57,7 @@ class ViewStoreReservedReachTest {
     private val ledger = InMemoryFailureLedger()
     private val failing = Subscription(NAME, SubscriptionFilter(ViewStoreContext.NAME)) { error("${it.ref.id} fails") }
     private val owner = SubscriptionRuntime(
-        "group",
+        CheckpointGroup.of(LeaseGroup.of("", "group")),
         InMemoryEventLog(partitions = 2),
         InMemoryCheckpointStore(),
         ledger,

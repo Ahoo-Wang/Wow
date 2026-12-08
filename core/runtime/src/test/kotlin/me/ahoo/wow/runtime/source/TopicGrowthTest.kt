@@ -25,6 +25,7 @@ import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.PartitionedSource
 import org.junit.jupiter.api.Test
@@ -164,14 +165,14 @@ class TopicGrowthTest : TopicSubscriptionsFixtures() {
             topics.send(topic, EnvelopeCodec.placed(orderRecord(ADDED, 1), PARTITIONS))
             // The fast node saves the added partitions' first checkpoints, reads partition 3 and moves its checkpoint on.
             eventually { handled.versionsOf(ADDED) == listOf(1) }
-            eventually { checkpoints.load(fast.group.name, BOARD, PARTITIONS - 1) == 1L }
+            eventually { checkpoints.load(CheckpointGroup.of(fast.group), BOARD, PARTITIONS - 1) == 1L }
             // The slow node sees the growth now, and saves its own first checkpoints of the added partitions.
             shown.grown = true
             eventually {
                 checkpoints.savesOf(BOARD, PARTITIONS - 1).count { it == 0L } == 2 &&
                     slow.joinState == TopicSubscriptions.JoinState.READING
             }
-            checkpoints.load(fast.group.name, BOARD, PARTITIONS - 1).assert().isEqualTo(1L)
+            checkpoints.load(CheckpointGroup.of(fast.group), BOARD, PARTITIONS - 1).assert().isEqualTo(1L)
             handled.versionsOf(ADDED).assert().containsExactly(1)
         }
 

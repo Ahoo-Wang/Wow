@@ -103,7 +103,7 @@ class SubscriptionSkippedOutcomeTest {
     private var started: SubscriptionRuntime? = null
 
     private fun runtime(ledger: FailureLedger = this.ledger) = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         LogSource(watched),
         RecordingCheckpoints(),
         ledger,

@@ -54,6 +54,8 @@ import me.ahoo.wow.runtime.timer.TimerOptions
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import me.ahoo.wow.spi.timer.TimerStatus
 import org.junit.jupiter.api.AfterEach
@@ -137,10 +139,18 @@ class LogGroupsTest {
             setOf(ORDER, ScheduleJobs.typeOf(CONTEXT), SnapshotRebuilds.typeOf(CONTEXT)),
             setOf(INVOICE),
         )
-        groups.last().subscriptions.group.assert().isEqualTo("$SERVICE/$CONTEXT#$INVOICE_STORE")
+        groups.last().subscriptions.group.assert().isEqualTo(
+            CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE"))
+        )
         groups.forEach { it.subscriptions.subscriptionIds.assert().contains(SubscriptionId.of(CONTEXT, PROJECTOR)) }
-        eventually { invoices.checkpoints.load("$SERVICE/$CONTEXT#$INVOICE_STORE", PROJECTOR, invoicePartition) == 1L }
-        default.checkpoints.load("$SERVICE/$CONTEXT#$INVOICE_STORE", PROJECTOR, invoicePartition).assert().isNull()
+        eventually {
+            invoices.checkpoints.load(CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE")), PROJECTOR, invoicePartition) == 1L
+        }
+        default.checkpoints.load(
+            CheckpointGroup.of(LeaseGroup.of(SERVICE, "$CONTEXT#$INVOICE_STORE")),
+            PROJECTOR,
+            invoicePartition
+        ).assert().isNull()
     }
 
     @Test

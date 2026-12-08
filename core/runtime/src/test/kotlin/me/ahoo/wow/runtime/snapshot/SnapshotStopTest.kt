@@ -30,6 +30,7 @@ import me.ahoo.wow.runtime.subscription.Subscription
 import me.ahoo.wow.runtime.subscription.SubscriptionFilter
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
@@ -63,7 +64,7 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
 
     /** A runtime of the snapshot subscription alone: a window of [WINDOW], a stop timeout far above the test's bound. */
     private fun snapshotRuntime() = SubscriptionRuntime(
-        "shop",
+        testGroup("shop"),
         log,
         checkpoints,
         InMemoryFailureLedger(),
@@ -103,7 +104,7 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
         withTimeout(10.seconds) { stopping.await() }
         val prefix = writtenPrefix()
         prefix.assert().isLessThan(WINDOW.toLong())
-        checkpoints.load("shop", small.subscription.name, 0).assert().isEqualTo(prefix)
+        checkpoints.load(testGroup("shop"), small.subscription.name, 0).assert().isEqualTo(prefix)
     }
 
     @Test
@@ -141,7 +142,7 @@ class SnapshotStopTest : SnapshotSubscriptionFixtures() {
             never.await()
         }
         val runtime = SubscriptionRuntime(
-            "shop",
+            testGroup("shop"),
             log,
             InMemoryCheckpointStore(),
             InMemoryFailureLedger(),

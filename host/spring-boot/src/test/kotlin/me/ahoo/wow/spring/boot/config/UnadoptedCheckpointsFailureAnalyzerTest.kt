@@ -16,6 +16,7 @@ package me.ahoo.wow.spring.boot.config
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.runtime.source.UnadoptedCheckpointsException
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.springframework.context.ApplicationContextException
 import org.springframework.core.io.UrlResource
@@ -25,7 +26,7 @@ import org.springframework.core.io.support.SpringFactoriesLoader
 class UnadoptedCheckpointsFailureAnalyzerTest {
     private val failure = UnadoptedCheckpointsException(
         "wow.sales.order.state",
-        "board-service/topic:wow.sales.order.state",
+        LeaseGroup.of("board-service", "topic:wow.sales.order.state"),
         "qHN7g6eVTvKORde9xAkaOw",
         listOf(Checkpoint.of("Payout.onOrder", 0, 3), Checkpoint.of("Payout.onOrder", 1, 5)),
     )
@@ -40,7 +41,7 @@ class UnadoptedCheckpointsFailureAnalyzerTest {
             .contains("in group board-service/topic:wow.sales.order.state under no incarnation")
         // The ways out in order: adopt under its condition, read from each start, start at the end; and the guide.
         val action = checkNotNull(analysis.action)
-        action.assert().isEqualTo(failure.fix).contains("operate/upgrades#stores-and-formats")
+        action.assert().isEqualTo(failure.fix).contains("operate/kafka#checkpoints-of-no-incarnation")
         val adopt = action.indexOf("1. adopt them, only if the topic was never created again since and every node")
         adopt.assert().isNotNegative().isLessThan(action.indexOf("2. read from"))
         action.indexOf("2. read from").assert().isLessThan(action.indexOf("3. start at the end"))
@@ -53,12 +54,13 @@ class UnadoptedCheckpointsFailureAnalyzerTest {
     fun `a start refused over several groups should name each, for the operator to decide them in one stop`() {
         val intake = UnadoptedCheckpointsException(
             "wow.sales.commands",
-            "board-service/sales",
+            LeaseGroup.of("board-service", "sales"),
             "Zt3k9JvXQyWmB2c8LwA1Rg",
             listOf(Checkpoint.of("wow.commands", 0, 7)),
+            intake = true,
         )
         val both = UnadoptedCheckpointsException.of(listOf(failure, intake))
-        both.refused.map { it.group }.assert()
+        both.refused.map { it.group.display }.assert()
             .containsExactly("board-service/topic:wow.sales.order.state", "board-service/sales")
         val analysis = UnadoptedCheckpointsFailureAnalyzer()
             .analyze(ApplicationContextException("Failed to start bean 'wowNode'", both))!!
@@ -66,11 +68,15 @@ class UnadoptedCheckpointsFailureAnalyzerTest {
             .startsWith("Wow does not start the subscriptions of wow.sales.order.state, wow.sales.commands: ")
             .contains("in group board-service/topic:wow.sales.order.state under no incarnation")
             .contains("1 checkpoints of its subscriptions (wow.commands) are kept in group board-service/sales")
-            // Each group's statement inputs, verbatim: the group and the stamp's group with the id filled in.
-            .contains("statements for a topic take group 'board-service/topic:wow.sales.order.state'")
-            .contains("the stamp's group 'board-service/topic:wow.sales.order.state#qHN7g6eVTvKORde9xAkaOw'")
-            .contains("statements for an intake take group 'board-service/sales'")
-            .contains("the stamp's group 'board-service/sales#Zt3k9JvXQyWmB2c8LwA1Rg'")
+            // Each group's statement inputs, verbatim: the service, the group's name and the stamp's incarnation.
+            .contains(
+                "statements for a topic take service 'board-service' and group 'topic:wow.sales.order.state', and " +
+                    "the stamp's incarnation 'qHN7g6eVTvKORde9xAkaOw'",
+            )
+            .contains(
+                "statements for an intake take service 'board-service' and group 'sales', and the stamp's " +
+                    "incarnation 'Zt3k9JvXQyWmB2c8LwA1Rg'",
+            )
         analysis.action.assert().isEqualTo(both.fix).contains("one of three ways for each group")
     }
 

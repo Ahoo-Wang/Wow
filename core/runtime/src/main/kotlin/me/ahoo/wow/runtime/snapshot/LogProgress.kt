@@ -16,11 +16,21 @@ package me.ahoo.wow.runtime.snapshot
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.EventLog
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
+import me.ahoo.wow.spi.subscription.LeaseGroup
 
 /**
- * Where the subscriptions of one log group of a context keep their checkpoints, [group]'s over [log], and park their
- * aggregates ([ledger]).
+ * Where the subscriptions of one log group of a context keep their checkpoints, the lease [group]'s over [log], and
+ * park their aggregates ([ledger]).
  */
 @InternalWowApi
-class LogProgress(val group: String, val log: EventLog, val checkpoints: CheckpointStore, val ledger: FailureLedger)
+class LogProgress(
+    val group: LeaseGroup,
+    val log: EventLog,
+    val checkpoints: CheckpointStore,
+    val ledger: FailureLedger
+) {
+    /** The group the checkpoints are kept in: [group]'s, of no incarnation, a log's. */
+    val checkpointGroup: CheckpointGroup get() = CheckpointGroup.of(group)
+}

@@ -36,6 +36,7 @@ import me.ahoo.wow.kernel.memory.InMemorySnapshotStore
 import me.ahoo.wow.runtime.Executor
 import me.ahoo.wow.runtime.snapshot.SnapshotSubscription
 import me.ahoo.wow.runtime.subscription.SubscriptionRuntime
+import me.ahoo.wow.runtime.subscription.testGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.LogEntry
@@ -97,7 +98,7 @@ class BatchedParkedWaitTest {
     private val kernel = Kernel(log)
     private val snapshots = SnapshotSubscription("shop", listOf(order), store, kernel, watched)
     private val runtime = SubscriptionRuntime(
-        "shop",
+        testGroup("shop"),
         watched,
         InMemoryCheckpointStore(),
         ledger,

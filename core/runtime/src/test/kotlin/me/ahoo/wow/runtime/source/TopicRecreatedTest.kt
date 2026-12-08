@@ -26,8 +26,11 @@ import me.ahoo.wow.runtime.cluster.fastOptions
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.SubscriptionWorker
 import me.ahoo.wow.runtime.subscription.eventually
+import me.ahoo.wow.runtime.subscription.testGroup
+import me.ahoo.wow.runtime.subscription.testLeaseGroup
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.transport.PartitionOffsets
 import me.ahoo.wow.spi.transport.PartitionedSource
@@ -55,7 +58,7 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
     }
 
     private fun groupOf(subscriptions: TopicSubscriptions, incarnation: String) =
-        "${subscriptions.group.name}${TopicIncarnations.SEPARATOR}$incarnation"
+        CheckpointGroup.of(subscriptions.group, incarnation)
 
     private fun reading(
         refresh: Duration = Duration.INFINITE,
@@ -150,8 +153,8 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
             eventually { handled.size == 3 }
             eventually { checkpoints.list(groupOf(first, A)).sumOf { it.position } == 3L }
             first.stop()
-            // A checkpoint a pre-release, or a source that told no incarnation, saved under the lease group's name.
-            checkpoints.save(first.group.name, BOARD, 0, 9)
+            // A checkpoint a pre-release, or a source that told no incarnation, saved under no incarnation.
+            checkpoints.save(CheckpointGroup.of(first.group), BOARD, 0, 9)
             source.recreate(B)
             write(*(10 until 30).map { "o-$it" }.toTypedArray())
             val warnings = warningsOf<TopicSubscriptions>()
@@ -362,12 +365,12 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
     fun `a node that cannot read the earlier incarnations' checkpoints reads the topic once it can judge them, and says so`(): Unit =
         runBlocking {
             val warnings = warningsOf<TopicSubscriptions>()
-            val base = reading().group.name
+            val base = CheckpointGroup.of(reading().group)
             // The lease group's checkpoints cannot be read at first: the join waits until it can tell none of them is
             // unadopted (#8064), then the report of the earlier incarnations fails, and the topic is read all the same.
             val reads = AtomicInteger()
             val failing = object : CheckpointStore by checkpoints {
-                override suspend fun list(group: String): List<Checkpoint> =
+                override suspend fun list(group: CheckpointGroup): List<Checkpoint> =
                     if (group == base && reads.incrementAndGet() in setOf(1, 2, 4)) {
                         throw IllegalStateException("The store is down.")
                     } else {
@@ -409,15 +412,20 @@ class TopicRecreatedTest : TopicSubscriptionsFixtures() {
     }
 
     @Test
-    fun `a source that tells no incarnation keeps its checkpoints under the lease group's name, with no marker`(): Unit =
+    fun `a source that tells no incarnation keeps its checkpoints under none, and records none`(): Unit =
         runBlocking {
             val subscriptions = start("node-1")
             topics.publish(orderRecord("o-1", 1))
             eventually { handled.size == 1 }
-            eventually { checkpoints.list(subscriptions.group.name).isNotEmpty() }
-            val names = checkpoints.list(subscriptions.group.name).map { it.subscription }
+            eventually { checkpoints.list(CheckpointGroup.of(subscriptions.group)).isNotEmpty() }
+            val names = checkpoints.list(CheckpointGroup.of(subscriptions.group)).map { it.subscription }
             names.distinct().assert().containsExactly(BOARD)
-            TopicIncarnations(ORDER_TOPIC, "g", checkpoints).groupOf(null).assert().isEqualTo("g")
+            checkpoints.incarnations(subscriptions.group).assert().isEmpty()
+            TopicIncarnations(
+                ORDER_TOPIC,
+                testLeaseGroup("g"),
+                checkpoints
+            ).groupOf(null).assert().isEqualTo(testGroup("g"))
         }
 
     /** What [T]'s logger logs from now on, until the test ends. */

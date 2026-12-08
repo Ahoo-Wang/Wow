@@ -34,6 +34,8 @@ import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.ledger.ParkedAggregate
 import me.ahoo.wow.spi.log.Partitioner
+import me.ahoo.wow.spi.subscription.CheckpointGroup
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -65,7 +67,7 @@ class FirstReconcileHoldTest {
     ): PartitionOwnership {
         lateinit var runtime: SubscriptionRuntime
         runtime = SubscriptionRuntime(
-            GROUP.name,
+            CheckpointGroup.of(GROUP),
             log,
             InMemoryCheckpointStore(),
             ledger,

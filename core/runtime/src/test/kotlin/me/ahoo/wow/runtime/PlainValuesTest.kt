@@ -25,7 +25,6 @@ import me.ahoo.wow.runtime.admission.CommandInput
 import me.ahoo.wow.runtime.admission.CommandTarget
 import me.ahoo.wow.runtime.admission.RouteAction
 import me.ahoo.wow.runtime.cluster.CommandWire
-import me.ahoo.wow.runtime.cluster.LeaseGroup
 import me.ahoo.wow.runtime.cluster.ReplyTo
 import me.ahoo.wow.runtime.snapshot.SnapshotPlacement
 import me.ahoo.wow.runtime.subscription.ParkedNotice
@@ -111,7 +110,6 @@ class PlainValuesTest {
         checks(acting, wire.copyWith(actingTenant = "t"), wire, "CommandWire(")
         val reply = ReplyTo.of("shop", "saga", ref, 1)
         checks(reply, ReplyTo.of("shop", "saga", ref, 1, false), reply.copyWith(committed = true), "ReplyTo(")
-        checks(LeaseGroup.of("svc", "shop"), LeaseGroup.of("svc", "shop"), LeaseGroup.of("svc", "bank"), "svc/shop")
     }
 
     @Test

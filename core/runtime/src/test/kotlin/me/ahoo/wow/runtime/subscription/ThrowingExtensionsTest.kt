@@ -59,7 +59,7 @@ class ThrowingExtensionsTest {
     }
 
     private val runtime = SubscriptionRuntime(
-        "group",
+        testGroup("group"),
         log,
         InMemoryCheckpointStore(),
         ledger,

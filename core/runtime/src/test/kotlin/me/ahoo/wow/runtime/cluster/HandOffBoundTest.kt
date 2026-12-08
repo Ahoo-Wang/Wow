@@ -35,8 +35,10 @@ import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.subscription.testOptions
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.subscription.Checkpoint
+import me.ahoo.wow.spi.subscription.CheckpointGroup
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.Lease
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import me.ahoo.wow.spi.subscription.LeaseStore
 import org.junit.jupiter.api.Test
 import java.util.concurrent.ConcurrentHashMap
@@ -55,11 +57,16 @@ class HandOffBoundTest {
         runTest {
             var down = false
             val failing = object : CheckpointStore by InMemoryCheckpointStore() {
-                override suspend fun save(group: String, subscription: String, partition: Int, position: Long) {
+                override suspend fun save(
+                    group: CheckpointGroup,
+                    subscription: String,
+                    partition: Int,
+                    position: Long
+                ) {
                     check(!down || partition != 1) { "The checkpoint store is down." }
                 }
 
-                override suspend fun saveAll(group: String, checkpoints: List<Checkpoint>) {
+                override suspend fun saveAll(group: CheckpointGroup, checkpoints: List<Checkpoint>) {
                     check(!down || checkpoints.none { it.partition == 1 }) { "The checkpoint store is down." }
                 }
             }
@@ -67,7 +74,7 @@ class HandOffBoundTest {
             val appender = Appender(log)
             val handled = AtomicInteger()
             val runtime = SubscriptionRuntime(
-                GROUP.name,
+                CheckpointGroup.of(GROUP),
                 log,
                 failing,
                 InMemoryFailureLedger(),
@@ -93,9 +100,9 @@ class HandOffBoundTest {
 
                 runs.handOff(listOf(0, 1, 2, 3))
                 gates.assert().isEmpty()
-                leases.owners(GROUP.name).assert().isEmpty()
+                leases.owners(GROUP.leaseKey).assert().isEmpty()
                 logged.events.filter { it.level == Level.WARN }.map { it.formattedMessage }.assert().contains(
-                    "$NODE failed to stop the subscriptions of partition 1 in $GROUP; " +
+                    "$NODE failed to stop the subscriptions of partition 1 in ${GROUP.display}; " +
                         "the partition's other parts are stopped all the same.",
                 )
             } finally {

@@ -33,6 +33,7 @@ import me.ahoo.wow.spi.log.EventLog
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.observation.ObservedEvent
 import me.ahoo.wow.spi.observation.Observer
+import me.ahoo.wow.spi.subscription.LeaseGroup
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.concurrent.CopyOnWriteArrayList
@@ -74,7 +75,7 @@ class ImportWalkTest {
         /** The access walks of a node of the order's context, as it starts or is activated from standby. */
         fun node() = AccessWalking(
             type.context,
-            "service/${type.context}",
+            LeaseGroup.of("service", type.context),
             "n-1",
             listOf(NineXExample.orderModel),
             Kernel(log),
