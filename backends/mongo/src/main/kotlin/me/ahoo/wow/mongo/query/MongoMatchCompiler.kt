@@ -107,7 +107,7 @@ internal object MongoMatchCompiler {
     /**
      * Compiles [filter], a filter of [admitted], reading each field's resolution: absolute physical paths, so the
      * filter also applies inside unwound element scopes. When [useNullMarker] is `true`, a snapshot query's
-     * `EXISTS f AND IS_NULL f` pair on a declared access attribute compiles to `{accessNull: "<name>"}` (#7425).
+     * `EXISTS f AND IS_NULL f` pair on a declared access attribute compiles to `{access_null: "<name>"}` (#7425).
      */
     fun compile(filter: FilterExpression, admitted: AdmittedQuery<*>, useNullMarker: Boolean = true): Bson =
         compile(filter.also(::validateNativeText), admitted, ROOT, useNullMarker = useNullMarker)
@@ -116,7 +116,7 @@ internal object MongoMatchCompiler {
     fun compileScoped(filter: FilterExpression, admitted: AdmittedQuery<*>): Bson =
         compile(filter, admitted, ROOT, useNullMarker = false)
 
-    /** Whether [filter] contains any root-level declared-null pair that can read the snapshot `accessNull` marker. */
+    /** Whether [filter] contains any root-level declared-null pair that can read the snapshot `access_null` marker. */
     fun hasDeclaredNulls(filter: FilterExpression, admitted: AdmittedQuery<*>): Boolean = when (filter) {
         is AndFilter -> AccessFilters.declaredNulls(filter.operands) { admitted.field(it).logicalField }
             .first.isNotEmpty() || filter.operands.any { hasDeclaredNulls(it, admitted) }

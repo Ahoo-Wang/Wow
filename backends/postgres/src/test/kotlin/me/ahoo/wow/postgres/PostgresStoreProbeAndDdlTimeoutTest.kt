@@ -17,6 +17,8 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import me.ahoo.test.asserts.assert
@@ -24,6 +26,7 @@ import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.causesOf
 import me.ahoo.wow.spi.store.StoreConfig
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.assertThrows
 import java.sql.Connection
 import java.sql.PreparedStatement
@@ -33,8 +36,9 @@ import java.sql.SQLTransientConnectionException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.sql.DataSource
-import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
+@Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class PostgresStoreProbeAndDdlTimeoutTest {
     private fun store(dataSource: DataSource): PostgresStore =
         PostgresStore(StoreConfig.of("primary", "postgres"), dataSource)
@@ -92,12 +96,13 @@ class PostgresStoreProbeAndDdlTimeoutTest {
             }
         }
 
-        val result = withTimeoutOrNull(100.milliseconds) {
-            store(dataSource).probe()
-            true
-        }
-        result.assert().isNull()
-        entered.await()
+        // The caller gives up only once the checkout is blocking: a timeout that fired before the probe reached it would
+        // test nothing, and an unbounded wait for it hung the build (#8618, as #8594 for MongoDB). Giving up is what its
+        // timeout does.
+        val caller = launch { store(dataSource).probe() }
+        val reached = withTimeoutOrNull(5.seconds) { entered.await() }
+        caller.cancelAndJoin()
+        reached.assert().describedAs("the probe reached its connection checkout within 5 seconds").isNotNull()
         interrupted.await(2, TimeUnit.SECONDS).assert().isTrue()
     }
 

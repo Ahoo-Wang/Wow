@@ -93,8 +93,8 @@ class MongoEventQueryStorage @JvmOverloads constructor(
 
 /**
  * A stream document `MongoEventLog` writes, as the `events` model reads it: each system field
- * of a stream a top-level field under its stored name ([PHYSICAL]), the operator the document `{id, tenantId,
- * actedElsewhere}` or absent, the access attributes the document `access` or absent when not stamped,
+ * of a stream a top-level field under its stored name ([PHYSICAL]), the operator the document `{id, tenant_id,
+ * acted_elsewhere}` or absent, the access attributes the document `access` or absent when not stamped,
  * and the events the array `events`, each `{name, revision, body}`, as a record names them. The position, causation,
  * headers and transport are never part of a record.
  */
@@ -161,10 +161,15 @@ internal object MongoEventDocuments : MongoQueryDocuments {
 
     override val edgeTieBreakers: List<String> = listOf("aggregate_id", "tenant_id", "version")
 
-    // The log stores an event's data under `body`, as the model names it: a path below it needs no translation.
-    override fun physical(path: QueryPathTemplate): QueryPathTemplate = renameRoot(path, PHYSICAL)
+    private val LOGICAL_OPERATORS: Set<String> = setOf(EventStreamFields.OPERATOR)
+    private val PHYSICAL_OPERATORS: Set<String> = setOf(MongoEventLog.OPERATOR)
 
-    override fun logical(path: QueryPathTemplate): QueryPathTemplate = renameRoot(path, LOGICAL)
+    // The log stores an event's data under `body`, as the model names it: a path below it needs no translation.
+    override fun physical(path: QueryPathTemplate): QueryPathTemplate =
+        renamePath(path, PHYSICAL, LOGICAL_OPERATORS, MongoOperators.PHYSICAL)
+
+    override fun logical(path: QueryPathTemplate): QueryPathTemplate =
+        renamePath(path, LOGICAL, PHYSICAL_OPERATORS, MongoOperators.LOGICAL)
 
     override fun record(document: Document): ObjectNode = nodes.objectNode().apply {
         PHYSICAL.forEach { (logical, physical) ->
@@ -197,17 +202,12 @@ internal object MongoEventDocuments : MongoQueryDocuments {
      * back as null ([MongoAccess.restored]). JSON null when the document holds the field as null, as one an earlier
      * version wrote may.
      */
-    private fun storedObject(logical: String, stored: Document?): JsonNode {
+    private fun storedObject(logical: String, stored: Document?): JsonNode =
         if (logical == EventStreamFields.ACCESS) {
-            return stored?.let { ExactBson.node(MongoAccess.restored(it)) } ?: nodes.nullNode()
+            stored?.let { ExactBson.node(MongoAccess.restored(it)) } ?: nodes.nullNode()
+        } else {
+            MongoOperators.record(stored)
         }
-        return MongoOperators.of(stored)?.let { operator ->
-            nodes.objectNode()
-                .put(MongoOperators.ID, operator.id)
-                .put(MongoOperators.TENANT_ID, operator.tenantId)
-                .put(MongoOperators.ACTED_ELSEWHERE, operator.actedElsewhere)
-        } ?: nodes.nullNode()
-    }
 }
 
 /**

@@ -103,7 +103,7 @@ internal object ElasticsearchFilterCompiler {
             it.field(admitted.systemPath(filter)).value(filter.value)
         }
         is AndFilter -> {
-            // #7425: a pair EXISTS f, IS_NULL f of a root declared access attribute compiles to one term on accessNull.
+            // #7425: a pair EXISTS f, IS_NULL f of a root declared access attribute compiles to one term on access_null.
             val (nulls, rest) = if (nested) {
                 emptyList<QueryField<*>>() to filter.operands
             } else {
@@ -247,7 +247,7 @@ internal object ElasticsearchFilterCompiler {
 
     /**
      * Whether a document holds [path]'s attribute, a null one included, for the presence marker of a declared access
-     * attribute: a value marked in `accessPresent`, or its name in `accessNull`
+     * attribute: a value marked in `access_present`, or its name in `access_null`
      * ([ElasticsearchAccessPresence.NULL_FIELD], #7425); for any other field, its presence. Elsewhere a key is there
      * or not, null or not, as on the other stores.
      */

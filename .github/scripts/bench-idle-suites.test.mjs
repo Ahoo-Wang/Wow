@@ -49,7 +49,7 @@ cat >"$out/idle.json" <<JSON
  "machine":{"chip":"AMD EPYC 7763 64-Core Processor","cores":4},"scripts":"$WOW_BENCH_SCRIPTS",
  "storeCpu":{"withNodes":18.3,"withoutNodes":11.7,"added":$added},
  "reads":{"opcountersPerSecond":{"command":$heads,"query":4},
-  "operations":[{"operation":"command aggregate transfer.wow_log__transfer__partition","perSecond":$heads}]}}
+  "operations":[{"operation":"command aggregate transfer.wow_log_partition__transfer","perSecond":$heads}]}}
 JSON
 `,
   );
@@ -141,7 +141,7 @@ test('each arm runs at one node and three, and the report gives the head reads e
   assert.match(summary, /Runner: AMD EPYC 7763 64-Core Processor, 4 cores/);
   assert.match(
     summary,
-    /70\.40\/s command aggregate transfer\.wow_log__transfer__partition/,
+    /70\.40\/s command aggregate transfer\.wow_log_partition__transfer/,
   );
   assert.deepEqual(measureAnomalies(suite), []);
 });

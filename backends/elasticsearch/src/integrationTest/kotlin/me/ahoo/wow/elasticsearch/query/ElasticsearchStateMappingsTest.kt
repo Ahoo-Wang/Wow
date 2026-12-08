@@ -333,7 +333,7 @@ class ElasticsearchStateMappingsTest {
     }
 
     private object SnapshotDocumentsForTest : ElasticsearchQueryDocuments {
-        override val tieBreakers: List<String> = listOf("tenantId", "aggregateId")
+        override val tieBreakers: List<String> = listOf("tenant_id", "aggregate_id")
         override val storeFields: List<String> = me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.STORE_FIELDS
         override fun record(source: tools.jackson.databind.node.ObjectNode) =
             me.ahoo.wow.elasticsearch.snapshot.ElasticsearchSnapshotDocuments.record(source)

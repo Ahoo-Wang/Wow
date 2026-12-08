@@ -112,6 +112,8 @@ class PostgresNonAutoCommitTest {
         /** Another log over the same pool is another node of the service. */
         override val opensOneStorePerContext: Boolean = true
 
+        override val requestKeySpansType: Boolean = true
+
         override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog =
             PostgresEventLog(holdingWrites(dataSource, hold), context, partitions).also { it.createSchema() }
 

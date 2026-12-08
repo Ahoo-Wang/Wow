@@ -68,7 +68,9 @@ class MongoAggregateReadsTest : MongoLogFixtures() {
             // The head is one aggregation over the registry and the log's collections.
             val logReads = reads.filter { command ->
                 val target = (command["find"] ?: command["aggregate"])?.asString()?.value.orEmpty()
-                target.startsWith("wow_log__") || command.containsKey("aggregate") && target == MongoEventLog.REGISTRY
+                target.startsWith("wow_log__") ||
+                    target.startsWith("wow_log_partition__") ||
+                    command.containsKey("aggregate") && target == MongoEventLog.REGISTRY
             }
             logReads.size.assert().isGreaterThanOrEqualTo(6)
             logReads.forEach { command ->

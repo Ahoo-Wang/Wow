@@ -72,7 +72,7 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
             assumeTrue(MongoLogFixture.sharded, "Runs on a sharded cluster: -Dwow-test.mongo.url of a mongos.")
             val context = MongoLogFixture.newContext("sharded-seal")
             val order = AggregateType(context, ORDER)
-            val counters = MongoNames.of(MongoEventLog.PREFIX, context, MongoEventLog.PARTITION_COUNTERS)
+            val counters = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, context)
             val orders = MongoNames.of(MongoEventLog.PREFIX, context, ORDER)
 
             val writer = MongoLogFixture.log(1, context, listOf(ORDER, REFUND))
@@ -236,7 +236,7 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
         assumeFalse(MongoLogFixture.sharded, "Runs on a replica set.")
         val context = MongoLogFixture.newContext("rs-seal")
         val order = AggregateType(context, ORDER)
-        val counters = MongoNames.of(MongoEventLog.PREFIX, context, MongoEventLog.PARTITION_COUNTERS)
+        val counters = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, context)
 
         val writer = MongoLogFixture.log(1, context, listOf(ORDER, REFUND))
         val first = writer.sequenceOf(stream("o-1", 1, aggregate = order))
@@ -301,7 +301,7 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
     }
 
     /**
-     * Wraps [real] so the main tail read (`aggregate` on `wow_log__*__partition`) executes on the real server inside
+     * Wraps [real] so the main tail read (`aggregate` on `wow_log_partition__*`) executes on the real server inside
      * its real session (advancing cluster and operation time) and then drops documents matching [hide] from the
      * cursor, leaving confirming reads on aggregate log collections untouched.
      */
@@ -326,7 +326,7 @@ class MongoShardedSealTailTest : MongoLogFixtures() {
 
         override fun getCollection(collectionName: String): MongoCollection<Document> {
             val collection = real.getCollection(collectionName)
-            return if (collectionName.startsWith("wow_log__") && collectionName.endsWith("__partition")) {
+            return if (collectionName.startsWith("wow_log_partition__")) {
                 HidingCounters(collection, hide)
             } else {
                 collection

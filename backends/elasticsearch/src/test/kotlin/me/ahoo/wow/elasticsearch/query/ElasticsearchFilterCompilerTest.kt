@@ -281,17 +281,17 @@ class ElasticsearchFilterCompilerTest {
     }
 
     @Test
-    fun `declared access null pair compiles to one term on accessNull, and exists reads present or accessNull`() {
+    fun `declared access null pair compiles to one term on access_null, and exists reads present or access_null`() {
         val region = QueryField("access.region")
         val pair = AndFilter(listOf(ExistsFilter(region), IsNullFilter(region)))
-        val nullTerm = term { it.field("accessNull").value("region") }
+        val nullTerm = term { it.field("access_null").value("region") }
         assertQuery(
             ElasticsearchFilterCompiler.compileAdmitted(pair),
             bool { it.filter(nullTerm) },
         )
         assertQuery(
             ElasticsearchFilterCompiler.compileAdmitted(ExistsFilter(region)),
-            bool { it.should(present("accessPresent.region"), nullTerm).minimumShouldMatch("1") },
+            bool { it.should(present("access_present.region"), nullTerm).minimumShouldMatch("1") },
         )
         assertQuery(
             ElasticsearchFilterCompiler.compileAdmitted(ElementMatchFilter(QueryField("state.items"), pair)),
@@ -446,7 +446,7 @@ class ElasticsearchFilterCompilerTest {
                 )
                 put(
                     QueryField("access.region"),
-                    nativeBindings(QueryField("accessPresent.region"), QueryCapability.PRESENCE),
+                    nativeBindings(QueryField("access_present.region"), QueryCapability.PRESENCE),
                 )
                 put(
                     QueryField("state.items.access.region"),

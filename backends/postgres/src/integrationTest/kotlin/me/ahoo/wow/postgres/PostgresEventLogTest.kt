@@ -54,6 +54,9 @@ class PostgresEventLogTest : EventLogSpec() {
 
     override val opensOneStorePerContext: Boolean = true
 
+    /** The request key is `(tenant_id, request_id)` of each type table, across its partitions. */
+    override val requestKeySpansType: Boolean = true
+
     /** Another node's log, its append statements held before they run: PostgreSQL takes the sequence in them. */
     override fun holdingLog(context: String, partitions: Int, hold: () -> Unit): EventLog =
         PostgresEventLog(holdingWrites(PostgresFixture.dataSource, hold), context, partitions)

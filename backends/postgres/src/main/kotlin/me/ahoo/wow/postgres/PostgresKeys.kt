@@ -69,8 +69,8 @@ internal object PostgresKeys {
 
     /**
      * Refuses, naming the table and the fix, a table of [statements] without one of the unique keys they declare (or
-     * that does not exist: a table without its format record, which its format check does not cover), and an index they
-     * make that does not exist.
+     * that does not exist: a table without its format record, which its format check does not cover), an index they
+     * make that does not exist, and then a column or an index that differs from what they make ([PostgresShape]).
      */
     fun check(connection: Connection, statements: List<String>) {
         keys(statements).groupBy { it.table }.forEach { (table, keys) ->
@@ -96,6 +96,7 @@ internal object PostgresKeys {
                     "does ($statement), or let ddl auto add it."
             }
         }
+        PostgresShape.check(connection, statements)
     }
 
     /** The column sets of [table]'s valid unique indexes that have no predicate and no expression. */

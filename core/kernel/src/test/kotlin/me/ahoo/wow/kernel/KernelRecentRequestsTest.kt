@@ -228,26 +228,25 @@ class KernelRecentRequestsTest {
     }
 
     @Test
-    fun `a request id reused on another aggregate of the type, or a retry routed to one, is answered as before`(): Unit =
-        runTest {
-            val kernel = kernel()
-            val other = cartModel.type.ref("tenant", "cart-2")
-            val missing = cartModel.type.ref("tenant", "cart-3")
-            kernel.commit(command(CreateCart("ahoo")))
-            val first = kernel.commit(command(AddItem("apple", 1), requestId = "reused"))
-            kernel.commit(command(CreateCart("bob"), target = other))
-            log.reset()
-            // A pure decide misses the other aggregate's recent requests and appends: the request key answers it.
-            kernel.execute(cartModel, command(AddItem("apple", 1), requestId = "reused", target = other))
-                .assert().isEqualTo(CommandOutcome.AlreadyCommitted(first))
-            log.read(other).toList().size.assert().isEqualTo(1)
-            // A refusal looks it up before answering: the same answer, not NOT_FOUND.
-            kernel.execute(cartModel, command(AddItem("apple", 1), requestId = "reused", target = missing))
-                .assert().isEqualTo(CommandOutcome.AlreadyCommitted(first))
-            Kernel(log, options = KernelOptions(recentRequests = 0))
-                .execute(cartModel, command(AddItem("apple", 1), requestId = "reused", target = other))
-                .assert().isEqualTo(CommandOutcome.AlreadyCommitted(first))
-        }
+    fun `a request id reused on another aggregate of the type is answered as reused, by the request key or the lookup`():
+        Unit = runTest {
+        val kernel = kernel()
+        val other = cartModel.type.ref("tenant", "cart-2")
+        val missing = cartModel.type.ref("tenant", "cart-3")
+        kernel.commit(command(CreateCart("ahoo")))
+        kernel.commit(command(AddItem("apple", 1), requestId = "reused"))
+        kernel.commit(command(CreateCart("bob"), target = other))
+        log.reset()
+        fun CommandOutcome.reused() = (this as CommandOutcome.Rejected).rejection.code
+            .assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
+        // A pure decide misses the other aggregate's recent requests and appends: the request key answers it (#8545).
+        kernel.execute(cartModel, command(AddItem("apple", 1), requestId = "reused", target = other)).reused()
+        log.read(other).toList().size.assert().isEqualTo(1)
+        // A refusal looks it up before answering: the same answer, not NOT_FOUND.
+        kernel.execute(cartModel, command(AddItem("apple", 1), requestId = "reused", target = missing)).reused()
+        Kernel(log, options = KernelOptions(recentRequests = 0))
+            .execute(cartModel, command(AddItem("apple", 1), requestId = "reused", target = other)).reused()
+    }
 
     @Test
     fun `a request id reused on another aggregate in another scope is refused at the request key as by the lookup`(): Unit =

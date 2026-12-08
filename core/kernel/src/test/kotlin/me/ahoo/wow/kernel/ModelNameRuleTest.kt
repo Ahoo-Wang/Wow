@@ -50,14 +50,26 @@ class ModelNameRuleTest {
     }
 
     @Test
-    fun `an aggregate named partition in any case is refused by the model DSL`() {
+    fun `an aggregate named schedule or snapshot in any case is refused by the model DSL, while partition is allowed`() {
         listOf("partition", "Partition", "PARTITION").forEach { name ->
+            aggregate<Cart>("shop", name) { initial { Cart(it.id) } }.type.name.assert().isEqualTo(name)
+        }
+        val expected = mapOf(
+            "schedule" to "used by the context's built-in job aggregate",
+            "snapshot" to "used by the context's built-in snapshot rebuild aggregate",
+        )
+        listOf("schedule", "Schedule", "SCHEDULE", "snapshot", "Snapshot", "SNAPSHOT").forEach { name ->
+            val canonical = name.lowercase()
             refused { aggregate<Cart>("shop", name) { initial { Cart(it.id) } } }.assert().describedAs(name)
                 .isEqualTo(
-                    "The aggregate shop.$name is named \"$name\", which takes the reserved name \"partition\" " +
-                        "(used by the log's partition counters). Give it another name.",
+                    "The aggregate shop.$name is named \"$name\", which takes the reserved name \"$canonical\" " +
+                        "(${expected.getValue(canonical)}). Give it another name.",
                 )
         }
+        builtInAggregate<Cart>("shop", "schedule") { initial { Cart(it.id) } }.type.name.assert().isEqualTo("schedule")
+        builtInAggregate<Cart>("shop", "snapshot") { initial { Cart(it.id) } }.type.name.assert().isEqualTo("snapshot")
+        refused { builtInAggregate<Cart>("shop", "partition") { initial { Cart(it.id) } } }.assert()
+            .isEqualTo("Built-in aggregate shop.partition must take a reserved aggregate name, not \"partition\".")
     }
 
     @Test

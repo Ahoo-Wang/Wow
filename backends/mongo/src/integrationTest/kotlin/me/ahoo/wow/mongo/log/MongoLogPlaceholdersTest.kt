@@ -74,7 +74,7 @@ class MongoLogPlaceholdersTest {
             database.getCollection(MongoEventLog.REGISTRY),
             context,
             1,
-            MongoNames.of("wow_log", context, "partition"),
+            countersCollection(context),
             Ddl.AUTO,
             false,
             APPEND_MILLIS,

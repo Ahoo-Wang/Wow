@@ -35,9 +35,11 @@ import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.copyWith
 import me.ahoo.wow.runtime.cluster.ClusterCodec
 import me.ahoo.wow.runtime.cluster.ReplyTo
+import me.ahoo.wow.runtime.node.ServiceNode
 import me.ahoo.wow.runtime.subscription.RetryOutcome
 import me.ahoo.wow.runtime.subscription.eventually
 import me.ahoo.wow.runtime.wait.ResultCodes
+import me.ahoo.wow.spi.ledger.FailureLedger
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.transport.EnvelopeCodec
 import me.ahoo.wow.spi.transport.TopicMessage
@@ -303,27 +305,50 @@ class CommandIntakeRefusalsTest : CommandIntakeFixtures() {
                     "tools.jackson.databind.exc.ValueInstantiationException: unreadable 'target'; caused by " +
                         "java.lang.IllegalArgumentException",
                 ),
-            ).forEach { (item, case) ->
-                val (shape, cause) = case
-                val ref = ITEM.ref(TENANT, item)
-                val partition = Partitioner.partitionOf(ref, PARTITIONS)
-                val written = Command("c-$item", "r-c-$item", ref, Reserve(1), caller = clerk)
-                val message = CommandMessages.command(ClusterCodec.wire(stock.model, written), partition)
-                val tree = ClusterCodec.mapper.readTree(message.value) as ObjectNode
-                shape(tree["payload"] as ObjectNode)
-                val value = ClusterCodec.mapper.writeValueAsBytes(tree)
-                topics.send(COMMANDS, TopicMessage.of(message.key, value, message.headers, partition))
-                val after = reserve("c-after-$item", 1, item = item)
-                eventually { ledger.isParked(INTAKE, ref) }
-                ledger.parked(INTAKE, ref)!!.reason.assert().isEqualTo(
-                    "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; " +
-                        "caused by $cause",
-                )
-                // The checkpoint passes the later command only once it is settled: held behind the parked one.
-                eventually { checkpoint(node, ref) == topics.offsets(COMMANDS, partition).end }
-                stock.decided.assert().doesNotContain(after.id)
-            }
+            ).forEach { (item, case) -> parksUndecodable(node, ledger, clerk, item, case.first, case.second) }
         }
+
+    /** Sends [item]'s request, its payload reshaped by [shape], and holds that it parks its aggregate for [cause]. */
+    private suspend fun parksUndecodable(
+        node: ServiceNode,
+        ledger: FailureLedger,
+        clerk: Caller,
+        item: String,
+        shape: (ObjectNode) -> Unit,
+        cause: String,
+    ) {
+        val ref = ITEM.ref(TENANT, item)
+        val partition = Partitioner.partitionOf(ref, PARTITIONS)
+        val written = Command("c-$item", "r-c-$item", ref, Reserve(1), caller = clerk)
+        val message = CommandMessages.command(ClusterCodec.wire(stock.model, written), partition)
+        val tree = ClusterCodec.mapper.readTree(message.value) as ObjectNode
+        shape(tree["payload"] as ObjectNode)
+        val value = ClusterCodec.mapper.writeValueAsBytes(tree)
+        topics.send(COMMANDS, TopicMessage.of(message.key, value, message.headers, partition))
+        val after = reserve("c-after-$item", 1, item = item)
+        eventually { ledger.isParked(INTAKE, ref) }
+        ledger.parked(INTAKE, ref)!!.reason.assert().isEqualTo(
+            "me.ahoo.wow.runtime.subscription.UndecodableEntryException: not decodable by this version; " +
+                "caused by $cause",
+        )
+        // The checkpoint passes the later command only once it is settled: held behind the parked one.
+        eventually { checkpoint(node, ref) == topics.offsets(COMMANDS, partition).end }
+        stock.decided.assert().doesNotContain(after.id)
+    }
+
+    /** #8545: an `assigned` that is `null` is not read as unmarked: the request parks its aggregate, as any other. */
+    @Test
+    fun `a request whose assigned is null should park its aggregate, its later command held`(): Unit = runBlocking {
+        val node = stockNode().also { it.start() }
+        parksUndecodable(
+            node,
+            stockBackends.backends(STOCK).ledger,
+            Caller.of(TENANT, Scope("clerk"), "clerk"),
+            "i-null-assigned",
+            { it.putNull("assigned") },
+            "tools.jackson.databind.exc.InvalidNullException: cannot read 'assigned' as boolean",
+        )
+    }
 
     @Test
     fun `a message that names no aggregate and holds no command should be passed over, parking nothing`(): Unit =

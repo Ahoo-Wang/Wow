@@ -115,7 +115,7 @@ class TargetDdlShardingTest {
     fun `ddl validate refuses a target it would have to create, and imports into one that exists`() {
         val empty = "wow_v10_ddl_validate_${System.nanoTime()}"
         run("import", "--config", config(empty, """{ "ddl": "validate" }""")).assert().isEqualTo(MigrateData.FAILED)
-        failed().assert().startsWith("FAILED wow_log__example__partition does not exist")
+        failed().assert().startsWith("FAILED wow_log_partition__example does not exist")
             .contains("the store only validates its schema (ddl validate)")
         client.getDatabase(empty).listCollectionNames().toList().assert().isEmpty()
 

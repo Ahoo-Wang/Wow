@@ -84,6 +84,39 @@ class CommandGatewayTest : CommandGatewayFixtures() {
         }
 
     @Test
+    fun `admission marks the command whose creation id it chose, and no request can mark one itself (#8545)`(): Unit =
+        runBlocking {
+            val gateway = gateway()
+            gateway.execute(request(aggregateId = null, requestId = "r-chosen")).status
+                .assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            gateway.execute(request(aggregateId = "cart-9", requestId = "r-named")).status
+                .assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            commands.map { it.requestId to it.assigned }.assert()
+                .containsExactly("r-chosen" to true, "r-named" to false)
+            // The mark is no field of a request: a body that names it is refused as it refuses any field it lacks.
+            gateway.execute(request(body = """{"sku":"apple","assigned":true}""", aggregateId = "cart-9"))
+                .error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+            commands.size.assert().isEqualTo(2)
+        }
+
+    @Test
+    fun `a creation whose request committed on another id while it was admitted is answered with that commit`(): Unit =
+        runBlocking {
+            // Admission finds nothing committed (another attempt commits after it looked), so it gives another id.
+            val gateway = gateway(committed = CommittedRequests.NONE)
+            val first = gateway.execute(request(aggregateId = "cart-1", requestId = "r-raced"))
+            first.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+
+            val retried = gateway.execute(request(aggregateId = null, requestId = "r-raced"))
+            retried.status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
+            retried.duplicate.assert().isTrue()
+            retried.ref.assert().isEqualTo(first.ref)
+            // The same request id sent on an aggregate it names is a reuse of it, not a retry.
+            gateway.execute(request(aggregateId = "cart-2", requestId = "r-raced"))
+                .error!!.code.assert().isEqualTo(FrameworkCodes.COMMAND_REQUEST_ID_REUSED)
+        }
+
+    @Test
     fun `the command id should come from the global generator, a new aggregate's from its type's`(): Unit =
         runBlocking {
             val types = CopyOnWriteArrayList<AggregateType>()

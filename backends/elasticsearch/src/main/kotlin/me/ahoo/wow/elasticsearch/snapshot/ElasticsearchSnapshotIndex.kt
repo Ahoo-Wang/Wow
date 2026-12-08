@@ -69,36 +69,36 @@ internal object ElasticsearchSnapshotIndex {
             "numeric_detection": false,
             "dynamic_templates": $DYNAMIC_TEMPLATES,
             "properties": {
-              "tenantId": { "type": "keyword" },
-              "aggregateId": { "type": "keyword" },
+              "tenant_id": { "type": "keyword" },
+              "aggregate_id": { "type": "keyword" },
               "version": { "type": "integer" },
-              "ownerId": { "type": "keyword" },
-              "spaceId": { "type": "keyword" },
+              "owner_id": { "type": "keyword" },
+              "space_id": { "type": "keyword" },
               "deleted": { "type": "boolean" },
               "access": { "type": "object", "dynamic": true },
-              "accessPresent": { "type": "object", "dynamic": true },
-              "accessNull": { "type": "keyword" },
-              "firstEventTime": { "type": "long" },
-              "lastEventTime": { "type": "long" },
+              "access_present": { "type": "object", "dynamic": true },
+              "access_null": { "type": "keyword" },
+              "first_event_time": { "type": "long" },
+              "last_event_time": { "type": "long" },
               "operator": {
                 "properties": {
                   "id": { "type": "keyword" },
-                  "tenantId": { "type": "keyword" },
-                  "actedElsewhere": { "type": "boolean" }
+                  "tenant_id": { "type": "keyword" },
+                  "acted_elsewhere": { "type": "boolean" }
                 }
               },
-              "firstOperator": {
+              "first_operator": {
                 "properties": {
                   "id": { "type": "keyword" },
-                  "tenantId": { "type": "keyword" },
-                  "actedElsewhere": { "type": "boolean" }
+                  "tenant_id": { "type": "keyword" },
+                  "acted_elsewhere": { "type": "boolean" }
                 }
               },
               "schedules": { "type": "object", "dynamic": true },
               "state": { "type": "object", "dynamic": false },
-              "schemaFingerprint": { "type": "keyword", "index": false, "doc_values": false },
-              "stateRevision": { "type": "integer" },
-              "staleVersion": { "type": "integer" }
+              "schema_fingerprint": { "type": "keyword", "index": false, "doc_values": false },
+              "state_revision": { "type": "integer" },
+              "stale_version": { "type": "integer" }
             }
           }
     """.trimIndent()

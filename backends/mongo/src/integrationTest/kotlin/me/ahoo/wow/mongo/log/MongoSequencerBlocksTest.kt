@@ -195,7 +195,7 @@ class MongoSequencerBlocksTest : MongoLogFixtures() {
     }
 
     private fun counters(context: String) =
-        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection(context, "partition"))
+        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(countersCollection(context))
 
     private fun counter(context: String) =
         counters(context).find(Filters.eq("_id", 0)).first()!!

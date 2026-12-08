@@ -23,7 +23,7 @@ Use this page to find out, before you migrate, what happens to each 9.x capabili
 | Wait chain tail headers (`Command-Wait-Tail-*`) | Replaced | A multi-hop `Wow-Wait` plan. |
 | Waiting across contexts | Kept | Signals go straight to the originating node. |
 | Server-sent events for results | Kept | One event per hop reached. |
-| Request id idempotency | Kept | The request id is unique per tenant and aggregate type; a reuse with another command type is refused. |
+| Request id idempotency | Kept | The request id is unique per tenant and aggregate type (per partition on MongoDB); a reuse with another command type, or on another aggregate, is refused. |
 | Bloom filter idempotency checker | Replaced | Each cached aggregate keeps its most recent requests, derived from the log; storage answers the rest. |
 | Command rewriter (`CommandBuilderRewriter`) | Replaced | A command transformer at admission; it may not change the command's identity. One that sent commands of its own takes the service's `CommandClient` as a constructor parameter, as any bean does. One that refused the command, such as a lookup that finds nothing, calls `reject(code, message)` with a code declared on the aggregate it is mounted under; anything else it throws is a 500 ([Reject in a transformer](../guide/rejections#reject-in-a-transformer)). |
 | Commands mounted on another aggregate (`@AggregateRoot(commands)`) | Replaced | `@MountedCommand`, and `@Unaddressed` for commands that do not name their aggregate. |

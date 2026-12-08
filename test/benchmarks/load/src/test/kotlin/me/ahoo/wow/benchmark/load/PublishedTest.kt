@@ -63,11 +63,11 @@ class PublishedTest {
             it.context.assert().isEqualTo("transfer")
             it.aggregate.assert().isEqualTo("account")
             it.subscription.assert().isEqualTo("wow.transport-sink.account")
-            it.postgresQuery().assert().contains("from \"wow_log__transfer__partition\" p")
+            it.postgresQuery().assert().contains("from \"wow_log_partition__transfer\" p")
                 .contains("from \"wow_log__transfer__account\" l")
                 .contains("where subscription = 'wow.transport-sink.account'")
             it.mongoLoop().assert().contains("db.getCollection('wow_log__transfer__account')")
-                .contains("db.getCollection('wow_log__transfer__partition')")
+                .contains("db.getCollection('wow_log_partition__transfer')")
                 .contains("saved.find({subscription: 'wow.transport-sink.account'})")
         }
         assertThrows<IllegalArgumentException> { PublishedStream.of("transfer") }

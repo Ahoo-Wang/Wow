@@ -31,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.mongo.MongoFailures
+import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.mongo.log.MongoEventLog.Companion.GAP_FAILED
 import me.ahoo.wow.spi.Ddl
 import org.bson.BsonDocument
@@ -99,7 +100,7 @@ class MongoLogRefusalTextTest {
         registry = registry,
         context = "shop",
         partitions = 1,
-        countersName = "wow_log__shop__partition",
+        countersName = "wow_log_partition__shop",
         ddl = Ddl.NONE,
         sharded = false,
         appendMillis = 5_000L,
@@ -183,30 +184,31 @@ class MongoLogRefusalTextTest {
     }
 
     @Test
-    fun `unensuredLogOf and verifyWalkGrant refuse an aggregate named like the partition counters`() {
+    fun `unensuredLogOf and verifyWalkGrant accept an aggregate named partition apart from partition counters`() {
         val orders = mockk<MongoCollection<Document>>()
+        val partitions = mockk<MongoCollection<Document>>()
         val database = mockk<MongoDatabase> {
             every { getCollection("wow_log__shop__order") } returns orders
+            every { getCollection("wow_log__shop__partition") } returns partitions
         }
         val collections = logCollections(database = database)
 
         collections.unensuredLogOf("order").assert().isSameAs(orders)
         listOf("partition", "Partition").forEach { name ->
-            assertThrows<IllegalArgumentException> { collections.unensuredLogOf(name) }.message.assert()
-                .describedAs(name)
-                .isEqualTo(
-                    "The log collection wow_log__shop__partition of the aggregate $name in shop would be the " +
-                        "log's partition counters collection, so the aggregate cannot have one. Rename the aggregate.",
-                )
+            collections.unensuredLogOf(name).assert().describedAs(name).isSameAs(partitions)
         }
+        // Even with a long context truncated to MAX_LENGTH, wow_log_partition__ and wow_log__ never collide.
+        val longContext = "c".repeat(80)
+        val longCounters = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, longContext)
+        val longAggregate = MongoNames.of(MongoEventLog.PREFIX, longContext, "partition")
+        longCounters.assert().startsWith("wow_log_partition__").isNotEqualTo(longAggregate)
 
+        every { partitions.updateOne(any<Bson>(), any<Bson>()) } returns UpdateResult.acknowledged(0, 0, null)
         val walks = mockk<MongoCollection<Document>> {
             every { updateOne(any<Bson>(), any<Bson>()) } returns UpdateResult.acknowledged(0, 0, null)
         }
         val access = MongoLogAccess(Dispatchers.Unconfined, collections, mockk(), walks, 1)
-        assertThrows<IllegalArgumentException> { access.verifyWalkGrant("shop", listOf("Partition")) }.message.assert()
-            .contains("wow_log__shop__partition")
-            .contains("Partition")
+        access.verifyWalkGrant("shop", listOf("Partition"))
     }
 
     private fun warnings(block: () -> Unit): List<ILoggingEvent> {

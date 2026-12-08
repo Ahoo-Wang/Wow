@@ -68,15 +68,15 @@ class ElasticsearchEventSinkAccessTest {
             search.index(index).size(MAX_HITS)
                 .query { query ->
                     query.bool { bool ->
-                        bool.filter { it.term { term -> term.field("tenantId").value(ref.tenantId) } }
-                            .filter { it.term { term -> term.field("aggregateId").value(ref.id) } }
+                        bool.filter { it.term { term -> term.field("tenant_id").value(ref.tenantId) } }
+                            .filter { it.term { term -> term.field("aggregate_id").value(ref.id) } }
                     }
                 }
                 .sort { it.field { field -> field.field("version").order(SortOrder.Asc) } }
         }, ObjectNode::class.java).await()
         response.hits().hits().map { hit ->
             val source = checkNotNull(hit.source())
-            AccessValues.of(source.get("access")) to source.get("accessVersion")?.intValue()
+            AccessValues.of(source.get("access")) to source.get("access_version")?.intValue()
         }
     }
 
@@ -92,7 +92,7 @@ class ElasticsearchEventSinkAccessTest {
         ElasticsearchFixture.client.indices().refresh { it.index(index) }.await()
         val response = ElasticsearchFixture.client.search({ search ->
             search.index(index).size(MAX_HITS)
-                .query { query -> query.term { term -> term.field("aggregateId").value(ref.id) } }
+                .query { query -> query.term { term -> term.field("aggregate_id").value(ref.id) } }
                 .sort { it.field { field -> field.field("version").order(SortOrder.Asc) } }
         }, ObjectNode::class.java).await()
         response.hits().hits().map { hit ->

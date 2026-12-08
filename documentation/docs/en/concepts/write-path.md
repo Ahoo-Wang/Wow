@@ -67,7 +67,7 @@ Decide may do I/O, so a duplicate request must not run it again. Before deciding
 
 The kernel keeps, with each cached aggregate state, the requests that aggregate committed most recently, derived from the log (32 by default). A request it finds there needs no extra read. When the set cannot answer for certain, the kernel asks storage. The unique key on the request id is still the guarantee: whatever the set says, a request commits at most once.
 
-The log also records the command type each request id was used for. The same request id with a different command type is refused (`wow.command.request-id-reused`). The same request id with the same type is treated as a retry and answered with the first outcome whatever its body: the command body is not compared, and no digest of it is stored. So a request id identifies one business request, and a client sends a changed command under a new id.
+The log also records the command type each request id was used for. The same request id with a different command type is refused (`wow.command.request-id-reused`), and so is the same request id on another aggregate of the type, wherever the log's request key meets it (on MongoDB, within the partition). The same request id with the same type is treated as a retry and answered with the first outcome whatever its body: the command body is not compared, and no digest of it is stored. So a request id identifies one business request, and a client sends a changed command under a new id.
 
 ## The kernel
 

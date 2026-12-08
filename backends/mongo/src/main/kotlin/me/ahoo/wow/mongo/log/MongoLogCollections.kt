@@ -138,15 +138,13 @@ internal class MongoLogCollections(
     /**
      * The collection of [type] for an append: [of], after its unique keys are made sure of under `ddl: none`
      * ([MongoUniqueKeys]), within the store's operation timeout. The keys come first, so a collection refused for
-     * them is not recorded in the registry. A type whose collection would take the partition counters' name is refused
-     * before either, by its name alone. An action the store's account may not take while making sure of the
+     * them is not recorded in the registry. An action the store's account may not take while making sure of the
      * collection (`13`, `Unauthorized`: a format claimed or read, an index created or listed, a collection sharded) is
      * refused, naming the collection and what MongoDB refused: nothing of an append has been sent yet.
      */
     fun writable(type: AggregateType): AggregateCollection {
         require(type.context == context) { "$type is not in context $context." }
         val name = logNameOf(type.name)
-        check(name != countersName) { countersClash(type.name, name) }
         keys.beforeWrite(unensuredLogOf(type.name))
         return try {
             of(type.name)
@@ -171,11 +169,6 @@ internal class MongoLogCollections(
         (denied as? MongoCommandException)?.errorMessage?.let { REFUSED_COMMAND.find(it)?.groupValues?.get(1) }
             ?: "a command"
 
-    /** Why [aggregate], whose log collection would be [name], has none: [name] is the partition counters'. */
-    private fun countersClash(aggregate: String, name: String): String =
-        "The log collection $name of the aggregate $aggregate in $context would be the log's partition counters " +
-            "collection, so the aggregate cannot have one. Rename the aggregate."
-
     /**
      * Why a seal may not write into the collections [names] under `ddl: none`: the refusal of the first that does not
      * exist or lacks a unique key ([MongoUniqueKeys]), else null. A seal writes into every collection a block names, and
@@ -197,14 +190,9 @@ internal class MongoLogCollections(
 
     /**
      * The log collection of [aggregate] as it is, neither created nor registered: what a check of the account's grant
-     * on it addresses before the collection's first append ([MongoLogAccess.verifyWalkGrant]); refuses a name that
-     * takes the partition counters collection's.
+     * on it addresses before the collection's first append ([MongoLogAccess.verifyWalkGrant]).
      */
-    fun unensuredLogOf(aggregate: String): MongoCollection<Document> {
-        val name = logNameOf(aggregate)
-        require(name != countersName) { countersClash(aggregate, name) }
-        return database.getCollection(name)
-    }
+    fun unensuredLogOf(aggregate: String): MongoCollection<Document> = database.getCollection(logNameOf(aggregate))
 
     /**
      * The collection of [type] when it exists: one this log made sure of, or one the registry lists, read again when
@@ -230,7 +218,6 @@ internal class MongoLogCollections(
     private fun ensure(aggregate: String): AggregateCollection {
         val collection =
             AggregateCollection(aggregate, MongoNames.of(PREFIX, context, aggregate), database, appendMillis, context)
-        require(collection.name != countersName) { countersClash(aggregate, collection.name) }
         MongoFormat.claim(database, collection.name, FORMAT, ddl)
         val log = collection.log
         INDEXES.forEach { MongoFormat.index(log, it, ddl) }

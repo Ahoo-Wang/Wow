@@ -47,8 +47,9 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
     /**
      * Makes sure of the alias [index], of [kind] in [format], as [ddl] says:
      * - under `auto`, a missing pair is created from [definition], the index and its alias in one request;
-     * - under `auto` and `validate`, the index behind an existing alias must record the layout, and the alias must
-     *   point at that one index as its write index;
+     * - under `auto` and `validate`, the index behind an existing alias must record the layout, the alias must
+     *   point at that one index as its write index, and the index must map every parameter [definition]'s mappings
+     *   declare as they do ([checkShape]);
      * - a property its layout gained within its format ([ADDED], #7370) that the index lacks, created by an earlier
      *   version, is added to its mapping under `auto`, and refuses the store under `validate`, naming the request that
      *   adds it;
@@ -91,7 +92,9 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
             is Found.Alias -> {
                 val mapping = checkNotNull(mapping(found.index)) { missingAlias(index) }
                 checkLayout(index, mapping, kind, format)
-                addMissing(found.index, mapping, ADDED[kind].orEmpty(), ddl)
+                val added = addMissing(found.index, mapping, ADDED[kind].orEmpty(), ddl)
+                val current = if (added) checkNotNull(mapping(found.index)) { missingAlias(index) } else mapping
+                checkShape(index, definition, current)
             }
         }
         awaitActive(index)
@@ -164,11 +167,16 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
     /**
      * Adds to [index]'s mapping each of [added], properties of its layout added within its format, that [mapping]
      * lacks: under `auto` in one request (adding a property is allowed on an index that holds documents), under
-     * `validate` refused, naming the request.
+     * `validate` refused, naming the request. Answers whether it added any.
      */
-    private suspend fun addMissing(index: String, mapping: TypeMapping, added: Map<String, String>, ddl: Ddl) {
+    private suspend fun addMissing(
+        index: String,
+        mapping: TypeMapping,
+        added: Map<String, String>,
+        ddl: Ddl,
+    ): Boolean {
         val missing = added.filterKeys { it !in mapping.properties() }
-        if (missing.isEmpty()) return
+        if (missing.isEmpty()) return false
         val properties = missing.entries.joinToString(", ", "{ \"properties\": { ", " } }") { (name, property) ->
             "\"$name\": $property"
         }
@@ -179,6 +187,7 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
         }
         client.indices().putMapping(PutMappingRequest.of { it.index(index).withJson(StringReader(properties)) })
             .awaitElasticsearch()
+        return true
     }
 
     /** The mapping of [index], or null when it does not exist. */
@@ -259,6 +268,23 @@ internal class ElasticsearchIndices(private val client: ElasticsearchAsyncClient
         val ACTIVE_TIMEOUT: Duration = 30.seconds
         private val ACTIVE_FIRST_PAUSE: Duration = 50.milliseconds
         private val ACTIVE_MAX_PAUSE: Duration = 1.seconds
+
+        /**
+         * Refuses [mapping] of [index] unless it maps every parameter the mappings of [definition] declare as they do
+         * ([ElasticsearchMappingShape]), naming each difference and the remedy.
+         */
+        fun checkShape(index: String, definition: String, mapping: TypeMapping) {
+            val declared = CreateIndexRequest.of { it.index(concreteOf(index)).withJson(StringReader(definition)) }
+                .mappings() ?: return
+            val differences = ElasticsearchMappingShape.differences(declared, mapping)
+            check(differences.isEmpty()) {
+                "The Elasticsearch index behind [$index] maps otherwise than this version of Wow declares and relies " +
+                    "on: ${differences.joinToString("; ")}. It holds nothing the log does not: delete " +
+                    "[${concreteOf(index)}] and rebuild it from the log (an events index by its sink's subscription " +
+                    "from the beginning, a snapshot index by a snapshot rebuild), which ddl auto then creates as " +
+                    "declared."
+            }
+        }
 
         /** Refuses [mapping] of [index] unless it records the layout of [kind] in [format]. */
         fun checkLayout(index: String, mapping: TypeMapping, kind: String, format: Int) {

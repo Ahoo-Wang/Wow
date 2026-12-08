@@ -280,7 +280,7 @@ class ElasticsearchQuerySchemaAdapterTest {
     fun `a search that names no field is offered only over marked fields, a phrase only when each of them takes one`() {
         val keywords = bind(
             logical("tenantId" to scalar(QueryValueType.STRING), "name" to scalar(QueryValueType.STRING)),
-            TypeMapping.of { it.properties("tenantId") { it.keyword { it } }.properties("name") { it.text { it } } },
+            TypeMapping.of { it.properties("tenant_id") { it.keyword { it } }.properties("name") { it.text { it } } },
         )
         keywords.capabilities.assert().doesNotContain(QueryCapability.FULL_TEXT_TERMS, QueryCapability.FULL_TEXT_PHRASE)
         val semantic = bind(
@@ -440,7 +440,7 @@ class ElasticsearchQuerySchemaAdapterTest {
             ),
         )
         val mapping = TypeMapping.of {
-            it.properties("tenantId") { it.keyword { it } }
+            it.properties("tenant_id") { it.keyword { it } }
                 .properties("state.capped") { it.keyword { it.ignoreAbove(3) } }
         }
         val facts = ElasticsearchQuerySchemaAdapter.facts(
@@ -451,7 +451,7 @@ class ElasticsearchQuerySchemaAdapterTest {
         val schema = facts.compile(QueryModel.SNAPSHOT, definition)
         schema.provisional.assert().isTrue()
         schema.capabilities.assert().contains(QueryCapability.FULL_TEXT_TERMS)
-        schema.path("tenantId", QueryCapability.EXACT_MATCH).assert().isEqualTo("tenantId")
+        schema.path("tenantId", QueryCapability.EXACT_MATCH).assert().isEqualTo("tenant_id")
         schema.path("tenantId", QueryCapability.FULL_TEXT_TERMS).assert().isNull()
         listOf(
             QueryCapability.PRESENCE,

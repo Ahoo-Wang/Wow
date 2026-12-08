@@ -103,3 +103,6 @@ abstract class MongoLogFixtures {
 
 /** The name of [aggregate]'s log collection in [context], which every test of the log reads by. */
 internal fun collection(context: String, aggregate: String) = "wow_log__${context.replace('-', '_')}__$aggregate"
+
+internal fun countersCollection(context: String) =
+    me.ahoo.wow.mongo.MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, context)

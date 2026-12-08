@@ -383,8 +383,7 @@ class CommandGateway @InternalWowApi constructor(
     }
 
     /**
-     * [refused], told to the observer by its code and logged at DEBUG ([RejectionLog]): refusing is admission's ordinary
-     * work.
+     * [refused], told to the observer by its code and logged at DEBUG ([RejectionLog]): refusing is ordinary work.
      */
     private fun observedRefusal(refused: CommandResult): CommandResult = refused.also { result ->
         result.error?.let {
@@ -665,6 +664,7 @@ class CommandGateway @InternalWowApi constructor(
             operator = operator,
             wait = plan.within(minOf(plan.timeout, coordinator.options.maxTimeout)),
             caller = caller,
+            assigned = !unaddressed.isAssigned,
         )
         val shards = sharded?.let { ShardedJobs.shardCommands(admitted, it, ids.global::next) }.orEmpty()
         return Admission.Admitted(command.model, admitted, facts.transformedFrom, call, shards)

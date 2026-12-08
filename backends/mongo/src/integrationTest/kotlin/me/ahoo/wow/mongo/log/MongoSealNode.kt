@@ -39,7 +39,7 @@ internal class SealNode(
     mongos: Boolean = MongoLogFixture.sharded,
 ) {
     private val database = MongoDatabases.of(client, MongoLogFixture.DATABASE)
-    private val countersName = MongoNames.of(MongoEventLog.PREFIX, context, MongoEventLog.PARTITION_COUNTERS)
+    private val countersName = MongoNames.of(MongoEventLog.PARTITIONS_PREFIX, context)
     val counters = database.getCollection(countersName)
     private val committedCounters = counters.withReadConcern(ReadConcern.MAJORITY)
     private val registry = database.getCollection(MongoEventLog.REGISTRY)

@@ -50,7 +50,7 @@ internal object MongoAggregationCompiler {
         tieBreakers: List<String> = MongoSnapshotDocuments.edgeTieBreakers,
         /** The documents' scope ([me.ahoo.wow.mongo.query.MongoQueryDocuments.scope]). */
         scope: Bson? = null,
-        /** Whether snapshot declared-null pairs may read the `accessNull` marker (#7425). */
+        /** Whether snapshot declared-null pairs may read the `access_null` marker (#7425). */
         useNullMarker: Boolean = true,
     ): List<Bson> = buildList {
         val query = admitted.query
@@ -289,7 +289,7 @@ internal object MongoAggregationCompiler {
         }
         if (admitted.query.elements.isEmpty()) {
             // A metric filter is translated to a `$cond` expression (MongoMetricFilterGuards), where `$eq` over the
-            // array field `accessNull` would compare the whole array to a string rather than matching an element.
+            // array field `access_null` would compare the whole array to a string rather than matching an element.
             return MongoMatchCompiler.compile(filter, admitted, useNullMarker = false)
         }
         return MongoMatchCompiler.compileScoped(filter, admitted)

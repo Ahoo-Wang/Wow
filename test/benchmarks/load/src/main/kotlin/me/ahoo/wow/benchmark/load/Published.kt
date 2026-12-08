@@ -39,7 +39,7 @@ class PublishedStream(val context: String, val aggregate: String) {
     val subscription: String = "wow.transport-sink.$aggregate"
 
     private val log = "wow_log__${context}__$aggregate"
-    private val counters = "wow_log__${context}__partition"
+    private val counters = "wow_log_partition__$context"
 
     /**
      * The statement psql repeats: one row a partition, `epoch|partition|head|checkpoint|commit time|aggregate`, the

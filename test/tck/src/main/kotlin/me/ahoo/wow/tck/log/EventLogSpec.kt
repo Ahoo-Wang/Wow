@@ -85,23 +85,24 @@ abstract class EventLogSpec : EventLogVoidCases() {
         }
 
     @Test
-    fun `a request id reused by aggregates of two partitions is answered by the first commit or commits again`(): Unit =
-        runBlocking {
-            // A request key unique within a partition, as MongoDB's, does not meet the other partition's.
-            val log = createLog(partitions = 4)
-            val first = stream("a", 1, requestId = "request")
-            log.append(first).assert().isInstanceOf(AppendOutcome.Committed::class.java)
-            val elsewhere = generateSequence(1) { it + 1 }.map { "b-$it" }
-                .first { Partitioner.partitionOf(type.ref("tenant", it), 4) != Partitioner.partitionOf(first.ref, 4) }
-            when (val again = log.append(stream(elsewhere, 1, requestId = "request"))) {
-                is AppendOutcome.AlreadyCommitted -> again.existing.ref.assert().isEqualTo(first.ref)
-                is AppendOutcome.Committed ->
-                    log.findByRequestId(type.ref("tenant", elsewhere), "request").committed()?.ref.assert()
-                        .isEqualTo(type.ref("tenant", elsewhere))
-                else -> throw AssertionError("Neither a duplicate nor a commit: $again")
-            }
-            log.findByRequestId(first.ref, "request").committed()?.ref.assert().isEqualTo(first.ref)
+    fun `a request id reused by aggregates of two partitions meets the first commit as far as the request key spans`():
+        Unit = runBlocking {
+        val log = createLog(partitions = 4)
+        val first = stream("a", 1, requestId = "request")
+        log.append(first).assert().isInstanceOf(AppendOutcome.Committed::class.java)
+        val elsewhere = generateSequence(1) { it + 1 }.map { "b-$it" }
+            .first { Partitioner.partitionOf(type.ref("tenant", it), 4) != Partitioner.partitionOf(first.ref, 4) }
+        val again = log.append(stream(elsewhere, 1, requestId = "request"))
+        if (requestKeySpansType) {
+            (again as AppendOutcome.AlreadyCommitted).existing.ref.assert().isEqualTo(first.ref)
+        } else {
+            // A request key unique within a partition, as MongoDB's, does not meet the other partition's: it commits.
+            again.assert().isInstanceOf(AppendOutcome.Committed::class.java)
+            log.findByRequestId(type.ref("tenant", elsewhere), "request").committed()?.ref.assert()
+                .isEqualTo(type.ref("tenant", elsewhere))
         }
+        log.findByRequestId(first.ref, "request").committed()?.ref.assert().isEqualTo(first.ref)
+    }
 
     @Test
     fun `the attempts of one creation, drawn in two partitions, commit one aggregate under the request's claim`(): Unit =
