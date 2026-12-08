@@ -8,6 +8,13 @@ val scannedProjects = rootProject.subprojects
     .sortedBy { it.path }
 tasks.named<Test>("test") {
     systemProperty("wow-test.repository.root", projectDir.toPath().relativize(rootDir.toPath()).toString())
+    // GradleNetworkRetryTest holds gradle.properties' retry to the Gradle that runs the build: its distribution, by its
+    // version (the home's path differs by machine, so it is no input itself).
+    inputs.file(rootProject.layout.projectDirectory.file("gradle.properties"))
+        .withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("gradleProperties")
+    inputs.property("gradleVersion", gradle.gradleVersion)
+    val gradleHome = gradle.gradleHomeDir?.absolutePath.orEmpty()
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("-Dwow-test.gradle.home=$gradleHome") })
     inputs.files(
         scannedProjects.flatMap { subproject ->
             listOf(

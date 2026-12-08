@@ -157,12 +157,16 @@ const STEP = [
 test('every job that saves the Gradle cache forgets its 404 records last when it fails; a read-only one does not', () => {
   const jobs = gradleJobs();
   const writers = jobs.filter(job => !job.readOnly);
-  // Jobs that save the Gradle home on main (secondary Gradle jobs read the main cache without duplicating it, and
-  // documentation-deploy.yml's dokka restores no cache since it builds what Pages deploys (#8464)).
+  // Jobs that save the Gradle home on main (secondary Gradle jobs read the main cache without duplicating it, but for
+  // view-store-contract and eshop-web-e2e, which resolve more than any entry they would borrow holds and met Maven
+  // Central's 429 (#8509); documentation-deploy.yml's dokka restores no cache since it builds what Pages deploys
+  // (#8464)).
   assert.deepEqual(writers.map(job => `${job.file}:${job.name}`).sort(), [
     'ci.yml:axon-server',
     'ci.yml:check',
+    'ci.yml:eshop-web-e2e',
     'ci.yml:integration',
+    'ci.yml:view-store-contract',
     'mongo-cluster.yml:cluster',
     'soak.yml:soak',
   ]);
