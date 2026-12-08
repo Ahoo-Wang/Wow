@@ -16,6 +16,7 @@ package me.ahoo.wow.runtime.admission
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.spi.auth.Authorization
 
 /**
  * What a caller asks of a service route, as authorization sees it before the request is decoded:

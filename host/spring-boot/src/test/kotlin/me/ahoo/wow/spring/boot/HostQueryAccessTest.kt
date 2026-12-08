@@ -38,8 +38,8 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.engine.QueryEngine
 import me.ahoo.wow.query.policy.GovernedAggregates
 import me.ahoo.wow.query.policy.QueryPolicy
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.config.WowConfigurationException
 import me.ahoo.wow.spring.boot.HostQueryFixtures.ACCOUNT
 import me.ahoo.wow.spring.boot.HostQueryFixtures.eventually
@@ -64,9 +64,9 @@ class ReadersOnly {
     @Bean
     fun readerRole(): ReadAuthorizer = ReadAuthorizer { caller, read ->
         if ("reader" in caller.attributes["roles"].orEmpty()) {
-            ReadAuthorization.Allowed
+            Authorization.Allowed
         } else {
-            ReadAuthorization.Denied.of("${caller.subject} may not read ${read.type}: it needs the reader role.")
+            Authorization.Denied.of("${caller.subject} may not read ${read.type}: it needs the reader role.")
         }
     }
 }

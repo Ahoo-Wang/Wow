@@ -259,10 +259,11 @@ object SurfaceRules {
      * every other public declaration of the two modules carries one (D483 ⑫).
      */
     val APPLICATION_API: Map<String, String> = mapOf(
+        "me.ahoo.wow.spi.auth.Authorization" to
+            "what a CommandAuthorizer, ServiceRouteAuthorizer or ReadAuthorizer answers",
         "me.ahoo.wow.spi.json.WowJson" to "the JSON an application reads records with (guide/queries.md)",
         "me.ahoo.wow.query.policy.ReadAuthorizer" to "a bean the application gives (guide/spring-boot.md)",
         "me.ahoo.wow.query.policy.ReadAction" to "what a ReadAuthorizer is asked",
-        "me.ahoo.wow.query.policy.ReadAuthorization" to "what a ReadAuthorizer answers",
         "me.ahoo.wow.query.filter.QueryType" to "the operation a ReadAction names",
         "me.ahoo.wow.query.QueryEntry" to "the entry a ReadAction names",
         "me.ahoo.wow.query.schema.QueryModel" to "the model a ReadAction names",

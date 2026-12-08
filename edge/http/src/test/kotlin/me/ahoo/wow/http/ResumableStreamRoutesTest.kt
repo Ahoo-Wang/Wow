@@ -30,8 +30,8 @@ import me.ahoo.wow.query.backend.PositionedRecord
 import me.ahoo.wow.query.error.QueryBusyException
 import me.ahoo.wow.query.error.QueryErrors
 import me.ahoo.wow.query.json.QueryJson
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -221,7 +221,7 @@ class ResumableStreamRoutesTest {
         val node = QueryNode(
             manifest = StateMaskingRoutesTest.sensitiveManifest(),
             readAuthorizer = ReadAuthorizer { caller, _ ->
-                if (caller.subject == "bob") ReadAuthorization.Denied.of("Not allowed.") else ReadAuthorization.Allowed
+                if (caller.subject == "bob") Authorization.Denied.of("Not allowed.") else Authorization.Allowed
             },
         )
         val bySensitive =

@@ -16,9 +16,9 @@ package me.ahoo.wow.analytics.catalog.server
 import me.ahoo.wow.analytics.catalog.api.AnalyticsCatalogContext
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.query.policy.ReadAction
-import me.ahoo.wow.query.policy.ReadAuthorization
 import me.ahoo.wow.query.policy.ReadAuthorizer
 import me.ahoo.wow.query.schema.QueryModel
+import me.ahoo.wow.spi.auth.Authorization
 
 /**
  * Keeps the catalog to the catalog's roles: a read of the catalog's own aggregates (its sources and datasets, their
@@ -31,12 +31,12 @@ import me.ahoo.wow.query.schema.QueryModel
  * (tenant, owner, space) with each value masked as its lineage says.
  */
 class AnalyticsCatalogReaderRole : ReadAuthorizer {
-    override suspend fun authorize(caller: Caller, read: ReadAction): ReadAuthorization {
+    override suspend fun authorize(caller: Caller, read: ReadAction): Authorization {
         val catalog = read.type.context == AnalyticsCatalogContext.NAME && read.model != QueryModel.DATASET
         return if (!catalog || caller.roles.any { it in AnalyticsCatalogRoles.READERS }) {
-            ReadAuthorization.Allowed
+            Authorization.Allowed
         } else {
-            ReadAuthorization.Denied.of(
+            Authorization.Denied.of(
                 "${caller.subject} reads no source: it needs one of ${AnalyticsCatalogRoles.READERS}.",
             )
         }

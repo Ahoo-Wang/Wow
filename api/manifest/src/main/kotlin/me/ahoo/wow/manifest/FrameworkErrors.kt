@@ -368,9 +368,10 @@ object FrameworkErrors {
     val BY_CODE: Map<String, ErrorManifest> = ALL.associateBy { it.code }
 
     /**
-     * The exception of a request a boundary did not carry out for the framework [code], said as [message]: its status,
-     * retry and `Retry-After` as [ALL] declares them, a code it does not list a 500 no retry gets past. Each boundary
-     * (the in-process clients and queries, a client's transport) maps its own failures with it, once.
+     * The exception of a request a boundary did not carry out for [code], said as [message]: its status, retry and
+     * `Retry-After` as [ALL] declares them; an unknown framework code (`wow.*`) is a 500 and an application code
+     * outside [ALL] is 422 ([DOMAIN_REJECTION_STATUS]), neither retried. Each boundary (the in-process clients and
+     * queries, a client's transport) maps its own failures with it, once.
      */
     @JvmStatic
     @JvmOverloads
@@ -381,9 +382,11 @@ object FrameworkErrors {
         cause: Throwable? = null,
     ): WowProblemException {
         val error = BY_CODE[code]
+        val status = error?.status
+            ?: if (code.startsWith(FrameworkCodes.PREFIX)) INTERNAL_ERROR_STATUS else DOMAIN_REJECTION_STATUS
         return WowProblemException(
             code,
-            error?.status ?: INTERNAL_ERROR_STATUS,
+            status,
             error?.retry ?: RetryAdvice.NONE,
             error?.retryAfter?.seconds,
             message,

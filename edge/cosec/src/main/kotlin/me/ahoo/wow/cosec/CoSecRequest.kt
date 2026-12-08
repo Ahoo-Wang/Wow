@@ -18,7 +18,7 @@ import kotlinx.coroutines.reactor.ReactorContext
 import me.ahoo.cosec.api.context.SecurityContext
 import me.ahoo.cosec.webflux.ReactiveSecurityContexts.securityContextOrNull
 import me.ahoo.wow.api.caller.Caller
-import me.ahoo.wow.runtime.admission.Authorization
+import me.ahoo.wow.spi.auth.Authorization
 
 /**
  * What the CoSec authorizers know of a [Caller]: whether it comes from a request CoSec's pipeline permitted, and as

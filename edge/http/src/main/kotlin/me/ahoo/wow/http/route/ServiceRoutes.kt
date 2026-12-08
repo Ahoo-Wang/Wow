@@ -47,9 +47,9 @@ import me.ahoo.wow.manifest.RouteParameterManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 import me.ahoo.wow.query.admission.QueryTargetException
 import me.ahoo.wow.query.admission.QueryTargets
-import me.ahoo.wow.runtime.admission.Authorization
 import me.ahoo.wow.runtime.admission.RouteAction
 import me.ahoo.wow.runtime.admission.ServiceRouteAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 import me.ahoo.wow.spi.id.DerivedIds
 import me.ahoo.wow.spi.id.GlobalIdGenerator
 import me.ahoo.wow.spi.json.JsonReadFailures
@@ -248,7 +248,9 @@ internal class ServiceRouteHandling(
             acting.scope,
         )
         val decision = authorizer.authorize(caller, action)
-        if (decision is Authorization.Denied) throw problem(decision.code, decision.message)
+        if (decision is Authorization.Denied) {
+            throw ProblemException(statuses.problemOf(decision.code, decision.message, context.name))
+        }
         return acting
     }
 

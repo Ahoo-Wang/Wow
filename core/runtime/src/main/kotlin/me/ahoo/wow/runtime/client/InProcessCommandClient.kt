@@ -53,14 +53,18 @@ import me.ahoo.wow.spi.call.requestIdOf
 class InProcessCommandClient @InternalWowApi constructor(
     private val gateway: CommandGateway,
     private val caller: Caller = Caller.ANONYMOUS,
+    private val statusOf: (code: String, context: String?) -> Int? = { _, _ -> null },
 ) : CommandClient {
-    override fun of(caller: Caller): CommandClient = InProcessCommandClient(gateway, caller)
+    override fun of(caller: Caller): CommandClient = InProcessCommandClient(gateway, caller, statusOf)
 
     override suspend fun send(request: CommandRequest<*>): CommandResult =
-        settled(gateway.execute(serverRequest(sendable(request), WaitPlan.ACCEPTED.within(acceptTimeout(request)))))
+        settled(
+            gateway.execute(serverRequest(sendable(request), WaitPlan.ACCEPTED.within(acceptTimeout(request)))),
+            statusOf,
+        )
 
     override suspend fun wait(request: CommandRequest<*>): CommandResult =
-        settled(gateway.execute(serverRequest(request, request.plan)))
+        settled(gateway.execute(serverRequest(request, request.plan)), statusOf)
 
     override fun stream(request: CommandRequest<*>): Flow<CommandResult> = flow {
         emitAll(gateway.send(serverRequest(request, request.plan)))
@@ -101,17 +105,36 @@ class InProcessCommandClient @InternalWowApi constructor(
     companion object {
         /** [result] when it succeeded; else the exception that says why it did not. */
         @InternalWowApi
-        fun settled(result: CommandResult): CommandResult = when (result.status) {
+        fun settled(
+            result: CommandResult,
+            statusOf: (code: String, context: String?) -> Int? = { _, _ -> null },
+        ): CommandResult = when (result.status) {
             CommandResult.Status.SUCCEEDED -> result
             CommandResult.Status.REJECTED -> throw CommandRejectedException(result)
-            else -> throw problemOf(result)
+            else -> throw problemOf(result, statusOf)
         }
 
         /** The problem of [result], a command that failed. */
         @InternalWowApi
-        fun problemOf(result: CommandResult): WowProblemException {
+        fun problemOf(
+            result: CommandResult,
+            statusOf: (code: String, context: String?) -> Int? = { _, _ -> null },
+        ): WowProblemException {
             val error = checkNotNull(result.error) { "A result that did not succeed has an error." }
-            return problemOf(result, "${result.ref} did not take the command: ${error.code} ${error.message}")
+            val message = "${result.ref} did not take the command: ${error.code} ${error.message}"
+            val problem = problemOf(result, message)
+            val status = statusOf(error.code, result.ref.type.context) ?: return problem
+            if (status == problem.status) return problem
+            return WowProblemException(
+                problem.code,
+                status,
+                problem.retry,
+                problem.retryAfter,
+                message,
+                problem.result,
+                problem.cause,
+                problem.violations,
+            )
         }
 
         /** The problem of [result], a command that failed, said as [message], from [cause] when it is known. */
