@@ -176,6 +176,30 @@ class SurfaceRulesTest {
         )
     }
 
+    @Test
+    fun `the test DSL's ABI should name no SPI type`() {
+        SurfaceRules.testDslSpiReferences(repositoryRoot).assert().isEmpty()
+    }
+
+    @Test
+    fun `test DSL SPI rule should catch any SPI type in a public signature`(@TempDir root: File) {
+        val dsl = ArchitectureRules.TEST_DSL
+        File(root, "${dsl.dir}/api").mkdirs()
+        File(root, "${dsl.dir}/api/${dsl.name}.api").writeText(
+            """
+            public final class me/ahoo/wow/test/AggregateSpec {
+            	public final fun givenRecords ([Lme/ahoo/wow/spi/log/EventRecord;)V
+            	public static synthetic fun givenRecords${'$'}default (Lme/ahoo/wow/test/AggregateSpec;[Lme/ahoo/wow/spi/log/EventRecord;ILjava/lang/Object;)V
+            	public final fun timer (Ljava/lang/String;)Lme/ahoo/wow/spi/timer/Timer;
+            }
+            """.trimIndent(),
+        )
+        SurfaceRules.testDslSpiReferences(root).assert().containsExactly(
+            "${dsl.dir}/api/${dsl.name}.api: me/ahoo/wow/test/AggregateSpec: me/ahoo/wow/spi/log/EventRecord",
+            "${dsl.dir}/api/${dsl.name}.api: me/ahoo/wow/test/AggregateSpec: me/ahoo/wow/spi/timer/Timer",
+        )
+    }
+
     private companion object {
         const val REPOSITORY_ROOT = "wow-test.repository.root"
     }

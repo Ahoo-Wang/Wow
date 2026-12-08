@@ -27,6 +27,7 @@ import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.ReservationTenancy
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.subscribe.PublishedEvent
 import me.ahoo.wow.kernel.AggregateIds
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CachedState
@@ -47,7 +48,6 @@ import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
 import me.ahoo.wow.spi.tenant.TenantPolicy
-import me.ahoo.wow.spi.timer.Timer
 import java.time.Instant
 import kotlin.time.Duration
 
@@ -120,9 +120,7 @@ class AggregateSpec<S : Any> private constructor(
 
     /**
      * Reserves [targets] for the specification, as the service declares them ([ReservedTargets], #7333): a command
-     * sent in one is admitted from a caller that does not act across scopes, whether named through `target` or
-     * through `scope` (without a tenant when the aggregate type's tenant is fixed, and in the aggregate's tenant
-     * otherwise).
+     * sent in one is admitted from a caller that does not act across scopes, named through `target`.
      */
     @ExperimentalWowApi
     fun reserve(targets: ReservedTargets) {
@@ -156,8 +154,8 @@ class AggregateSpec<S : Any> private constructor(
     /** The time the specification is at. */
     val now: Instant get() = Instant.ofEpochMilli(millis)
 
-    /** The timers the aggregate keeps, in whatever status, by key. */
-    fun timer(key: String): Timer? = timers.find(key)
+    /** The timer the aggregate keeps under [key], in whatever status, or null. */
+    fun timer(key: String): ScheduledTimer? = timers.find(key)?.toScheduledTimer()
 
     /**
      * Whether the aggregate holds [key] in [namespace], reserved with [tenancy]: reserved by a command
@@ -292,13 +290,13 @@ class AggregateSpec<S : Any> private constructor(
      * its upgrades.
      */
     fun givenRecords(
-        vararg records: EventRecord,
+        vararg records: PublishedEvent,
         scope: Scope? = null,
         operator: Operator? = null,
         commitTime: Instant = now,
     ) {
         require(records.isNotEmpty()) { "givenRecords needs at least one record." }
-        commitGiven(records.toList(), scope, operator, commitTime)
+        commitGiven(records.map { EventRecord(it.name, it.revision, it.body) }, scope, operator, commitTime)
     }
 
     /**
@@ -348,43 +346,23 @@ class AggregateSpec<S : Any> private constructor(
      * fails the specification, unless [expect] checks it with [Expectations.expectError].
      *
      * [caller] sends it, the specification's by default ([aggregateSpec], [asCaller]), as the gateway admits a
-     * caller's command: in its scope, by its operator, with its application as the request fact `app_id`. [scope]
-     * names a scope it acts in, in the specification's tenant, as `Wow-Scope` does for a caller crossing scopes (its
-     * operator then acting elsewhere). A caller the gateway refuses fails the specification with the gateway's answer:
-     * one of another tenant than the specification's that names no scope, or one naming a scope without
-     * [Caller.crossScope];
+     * caller's command: in its scope, by its operator, with its application as the request fact `app_id`. [target]
+     * names a tenant, a scope, or both as `Wow-Scope` does (a target without a tenant names none, as a reserved target
+     * without a tenant or a command to a fixed-tenant aggregate does). A caller the gateway refuses fails the
+     * specification with the gateway's answer: one of another tenant than the specification's that names no target, or
+     * one naming a target without [Caller.crossScope];
      * [headers] adds request facts (a scheduled command's [me.ahoo.wow.api.schedule.ScheduleContext.headers], say)
-     * and [operator] replaces the caller's. Without a caller, the command is an anonymous one in [scope], none by
-     * default. [headers] never name a fact admission takes from the caller ([CallerAdmission.FACTS], `app_id`): such a
-     * header fails the specification, with or without a caller, since the gateway never records it; give the
-     * application with [caller] instead.
+     * and [operator] replaces the caller's. Without a caller, the command is an anonymous one, which admission refuses
+     * a [target] on unless reserved. [headers] never name a fact admission takes from the caller
+     * ([CallerAdmission.FACTS], `app_id`): such a header fails the specification, with or without a caller, since the
+     * gateway never records it; give the application with [caller] instead.
      *
      * A command whose body names its aggregate ([me.ahoo.wow.api.annotation.AggregateId]) names the specification's,
      * or none: one that names another fails the specification, as admission refuses it.
      */
     fun whenCommand(
         command: Any,
-        requestId: String = "request-${++sequence}",
-        expectedVersion: Int? = null,
-        scope: Scope? = null,
-        headers: Map<String, String> = emptyMap(),
-        operator: Operator? = null,
-        caller: Caller? = null,
-        expect: Expectations<S>.() -> Unit,
-    ) = step("whenCommand(${command.javaClass.simpleName})") {
-        val commandId = "command-${++sequence}"
-        val sent = commandOf(commandId, requestId, command, expectedVersion, targetOf(scope), headers, operator, caller)
-        verify(send(sent), "whenCommand(${command.javaClass.simpleName})", commandId, expect)
-    }
-
-    /**
-     * Sends [command] acting in [target] (as `Wow-Scope` names a tenant, a scope, or both: a target without a tenant
-     * names none, as a reserved target without a tenant or a command to a fixed-tenant aggregate does) and checks its
-     * outcome in [expect], by the same admission rules as [whenCommand].
-     */
-    fun whenCommand(
-        command: Any,
-        target: TargetScope,
+        target: TargetScope? = null,
         requestId: String = "request-${++sequence}",
         expectedVersion: Int? = null,
         headers: Map<String, String> = emptyMap(),
@@ -396,14 +374,6 @@ class AggregateSpec<S : Any> private constructor(
         val sent = commandOf(commandId, requestId, command, expectedVersion, target, headers, operator, caller)
         verify(send(sent), "whenCommand(${command.javaClass.simpleName})", commandId, expect)
     }
-
-    /**
-     * The target a `scope` parameter names: in the specification's tenant when the type has no fixed tenant, and
-     * without a tenant when the type's tenant is fixed (so a reserved target without a tenant or the caller's own
-     * scope is not rewritten into the fixed tenant).
-     */
-    private fun targetOf(scope: Scope?): TargetScope? =
-        scope?.let { TargetScope.of(ref.tenantId.takeIf { tenants.fixedTenant(ref.type) == null }, it) }
 
     /**
      * The command [commandId] of [body], sent by [caller] or the specification's, as [whenCommand] describes: its scope,
@@ -493,36 +463,16 @@ class AggregateSpec<S : Any> private constructor(
         headers.keys.firstOrNull { it in CallerAdmission.FACTS }
 
     /**
-     * Sends [commands] in order, as [whenCommand] sends one (by [caller], in [scope], with [headers], in the name of
-     * [operator]), as the setup of a scenario: each commits, or changes nothing. A command that is rejected, or whose
-     * decide function throws, fails the specification, naming the command and what it was.
+     * Sends [commands] in order, as [whenCommand] sends one (by [caller], acting in [target], with [headers], in the
+     * name of [operator]), as the setup of a scenario: each commits, or changes nothing. A command that is rejected,
+     * or whose decide function throws, fails the specification, naming the command and what it was.
      */
     fun givenCommands(
         vararg commands: Any,
-        scope: Scope? = null,
+        target: TargetScope? = null,
         headers: Map<String, String> = emptyMap(),
         operator: Operator? = null,
         caller: Caller? = null,
-    ) = sendGivenCommands(commands, targetOf(scope), headers, operator, caller)
-
-    /**
-     * Sends [commands] in order acting in [target], as [whenCommand] with [target] sends one, as the setup of a
-     * scenario.
-     */
-    fun givenCommands(
-        vararg commands: Any,
-        target: TargetScope,
-        headers: Map<String, String> = emptyMap(),
-        operator: Operator? = null,
-        caller: Caller? = null,
-    ) = sendGivenCommands(commands, target, headers, operator, caller)
-
-    private fun sendGivenCommands(
-        commands: Array<out Any>,
-        target: TargetScope?,
-        headers: Map<String, String>,
-        operator: Operator?,
-        caller: Caller?,
     ) {
         require(commands.isNotEmpty()) { "givenCommands needs at least one command." }
         commands.forEach { body ->

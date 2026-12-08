@@ -11,8 +11,6 @@
  * limitations under the License.
  */
 
-@file:OptIn(WowSpi::class)
-
 package me.ahoo.wow.analytics.catalog.domain.dataset
 
 import me.ahoo.test.asserts.assert
@@ -29,9 +27,8 @@ import me.ahoo.wow.analytics.catalog.api.dataset.ReviseDataset
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.REGIONS_ID
 import me.ahoo.wow.analytics.catalog.domain.DatasetFixtures.SOURCES
 import me.ahoo.wow.analytics.catalog.domain.warehouse.KnownAggregates
-import me.ahoo.wow.api.annotation.WowSpi
+import me.ahoo.wow.api.subscribe.PublishedEvent
 import me.ahoo.wow.spi.json.WowJson
-import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.test.AggregateSpec
 import me.ahoo.wow.test.aggregateSpec
 import org.junit.jupiter.api.Test
@@ -76,12 +73,12 @@ class DatasetEarlierSpellingSpec {
     }
 
     /** The record of [artifact]'s publication, its scope's flag under [key]. */
-    private fun record(artifact: DatasetArtifact, key: String): EventRecord {
+    private fun record(artifact: DatasetArtifact, key: String): PublishedEvent {
         val node = WowJson.mapper.valueToTree<ObjectNode>(DatasetPublished(artifact, regions))
         val scope = node.get("artifact").get("scope") as ObjectNode
         scope.remove("tenantless")
         scope.put(key, true)
-        return EventRecord.of("analytics-catalog.dataset.DatasetPublished", 1, node.toString())
+        return PublishedEvent.of("analytics-catalog.dataset.DatasetPublished", 1, node.toString())
     }
 
     @Test

@@ -235,7 +235,7 @@ Every generated method (and `ServiceRoutes.call`) takes `ServiceRouteOptions` la
 
 ## Test a route
 
-A handler is tested by calling it with a call the test DSL builds, `routeCall(caller, tenantId, scope, queries, commands, requestId)` of `wow-test`: it acts in its caller's tenant and scope unless the test names others, it sends its commands as the caller, and a handler that reads or sends what the test gave none of fails, saying what to give. The queries are the query side before a caller is chosen, which the call asks as its caller in its tenant and scope, as a node does: a real one over snapshots held in memory (`memoryQueries` of `wow-test-query`), and the commands an `answeringCommandClient { call -> … }`, which answers each request and keeps it in `calls` ([Testing](./testing#service-routes)):
+A handler is tested by calling it with a call the test DSL builds, `routeCall(caller, target, queries, commands, requestId)` of `wow-test`: it acts in its caller's tenant and scope unless `target` (`TargetScope`) names others, it sends its commands as the caller, and a handler that reads or sends what the test gave none of fails, saying what to give. The queries are the query side before a caller is chosen, which the call asks as its caller in its tenant and scope, as a node does: a real one over snapshots held in memory (`memoryQueries` of `wow-test-query`), and the commands an `answeringCommandClient { call -> … }`, which answers each request and keeps it in `calls` ([Testing](./testing#service-routes)):
 
 <!-- sample: examples/eshop/catalog/catalog-domain/src/test/kotlin/me/ahoo/wow/example/eshop/catalog/domain/product/StorefrontTest.kt#call -->
 

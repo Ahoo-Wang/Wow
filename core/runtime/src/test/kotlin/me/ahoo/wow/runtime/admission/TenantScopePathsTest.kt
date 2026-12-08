@@ -37,17 +37,17 @@ class TenantScopePathsTest : CommandGatewayFixtures() {
         gateway().execute(ServerCommandRequest.of(AddItem("apple"), ref, caller = caller, targetScope = target))
     }
 
-    /** What the specification of the cart says of [caller]'s AddItem, acting in [scope] when given. */
-    private fun spec(caller: Caller, scope: Scope? = null) =
+    /** What the specification of the cart says of [caller]'s AddItem, acting in [target] when given. */
+    private fun spec(caller: Caller, target: TargetScope? = null) =
         aggregateSpec(model, id = ref.id, tenantId = ref.tenantId) {
-            whenCommand(AddItem("apple"), scope = scope, caller = caller) { expectNoError() }
+            whenCommand(AddItem("apple"), target = target, caller = caller) { expectNoError() }
         }
 
     /** The gateway refuses [caller] in [target] with [code], and the specification fails with its answer. */
     private fun refusedAlike(code: String, caller: Caller, target: TargetScope? = null) {
         val refused = gateway(caller, target)
         refused.assertRefused(code)
-        assertThrownBy<IllegalArgumentException> { spec(caller, target?.scope) }.hasMessage(
+        assertThrownBy<IllegalArgumentException> { spec(caller, target) }.hasMessage(
             "The gateway refuses AddItem from this caller, $code: ${refused.error!!.message} A specification sends " +
                 "only what admission takes: give a caller of the specification's tenant, or one that acts across " +
                 "scopes (crossScope) for another tenant or scope.",
@@ -69,7 +69,7 @@ class TenantScopePathsTest : CommandGatewayFixtures() {
     fun `a crossScope caller of another tenant acts in the target's tenant and scope on either path`() {
         val target = TargetScope.of(TENANT, Scope("bob", "home"))
         gateway(admin, target).status.assert().isEqualTo(CommandResult.Status.SUCCEEDED)
-        spec(admin, target.scope)
+        spec(admin, target)
         commands.map { listOf(it.ref, it.scope, it.operator) }.distinct().assert().hasSize(1)
         commands.first().ref.assert().isEqualTo(ref)
         commands.first().scope.assert().isEqualTo(Scope("bob", "home"))

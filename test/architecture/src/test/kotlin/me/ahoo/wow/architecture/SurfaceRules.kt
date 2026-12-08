@@ -19,6 +19,7 @@ import me.ahoo.wow.architecture.ArchitectureRules.MIGRATE_DATA
 import me.ahoo.wow.architecture.ArchitectureRules.MODULES
 import me.ahoo.wow.architecture.ArchitectureRules.QUERY_API
 import me.ahoo.wow.architecture.ArchitectureRules.SPI
+import me.ahoo.wow.architecture.ArchitectureRules.TEST_DSL
 import java.io.File
 
 /**
@@ -319,5 +320,23 @@ object SurfaceRules {
         }
         return unmarked.filter { (name, _) -> name !in allowed }.map { it.second } +
             (allowed.keys - unmarked.map { it.first }.toSet()).map { "stale entry: $it" }
+    }
+
+    private val SPI_REFERENCE = Regex("""me/ahoo/wow/spi/[\w/$]+""")
+
+    /**
+     * The public signatures of `:test-dsl`'s ABI dump that name a type from `:spi` (#8564): the test DSL is a frozen
+     * user-facing surface and must not depend on `@WowSpi` types, which may change in a minor release and force domain
+     * tests to opt in to `WowSpi`. As `dump: class: type`.
+     */
+    fun testDslSpiReferences(repositoryRoot: File): List<String> {
+        val path = "${TEST_DSL.dir}/api/${TEST_DSL.name}.api"
+        val dump = File(repositoryRoot, path).takeIf { it.isFile } ?: return emptyList()
+        var owner = ""
+        return dump.readLines().flatMap { line ->
+            declaredClass(line)?.let { owner = it }
+            if (ABI_SYNTHETIC.containsMatchIn(line)) return@flatMap emptyList()
+            SPI_REFERENCE.findAll(line).map { "$path: $owner: ${it.value}" }.toList()
+        }.distinct()
     }
 }
