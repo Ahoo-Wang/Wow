@@ -37,6 +37,7 @@ import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.schema.EnsuredOnce
 import org.bson.Document
 import org.bson.conversions.Bson
@@ -59,10 +60,12 @@ import kotlin.time.Duration
  * so it routes to the one shard a key lives on, and the `_id`'s uniqueness on that shard holds the key unique across the
  * cluster.
  *
- * A reserve or a confirm is a conditional upsert (see [conditionalUpsert]) whose filter admits only the key's owner or
- * an expired pending reservation (a null expiry never passes `$lte`); a reserve's pipeline update keeps a confirmed
- * reservation of the same owner as it is and adds the hold to its live pending one. Of concurrent reservations of a
- * free key exactly one inserts it; the others hit the `_id` and then find it held. An abandon pulls its hold, then
+ * A reserve is a conditional upsert (see [conditionalUpsert]) whose filter admits only the key's owner: its pipeline
+ * update keeps a confirmed reservation of the owner as it is and adds the hold to its live pending one; another owner's
+ * reservation, live or expired, is read and reported, never changed ([takeOver] replaces exactly the expired one it
+ * names). A confirm is a conditional upsert whose filter admits the key's owner or an expired pending reservation (a
+ * null expiry never passes `$lte`). Of concurrent reservations of a free key exactly one inserts it; the others hit
+ * the `_id` and then find it held. An abandon pulls its hold, then
  * deletes the reservation only while it is pending, the owner's and without holds, so a hold added between the two
  * keeps it. Expiry is judged by [clock], not by the database's clock, so it behaves the same in memory and here.
  *
@@ -116,34 +119,64 @@ class MongoReservationStore(
         owner: AggregateRef,
         hold: String,
         ttl: Duration,
-    ): Reservation? {
+    ): ReserveOutcome {
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
         require(hold.isNotBlank()) { "A reservation's hold is not blank." }
         requireOwnType(scope, owner)
         return dispatcher.mongo {
             val reservations = reservationsOf(scope.type)
             val options = FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER)
-            // Refused without upsert because an abandon, release or expiry freed the key in between: take it now.
+            // Refused without upsert because an abandon, release or confirm changed the key in between: reserve again.
             repeat(WRITE_ATTEMPTS) {
                 val now = clock.millis()
-                val takeable = Filters.and(
-                    keyFilter(scope, key),
-                    Filters.or(ownerFilter(owner), Filters.lte(EXPIRES_AT, now)),
-                )
                 val take = takePipeline(owner, hold, now, now + ttl.inWholeMilliseconds)
                 val taken = conditionalUpsert { upsert ->
-                    reservations.findOneAndUpdate(takeable, take, options.upsert(upsert))
-                        ?.let { reservationOf(scope, key, it) }
+                    reservations.findOneAndUpdate(
+                        Filters.and(keyFilter(scope, key), ownerFilter(owner)),
+                        take,
+                        options.upsert(upsert),
+                    )?.let { reservationOf(scope, key, it) }
                 }
                 if (taken != null) {
-                    return@mongo taken
+                    return@mongo ReserveOutcome.Reserved(taken)
                 }
                 val holder = reservations.find(keyFilter(scope, key)).first()?.let { reservationOf(scope, key, it) }
-                if (holder != null && holder.owner != owner && holder.isLive(now)) {
-                    return@mongo null
+                if (holder != null && holder.owner != owner) {
+                    return@mongo if (holder.isLive(now)) ReserveOutcome.Held(holder) else ReserveOutcome.Expired(holder)
                 }
             }
             error("Reserving $key in $scope for $owner kept racing other writers.")
+        }
+    }
+
+    override suspend fun takeOver(
+        scope: ReservationScope,
+        key: String,
+        owner: AggregateRef,
+        hold: String,
+        ttl: Duration,
+        expired: Reservation,
+    ): Reservation? {
+        require(ttl.isPositive()) { "A reservation's time to live is positive." }
+        require(hold.isNotBlank()) { "A reservation's hold is not blank." }
+        requireOwnType(scope, owner)
+        val expiresAt = expired.expiresAt ?: return null
+        return dispatcher.mongo {
+            val now = clock.millis()
+            if (expiresAt > now) {
+                return@mongo null
+            }
+            val stillExpired = Filters.and(keyFilter(scope, key), ownerFilter(expired.owner), Filters.eq(EXPIRES_AT, expiresAt))
+            val take = Updates.combine(
+                Updates.set(OWNER, Document(TENANT_ID, owner.tenantId).append(ID, owner.id)),
+                Updates.set(EXPIRES_AT, now + ttl.inWholeMilliseconds),
+                Updates.set(HOLDS, listOf(hold)),
+            )
+            reservationsOf(scope.type).findOneAndUpdate(
+                stillExpired,
+                take,
+                FindOneAndUpdateOptions().returnDocument(ReturnDocument.AFTER),
+            )?.let { reservationOf(scope, key, it) }
         }
     }
 

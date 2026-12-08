@@ -27,6 +27,7 @@ import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.schema.EnsuredOnce
 import java.sql.Connection
 import java.sql.PreparedStatement
@@ -42,8 +43,10 @@ import kotlin.time.Duration
  * reserved key, keyed by `(tenant_id, namespace, key)`, its owner in two columns and the holds of a pending reservation
  * in a `text[]` ([PostgresReservationTables]).
  *
- * A reserve, a confirm and a release are each one autocommitted statement; a reserve or a confirm is an upsert whose
- * conflict condition admits only the key's owner or an expired pending reservation. An abandon removes its hold and
+ * A reserve, a take-over, a confirm and a release are each one autocommitted statement: a reserve is an upsert whose
+ * conflict condition admits only the key's owner, and which reads the holder when it is another; a take-over replaces
+ * only the expired reservation it names; a confirm is an upsert whose condition admits the key's owner or an expired
+ * pending reservation. An abandon removes its hold and
  * frees a reservation left without holds in one short transaction, the row locked by the first statement. Expiry is
  * judged by [clock], not by the database's clock, so it behaves the same in memory and here.
  *
@@ -87,19 +90,54 @@ class PostgresReservationStore(
         owner: AggregateRef,
         hold: String,
         ttl: Duration,
-    ): Reservation? {
+    ): ReserveOutcome {
         require(ttl.isPositive()) { "A reservation's time to live is positive." }
         require(hold.isNotBlank()) { "A reservation's hold is not blank." }
         requireOwnType(scope, owner)
         return jdbc { connection ->
+            val tables = tablesOf(connection, scope.type)
+            // A holder that went away, or committed after the statement's snapshot, is read again by the next reserve.
+            repeat(WRITE_ATTEMPTS) {
+                val now = clock.millis()
+                val outcome = connection.prepareStatement(tables.reserve).use { reserve ->
+                    var index = reserve.setKey(1, scope, key)
+                    index = reserve.setOwner(index, owner)
+                    reserve.setLong(index++, now + ttl.inWholeMilliseconds)
+                    reserve.setString(index++, hold)
+                    repeat(NOW_PARAMETERS) { reserve.setLong(index++, now) }
+                    reserve.setKey(index, scope, key)
+                    reserve.executeQuery().use { rows -> if (rows.next()) outcomeOf(scope, key, rows, now) else null }
+                }
+                if (outcome != null) {
+                    return@jdbc outcome
+                }
+            }
+            error("Reserving $key in $scope for $owner kept racing other writers.")
+        }
+    }
+
+    override suspend fun takeOver(
+        scope: ReservationScope,
+        key: String,
+        owner: AggregateRef,
+        hold: String,
+        ttl: Duration,
+        expired: Reservation,
+    ): Reservation? {
+        require(ttl.isPositive()) { "A reservation's time to live is positive." }
+        require(hold.isNotBlank()) { "A reservation's hold is not blank." }
+        requireOwnType(scope, owner)
+        val expiresAt = expired.expiresAt ?: return null
+        return jdbc { connection ->
             val now = clock.millis()
-            connection.prepareStatement(tablesOf(connection, scope.type).reserve).use { reserve ->
-                var index = reserve.setKey(1, scope, key)
-                index = reserve.setOwner(index, owner)
-                reserve.setLong(index++, now + ttl.inWholeMilliseconds)
-                reserve.setString(index++, hold)
-                repeat(NOW_PARAMETERS) { reserve.setLong(index++, now) }
-                reserve.executeQuery().use { rows -> if (rows.next()) reservationOf(scope, key, rows) else null }
+            connection.prepareStatement(tablesOf(connection, scope.type).takeOver).use { takeOver ->
+                var index = takeOver.setOwner(1, owner)
+                takeOver.setLong(index++, now + ttl.inWholeMilliseconds)
+                takeOver.setString(index++, hold)
+                index = takeOver.setOwner(takeOver.setKey(index, scope, key), expired.owner)
+                takeOver.setLong(index++, expiresAt)
+                takeOver.setLong(index, now)
+                takeOver.executeQuery().use { rows -> if (rows.next()) reservationOf(scope, key, rows) else null }
             }
         }
     }
@@ -134,7 +172,7 @@ class PostgresReservationStore(
         return jdbc { connection ->
             val tables = tablesOf(connection, scope.type)
             // A holder that went away between the upsert and the read is retried: the next upsert takes the key.
-            repeat(CONFIRM_ATTEMPTS) {
+            repeat(WRITE_ATTEMPTS) {
                 val now = clock.millis()
                 val confirmed = connection.prepareStatement(tables.confirm).use { confirm ->
                     val index = confirm.setOwner(confirm.setKey(1, scope, key), owner)
@@ -176,8 +214,8 @@ class PostgresReservationStore(
         dispatcher.jdbc { dataSource.autoCommitted(block) }
 
     private companion object {
-        const val NOW_PARAMETERS = 3
-        const val CONFIRM_ATTEMPTS = 8
+        const val NOW_PARAMETERS = 2
+        const val WRITE_ATTEMPTS = 8
 
         fun requireOwnType(scope: ReservationScope, owner: AggregateRef) =
             require(owner.type == scope.type) { "$owner reserves keys of its own aggregate type only." }
@@ -195,6 +233,16 @@ class PostgresReservationStore(
             setString(index, owner.tenantId)
             setString(index + 1, owner.id)
             return index + 2
+        }
+
+        /** The reserve's outcome from its row: the owner's reservation, or the holder's, live or expired at [now]. */
+        fun outcomeOf(scope: ReservationScope, key: String, row: ResultSet, now: Long): ReserveOutcome {
+            val reservation = reservationOf(scope, key, row)
+            return when {
+                row.getBoolean("mine") -> ReserveOutcome.Reserved(reservation)
+                reservation.isLive(now) -> ReserveOutcome.Held(reservation)
+                else -> ReserveOutcome.Expired(reservation)
+            }
         }
 
         fun reservationOf(scope: ReservationScope, key: String, row: ResultSet): Reservation {

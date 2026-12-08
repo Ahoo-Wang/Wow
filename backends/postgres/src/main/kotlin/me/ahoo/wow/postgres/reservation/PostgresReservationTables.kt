@@ -49,31 +49,51 @@ internal class PostgresReservationTables(context: String, aggregate: String) {
     )
 
     /**
-     * Takes the key, or adds a hold to the owner's own live pending reservation, in one statement. The conflict update
-     * locks the row and re-checks its condition against the latest committed row, so of concurrent reservations
-     * exactly one takes a free key. The condition admits the key's owner or an expired pending reservation; a
-     * confirmed one (null expiry) never passes `expires_at <= now`. The owner's confirmed reservation stays as it is;
-     * its expired pending one starts afresh, its old holds dropped. Returns a row only when the owner now holds the
-     * key.
+     * Takes the key, or adds a hold to the owner's own reservation, in one statement, and otherwise reads who holds it.
+     * The conflict update locks the row and re-checks its condition against the latest committed row, so of
+     * concurrent reservations exactly one takes a free key. The condition admits the key's owner only: another
+     * owner's reservation, live or expired, is never changed here ([takeOver]). The owner's confirmed reservation
+     * stays as it is; its live pending one gains the hold and keeps the later expiry; its expired pending one starts
+     * afresh, its old holds dropped. The rows it returns: the owner's reservation, `mine` true, when it holds the key
+     * now; otherwise the holder's as the statement's snapshot reads it, `mine` false; none when the holder went away
+     * or committed after the snapshot, to be reserved again.
      *
-     * Parameters: the key's three columns, the owner's two, the expiry, the hold, then now three times.
+     * Parameters: the key's three columns, the owner's two, the expiry, the hold, now twice, then the key's three
+     * columns again.
      */
     val reserve = """
-        INSERT INTO $table AS held ($COLUMNS) VALUES (?, ?, ?, ?, ?, ?, ARRAY[?]::text[], 0)
-        ON CONFLICT (tenant_id, namespace, key) DO UPDATE
-        SET aggregate_tenant_id = excluded.aggregate_tenant_id, aggregate_id = excluded.aggregate_id,
-            expires_at = CASE
-                WHEN $SAME_OWNER AND held.expires_at IS NULL THEN NULL
-                WHEN $SAME_OWNER AND held.expires_at > ? THEN greatest(held.expires_at, excluded.expires_at)
-                ELSE excluded.expires_at
-            END,
-            holds = CASE
-                WHEN $SAME_OWNER AND held.expires_at IS NULL THEN held.holds
-                WHEN $SAME_OWNER AND held.expires_at > ?
-                    THEN array_append(array_remove(held.holds, excluded.holds[1]), excluded.holds[1])
-                ELSE excluded.holds
-            END
-        WHERE $SAME_OWNER OR held.expires_at <= ?
+        WITH taken AS (
+            INSERT INTO $table AS held ($COLUMNS) VALUES (?, ?, ?, ?, ?, ?, ARRAY[?]::text[], 0)
+            ON CONFLICT (tenant_id, namespace, key) DO UPDATE
+            SET expires_at = CASE
+                    WHEN held.expires_at IS NULL THEN NULL
+                    WHEN held.expires_at > ? THEN greatest(held.expires_at, excluded.expires_at)
+                    ELSE excluded.expires_at
+                END,
+                holds = CASE
+                    WHEN held.expires_at IS NULL THEN held.holds
+                    WHEN held.expires_at > ?
+                        THEN array_append(array_remove(held.holds, excluded.holds[1]), excluded.holds[1])
+                    ELSE excluded.holds
+                END
+            WHERE $SAME_OWNER
+            RETURNING $OWNER_COLUMNS
+        )
+        SELECT $OWNER_COLUMNS, true AS mine FROM taken
+        UNION ALL
+        SELECT $OWNER_COLUMNS, false AS mine FROM $table WHERE $KEY AND NOT EXISTS (SELECT 1 FROM taken)
+    """.trimIndent()
+
+    /**
+     * Takes the key over from another owner's expired pending reservation: only while that reservation, the same owner
+     * with the same expiry, still holds it and has expired. Returns a row only when it took the key.
+     *
+     * Parameters: the owner's two columns, the expiry, the hold, the key's three columns, the expired reservation's
+     * owner (two) and expiry, then now.
+     */
+    val takeOver = """
+        UPDATE $table SET aggregate_tenant_id = ?, aggregate_id = ?, expires_at = ?, holds = ARRAY[?]::text[], version = 0
+        WHERE $KEY AND $OWNER AND expires_at = ? AND expires_at <= ?
         RETURNING $OWNER_COLUMNS
     """.trimIndent()
 

@@ -169,7 +169,7 @@ class Kernel(
     private val slots = SlotWaits(clock, options.maxEarlyWait)
 
     /** How each attempt's scope is opened. */
-    private val scopes = AttemptScopes(ids, clock, reservations, options, observer, commandTypes, codec)
+    private val scopes = AttemptScopes(ids, clock, reservations, log, options, observer, commandTypes, codec)
 
     /** Each command's reach and request check, set up alike alone and in a batch. */
     private val checks = RequestChecks(log, states, options.recentRequests, policies, codec)

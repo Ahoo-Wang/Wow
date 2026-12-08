@@ -50,6 +50,7 @@ import me.ahoo.wow.spi.reservation.Reservation
 import me.ahoo.wow.spi.reservation.ReservationKey
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.reservation.ReserveOutcome
 import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import java.io.IOException
@@ -280,7 +281,7 @@ class KernelReservationTest {
             ): ConfirmOutcome {
                 if (key == "ahoo" && version == 3) {
                     reservations.release(scope, key, owner, 2).assert().isTrue()
-                    reservations.reserve(scope, key, thief, "thief", 30.seconds).assert().isNotNull()
+                    reservations.reserve(scope, key, thief, "thief", 30.seconds).assert().isInstanceOf(ReserveOutcome.Reserved::class.java)
                 }
                 return reservations.confirm(scope, key, owner, version)
             }
@@ -298,7 +299,10 @@ class KernelReservationTest {
             }
         }
         lost.assert().isEqualTo(listOf("test"))
-        logged.assert().anyMatch { it.contains("$owner committed with ahoo") && it.contains("the key is lost") }
+        // The line names the scope's namespace and the owners, never the reserved key's value (#8125).
+        logged.assert().anyMatch {
+            it.contains("$owner committed with a key in") && it.contains("the key is lost") && !it.contains("ahoo")
+        }
         reservations.find(scope, "ahoo")?.owner.assert().isEqualTo(thief)
     }
 
@@ -536,7 +540,7 @@ class KernelReservationTest {
             owner: AggregateRef,
             hold: String,
             ttl: Duration,
-        ): Reservation? = throw thrown
+        ): ReserveOutcome = throw thrown
     }
 
     @Test
@@ -576,7 +580,7 @@ class KernelReservationTest {
                 owner: AggregateRef,
                 hold: String,
                 ttl: Duration,
-            ): Reservation? {
+            ): ReserveOutcome {
                 reserving.complete(Unit)
                 awaitCancellation()
             }

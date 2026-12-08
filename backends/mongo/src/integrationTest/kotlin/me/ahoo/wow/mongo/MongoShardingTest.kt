@@ -38,6 +38,7 @@ import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.Partitioner
 import me.ahoo.wow.spi.reservation.ReservationScope
+import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import me.ahoo.wow.spi.timer.Timer
 import me.ahoo.wow.tck.containers.WowContainers
@@ -178,7 +179,7 @@ class MongoShardingTest {
                     async(Dispatchers.IO) {
                         val ref = type.ref("tenant", "u-$owner")
                         val held = stores[owner % stores.size].reserve(scope, key, ref, "h-$owner", TTL)
-                        if (held?.owner == ref) key to ref else null
+                        if ((held as? ReserveOutcome.Reserved)?.reservation?.owner == ref) key to ref else null
                     }
                 }
             }.awaitAll().filterNotNull()

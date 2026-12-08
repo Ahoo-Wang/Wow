@@ -41,6 +41,7 @@ import me.ahoo.wow.spi.observation.Observer
 import me.ahoo.wow.spi.reservation.ConfirmOutcome
 import me.ahoo.wow.spi.reservation.ReservationScope
 import me.ahoo.wow.spi.reservation.ReservationStore
+import me.ahoo.wow.spi.reservation.ReserveOutcome
 import me.ahoo.wow.spi.subscription.CheckpointStore
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import org.junit.jupiter.api.AfterEach
@@ -371,10 +372,34 @@ class ReservationSubscriptionTest {
         }
 
     @Test
-    fun `a key taken after its pending reservation expired stays with whoever took it`(): Unit = runBlocking {
+    fun `a committed key whose pending reservation expired before the subscription reached it is refused to others`():
+        Unit = runBlocking {
+            // The node commits and crashes before confirming; the subscription is parked or behind (#8436).
+            register("u-1", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            clock.now += (TTL * 2).inWholeMilliseconds
+            find("ahoo").assert().isNull()
+            register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Rejected::class.java)
+
+            runtime().start(setOf(0, 1))
+            eventually { confirmedBy("ahoo", "u-1") }
+            register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Rejected::class.java)
+            lost.toList().assert().isEmpty()
+        }
+
+    @Test
+    fun `a key taken over while its fact's append was in flight stays with whoever took it`(): Unit = runBlocking {
         register("u-1", "secret-ahoo@example.com")
         clock.now += (TTL * 2).inWholeMilliseconds
-        reservations.reserve(SCOPE, "secret-ahoo@example.com", user("someone-else"), "hold", TTL).assert().isNotNull()
+        // A taker whose lookup ran before the append landed found nothing committed, and took the key over.
+        val expired = reservations.reserve(SCOPE, "secret-ahoo@example.com", user("someone-else"), "hold", TTL)
+        reservations.takeOver(
+            SCOPE,
+            "secret-ahoo@example.com",
+            user("someone-else"),
+            "hold",
+            TTL,
+            (expired as ReserveOutcome.Expired).by,
+        ).assert().isNotNull()
 
         LoggedEvents.of<ReservationSubscription>().use { logged ->
             runtime().start(setOf(0, 1))

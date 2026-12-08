@@ -34,6 +34,8 @@ private suspend fun take(name: String, scope: DecideScope) {
 2. When the decision's events are appended, the reservation is **confirmed**, unless the decision is a rejection.
 3. When they are surely not appended (the decision rejects, the version conflicts and the command is decided again, or deciding fails), this attempt **gives its reservation up**. A process that dies first leaves it to expire.
 
+An expired reservation does not free the key by itself. The attempt behind it may have committed and died before confirming, or its append may have been answered unknown. So another aggregate that asks for the key first looks that attempt's request up in the log. If it committed with the key, the key is confirmed for it and refused to the asker. Only an attempt that did not commit lets the key go.
+
 A key the aggregate already holds stays held whatever an attempt does, so deciding a command again never loses it. A decision that reserves a key the aggregate already holds confirms it again for its own commit, so that the release of an earlier rename, applied late, never frees it: that costs one write to the reservation store when the command commits, so a domain that reserves on every update pays it on every command. Reserve a key when the value changes.
 
 ## Release a key
