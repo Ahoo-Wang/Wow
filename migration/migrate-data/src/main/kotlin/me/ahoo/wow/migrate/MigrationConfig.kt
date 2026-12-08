@@ -259,19 +259,6 @@ internal data class FinalPassConfig(val lookbackMillis: Long = 60_000, val maxTa
 internal data class SourceConfig(val uri: String, val database: String, val createCommitTimeIndex: Boolean = false)
 
 /**
- * The 9.x compensation service's MongoDB [database] (`compensation_db` in its distribution), on the server of [uri],
- * the source's when null; the tool only reads it. Its unresolved executions go to the failure ledger of the V10
- * [service], on the target backend: the ledger the service's host opens, keyed by its name (`wow.service`, else
- * `spring.application.name`).
- */
-internal data class CompensationConfig(val database: String, val service: String, val uri: String? = null) {
-    init {
-        require(database.isNotBlank()) { "The 9.x compensation database needs a name." }
-        require(service.isNotBlank()) { "The 9.x compensation import needs the V10 service whose ledger it writes." }
-    }
-}
-
-/**
  * The V10 log: [type] `postgres` (with [jdbcUrl], [username] and [password], through a pool of at most [poolSize]
  * connections) or `mongo` (with [uri] and [database]: a replica set, or a sharded cluster's mongos routers).
  * Per-aggregate log stores are migrated by one run per store, each with a map of the aggregates that store holds.
