@@ -154,7 +154,7 @@ class MongoEventLog(
      */
     private val mongos: Boolean = MongoShards.isMongos(client)
     private val sharded: Boolean = options.sharding.shards(ddl, mongos)
-    private val countersName = MongoNames.of(PREFIX, context, PARTITION_COUNTERS)
+    private val countersName = MongoNames.of(PARTITIONS_PREFIX, context)
     private val counters: MongoCollection<Document> = database.getCollection(countersName)
 
     /** The counters as a majority has committed them: what the tail and [head] read. */
@@ -566,7 +566,7 @@ class MongoEventLog(
         /** The registry of aggregate collections, shared by the logs of every context. */
         const val REGISTRY = "wow_log_aggregate"
         const val PREFIX = "wow_log"
-        const val PARTITION_COUNTERS = "partition"
+        const val PARTITIONS_PREFIX = "wow_log_partition"
 
         /** The registry document recording a log's partition count: its counters' name, then this. */
         const val PARTITIONS_MARKER = "#partitions"

@@ -21,7 +21,7 @@ import java.sql.ResultSet
 /**
  * What the soak reads from a context's PostgreSQL database, in the PostgreSQL backend's layout (format 1): the log
  * tables `wow_log__<context>__<aggregate>` the registry `wow_log_aggregate` lists, the partition counters
- * `wow_log__<context>__partition`, the snapshots `wow_snapshot__<context>__<aggregate>`, the checkpoints
+ * `wow_log_partition__<context>`, the snapshots `wow_snapshot__<context>__<aggregate>`, the checkpoints
  * `wow_checkpoint` and the failure ledger `wow_failure_ledger`. A table not created yet reads as empty.
  */
 class SoakDatabase(private val connection: Connection, val context: String) {
@@ -83,7 +83,7 @@ class SoakDatabase(private val connection: Connection, val context: String) {
         if (tables.isEmpty()) return emptyList()
         val union = tables.joinToString(" UNION ALL ") { "SELECT partition, sequence FROM \"$it\"" }
         val sql = "SELECT p.partition, p.sequence, coalesce(e.n, 0), coalesce(e.d, 0), coalesce(e.mn, 0), " +
-            "coalesce(e.mx, 0) FROM \"wow_log__${contextPart}__partition\" p LEFT JOIN (SELECT partition, count(*) n, " +
+            "coalesce(e.mx, 0) FROM \"wow_log_partition__${contextPart}\" p LEFT JOIN (SELECT partition, count(*) n, " +
             "count(DISTINCT sequence) d, min(sequence) mn, max(sequence) mx FROM ($union) u GROUP BY partition) e " +
             "ON e.partition = p.partition"
         return query(sql) { row ->

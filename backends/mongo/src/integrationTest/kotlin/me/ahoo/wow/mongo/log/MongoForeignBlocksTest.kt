@@ -22,7 +22,6 @@ import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
-import me.ahoo.wow.mongo.MongoNames
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.ExecutionLease
 import me.ahoo.wow.spi.log.Partitioner
@@ -102,7 +101,7 @@ class MongoForeignBlocksTest : MongoLogFixtures() {
         val id = (0..100).map { "o-$it" }.first { Partitioner.partitionOf(type.ref("tenant", it), 2) == 0 }
         other.append(stream(id, 1, aggregate = type))
         val counters = MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
-            .getCollection(MongoNames.of("wow_log", context, "partition"))
+            .getCollection(countersCollection(context))
         val sequencer = MongoSequencer(counters, "owner", 256, 2)
         // This node holds no block, so it retires none: its placeholders are never written.
         val blocks = MongoForeignBlocks(
@@ -132,7 +131,7 @@ class MongoForeignBlocksTest : MongoLogFixtures() {
         assertThrownBy<IllegalArgumentException> { runBlocking { log.appendedElsewhere(mapOf(2 to 0L)) } }
             .hasMessage("No partition 2 among 2.")
         MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE)
-            .getCollection(MongoNames.of("wow_log", context, "partition"))
+            .getCollection(countersCollection(context))
             .deleteOne(Filters.eq("_id", 1))
         assertThrownBy<IllegalStateException> { runBlocking { log.appendedElsewhere(mapOf(0 to 0L, 1 to 0L)) } }
             .hasMessage("The log of $context has no counter of partition 1.")

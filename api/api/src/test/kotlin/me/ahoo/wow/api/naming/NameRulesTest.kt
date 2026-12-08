@@ -88,14 +88,21 @@ class NameRulesTest {
     }
 
     @Test
-    fun `the reserved aggregate name partition is detected in any ASCII case`() {
-        listOf("partition", "Partition", "PARTITION", "PaRtItIoN").forEach { reserved ->
+    fun `the reserved aggregate names are detected in any ASCII case and match the shared table`() {
+        val canonical = cases("reservedAggregateNames", "canonical")
+        NameRules.RESERVED_AGGREGATE_NAMES.toList().assert().isEqualTo(canonical)
+        val reasons = mapOf(
+            "schedule" to "used by the context's built-in job aggregate",
+            "snapshot" to "used by the context's built-in snapshot rebuild aggregate",
+        )
+        cases("reservedAggregateNames", "reserved").forEach { reserved ->
+            val lower = reserved.lowercase()
             NameRules.isReservedAggregateName(reserved).assert().describedAs(reserved).isTrue()
             NameRules.reservedAggregateProblem(reserved).assert().describedAs(reserved).isEqualTo(
-                "takes the reserved name \"partition\" (used by the log's partition counters)",
+                "takes the reserved name \"$lower\" (${reasons.getValue(lower)})",
             )
         }
-        listOf("partitions", "shard", "partition_item").forEach { allowed ->
+        cases("reservedAggregateNames", "allowed").forEach { allowed ->
             NameRules.isReservedAggregateName(allowed).assert().describedAs(allowed).isFalse()
             NameRules.reservedAggregateProblem(allowed).assert().describedAs(allowed).isNull()
         }

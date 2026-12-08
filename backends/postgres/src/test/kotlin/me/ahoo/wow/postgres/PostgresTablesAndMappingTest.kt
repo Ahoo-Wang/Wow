@@ -181,14 +181,16 @@ class PostgresTablesAndMappingTest {
     }
 
     @Test
-    fun `PostgresEventLogTables rejects counter-table name clashes and builds tail SQL for zero and many tables`() {
+    fun `PostgresEventLogTables keeps partition counters apart from any aggregate name and builds tail SQL`() {
         val tables = PostgresEventLogTables("shop")
-        val partitionType = AggregateType("shop", "partition")
-        tables.countersRefusal(partitionType).assert().isNotNull()
-        tables.countersRefusal(AggregateType("other", "partition")).assert().isNull()
-        tables.countersRefusal(AggregateType("shop", "order")).assert().isNull()
-        assertThrows<IllegalArgumentException> { tables.aggregate("partition") }
-            .message.assert().contains("partition counters table")
+        tables.partitionsBase.assert().isEqualTo("wow_log_partition__shop")
+        tables.aggregate("partition").base.assert().isEqualTo("wow_log__shop__partition")
+        tables.aggregate("Partition").base.assert().isEqualTo("wow_log__shop__partition")
+        // Even with a context name truncated to MAX_LENGTH, wow_log_partition__ and wow_log__ never collide.
+        val longContext = "c".repeat(80)
+        val longTables = PostgresEventLogTables(longContext)
+        longTables.partitionsBase.assert().startsWith("wow_log_partition__")
+        longTables.aggregate("partition").base.assert().startsWith("wow_log__").isNotEqualTo(longTables.partitionsBase)
 
         tables.initializePartitions(4).assert().contains("generate_series(0, 3)")
         tables.tail(emptyList()).assert().contains("WHERE false")

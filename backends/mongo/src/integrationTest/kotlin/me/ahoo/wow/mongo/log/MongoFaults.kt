@@ -88,9 +88,9 @@ private class FaultyDatabase(private val real: MongoDatabase, private val faults
         val collection = real.getCollection(collectionName)
         return when {
             collectionName in REGISTRIES -> FaultyRegistry(collection, faults)
-            !collectionName.startsWith("wow_log__") -> collection
-            collectionName.endsWith("__partition") -> FaultyCounters(collection, faults)
-            else -> Faulty(collection, faults)
+            collectionName.startsWith("wow_log_partition__") -> FaultyCounters(collection, faults)
+            collectionName.startsWith("wow_log__") -> Faulty(collection, faults)
+            else -> collection
         }
     }
 }

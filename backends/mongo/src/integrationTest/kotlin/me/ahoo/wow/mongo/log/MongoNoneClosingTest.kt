@@ -62,7 +62,7 @@ class MongoNoneClosingTest : MongoLogFixtures() {
             val order = AggregateType(context, ORDER)
             node.append(stream("o-1", 1, aggregate = order)).assert().isInstanceOf(AppendOutcome.Committed::class.java)
             // The block names item, order and zone, its own in the middle; its entry keeps its four fields.
-            val blocks = database.getCollection(collection(context, "partition")).find(Filters.eq("_id", 0)).first()!!
+            val blocks = database.getCollection(countersCollection(context)).find(Filters.eq("_id", 0)).first()!!
                 .getList(MongoSequencer.BLOCKS, Document::class.java)
             blocks.single().keys.assert().containsExactly("node", "from", "to", "collections")
             blocks.single().getList("collections", String::class.java).assert()
@@ -204,7 +204,7 @@ class MongoNoneClosingTest : MongoLogFixtures() {
             database.getCollection(MongoEventLog.REGISTRY),
             context,
             1,
-            MongoNames.of("wow_log", context, "partition"),
+            countersCollection(context),
             ddl,
             false,
             APPEND_MILLIS,

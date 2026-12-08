@@ -10,10 +10,10 @@
 // - the store's reads a second while the nodes idle, by operation: MongoDB's opcounters over the window and its
 //   profiler's operations by namespace and command; PostgreSQL's statements (pg_stat_statements);
 // - the log head reads a second among them: MongoDB's aggregations on a log's partition counters
-//   (`wow_log__<context>__partition`), PostgreSQL's `SELECT sequence FROM "<...>__partition" WHERE partition = $1`;
+//   (`wow_log_partition__<context>`), PostgreSQL's `SELECT sequence FROM "wow_log_partition__<...>" WHERE partition = $1`;
 // - the log counter reads a second, the head reads among them: every read of a log's partition counters, the node's
 //   probe of its tails and the batched heads too (MongoDB's aggregations and finds on them, PostgreSQL's head
-//   lookups and `SELECT partition, sequence FROM "<...>__partition" WHERE partition = ANY($1)`);
+//   lookups and `SELECT partition, sequence FROM "wow_log_partition__<...>" WHERE partition = ANY($1)`);
 // - the store container's CPU, in percent of one core, with the nodes idle and with no node, and the difference;
 // - the machine it ran on, as the session read it (chip, cores, memory, Docker's CPUs and memory).
 //
@@ -103,12 +103,12 @@ const round = (value, places = 2) =>
   Math.round(value * 10 ** places) / 10 ** places;
 
 /** A log's partition counters: the collection or table every head read starts from. */
-const PARTITIONS = /^wow_log__.+__partition$/;
+const PARTITIONS = /^wow_log_partition__.+$/;
 const HEAD_STATEMENT =
-  /^SELECT sequence FROM "?(wow_log__[^"\s]+__partition)"? WHERE partition = \$1$/;
+  /^SELECT sequence FROM "?(wow_log_partition__[^"\s]+)"? WHERE partition = \$1$/;
 /** The batched heads and PostgreSQL's probe of the tails: the counter rows of several partitions in one statement. */
 const HEADS_STATEMENT =
-  /^SELECT partition, sequence FROM "?(wow_log__[^"\s]+__partition)"? WHERE partition = ANY\(\$1\)$/;
+  /^SELECT partition, sequence FROM "?(wow_log_partition__[^"\s]+)"? WHERE partition = ANY\(\$1\)$/;
 
 /** MongoDB's reads a second: the opcounters over the window, and the profiler's operations, the head reads apart. */
 export function mongoReads(opcounters, profile) {

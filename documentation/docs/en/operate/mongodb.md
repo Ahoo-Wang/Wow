@@ -171,7 +171,7 @@ The stores create their collections and indexes on first use, named as on Postgr
 | Collection | Holds |
 | --- | --- |
 | `wow_log__<context>__<aggregate>` | The log of one aggregate type, one document per committed stream, the placeholders of sequences no stream took, and the voids of requests (below) |
-| `wow_log__<context>__partition` | One counter document per partition of the context's log: the sequences given out, and the blocks still open |
+| `wow_log_partition__<context>` | One counter document per partition of the context's log: the sequences given out, and the blocks still open |
 | `wow_log_aggregate` | Which aggregate collections each context's log has |
 | `wow_claim__<context>__<aggregate>` | The claims of the creations of one aggregate type that name no aggregate id, when the type's generator cannot aim at a partition: one document per (tenant, request id), the id every attempt of the request takes |
 | `wow_snapshot__<context>__<aggregate>` | One document per aggregate: its latest snapshot, whose `_id` is `{t: tenant, a: aggregate id}` |

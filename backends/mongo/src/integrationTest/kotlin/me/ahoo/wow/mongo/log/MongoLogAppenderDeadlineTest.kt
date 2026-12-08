@@ -129,7 +129,7 @@ class MongoLogAppenderDeadlineTest : MongoLogFixtures() {
     }
 
     private fun counters(context: String) =
-        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(collection(context, "partition"))
+        MongoLogFixture.client.getDatabase(MongoLogFixture.DATABASE).getCollection(countersCollection(context))
 
     /**
      * Runs [block] while a transaction holds the document [filter] matches in [collection] (an update of it), or the

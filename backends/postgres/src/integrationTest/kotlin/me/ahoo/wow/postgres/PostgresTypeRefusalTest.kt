@@ -37,19 +37,19 @@ import javax.sql.DataSource
  */
 class PostgresTypeRefusalTest : PostgresLogFixtures() {
     @Test
-    fun `a type whose table would be the counters' is refused by its name and the group goes on`(): Unit =
+    fun `a type whose table is held by another aggregate is refused and the group goes on`(): Unit =
         runBlocking {
             val context = PostgresFixture.newContext("refused")
-            val log = PostgresFixture.log(PARTITIONS, context)
+            val log = PostgresFixture.log(PARTITIONS, context, listOf(TAKEN_BY))
             val served = AggregateType(context, ORDER)
-            val clashing = AggregateType(context, COUNTERS)
+            val clashing = AggregateType(context, CLASHING)
             val alone = assertThrows<IllegalStateException> {
                 runBlocking { log.append(stream(clashing.ref("t", "z"), 1), null) }
             }
-            val table = PostgresIdentifiers.of("wow_log", context, COUNTERS)
+            val table = PostgresIdentifiers.of("wow_log", context, CLASHING)
             alone.message.assert().isEqualTo(
-                "The log table $table of the aggregate partition in $context would be the log's partition counters " +
-                    "table, so the aggregate cannot have one. Rename the aggregate."
+                "The aggregate $CLASHING of $context takes the log table $table, " +
+                    "which the aggregate $TAKEN_BY of $context has.",
             )
             val group = listOf(stream(served.ref("t", "a"), 1), stream(clashing.ref("t", "x"), 1))
 
@@ -61,12 +61,12 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
         }
 
     @Test
-    fun `a type whose table would be the counters' in a later chunk fails alone and later chunks commit`(): Unit =
+    fun `a type whose table is held by another aggregate in a later chunk fails alone and later chunks commit`(): Unit =
         runBlocking {
             val context = PostgresFixture.newContext("refused")
-            val log = PostgresFixture.log(PARTITIONS, context)
+            val log = PostgresFixture.log(PARTITIONS, context, listOf(TAKEN_BY))
             val served = AggregateType(context, ORDER)
-            val clashing = AggregateType(context, COUNTERS)
+            val clashing = AggregateType(context, CLASHING)
             val first = (1..STATEMENT_STREAMS).map { stream(served.ref("t", "a$it"), 1) }
             val second = listOf(stream(clashing.ref("t", "x"), 1), stream(served.ref("t", "b"), 1))
 
@@ -75,7 +75,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
             outcomes.filterIndexed { at, _ -> at != STATEMENT_STREAMS }
                 .forEach { it.assert().isInstanceOf(AppendOutcome.Committed::class.java) }
             (outcomes[STATEMENT_STREAMS] as AppendOutcome.Unwritable).cause.message.assert()
-                .contains("would be the log's partition counters table")
+                .contains("which the aggregate $TAKEN_BY of $context has.")
             log.head(0).assert().isEqualTo(STATEMENT_STREAMS + 1L)
         }
 
@@ -209,13 +209,13 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
         }
 
     @Test
-    fun `a table dropped under a group with a type refused by its name is made again, the refusal kept`(): Unit =
+    fun `a table dropped under a group with a type refused by its table holder is made again, the refusal kept`(): Unit =
         runBlocking {
             // Refund's table is dropped as the group's statement is prepared (42P01): the store makes the tables sure
-            // of again and checks the types again, partition already refused by its name, and the statement sent
-            // again without partition commits the others.
+            // of again and checks the types again, clashing already refused, and the statement sent again without it
+            // commits the others.
             val context = PostgresFixture.newContext("refused")
-            PostgresFixture.log(PARTITIONS, context, listOf(ORDER, REFUND))
+            PostgresFixture.log(PARTITIONS, context, listOf(ORDER, REFUND, TAKEN_BY))
             val refundTable = PostgresEventLogTables(context).aggregate(REFUND).log
             var dropped = false
             val counted = Statements(PostgresFixture.dataSource) { sql ->
@@ -225,7 +225,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
                 }
             }
             val log = PostgresEventLog(counted.dataSource, context, PARTITIONS).also { it.createSchema() }
-            val clashing = AggregateType(context, COUNTERS)
+            val clashing = AggregateType(context, CLASHING)
             val group = listOf(
                 stream(clashing.ref("t", "x"), 1),
                 stream(AggregateType(context, ORDER).ref("t", "a"), 1),
@@ -242,7 +242,7 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
             val alone = assertThrows<IllegalStateException> {
                 runBlocking { log.append(stream(clashing.ref("t", "z"), 1), null) }
             }
-            alone.message.assert().contains("would be the log's partition counters table")
+            alone.message.assert().contains("which the aggregate $TAKEN_BY of $context has.")
             outcomes[0].assertRefusedAs(alone)
         }
 
@@ -307,8 +307,9 @@ class PostgresTypeRefusalTest : PostgresLogFixtures() {
          */
         const val GROUP_STATEMENT = "WITH input (ord, branch,"
 
-        /** The aggregate whose table would take the counter table's name. */
-        const val COUNTERS = "partition"
+        /** Two aggregates whose table names fold to one (`wow_log__<ctx>__order_item`), so the second is refused. */
+        const val TAKEN_BY = "order-item"
+        const val CLASHING = "order_item"
 
         /** The streams of one statement, as the log cuts a group ([PostgresLogGroupAppender.appendAll]). */
         const val STATEMENT_STREAMS = 1000

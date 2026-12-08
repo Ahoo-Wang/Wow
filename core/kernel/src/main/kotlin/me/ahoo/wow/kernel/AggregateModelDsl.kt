@@ -20,6 +20,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.annotation.AggregateRoot
+import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.annotation.Name
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
@@ -46,6 +47,31 @@ fun <S : Any> aggregate(
 ): AggregateModel<S> = AggregateModelBuilder(AggregateType(context, name), stateType).apply(block).build()
 
 /**
+ * Builds an [AggregateModel] for a built-in framework aggregate (such as `<context>.schedule` or `<context>.snapshot`),
+ * which takes a name reserved by [NameRules] against user declarations.
+ */
+@InternalWowApi
+inline fun <reified S : Any> builtInAggregate(
+    context: String,
+    name: String,
+    noinline block: AggregateModelBuilder<S>.() -> Unit,
+): AggregateModel<S> = builtInAggregate(S::class.java, context, name, block)
+
+/** Builds an [AggregateModel] for a built-in framework aggregate of state [stateType]. */
+@InternalWowApi
+fun <S : Any> builtInAggregate(
+    stateType: Class<S>,
+    context: String,
+    name: String,
+    block: AggregateModelBuilder<S>.() -> Unit,
+): AggregateModel<S> {
+    require(NameRules.isReservedAggregateName(name)) {
+        "Built-in aggregate $context.$name must take a reserved aggregate name, not \"$name\"."
+    }
+    return AggregateModelBuilder(AggregateType(context, name), stateType, builtIn = true).apply(block).build()
+}
+
+/**
  * The Kotlin DSL of an aggregate model. Command and event types are named `context.aggregate.Name` after their class's
  * `@Name`, else its simple name, unless a name is given: the name the compiler gives them, so a model
  * written by hand stores what the Manifest says. A name given that disagrees with the class's `@Name`, or an aggregate
@@ -53,7 +79,14 @@ fun <S : Any> aggregate(
  * So does a name the compiler would refuse ([NameRules]): the aggregate's, and the last part of a command's or an
  * event's, are names by the one rule, so a model written by hand takes no name the Manifest's readers cannot use.
  */
-class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Class<S>) {
+class AggregateModelBuilder<S : Any> internal constructor(
+    val type: AggregateType,
+    val stateType: Class<S>,
+    builtIn: Boolean,
+) {
+    /** Builds an aggregate model for [type] of state [stateType], refusing names reserved for Wow's built-in aggregates. */
+    constructor(type: AggregateType, stateType: Class<S>) : this(type, stateType, builtIn = false)
+
     init {
         NameRules.nameProblem(type.name)?.let { problem ->
             throw IllegalArgumentException(
@@ -61,11 +94,13 @@ class AggregateModelBuilder<S : Any>(val type: AggregateType, val stateType: Cla
                     "name of that form.",
             )
         }
-        NameRules.reservedAggregateProblem(type.name)?.let { problem ->
-            throw IllegalArgumentException(
-                "The aggregate ${type.context}.${type.name} is named \"${type.name}\", which $problem. Give it " +
-                    "another name.",
-            )
+        if (!builtIn) {
+            NameRules.reservedAggregateProblem(type.name)?.let { problem ->
+                throw IllegalArgumentException(
+                    "The aggregate ${type.context}.${type.name} is named \"${type.name}\", which $problem. Give it " +
+                        "another name.",
+                )
+            }
         }
         annotatedAggregateName(stateType)?.let { declared ->
             require(type.name == declared) {

@@ -36,7 +36,7 @@ import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.api.schedule.ScheduleRule
 import me.ahoo.wow.api.schedule.TickJob
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.builtInAggregate
 import me.ahoo.wow.spi.log.Partitioner
 
 /**
@@ -164,7 +164,7 @@ object ScheduleJobModel {
     fun model(context: String, jobs: Collection<ScheduleJob>): AggregateModel<JobState> {
         val byName = jobs.associateBy { it.name }
         require(byName.size == jobs.size) { "Context $context has two jobs of one name." }
-        return aggregate<JobState>(context, ScheduleJobs.AGGREGATE) {
+        return builtInAggregate<JobState>(context, ScheduleJobs.AGGREGATE) {
             initial { JobState() }
             lifecycle()
             ownership(Ownership.TENANT)

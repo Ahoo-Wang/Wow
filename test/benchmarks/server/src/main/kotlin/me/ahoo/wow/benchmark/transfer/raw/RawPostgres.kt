@@ -403,7 +403,7 @@ class RawPostgres(
     companion object {
         const val LOG = "wow_log__transfer__account"
         const val SNAPSHOT = "wow_snapshot__transfer__account"
-        const val PARTITIONS = "wow_log__transfer__partition"
+        const val PARTITIONS = "wow_log_partition__transfer"
 
         /** Wow's tables the clone copies. */
         val WOW_TABLES = setOf(LOG, SNAPSHOT, PARTITIONS)

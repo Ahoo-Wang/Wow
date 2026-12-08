@@ -51,6 +51,9 @@ internal object ContractNames {
         val of = "of the context ${context.name}"
         context.aggregates.forEach { aggregate ->
             name("The aggregate \"${aggregate.name}\" $of", aggregate.name)
+            NameRules.reservedAggregateProblem(aggregate.name)?.let {
+                error("The aggregate \"${aggregate.name}\" $of $it. $NOT_COMPILED")
+            }
             val owner = "of the aggregate ${aggregate.name} $of"
             aggregate.commands.forEach { typeName("The command \"${it.name}\" $owner", it.name) }
             aggregate.events.forEach { typeName("The event \"${it.name}\" $owner", it.name) }

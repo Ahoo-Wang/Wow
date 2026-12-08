@@ -204,9 +204,9 @@ class RawRunTest {
         val appends = "statements: statement with wow_log__transfer__account"
         val wow = mapOf(
             appends to 0.1,
-            "wal Heap/HOT_UPDATE wow_log__transfer__partition records" to 0.45,
-            "wal Heap/UPDATE wow_log__transfer__partition records" to 0.05,
-            "wow_log__transfer__partition updates" to 0.6,
+            "wal Heap/HOT_UPDATE wow_log_partition__transfer records" to 0.45,
+            "wal Heap/UPDATE wow_log_partition__transfer records" to 0.05,
+            "wow_log_partition__transfer updates" to 0.6,
         )
         spreadOf(wow).assert().isEqualTo(5.0, within(1e-9))
         spreadOf(wow.filterKeys { !it.startsWith("wal ") }).assert().isEqualTo(6.0, within(1e-9))

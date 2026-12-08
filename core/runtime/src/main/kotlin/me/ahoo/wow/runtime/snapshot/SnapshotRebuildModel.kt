@@ -20,7 +20,7 @@ import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.decide.Rejection
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.AggregateModel
-import me.ahoo.wow.kernel.aggregate
+import me.ahoo.wow.kernel.builtInAggregate
 import me.ahoo.wow.spi.snapshot.RebuildSnapshot
 import me.ahoo.wow.spi.snapshot.SnapshotRebuildRequested
 import me.ahoo.wow.spi.snapshot.SnapshotRebuilds
@@ -48,7 +48,7 @@ object SnapshotRebuildModel {
     /** The model of [context]'s rebuild aggregate, taking the requests of its snapshotted [aggregates], by name. */
     @JvmStatic
     fun model(context: String, aggregates: Set<String>): AggregateModel<RebuildState> =
-        aggregate<RebuildState>(context, SnapshotRebuilds.AGGREGATE) {
+        builtInAggregate<RebuildState>(context, SnapshotRebuilds.AGGREGATE) {
             initial { RebuildState() }
             lifecycle()
             ownership(Ownership.TENANT)
