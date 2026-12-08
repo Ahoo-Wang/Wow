@@ -506,3 +506,31 @@ test("ci.yml's image-platforms job proves the images image-deploy.yml's push job
   assert.match(proof.body, /--platform linux\/amd64,linux\/arm64/);
   assert.doesNotMatch(proof.body, /--push|type=registry|docker\/login-action/);
 });
+
+test('renovatebot/github-action runs the very Renovate image renovate.yml names', () => {
+  // At ebcbb513 (v46.3.15), src/docker.ts takes a `renovate-image` that contains ':' as the whole reference and
+  // appends `renovate-version` (default '44') only to one that does not. A new version of the action may compose it
+  // otherwise: read its src/docker.ts again, then move the SHA here.
+  const text = readFileSync(`${ROOT}/.github/workflows/renovate.yml`, 'utf8');
+  const action = /uses:\s*renovatebot\/github-action@([0-9a-f]{40})/.exec(
+    text,
+  )?.[1];
+  assert.equal(
+    action,
+    'ebcbb513d07ead4d9c0c2139064301db05e84a3e',
+    'renovatebot/github-action moved: check how its src/docker.ts composes the image from renovate-image and renovate-version',
+  );
+  const image = /^\s*renovate-image:\s*(\S+)\s*$/m.exec(text)?.[1];
+  const version = /^\s*renovate-version:\s*(\S+)\s*$/m.exec(text)?.[1];
+  // What the action runs: the image whole when it names a tag, else image:version.
+  const composed = image?.includes(':') ? image : `${image}:${version ?? '44'}`;
+  assert.match(
+    composed,
+    /^ghcr\.io\/renovatebot\/renovate:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/,
+  );
+  assert.equal(
+    version,
+    undefined,
+    'renovate-version would be ignored beside a renovate-image that names its tag',
+  );
+});

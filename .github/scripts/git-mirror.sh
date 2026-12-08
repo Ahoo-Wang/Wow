@@ -35,7 +35,10 @@ trap 'rm -rf "$work"' EXIT
 
 if [ -n "${SSH_PRIVATE_KEY:-}" ]; then
   (umask 077 && printf '%s\n' "$SSH_PRIVATE_KEY" >"$work/key")
-  export GIT_SSH_COMMAND="ssh -i '$work/key' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+  # git and ssh read the key from the file alone, not from their environment.
+  unset SSH_PRIVATE_KEY
+  # -F /dev/null: no ssh configuration on the runner can change the host, the key or the checking.
+  export GIT_SSH_COMMAND="ssh -F /dev/null -i '$work/key' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
 -o UserKnownHostsFile='$here/git-mirror.known_hosts' -o GlobalKnownHostsFile=/dev/null"
 fi
 

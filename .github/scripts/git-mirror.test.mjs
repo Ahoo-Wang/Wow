@@ -117,7 +117,8 @@ test('over SSH it holds the key in a 0600 file it removes, and checks the host k
     join(bin, 'ssh'),
     `#!/usr/bin/env bash
 printf '%s\\n' "$@" > '${log}'
-key=$2
+echo "environment-key=\${SSH_PRIVATE_KEY:+present}" >> '${log}'
+key=$4
 stat -c %a "$key" >> '${log}' 2>/dev/null || stat -f %Lp "$key" >> '${log}'
 echo "$key" >> '${log}'
 exit 255
@@ -139,7 +140,12 @@ exit 255
     'the mirror fails when the host cannot be reached',
   );
   const recorded = readFileSync(log, 'utf8').split('\n');
-  assert.equal(recorded[0], '-i');
+  // No ssh configuration of the runner's, then the key from its file alone.
+  assert.deepEqual(recorded.slice(0, 3), ['-F', '/dev/null', '-i']);
+  assert.ok(
+    recorded.includes('environment-key='),
+    'ssh inherits no SSH_PRIVATE_KEY from its environment',
+  );
   assert.ok(recorded.includes('StrictHostKeyChecking=yes'));
   assert.ok(recorded.includes(`UserKnownHostsFile=${KNOWN_HOSTS}`));
   assert.ok(recorded.includes('GlobalKnownHostsFile=/dev/null'));
