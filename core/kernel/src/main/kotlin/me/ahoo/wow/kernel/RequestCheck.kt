@@ -25,7 +25,7 @@ import me.ahoo.wow.spi.log.ExecutionLease
 
 /**
  * How one execution makes sure its request is not committed already: from the
- * aggregate's recent requests where they answer, else by looking the request id up, at most once per execution.
+ * aggregate's recent requests where they answer, else by looking the request id up, at most once per state loaded.
  *
  * - A request the loaded state's recent requests hold is confirmed by reading its stream at the version they name
  *   (a hash may collide) and answered as a duplicate.
@@ -38,13 +38,17 @@ import me.ahoo.wow.spi.log.ExecutionLease
  * - An outcome that appends nothing (an admission refusal, a rejection, an unchanged one, a failure: a decision
  *   that threw, an append that wrote nothing) never meets the request key, so the request id is looked up before it
  *   is answered: a retry is answered as a duplicate, as before ([failed]).
+ * - A lookup speaks for the states loaded before it, never for one loaded after it: another node may commit the
+ *   request in between, and the state then loaded holds it (#8507). Each load is checked anew ([beforeDeciding]),
+ *   whatever was looked up before it: before a scheduled command waited for its slot, by a refusal on a state since
+ *   reloaded, by an attempt that met a conflict.
  * - A state a lookup proves behind the log (the request it found committed after the state's version) is not cached
  *   again ([answered]).
  */
 internal class RequestCheck(
     private val log: EventLog,
     private val states: StateCache,
-    /** The requests kept per cached aggregate; 0 keeps none, and every request id is looked up first. */
+    /** The requests kept per cached aggregate; 0 keeps none, and every request id is looked up after each load. */
     private val recentRequests: Int,
     private val model: AggregateModel<*>,
     decider: DecideFunction<*>,
@@ -65,36 +69,15 @@ internal class RequestCheck(
     /** Whether this execution's states are cached: not when it runs without the partition's lease. */
     val caching = lease?.held != false
 
-    /** Whether the request id was looked up in this execution and found nothing. */
+    /**
+     * Whether the request id was looked up since the state decided on was loaded, and found nothing. A lookup made
+     * before a load says nothing of what the load read: another node may have committed the request between the two
+     * (#8507), so each load clears it ([beforeDeciding]).
+     */
     private var lookedUp = false
 
     /** The version a lookup found the request committed at; 0 when none did. */
     private var foundAt = 0
-
-    /**
-     * The duplicate answer, before the command waits for its slot or loads anything, when the request id must be
-     * looked up first: without recent requests ([recentRequests] 0), and for a scheduled command, whose duplicate
-     * is answered without waiting for the slot.
-     */
-    suspend fun beforeWaiting(): CommandOutcome? =
-        if (recentRequests == 0 || command.schedule != null) lookUp() else null
-
-    /**
-     * The command waited for its slot after [beforeWaiting] looked its request id up: another node may have committed
-     * the request meanwhile, so a decide that does I/O looks it up again before deciding.
-     */
-    fun waited() {
-        lookedUp = false
-    }
-
-    /**
-     * The append met another stream at its version, and the command is decided again: the stream may be its request
-     * committed by another node, which the conflict's own lookup may have failed to find, so a decide that does I/O
-     * looks the request id up again before deciding.
-     */
-    fun conflicted() {
-        lookedUp = false
-    }
 
     /**
      * The duplicate answer when the request id is committed, [CommandOutcome.Unknown] when the lookup fails with a
@@ -145,11 +128,14 @@ internal class RequestCheck(
     }
 
     /**
-     * The duplicate answer when [loaded]'s recent requests hold the request, or a lookup finds it when it must;
+     * The duplicate answer when [loaded], the state just loaded, holds the request in its recent requests, or a lookup
+     * made now finds it when it must: for a decide that does I/O, and for every command without recent requests
+     * ([recentRequests] 0). Called after every load, whatever was looked up before it;
      * [CommandOutcome.Unknown] when confirming or looking up the request fails with a non-fatal failure other than
      * [StorageUnavailableException]; null to decide. [loaded] stays cached when the command is answered from it.
      */
     suspend fun beforeDeciding(loaded: CachedState): CommandOutcome? {
+        lookedUp = false
         loaded.recentVersionOf(command.requestId)?.let { version ->
             val existing = try {
                 log.read(command.ref, version, version).firstOrNull()
@@ -168,7 +154,7 @@ internal class RequestCheck(
                 return answered(loaded, duplicateOf(existing))
             }
         }
-        if (lookedUp || pure) {
+        if (pure && recentRequests != 0) {
             return null
         }
         return lookUp()?.let { answered(loaded, it) }
@@ -286,7 +272,7 @@ internal class RequestCheck(
 internal class RequestChecks(
     private val log: EventLog,
     private val states: StateCache,
-    /** The requests kept per cached aggregate; 0 keeps none, and every request id is looked up first. */
+    /** The requests kept per cached aggregate; 0 keeps none, and every request id is looked up after each load. */
     private val recentRequests: Int,
     private val policies: WritePolicies,
     private val codec: EventCodec,

@@ -28,6 +28,7 @@ import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.DecideScope
 import me.ahoo.wow.api.decide.Decision
 import me.ahoo.wow.api.result.FrameworkCodes
+import me.ahoo.wow.api.schedule.ScheduleContext
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.log.AppendOutcome
@@ -392,16 +393,21 @@ class KernelFailedRetryTest {
 
     @Test
     fun `a lookup that fails at every lookup site answers unknown instead of throwing`(): Unit = runTest {
-        // #8159: beforeWaiting, beforeDeciding (both recent confirmation and impure lookup), standing (refusal),
+        // #8159: a scheduled command's slot wait, beforeDeciding (recent confirmation, impure lookup, every lookup
+        // without recent requests), standing (refusal),
         // and settleConflict (non-fatal Error) never answer "committed nothing" when the lookup fails.
         val kernel = kernel()
         retried(kernel)
         val lookup = IOException("corrupt index record")
         log.lookupFailure = lookup
 
-        // 1. beforeWaiting (recentRequests = 0).
-        val beforeWaiting = kernel(recentRequests = 0).execute(model, command(Add(1), requestId = "retry"))
-        (beforeWaiting as CommandOutcome.Unknown).cause.assert().isSameAs(lookup)
+        // 1. beforeDeciding without recent requests (recentRequests = 0), and a scheduled command not yet due, looked
+        // up before it waits for its slot.
+        val unkept = kernel(recentRequests = 0).execute(model, command(Add(1), requestId = "retry"))
+        (unkept as CommandOutcome.Unknown).cause.assert().isSameAs(lookup)
+        val slot = ScheduleContext("$ref#add@1", "add", 1, Long.MAX_VALUE).headers()
+        val early = kernel.execute(model, Command("scheduled", "retry", ref, Add(1), headers = slot))
+        (early as CommandOutcome.Unknown).cause.assert().isSameAs(lookup)
 
         // 2. beforeDeciding (impure command triggers lookup on cached state miss).
         val impure = kernel.execute(model, command(Check("x"), requestId = "retry"))

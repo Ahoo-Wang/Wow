@@ -25,12 +25,11 @@ internal class SlotWaits(private val clock: () -> Long, private val maxEarlyWait
     /**
      * Waits for the slot of [command], which the clock read for its attempt found not yet due ([awaitDue]), and
      * returns null: another node may have committed the request meanwhile, so the command is decided again on a
-     * reloaded state, its request id looked up again first when its decide does I/O ([RequestCheck.waited]).
+     * reloaded state, its request checked again on it ([RequestCheck.beforeDeciding]).
      */
-    suspend fun awaitLate(command: Command<*>, requests: RequestCheck): AttemptScope? {
+    suspend fun awaitLate(command: Command<*>): AttemptScope? {
         val due = checkNotNull(command.schedule) { "Only a scheduled command waits for its slot late." }.due
         awaitDue(command, due, clock())
-        requests.waited()
         return null
     }
 

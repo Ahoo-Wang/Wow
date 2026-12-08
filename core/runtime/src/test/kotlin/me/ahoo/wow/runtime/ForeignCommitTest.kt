@@ -42,6 +42,8 @@ import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.ExecutionLease
 import me.ahoo.wow.spi.log.Partitioner
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import java.io.IOException
 
 /**
@@ -79,9 +81,13 @@ class ForeignCommitTest {
             }
         }
         decide<Drain> { _, command -> Decision.events(Drained(command.amount)) }
-        decideSuspending<Check> { _, command ->
+        decideSuspending<Check> { state, command ->
             checks++
-            Decision.events(Checked(command.tag))
+            if (state.total >= state.limit) {
+                Decision.reject("tank.full", "The tank holds ${state.limit}.")
+            } else {
+                Decision.events(Checked(command.tag))
+            }
         }
         evolve<Opened> {
             limit = it.limit
@@ -331,6 +337,96 @@ class ForeignCommitTest {
         checks.assert().isEqualTo(2)
     }
 
+    /**
+     * Where a lookup that found nothing came before a load (#8507): another node commits the request between the lookup
+     * and the load's read, so the state loaded holds it, and only a lookup tells it: without recent requests, or past
+     * them. Each row is answered as the duplicate, its decision not run again on that state.
+     */
+    enum class LookupBeforeLoad {
+        /** A command's first load: the request id was looked up before it waited or loaded anything. */
+        FIRST_LOAD,
+
+        /** A scheduled command already due: it waits for nothing, so a lookup before its load saves no wait. */
+        SCHEDULED_DUE,
+
+        /** A pure decide refused on a cached state the log has moved past: its refusal's lookup, then a reload. */
+        RELOAD_AFTER_REFUSAL,
+
+        /** A decide that does I/O refused on a cached state the log has moved past: its lookup, then a reload. */
+        RELOAD_AFTER_IO_REFUSAL,
+
+        /**
+         * As [RELOAD_AFTER_REFUSAL], with one recent request kept: another commit follows the request's before the
+         * reload, so the reloaded state's recent requests no longer hold it.
+         */
+        RELOAD_PAST_RECENT_REQUESTS,
+    }
+
+    @ParameterizedTest
+    @EnumSource(LookupBeforeLoad::class)
+    fun `a request another node commits after a lookup is a duplicate on the state that holds it`(
+        place: LookupBeforeLoad,
+    ): Unit = runTest {
+        val kept = if (place == LookupBeforeLoad.RELOAD_PAST_RECENT_REQUESTS) 1 else 0
+        val owner = Kernel(log, clock = { DUE }, states = states, options = KernelOptions(recentRequests = kept))
+        val other = Kernel(log, clock = { DUE })
+        suspend fun owned(body: Any, requestId: String = "request-${++sequence}", lease: ExecutionLease) =
+            withContext(lease) { owner.execute(model, command(body, requestId)) }
+        suspend fun commitElsewhere(body: Any) = withContext(ExecutionLease.NOT_HELD) {
+            other.execute(model, command(body, "r"))
+        }.assert().isInstanceOf(CommandOutcome.Committed::class.java)
+        val outcome = when (place) {
+            LookupBeforeLoad.FIRST_LOAD -> {
+                owned(Open(10), lease = ExecutionLease.NOT_HELD)
+                // Run without the lease, the owner reads the log: the other node commits as that read starts.
+                log.beforeRead = { commitElsewhere(Check("x")) }
+                log.lookups = 0
+                owned(Check("x"), "r", ExecutionLease.NOT_HELD)
+            }
+
+            LookupBeforeLoad.SCHEDULED_DUE -> {
+                owned(Open(10), lease = ExecutionLease.NOT_HELD)
+                log.beforeRead = { commitElsewhere(Check("x")) }
+                val slot = ScheduleContext("$ref#check@1", "check", 1, DUE).headers()
+                log.lookups = 0
+                withContext(ExecutionLease.NOT_HELD) {
+                    owner.execute(model, Command("c-owner", "r", ref, Check("x"), headers = slot))
+                }
+            }
+
+            else -> {
+                owned(Open(1), lease = ExecutionLease.HELD)
+                owned(Fill(1), lease = ExecutionLease.HELD)
+                elsewhere(Drain(1))
+                val body = if (place == LookupBeforeLoad.RELOAD_AFTER_IO_REFUSAL) Check("x") else Fill(1)
+                // Refused on the cached state, full; the other node commits the request as the owner reads the next
+                // version slot, before it loads the log again: full again, and past the one recent request kept.
+                log.beforeRead = {
+                    commitElsewhere(body)
+                    if (kept > 0) elsewhere(Fill(0))
+                }
+                log.lookups = 0
+                owned(body, "r", ExecutionLease.HELD)
+            }
+        }
+        (outcome as CommandOutcome.AlreadyCommitted).stream.requestId.assert().isEqualTo("r")
+        val decisions = when (place) {
+            // The other node's decision: not the owner's on the state that holds it.
+            LookupBeforeLoad.FIRST_LOAD, LookupBeforeLoad.SCHEDULED_DUE -> 1
+            // The owner's refusal on the stale state, and the other node's.
+            LookupBeforeLoad.RELOAD_AFTER_IO_REFUSAL -> 2
+            LookupBeforeLoad.RELOAD_AFTER_REFUSAL, LookupBeforeLoad.RELOAD_PAST_RECENT_REQUESTS -> 0
+        }
+        checks.assert().isEqualTo(decisions)
+        // The owner looks the request id up once a load, after it: never again before its first one. The other node's
+        // decide that does I/O looks it up once more.
+        val lookups = when (place) {
+            LookupBeforeLoad.RELOAD_AFTER_IO_REFUSAL -> 3
+            else -> 2
+        }
+        log.lookups.assert().isEqualTo(lookups)
+    }
+
     private companion object {
         /** The time a scheduled command's slot is due, within the kernel's longest early wait. */
         const val DUE = 1_000L
@@ -358,6 +454,9 @@ class ForeignCommitTest {
         var afterAppend: (suspend () -> Unit)? = null
         var beforeAppend: (suspend () -> Unit)? = null
 
+        /** The request ids looked up. */
+        var lookups = 0
+
         /** Whether an append to a version taken is a conflict before its request key is checked, as some backends do. */
         var versionFirst = false
 
@@ -369,6 +468,7 @@ class ForeignCommitTest {
         }
 
         override suspend fun findByRequestId(ref: AggregateRef, requestId: String): EventStreamRecord? {
+            lookups++
             fire(beforeLookup) { beforeLookup = null }
             return delegate.findByRequestId(ref, requestId)
         }

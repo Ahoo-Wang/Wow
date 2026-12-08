@@ -343,8 +343,7 @@ class Kernel(
         val commandType = model.commandType(command.body.javaClass)
         val lease = currentCoroutineContext()[ExecutionLease]
         val requests = checks.of(model, decider, command, commandType, lease)
-        requests.beforeWaiting()?.let { return it }
-        awaitScheduled(command, requests)
+        command.schedule?.let { schedule -> awaitSlot(command, schedule.due, requests)?.let { return it } }
         return runAdmitted(model, decider, command, commandType, requests, wait, appending)
     }
 
@@ -383,7 +382,7 @@ class Kernel(
             }
             // Null once it waited for its slot: decided again on a reloaded state, its request checked again.
             val attempt =
-                attemptOn(command, requests, loaded, waitBeyondCommitted, encode, declaredTimeOf(model, command, loaded))
+                attemptOn(command, loaded, waitBeyondCommitted, encode, declaredTimeOf(model, command, loaded))
                     ?: continue
             val prepared = try {
                 preparation.prepare(model, decider, attempt, loaded, command, commandType.name, reach, deciding)
@@ -430,19 +429,17 @@ class Kernel(
     }
 
     /**
-     * Waits for the slot [command] was sent for, when a schedule sent it ([SlotWaits.awaitDue]); one no schedule sent goes on at
-     * once. A command that waited has its request id looked up again before it is decided ([RequestCheck.waited]):
-     * another node may have committed it meanwhile. Inlined, so a command that is not scheduled makes no call for it.
+     * Waits for the slot [due], the time [command], sent for a schedule, is due, when the kernel's clock finds it not
+     * due yet ([SlotWaits.awaitDue]); null once due. Its request id is looked up first, so that a duplicate is answered
+     * without waiting: the duplicate answer, or [CommandOutcome.Unknown] when the lookup fails. A command already due
+     * waits for nothing and is looked up after its load, as any command ([RequestCheck.beforeDeciding]).
      */
-    @Suppress("NOTHING_TO_INLINE")
-    private suspend inline fun awaitScheduled(command: Command<*>, requests: RequestCheck) {
-        command.schedule?.let {
-            val now = clock()
-            if (now < it.due) {
-                slots.awaitDue(command, it.due, now)
-                requests.waited()
-            }
-        }
+    private suspend fun awaitSlot(command: Command<*>, due: Long, requests: RequestCheck): CommandOutcome? {
+        val now = clock()
+        if (now >= due) return null
+        requests.lookUp()?.let { return it }
+        slots.awaitDue(command, due, now)
+        return null
     }
 
     /**
@@ -454,13 +451,12 @@ class Kernel(
     @Suppress("NOTHING_TO_INLINE")
     private suspend inline fun attemptOn(
         command: Command<*>,
-        requests: RequestCheck,
         loaded: CachedState,
         wait: WaitContext?,
         noinline encode: (AggregateRef, Any) -> Pair<String, ObjectNode>,
         occurredAt: Long?,
     ): AttemptScope? = scopes.openDue(command, loaded, wait, encode, occurredAt)
-        ?: slots.awaitLate(command, requests)
+        ?: slots.awaitLate(command)
 
     /**
      * The committed state of [ref] at [version], read-only (the state a subscription hands over when
