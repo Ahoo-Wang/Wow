@@ -1941,7 +1941,7 @@
       "post" : {
         "tags" : [ "eshop-inventory.schedule" ],
         "summary" : "EnableJob",
-        "description" : "Sends the job command `wow.schedule.EnableJob` to the job the path's id names, in the caller's tenant: `receive-deliveries`.",
+        "description" : "Sends the job command `wow.schedule.EnableJob` to the job the path's id names, in the caller's tenant (for a sharded job, every partition's instance): `receive-deliveries`.",
         "operationId" : "eshop-inventory.schedule.wow.schedule.EnableJob",
         "parameters" : [ {
           "$ref" : "#/components/parameters/id"
@@ -2040,7 +2040,7 @@
       "post" : {
         "tags" : [ "eshop-inventory.schedule" ],
         "summary" : "RescheduleJob",
-        "description" : "Sends the job command `wow.schedule.RescheduleJob` to the job the path's id names, in the caller's tenant: `receive-deliveries`.",
+        "description" : "Sends the job command `wow.schedule.RescheduleJob` to the job the path's id names, in the caller's tenant (for a sharded job, every partition's instance): `receive-deliveries`.",
         "operationId" : "eshop-inventory.schedule.wow.schedule.RescheduleJob",
         "parameters" : [ {
           "$ref" : "#/components/parameters/id"
@@ -2139,7 +2139,7 @@
       "post" : {
         "tags" : [ "eshop-inventory.schedule" ],
         "summary" : "DisableJob",
-        "description" : "Sends the job command `wow.schedule.DisableJob` to the job the path's id names, in the caller's tenant: `receive-deliveries`.",
+        "description" : "Sends the job command `wow.schedule.DisableJob` to the job the path's id names, in the caller's tenant (for a sharded job, every partition's instance): `receive-deliveries`.",
         "operationId" : "eshop-inventory.schedule.wow.schedule.DisableJob",
         "parameters" : [ {
           "$ref" : "#/components/parameters/id"
@@ -3591,7 +3591,7 @@
       },
       "wow.schedule.EnableJob" : {
         "type" : "object",
-        "description" : "Creates, or enables again, the job instance of the path's id, the job's name in the caller's tenant.",
+        "description" : "Creates, or enables again, the job of the path's id in the caller's tenant (for a sharded job, every partition's instance).",
         "properties" : {
           "job" : {
             "type" : "string"
@@ -3602,17 +3602,13 @@
             }, {
               "type" : "null"
             } ]
-          },
-          "partition" : {
-            "type" : [ "integer", "null" ],
-            "minimum" : 0
           }
         },
         "required" : [ "job" ]
       },
       "wow.schedule.RescheduleJob" : {
         "type" : "object",
-        "description" : "Overrides the instance's rule; null follows the job's default again.",
+        "description" : "Overrides the job's rule; null follows the job's default again.",
         "properties" : {
           "rule" : {
             "anyOf" : [ {
@@ -3625,7 +3621,7 @@
       },
       "wow.schedule.DisableJob" : {
         "type" : "object",
-        "description" : "Stops the job instance.",
+        "description" : "Stops the job.",
         "properties" : { }
       },
       "wow.JobRule" : {

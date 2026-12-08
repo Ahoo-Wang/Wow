@@ -3595,7 +3595,7 @@
       },
       "wow.schedule.EnableJob" : {
         "type" : "object",
-        "description" : "Creates, or enables again, the job instance of the path's id, the job's name in the caller's tenant.",
+        "description" : "Creates, or enables again, the job of the path's id in the caller's tenant (for a sharded job, every partition's instance).",
         "properties" : {
           "job" : {
             "type" : "string"
@@ -3606,17 +3606,13 @@
             }, {
               "type" : "null"
             } ]
-          },
-          "partition" : {
-            "type" : [ "integer", "null" ],
-            "minimum" : 0
           }
         },
         "required" : [ "job" ]
       },
       "wow.schedule.RescheduleJob" : {
         "type" : "object",
-        "description" : "Overrides the instance's rule; null follows the job's default again.",
+        "description" : "Overrides the job's rule; null follows the job's default again.",
         "properties" : {
           "rule" : {
             "anyOf" : [ {
@@ -3629,7 +3625,7 @@
       },
       "wow.schedule.DisableJob" : {
         "type" : "object",
-        "description" : "Stops the job instance.",
+        "description" : "Stops the job.",
         "properties" : { }
       },
       "wow.JobRule" : {

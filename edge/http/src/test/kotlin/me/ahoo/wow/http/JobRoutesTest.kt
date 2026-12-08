@@ -13,8 +13,11 @@
 
 package me.ahoo.wow.http
 
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.decide.Causation
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.schedule.JobScope
@@ -25,10 +28,17 @@ import me.ahoo.wow.http.caller.CallPermits
 import me.ahoo.wow.http.caller.CallerResolver
 import me.ahoo.wow.http.caller.DeclaredServices
 import me.ahoo.wow.kernel.schedule.ScheduleJob
+import me.ahoo.wow.kernel.schedule.ScheduleJobModel
 import me.ahoo.wow.runtime.admission.CallContext
 import me.ahoo.wow.runtime.admission.CallHeaders
+import me.ahoo.wow.runtime.admission.CommandAction
+import me.ahoo.wow.runtime.admission.CommandAuthorizer
+import me.ahoo.wow.spi.auth.Authorization
 import org.junit.jupiter.api.Test
+import org.springframework.http.MediaType
 import org.springframework.test.web.reactive.server.WebTestClient
+import tools.jackson.databind.JsonNode
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The routes of a context's job commands (decision D198): a tenant-level caller enables a TENANT job's instance in its
@@ -147,5 +157,244 @@ class JobRoutesTest {
     fun `a context without jobs has no job routes`() {
         HttpNode().post("/shop/schedule/report/wow.schedule.enable-job", """{"job":"report"}""").status.assert()
             .isEqualTo(404)
+    }
+
+    @Test
+    fun `a sharded job is enabled, rescheduled and disabled across every partition by its name alone`() {
+        val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 */5 * * * *"), JobScope.SHARDED)
+        val authorized = CopyOnWriteArrayList<CommandAction>()
+        val authorizer = CommandAuthorizer.operational { caller, action ->
+            authorized += action
+            if (caller.subject == OPERATOR) Authorization.Allowed else Authorization.Denied.of("Denied.")
+        }
+        val sharded = HttpNode(jobs = listOf(sweep), authorizer = authorizer, partitions = 4)
+        val defaultTenant = mapOf("X-Tenant" to Caller.DEFAULT_TENANT, "X-Tenant-Level" to "true")
+        val shards = (0 until 4).map { ScheduleJobModel.shardRef(CONTEXT, sweep.name, it, 4) }
+        fun shardStates(): List<JsonNode> = runBlocking {
+            shards.map { ref -> sharded.reads.latest(ref)!!.state }
+        }
+
+        // Enable by job name: every partition instance is created and enabled, authorized once on schedule/sweep.
+        val enabled = sharded.post(
+            "/shop/schedule/sweep/wow.schedule.enable-job",
+            """{"job":"sweep"}""",
+            user = OPERATOR,
+            headers = defaultTenant + (WowHeaders.REQUEST_ID to "enable-sweep-1"),
+        )
+        enabled.status.assert().withFailMessage { enabled.body.toString() }.isEqualTo(200)
+        enabled.body!!["ref"]["id"].asString().assert().isEqualTo("sweep")
+        enabled.body["ref"]["tenantId"].asString().assert().isEqualTo(Caller.DEFAULT_TENANT)
+        enabled.body["duplicate"].asBoolean().assert().isFalse()
+        shardStates().let { states ->
+            states.map { it["enabled"].asBoolean() }.assert().containsExactly(true, true, true, true)
+            states.map { it["partition"].asInt() }.assert().containsExactly(0, 1, 2, 3)
+            states.map { it["rule"]["expression"].asString() }.distinct().assert().containsExactly("0 */5 * * * *")
+        }
+
+        // Retrying with the same request id deduplicates across every partition without committing again.
+        val retried = sharded.post(
+            "/shop/schedule/sweep/wow.schedule.enable-job",
+            """{"job":"sweep"}""",
+            user = OPERATOR,
+            headers = defaultTenant + (WowHeaders.REQUEST_ID to "enable-sweep-1"),
+        )
+        retried.status.assert().isEqualTo(200)
+        retried.body!!["duplicate"].asBoolean().assert().isTrue()
+        runBlocking { shards.forEach { ref -> sharded.log.read(ref).toList().size.assert().isEqualTo(1) } }
+
+        // Reschedule, disable and re-enable by job name: every partition instance follows.
+        sharded.post(
+            "/shop/schedule/sweep/wow.schedule.reschedule-job",
+            """{"rule":{"cron":"0 */15 * * * *","timeZone":"Asia/Shanghai"}}""",
+            user = OPERATOR,
+            headers = defaultTenant,
+        ).status.assert().isEqualTo(200)
+        shardStates().map { it["rule"]["expression"].asString() to it["rule"]["timeZone"].asString() }.distinct()
+            .assert().containsExactly("0 */15 * * * *" to "Asia/Shanghai")
+
+        val disabled = sharded.post(
+            "/shop/schedule/sweep/wow.schedule.disable-job",
+            "{}",
+            user = OPERATOR,
+            headers = defaultTenant,
+        )
+        disabled.status.assert().isEqualTo(200)
+        disabled.body!!["ref"]["id"].asString().assert().isEqualTo("sweep")
+        shardStates().map { it["enabled"].asBoolean() to it["held"].asBoolean() }.assert()
+            .containsExactly(false to true, false to true, false to true, false to true)
+
+        sharded.post("/shop/schedule/sweep/wow.schedule.enable-job", """{"job":"sweep"}""", OPERATOR, defaultTenant)
+            .status.assert().isEqualTo(200)
+        shardStates().map { it["enabled"].asBoolean() to it["held"].asBoolean() }.assert()
+            .containsExactly(true to false, true to false, true to false, true to false)
+        // Each HTTP request authorized once on schedule/sweep, never on a shard id.
+        authorized.map { it.ref.id }.distinct().assert().containsExactly("sweep")
+    }
+
+    @Test
+    fun `a sharded job error never leaks a partition-derived id in problem details`() {
+        val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 */5 * * * *"), JobScope.SHARDED)
+        val sharded = HttpNode(jobs = listOf(sweep), authorizer = operatorsOnly, partitions = 4)
+        val defaultTenant = mapOf("X-Tenant" to Caller.DEFAULT_TENANT, "X-Tenant-Level" to "true")
+
+        val beforeEnable = sharded.post(
+            "/shop/schedule/sweep/wow.schedule.disable-job",
+            "{}",
+            user = OPERATOR,
+            headers = defaultTenant,
+        )
+        beforeEnable.status.assert().isEqualTo(404)
+        beforeEnable.body!!["detail"].asString().assert().doesNotContain("sweep~")
+        beforeEnable.body["result"]["ref"]["id"].asString().assert().isEqualTo("sweep")
+
+        sharded.post("/shop/schedule/sweep/wow.schedule.enable-job", """{"job":"sweep"}""", OPERATOR, defaultTenant)
+            .status.assert().isEqualTo(200)
+        sharded.post("/shop/schedule/sweep/wow.schedule.disable-job", "{}", OPERATOR, defaultTenant)
+            .status.assert().isEqualTo(200)
+
+        val rescheduleDisabled = sharded.post(
+            "/shop/schedule/sweep/wow.schedule.reschedule-job",
+            """{"rule":null}""",
+            user = OPERATOR,
+            headers = defaultTenant,
+        )
+        rescheduleDisabled.status.assert().isEqualTo(400)
+        rescheduleDisabled.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.SCHEDULE_JOB_INVALID)
+        rescheduleDisabled.body["detail"].asString().assert().doesNotContain("sweep~")
+    }
+
+    @Test
+    fun `a sharded job refuses partition-derived ids, non-default tenants and If-Match`() {
+        val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 */5 * * * *"), JobScope.SHARDED)
+        val sharded = HttpNode(jobs = listOf(sweep), authorizer = operatorsOnly, partitions = 4)
+        val defaultTenant = mapOf("X-Tenant" to Caller.DEFAULT_TENANT, "X-Tenant-Level" to "true")
+        val shardId = ScheduleJobModel.shardRef(CONTEXT, sweep.name, 0, 4).id
+
+        listOf(
+            "/shop/schedule/$shardId/wow.schedule.enable-job" to """{"job":"sweep"}""",
+            "/shop/schedule/$shardId/wow.schedule.reschedule-job" to """{"rule":null}""",
+            "/shop/schedule/$shardId/wow.schedule.disable-job" to "{}",
+        ).forEach { (path, body) ->
+            val refused = sharded.post(path, body, user = OPERATOR, headers = defaultTenant)
+            refused.status.assert().withFailMessage { refused.body.toString() }.isEqualTo(400)
+            refused.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.SCHEDULE_JOB_INVALID)
+        }
+
+        val wrongTenant = sharded.post(
+            "/shop/schedule/sweep/wow.schedule.enable-job",
+            """{"job":"sweep"}""",
+            user = OPERATOR,
+            headers = tenantLevel,
+        )
+        wrongTenant.status.assert().isEqualTo(400)
+        wrongTenant.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.SCHEDULE_JOB_INVALID)
+
+        val withVersion = sharded.post(
+            "/shop/schedule/sweep/wow.schedule.enable-job",
+            """{"job":"sweep"}""",
+            user = OPERATOR,
+            headers = defaultTenant + (WowHeaders.IF_MATCH to "\"1\""),
+        )
+        withVersion.status.assert().isEqualTo(400)
+        withVersion.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
+    }
+
+    @Test
+    fun `a sharded job refuses mismatched names, bad rules and invalid waits without touching any shard`() {
+        val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 */5 * * * *"), JobScope.SHARDED)
+        val sharded = HttpNode(jobs = listOf(sweep), authorizer = operatorsOnly, partitions = 4)
+        val defaultTenant = mapOf("X-Tenant" to Caller.DEFAULT_TENANT, "X-Tenant-Level" to "true")
+
+        listOf(
+            Triple(
+                "/shop/schedule/sweep/wow.schedule.enable-job",
+                """{"job":"other"}""",
+                FrameworkCodes.SCHEDULE_JOB_INVALID,
+            ),
+            Triple(
+                "/shop/schedule/sweep/wow.schedule.enable-job",
+                """{"job":"sweep","rule":{"timeZone":"Mars/Olympus"}}""",
+                FrameworkCodes.SCHEDULE_JOB_INVALID,
+            ),
+            Triple(
+                "/shop/schedule/sweep/wow.schedule.reschedule-job",
+                """{"rule":{"cron":"0 0 0 30 2 *"}}""",
+                FrameworkCodes.SCHEDULE_JOB_INVALID,
+            ),
+        ).forEach { (path, body, code) ->
+            val refused = sharded.post(path, body, user = OPERATOR, headers = defaultTenant)
+            refused.status.assert().isEqualTo(400)
+            refused.body!!["code"].asString().assert().isEqualTo(code)
+        }
+
+        val badWait = sharded.post(
+            "/shop/schedule/sweep/wow.schedule.enable-job",
+            """{"job":"sweep"}""",
+            user = OPERATOR,
+            headers = defaultTenant + (WowHeaders.WAIT to "snapshot"),
+        )
+        badWait.status.assert().isEqualTo(400)
+        badWait.body!!["code"].asString().assert().isEqualTo(FrameworkCodes.WAIT_INVALID)
+        runBlocking {
+            (0 until 4).forEach { p ->
+                sharded.reads.latest(ScheduleJobModel.shardRef(CONTEXT, sweep.name, p, 4)).assert().isNull()
+            }
+        }
+    }
+
+    @Test
+    fun `a sharded job supports SSE streaming, accepted-only wait and internal-port calls by job name`() {
+        val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 */5 * * * *"), JobScope.SHARDED)
+        val sharded = HttpNode(jobs = listOf(sweep), authorizer = operatorsOnly, partitions = 2)
+        val defaultTenant = mapOf("X-Tenant" to Caller.DEFAULT_TENANT, "X-Tenant-Level" to "true")
+
+        // SSE stream emits accepted, committed (ref.id = "sweep") and end.
+        val sseBody = sharded.client.post().uri("/shop/schedule/sweep/wow.schedule.enable-job")
+            .header("X-User", OPERATOR)
+            .header("X-Tenant", Caller.DEFAULT_TENANT)
+            .header("X-Tenant-Level", "true")
+            .header("Content-Type", "application/json")
+            .accept(MediaType.TEXT_EVENT_STREAM)
+            .bodyValue("""{"job":"sweep"}""")
+            .exchange()
+            .expectStatus().isOk
+            .expectBody(String::class.java)
+            .returnResult()
+            .responseBody!!
+        sseBody.assert().contains("event:accepted").contains("event:committed").contains("event:end")
+            .contains("\"id\":\"sweep\"").doesNotContain("sweep~")
+
+        // Accepted-only wait answers 202 on the job's ref.
+        val accepted = sharded.post(
+            "/shop/schedule/sweep/wow.schedule.disable-job",
+            "{}",
+            user = OPERATOR,
+            headers = defaultTenant + (WowHeaders.WAIT to "accepted"),
+        )
+        accepted.status.assert().isEqualTo(202)
+        accepted.body!!["ref"]["id"].asString().assert().isEqualTo("sweep")
+
+        // Internal-port service call enables all shards by job name.
+        val call = CallHeaders.format(
+            CallContext("call-sharded", Caller.DEFAULT_TENANT, Scope.NONE, Causation("root-1", "ops/default/r@1")),
+        )
+        val internalEnabled = WebTestClient
+            .bindToRouterFunction(
+                callRoutes(
+                    sharded.manifest,
+                    sharded.gateway,
+                    DeclaredServices.resolver(Caller.DEFAULT_TENANT),
+                    permits = CallPermits(mapOf("ops-service" to ScheduleJobs.COMMANDS.keys.toList())),
+                ),
+            )
+            .build()
+            .post().uri("/shop/schedule/sweep/wow.schedule.enable-job")
+            .header(WowHeaders.SERVICE, "ops-service")
+            .header(WowHeaders.CALL, call)
+            .header("Content-Type", "application/json")
+            .bodyValue("""{"job":"sweep"}""")
+            .answer()
+        internalEnabled.status.assert().withFailMessage { internalEnabled.body.toString() }.isEqualTo(200)
+        internalEnabled.body!!["ref"]["id"].asString().assert().isEqualTo("sweep")
     }
 }
