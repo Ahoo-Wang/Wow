@@ -183,6 +183,12 @@ db.getCollection("wow_log__shop__order").insertOne(
 | `wow_failure_ledger` | 停放的聚合 |
 | `wow_format` | 每个结构的格式版本 |
 
+**作废记录。** 一条命令的待定预留过期、键被另一个聚合接手时，Wow 会作废第一条命令的请求：在该请求的分区写入一个只含请求键（`partition`、`tenant_id`、`request_id`）和 `void: true` 的文档，使这个请求仍在途中的追加永远无法提交。作废记录不占序列，也没有聚合和版本：Wow 的尾随读、读取与查询都看不到它，它也永远不会被删除。直接在日志集合上手写的查询会看到作废记录：用 `{version: {$exists: true}}` 把它们过滤掉。下面的语句统计它们：
+
+```js
+db.getCollection("wow_log__<context>__<aggregate>").countDocuments({ void: true })
+```
+
 日志集合为访问策略下的 `events` 查询所读的每个访问属性保有一个索引 `access_<name>`：声明属性的索引以租户开头，包含每一个流。内置的 `owner` 和 `space` 的索引方式不同。有其中之一的流还会在自己的字段 `access_key` 中保存按租户限定的值（租户的长度、一个冒号、租户，再接值），`access_owner` 和 `access_space` 是这些键的稀疏索引。因此，两者都没有的聚合（例如由任务创建的聚合）的流不会添加索引项；对 owner 或 space 的相等与 `$in` 只读取该租户的索引项，在 `anyOf` 中也是如此。取反与 `isNull` 读取属性本身，不走它自己的索引，与 PostgreSQL 相同。读取所有租户的查询（`Wow-Scope: tenant=*`）没有用来限定键的租户，所以它对 owner 或 space 的相等会扫描集合。`access_key` 是存储自己的字段：记录和 SPI 都不会读取它。
 
 声明了访问属性的聚合类型，其快照集合在持有显式 `null` 声明属性的快照文档上还会保存 `accessNull`（按名称排序的数组，无显式 `null` 时移除该字段），并维护一个部分多键索引 `access_null_marker`（`{tenant_id: 1, accessNull: 1, _id: 1}`，部分过滤 `{deleted: false, accessNull: {$exists: true}}`）。访问策略对声明属性的 `isNull()` 编译为 `{accessNull: "<name>"}`，使计数查询走纯索引覆盖（`COUNT_SCAN`，读取 0 份文档），不受缺失键比例影响。`wow_snapshot_table` 中的快照表记录保存 `nulls_marked` 完成标记，确保旧快照集合的原地回填只执行一次，不会在每次重启时重复扫描（[升级](./upgrades#stores-and-formats)）。

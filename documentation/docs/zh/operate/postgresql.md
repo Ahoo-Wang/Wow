@@ -51,6 +51,12 @@ spring:
 
 日志表的键是位置（`partition`、`sequence`）、版本（`tenant_id`、`aggregate_id`、`version`）和请求（`tenant_id`、`request_id`）：数据库本身就会拒绝同一版本或同一请求的第二次提交。
 
+**作废记录。** 一条命令的待定预留过期、键被另一个聚合接手时，Wow 会作废第一条命令的请求：写入一行只占住该请求键的记录，使这个请求仍在途中的追加永远无法提交。作废记录的分区为 `-1`，位置取自该表自己的序列（`wow_log__<上下文>__<聚合>_voids`），流所具有的每一列都是 `NULL`。Wow 的尾随读、读取与查询都看不到它，它也永远不会被删除。直接在日志表上写的 SQL 会看到作废记录：用 `version IS NOT NULL` 把它们过滤掉。下面的语句统计它们：
+
+```sql
+SELECT count(*) FROM wow_log__<context>__<aggregate> WHERE version IS NULL;
+```
+
 **在 `wow_snapshot_table` 的记录之下被删除的快照表**不会被重新建出：第一条错过它的语句或下一次启动会把它记为已删除，此后它不再对外服务，直到提高它的代数（`snapshot.generation`，查询副本用 `query.snapshot.generation`），那会重新建出它，并从日志开头填充它（[在记录之下被删除的快照表](./replay#fill-it-again-raise-its-generation)）。
 
 **格式。** 每个结构在创建之前先在 `wow_format` 中声明它的格式版本。以另一个版本记录的结构，或者存在却没有记录的结构，都会被拒绝：一个 Wow 构建从不读写它不认识的布局。
