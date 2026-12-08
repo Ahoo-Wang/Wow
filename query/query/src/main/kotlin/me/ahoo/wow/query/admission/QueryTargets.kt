@@ -73,7 +73,7 @@ class QueryTargets(
         entry: QueryEntry = QueryEntry.HTTP,
     ): QueryCaller {
         val named = targetOf(caller, target)
-        check(caller, named, reads, type = type, originTenantId = caller.tenantId)
+        check(caller, named, reads, type, originTenantId = caller.tenantId)
         val scope = named?.scope ?: caller.scope
         if (reads != null) {
             val fixed = tenants.fixedTenant(type)
@@ -113,7 +113,7 @@ class QueryTargets(
      */
     fun acting(caller: Caller, target: TargetScope? = null): Caller {
         val named = targetOf(caller, target)
-        check(caller, named, null, TenantPolicy.CANNOT_ACT_ELSEWHERE)
+        check(caller, named, null, type = null, originTenantId = caller.tenantId, TenantPolicy.CANNOT_ACT_ELSEWHERE)
         return caller.copyWith(tenantId = named?.tenantId ?: caller.tenantId, scope = named?.scope ?: caller.scope)
     }
 
@@ -123,7 +123,7 @@ class QueryTargets(
      * target of its own tenant and scope is none. Throws the [QueryErrors.FORBIDDEN] [QueryError] that refuses it.
      */
     fun admit(caller: Caller, target: TargetScope? = null, reads: CrossTenant? = null) {
-        check(caller, targetOf(caller, target), reads)
+        check(caller, targetOf(caller, target), reads, type = null, originTenantId = caller.tenantId)
     }
 
     /**
@@ -136,16 +136,17 @@ class QueryTargets(
      * [admit]'s check of a [target] as it stands, no target of its own taken out: the entries' once they took it out,
      * and [recheck]'s, whose identity already acts in the target, which would take every target for that identity's
      * own. A target or tenants the caller may not name are refused with [elsewhere]: a read's sentence, unless its
-     * entry acts there ([acting]).
+     * entry acts there ([acting]). A reserved target opens [type] to the tenant [originTenantId] the caller came from,
+     * which each caller states (the identity of [recheck] already acts in the target); a check of no [type] opens none.
      */
     @Suppress("LongParameterList")
     private fun check(
         caller: Caller,
         target: TargetScope?,
         reads: CrossTenant?,
+        type: AggregateType?,
+        originTenantId: String?,
         elsewhere: String = CANNOT_READ_ELSEWHERE,
-        type: AggregateType? = null,
-        originTenantId: String? = caller.tenantId,
     ) {
         val named = target != null && !opens(type, caller, target, originTenantId)
         if ((named || reads != null) && !caller.crossScope) {
@@ -182,11 +183,12 @@ class QueryTargets(
      * them but on the target as it stands (the identity acts in it already), and a type whose tenant is fixed is read
      * in it alone. A caller [of] built passes; one built otherwise reaches no further. An
      * in-process caller is trusted by its entry, but for the target its entry admitted for it (a service route's call,
-     * whose reads carry the call's `Wow-Scope`): a reserved target that its identity names without reach opens [type]
-     * only by the rule of a reserved target on a type, with the tenant the caller came from
-     * ([QueryCaller.originTenantId], #8454), and a type whose tenant is fixed refuses a target naming another, by the
-     * one rule of a read's target ([checkTarget]), as [of] refuses both on a query route. Whatever the entry, a
-     * caller that carries a target and not the tenant it came from reads no type of its tenant in a target naming a
+     * whose reads carry the call's `Wow-Scope`): to an identity that may not act across scopes, its target opens
+     * [type] only by the half of the rule of a reserved target on a type that its admission did not decide
+     * ([TenantPolicy.opens], with the tenant the caller came from, `QueryCaller.originTenantId`, #8454), whichever
+     * policy admitted it, and a type whose tenant is fixed refuses a target naming another, by the one rule of a
+     * read's target ([checkTarget]), as [of] refuses both on a query route. On either entry, an identity that may not
+     * act across scopes, carrying a target that names a tenant and not the tenant it came from, reads no type of its
      * tenant.
      *
      * Before all that, whatever the entry, a caller that is no service identity whose subject the framework reserves
@@ -199,7 +201,7 @@ class QueryTargets(
         val target = caller.targetScope
         if (caller.entry != QueryEntry.HTTP) {
             target?.let {
-                checkReserved(type, caller, it)
+                checkOpens(type, caller, it)
                 checkTarget(type, it)
             }
             return
@@ -212,7 +214,7 @@ class QueryTargets(
             }
             return
         }
-        check(identity, target, reads, type = type, originTenantId = caller.originTenantId)
+        check(identity, target, reads, type, originTenantId = caller.originTenantId)
         val fixed = tenants.fixedTenant(type)
         if (reads != null && fixed != null && !reads.covers(fixed)) {
             throw QueryTargetException(QueryErrors.MALFORMED, "The tenant of $type is fixed.")
@@ -221,15 +223,14 @@ class QueryTargets(
     }
 
     /**
-     * Refuses an in-process [caller]'s read of [type] under the reserved [target] its identity names without reach
-     * where the rule of a reserved target on a type does not open it ([opens]), as [check] refuses it: the entry
-     * admitted the target with no type ([acting]), which opens none by itself.
+     * Refuses an in-process [caller]'s read of [type] in the [target] its entry admitted with no type ([acting]), which
+     * opens none by itself, where its identity may not act across scopes and the target does not open the type to the
+     * tenant it came from ([TenantPolicy.opens]), as [check] refuses it. Whatever policy admitted the target (the
+     * node's, or a test's call of its own), the type's ownership is this read's.
      */
-    private fun checkReserved(type: AggregateType, caller: QueryCaller, target: TargetScope) {
+    private fun checkOpens(type: AggregateType, caller: QueryCaller, target: TargetScope) {
         val identity = caller.caller ?: return
-        if (!identity.crossScope && tenants.reserves(identity, target) &&
-            !opens(type, identity, target, caller.originTenantId)
-        ) {
+        if (!identity.crossScope && !TenantPolicy.opens(target, ownerships.ownershipOf(type), caller.originTenantId)) {
             throw QueryTargetException(QueryErrors.FORBIDDEN, CANNOT_READ_ELSEWHERE)
         }
     }

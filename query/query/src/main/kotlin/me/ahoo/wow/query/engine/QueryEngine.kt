@@ -333,7 +333,8 @@ class QueryEngine private constructor(
             resolveLineage(access)
             val catalog = catalog()
             val observer = QueryObserver.of(listOf(QueryLogObserver()) + observers)
-            val ownerships = QueryOwnership.of(manifest)
+            // A dataset of a governed aggregate's rows reads as that aggregate's ownership (#8454).
+            val ownerships = QueryOwnership.of(manifest).withDatasets(datasets::get, access)
             val scope = scopePolicies(ownerships, access)
             val gatewayPolicies = scope + accessPolicy(access) + policies
             datasets.requireAccess(access)

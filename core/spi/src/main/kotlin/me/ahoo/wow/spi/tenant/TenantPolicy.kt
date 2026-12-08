@@ -129,8 +129,7 @@ fun interface TenantPolicy {
      * when it is not known, which opens no type of its tenant in a target naming a tenant.
      */
     fun reserves(caller: Caller, target: TargetScope, ownership: Ownership, originTenantId: String?): Boolean =
-        reserves(caller, target) &&
-            (ownership != Ownership.TENANT || target.tenantId == null || target.tenantId == originTenantId)
+        reserves(caller, target) && opens(target, ownership, originTenantId)
 
     /** This policy with [targets] reserved too ([reservedTargets]); itself when there are none. */
     fun withReserved(targets: Collection<TargetScope>): TenantPolicy {
@@ -150,6 +149,18 @@ fun interface TenantPolicy {
 
     @InternalWowApi
     companion object {
+        /**
+         * Whether [target], once admitted, opens a type of [ownership] to a caller of the tenant [originTenantId], that
+         * may not act across scopes (#8059, #8454): a type that belongs to its tenant ([Ownership.TENANT]) only in no
+         * tenant but [originTenantId], since it checks no owner; any other type. The half of [reserves] of a type that
+         * the reservation of [target] does not decide: an entry that admitted the target with no type (a service
+         * route's call, `QueryTargets.acting`) asks it of each read of the call in process, whatever policy admitted
+         * it. A null [originTenantId], one not known, opens no such type in a target naming a tenant.
+         */
+        @JvmStatic
+        fun opens(target: TargetScope, ownership: Ownership, originTenantId: String?): Boolean =
+            ownership != Ownership.TENANT || target.tenantId == null || target.tenantId == originTenantId
+
         /**
          * Whether [caller] reaches what is in [tenantId], whatever tenant a type is fixed to: its own
          * tenant, and every tenant for a caller that may act across scopes.
