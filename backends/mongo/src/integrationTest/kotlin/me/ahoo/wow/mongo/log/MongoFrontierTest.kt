@@ -25,7 +25,9 @@ import kotlinx.coroutines.withTimeout
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.mongo.MongoDatabases
 import me.ahoo.wow.mongo.MongoNames
+import me.ahoo.wow.spi.Ddl
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.spi.log.ExecutionLease
@@ -124,6 +126,38 @@ class MongoFrontierTest : MongoLogFixtures() {
             assertThrownBy<IllegalArgumentException> { runBlocking { log.frontier(1) } }
                 .hasMessage("No partition 1 among 1.")
         }
+
+    @Test
+    fun `a counter read older than the head caps the frontier at the sequence it had reserved`(): Unit = runBlocking {
+        val context = MongoLogFixture.newContext("frontier")
+        val log = MongoLogFixture.log(1, context)
+        log.sequenceOf(stream("a-1", 1, aggregate = AggregateType(context, ORDER)))
+        // A majority read of the counter older than the head's (a new primary's commit point, #7619): from before the
+        // block was reserved, so it lists none and reserved nothing. A block it does not list starts above that.
+        val database = MongoDatabases.of(MongoLogFixture.client, MongoLogFixture.DATABASE)
+        val stale = database.getCollection("frontier_stale_${context.replace('-', '_')}")
+        stale.insertOne(
+            Document("_id", 0).append(MongoEventLog.SEQUENCE, 0L).append(MongoSequencer.BLOCKS, emptyList<Document>()),
+        )
+        val countersName = MongoNames.of(MongoEventLog.PREFIX, context, MongoEventLog.PARTITION_COUNTERS)
+        val collections = MongoLogCollections(
+            MongoLogFixture.client,
+            database,
+            database.getCollection(MongoEventLog.REGISTRY),
+            context,
+            1,
+            countersName,
+            Ddl.AUTO,
+            MongoLogFixture.sharded,
+            MongoEventLogOptions().appendTimeout.inWholeMilliseconds,
+        )
+        val sequencer = MongoSequencer(database.getCollection(countersName), "reader", MongoEventLog.BLOCK, 1)
+        val frontier = MongoFrontier(stale, collections, sequencer, MongoEventLogOptions.DEFAULT_TAIL_BATCH) {
+            runBlocking { log.head(it) }
+        }
+
+        frontier.frontierOf(0).assert().isZero()
+    }
 
     @Test
     fun `a closing's placeholder and a finished seal's are stepped over to the head`(): Unit = runBlocking {

@@ -46,6 +46,8 @@ class OptionalCapabilitiesTest {
 
         override suspend fun head(partition: Int): Long? = null
 
+        override suspend fun frontier(partition: Int): Long = 0L
+
         override suspend fun save(snapshot: SnapshotRecord): Boolean = false
 
         override suspend fun load(ref: AggregateRef): SnapshotRecord? = null

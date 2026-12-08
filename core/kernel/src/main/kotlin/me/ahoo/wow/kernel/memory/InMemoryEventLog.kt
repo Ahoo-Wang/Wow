@@ -222,6 +222,9 @@ class InMemoryEventLog(
         return lock.withLock { entries[partition].size.toLong().takeIf { it > 0 } }
     }
 
+    /** The head: an append takes the next sequence of the partition's one list under the lock, so none lands below it. */
+    override suspend fun frontier(partition: Int): Long = head(partition) ?: 0L
+
     override suspend fun lineage(partition: Int): PartitionLineage {
         require(partition in 0 until partitions) { "No partition $partition among $partitions." }
         return lineages[partition]

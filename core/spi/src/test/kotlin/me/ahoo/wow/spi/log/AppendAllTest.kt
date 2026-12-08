@@ -129,5 +129,7 @@ class AppendAllTest {
         override fun tail(partition: Int, after: Long?): Flow<LogEntry> = emptyFlow()
 
         override suspend fun head(partition: Int): Long? = null
+
+        override suspend fun frontier(partition: Int): Long = 0L
     }
 }

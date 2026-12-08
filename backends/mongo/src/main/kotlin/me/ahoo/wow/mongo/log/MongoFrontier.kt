@@ -34,13 +34,15 @@ import org.bson.Document
  * streams can still take a commit below the head (#8429).
  *
  * A sequence can take a stream only in a block the counter lists. What takes a block off the list waits until no
- * write of its node can land in it ([MongoTailReads.read], #7597), and every sequence at or below the head was reserved
- * before the head was read, so a counter read after it lists every block that may still take one. When none of
- * them starts at or below the head, the head is the frontier. Otherwise the partition is read from before the lowest of
- * them, the way a tail reads it but by position alone, [window] sequences at a time: a sequence holding a stream or a
- * final placeholder is settled, and the frontier is the one before the first that is neither, at most the head. A
- * collection the registry lists that this log has not read yet, or a lagging shard, can only hide a document, which
- * stops the read lower: the frontier is then earlier than it could be, never later.
+ * write of its node can land in it ([MongoTailReads.read], #7597). The read is capped at the counter's own sequence
+ * as it read it, S, as well as at the head: a majority read of the counter may be older than the read of the head (a
+ * new primary's commit point, #7619), and a block it does not list was then reserved after it, so starts above S.
+ * Every block that may still take a stream at or below the cap is therefore listed. When none starts at or below the
+ * cap, the cap is the frontier. Otherwise the partition is read from before the lowest of them, the way a tail reads it
+ * but by position alone, [window] sequences at a time: a sequence holding a stream or a final placeholder is settled,
+ * and the frontier is the one before the first that is neither, at most the cap. A collection the registry lists that
+ * this log has not read yet, or a lagging shard, can only hide a document, which stops the read lower: the frontier is
+ * then earlier than it could be, never later.
  */
 internal class MongoFrontier(
     private val committedCounters: MongoCollection<Document>,
@@ -53,22 +55,23 @@ internal class MongoFrontier(
     fun frontierOf(partition: Int): Long {
         val head = headOf(partition) ?: return 0L
         val counter = committedCounters.find(Filters.eq(ID, partition))
-            .projection(Projections.include(MongoSequencer.BLOCKS))
+            .projection(Projections.include(MongoSequencer.BLOCKS, SEQUENCE))
             .first()
-        val open = sequencer.openBlocks(counter).filter { it.from <= head }
+        val cap = minOf(head, counter?.getLong(SEQUENCE) ?: 0L)
+        val open = sequencer.openBlocks(counter).filter { it.from <= cap }
         if (open.isEmpty()) {
-            return head
+            return cap
         }
         var last = open.minOf { it.from } - 1
-        while (last < head) {
-            val end = minOf(last + window, head)
+        while (last < cap) {
+            val end = minOf(last + window, cap)
             val next = settledThrough(partition, last, end)
             if (next <= end) {
                 return next - 1
             }
             last = next - 1
         }
-        return head
+        return cap
     }
 
     /**

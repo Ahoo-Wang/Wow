@@ -23,6 +23,7 @@ import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.mongo.log.MongoEventLog
+import me.ahoo.wow.runtime.log.HandoffLog
 import me.ahoo.wow.runtime.subscription.SubscriptionStart
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventLog
@@ -67,6 +68,35 @@ class MongoSubscriptionStartTest {
         }
 
     @Test
+    fun `a subscription of a node starts from the end of the log the node assembles, its frontier`(): Unit =
+        runBlocking {
+            val host = startHost(
+                "wow.mongo.database" to HOST_DATABASE,
+                "wow.log.partitions" to 1,
+                "test.mongo.url" to WowContainers.mongoUrl,
+                sources = listOf(HostTestApp::class.java, MongoClientConfiguration::class.java),
+            )
+            try {
+                // What the node's subscriptions read: its hand-over over its tracked MongoDB log.
+                val wired = host.node.contexts.getValue(BANK).logGroups.single().log
+                wired.assert().isInstanceOf(HandoffLog::class.java)
+                // Another type of the bank's log, which no subscription of the node handles, written by two other nodes.
+                val probe = AggregateType(BANK, "probe")
+                val a = MongoEventLog(client, HOST_DATABASE, BANK, 1).also { it.createSchema() }
+                a.committed(stream(probe, "a", 1))
+                val b = MongoEventLog(client, HOST_DATABASE, BANK, 1)
+                withContext(ExecutionLease.NOT_HELD) { b.committed(stream(probe, "b", 1)) }
+
+                val checkpoint = SubscriptionStart.End.checkpointIn(wired, 0)
+                val later = a.committed(stream(probe, "a", 2))
+                (later > checkpoint).assert().describedAs("$later lies after the start $checkpoint").isTrue()
+                wired.handled(checkpoint, "a", 2)
+            } finally {
+                host.close()
+            }
+        }
+
+    @Test
     fun `a subscription that starts at an instant handles a stream committed afterwards`(): Unit = runBlocking {
         val (a, b) = openBelowTheHead()
         // No entry is written at or after it: the search reads up to the head, waiting at A's open block.
@@ -76,14 +106,16 @@ class MongoSubscriptionStartTest {
         b.handled(checkpoint, "a", 2)
     }
 
-    private fun stream(id: String, version: Int) = EventStreamRecord(
-        order.ref("tenant", id),
+    private fun stream(id: String, version: Int) = stream(order, id, version)
+
+    private fun stream(type: AggregateType, id: String, version: Int) = EventStreamRecord(
+        type.ref("tenant", id),
         version,
         "c-$id-$version",
         "r-$id-$version",
-        "$context.order.Act",
+        "$type.Act",
         1_700_000_000_000L + version,
-        listOf(EventRecord("$context.order.Acted", 1, "{}")),
+        listOf(EventRecord("$type.Acted", 1, "{}")),
         Scope.NONE,
     )
 
@@ -100,6 +132,7 @@ class MongoSubscriptionStartTest {
     private companion object {
         val client: MongoClient by lazy { MongoClients.create(WowContainers.mongoUrl) }
         const val DATABASE = "wow_v10_start"
+        const val HOST_DATABASE = "wow_v10_start_host"
         const val HOUR = 3_600L
 
         /** A tail's poll backs off to 1 s, and a seal waits 1 s more: 20 s leaves a loaded machine ten times that. */

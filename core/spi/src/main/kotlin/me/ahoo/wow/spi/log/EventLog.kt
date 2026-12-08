@@ -221,11 +221,12 @@ interface EventLog {
      * after this read lies past it. Starting there may deliver again an entry that committed before the read, above a
      * lower sequence still open; never one at or below it.
      *
-     * By default the head: right for a log whose commits take their sequences in commit order (one counter, held until
-     * the commit). A log that gives several writers their sequences ahead (MongoDB's blocks) overrides it, and a log
-     * that wraps another forwards it.
+     * A log whose commits take their sequences in commit order (one counter, held until the commit) answers its head; a
+     * log that gives several writers their sequences ahead (MongoDB's blocks) answers lower while one of them may still
+     * commit below the head. A log that wraps another forwards it: it has no default, since the head in its place is
+     * the wrong answer for exactly the log that needs another (#8429).
      */
-    suspend fun frontier(partition: Int): Long = head(partition) ?: 0L
+    suspend fun frontier(partition: Int): Long
 
     /**
      * The head of each of [partitions], as [head] gives it, null for an empty one: every partition of [partitions] is a

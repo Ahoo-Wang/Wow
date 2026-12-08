@@ -27,6 +27,13 @@ import java.util.concurrent.CopyOnWriteArrayList
  * log group (#7473). Ordering by checkpoint ensures no buffered or late entry at or before `walk.heads` can stamp older
  * attributes back over walked history at the same version.
  *
+ * The walk's heads are the log's frontiers when it was claimed ([AccessWalkClaims.covers]), which lie below its heads
+ * while a lower sequence may still commit (MongoDB, #8429). A stream committed between them before the claim is in the
+ * walk's history reads all the same, so the writers must have passed it too: the barrier is the log's heads, read at
+ * this node's first check of the walk, and never below the walk's own. A stream that commits below those heads after
+ * the read is passed by a writer only once its tail delivered it, so it is in the writer's store before the walk
+ * stamps it.
+ *
  * While any writer is behind, [ready] returns false (keeping the walk unfinished and `wow.access.walk.pending` at 1)
  * and logs once per lagging writer set; once all writers pass `walk.heads`, it caches those heads for the type and logs
  * once that the walk resumes.
@@ -39,6 +46,9 @@ internal class AccessWalkWriters(
 
     /** The `walk.heads` every writer of a type has already passed, so subsequent pages do not re-read checkpoints. */
     private val passed = ConcurrentHashMap<AggregateType, Map<Int, Long>>()
+
+    /** The heads each type's writers must pass for the walk it was read for ([required]), with that walk's heads. */
+    private val barriers = ConcurrentHashMap<AggregateType, Pair<Map<Int, Long>, Map<Int, Long>>>()
 
     /** The lagging writer subscription names last logged for a type; cleared once every writer passes. */
     private val waiting = ConcurrentHashMap<AggregateType, List<String>>()
@@ -53,15 +63,16 @@ internal class AccessWalkWriters(
     }
 
     /**
-     * Whether every writer subscription of [type] has checkpointed at or past [walk]'s non-empty [AccessWalk.heads];
-     * true immediately when no [LogProgress] is wired (hand-wired tests without checkpoints) or all heads are 0.
+     * Whether every writer subscription of [type] has checkpointed at or past the barrier of [walk] ([required]) in each
+     * partition where it is above 0; true immediately when no [LogProgress] is wired (hand-wired tests without
+     * checkpoints) or all of [walk]'s heads are 0.
      */
     suspend fun ready(type: AggregateType, walk: AccessWalk): Boolean {
         val progress = progressOf(type) ?: return true
-        val required = walk.heads.filterValues { it > 0L }
-        if (required.isEmpty() || passed[type] == walk.heads) {
+        if (walk.heads.values.all { it == 0L } || passed[type] == walk.heads) {
             return true
         }
+        val required = required(type, walk, progress)
         val writers = buildList {
             add(AccessStamping.NAME)
             targets[type]?.let(::addAll)
@@ -82,6 +93,20 @@ internal class AccessWalkWriters(
             }
         }
         return false
+    }
+
+    /**
+     * The barrier of [walk]: in each partition the log's head read at the first check of this walk, or the walk's head
+     * when that is higher, the partitions at 0 left out. Read once a walk, so that writers following a busy log are not
+     * held behind a head that moves on.
+     */
+    private suspend fun required(type: AggregateType, walk: AccessWalk, progress: LogProgress): Map<Int, Long> {
+        barriers[type]?.takeIf { it.first == walk.heads }?.let { return it.second }
+        val heads = progress.log.heads(walk.heads.keys)
+        val required = walk.heads.mapValues { (partition, head) -> maxOf(head, heads[partition] ?: 0L) }
+            .filterValues { it > 0L }
+        barriers[type] = walk.heads to required
+        return required
     }
 
     private suspend fun laggingOf(

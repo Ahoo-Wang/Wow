@@ -411,6 +411,25 @@ class AccessWalkWritersTest : AccessWalkingFixtures() {
         }
 
     @Test
+    fun `the writers pass the log's heads read once a walk, not only the frontiers the walk was claimed at`(): Unit =
+        runBlocking {
+            val log = InMemoryEventLog(partitions = 1)
+            unstamped(log, listOf("d-1"), "a", "b", "c", "d", "e")
+            val head = checkNotNull(log.head(0))
+            val checkpoints = CountingCheckpoints()
+            val writers = AccessWalkWriters { LogProgress("service/office", log, checkpoints, InMemoryFailureLedger()) }
+            // Claimed at a frontier below the head (MongoDB, #8429): the streams between them committed before the
+            // claim, and a writer that has not written them yet must not write them after the walk stamps.
+            val walk = AccessWalk("s", mapOf(0 to head - 2))
+            checkpoints.save("service/office", AccessStamping.NAME, 0, head - 2)
+            writers.ready(type, walk).assert().isFalse()
+            // The barrier is read once for the walk: a later commit does not move it on.
+            unstamped(log, listOf("d-2"), "f")
+            checkpoints.save("service/office", AccessStamping.NAME, 0, head)
+            writers.ready(type, walk).assert().isTrue()
+        }
+
+    @Test
     fun `a lagging type does not block another ready type in the same context`(): Unit = runBlocking {
         class Memo(val id: String) {
             var label: String? = null

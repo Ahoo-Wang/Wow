@@ -298,6 +298,12 @@ class PostgresEventLog(
 
     override suspend fun head(partition: Int): Long? = tailReads.head(partition)
 
+    /**
+     * The head: an append holds the partition's counter row locked until it commits, so no sequence below the
+     * committed counter commits later.
+     */
+    override suspend fun frontier(partition: Int): Long = head(partition) ?: 0L
+
     /** The heads of [partitions], as [head] gives each, in one statement. */
     override suspend fun heads(partitions: Collection<Int>): Map<Int, Long?> = tailReads.heads(partitions)
 }
