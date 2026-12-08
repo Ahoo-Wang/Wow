@@ -21,6 +21,7 @@ import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.spi.log.AppendOutcome
 import me.ahoo.wow.spi.log.EventRecord
 import me.ahoo.wow.spi.log.EventStreamRecord
+import me.ahoo.wow.spi.log.RequestLookup
 import org.junit.jupiter.api.Test
 import java.io.IOException
 
@@ -96,6 +97,37 @@ class SimLogTest {
         (appending(answered) { SimLog(store, 0, answered).append(stream(1, "r1")) } as AppendOutcome.Unknown)
             .cause.message.assert().startsWith(SimLog.STORE_FAILED)
         runBlocking { store.log.head(0) }.assert().isNull()
+    }
+
+    @Test
+    fun `a void is a write, which a failure before leaves unwritten and one after leaves written and unanswered`() {
+        // No latency, no yield, the store fails (99) before the void.
+        val before = Sim(Tape(intArrayOf(0, 0, 99)))
+        val untouched = SimStore(1)
+        voiding(before) { SimLog(untouched, 0, before).voidRequest(ref, "r1") }.assert()
+            .isInstanceOf(IOException::class.java)
+        runBlocking { untouched.log.findByRequestId(ref, "r1") }.assert().isNull()
+        // It passes the seam before (0, 0, 0), writes, and fails (99) at the one after: the void stands unanswered.
+        val after = Sim(Tape(intArrayOf(0, 0, 0, 0, 0, 99)))
+        val store = SimStore(1)
+        voiding(after) { SimLog(store, 0, after).voidRequest(ref, "r1") }.assert().isInstanceOf(IOException::class.java)
+        runBlocking { store.log.findByRequestId(ref, "r1") }.assert().isEqualTo(RequestLookup.Voided)
+        runBlocking { SimLog(store, 0).voidRequest(ref, "r1") }.assert().isEqualTo(RequestLookup.Voided)
+        after.history.all.filterIsInstance<Read>().assert().isEmpty()
+    }
+
+    /** What [void] gives on a log of [sim]: what holds the key, or what it threw. */
+    private fun voiding(sim: Sim, void: suspend () -> RequestLookup): Any? {
+        var result: Any? = null
+        CoroutineScope(sim.dispatcher("test")).launch {
+            result = try {
+                void()
+            } catch (failure: IOException) {
+                failure
+            }
+        }
+        sim.scheduler.advanceUntilIdle()
+        return result
     }
 
     @Test

@@ -23,6 +23,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Creation
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryReservationStore
 import me.ahoo.wow.spi.StorageBusyException
@@ -49,7 +50,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Decision D50, #8436: a committed fact never loses its key because its pending reservation expired before anything
- * confirmed it; a key is another owner's only once the attempts that held it are known not to have committed it.
+ * confirmed it; a key is another owner's only once the attempts that held it are known not to have committed it, and
+ * never will: their requests are voided first (#8491).
  */
 class KernelReservationExpiryTest {
     data class Register(val name: String)
@@ -107,10 +109,12 @@ class KernelReservationExpiryTest {
      * The log, with one-shot gates: the next append commits ([next]) or not, and is answered unknown either way, and
      * the read that would settle it fails, so the outcome stays unknown, as after a lost reply; [beforeLookup] runs
      * once in the next request lookup of its aggregate (a holder's, not the command's own request check), before it
-     * reads, and [emptyNextRead] makes the next entry read find nothing.
+     * reads, and [emptyNextRead] makes the next entry read find nothing; [beforeAppend] runs once in the next append,
+     * before it writes, as while the append is in flight.
      */
     private class UnknownAppends(private val delegate: EventLog) : EventLog by delegate {
         var next: Boolean? = null
+        var beforeAppend: (suspend () -> Unit)? = null
         var beforeLookup: Pair<AggregateRef, suspend () -> Unit>? = null
         var emptyNextRead = false
         private var failNextRead = false
@@ -121,6 +125,7 @@ class KernelReservationExpiryTest {
         }
 
         override suspend fun append(stream: EventStreamRecord, transport: ByteArray?): AppendOutcome {
+            beforeAppend?.also { beforeAppend = null }?.invoke()
             val commits = next ?: return delegate.append(stream, transport)
             next = null
             if (commits) {
@@ -304,7 +309,27 @@ class KernelReservationExpiryTest {
 
         refused("u-2", "ahoo")
         keptBy("u-1", "ahoo")
+        // The key went back to its owner, so none of the owner's attempts was voided: they may still commit with it.
+        log.findByRequestId(user("u-1"), "r-never").assert().isNull()
     }
+
+    @Test
+    fun `an append of the holder in flight past its key's takeover meets the void, and the key stays the taker's`() =
+        runTest {
+            crashing.crashing = false
+            // The holder's append is held past its reservation's time to live; another owner takes the key meanwhile.
+            log.beforeAppend = {
+                expire()
+                register("u-2", "ahoo").assert().isInstanceOf(CommandOutcome.Committed::class.java)
+            }
+            listOf("the held append", "a retry of its request").forEach { attempt ->
+                val voided = register("u-1", "ahoo", request = "r-held") as CommandOutcome.Rejected
+                voided.rejection.code.assert().describedAs(attempt).isEqualTo(FrameworkCodes.COMMAND_REQUEST_VOIDED)
+                find("ahoo").assert().describedAs(attempt)
+                    .isEqualTo(Reservation(SCOPE, "ahoo", user("u-2"), null, version = 1))
+            }
+            log.findByRequestId(user("u-1"), "r-held").assert().isEqualTo(RequestLookup.Voided)
+        }
 
     @Test
     fun `a holder's request id committed by another aggregate of the type does not keep the holder's key`() = runTest {
