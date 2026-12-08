@@ -58,14 +58,14 @@ internal class AggregateLanes<I : Any>(
         }
     }
 
-    /** One aggregate's queued items, and the attempt it runs. */
-    class Lane<I> : AttemptSlot() {
+    /** One aggregate's ([ref]) queued items, and the attempt it runs. */
+    class Lane<I>(val ref: AggregateRef) : AttemptSlot() {
         val items = ArrayDeque<I>()
     }
 
     /** Called under the monitor: queues [item] on [ref]'s lane, [first] or last, opening the lane when it has none. */
     fun enqueue(ref: AggregateRef, item: I, first: Boolean) {
-        val lane = active[ref] ?: Lane<I>().also {
+        val lane = active[ref] ?: Lane<I>(ref).also {
             active[ref] = it
             scope.launchWorker(loop) { next(ref, it) }
         }
@@ -83,7 +83,10 @@ internal class AggregateLanes<I : Any>(
         }
 
     /** The lanes whose attempts may run now: those active, and those [clear] forgot whose item has not ended. */
-    fun attempts(): List<AttemptSlot> = synchronized(monitor) { active.values + draining }
+    fun attempts(): List<Lane<I>> = synchronized(monitor) { active.values + draining }
+
+    /** The lane whose running attempt started first, null while none runs: what reports a stalled partition reads. */
+    fun oldestAttempt(): Lane<I>? = attempts().filter { it.running }.minByOrNull { it.startedAt }
 
     /** Runs the next item of [ref]'s [lane]: false once the lane is empty, and forgotten. */
     @Suppress("TooGenericExceptionCaught") // Whatever escaped the item ends the lane, its action answered first.

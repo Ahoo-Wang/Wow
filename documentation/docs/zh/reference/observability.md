@@ -46,6 +46,7 @@ Wow 节点向监控报告的每个名字。类路径上有 `wow-observability` �
 | `wow.subscription.position` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | 订阅已处理到的日志位置 |
 | `wow.subscription.backlog` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | 分区中该位置之后的条目 |
 | `wow.subscription.progress` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | 该位置与日志头的比值，0 到 1：重建的进度 |
+| `wow.subscription.stalled` | Gauge | `wow.group`, `wow.subscription`, `wow.partition` | 订阅在该分区中最早的一次尝试已运行的秒数，达到它的 stalled-after（[默认 1 分钟](./configuration#wow-subscription)）及以上时才计，否则为 0：分区的检查点在等它 |
 | `wow.subscription.parked.aggregates` | Gauge | `wow.group`, `wow.subscription` | 订阅当前停放的聚合，最多计到 `wow.node.max-parked`（10,000） |
 | `wow.subscription.parked.notices` | Counter | `wow.group`, `wow.subscription`, `wow.kind` | 被停放的条目（`wow.kind=parked`），以及自动重试已用尽的条目（`wow.kind=exhausted`） |
 | `wow.subscription.paused.partitions` | Gauge | `wow.group`, `wow.subscription` | 该节点上订阅因系统性失败暂停的分区数，全部运行时为 0 |
@@ -127,7 +128,7 @@ tracer 名为 `me.ahoo.wow`，版本为 Wow 的版本。从到达的东西开始
 | `secondaryStores` | `wow.health.stores.*`：`down-after`、`window`（不计入就绪） |
 | `ownership` | `wow.health.ownership.*`：`handover-grace` |
 | `topics` | `wow.health.topics.*`：`required` |
-| `subscriptions` | `wow.health.subscriptions.*`：`lag-degraded-at`、`parked-degraded-at` |
+| `subscriptions` | `wow.health.subscriptions.*`：`lag-degraded-at`、`parked-degraded-at`；停滞的分区：订阅的 stalled-after（[配置](./configuration#wow-subscription)） |
 | `executor` | `wow.health.executor.*`：`saturation` |
 | `liveness` | `wow.health.liveness.*`：`stall-timeout` |
 | `queries` | 始终为 `UP`：供读取的每个存储的查询上限及其压力 |

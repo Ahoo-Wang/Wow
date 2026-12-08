@@ -640,6 +640,7 @@ public final class me/ahoo/wow/runtime/node/SourceTopics$Companion {
 }
 
 public final class me/ahoo/wow/runtime/schedule/JobOptions {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lme/ahoo/wow/api/schedule/Misfire;ZLme/ahoo/wow/kernel/HandlerRetry;Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;Lkotlin/time/Duration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCron ()Ljava/lang/String;
 	public final fun getEnabled ()Z
@@ -647,6 +648,7 @@ public final class me/ahoo/wow/runtime/schedule/JobOptions {
 	public final fun getParked ()Lme/ahoo/wow/spi/ledger/ParkedRetrySpec;
 	public final fun getRetry ()Lme/ahoo/wow/kernel/HandlerRetry;
 	public final fun getRule ()Lme/ahoo/wow/api/schedule/JobRule;
+	public final fun getStalledAfter-FghU774 ()Lkotlin/time/Duration;
 	public final fun getTimeZone ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -803,7 +805,7 @@ public final class me/ahoo/wow/runtime/subscription/RetryPolicy$Companion {
 }
 
 public final class me/ahoo/wow/runtime/subscription/SubscriptionOptions {
-	public synthetic fun <init> (ILme/ahoo/wow/runtime/subscription/RetryPolicy;JJLme/ahoo/wow/runtime/subscription/RetryPolicy;Ljava/util/Map;Lme/ahoo/wow/runtime/subscription/ParkedRetryOptions;Ljava/util/Map;Lme/ahoo/wow/runtime/subscription/SystemicFailureOptions;Lme/ahoo/wow/runtime/subscription/BackpressureOptions;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (ILme/ahoo/wow/runtime/subscription/RetryPolicy;JJLme/ahoo/wow/runtime/subscription/RetryPolicy;Ljava/util/Map;Lme/ahoo/wow/runtime/subscription/ParkedRetryOptions;Ljava/util/Map;Lme/ahoo/wow/runtime/subscription/SystemicFailureOptions;Lme/ahoo/wow/runtime/subscription/BackpressureOptions;IJLjava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBackpressure ()Lme/ahoo/wow/runtime/subscription/BackpressureOptions;
 	public final fun getCheckpointInterval-UwyO8pc ()J
@@ -813,6 +815,8 @@ public final class me/ahoo/wow/runtime/subscription/SubscriptionOptions {
 	public final fun getReadRetry ()Lme/ahoo/wow/runtime/subscription/RetryPolicy;
 	public final fun getRetries ()Ljava/util/Map;
 	public final fun getRetry ()Lme/ahoo/wow/runtime/subscription/RetryPolicy;
+	public final fun getStalledAfter-UwyO8pc ()J
+	public final fun getStalledAfters ()Ljava/util/Map;
 	public final fun getStopTimeout-UwyO8pc ()J
 	public final fun getSystemic ()Lme/ahoo/wow/runtime/subscription/SystemicFailureOptions;
 	public fun hashCode ()I

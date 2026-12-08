@@ -180,7 +180,7 @@ internal class SubscriptionWorker(
     private val pending = ArrayDeque<LaneSlot>()
     private val outstanding = ZeroAwaitingCounter()
     private val lanesName = "${subscription.name} partition $partition"
-    private val queued = AggregateLanes<LaneItem>(lanesName, this, lanes, ::handle, ::stopped, handling.watch)
+    internal val queued = AggregateLanes<LaneItem>(lanesName, this, lanes, ::handle, ::stopped, handling.watch)
 
     /** What the worker writes to the ledger: a park, and a retry's repark or resolution. */
     private val writes = ParkWrites(

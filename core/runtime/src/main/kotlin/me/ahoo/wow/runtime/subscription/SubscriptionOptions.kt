@@ -142,6 +142,10 @@ class RetryPolicy @InternalWowApi constructor(
  *   up to that head, paused on a systemic failure, or stalled. So a node catching up on a large backlog keeps its
  *   store for its commands. One behind by 512 or less is not catching up and reads at once: the gap a hand-over or a
  *   fail-over leaves fits, so such a partition never waits for another's catch-up.
+ * - [stalledAfter]: how long one attempt of a handler runs before its partition is reported stalled
+ *   ([StalledPartition]): its age in `wow.subscription.stalled`, a `stalled` detail in the health, one log line as it
+ *   starts and one as it clears. By subscription ([SubscriptionId]), [stalledAfters] gives it apart, as
+ *   `wow.subscriptions.[<context>.<name>].stalled-after` and a job's `wow.schedules.<job>.stalled-after` configure it.
  *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
@@ -163,9 +167,16 @@ class SubscriptionOptions @InternalWowApi constructor(
     val systemic: SystemicFailureOptions = SystemicFailureOptions(),
     val backpressure: BackpressureOptions = BackpressureOptions(),
     val maxCatchUps: Int = DEFAULT_MAX_CATCH_UPS,
+    val stalledAfter: Duration = DEFAULT_STALLED_AFTER,
+    val stalledAfters: Map<SubscriptionId, Duration> = emptyMap(),
 ) {
     init {
         require(maxInFlight >= 1) { "A subscription holds at least one entry in flight." }
+        (stalledAfters.values + stalledAfter).forEach {
+            require(it.isPositive() && it.isFinite()) {
+                "A partition is reported stalled after a positive, finite time, not $it."
+            }
+        }
         require(maxCatchUps >= 0) { "The partitions a node catches up at once are never negative; 0 bounds none." }
         require(checkpointInterval.isPositive()) { "The checkpoint interval is positive." }
         require(!stopTimeout.isNegative()) { "The stop timeout is never negative." }
@@ -189,6 +200,10 @@ class SubscriptionOptions @InternalWowApi constructor(
         }
     }
 
+    /** How long one attempt of [subscription]'s handler runs before its partition is reported stalled. */
+    @InternalWowApi
+    fun stalledAfterOf(subscription: SubscriptionId): Duration = stalledAfters[subscription] ?: stalledAfter
+
     /** This SubscriptionOptions with the given fields replaced: Wow's own copy, left out of the ABI. */
     @InternalWowApi
     fun copyWith(
@@ -203,6 +218,8 @@ class SubscriptionOptions @InternalWowApi constructor(
         systemic: SystemicFailureOptions = this.systemic,
         backpressure: BackpressureOptions = this.backpressure,
         maxCatchUps: Int = this.maxCatchUps,
+        stalledAfter: Duration = this.stalledAfter,
+        stalledAfters: Map<SubscriptionId, Duration> = this.stalledAfters,
     ): SubscriptionOptions = SubscriptionOptions(
         maxInFlight,
         retry,
@@ -215,6 +232,8 @@ class SubscriptionOptions @InternalWowApi constructor(
         systemic,
         backpressure,
         maxCatchUps,
+        stalledAfter,
+        stalledAfters,
     )
 
     override fun equals(other: Any?): Boolean =
@@ -225,7 +244,8 @@ class SubscriptionOptions @InternalWowApi constructor(
     override fun toString(): String =
         "SubscriptionOptions(maxInFlight=$maxInFlight, retry=$retry, checkpointInterval=$checkpointInterval, " +
             "stopTimeout=$stopTimeout, readRetry=$readRetry, starts=$starts, parked=$parked, retries=$retries, " +
-            "systemic=$systemic, backpressure=$backpressure, maxCatchUps=$maxCatchUps)"
+            "systemic=$systemic, backpressure=$backpressure, maxCatchUps=$maxCatchUps, stalledAfter=$stalledAfter, " +
+            "stalledAfters=$stalledAfters)"
 
     private fun valueFields(): List<Any?> = listOf(
         maxInFlight,
@@ -239,11 +259,20 @@ class SubscriptionOptions @InternalWowApi constructor(
         systemic,
         backpressure,
         maxCatchUps,
+        stalledAfter,
+        stalledAfters,
     )
 }
 
 /** The partitions a node catches up at once by default ([SubscriptionOptions.maxCatchUps]). */
 private const val DEFAULT_MAX_CATCH_UPS = 2
+
+/**
+ * How long an attempt runs before its partition is reported stalled by default ([SubscriptionOptions.stalledAfter]):
+ * well past what a handler that keeps up takes, and well before the handler's timeout (5 minutes) ends it, so an
+ * operator sees an attempt that hangs minutes before it is retried, and about 24 minutes before its aggregate parks.
+ */
+private val DEFAULT_STALLED_AFTER: Duration = 1.minutes
 
 /**
  * How long one attempt of a subscription's handler runs by default before it is cancelled and counts as a failed,

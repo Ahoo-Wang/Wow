@@ -166,6 +166,9 @@ class SubscriptionRuntime internal constructor(
     private var running: Running? = null
 
     /** How far the subscriptions have come: the running workers', else the saved checkpoints. */
+    /** The partitions whose oldest attempt has run its stalled-after: read on demand, logged from the parked scan. */
+    private val stalls = StalledPartitions(group, options)
+
     private val progressOf = SubscriptionProgress(group, source, checkpoints, ledger, directory) { running?.workers }
 
     /** Whether the first start told of the checkpoints no subscription of the group has. */
@@ -233,6 +236,7 @@ class SubscriptionRuntime internal constructor(
         run.scope.launchLoop("parked scan") {
             delay(options.parked.scanInterval)
             scanQuietly(run)
+            stalls.report(run.workers.values)
         }
         running = run
     }
@@ -398,6 +402,7 @@ class SubscriptionRuntime internal constructor(
     suspend fun stop(): Unit = lifecycle.withLock {
         val run = running ?: return@withLock
         running = null
+        stalls.clear()
         try {
             halt(run.partitions.values.toList())
         } finally {
@@ -527,6 +532,12 @@ class SubscriptionRuntime internal constructor(
      * partition this node runs; empty while the runtime is stopped.
      */
     fun throttled(): List<ThrottledPartition> = running?.workers?.values?.mapNotNull { it.throttled }.orEmpty()
+
+    /**
+     * The partitions where an attempt of this runtime's subscriptions has run its stalled-after or longer
+     * ([SubscriptionOptions.stalledAfterOf]), each a subscription in a partition this node runs; empty while stopped.
+     */
+    fun stalled(): List<StalledPartition> = running?.workers?.values?.let { stalls.of(it) }.orEmpty()
 
     /** [subscription]'s worker where parked [ref]'s later entries are ([EntrySource.partitionOf]), else its key's. */
     private suspend fun workerOf(subscription: String, ref: AggregateRef): SubscriptionWorker? {

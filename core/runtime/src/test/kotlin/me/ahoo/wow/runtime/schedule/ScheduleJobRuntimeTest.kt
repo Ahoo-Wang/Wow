@@ -48,6 +48,7 @@ import org.junit.jupiter.api.Test
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 
 /** The startup of the SYSTEM jobs (decision D198): each instance's command sent until it settles. */
 class ScheduleJobRuntimeTest {
@@ -167,6 +168,14 @@ class ScheduleJobRuntimeTest {
         )
         options.parked.specOf(SubscriptionId("shop", "Billing.onNightly")).assert().isEqualTo(spec)
         options.parked.specOf(SubscriptionId("shop", "Board.onOrder")).assert().isEqualTo(subscription.parked.spec)
+        // A job's own stalled-after is its subscriptions', over the global one.
+        val stalls = ScheduleJobRuntime.subscriptionOptions(
+            subscription,
+            mapOf("nightly" to JobOptions(stalledAfter = 20.minutes)),
+            declared,
+        )
+        stalls.stalledAfterOf(SubscriptionId("shop", "Billing.onNightly")).assert().isEqualTo(20.minutes)
+        stalls.stalledAfterOf(SubscriptionId("shop", "Board.onOrder")).assert().isEqualTo(subscription.stalledAfter)
         // A job without retries of its own leaves the options as they are.
         ScheduleJobRuntime.subscriptionOptions(subscription, mapOf("nightly" to JobOptions()), declared)
             .assert().isSameAs(subscription)
@@ -180,6 +189,7 @@ class ScheduleJobRuntimeTest {
             SubscriptionOptions(starts = mapOf(id to SubscriptionStart.Beginning)),
             SubscriptionOptions(retries = mapOf(id to HandlerRetry(maxAttempts = 1))),
             SubscriptionOptions(parked = ParkedRetryOptions(specs = mapOf(id to ParkedRetrySpec(maxRetries = 0)))),
+            SubscriptionOptions(stalledAfters = mapOf(id to 20.minutes)),
         ).forEach { subscription ->
             assertThrownBy<WowConfigurationException> {
                 ScheduleJobRuntime.subscriptionOptions(subscription, emptyMap(), declared)

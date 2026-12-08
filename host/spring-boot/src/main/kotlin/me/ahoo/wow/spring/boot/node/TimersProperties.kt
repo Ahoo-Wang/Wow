@@ -112,9 +112,22 @@ class ScheduleProperties {
     /** How their parked entries are retried. */
     var parked: ParkedSpecProperties = ParkedSpecProperties()
 
+    /**
+     * How long one run of the job runs before its partition is reported stalled, over `wow.subscription.stalled-after`:
+     * a batch job that legitimately runs longer raises it with its `retry.timeout`.
+     */
+    var stalledAfter: Duration? = null
+
     /** These settings, the parked retries over [parkedBase], `wow.subscription.parked`'s. */
-    fun options(parkedBase: ParkedRetrySpec): JobOptions =
-        JobOptions(cron, timeZone, misfire, enabled, retry.handlerRetry(), parked.specOver(parkedBase))
+    fun options(parkedBase: ParkedRetrySpec): JobOptions = JobOptions(
+        cron,
+        timeZone,
+        misfire,
+        enabled,
+        retry.handlerRetry(),
+        parked.specOver(parkedBase),
+        stalledAfter?.toKotlinDuration(),
+    )
 }
 
 /**
