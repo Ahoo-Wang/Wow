@@ -175,15 +175,14 @@ internal class SchemaOverrides(declared: Map<String, ObjectNode>, private val ma
     /**
      * What kind of type [rawClass] is when Wow's JSON writes a value held as it as the class of that value, with no type
      * id that names the class ([PolymorphicTypes.hasTypeId]): an interface, an abstract class or a sealed type of the
-     * application ([isOwnClass], and not of Wow's query protocol, which [StoredQueryTypes] refuses in an event or a
-     * state with its own way out), and no enumeration; null for any other class. What is written
+     * application ([isOwnClass]), and no enumeration; null for any other class. What is written
      * is whatever class is held, by its own properties, which the declared type's do not say: a class of more
      * properties, at names the schema does not declare, or a value type, as its member's value, where an object is
      * declared. A type Jackson is told the class of (`@JsonSerialize(as = …)`, `@JsonDeserialize(as = …)`) is one too:
      * the generator describes a type by its own declaration, as it does at every position.
      */
     private fun heldKindOf(rawClass: Class<*>): String? = when {
-        !isOwnClass(rawClass) || StoredQueryTypes.isQueryType(rawClass) || rawClass.isEnum -> null
+        !isOwnClass(rawClass) || rawClass.isEnum -> null
         PolymorphicTypes.hasTypeId(rawClass) -> null
         rawClass.isSealed || rawClass.isAnnotationPresent(Metadata::class.java) && rawClass.kotlin.isSealed ->
             "a sealed type"

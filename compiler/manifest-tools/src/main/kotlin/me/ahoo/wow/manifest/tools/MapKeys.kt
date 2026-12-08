@@ -154,12 +154,14 @@ internal object MapKeys {
      * - [kotlin.time.Duration] is unboxed to Kotlin's internal raw `Long` encoding;
      * - Kotlin's unsigned numbers (`UByte`, `UShort`, `UInt`, `ULong`) are unboxed to signed primitives and fail
      *   round-trip deserialization for values above the signed maximum;
-     * - [Number] is abstract and has no key deserializer.
+     * - [Number] is abstract and has no key deserializer;
+     * - [ByteArray] falls back to `Object.toString()` (`[B@...`) and has no key deserializer.
      */
     private val UNKEYED_SCALARS: Set<Class<*>> = setOf(
         java.util.TimeZone::class.java,
         kotlin.time.Duration::class.java,
         Number::class.java,
+        ByteArray::class.java,
     ) + WireTypes.BOUNDS.keys
 
     private val PLATFORM_PACKAGES = WrittenShapes.PLATFORM_PACKAGES

@@ -30,6 +30,10 @@ public final class JavaKeys {
             this.holder = holder;
             this.number = number;
         }
+
+        public static OnField valueOf(String holder) {
+            return new OnField(holder, "");
+        }
     }
 
     /** A key written by its {@code @JsonKey} method. */
@@ -40,6 +44,10 @@ public final class JavaKeys {
         public OnMethod(String holder, String number) {
             this.holder = holder;
             this.number = number;
+        }
+
+        public static OnMethod fromString(String holder) {
+            return new OnMethod(holder, "");
         }
 
         @JsonKey

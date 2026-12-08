@@ -230,8 +230,13 @@ internal sealed interface WrittenNode {
     /** An array or a collection of [element]s. */
     data class Array(override val type: JavaType, val element: WrittenNode) : WrittenNode
 
-    /** A map of [key]s, written as names, to [value]s. */
-    data class Map(override val type: JavaType, val key: WrittenNode, val value: WrittenNode) : WrittenNode
+    /** A map of [key]s, written as names, to [value]s; [readableKey] is false when the reader has no key deserializer. */
+    data class Map(
+        override val type: JavaType,
+        val key: WrittenNode,
+        val value: WrittenNode,
+        val readableKey: Boolean,
+    ) : WrittenNode
 
     /** A reference (`Optional`, `AtomicReference`), written as its [content] or as null. */
     data class Reference(override val type: JavaType, val content: WrittenNode) : WrittenNode

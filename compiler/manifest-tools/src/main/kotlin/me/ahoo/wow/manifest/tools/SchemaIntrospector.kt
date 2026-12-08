@@ -98,9 +98,9 @@ import java.lang.reflect.Type
  *   ([QueryIndexes]); an invalid declaration fails the generation.
  * - The fingerprint is the shape of the state's JSON as Wow writes it ([StateJson.fingerprint]), the one a snapshot
  *   is written under.
- * - An event or a state that holds a type of Wow's query protocol, anywhere in what Wow writes of it, fails the
- *   generation, naming each path to one ([StoredQueryTypes]): Wow's JSON does not read them back from a store. A
- *   command or a query holds them freely.
+ * - A command, an event, a state or a service route that holds a type of Wow's query protocol, anywhere in what Wow
+ *   writes of it, fails the generation, naming each path to one ([StoredQueryTypes]): Wow's JSON does not read them
+ *   back in domain payloads.
  * - A state, an event or a command that holds a `@Sensitive` value under a property name no query path can name (a
  *   nested class's `WRAPPER_OBJECT` type id, `Shape$Pin`) fails the generation, naming each path to one
  *   ([UnmaskableSensitives]): Wow masks by query path, so every masked read of it would fail. So does one that holds a
@@ -298,7 +298,7 @@ internal class SchemaIntrospector(
         val all = types.values + states
         val payloads = states + events + commands + responses
         WrittenModelRefusals.requireEarly(all = all, declared = schemaOverrides.keys, models = models)
-        val held = (events + states).distinct().flatMap(StoredQueryTypes::of)
+        val held = all.distinct().flatMap(StoredQueryTypes::of)
         check(held.isEmpty()) { StoredQueryTypes.problem(held) }
         val rewritten = NestedUnwrapping.problems(payloads)
         check(rewritten.isEmpty()) { NestedUnwrapping.problem(rewritten) }

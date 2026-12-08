@@ -76,6 +76,29 @@ internal class WrittenLookups(
         built(clearWriterOnException = false) { reading.findContextualValueDeserializer(type, null) }
 
     /**
+     * Whether the reader can deserialize a map key of [keyType] at [property]: via a property-level deserializer,
+     * converter, or `@JsonDeserialize(keyUsing = …)` on [members], else via Jackson's key deserializer lookup.
+     */
+    fun hasKeyReader(
+        keyType: JavaType,
+        property: BeanProperty?,
+        members: List<AnnotatedMember>,
+    ): Boolean {
+        val introspector = reading.annotationIntrospector
+        val config = reading.config
+        val fromMember = members.any { member ->
+            attempt {
+                introspector.findDeserializer(config, member) != null ||
+                    introspector.findDeserializationConverter(config, member) != null ||
+                    introspector.findKeyDeserializer(config, member)
+                        ?.let { reading.keyDeserializerInstance(member, it) } != null
+            } == true
+        }
+        if (fromMember) return true
+        return built(clearWriterOnException = false) { reading.findKeyDeserializer(keyType, property) } != null
+    }
+
+    /**
      * What Jackson builds in [block], a serializer or a deserializer, or null where it refuses to: by an exception, or
      * by overflowing its own stack on a class that holds a type whose arguments grow ([GrowingTypes]), as it resolves
      * the serializers of a final class's properties and every property's deserializer at once, a level deeper each

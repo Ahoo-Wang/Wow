@@ -22,6 +22,8 @@ import com.fasterxml.jackson.annotation.JsonValue
 import me.ahoo.wow.api.query.annotation.Sensitive
 import me.ahoo.wow.api.query.annotation.SensitivityLevel
 import tools.jackson.core.JsonGenerator
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.KeyDeserializer
 import tools.jackson.databind.SerializationContext
 import tools.jackson.databind.ValueSerializer
 import tools.jackson.databind.annotation.JsonDeserialize
@@ -340,15 +342,29 @@ value class HkId(val value: String)
 /** A class written by its `@JsonValue` getter, a string: a key written as the string. */
 class HkNamed(@get:JsonValue val name: String)
 
-/** A card that says what it is written as as a key: its holder (`@JsonKey`). */
+/** A card that says what it is written as as a key: its holder (`@JsonKey`), with a matching key deserializer. */
+@JsonDeserialize(keyUsing = HkKeyedDeserializer::class)
 data class HkKeyed(val holder: String, @field:Sensitive(SensitivityLevel.CONFIDENTIAL) val number: String) {
     @JsonKey
     fun key(): String = holder
 }
 
-/** A card whose class gives it a key serializer, which writes its holder. */
+class HkKeyedDeserializer : KeyDeserializer() {
+    override fun deserializeKey(key: String, ctxt: DeserializationContext): Any = HkKeyed(key, "")
+}
+
+/** A card whose class gives it a key serializer and matching key deserializer, which writes its holder. */
 @JsonSerialize(keyUsing = HkHolderKeys::class)
+@JsonDeserialize(keyUsing = HkSerializedDeserializer::class)
 data class HkSerialized(val holder: String, @field:Sensitive(SensitivityLevel.CONFIDENTIAL) val number: String)
+
+class HkSerializedDeserializer : KeyDeserializer() {
+    override fun deserializeKey(key: String, ctxt: DeserializationContext): Any = HkSerialized(key, "")
+}
+
+class HkCardKeyDeserializer : KeyDeserializer() {
+    override fun deserializeKey(key: String, ctxt: DeserializationContext): Any = HsCard(key, "")
+}
 
 /** A key serializer that writes a card's holder. */
 class HkHolderKeys : ValueSerializer<Any>() {
@@ -364,7 +380,12 @@ class HkHolderKeys : ValueSerializer<Any>() {
 }
 
 /** A map keyed by a card, whose property's key serializer writes the holder: the author's word. */
-class HkUsingProperty(val sku: String, @field:JsonSerialize(keyUsing = HkHolderKeys::class) val v: Map<HsCard, String>)
+class HkUsingProperty(
+    val sku: String,
+    @field:JsonSerialize(keyUsing = HkHolderKeys::class)
+    @field:JsonDeserialize(keyUsing = HkCardKeyDeserializer::class)
+    val v: Map<HsCard, String>,
+)
 
 // Keyed by HsCard
 class HkCardProperty(val sku: String, val v: Map<HsCard, String>)
@@ -545,7 +566,9 @@ class HkUsingExtras(val sku: String) : HkAnySetter {
 /** A map keyed by a card, its key serializer on the constructor parameter, which Jackson merges into the property. */
 class HkParamUsingProperty(
     val sku: String,
-    @param:JsonSerialize(keyUsing = HkHolderKeys::class) val v: Map<HsCard, String>
+    @param:JsonSerialize(keyUsing = HkHolderKeys::class)
+    @param:JsonDeserialize(keyUsing = HkCardKeyDeserializer::class)
+    val v: Map<HsCard, String>,
 )
 
 /** A map keyed by a platform class, which an author cannot give a `@JsonKey` member. */
