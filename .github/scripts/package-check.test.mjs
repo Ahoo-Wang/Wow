@@ -343,9 +343,19 @@ test('an allowance that matches nothing is stale', () => {
 
 const workspaceYaml = readFileSync(join(ROOT, 'pnpm-workspace.yaml'), 'utf8');
 
-/** Every `node .github/scripts/<script>` invocation of a workflow, as its arguments. */
+/**
+ * Every `node .github/scripts/<script>` invocation of a workflow, as its arguments; ci.yml's with those of the script
+ * its fetcher-floor job runs in run-unpinned.sh's container (#8470).
+ */
 function invocations(workflow, script) {
-  const text = readFileSync(join(ROOT, '.github/workflows', workflow), 'utf8');
+  const text =
+    readFileSync(join(ROOT, '.github/workflows', workflow), 'utf8') +
+    (workflow === 'ci.yml'
+      ? readFileSync(
+          join(ROOT, '.github/scripts/fetcher-floor-check.sh'),
+          'utf8',
+        )
+      : '');
   return [
     ...text.matchAll(
       new RegExp(
@@ -367,9 +377,11 @@ test("CI's and the release's package checks install the fetcher peers they did b
     ...invocations('ci.yml', 'package-check.mjs'),
     ...invocations('package-deploy.yml', 'package-check.mjs'),
   ];
-  // The package job, the floor job, the release's tarball and registry checks.
+  // The package job's static and consumer halves (the consumer in its container, #8470), the floor job, the
+  // release's tarball and registry checks.
   assert.deepEqual(runs, [
-    [],
+    ['--tarballs', '$RUNNER_TEMP/npm-tarballs', '--only', 'static'],
+    ['--tarballs', '/tarballs', '--only', 'consumer'],
     ['--fetcher-floor'],
     ['--tarballs', '$RUNNER_TEMP/npm-tarballs', '--only', 'static'],
     ['--tarballs', '$RUNNER_TEMP/npm-tarballs', '--only', 'consumer'],

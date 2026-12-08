@@ -212,9 +212,19 @@ test('verify names every workspace fetcher not on the floor', () => {
 
 test('the fetcher-floor job pins, verifies, tests and smoke-tests the floor, and the gate needs it', () => {
   const workflow = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
-  const job = workflow.slice(
-    workflow.indexOf('\n  fetcher-floor:'),
-    workflow.indexOf('\n  view-engine-shard:'),
+  // The job, and the script it runs in run-unpinned.sh's container (#8470).
+  const script = readFileSync(
+    join(ROOT, '.github/scripts/fetcher-floor-check.sh'),
+    'utf8',
+  );
+  const job =
+    workflow.slice(
+      workflow.indexOf('\n  fetcher-floor:'),
+      workflow.indexOf('\n  view-engine-shard:'),
+    ) + script;
+  assert.match(
+    job,
+    /run-unpinned\.sh [^\n]*\n?[^\n]*-- bash \.github\/scripts\/fetcher-floor-check\.sh/,
   );
   const steps = [
     'node .github/scripts/fetcher-floor.mjs pin',
@@ -236,7 +246,9 @@ test('the fetcher-floor job pins, verifies, tests and smoke-tests the floor, and
 });
 
 test("the fetcher-floor job's pin and verify, given no version, act on the floor as before", () => {
-  const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8');
+  const ci =
+    readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8') +
+    readFileSync(join(ROOT, '.github/scripts/fetcher-floor-check.sh'), 'utf8');
   const runs = [
     ...ci.matchAll(/node \.github\/scripts\/fetcher-floor\.mjs([^\n]*)/g),
   ].map(([, rest]) => rest.trim().split(/\s+/));
