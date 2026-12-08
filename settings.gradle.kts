@@ -22,6 +22,29 @@ plugins {
 
 rootProject.name = "Wow"
 
+// Optional shared HTTP remote Gradle Build Cache (e.g. a GCP build-cache-node). Inactive unless
+// WOW_GRADLE_CACHE_URL is set; push stays disabled unless WOW_GRADLE_CACHE_PUSH=true.
+val remoteBuildCacheUrl = providers.environmentVariable("WOW_GRADLE_CACHE_URL").orNull?.trim().orEmpty()
+if (remoteBuildCacheUrl.isNotEmpty()) {
+    val remoteBuildCacheUser = providers.environmentVariable("WOW_GRADLE_CACHE_USER").orNull?.trim().orEmpty()
+    val remoteBuildCachePassword = providers.environmentVariable("WOW_GRADLE_CACHE_PASSWORD").orNull.orEmpty()
+    val remoteBuildCachePush = providers.environmentVariable("WOW_GRADLE_CACHE_PUSH").orNull.toBoolean()
+    buildCache {
+        remote<org.gradle.caching.http.HttpBuildCache> {
+            url = uri(remoteBuildCacheUrl)
+            isPush = remoteBuildCachePush
+            isAllowUntrustedServer = false
+            isAllowInsecureProtocol = remoteBuildCacheUrl.startsWith("http://", ignoreCase = true)
+            if (remoteBuildCacheUser.isNotEmpty()) {
+                credentials {
+                    username = remoteBuildCacheUser
+                    password = remoteBuildCachePassword
+                }
+            }
+        }
+    }
+}
+
 /*
  * Only 10.x projects remain: the 9.x code left early (decisions D244, D262; it lives on at the side branch
  * `v10-9x-baseline` and on `v9`). The build scope `-Pwow.scope` that told the two apart is gone.

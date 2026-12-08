@@ -100,6 +100,8 @@ internal class MessageEntries private constructor(
         else -> 0L
     }
 
+    override suspend fun headOf(partition: Int): Long = source.offsets(topic, partition).end
+
     override suspend fun partitionOf(ref: AggregateRef): Int = partitioner(ref)
 
     override fun sourcePosition(entry: SourcedEntry): Long = entry.position.sequence - 1

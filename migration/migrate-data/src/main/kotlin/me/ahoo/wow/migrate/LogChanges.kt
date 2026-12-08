@@ -19,19 +19,30 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.spi.log.EventLog
 
 /**
- * Where this log ends, by partition ([EventLog.head]), the empty ones left out: what a walk records before its first
- * instance, so a later run reads only what the log holds after it ([changedSince]).
+ * Where this log ends, by partition ([EventLog.head]), the empty ones left out: what a run reads up to ([changedSince])
+ * and records once it has read through them, when nothing at or below them can land any more: the tail delivers the
+ * head's entry only once every lower sequence has resolved.
  */
 internal suspend fun EventLog.heads(): Map<Int, Long> =
     (0 until partitions).mapNotNull { partition -> head(partition)?.let { partition to it } }.toMap()
 
 /**
- * The instances of [type] this log holds entries of after [from] up to [to], two [heads] read in that order: each
- * partition whose head moved read from the sequence after its old head (from its first entry when it had none) until
- * the entry at its new head, as the tail does not end by itself.
+ * Where this log has settled, by partition ([EventLog.frontier]), those still at 0 left out: what a walk or a
+ * comparison records before its first instance, without reading the log, so a later run reads only what the log holds
+ * after it ([changedSince]). Not the heads: on MongoDB an append in flight may still land below a head (#8429), after
+ * the walk passed its instance, and a later run that read after the head would never see it.
+ */
+internal suspend fun EventLog.frontiers(): Map<Int, Long> =
+    (0 until partitions).mapNotNull { partition -> frontier(partition).takeIf { it > 0 }?.let { partition to it } }
+        .toMap()
+
+/**
+ * The instances of [type] this log holds entries of after [from] up to [to], [heads] read after [from] was recorded:
+ * each partition whose head moved past [from] read from the sequence after it (from its first entry when it had none)
+ * until the entry at its head, as the tail does not end by itself.
  *
- * The log only grows, so an instance it holds no entry of after [from] has the history it had then. On MongoDB an
- * append in flight while [from] was read may still land below it ([EventLog.head]), which this read does not see.
+ * The log only grows, and [from] is a point nothing lands at or below any more ([frontiers], or [heads] a run read
+ * through), so an instance it holds no entry of after [from] has the history it had then.
  */
 internal suspend fun EventLog.changedSince(
     type: AggregateType,

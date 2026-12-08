@@ -133,6 +133,26 @@ class StoreActivityTest {
     }
 
     @Test
+    fun `a tracked log's frontier is its store's own, never its head in its place`(): Unit = runBlocking {
+        val memory = InMemoryEventLog(2)
+        val activity = activityOf(
+            NodeStores.track(
+                "bank",
+                ContextBackends(memory, InMemoryCheckpointStore(), InMemoryLeaseStore(), InMemoryFailureLedger()),
+            ).log,
+        )!!
+        // Another node's open block below the head (MongoDB, #8429): the store's frontier is below its head.
+        val behind = trackedLog(
+            object : me.ahoo.wow.spi.log.EventLog by memory {
+                override suspend fun frontier(partition: Int): Long = 7L
+            },
+            activity,
+        )
+        behind.frontier(0).assert().isEqualTo(7L)
+        activity.lastSuccess.assert().isNotEqualTo(StoreActivity.NONE)
+    }
+
+    @Test
     fun `a tracked log should record its reads, appends and outages, and only the store's`(): Unit = runBlocking {
         val memory = InMemoryEventLog(2)
         val other = InMemoryEventLog(2)

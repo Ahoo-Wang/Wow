@@ -11,6 +11,8 @@
  * limitations under the License.
  */
 
+import org.gradle.api.artifacts.ExternalModuleDependency
+import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.TaskProvider
@@ -168,14 +170,73 @@ fun FileTree.visitRelative(): Set<String> {
 fun Element.childElements(tag: String): List<Element> =
     (0 until childNodes.length).map(childNodes::item).filterIsInstance<Element>().filter { it.tagName == tag }
 
+val transitiveRuntimeBuckets = setOf(
+    "api",
+    "implementation",
+    "runtimeOnly",
+    "testFixturesApi",
+    "testFixturesImplementation",
+    "testFixturesRuntimeOnly",
+)
+val unitRootBuckets = transitiveRuntimeBuckets + setOf(
+    "testImplementation",
+    "testRuntimeOnly",
+)
+val integrationRootBuckets = unitRootBuckets + setOf(
+    "integrationTestImplementation",
+    "integrationTestRuntimeOnly",
+)
+
+fun reachableProjects(
+    roots: Iterable<Project>,
+    universe: Set<Project>,
+    byArtifact: Map<String, Project>,
+    testTaskName: String,
+): List<Project> {
+    val rootSet = roots.toSet()
+    val rootBuckets = if (testTaskName == "integrationTest") integrationRootBuckets else unitRootBuckets
+    val visited = LinkedHashSet<Project>()
+    val queue = ArrayDeque<Project>()
+    fun enqueue(project: Project?) {
+        if (project != null && visited.add(project)) {
+            queue.add(project)
+        }
+    }
+    rootSet.forEach(::enqueue)
+    while (queue.isNotEmpty()) {
+        val current = queue.removeFirst()
+        val buckets = if (current in rootSet) rootBuckets else transitiveRuntimeBuckets
+        current.configurations.forEach { cfg ->
+            if (cfg.isCanBeResolved || cfg.isCanBeConsumed || cfg.name !in buckets) return@forEach
+            cfg.dependencies.forEach { dep ->
+                val target = when (dep) {
+                    is ProjectDependency -> rootProject.findProject(dep.path)
+                    is ExternalModuleDependency -> if (dep.group == "me.ahoo.wow") byArtifact[dep.name] else null
+                    else -> null
+                }
+                enqueue(target)
+            }
+        }
+        // Wow Gradle plugins add wow-kernel / wow-api via lazy withDependencies hooks that cfg.dependencies does not fire.
+        if (current.pluginManager.hasPlugin("me.ahoo.wow") || current.pluginManager.hasPlugin("me.ahoo.wow.service")) {
+            enqueue(byArtifact["wow-kernel"])
+        }
+        if (current.pluginManager.hasPlugin("me.ahoo.wow.api")) {
+            enqueue(byArtifact["wow-api"])
+        }
+    }
+    return universe.filter { it in visited }
+}
+
 fun registerLayerCoverageReport(
     taskName: String,
     projects: Iterable<Project>,
     testTaskName: String,
     testProjects: Iterable<Project> = projects,
+    narrowToReachable: Boolean = false,
 ) {
     val layerTestTasks = testTasks(testProjects, testTaskName)
-    tasks.register<JacocoReport>(taskName) {
+    val reportTask = tasks.register<JacocoReport>(taskName) {
         description = "Generates the ${taskName.removeSuffix("CoverageReport").ifEmpty { "unit test" }} coverage report."
         group = LifecycleBasePlugin.VERIFICATION_GROUP
         reports {
@@ -184,7 +245,22 @@ fun registerLayerCoverageReport(
             csv.required.set(false)
             html.required.set(false)
         }
-        useCoverageData(projects, layerTestTasks)
+        if (!narrowToReachable) {
+            useCoverageData(projects, layerTestTasks)
+        }
+    }
+    if (narrowToReachable) {
+        @Suppress("UNCHECKED_CAST")
+        val byArtifact = rootProject.ext.get("projectByArtifact") as Map<String, Project>
+        val universe = projects.toSet()
+        // Wait until all subprojects declare their dependencies, without resolving any configuration: a shard only
+        // compiles classes of modules its tests can actually reach.
+        gradle.projectsEvaluated {
+            val covered = reachableProjects(testProjects, universe, byArtifact, testTaskName)
+            reportTask.configure {
+                useCoverageData(covered, layerTestTasks)
+            }
+        }
     }
 }
 
@@ -202,7 +278,13 @@ val moduleProjects = (rootProject.ext.get("moduleProjects") as Iterable<Project>
 // A shard of ci.yml's check matrix (`-Pwow.check.shard`) reports the test data of its own modules.
 @Suppress("UNCHECKED_CAST")
 val checkShardProjects = rootProject.ext.get("checkShardProjects") as Iterable<Project>
-registerLayerCoverageReport("coverageReport", moduleProjects, "test", checkShardProjects - e2eBenchmarkProjects)
+registerLayerCoverageReport(
+    "coverageReport",
+    moduleProjects,
+    "test",
+    checkShardProjects - e2eBenchmarkProjects,
+    narrowToReachable = true,
+)
 // A shard of ci.yml's integration matrix (`-Pwow.integration.projects`) reports the test data of its own projects.
 @Suppress("UNCHECKED_CAST")
 val integrationShardProjects = rootProject.ext.get("integrationShardProjects") as Iterable<Project>
@@ -215,4 +297,5 @@ registerLayerCoverageReport(
     (integrationTestProjects + tckProjects).distinct(),
     "integrationTest",
     integrationShardProjects,
+    narrowToReachable = true,
 )

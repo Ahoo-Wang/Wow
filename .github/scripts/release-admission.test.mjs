@@ -125,7 +125,7 @@ test("the release's tests are ci.yml's JVM jobs: every check and integration sha
     0,
   );
   // The names admission derives are the ones ci.yml gives its jobs, and a
-  // full (non pull request) run runs both JDKs.
+  // full (workflow_dispatch) run runs both JDKs.
   for (const job of ['Check', 'Integration Test'])
     assert.ok(
       workflow.includes(
@@ -135,7 +135,7 @@ test("the release's tests are ci.yml's JVM jobs: every check and integration sha
     );
   assert.equal(
     workflow.split(
-      `java: \${{ fromJSON(github.event_name == 'pull_request' && '["25"]' || '["25", "21"]') }}`,
+      `java: \${{ fromJSON(github.event_name == 'workflow_dispatch' && '["25", "21"]' || '["25"]') }}`,
     ).length - 1,
     2,
   );

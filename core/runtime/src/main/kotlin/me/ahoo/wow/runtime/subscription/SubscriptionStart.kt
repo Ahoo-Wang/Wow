@@ -46,17 +46,22 @@ sealed interface SubscriptionStart {
         override fun toString(): String = BEGINNING
     }
 
-    /** After the entries already committed when the subscription first starts in the partition (its log head). */
+    /**
+     * After the entries already committed when the subscription first starts in the partition: after the log's
+     * frontier ([EventLog.frontier]), never past a sequence that can still commit. Where the head is above it (an open
+     * block below the head, on MongoDB), the entries committed between them are handled too: starting
+     * early handles an entry again, starting late would never handle one (#8429).
+     */
     @InternalWowApi
     data object End : SubscriptionStart {
-        override suspend fun checkpointIn(log: EventLog, partition: Int): Long = log.head(partition) ?: 0L
+        override suspend fun checkpointIn(log: EventLog, partition: Int): Long = log.frontier(partition)
 
         override fun toString(): String = END
     }
 
     /**
      * From the first entry of the partition, in log order, written at or after [instant]: every entry after it is
-     * handled, whatever its time; after the head when none is yet, as [End]. An entry's time is when it was written
+     * handled, whatever its time; after the head when none is yet. An entry's time is when it was written
      * (`EventStreamRecord.writtenAt`): an import's commit occurred long before, and was written after the instant all
      * the same.
      *
@@ -65,7 +70,9 @@ sealed interface SubscriptionStart {
      * appended), as a lease handover's clock skew does too. So the entry is found by
      * reading the partition forward from its first entry ([firstAt]) up to the head read when the search begins, the
      * way a subscription catching up reads it ([EventLog.tail]), once, on the subscription's first start in the
-     * partition: the entries before the start are read, not handled.
+     * partition: the entries before the start are read, not handled. The head ends the search, not the frontier: the
+     * tail delivers the head's entry only once no lower sequence can still commit, so when the search ends there,
+     * nothing at or below its checkpoint can commit any more.
      */
     @InternalWowApi
     data class At(val instant: Instant) : SubscriptionStart {

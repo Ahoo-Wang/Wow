@@ -183,6 +183,8 @@ const uploaded = (flag, name, state = 'merged') => ({
 const JVM_UNIT = [
   'jvm-unit-host',
   'jvm-unit-apps',
+  'jvm-unit-runtime',
+  'jvm-unit-gradle-plugin',
   'jvm-unit-tooling',
   'jvm-unit-rest',
 ];

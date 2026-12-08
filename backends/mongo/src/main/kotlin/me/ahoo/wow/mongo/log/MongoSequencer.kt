@@ -399,3 +399,10 @@ internal class MongoSequencer(
 /** The block of the counter's list that holds [sequence], null for none: the blocks a counter lists never overlap. */
 internal fun List<MongoSequencer.OpenBlock>.holding(sequence: Long): MongoSequencer.OpenBlock? =
     firstOrNull { sequence in it.from..it.to }
+
+/**
+ * Whether a seal's placeholder at [sequence] is not final yet against a counter that lists these blocks and reserved
+ * up to [reserved]: a block of the list holds it, or it lies past the counter's own sequence ([MongoTailReads.read]).
+ */
+internal fun List<MongoSequencer.OpenBlock>.sealing(sequence: Long, reserved: Long): Boolean =
+    sequence > reserved || holding(sequence) != null

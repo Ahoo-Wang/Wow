@@ -128,7 +128,7 @@ internal class PartitionRunner(
             return
         }
         val target = retryForever(options.readRetry, { "read the head of partition $partition" }) {
-            source.checkpointOf(SubscriptionStart.End, partition)
+            source.headOf(partition)
         }
         if (workers.none { target - it.cursor > SMALL_BACKLOG }) {
             opened.complete(Unit)
