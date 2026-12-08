@@ -22,8 +22,8 @@ tasks.named<Test>("test") {
     inputs.files(
         fileTree(root) {
             include("**/manifest/baseline.json")
-            exclude("**/build/**", "**/node_modules/**", ".claude/**", ".git/**", ".gradle/**")
+            exclude("**/build/**", "**/node_modules/**", ".claude/**", ".git/**", "**/.gradle/**", "**/.kotlin/**")
         },
-    ).withPropertyName("serviceManifests").withPathSensitivity(PathSensitivity.RELATIVE)
+    ).withPropertyName("serviceManifests").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
     systemProperty("wow-test.repository.root", root.path)
 }

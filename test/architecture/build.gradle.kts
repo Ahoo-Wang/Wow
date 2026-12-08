@@ -29,23 +29,26 @@ tasks.named<Test>("test") {
     inputs.files(
         rootProject.fileTree(rootDir) {
             include("**/src/main/**/*.kt", "**/src/main/**/*.java", "**/README.md", "documentation/docs/**/*.md")
-            exclude("**/build/**", "**/node_modules/**", ".git/**", ".gradle/**", ".claude/**", "documentation/designs/**")
+            exclude(
+                "**/build/**", "**/node_modules/**", ".git/**", "**/.gradle/**", "**/.kotlin/**", ".claude/**",
+                "documentation/designs/**",
+            )
         },
-    ).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("designIdSources")
+    ).withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories().withPropertyName("designIdSources")
     // The switch rule reads every Kotlin and Java source, the tests' included, and every build script.
     inputs.files(
         rootProject.fileTree(rootDir) {
             include("**/src/**/*.kt", "**/src/**/*.java", "**/*.gradle.kts")
             exclude(
-                "**/build/**", "**/node_modules/**", ".git/**", ".gradle/**", ".claude/**", "documentation/**",
-                "skills/**",
+                "**/build/**", "**/node_modules/**", ".git/**", "**/.gradle/**", "**/.kotlin/**", ".claude/**",
+                "documentation/**", "skills/**",
             )
         },
-    ).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("switchSources")
+    ).withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories().withPropertyName("switchSources")
     // The included build of the Gradle plugin, which compiles :gradle-plugin's sources and has none of its own.
     inputs.files(
         rootProject.fileTree("build-logic/wow-gradle-plugin") { exclude("build/**", ".gradle/**", ".kotlin/**") },
-    ).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("includedPlugin")
+    ).withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories().withPropertyName("includedPlugin")
     // The configuration-key rule reads every module's configuration metadata, wherever its project lives, and the
     // application files of the modules, the examples and the platform services; hidden directories it does not enter.
     inputs.files(
@@ -58,7 +61,7 @@ tasks.named<Test>("test") {
             )
             exclude("**/build/**", "**/node_modules/**", "**/.*/**")
         },
-    ).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("configurationFiles")
+    ).withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories().withPropertyName("configurationFiles")
     inputs.files(rootProject.file("settings.gradle.kts"), rootProject.subprojects.map { it.buildFile })
         .withPathSensitivity(PathSensitivity.RELATIVE)
         .withPropertyName("buildScripts")

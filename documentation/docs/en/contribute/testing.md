@@ -46,7 +46,7 @@ A backend implements the ports of `:spi`, and its correctness is the contract, n
 
 `ci.yml` runs on every pull request, scoped by the paths it changes: a documentation-only or TypeScript-only change skips the JVM jobs.
 
-- **JVM:** `:check` in six shards (`host`, `apps`, `runtime`, `gradle-plugin`, `tooling` and `rest`, the last with the publication check), and `:integrationTest` in four shards.
+- **JVM:** `:check` in seven shards (`host`, `apps`, `runtime`, `gradle-plugin`, `compiler`, `manifest-tools` and `rest`, the last with the publication check), and `:integrationTest` in five shards.
 - **TypeScript:** static checks, the unit matrix, the package checks, the Storybook interactions, the eShop web app and the consoles.
 - **Documentation:** the site, its layout and repository hygiene.
 - **Coverage:** the coverage job requires at least 89% of the changed main-source lines covered (`.github/scripts/patch-coverage.mjs`, Codecov's 90% target less its 1% threshold), judged from the run's own reports; Codecov's statuses are informational. The nightly run on `main` fails on a drop of more than 0.5 point overall or 1 point on a flag (`coverage-trend.mjs`).

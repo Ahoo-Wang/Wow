@@ -94,8 +94,8 @@ configurations.matching { it.name.startsWith("integrationTest") }.configureEach 
 // ConfigurationKeysTest reads the manifests of deploy/ (#6983): a change of them alone runs the tests again, rather than
 // leaving the cached result of the manifests before it.
 tasks.named<Test>("test") {
-    inputs.files(fileTree(rootDir) { include("deploy/**/*.yaml") })
-        .withPropertyName("deployManifests").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(rootProject.fileTree("deploy") { include("**/*.yaml") })
+        .withPropertyName("deployManifests").withPathSensitivity(PathSensitivity.RELATIVE).ignoreEmptyDirectories()
     // KeyNamingTest reads the configuration metadata of the modules that ship their own keys, none of which is on these
     // tests' classpath (#6984): committed files, not a build's outputs, so declared as files.
     inputs.files(
