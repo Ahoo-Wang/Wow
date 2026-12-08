@@ -54,5 +54,8 @@ class AccessWalkClaimsTest {
         claims.recorded(type, AccessWalk("b", mapOf(0 to 3L), cursor = "d-1", walked = 0))
         claims.recorded(type, AccessWalk("b", mapOf(0 to 3L)))
         claimed.size.assert().isEqualTo(5)
+        // Completed on its first page, which held nothing: its cursor stays at the start, and it is the same claim.
+        claims.recorded(type, AccessWalk("b", mapOf(0 to 3L), completed = true))
+        claimed.size.assert().isEqualTo(5)
     }
 }
