@@ -43,6 +43,7 @@ import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
 import me.ahoo.wow.api.query.NotEqualFilter
 import me.ahoo.wow.api.query.QueryField
+import me.ahoo.wow.api.query.QueryValueKind
 import me.ahoo.wow.api.query.SearchFilter
 import me.ahoo.wow.api.query.SearchMode
 import me.ahoo.wow.api.query.Sort
@@ -60,12 +61,16 @@ import me.ahoo.wow.query.schema.QueryModelSchema
 import me.ahoo.wow.query.schema.QuerySchemaContext
 import me.ahoo.wow.query.schema.QuerySchemaRegistration
 import me.ahoo.wow.query.schema.QuerySchemaValidationException
+import me.ahoo.wow.query.schema.QueryValueType
 import me.ahoo.wow.query.schema.QueryViolation
+import me.ahoo.wow.query.schema.Temporal
+import me.ahoo.wow.query.schema.querySchema
 import me.ahoo.wow.query.tck.QueryBackendSpec
 import me.ahoo.wow.spi.snapshot.SnapshotRecord
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import tools.jackson.databind.node.ObjectNode
+import java.time.Instant
 
 /**
  * The query features of the Elasticsearch backend beyond the TCK's: the aggregation metrics, groups and expressions
@@ -466,6 +471,93 @@ class ElasticsearchQueryFeaturesTest {
                 metrics = listOf(AggregationMetric.Count("count")),
             ),
         ).map { it.path("amount").doubleValue() }.assert().containsExactly(10.5, 20.0, 30.25, 40.0, 50.0)
+    }
+
+    @Test
+    fun `root ANY reads date, boolean and numbers`(): Unit = runBlocking {
+        val (typedBackend, typedSchema) = typedAnyFixture()
+        val instant = Instant.parse("2026-01-05T00:00:00Z")
+        val root = typedBackend.aggregate(
+            QueryAdmission.Trusted.aggregate(
+                AggregationQuery(
+                    metrics = listOf(
+                        AggregationMetric.Any(QueryField("state.placedAt"), "anyDate"),
+                        AggregationMetric.Any(QueryField("state.active"), "anyBool"),
+                        AggregationMetric.Any(QueryField("state.quantity"), "anyLong"),
+                        AggregationMetric.Any(QueryField("state.amount"), "anyDouble"),
+                    ),
+                ),
+                typedSchema,
+            ),
+        ).toList().single()
+        root.path("anyDate").longValue().assert().isEqualTo(instant.toEpochMilli())
+        root.path("anyBool").booleanValue().assert().isTrue()
+        root.path("anyLong").longValue().assert().isEqualTo(7L)
+        root.path("anyDouble").doubleValue().assert().isEqualTo(19.5)
+    }
+
+    @Test
+    fun `element-scoped ANY reads double, long and boolean`(): Unit = runBlocking {
+        val (typedBackend, typedSchema) = typedAnyFixture()
+        val element = typedBackend.aggregate(
+            QueryAdmission.Trusted.aggregate(
+                AggregationQuery(
+                    elements = listOf(AggregationElement(QueryField("state.lines"))),
+                    metrics = listOf(
+                        AggregationMetric.Any(QueryField("price"), "anyPrice"),
+                        AggregationMetric.Any(QueryField("quantity"), "anyQty"),
+                        AggregationMetric.Any(QueryField("active"), "anyActive"),
+                    ),
+                ),
+                typedSchema,
+            ),
+        ).toList().single()
+        element.path("anyPrice").doubleValue().assert().isEqualTo(12.5)
+        element.path("anyQty").longValue().assert().isEqualTo(4L)
+        element.path("anyActive").booleanValue().assert().isTrue()
+    }
+
+    private suspend fun typedAnyFixture(): Pair<me.ahoo.wow.query.backend.QueryBackend, QueryModelSchema> {
+        val typed = AggregateType(ElasticsearchFixture.newContext(), "typed_any")
+        val store = ElasticsearchFixture.store().snapshots(typed.context) as ElasticsearchSnapshotStore
+        store.createIndex(typed.name)
+        val declaration = querySchema {
+            field("state.placedAt") {
+                types(QueryValueType.STRING)
+                semantic(Temporal.Date)
+            }
+            field("state.active") { types(QueryValueType.BOOLEAN) }
+            field("state.quantity") { types(QueryValueType.INTEGER) }
+            field("state.amount") { types(QueryValueType.DECIMAL) }
+            field("state.lines") {
+                items {
+                    kind(QueryValueKind.OBJECT)
+                    property("price") { types(QueryValueType.DECIMAL) }
+                    property("quantity") { types(QueryValueType.INTEGER) }
+                    property("active") { types(QueryValueType.BOOLEAN) }
+                }
+            }
+        }
+        val context = QuerySchemaContext(typed, QueryModel.SNAPSHOT)
+        val binding = queries.binding(typed)
+        val typedSchema = DefaultQueryModelSchemaProvider(
+            context,
+            listOf(BeanQuerySchemaSource(listOf(QuerySchemaRegistration(context, declaration)))),
+            binding.storage,
+        ).schema()
+        store.save(
+            SnapshotRecord.of(
+                ref = typed.ref("tenant", "a"),
+                version = 1,
+                schemaFingerprint = "it",
+                state = """{"placedAt":"2026-01-05T00:00:00Z","active":true,"quantity":7,"amount":19.5,""" +
+                    """"lines":[{"price":12.5,"quantity":4,"active":true}]}""",
+                scope = Scope("owner"),
+                firstEventTime = T0,
+                lastEventTime = T0,
+            ),
+        )
+        return binding.backend to typedSchema
     }
 
     private companion object {

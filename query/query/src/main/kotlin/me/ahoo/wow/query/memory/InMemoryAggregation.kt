@@ -207,8 +207,10 @@ internal class InMemoryAggregation(
 
     /**
      * The SUM, AVG, MIN or MAX of a plain field, in its stored decimals, as PostgreSQL's `numeric`, MongoDB's
-     * `Decimal128` and a ClickHouse `Decimal` column compute it: 0.1 + 0.2 is 0.3. An average divides to 34 significant
-     * digits (`Decimal128`'s). Null for any other metric, which [numeric] computes in doubles, as a computed value is.
+     * `Decimal128` and ClickHouse's `Decimal` columns (`SUM`, `MIN`, `MAX`) compute it: 0.1 + 0.2 is 0.3. An average
+     * divides to 34 significant digits (`Decimal128`'s, matching MongoDB; PostgreSQL's compiler widens plain-field
+     * `AVG` division to at least 34 fractional digits instead of PostgreSQL's default `select_div_scale`). Null for any
+     * other metric, which [numeric] computes in doubles, as a computed value is.
      */
     private fun exact(metric: AggregationMetric.Numeric, members: List<RecordScope>): JsonNode? {
         val expression = metric.expression

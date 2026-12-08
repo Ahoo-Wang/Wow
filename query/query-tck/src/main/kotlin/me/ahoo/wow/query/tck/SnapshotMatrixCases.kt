@@ -334,6 +334,9 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
                 snapshot("d", """{"name":"D","status":"THIRD","quantity":1,"amount":0}"""),
                 snapshot("e", """{"name":"E","status":"TENTH","quantity":1,"amount":0.1}"""),
                 snapshot("f", """{"name":"F","status":"FIFTH","quantity":1,"amount":0.2}"""),
+                snapshot("g", """{"name":"G","status":"FOUR_THIRDS","quantity":1,"amount":1}"""),
+                snapshot("h", """{"name":"H","status":"FOUR_THIRDS","quantity":1,"amount":1}"""),
+                snapshot("i", """{"name":"I","status":"FOUR_THIRDS","quantity":1,"amount":2}"""),
             ),
         )
         val row = SnapshotMatrixKnown.HAVING_EXACTNESS
@@ -354,13 +357,74 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
                 metrics = listOf(numeric(AggregationFunction.AVG, "mean")),
                 having = HavingExpression.Condition("mean", ComparisonOperator.EQ, ONE_THIRD),
             )
+            val fourThirdsEq = AggregationQuery(
+                groupBy = status,
+                metrics = listOf(numeric(AggregationFunction.AVG, "mean")),
+                having = HavingExpression.Condition("mean", ComparisonOperator.EQ, FOUR_THIRDS),
+            )
+            val fourThirdsGt = AggregationQuery(
+                groupBy = status,
+                metrics = listOf(numeric(AggregationFunction.AVG, "mean")),
+                having = HavingExpression.Condition("mean", ComparisonOperator.GT, FOUR_THIRDS),
+            )
             // The groups each HAVING keeps: the comparison is the question, not how a metric is printed.
             fixture.aggregate(pastDouble).map { "past " + it.path("status").asString() }.sorted() +
                 fixture.aggregate(third).map { "third " + it.path("status").asString() }.sorted() +
+                fixture.aggregate(fourThirdsEq).map { "four-thirds-eq " + it.path("status").asString() }.sorted() +
+                fixture.aggregate(fourThirdsGt).map { "four-thirds-gt " + it.path("status").asString() }.sorted() +
                 fixture.aggregate(tripled(status)).map { "derived " + it.path("status").asString() }.sorted() +
                 fixture.aggregate(windows(status)).map { group ->
                     listOf("status", "total", "running").joinToString(" ", "window ") { group.path(it).asString() }
                 }.sorted()
+        }
+    }
+
+    @Test
+    fun `matrix - a HAVING on percentile, variance and stddev compares in doubles`() = blocking {
+        val fixture = given(
+            listOf(
+                snapshot("a", """{"name":"A","status":"BIG","quantity":9007199254740993}"""),
+                snapshot("b", """{"name":"B","status":"PAIR","quantity":9007199254740992}"""),
+                snapshot("c", """{"name":"C","status":"PAIR","quantity":9007199254740993}"""),
+                snapshot("d", """{"name":"D","status":"SPREAD","quantity":1}"""),
+                snapshot("e", """{"name":"E","status":"SPREAD","quantity":3}"""),
+            ),
+        )
+        val status = listOf(AggregationGroup.Terms(STATUS, "status"))
+        cell(SnapshotMatrixKnown.HAVING_SPREAD_PERCENTILE_DOUBLES) {
+            spreadAndPercentileQueries(status).flatMap { (label, query) ->
+                fixture.aggregate(query).map { "$label " + it.path("status").asString() }.sorted()
+            }
+        }
+    }
+
+    @Test
+    fun `matrix - ANY, FIRST and LAST over a string past Elasticsearch's keyword limit`() = blocking {
+        val overlong = "x".repeat(OVERLONG_KEYWORD_LENGTH)
+        val fixture = given(
+            listOf(
+                snapshot("a", """{"name":"$overlong","status":"OVERLONG","quantity":1}"""),
+                snapshot("b", """{"name":"Short","status":"OVERLONG","quantity":2}"""),
+                snapshot("c", """{"name":"$overlong","status":"OVERLONG","quantity":3}"""),
+                snapshot("d", """{"name":"Normal","status":"NORMAL","quantity":1}"""),
+            ),
+        )
+        fun label(value: String): String = if (value == overlong) "overlong(${value.length})" else value
+        cell(SnapshotMatrixKnown.OVERLONG_KEYWORD_ANY_EDGE) {
+            fixture.aggregate(
+                AggregationQuery(
+                    groupBy = listOf(AggregationGroup.Terms(STATUS, "status")),
+                    metrics = listOf(
+                        AggregationMetric.Any(NAME, "any"),
+                        AggregationMetric.First(NAME, "first", orderBy = QUANTITY),
+                        AggregationMetric.Last(NAME, "last", orderBy = QUANTITY),
+                    ),
+                    sort = listOf(Sort(QueryField("status"), Sort.Direction.ASC)),
+                ),
+            ).map { row ->
+                "${row.path("status").asString()} any ${label(row.path("any").asString())} " +
+                    "first ${label(row.path("first").asString())} last ${label(row.path("last").asString())}"
+            }
         }
     }
 
@@ -695,5 +759,34 @@ abstract class SnapshotMatrixCases internal constructor() : SnapshotValueCompari
         internal const val LIMIT = 10
         internal const val TWO_POW_53 = 9.007199254740992E15
         internal const val ONE_THIRD = 0.3333333333333333
+        internal const val FOUR_THIRDS = 1.3333333333333333
+        internal const val OVERLONG_KEYWORD_LENGTH = 8_200
     }
+}
+
+/** Percentile, variance and stddev HAVING queries that distinguish double evaluation from arbitrary-precision numeric. */
+private fun spreadAndPercentileQueries(status: List<AggregationGroup>): List<Pair<String, AggregationQuery>> {
+    val quantity = AggregationExpression.Field(SnapshotMatrixCases.QUANTITY)
+    return listOf(
+        "percentile-gt" to AggregationQuery(
+            groupBy = status,
+            metrics = listOf(AggregationMetric.Percentile(quantity, 50.0, "p")),
+            having = HavingExpression.Condition("p", ComparisonOperator.GT, SnapshotMatrixCases.TWO_POW_53),
+        ),
+        "percentile-eq" to AggregationQuery(
+            groupBy = status,
+            metrics = listOf(AggregationMetric.Percentile(quantity, 50.0, "p")),
+            having = HavingExpression.Condition("p", ComparisonOperator.EQ, SnapshotMatrixCases.TWO_POW_53),
+        ),
+        "variance-gt" to AggregationQuery(
+            groupBy = status,
+            metrics = listOf(AggregationMetric.Numeric(AggregationFunction.VARIANCE, quantity, "v")),
+            having = HavingExpression.Condition("v", ComparisonOperator.GT, 0.0),
+        ),
+        "stddev-gt" to AggregationQuery(
+            groupBy = status,
+            metrics = listOf(AggregationMetric.Numeric(AggregationFunction.STDDEV, quantity, "sd")),
+            having = HavingExpression.Condition("sd", ComparisonOperator.GT, 0.0),
+        ),
+    )
 }
