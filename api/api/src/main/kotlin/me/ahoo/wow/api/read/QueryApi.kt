@@ -19,6 +19,7 @@ import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
@@ -32,7 +33,8 @@ import tools.jackson.databind.node.ObjectNode
 
 /**
  * The typed read API: the snapshots, the events and the datasets of the read side,
- * queried as someone. There is no entry that names nobody: [of] a caller reads within that caller's scope, under the
+ * queried as someone. There is no entry that names nobody: [of] a caller reads within that caller's scope (or a
+ * [TargetScope] it names, admitted by the read side's scope rules), under the
  * same admission, visibility, bulkhead and budget as the public port's queries. A client's reads another service's
  * over HTTP this way alone; the node's own, a [NodeQueryApi], also reads as trusted code.
  *
@@ -51,6 +53,17 @@ interface QueryApi {
      * in-process budget (`wow.query.budgets.in-process.*`, the HTTP defaults).
      */
     fun of(caller: Caller): Queries
+
+    /**
+     * The queries [caller] may run in the [target] scope it names, as a request carrying `Wow-Scope` names one:
+     * admitted by the read side's scope rules ([Caller.crossScope], or a target the service reserves), so a caller
+     * that may not read there is refused (`wow.auth.forbidden`), and a type whose tenant is fixed refuses a target
+     * naming another (`wow.query.malformed`). A target naming only [caller]'s own tenant and scope is none unless the
+     * service reserves it. Over HTTP, the client sends [target] as `Wow-Scope` in user mode and in `Wow-Call`'s root
+     * in service mode, and the peer's read side admits it by its own rules.
+     */
+    fun of(caller: Caller, target: TargetScope): Queries =
+        throw UnsupportedOperationException("${javaClass.name} does not support reading in a target scope.")
 }
 
 /**

@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.read.NodeQueryApi
@@ -78,12 +79,15 @@ class NodeQueryDependenciesTest {
         val (context, dependencies) = dependenciesOf(ReadApis::class.java)
         context.use {
             val node = context.getBean("node", NodeQueryApi::class.java)
+            val target = TargetScope.of("t2")
             every { node.of(Caller.ANONYMOUS) } returns queries
+            every { node.of(Caller.ANONYMOUS, target) } returns queries
             every { node.trusted() } returns trusted
             // Not the peer's, though it is a QueryApi too: the node's, behind the deferred one.
             val asQueryApi = dependencies.get(QueryApi::class.java) as NodeQueryApi
             asQueryApi.assert().isNotSameAs(node)
             asQueryApi.of(Caller.ANONYMOUS).assert().isSameAs(queries)
+            asQueryApi.of(Caller.ANONYMOUS, target).assert().isSameAs(queries)
             asQueryApi.trusted().assert().isSameAs(trusted)
             asQueryApi.toString().assert().contains("NodeQueryApi")
             dependencies.get(NodeQueryApi::class.java).trusted().assert().isSameAs(trusted)

@@ -18,7 +18,9 @@ import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Decision
+import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.dsl.listQuery
 import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.read.snapshots
@@ -203,4 +205,20 @@ class MemoryQueriesOfTest {
             givenSnapshots(STOCK, "mug" to Stock(5)).toString().assert().contains("inventory.stock")
         }
     }
+
+    @Test
+    fun `of(caller, target) reads the target tenant for cross-scope callers and refuses callers without reach`(): Unit =
+        runBlocking {
+            val queries = memoryQueries {
+                snapshot(STOCK, "mug", Stock(7), tenantId = "acme")
+                snapshot(STOCK, "pen", Stock(3), tenantId = "other")
+            }
+            val admin = Caller.of(tenantId = "acme", subject = "admin", crossScope = true)
+            val user = Caller.of(tenantId = "acme", subject = "alice")
+            queries.of(admin, TargetScope.of("other")).snapshots<Stock>().state("pen")!!.state.assert()
+                .isEqualTo(Stock(3))
+            assertThrows<WowProblemException> {
+                queries.of(user, TargetScope.of("other")).snapshots<Stock>().list(listQuery { }).toList()
+            }.code.assert().isEqualTo(me.ahoo.wow.api.result.FrameworkCodes.AUTH_FORBIDDEN)
+        }
 }

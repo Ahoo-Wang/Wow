@@ -13,24 +13,33 @@
 
 package me.ahoo.wow.client
 
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
 import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.ListQuery
 import me.ahoo.wow.api.query.MatchAllFilter
+import me.ahoo.wow.api.read.MinVersionNotReachedException
 import me.ahoo.wow.api.read.Queries
+import me.ahoo.wow.api.read.QueryApi
+import me.ahoo.wow.api.read.SubscriptionQueries
+import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.wire.RequestWire
 import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.api.wire.TargetWire
 import me.ahoo.wow.api.wire.WowHeaders
+import me.ahoo.wow.spi.read.TenantQueryApi
 import me.ahoo.wow.spi.wire.CallWires
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -50,7 +59,7 @@ class HttpQueryTargetsTest {
 
     private val target = TargetScope.of("t2", Scope("bob"))
 
-    private fun queries(mode: ClientMode) = WowClient.builder()
+    private fun queries(mode: ClientMode): QueryApi = WowClient.builder()
         .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
         .apply {
             when (mode) {
@@ -61,7 +70,7 @@ class HttpQueryTargetsTest {
         .retry(RetryPolicy.of(backoff = 1.milliseconds))
         .contracts(contractOf(BOX, HttpCommandTargetsTest.DeliverItems::class.java))
         .build()
-        .queries as HttpQueryApi
+        .queries
 
     private fun listed(queries: Queries): Map<String, String> {
         peer.reply(Reply.json(emptyList<Any>()))
@@ -137,6 +146,111 @@ class HttpQueryTargetsTest {
         scopeOf(TargetScope.of("t1")).assert().isNull()
         scopeOf(TargetScope.of("t1", Scope("bob"))).assert().isEqualTo("tenant=\"t1\", owner=\"bob\"")
         scopeOf(TargetScope.of("t1", Scope.NONE)).assert().isEqualTo("tenant=\"t1\", owner=?0, space=?0")
+    }
+
+    @Test
+    fun `state reads by id in a target should send the target and name the target tenant on min-version conflicts`() {
+        val user = queries(ClientMode.User(UserCredential.FORWARDED))
+        runBlocking {
+            withContext(ForwardedHeaders(mapOf("Authorization" to "Bearer user"))) {
+                peer.reply(
+                    Reply.problem(404, mapOf("code" to FrameworkCodes.AGGREGATE_NOT_FOUND, "detail" to "missing"))
+                )
+                user.of(admin, target).snapshots(BOX).state("b-1").assert().isNull()
+                ScopeHeader.parse(peer.taken.last().headers.getValue(WowHeaders.SCOPE)).assert().isEqualTo(target)
+
+                peer.reply(
+                    Reply.problem(
+                        409,
+                        mapOf(
+                            "code" to FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED,
+                            "detail" to "lag",
+                            "version" to 2,
+                        ),
+                    ),
+                )
+                val conflict = assertThrows<MinVersionNotReachedException> {
+                    user.of(admin, target).snapshots(BOX).state("b-1", 5)
+                }
+                conflict.ref.assert().isEqualTo(BOX.ref("t2", "b-1"))
+                conflict.minVersion.assert().isEqualTo(5)
+                conflict.version.assert().isEqualTo(2)
+
+                // A target without a tenant keeps the caller's own tenant on the ref.
+                peer.reply(
+                    Reply.problem(
+                        409,
+                        mapOf(
+                            "code" to FrameworkCodes.QUERY_MIN_VERSION_NOT_REACHED,
+                            "detail" to "lag",
+                            "version" to 1,
+                        ),
+                    ),
+                )
+                val sameTenant = assertThrows<MinVersionNotReachedException> {
+                    user.of(admin, TargetScope.of(scope = Scope("bob"))).snapshots(BOX).state("b-2", 3)
+                }
+                sameTenant.ref.assert().isEqualTo(BOX.ref("t1", "b-2"))
+            }
+        }
+    }
+
+    @Test
+    fun `RoutedQueryApi should route of(caller, target), of(caller) and revealed() across local and peer contexts`() {
+        val local = mockk<TenantQueryApi>(relaxed = true)
+        val localTarget = mockk<Queries>(relaxed = true)
+        val localPlain = mockk<Queries>(relaxed = true)
+        val pinned = mockk<SubscriptionQueries>(relaxed = true)
+        every { local.of(admin, target) } returns localTarget
+        every { local.of(admin) } returns localPlain
+        every { local.tenant("t1") } returns pinned
+        every { pinned.revealed() } returns pinned
+
+        val serviceClient = WowClient.builder()
+            .endpoints(EndpointResolver.of(mapOf("mail" to peer.base), mapOf("mail" to peer.base)))
+            .service(SERVICE)
+            .retry(RetryPolicy.of(backoff = 1.milliseconds))
+            .contracts(contractOf(BOX, HttpCommandTargetsTest.DeliverItems::class.java))
+            .build()
+        val peers = PeerClients(
+            modes = mapOf("mail" to PeerMode.SERVICE),
+            local = emptySet(),
+            contracts = setOf("mail"),
+            service = lazyOf(serviceClient),
+            user = lazyOf(serviceClient),
+            defaultMode = PeerMode.SERVICE,
+            serviceName = SERVICE,
+        )
+        val routed = RoutedQueryApi(local, peers, emptySet())
+        val localType = AggregateType("local", "item")
+
+        // Local models delegate to local.of(caller, target) and local.of(caller).
+        routed.of(admin, target).snapshots(localType).assert().isSameAs(localTarget.snapshots(localType))
+        routed.of(admin).snapshots(localType).assert().isSameAs(localPlain.snapshots(localType))
+
+        // Peer models send target via QueryApi.of(caller, target), plain via of(caller), and revealed via HttpQueryApi.
+        val targetedHeaders = listed(routed.of(admin, target))
+        CallWires.decode(targetedHeaders.getValue(WowHeaders.CALL)).request!!.target
+            .assert().isEqualTo(TargetWire("t2", "bob"))
+        val plainHeaders = listed(routed.of(admin))
+        CallWires.decode(plainHeaders.getValue(WowHeaders.CALL)).request!!.target.assert().isNull()
+        val revealedHeaders = listed(routed.tenant("t1").revealed())
+        revealedHeaders[WowHeaders.REVEAL].assert().isEqualTo(WowHeaders.REVEAL_DISPLAY)
+
+        // A peer client whose queries are not HttpQueryApi still fails closed on revealed().
+        val fakeClient = mockk<WowClient> { every { queries } returns mockk<QueryApi>(relaxed = true) }
+        val fakePeers = PeerClients(
+            modes = mapOf("mail" to PeerMode.SERVICE),
+            local = emptySet(),
+            contracts = setOf("mail"),
+            service = lazyOf(fakeClient),
+            user = lazyOf(fakeClient),
+            defaultMode = PeerMode.SERVICE,
+            serviceName = SERVICE,
+        )
+        assertThrows<IllegalStateException> {
+            RoutedQueryApi(local, fakePeers, emptySet()).tenant("t1").revealed().snapshots(BOX)
+        }.message.assert().contains("cannot ask it to reveal")
     }
 
     private companion object {

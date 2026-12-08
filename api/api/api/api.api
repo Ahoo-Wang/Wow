@@ -1171,6 +1171,7 @@ public abstract interface class me/ahoo/wow/api/read/Queries : me/ahoo/wow/api/r
 
 public abstract interface class me/ahoo/wow/api/read/QueryApi {
 	public abstract fun of (Lme/ahoo/wow/api/caller/Caller;)Lme/ahoo/wow/api/read/Queries;
+	public fun of (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;)Lme/ahoo/wow/api/read/Queries;
 }
 
 public abstract interface class me/ahoo/wow/api/read/QueryModels {

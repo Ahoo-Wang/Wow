@@ -16,7 +16,9 @@ package me.ahoo.wow.http
 import io.mockk.mockk
 import kotlinx.coroutines.flow.Flow
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.client.CommandClient
 import me.ahoo.wow.api.client.CommandRequest
 import me.ahoo.wow.api.problem.RetryAdvice
@@ -67,10 +69,12 @@ class ServiceRoutesTest {
         override fun toString(): String = "the node's commands"
     }
 
-    /** The callers a reading handler runs its queries as. */
-    private val readers = mutableListOf<Caller>()
+    /** The callers (and targets, when named) a reading handler runs its queries as. */
+    private val readers = mutableListOf<Pair<Caller, TargetScope?>>()
     private val queryApi = object : QueryApi {
-        override fun of(caller: Caller): Queries = mockk<Queries>(relaxed = true).also { readers += caller }
+        override fun of(caller: Caller): Queries = mockk<Queries>(relaxed = true).also { readers += caller to null }
+        override fun of(caller: Caller, target: TargetScope): Queries =
+            mockk<Queries>(relaxed = true).also { readers += caller to target }
     }
 
     private val manifest: Manifest = cartManifest().let { manifest ->
@@ -387,8 +391,9 @@ class ServiceRoutesTest {
             "/$CONTEXT/read",
             headers = mapOf("X-Admin" to "true", WowHeaders.SCOPE to "tenant=\"other\", owner=\"bob\""),
         ).status.assert().isEqualTo(200)
-        readers.single().tenantId.assert().isEqualTo("other")
-        readers.single().scope.ownerId.assert().isEqualTo("bob")
+        val (reader, target) = readers.single()
+        reader.tenantId.assert().isEqualTo(TENANT)
+        target.assert().isEqualTo(TargetScope.of("other", Scope("bob")))
         // Without a query API, a handler that reads fails.
         HttpNode(manifest = manifest, serviceRoutes = ServiceRoutes(handlers, commands = client)).get("/$CONTEXT/read")
             .status.assert().isEqualTo(500)

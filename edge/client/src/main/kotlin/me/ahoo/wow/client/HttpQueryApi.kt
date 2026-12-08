@@ -115,9 +115,9 @@ internal class HttpQueryApi(
 
     /**
      * The queries of [caller] in the [target] scope it names, which the peer's read side decides as it decides a
-     * `Wow-Scope` on its own routes (#7665): in the root in service mode, as `Wow-Scope` in user mode.
+     * `Wow-Scope` on its own routes: in the root in service mode, as `Wow-Scope` in user mode.
      */
-    fun of(caller: Caller, target: TargetScope): Queries = Scoped(caller, target = target)
+    override fun of(caller: Caller, target: TargetScope): Queries = Scoped(caller, target = target)
 
     /**
      * The queries of [caller], a service's own identity, asking the peer for the raw value of its `DISPLAY` fields
@@ -388,7 +388,8 @@ internal class HttpQueryApi(
         override fun <T : Any> dynamic(rowType: Class<T>): RowQueries<T> =
             Rows(context, path, scoped) { decode(it, rowType) }
 
-        override suspend fun state(id: String): Snapshot<S>? = read(type.ref(scoped.caller.tenantId, id), null)
+        override suspend fun state(id: String): Snapshot<S>? =
+            read(type.ref(scoped.target?.tenantId ?: scoped.caller.tenantId, id), null)
 
         override suspend fun state(ref: AggregateRef): Snapshot<S>? {
             requireUse(ref.type == type) { "$ref is not an aggregate of $type." }
@@ -396,7 +397,7 @@ internal class HttpQueryApi(
         }
 
         override suspend fun state(id: String, minVersion: Int): Snapshot<S>? =
-            read(type.ref(scoped.caller.tenantId, id), null, minVersion)
+            read(type.ref(scoped.target?.tenantId ?: scoped.caller.tenantId, id), null, minVersion)
 
         override suspend fun state(ref: AggregateRef, minVersion: Int): Snapshot<S>? {
             requireUse(ref.type == type) { "$ref is not an aggregate of $type." }

@@ -40,7 +40,7 @@ A query reads the caller's tenant. A caller with `crossScope` may read other ten
 - An aggregate type whose tenant is fixed is still read in that tenant alone. A list that leaves it out is 400 `wow.query.malformed`.
 - Every cross-tenant query is logged at INFO on `me.ahoo.wow.query.CrossTenantAudit`, whether or not a query observer audits.
 - Commands and state reads never cross tenants: a `tenant` of `*` or a list is 400 there.
-- In process, trusted code reads every tenant through `NodeQueryApi.trusted()`, the read API of the node it runs on: a job, a projection's rebuild, a route of the service's own. A client's `QueryApi`, the one a `WowClient` gives for another service, has only `of(caller)`, because a peer reads for a caller and is never trusted. Trusted snapshot queries read a state by its ref (`state(ref)`), since no tenant pins them; a caller's queries also read it by its aggregate id.
+- In process, trusted code reads every tenant through `NodeQueryApi.trusted()`, the read API of the node it runs on: a job, a projection's rebuild, a route of the service's own. A caller's reads go through `QueryApi.of(caller)` (its own tenant and scope) or `QueryApi.of(caller, target)` (naming another scope, admitted by the read side's scope rules in process and sent as `Wow-Scope` in user mode or in `Wow-Call`'s root in service mode over HTTP); a client's `QueryApi`, the one a `WowClient` gives for another service, has only `of`, because a peer reads for a caller and is never trusted. Trusted snapshot queries read a state by its ref (`state(ref)`), since no tenant pins them; a caller's queries also read it by its aggregate id.
 
 ## Field paths
 

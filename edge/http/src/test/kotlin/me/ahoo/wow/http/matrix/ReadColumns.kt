@@ -32,9 +32,6 @@ import me.ahoo.wow.api.read.Queries
 import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.wire.WowHeaders
 import me.ahoo.wow.client.EndpointResolver
-import me.ahoo.wow.client.PeerClients
-import me.ahoo.wow.client.PeerMode
-import me.ahoo.wow.client.RoutedQueryApi
 import me.ahoo.wow.client.UserCredential
 import me.ahoo.wow.client.WowClient
 import me.ahoo.wow.http.Answer
@@ -95,13 +92,12 @@ enum class ReadColumn(override val key: String) : MatrixKey {
     /** A service route's handler listing through `call.queries`, the `Wow-Scope` on the route. */
     SERVICE_ROUTE_QUERIES("service-route-queries"),
 
-    /** The node's own `QueryApi` (`InProcessQueryApi`), as the caller. */
+    /** The node's own `QueryApi` (`InProcessQueryApi`), as the caller (with its target when the row names one). */
     IN_PROCESS("in-process"),
 
     /**
-     * A service's own `QueryApi` reading the node as a peer through the Kotlin client in user mode
-     * (`RoutedQueryApi.of(caller, target)`): the caller's credential forwarded to the public routes, the target as
-     * `Wow-Scope`.
+     * The Kotlin client's `QueryApi` reading the node in user mode (`WowClient.queries.of(caller, target)`): the
+     * caller's credential forwarded to the public routes, the target as `Wow-Scope`.
      */
     KOTLIN_CLIENT_USER("kotlin-client-user"),
 
@@ -115,9 +111,6 @@ enum class ReadColumn(override val key: String) : MatrixKey {
     override fun toString(): String = key
 
     companion object {
-        /** The entries whose read names no target: `QueryApi.of(caller)` in process. */
-        val WITHOUT_TARGET: List<ReadColumn> = listOf(IN_PROCESS)
-
         /** The entries on the public port, which takes no service identity. */
         val PUBLIC: List<ReadColumn> = listOf(STATE_READ_ROUTE, QUERY_ROUTE, SERVICE_ROUTE_QUERIES, KOTLIN_CLIENT_USER)
     }
@@ -147,7 +140,9 @@ fun readOf(case: ReadCase, column: ReadColumn): ReadAnswer {
         ReadColumn.SERVICE_ROUTE_QUERIES ->
             node.overHttp(node.http.post("/$CONTEXT/reads", null, null, headersOf(case))) { node.asked() }
         // In process, a refusal is the problem of the read side's own error: its message is the detail.
-        ReadColumn.IN_PROCESS -> node.listing({ it.message.orEmpty() }) { node.api.of(case.row.sender) }
+        ReadColumn.IN_PROCESS -> node.listing({ it.message.orEmpty() }) {
+            case.row.target?.let { node.api.of(case.row.sender, it) } ?: node.api.of(case.row.sender)
+        }
         ReadColumn.KOTLIN_CLIENT_USER -> node.overClient(case, user = true)
         ReadColumn.KOTLIN_CLIENT_SERVICE -> node.overClient(case, user = false)
     }
@@ -239,20 +234,8 @@ private class ReadNode(case: ReadCase) {
                 }
                 .contracts(listOf(ManifestFragment(CONTEXT, http.manifest)))
                 .build()
-            // The node read as a peer, as a service's own QueryApi reads one: in the row's target when it names one.
-            val mode = if (user) PeerMode.USER else PeerMode.SERVICE
-            val peers = PeerClients(
-                modes = mapOf(CONTEXT to mode),
-                local = emptySet(),
-                contracts = setOf(CONTEXT),
-                service = lazyOf(client),
-                user = lazyOf(client),
-                defaultMode = mode,
-                serviceName = SERVICE,
-            )
-            val routed = RoutedQueryApi(api, peers, emptySet())
             val sender = case.row.sender
-            listing { case.row.target?.let { routed.of(sender, sender, it) } ?: routed.of(sender) }
+            listing { case.row.target?.let { client.queries.of(sender, it) } ?: client.queries.of(sender) }
         }
     }
 

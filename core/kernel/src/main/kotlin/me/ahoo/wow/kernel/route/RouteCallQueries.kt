@@ -28,12 +28,15 @@ import me.ahoo.wow.spi.read.TenantQueryApi
 @InternalWowApi
 object RouteCallQueries {
     /**
-     * [queryApi] as [acting], the call's [caller] in the tenant and scope the call acts in: its own, or those of the
-     * [target] its `Wow-Scope` named, which admission let it name. A [TenantQueryApi], the node's, reads in a target by
-     * the read side's one rule of a target ([TenantQueryApi.of] a call's), so a type whose tenant is fixed refuses a
-     * target naming another, as a query route does, and reads a peer's model as [caller] in [target], which the peer
-     * admits by its own rules; any other API, a test's fake, reads as [acting].
+     * [queryApi] as [caller] in the [target] its `Wow-Scope` named, which admission let it name, with [acting] the
+     * caller in that tenant and scope. A [TenantQueryApi], the node's, reads in a target by the read side's one rule
+     * of a target ([TenantQueryApi.of] a call's), so a type whose tenant is fixed refuses a target naming another and
+     * a peer's model reads as [caller] in [target]; any other [QueryApi] reads in [target] directly via
+     * [QueryApi.of] instead of forging [acting], and a call with no target reads as [caller].
      */
-    fun of(queryApi: QueryApi, caller: Caller, acting: Caller, target: TargetScope?): Queries =
-        if (target != null && queryApi is TenantQueryApi) queryApi.of(caller, acting, target) else queryApi.of(acting)
+    fun of(queryApi: QueryApi, caller: Caller, acting: Caller, target: TargetScope?): Queries = when {
+        target == null -> queryApi.of(caller)
+        queryApi is TenantQueryApi -> queryApi.of(caller, acting, target)
+        else -> queryApi.of(caller, target)
+    }
 }

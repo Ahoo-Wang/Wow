@@ -40,7 +40,7 @@ outline: deep
 - 租户固定的聚合类型仍然只在那个租户中读取。不包含它的列表返回 400 `wow.query.malformed`。
 - 无论是否有查询观察者做审计，每个跨租户查询都会在 `me.ahoo.wow.query.CrossTenantAudit` 上以 INFO 级别记录。
 - 命令和状态读取从不跨租户：在那里，`tenant` 为 `*` 或列表会返回 400。
-- 在进程内，受信代码通过 `NodeQueryApi.trusted()` 读取每个租户，这是它所在节点的读取 API：作业、投影的重建、服务自己的路由。客户端的 `QueryApi`，即 `WowClient` 为另一个服务给出的那个，只有 `of(caller)`，因为对端总是代调用方读取，从不受信。受信的快照查询按 ref 读取状态（`state(ref)`），因为没有租户限定它们；调用方的查询还可以按聚合 ID 读取。
+- 在进程内，受信代码通过 `NodeQueryApi.trusted()` 读取每个租户，这是它所在节点的读取 API：作业、投影的重建、服务自己的路由。调用方的读取通过 `QueryApi.of(caller)`（在调用方自己的租户与作用域内）或 `QueryApi.of(caller, target)`（指名另一个作用域，在进程内由读取侧的作用域规则准入，通过 HTTP 时在用户模式下以 `Wow-Scope` 发送、在服务模式下写在 `Wow-Call` 的根中）；客户端的 `QueryApi`，即 `WowClient` 为另一个服务给出的那个，只有 `of`，因为对端总是代调用方读取，从不受信。受信的快照查询按 ref 读取状态（`state(ref)`），因为没有租户限定它们；调用方的查询还可以按聚合 ID 读取。
 
 ## 字段路径 {#field-paths}
 

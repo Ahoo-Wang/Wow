@@ -163,6 +163,7 @@ public final class me/ahoo/wow/client/java/JavaQueries : me/ahoo/wow/client/java
 public class me/ahoo/wow/client/java/JavaQueryApi {
 	public static final field Companion Lme/ahoo/wow/client/java/JavaQueryApi$Companion;
 	public final fun of (Lme/ahoo/wow/api/caller/Caller;)Lme/ahoo/wow/client/java/JavaQueries;
+	public final fun of (Lme/ahoo/wow/api/caller/Caller;Lme/ahoo/wow/api/caller/TargetScope;)Lme/ahoo/wow/client/java/JavaQueries;
 	public static final fun of (Lme/ahoo/wow/api/read/NodeQueryApi;)Lme/ahoo/wow/client/java/JavaNodeQueryApi;
 	public static final fun of (Lme/ahoo/wow/api/read/QueryApi;)Lme/ahoo/wow/client/java/JavaQueryApi;
 }

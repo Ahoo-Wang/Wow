@@ -18,6 +18,7 @@ import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.annotation.ExperimentalWowApi
 import me.ahoo.wow.api.caller.Caller
+import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.CountQuery
 import me.ahoo.wow.api.query.CountResult
@@ -60,6 +61,9 @@ import java.util.stream.Stream
 open class JavaQueryApi internal constructor(private val delegate: QueryApi) {
     /** The queries [caller] may run ([QueryApi.of]). */
     fun of(caller: Caller): JavaQueries = JavaQueries(delegate.of(caller))
+
+    /** The queries [caller] may run in the [target] scope ([QueryApi.of]). */
+    fun of(caller: Caller, target: TargetScope): JavaQueries = JavaQueries(delegate.of(caller, target))
 
     companion object {
         /** The Java facade of [api]. */

@@ -119,6 +119,13 @@ class InProcessQueryApi @InternalWowApi constructor(
     override fun of(caller: Caller): Queries = Scoped(QueryCaller(caller, QueryEntry.IN_PROCESS))
 
     /**
+     * The queries of [caller] naming a [target] scope in process: admitted through [QueryEngine.targets] on
+     * [QueryEntry.IN_PROCESS] for each model it reads, after checking [QueryTargets.checkSubject], so the read side's
+     * scope rules (caller reach, reserved targets, fixed tenants) hold in process as on the HTTP read routes.
+     */
+    override fun of(caller: Caller, target: TargetScope): Queries = Targeted(caller, target)
+
+    /**
      * The queries of [caller] admitted in [target] as [acting]: read as [acting], its in-process caller carrying
      * [target], which the engine holds each read of a type to ([QueryTargets.recheck]), so a type whose tenant is fixed
      * refuses a target naming another. This node reads no peer, so [caller] is not read here.
@@ -138,12 +145,12 @@ class InProcessQueryApi @InternalWowApi constructor(
     /** The queries of [caller]; a state read by id reads in the [pinned] tenant when given, else in the caller's. */
     private open inner class Scoped(val caller: QueryCaller, val pinned: String? = null) : Queries {
         override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S> =
-            Snapshots(models.typeOf(stateType), stateType, caller, pinned)
+            Snapshots(models.typeOf(stateType), stateType, { caller }, pinned)
 
         override fun snapshots(type: AggregateType): TenantSnapshotQueries<ObjectNode> =
-            Snapshots(type, ObjectNode::class.java, caller, pinned)
+            Snapshots(type, ObjectNode::class.java, { caller }, pinned)
 
-        override fun events(type: AggregateType): EventQueries = Events(type, caller)
+        override fun events(type: AggregateType): EventQueries = Events(type) { caller }
 
         @OptIn(ExperimentalWowApi::class)
         override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R> {
@@ -152,7 +159,38 @@ class InProcessQueryApi @InternalWowApi constructor(
             val gateway = engine.datasets[AggregateType(name.context, name.name)]?.takeIf {
                 engine.datasetVisibility.visible(it.dataset, caller)
             } ?: throw Misuse.Argument("No dataset $name is served.")
-            return Rows(gateway, caller) { decode(it, rowType) }
+            return Rows(gateway, { caller }) { decode(it, rowType) }
+        }
+    }
+
+    /**
+     * The queries of [caller] naming a [target] scope: each model admits [caller] and [target] through
+     * [QueryEngine.targets] on [QueryEntry.IN_PROCESS] after checking [QueryTargets.checkSubject].
+     */
+    private inner class Targeted(private val caller: Caller, private val target: TargetScope) : Queries {
+        override fun <S : Any> snapshots(stateType: Class<S>): TenantSnapshotQueries<S> {
+            val type = models.typeOf(stateType)
+            return Snapshots(type, stateType, { admit(type) }, null)
+        }
+
+        override fun snapshots(type: AggregateType): TenantSnapshotQueries<ObjectNode> =
+            Snapshots(type, ObjectNode::class.java, { admit(type) }, null)
+
+        override fun events(type: AggregateType): EventQueries = Events(type) { admit(type) }
+
+        @OptIn(ExperimentalWowApi::class)
+        override fun <R : Any> datasets(name: DatasetName, rowType: Class<R>): RowQueries<R> {
+            val type = AggregateType(name.context, name.name)
+            val admitted = admit(type)
+            val gateway = engine.datasets[type]?.takeIf {
+                engine.datasetVisibility.visible(it.dataset, admitted)
+            } ?: throw Misuse.Argument("No dataset $name is served.")
+            return Rows(gateway, { admitted }) { decode(it, rowType) }
+        }
+
+        private fun admit(type: AggregateType): QueryCaller = mapped {
+            QueryTargets.checkSubject(QueryCaller.of(caller))
+            engine.targets.of(type, caller, target, entry = QueryEntry.IN_PROCESS)
         }
     }
 
@@ -188,26 +226,28 @@ class InProcessQueryApi @InternalWowApi constructor(
             if (caller.revealsDisplay) this else TenantScoped(tenantId, revealsDisplay = true)
     }
 
-    /** The queries of [gateway] for [caller], each record read by [row]; refused by [check] first when typed. */
+    /** The queries of [gateway] for [callerOf], each record read by [row]; refused by [check] first when typed. */
     private open inner class Rows<R : Any>(
         val gateway: QueryGateway,
-        val caller: QueryCaller,
+        val callerOf: () -> QueryCaller,
         private val check: (Any) -> Unit = {},
         private val row: (ObjectNode) -> R,
     ) : RowQueries<R> {
         override suspend fun single(query: SingleQuery): R? {
             check(query)
-            return mapped { gateway.single(query, caller) }?.let(row)
+            return mapped { gateway.single(query, callerOf()) }?.let(row)
         }
 
         override fun list(query: ListQuery): Flow<R> = flow {
             check(query)
+            val caller = callerOf()
             val default = gateway.entryPolicy.budget(caller.entry)?.listDefault(defaultListSize)
             emitAll(gateway.list(query.withDefaultLimit(default), caller).mapped().map(row))
         }
 
         override fun stream(query: ListQuery, after: String?): Flow<Positioned<R>> = flow {
             check(query)
+            val caller = callerOf()
             if (mapped { gateway.resumes(query, caller) }) {
                 emitAll(
                     gateway.stream(query, caller, after, chunkSize).mapped()
@@ -223,26 +263,28 @@ class InProcessQueryApi @InternalWowApi constructor(
 
         override suspend fun paged(query: PagedQuery): PagedList<R> {
             check(query)
-            val page = mapped { gateway.paged(query, caller) }
+            val page = mapped { gateway.paged(query, callerOf()) }
             return PagedList(page.total, page.list.map(row), page.exact)
         }
 
         override suspend fun cursor(query: CursorQuery): CursorPage<R> {
             check(query)
-            val page = mapped { gateway.cursor(query.withCursorDefault(), caller) }
+            val caller = callerOf()
+            val page = mapped { gateway.cursor(query.withCursorDefault(caller), caller) }
             return CursorPage(page.list.map(row), page.nextCursor)
         }
 
-        override suspend fun count(query: CountQuery): CountResult = mapped { gateway.count(query, caller) }
+        override suspend fun count(query: CountQuery): CountResult = mapped { gateway.count(query, callerOf()) }
 
-        override fun <G : Any> aggregate(query: AggregationQuery, groupType: Class<G>): Flow<G> =
-            gateway.aggregate(query, caller).mapped().map { decode(it, groupType) }
+        override fun <G : Any> aggregate(query: AggregationQuery, groupType: Class<G>): Flow<G> = flow {
+            emitAll(gateway.aggregate(query, callerOf()).mapped().map { decode(it, groupType) })
+        }
 
         /**
          * This cursor query with a page of the default list size, at most the budget's page size, when it names none
          * (`null`), as the public port runs it; [defaultListSize] itself without a budget.
          */
-        private fun CursorQuery.withCursorDefault(): CursorQuery {
+        private fun CursorQuery.withCursorDefault(caller: QueryCaller): CursorQuery {
             val budget = gateway.entryPolicy.budget(caller.entry)
             val default = if (budget == null) {
                 defaultListSize.takeIf { it > 0 }
@@ -256,21 +298,26 @@ class InProcessQueryApi @InternalWowApi constructor(
     private inner class Snapshots<S : Any>(
         override val type: AggregateType,
         private val stateType: Class<S>,
-        caller: QueryCaller,
+        callerOf: () -> QueryCaller,
         private val tenantId: String?,
-    ) : Rows<Snapshot<S>>(snapshotGateway(type), caller, ::wholeRecords, { it.toSnapshot(type, stateType) }),
+    ) : Rows<Snapshot<S>>(snapshotGateway(type), callerOf, ::wholeRecords, { it.toSnapshot(type, stateType) }),
         TenantSnapshotQueries<S> {
-        override fun <T : Any> dynamic(rowType: Class<T>): RowQueries<T> = Rows(gateway, caller) { decode(it, rowType) }
+        override fun <T : Any> dynamic(
+            rowType: Class<T>
+        ): RowQueries<T> = Rows(gateway, callerOf) { decode(it, rowType) }
 
         override suspend fun state(id: String): Snapshot<S>? {
-            val tenant = checkNotNull(tenantOf()) {
+            val caller = callerOf()
+            val tenant = checkNotNull(tenantOf(caller)) {
                 "Trusted queries name no tenant: read the state of $type by its ref."
             }
-            return state(type.ref(tenant, id))
+            return state(type.ref(tenant, id), caller)
         }
 
-        override suspend fun state(ref: AggregateRef): Snapshot<S>? = read(ref) { reads ->
-            when (val read = reads.read(caller, { latest.committed(ref) }, { it }) { checkScope(ref, it) }) {
+        override suspend fun state(ref: AggregateRef): Snapshot<S>? = state(ref, callerOf())
+
+        private suspend fun state(ref: AggregateRef, caller: QueryCaller): Snapshot<S>? = read(ref, caller) { reads ->
+            when (val read = reads.read(caller, { latest.committed(ref) }, { it }) { checkScope(ref, it, caller) }) {
                 is ReadFacade.Read.Visible -> read
                 ReadFacade.Read.Missing -> throw StateNotFoundException(ref, Reason.MISSING)
                 ReadFacade.Read.Hidden -> throw StateNotFoundException(ref, Reason.HIDDEN)
@@ -278,10 +325,11 @@ class InProcessQueryApi @InternalWowApi constructor(
         }
 
         override suspend fun state(id: String, minVersion: Int): Snapshot<S>? {
-            val tenant = checkNotNull(tenantOf()) {
+            val caller = callerOf()
+            val tenant = checkNotNull(tenantOf(caller)) {
                 "Trusted queries name no tenant: read the state of $type by its ref."
             }
-            return state(type.ref(tenant, id), minVersion)
+            return state(type.ref(tenant, id), minVersion, caller)
         }
 
         /**
@@ -289,9 +337,15 @@ class InProcessQueryApi @InternalWowApi constructor(
          * state the caller may see answers that it is below [minVersion]; a hidden one, and one with no commit, are not
          * found, as they are without a minimum version.
          */
-        override suspend fun state(ref: AggregateRef, minVersion: Int): Snapshot<S>? {
+        override suspend fun state(ref: AggregateRef, minVersion: Int): Snapshot<S>? =
+            state(ref, minVersion, callerOf())
+
+        private suspend fun state(ref: AggregateRef, minVersion: Int, caller: QueryCaller): Snapshot<S>? {
             requireUse(minVersion >= 1) { "A committed state has a version from 1." }
-            return read(ref) { reads -> reads.reached(caller, ref, minVersion, latest) { checkScope(ref, it) } }
+            return read(
+                ref,
+                caller
+            ) { reads -> reads.reached(caller, ref, minVersion, latest) { checkScope(ref, it, caller) } }
         }
 
         /**
@@ -300,6 +354,7 @@ class InProcessQueryApi @InternalWowApi constructor(
          */
         private suspend fun read(
             ref: AggregateRef,
+            caller: QueryCaller,
             admit: suspend (ReadFacade) -> ReadFacade.Read.Visible<Snapshot<JsonNode>>,
         ): Snapshot<S>? {
             requireUse(ref.type == type) { "$ref is not an aggregate of $type." }
@@ -311,7 +366,7 @@ class InProcessQueryApi @InternalWowApi constructor(
                     reads.observed(type, StateRead.LATEST, caller) {
                         // A ref outside the caller's tenant needs no state: fail before loading, catching up or
                         // waiting (#7647), after observed has checked the caller's target and ReadAuthorizer.
-                        val tenant = tenantOf()
+                        val tenant = tenantOf(caller)
                         if (tenant != null && tenant != ref.tenantId) {
                             throw StateNotFoundException(ref, Reason.OUT_OF_SCOPE)
                         }
@@ -340,13 +395,13 @@ class InProcessQueryApi @InternalWowApi constructor(
 
         private fun stateOf(state: JsonNode): S = decode(state, stateType)
 
-        private fun tenantOf(): String? = tenantId ?: engine.tenants.queryTenantOf(type, caller)
+        private fun tenantOf(caller: QueryCaller): String? = tenantId ?: engine.tenants.queryTenantOf(type, caller)
 
         /**
          * The read of [ref] as the public port's: in the owner and space its type holds the caller to
          * ([AccessPolicies.scopeOf]), else not found (tenant is checked before any state is read in [read]).
          */
-        private fun checkScope(ref: AggregateRef, state: Snapshot<JsonNode>) {
+        private fun checkScope(ref: AggregateRef, state: Snapshot<JsonNode>, caller: QueryCaller) {
             val scope = caller.caller?.let {
                 engine.access.scopeOf(type, engine.ownerships.ownershipOf(type), it.scope)
             } ?: Scope.NONE
@@ -356,16 +411,18 @@ class InProcessQueryApi @InternalWowApi constructor(
         }
     }
 
-    private inner class Events(override val type: AggregateType, caller: QueryCaller) :
+    private inner class Events(override val type: AggregateType, callerOf: () -> QueryCaller) :
         Rows<EventStream>(
             eventGateway(type),
-            caller,
+            callerOf,
             ::wholeRecords,
             // The events query answers each event as the model reads it now, at its revision: the name decides.
             { record -> record.toEventStream(type) { name, _ -> models.eventTypeOf(type, name) } },
         ),
         EventQueries {
-        override fun <T : Any> dynamic(rowType: Class<T>): RowQueries<T> = Rows(gateway, caller) { decode(it, rowType) }
+        override fun <T : Any> dynamic(
+            rowType: Class<T>
+        ): RowQueries<T> = Rows(gateway, callerOf) { decode(it, rowType) }
     }
 
     /**

@@ -33,34 +33,16 @@ class ReadOutside(val reason: String, val holder: (ReadCase, ReadColumn) -> Unit
 
 /**
  * A read of the cart by [row]'s caller in [row]'s `Wow-Scope`, on a node of [row]'s tenant policy, with the answer the
- * read side's rule gives it ([expected]), by hand. A row naming a target is out of contract where a read names none
- * ([NAMES_NO_TARGET]); [also] holds the case's other cells the matrix does not judge.
+ * read side's rule gives it ([expected]), by hand; [outside] holds the case's cells the matrix does not judge.
  */
 class ReadCase(
     val row: EntryCase,
     val expected: ReadAnswer,
-    private val also: Map<ReadColumn, ReadOutside> = emptyMap(),
+    val outside: Map<ReadColumn, ReadOutside> = emptyMap(),
 ) : MatrixKey {
     override val key: String get() = row.key
 
-    val outside: Map<ReadColumn, ReadOutside>
-        get() = row.scope?.let { ReadColumn.WITHOUT_TARGET.associateWith { NAMES_NO_TARGET } }.orEmpty() + also
-
     override fun toString(): String = key
-}
-
-/**
- * A read names no target through `QueryApi.of(caller)` in process, where a command request has `targetScope` and the
- * read routes take `Wow-Scope`: such an entry reads as its caller, in the tenant its policy gives the caller and in the
- * caller's own scope, whatever the row names.
- */
-private val NAMES_NO_TARGET = ReadOutside(
-    "a read names no target through QueryApi.of(caller) in process: it reads as its caller, in its own scope",
-) { case, column ->
-    val sender = case.row.sender
-    readOf(case, column).assert().isEqualTo(
-        Allowed(case.row.fixedTenant ?: sender.tenantId, sender.scope.ownerId, sender.scope.spaceId),
-    )
 }
 
 /** The public port's refusal of a service identity a resolver gives, which its read entries still answer. */
@@ -113,7 +95,7 @@ object ReadRows {
         ReadCase(
             TargetRows.ELSEWHERE_WITHOUT_REACH,
             CANNOT_READ_THERE,
-            also = mapOf(ReadColumn.SERVICE_ROUTE_QUERIES to ROUTE_CALL_ACTS_THERE),
+            outside = mapOf(ReadColumn.SERVICE_ROUTE_QUERIES to ROUTE_CALL_ACTS_THERE),
         ),
     )
 
@@ -179,7 +161,7 @@ object ReadRows {
         ReadCase(
             IdentityRows.SERVICE_IDENTITY,
             Allowed("acme", null, null),
-            also = ReadColumn.PUBLIC.associateWith { PUBLIC_PORT_TAKES_NO_SERVICE },
+            outside = ReadColumn.PUBLIC.associateWith { PUBLIC_PORT_TAKES_NO_SERVICE },
         ),
     )
 
