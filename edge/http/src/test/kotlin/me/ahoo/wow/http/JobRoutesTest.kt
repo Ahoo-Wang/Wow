@@ -397,4 +397,31 @@ class JobRoutesTest {
         internalEnabled.status.assert().withFailMessage { internalEnabled.body.toString() }.isEqualTo(200)
         internalEnabled.body!!["ref"]["id"].asString().assert().isEqualTo("sweep")
     }
+
+    @Test
+    fun `a streamed sharded job command that fails after acceptance emits a failed result and ends the stream`() {
+        val sweep = ScheduleJob("sweep", ScheduleRule.Cron("0 */5 * * * *"), JobScope.SHARDED)
+        val sharded = HttpNode(jobs = listOf(sweep), authorizer = operatorsOnly, partitions = 2)
+        sharded.unavailable = true
+        val sseBody = sharded.client.post().uri("/shop/schedule/sweep/wow.schedule.enable-job")
+            .header("X-User", OPERATOR)
+            .header("X-Tenant", Caller.DEFAULT_TENANT)
+            .header("X-Tenant-Level", "true")
+            .header("Content-Type", "application/json")
+            .accept(MediaType.TEXT_EVENT_STREAM)
+            .bodyValue("""{"job":"sweep"}""")
+            .exchange()
+            .expectStatus().isOk
+            .expectBody(String::class.java)
+            .returnResult()
+            .responseBody!!
+        sseBody.assert()
+            .contains("event:accepted")
+            .contains("event:committed")
+            .contains("\"status\":\"failed\"")
+            .contains("\"code\":\"${FrameworkCodes.STORAGE_UNAVAILABLE}\"")
+            .contains("\"id\":\"sweep\"")
+            .contains("event:end")
+            .doesNotContain("sweep~")
+    }
 }

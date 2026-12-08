@@ -13,6 +13,12 @@
 
 package me.ahoo.wow.runtime.admission
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import me.ahoo.wow.api.aggregate.AggregateRef
 import me.ahoo.wow.api.annotation.InternalWowApi
 import me.ahoo.wow.api.caller.Caller
@@ -21,13 +27,25 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.ErrorInfo
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.FunctionInfo
+import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.schedule.EnableJob
 import me.ahoo.wow.api.schedule.JobScope
 import me.ahoo.wow.api.schedule.RescheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJob
 import me.ahoo.wow.kernel.schedule.ScheduleJobModel
+import me.ahoo.wow.runtime.health.NodeFatals
+import me.ahoo.wow.runtime.wait.ResultCodes
+import me.ahoo.wow.runtime.wait.StreamedWait
+import me.ahoo.wow.runtime.wait.WaitCoordinator
+import me.ahoo.wow.runtime.wait.admissionRejected
+import me.ahoo.wow.runtime.wait.commandFunction
 import me.ahoo.wow.runtime.wait.correlationId
+import me.ahoo.wow.runtime.wait.failedAfterAcceptance
+import me.ahoo.wow.runtime.wait.reachedResult
+import me.ahoo.wow.spi.observation.ObservedEvent
+import me.ahoo.wow.spi.observation.Observer
 import java.security.MessageDigest
+import java.time.Clock
 import java.util.HexFormat
 
 /**
@@ -45,6 +63,8 @@ class ShardedJobs private constructor(
 
     @InternalWowApi
     companion object {
+        private val logger = KotlinLogging.logger {}
+
         /** No sharded jobs; every job command addresses a single instance. */
         @JvmField
         val NONE: ShardedJobs = ShardedJobs(emptyMap())
@@ -169,6 +189,64 @@ class ShardedJobs private constructor(
                 duplicate = failed.duplicate,
                 signalTime = now,
             )
+        }
+
+        /**
+         * Dispatches [admission], a sharded job command addressed by the job's name, to all its per-partition shard
+         * instances through [execute] and emits the aggregated result back on the job's ref. For a streamed wait
+         * ([streaming]), any non-fatal failure after acceptance becomes a FAILED result on the job's ref (#6817).
+         */
+        @Suppress("LongParameterList", "TooGenericExceptionCaught")
+        internal suspend fun dispatch(
+            coordinator: WaitCoordinator,
+            admission: Admission.Admitted,
+            accepted: CommandResult?,
+            streaming: Boolean,
+            observer: Observer,
+            clock: Clock,
+            execute: suspend (Command<*>) -> CommandResult,
+            emit: suspend (CommandResult) -> Unit,
+        ) {
+            val parent = admission.command
+            val function = commandFunction(admission.model, parent)
+            if (accepted != null) {
+                emit(accepted)
+                return
+            }
+            if (admission.call != null) {
+                emit(aggregate(parent, function, runShards(admission.shards, execute), clock.millis()))
+                return
+            }
+            coordinator.validatePlan(parent)?.let { reason ->
+                observer.observed(ObservedEvent.Refused(parent.ref.type, ResultCodes.WAIT_INVALID))
+                emit(admissionRejected(parent, function, ResultCodes.WAIT_INVALID, reason, clock.millis()))
+                return
+            }
+            if (streaming) {
+                currentCoroutineContext()[StreamedWait]?.accepted?.invoke()
+                emit(reachedResult(parent, function, Hop.accepted(parent.ref.type.context), clock.millis()))
+                val result = try {
+                    aggregate(parent, function, runShards(admission.shards, execute), clock.millis())
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Throwable) {
+                    if (NodeFatals.isFatal(failure)) throw failure
+                    logger.warn(failure) {
+                        "Sharded job command ${parent.id} on ${parent.ref} failed after it was accepted."
+                    }
+                    failedAfterAcceptance(parent, function, failure, clock.millis())
+                }
+                emit(result)
+                return
+            }
+            emit(aggregate(parent, function, runShards(admission.shards, execute), clock.millis()))
+        }
+
+        private suspend fun runShards(
+            shards: List<Command<*>>,
+            execute: suspend (Command<*>) -> CommandResult,
+        ): List<CommandResult> = coroutineScope {
+            shards.map { shard -> async { execute(shard) } }.awaitAll()
         }
 
         private fun sanitizeError(error: ErrorInfo, shard: AggregateRef, job: AggregateRef): ErrorInfo {

@@ -17,11 +17,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -40,7 +36,6 @@ import me.ahoo.wow.api.caller.TargetScope
 import me.ahoo.wow.api.decide.Command
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
-import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.schedule.ScheduleJobs
 import me.ahoo.wow.kernel.AggregateIds
@@ -59,13 +54,9 @@ import me.ahoo.wow.runtime.admission.AdmissionIdentity.headersOf
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.identityConflict
 import me.ahoo.wow.runtime.admission.AdmissionIdentity.ownId
 import me.ahoo.wow.runtime.cluster.ClusterCodec
-import me.ahoo.wow.runtime.wait.ResultCodes
-import me.ahoo.wow.runtime.wait.StreamedWait
 import me.ahoo.wow.runtime.wait.WaitCoordinator
-import me.ahoo.wow.runtime.wait.admissionRejected
 import me.ahoo.wow.runtime.wait.commandFunction
 import me.ahoo.wow.runtime.wait.isAcceptedOnly
-import me.ahoo.wow.runtime.wait.reachedResult
 import me.ahoo.wow.spi.StorageUnavailableException
 import me.ahoo.wow.spi.id.IdGenerators
 import me.ahoo.wow.spi.observation.ObservedEvent
@@ -294,7 +285,10 @@ class CommandGateway @InternalWowApi constructor(
                     emit(if (from == null) it else it.copyWith(transformedFrom = from))
                 }
                 if (admission.shards.isNotEmpty()) {
-                    dispatchShards(coordinator, admission, accepted, streaming, trace, tagged)
+                    val run: suspend (Command<*>) -> CommandResult = { shard ->
+                        traced(trace) { executeAdmitted(coordinator, admission.model, shard, admission.call) }
+                    }
+                    ShardedJobs.dispatch(coordinator, admission, accepted, streaming, observer, clock, run, tagged)
                     return
                 }
                 val call = admission.call
@@ -345,55 +339,6 @@ class CommandGateway @InternalWowApi constructor(
         coordinator.call(model, command, call.wait)
     } else {
         coordinator.execute(model, command)
-    }
-
-    /**
-     * Dispatches [admission], a sharded job command addressed by the job's name, to all its per-partition shard
-     * instances and emits the aggregated result back on the job's ref.
-     */
-    private suspend fun dispatchShards(
-        coordinator: WaitCoordinator,
-        admission: Admission.Admitted,
-        accepted: CommandResult?,
-        streaming: Boolean,
-        trace: CoroutineContext,
-        emit: suspend (CommandResult) -> Unit,
-    ) {
-        val parent = admission.command
-        val function = commandFunction(admission.model, parent)
-        if (accepted != null) {
-            emit(accepted)
-            return
-        }
-        val call = admission.call
-        if (call != null) {
-            val results = traced(trace) {
-                coroutineScope {
-                    admission.shards.map { shard ->
-                        async { executeAdmitted(coordinator, admission.model, shard, call) }
-                    }.awaitAll()
-                }
-            }
-            emit(ShardedJobs.aggregate(parent, function, results, clock.millis()))
-            return
-        }
-        coordinator.validatePlan(parent)?.let { reason ->
-            observer.observed(ObservedEvent.Refused(parent.ref.type, ResultCodes.WAIT_INVALID))
-            emit(admissionRejected(parent, function, ResultCodes.WAIT_INVALID, reason, clock.millis()))
-            return
-        }
-        if (streaming) {
-            currentCoroutineContext()[StreamedWait]?.accepted?.invoke()
-            emit(reachedResult(parent, function, Hop.accepted(parent.ref.type.context), clock.millis()))
-        }
-        val results = traced(trace) {
-            coroutineScope {
-                admission.shards.map { shard ->
-                    async { executeAdmitted(coordinator, admission.model, shard, null) }
-                }.awaitAll()
-            }
-        }
-        emit(ShardedJobs.aggregate(parent, function, results, clock.millis()))
     }
 
     /**
