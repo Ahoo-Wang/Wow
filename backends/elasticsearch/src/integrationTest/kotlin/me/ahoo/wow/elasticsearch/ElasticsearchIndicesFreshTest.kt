@@ -23,7 +23,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
 /**
- * An index a store creates is its definition whole: its mapping is the definition's, `accessNull` (#7425) among it,
+ * An index a store creates is its definition whole: its mapping is the definition's, `access_null` (#7425) among it,
  * and nothing is added to it at a start after (format 1 adds no property within itself: [ElasticsearchEventIndex.ADDED],
  * [ElasticsearchSnapshotIndex.ADDED]).
  */
@@ -66,7 +66,7 @@ class ElasticsearchIndicesFreshTest {
 
     @ParameterizedTest
     @ValueSource(strings = [ElasticsearchEventIndex.KIND, ElasticsearchSnapshotIndex.KIND])
-    fun `a fresh index maps exactly its definition, accessNull among it, and a start after adds nothing`(
+    fun `a fresh index maps exactly its definition, access_null among it, and a start after adds nothing`(
         kind: String,
     ): Unit = runBlocking {
         val layout = layout(kind)
