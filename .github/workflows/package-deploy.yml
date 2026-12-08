@@ -302,11 +302,15 @@ jobs:
           overwrite: true
 
   # The Maven deploy jobs wait for the npm checks too: a release reaches no
-  # registry before every check of it passed.
+  # registry before every check of it passed. github-deploy's publish step
+  # alone took 569 s with the Gradle cache (10.0.0-rc.1, run 47943982659);
+  # with no cache it also resolves the Gradle home and the plugins first, and
+  # that cold time is unmeasured until the first release run: the timeout is
+  # a bound, as central-deploy's.
   github-deploy:
     needs: [preflight, npm-pack, npm-check]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write

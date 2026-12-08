@@ -149,12 +149,17 @@ jobs:
         if: matrix.console != ''
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
+      # No pnpm store cache: a release's jobs that run unpinned code (npm-check,
+      # or the package job of the ci.yml run admission dispatches on the tag)
+      # can save an entry into the tag's scope, and a restore on a tag falls
+      # back to main's, which ci.yml's runs on main write. The console goes
+      # into the pushed image, beside the registry credentials; its store is
+      # filled from the registry, checked against the lockfile's integrity.
       - name: Set up Node.js
         if: matrix.console != ''
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24.23.0
-          cache: pnpm
 
       # The console the server serves from its distribution's ui/.
       - name: Build the console
@@ -171,10 +176,13 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
+      # No cache, for the same reason: a restored Gradle home or build cache
+      # would run in this build and reach the jars the image is built from.
+      # Read-only only stops this job from saving.
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: true
+          cache-disabled: true
 
       - name: Build Dist
         env:

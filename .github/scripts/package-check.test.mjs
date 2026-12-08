@@ -452,33 +452,40 @@ test('--only runs the static checks or the consumer, never both apart from no --
   );
 });
 
-// The release workflow's jobs, read from its text: each job's lines, its
-// direct needs and its steps.
+/**
+ * A workflow's jobs, read from its text: each job's lines (comments left out),
+ * its direct needs and its steps.
+ */
+function workflowJobs(file) {
+  const text = readFileSync(join(ROOT, '.github/workflows', file), 'utf8');
+  return Object.fromEntries(
+    [
+      ...text
+        .slice(text.indexOf('\njobs:\n'))
+        .matchAll(/^ {2}([\w-]+):\n((?:(?: {4}.*)?\n)+)/gm),
+    ].map(([, name, lines]) => {
+      // Comments are not what a job does.
+      const body = lines.replace(/^ *#.*\n/gm, '');
+      const needs = /^ {4}needs: (?:\[(.*)\]|(\S+))$/m.exec(body);
+      return [
+        name,
+        {
+          body,
+          needs: needs
+            ? (needs[1] ?? needs[2]).split(',').map(need => need.trim())
+            : [],
+          steps: body.split(/^ {6}- /m).slice(1),
+        },
+      ];
+    }),
+  );
+}
+// The release workflow's text and jobs.
 const deploy = readFileSync(
   join(ROOT, '.github/workflows/package-deploy.yml'),
   'utf8',
 );
-const jobs = Object.fromEntries(
-  [
-    ...deploy
-      .slice(deploy.indexOf('\njobs:\n'))
-      .matchAll(/^ {2}([\w-]+):\n((?:(?: {4}.*)?\n)+)/gm),
-  ].map(([, name, text]) => {
-    // Comments are not what a job does.
-    const body = text.replace(/^ *#.*\n/gm, '');
-    const needs = /^ {4}needs: (?:\[(.*)\]|(\S+))$/m.exec(body);
-    return [
-      name,
-      {
-        body,
-        needs: needs
-          ? (needs[1] ?? needs[2]).split(',').map(need => need.trim())
-          : [],
-        steps: body.split(/^ {6}- /m).slice(1),
-      },
-    ];
-  }),
-);
+const jobs = workflowJobs('package-deploy.yml');
 /** Every job `name` waits for, directly or through another. */
 function upstream(name, seen = new Set()) {
   for (const need of jobs[name].needs)
@@ -496,13 +503,18 @@ const holders = Object.keys(jobs).filter(name =>
   /secrets\.|id-token: write/.test(jobs[name].body),
 );
 /**
- * The jobs whose token can change something: the holders, and every job
- * granted any `write` permission or the inherited secrets (admission,
- * release-notes, and the callers of image-deploy.yml and chart-deploy.yml).
+ * Whether a job's token can change something: it holds a secret or the
+ * inherited secrets, or is granted any `write` permission (`id-token`
+ * included).
  */
-const writers = Object.keys(jobs).filter(name =>
-  /secrets[.:]|^ {6}[\w-]+: write$/m.test(jobs[name].body),
-);
+const canWrite = body => /secrets[.:]|^ {6}[\w-]+: write$/m.test(body);
+/**
+ * The writers of a workflow's jobs (in the release workflow: the holders,
+ * admission, release-notes, and the callers of image-deploy.yml and
+ * chart-deploy.yml).
+ */
+const writersOf = workflow =>
+  Object.keys(workflow).filter(name => canWrite(workflow[name].body));
 /** The commands of a job's `run:` steps, one per line. */
 function commands(body) {
   return [
@@ -561,33 +573,62 @@ test("a job that holds a secret or an OIDC identity runs no npm tooling but npm-
   assert.match(jobs['npm-deploy'].body, /^ {6}NPM_VERSION: \d+\.\d+\.\d+$/m);
 });
 
-test('the jobs that hold a secret or can write, and the job that packs, restore no cache', () => {
-  // Any job of the release that runs unpinned code can write an entry into
-  // the tag's cache scope with the run's own token; a restored Gradle home,
-  // build cache or pnpm store would then run beside a secret, or reach what
-  // is packed.
-  assert.deepEqual(writers.sort(), [
-    'admission',
-    'central-deploy',
-    'chart',
-    'github-deploy',
-    'images',
-    'npm-deploy',
-    'preflight',
-    'release-notes',
-  ]);
-  for (const name of [...writers, 'npm-pack']) {
-    const { body, steps } = jobs[name];
-    assert.doesNotMatch(body, /actions\/cache@/, name);
-    for (const step of steps) {
-      if (/actions\/setup-node@/.test(step))
-        assert.doesNotMatch(step, /^ {10}cache:/m, `${name}: setup-node`);
-      if (/setup-gradle@/.test(step))
-        assert.match(
-          step,
-          /^ {10}cache-disabled: true$/m,
-          `${name}: setup-gradle`,
-        );
+/** The workflows a release runs: package-deploy.yml and the two it calls. */
+const RELEASE_WORKFLOWS = [
+  'package-deploy.yml',
+  'image-deploy.yml',
+  'chart-deploy.yml',
+];
+
+test('the jobs of a release that hold a secret or can write, and the job that packs, restore no cache', () => {
+  // Any job of the release that runs unpinned code (npm-check, or the
+  // package job of the ci.yml run admission dispatches on the tag) can save
+  // an entry into the tag's cache scope with the run's own token, and a
+  // restore on a tag falls back to the default branch's scope, which
+  // ci.yml's runs on main write, their package job included: read-only was
+  // never enough. A restored Gradle home, build cache or pnpm store would run
+  // beside a credential, or reach what is packed or pushed.
+  const writers = Object.fromEntries(
+    RELEASE_WORKFLOWS.map(file => [file, writersOf(workflowJobs(file))]),
+  );
+  assert.deepEqual(writers, {
+    'package-deploy.yml': [
+      'admission',
+      'preflight',
+      'github-deploy',
+      'central-deploy',
+      'npm-deploy',
+      'images',
+      'chart',
+      'release-notes',
+    ],
+    'image-deploy.yml': ['image-deploy'],
+    'chart-deploy.yml': ['chart-deploy'],
+  });
+  for (const file of RELEASE_WORKFLOWS) {
+    const workflow = workflowJobs(file);
+    const names = [
+      ...writers[file],
+      ...(file === 'package-deploy.yml' ? ['npm-pack'] : []),
+    ];
+    for (const name of names) {
+      const { body, steps } = workflow[name];
+      const where = `${file}: ${name}`;
+      assert.doesNotMatch(body, /actions\/cache(?:\/restore)?@/, where);
+      // The docker layer cache is the same cache service.
+      assert.doesNotMatch(body, /type=gha|cache-from/, where);
+      for (const step of steps) {
+        if (/actions\/setup-node@/.test(step))
+          assert.doesNotMatch(step, /^ {10}cache:/m, `${where}: setup-node`);
+        if (
+          /gradle\/actions\/(?:setup-gradle|dependency-submission)@/.test(step)
+        )
+          assert.match(
+            step,
+            /^ {10}cache-disabled: true$/m,
+            `${where}: setup-gradle`,
+          );
+      }
     }
   }
 });
