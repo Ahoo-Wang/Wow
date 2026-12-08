@@ -284,24 +284,20 @@ object ManifestTools {
         "goes through a command topic."
 
     /**
-     * The peer contracts on [classpath], as the merge reads them ([ManifestJson.contract]); what one leaves out of a
-     * newer Wow's was told when the Manifest was merged, and is not told again.
-     */
-    private fun peerContracts(classpath: List<File>): List<Manifest> =
-        classpath.mapNotNull { entry -> ManifestJson.contract(entry) {}?.manifest }
-
-    /**
      * The Manifest gate of the service [owner] (`project ':x'`, as a failure names it): compares the service's
      * [current] Manifest with its committed [baseline] ([ManifestCompatibility], [Baseline]) and writes the classified
-     * changes to [report]. Fails when there is no baseline; when a change breaks the contract within the baseline's
-     * compatibility line (the service's major version is the line's, and no pre-release keeps it open,
-     * [Baseline.allowsBreaking]), listing each; and when the baseline is not the Manifest this build produces, its
-     * version aside, or not of the service's major: every change is recorded, so the baseline's diff in review shows
-     * what the clients will see. Each failure names [UPDATE_BASELINE_TASK]. Returns the number of additive changes.
+     * changes to [report]. Fails when there is no baseline; when a change leaves the service's own stored history
+     * unreadable ([ChangeKind.UNREADABLE]), on every line and version, since no version reads it again (#8431); when a
+     * change breaks the contract within the baseline's compatibility line (the service's major version is the line's,
+     * and no pre-release keeps it open, [Baseline.allowsBreaking]), listing each; and when the baseline is not the
+     * Manifest this build produces, its version aside, or not of the service's major: every change is recorded, so the
+     * baseline's diff in review shows what the clients will see. Each failure names `updateWowManifestBaseline`: an
+     * unreadable change's names first what keeps the history readable, then [DISCARD_HISTORY] for a service that gives
+     * that history up. Returns the number of additive changes.
      *
-     * [classpath] is the class path the Manifest was merged from: its peer contracts name the commands the
-     * subscriptions refer to ([peerContracts]), so that a peer's rename that keeps the old name as an alias, which a
-     * baseline could not be recorded over within its line, is no change.
+     * [classpath] is the class path the Manifest was merged from: its peer contracts, as the merge reads them, name the
+     * commands the subscriptions refer to, so that a peer's rename that keeps the old name as an alias, which a
+     * baseline could not be recorded over within its line, is no change. [BaselineGate] runs it.
      */
     @JvmStatic
     fun checkCompatibility(
@@ -310,56 +306,19 @@ object ManifestTools {
         report: File,
         owner: String,
         classpath: List<File> = emptyList(),
-    ): Int {
-        report.parentFile.mkdirs()
-        val update = "$UPDATE_BASELINE_TASK of $owner"
-        check(baseline.isFile) {
-            "$owner has no Manifest baseline (${baseline.name}): run $update to record the Manifest this build " +
-                "produces, review it and commit it."
-        }
-        val recorded = try {
-            Baseline.read(baseline)
-        } catch (unreadable: UnreadableBaselineException) {
-            throw IllegalStateException(
-                "$owner has an unreadable Manifest baseline (${baseline.name}): ${unreadable.reason}. " +
-                    "Expected a valid Manifest baseline JSON object; fix or delete ${baseline.name} and run $update, " +
-                    "or run $update with -P$ALLOW_BREAKING to record anew over it.",
-                unreadable,
-            )
-        }
-        val manifest = ManifestJson.read(current)
-        val version = manifest.service?.version
-        val built = Baseline.of(manifest, Baseline.majorOf(version) ?: recorded.line)
-        val result = ManifestCompatibility.compare(
-            recorded.manifest,
-            built.manifest,
-            peerContracts(classpath),
-            baseline.name,
-            current.name,
-        )
-        val allowed = Baseline.allowsBreaking(recorded.line, version)
-        report.writeText(result.render() + lineOf(recorded.line, version, allowed))
-        check(!result.failed || allowed) {
-            breaks("The Manifest of $owner has", result.breaking, recorded.line, version) +
-                "Keep the contract (keep the field optional, keep a renamed command's old name as an alias and an " +
-                "event's name, add a new event beside the old one); a break needs the service's next major version, " +
-                "then run $update."
-        }
-        check(recorded == built) {
-            "The Manifest baseline of $owner does not record the Manifest this build produces " +
-                "(${result.additive.size} additive change(s), ${result.breaking.size} breaking one(s) a new major or an " +
-                "open pre-release allows; recorded on the line ${recorded.line ?: "(none)"}, built on " +
-                "${built.line ?: "(none)"}; see ${report.name}): run $update, review the diff and commit it."
-        }
-        return result.additive.size
-    }
+    ): Int =
+        BaselineGate.gate(baseline, current, report, owner, classpath)
 
     /**
      * Records the service's [manifest] as its [baseline], what [checkCompatibility] compares with: the Manifest without
      * its service's version, on the compatibility line of its major. Refuses to record a breaking change against the
      * existing baseline within its line ([Baseline.allowsBreaking]) unless [allowBreaking]
-     * (`-Pwow.manifest.allowBreaking`), which [report] then records with the changes. [classpath] is the class path
-     * the Manifest was merged from, read as [checkCompatibility] reads it.
+     * (`-Pwow.manifest.allowBreaking`), which [report] then records with the changes. Refuses to record a change that
+     * leaves the service's own stored history unreadable ([ChangeKind.UNREADABLE]), on any version, unless
+     * [discardHistory] (`-Pwow.manifest.discardHistory`), the person's word that that history is given up (#8431):
+     * each one it records is told to [warn], by its path, and to [report]. Neither flag stands for the other.
+     * [classpath] is the class path the Manifest was merged from, read as [checkCompatibility] reads it. [BaselineGate]
+     * runs it.
      */
     @JvmStatic
     fun recordBaseline(
@@ -369,93 +328,19 @@ object ManifestTools {
         report: File,
         owner: String,
         classpath: List<File> = emptyList(),
-    ) {
-        report.parentFile.mkdirs()
-        val current = ManifestJson.read(manifest)
-        val version = current.service?.version
-        val (existing, unreadableReason) = readExistingBaseline(baseline, allowBreaking, owner)
-        val recorded = Baseline.of(current, Baseline.majorOf(version) ?: existing?.line)
-        val peers = peerContracts(classpath)
-        val (result, malformedReason) = compareForRecord(existing, recorded, peers, baseline, manifest, allowBreaking)
-        val replacedUnreadable = unreadableReason ?: malformedReason
-        val within = result?.breaking.orEmpty().takeUnless { Baseline.allowsBreaking(existing?.line, version) }
-        check(within.isNullOrEmpty() || allowBreaking) {
-            breaks("$owner refuses to record", within.orEmpty(), existing?.line, version) +
-                "Keep the contract, raise the service's major version, or, for a pre-release, record it with " +
-                "-P$ALLOW_BREAKING."
-        }
-        recorded.write(baseline)
-        report.writeText(
-            "Recorded on the compatibility line ${recorded.line ?: "(none)"} (version ${version ?: "(none)"})\n" +
-                result?.render().orEmpty() +
-                replacedUnreadable?.let {
-                    "With -P$ALLOW_BREAKING: replaced unreadable baseline ${baseline.name} ($it)\n"
-                }.orEmpty() +
-                within.orEmpty().takeIf { it.isNotEmpty() }
-                    ?.let { "With -P$ALLOW_BREAKING: recorded ${it.size} breaking change(s) within the line\n" }
-                    .orEmpty(),
-        )
-    }
-
-    private fun readExistingBaseline(
-        baseline: File,
-        allowBreaking: Boolean,
-        owner: String,
-    ): Pair<Baseline?, String?> {
-        if (!baseline.isFile) return null to null
-        return try {
-            Baseline.read(baseline) to null
-        } catch (unreadable: UnreadableBaselineException) {
-            if (!allowBreaking) {
-                throw IllegalStateException(
-                    "$owner cannot read its Manifest baseline (${baseline.name}): ${unreadable.reason}. " +
-                        "Expected a valid Manifest baseline JSON object; fix or delete ${baseline.name}, or run " +
-                        "with -P$ALLOW_BREAKING to record anew over it.",
-                    unreadable,
-                )
-            }
-            null to unreadable.reason
-        }
-    }
-
-    private fun compareForRecord(
-        existing: Baseline?,
-        recorded: Baseline,
-        peers: List<Manifest>,
-        baseline: File,
-        manifest: File,
-        allowBreaking: Boolean,
-    ): Pair<CompatibilityReport?, String?> {
-        if (existing == null) return null to null
-        return try {
-            ManifestCompatibility.compare(existing.manifest, recorded.manifest, peers, baseline.name, manifest.name) to
-                null
-        } catch (malformed: MalformedSchemaException) {
-            if (malformed.source != baseline.name) throw malformed
-            if (!allowBreaking) {
-                throw IllegalStateException(
-                    "${malformed.message} Fix or delete ${baseline.name}, or run with -P$ALLOW_BREAKING to " +
-                        "record anew over it.",
-                    malformed,
-                )
-            }
-            null to malformed.message
-        }
-    }
-
-    /** The failure's lines of the [breaking] changes within the compatibility [line] of a service at [version]. */
-    private fun breaks(lead: String, breaking: List<ManifestChange>, line: Int?, version: String?): String =
-        "$lead ${breaking.size} breaking change(s) within its compatibility line ${line ?: "(none)"} " +
-            "(version ${version ?: "(none)"}):\n" + breaking.joinToString("") { "  - ${it.path}: ${it.description}\n" }
-
-    /** The report's line of the compatibility [line] of a service at [version], and whether it [allowed] a break. */
-    private fun lineOf(line: Int?, version: String?, allowed: Boolean): String =
-        "Compatibility line ${line ?: "(none)"}, version ${version ?: "(none)"}: " +
-            (if (allowed) "breaking changes allowed (a later major, or an open pre-release)" else "breaking changes fail") +
-            "\n"
+        discardHistory: Boolean = false,
+        warn: Consumer<String> = Consumer {},
+    ) =
+        BaselineGate.record(manifest, baseline, allowBreaking, report, owner, classpath, discardHistory, warn)
 
     /** The Gradle property that lets [recordBaseline] record a break within its line, on any version. */
     const val ALLOW_BREAKING = "wow.manifest.allowBreaking"
+
+    /**
+     * The Gradle property that lets [recordBaseline] record a change that leaves the service's own stored history
+     * unreadable: the person's word that that history is given up: no store holds it, or the service no longer reads it (#8431).
+     */
+    const val DISCARD_HISTORY = "wow.manifest.discardHistory"
 
     /**
      * Writes the peer contract of the domain module [module]'s completed [fragments] into [output]
@@ -612,8 +497,6 @@ object ManifestTools {
 
     /** The class of `wow-query-api` whose constants the generated query fields are. */
     private const val QUERY_FIELD = "me.ahoo.wow.api.query.QueryField"
-
-    private const val UPDATE_BASELINE_TASK = "updateWowManifestBaseline"
 
     /** The plugin id of an api module, which a domain module's contract pairs with. */
     private const val API_PLUGIN = "me.ahoo.wow.api"

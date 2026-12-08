@@ -100,10 +100,13 @@ class EarlierBaselineTest {
                 // A Java reference, now nullable: more an input takes, more an output's readers meet.
                 "ADDITIVE $command.owner: type widened from [string] to [null, string]",
                 "BREAKING $event.owner: type widened from [string] to [null, string]: the state trace's clients read it",
-                // A primitive a record's creator takes, now required: an input's and an event's.
+                // A primitive a record's creator takes, now required: an input's, and what the event's stored
+                // records must hold, which the schema cannot tell the earlier ones did (#8431). Every record holds it,
+                // so this asks a revision of an upgrade from this pre-release's baseline; its stores are not carried
+                // over, and its service records it with -Pwow.manifest.discardHistory.
                 "BREAKING $command.count: field made required",
-                "BREAKING $event.opening: field made required: " +
-                    "the state trace's clients read the event, which a new revision does not change",
+                "UNREADABLE $event.opening: field made required: its records stored at revision 1 no longer read " +
+                    "as written. Raise the event's @Revision, with its @Upgrade from revision 1",
             )
     }
 }

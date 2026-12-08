@@ -602,14 +602,18 @@ class SchemaCompatibilityTest {
         fun stored(old: Any?, new: Any?) = SchemaCompatibility(mapOf("t" to old), mapOf("t" to new))
             .compare("s", "#/\$defs/t", "#/\$defs/t", direction = SchemaDirection.STORED)
             .map { it.toString() }
-        // The structure is read back as an input's: an old record without a field the class now requires breaks.
+        // The structure is read back as an input's: an old record without a field the class now requires no longer
+        // reads, which no version changes (#8431).
         stored(obj("a" to STRING), obj("a" to STRING, "b" to STRING, required = listOf("b")))
-            .assert().containsExactly("BREAKING s.b: required field added")
+            .assert().containsExactly("UNREADABLE s.b: required field added")
         stored(obj("a" to mapOf("enum" to listOf("x", "y"))), obj("a" to mapOf("enum" to listOf("x"))))
-            .assert().containsExactly("BREAKING s.a: enum value y removed")
-        // A format says how a value is decoded: changed, it is still breaking.
+            .assert().containsExactly("UNREADABLE s.a: enum value y removed")
+        // A format says how a value is decoded: changed, a stored value no longer reads.
         stored(obj("a" to STRING + ("format" to "date-time")), obj("a" to STRING + ("format" to "date")))
-            .assert().containsExactly("BREAKING s.a: format changed from date-time to date")
+            .assert().containsExactly("UNREADABLE s.a: format changed from date-time to date")
+        // A name the class no longer has is ignored when a record is read: a field removed is its readers' break.
+        stored(obj("a" to STRING, "b" to STRING), obj("a" to STRING))
+            .assert().containsExactly("BREAKING s.b: field removed")
         // A constraint, whichever way it moves, is additive: no stored record is checked against it.
         stored(obj("a" to STRING), obj("a" to STRING + ("minLength" to 1)))
             .assert().containsExactly("ADDITIVE s.a: minLength 1 imposed")

@@ -13,19 +13,32 @@
 
 package me.ahoo.wow.manifest.tools
 
+import me.ahoo.wow.manifest.AggregateManifest
 import me.ahoo.wow.manifest.ContextManifest
 import me.ahoo.wow.manifest.ErrorManifest
 import me.ahoo.wow.manifest.Manifest
 import me.ahoo.wow.manifest.RouteManifest
 import me.ahoo.wow.manifest.ServiceRouteManifest
 
-/** Whether a difference between two Manifests keeps the contract. */
+/** Whether a difference between two Manifests keeps the contract, and whether it keeps the service's own history. */
 enum class ChangeKind {
     /** Old clients, old records and old subscribers keep working: something was added or widened. */
     ADDITIVE,
 
-    /** Something a client, a stored record or a subscriber relies on was removed, renamed or narrowed. */
+    /**
+     * Something a client, a peer or a subscriber outside the service relies on was removed, renamed or narrowed. The
+     * service's next major version may break it ([Baseline.allowsBreaking]).
+     */
     BREAKING,
+
+    /**
+     * The service's own stored history no longer reads: a record of an event the aggregate no longer reads by any name,
+     * at a revision above the one it reads, or of a shape its class refuses at the revision it was written at, or an
+     * aggregate's log no longer read at all. No version reads it again, so no version allows it: what the service
+     * changes instead keeps the history readable (a retired name, an alias, a new revision with its upgrade, the name
+     * kept). A change may break a client too, which is then a [BREAKING] change of its own beside it.
+     */
+    UNREADABLE,
 }
 
 /**
@@ -38,30 +51,41 @@ data class ManifestChange(val kind: ChangeKind, val path: String, val descriptio
 }
 
 /**
- * The comparison of a service's Manifest with its baseline, the committed Manifest of its contract. A breaking change
- * fails the gate ([failed]); a change that breaks on purpose, for a new major version, is recorded as the new baseline
- * instead.
+ * The comparison of a service's Manifest with its baseline, the committed Manifest of its contract. A breaking or an
+ * unreadable change fails the gate ([failed]); a change that breaks the contract on purpose, for a new major version,
+ * is recorded as the new baseline instead, and one that leaves history unreadable only when the person recording it
+ * gives that history up.
  */
 data class CompatibilityReport(val changes: List<ManifestChange>) {
+    /** What leaves the service's own stored history unreadable: no version allows it. */
+    val unreadable: List<ManifestChange> get() = changes.filter { it.kind == ChangeKind.UNREADABLE }
+
+    /** What breaks a client, a peer or a subscriber: the service's next major version may. */
     val breaking: List<ManifestChange> get() = changes.filter { it.kind == ChangeKind.BREAKING }
 
     val additive: List<ManifestChange> get() = changes.filter { it.kind == ChangeKind.ADDITIVE }
 
-    /** Whether the gate fails: a breaking change. */
-    val failed: Boolean get() = breaking.isNotEmpty()
+    /** Whether the gate fails: a breaking or an unreadable change. */
+    val failed: Boolean get() = unreadable.isNotEmpty() || breaking.isNotEmpty()
 
-    /** The report as text: a summary line, then each change on its own line, the breaking ones first. */
+    /** The report as text: a summary line, then each change on its own line, the unreadable and breaking ones first. */
     fun render(): String = buildString {
-        append("Manifest against its baseline: ${breaking.size} breaking, ${additive.size} additive\n")
-        (breaking + additive).forEach { append(it).append('\n') }
+        append(
+            "Manifest against its baseline: ${unreadable.size} unreadable, ${breaking.size} breaking, " +
+                "${additive.size} additive\n",
+        )
+        (unreadable + breaking + additive).forEach { append(it).append('\n') }
     }
 }
 
 /**
  * Compares two Manifests and classifies every difference of the wire contract as [ChangeKind.ADDITIVE] or
- * [ChangeKind.BREAKING]. Entries are matched by name: a removed context, aggregate, command, event,
- * route, lifecycle command, job command, query model, subscription, published stream or error code is breaking, an
- * added one additive. A context's own commands ([ContextManifest.commands], those of its schedule jobs) are compared
+ * [ChangeKind.BREAKING], and every one that leaves the service's own stored history unreadable as
+ * [ChangeKind.UNREADABLE], which no version allows (#8431). Entries are matched by name: a removed context, aggregate,
+ * command, event, route, lifecycle command, job command, query model, subscription, published stream or error code is
+ * breaking, an added one additive. A context or an aggregate removed also leaves its stored history unread: its name,
+ * which has no alias, is the storage key of its log and snapshots, so one renamed loads each existing aggregate as
+ * empty. A context's own commands ([ContextManifest.commands], those of its schedule jobs) are compared
  * as an aggregate's are. A command or an event renamed with its former name in its `aliases` keeps matching, so the
  * rest of it is compared:
  *
@@ -74,7 +98,8 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *
  * - An event removed and listed in the aggregate's `retired` events (`@AggregateRoot(retiredEvents)`) is
  *   retired, which is additive, when each of its stored names (its name and aliases) is retired; one removed without
- *   that breaks the loading of its history. A name no longer retired breaks too; one newly retired is additive.
+ *   that leaves its history unreadable. So does an event's alias removed and not retired, and a name no longer
+ *   retired; one newly retired is additive.
  *
  * - Schemas follow [SchemaCompatibility]: a removed field, a narrowed type, a newly required field or a removed enum
  *   value break; an optional field or an enum value added does not, but for one added to a command's body, or to a
@@ -94,7 +119,12 @@ data class CompatibilityReport(val changes: List<ManifestChange>) {
  *   rebuilds the stored snapshots from the log. Likewise an event schema that breaks breaks the state trace's clients
  *   (`GET …/{id}/state/trace`), the events query's and the published stream's subscribers, which read events at their
  *   current revision: raising the revision (with an `@Upgrade` from each earlier one) only reads the service's own old
- *   records. So no revision turns a breaking change additive. A lowered revision breaks.
+ *   records. So no revision turns a breaking change additive. A lowered revision leaves the records stored at the
+ *   higher one unreadable, and so does an event's shape at the same revision that its class refuses a stored record
+ *   of (a type or a range narrowed, an enum value removed, a field made required): no version reads them again. A
+ *   field removed or an object closed is not one, since Wow's JSON ignores a name the class does not have: it breaks
+ *   the event's readers alone. A state's shape never leaves anything unreadable: a snapshot that no longer reads is
+ *   dropped and the state replayed from the log.
  * - A service route ([ServiceRouteManifest]) is matched by its name: removing it, or changing its method or path,
  *   breaks. The paths are compared with their variables unnamed, and a path variable is matched by its position in the
  *   path: one renamed there breaks, since a caller that fills the path by name and the OpenAPI document use its name,
@@ -166,6 +196,10 @@ internal class Changes(val schemas: SchemaCompatibility, val commands: Reference
         list += ManifestChange(ChangeKind.ADDITIVE, path, description)
     }
 
+    fun unreadable(path: String, description: String) {
+        list += ManifestChange(ChangeKind.UNREADABLE, path, description)
+    }
+
     fun compareManifest(baseline: Manifest, current: Manifest) {
         if (baseline.format != current.format) {
             breaking("format", "the Manifest format changed from ${baseline.format} to ${current.format}")
@@ -191,6 +225,39 @@ internal class Changes(val schemas: SchemaCompatibility, val commands: Reference
                     compareRequires("$path.aggregates[${aggregate.name}].requires", emptyList(), aggregate.requires)
                 }
             },
+            removed = ::removedContext,
+        )
+    }
+
+    /**
+     * A context removed: its clients' break, and its aggregates' stored history no longer read, which no version
+     * allows (#8431). Its name has no alias and is the storage key of its aggregates' logs, so a rename is a removal.
+     */
+    private fun removedContext(path: String, context: ContextManifest) {
+        breaking(path, "context removed")
+        if (context.aggregates.isEmpty()) return
+        unreadable(
+            path,
+            "context removed: the stored history of its aggregates ${context.aggregates.joinToString { it.name }} is " +
+                "no longer read. A context's name has no alias: it is the storage key of its aggregates' logs and " +
+                "snapshots, so a context renamed loads each existing aggregate as empty, with no error, and its next " +
+                "creation command creates it anew. To rename the code, keep the context's name with " +
+                "@BoundedContext(name = \"${context.name}\")",
+        )
+    }
+
+    /**
+     * An aggregate removed: its clients' break, and its stored history no longer read, which no version allows
+     * (#8431). Its name has no alias and is the storage key of its log, so a rename is a removal.
+     */
+    private fun removedAggregate(path: String, aggregate: AggregateManifest) {
+        breaking(path, "aggregate removed")
+        unreadable(
+            path,
+            "aggregate removed: its stored history is no longer read. An aggregate's name has no alias: it is the " +
+                "storage key of its log and snapshots, so an aggregate renamed loads each existing one as empty, with " +
+                "no error, and its next creation command creates it anew. To rename the class, keep the aggregate's " +
+                "name with @Name(\"${aggregate.name}\")",
         )
     }
 
@@ -219,6 +286,7 @@ internal class Changes(val schemas: SchemaCompatibility, val commands: Reference
         noun: String,
         compare: (String, T, T) -> Unit,
         aliases: (T) -> List<String> = { emptyList() },
+        same: (String, String) -> Boolean = ::sameName,
         renamed: (String, T, T) -> Unit = { entryPath, old, new ->
             additive(entryPath, renamedText(noun, name(old), name(new)))
         },
@@ -230,7 +298,7 @@ internal class Changes(val schemas: SchemaCompatibility, val commands: Reference
             val oldName = name(old)
             val byName = current.firstOrNull { name(it) == oldName }
             // An alias by the full name (`shop.cart.AddItem`) keeps the simple one, as AliasCheck and the kernel take it.
-            val aliased = byName ?: current.firstOrNull { entry -> aliases(entry).any { sameName(oldName, it) } }
+            val aliased = byName ?: current.firstOrNull { entry -> aliases(entry).any { same(oldName, it) } }
             val entryPath = "$path[$oldName]"
             when {
                 byName != null -> compare(entryPath, old, byName)
@@ -283,12 +351,14 @@ internal class Changes(val schemas: SchemaCompatibility, val commands: Reference
             "aggregate",
             { entry, old, new ->
                 compareRequires("$entry.requires", old.requires, new.requires)
-                compareAggregate(entry, old, new, Exposure.of(old.name, baseline, current))
+                val exposure = Exposure.of(old.name, baseline, current)
+                compareAggregate(entry, old, new, exposure, "${baseline.name}.${old.name}")
             },
             added = { entry, aggregate ->
                 additive(entry, "aggregate added")
                 compareRequires("$entry.requires", emptyList(), aggregate.requires)
             },
+            removed = ::removedAggregate,
         )
         compareNamed(
             "$path.subscriptions",

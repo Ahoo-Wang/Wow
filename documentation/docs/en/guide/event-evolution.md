@@ -97,7 +97,7 @@ Snapshots hold the state as it was serialized. When the stored snapshots no long
 
 ## Peers see it too
 
-The api module's events and the aggregate's state are part of the context's contract: peers read them from the published stream. The Manifest's compatibility check compares each build with the committed baseline and fails a change that breaks a reader, such as a removed or retyped field, whatever the revisions say, until the service's next major version. [The Manifest](../concepts/contract#compatibility) explains the check.
+The api module's events and the aggregate's state are part of the context's contract: peers read them from the published stream. The Manifest's compatibility check compares each build with the committed baseline and fails a change that breaks a reader, such as a removed or retyped field, whatever the revisions say, until the service's next major version. A change that leaves the service's own log unreadable, an event removed without being retired, an alias removed or a shape changed in place at the same revision, it fails on every version: no major reads that history again. [The Manifest](../concepts/contract#compatibility) explains the check.
 
 ## Test it
 

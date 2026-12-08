@@ -55,7 +55,10 @@ import me.ahoo.wow.manifest.tools.SchemaShapes.resolve
  * The table is an [input][SchemaDirection.INPUT]'s, a schema old clients send. An [output][SchemaDirection.OUTPUT]'s,
  * a schema old clients read, mirrors it: what accepts more breaks it and what accepts less does not, and an optional
  * field removed is additive. A [stored][SchemaDirection.STORED] one's, the service's own records, is an input's but for
- * the bounds, `pattern` and `multipleOf`, which are additive whichever way they move.
+ * the bounds, `pattern` and `multipleOf`, which are additive whichever way they move, and but that what refuses a
+ * value a stored record holds is [unreadable][ChangeKind.UNREADABLE] rather than breaking: Wow's JSON does not read
+ * that record into the class (#8431). A name the class no longer has is not refused, since Wow's JSON ignores it: a
+ * field removed or an object closed stays breaking, for the readers.
  *
  * | Change | Kind |
  * | --- | --- |
@@ -132,7 +135,9 @@ internal const val WRITE_ONLY_REMOVED = "field no longer write-only: its readers
  * it, and a required field added or an optional one removed does not. A [STORED] schema is what the service's own
  * records were written with, an event's or a state's, which it reads back: an input for the structure, but no stored
  * record is checked against a constraint (a bound, a `pattern`, a `multipleOf`), so a constraint changed either way
- * is additive there; whether it breaks is its readers' to say, an [OUTPUT]'s. An [INPUT] and a [STORED] schema are read,
+ * is additive there; whether it breaks is its readers' to say, an [OUTPUT]'s. What it refuses of a stored record is
+ * [ChangeKind.UNREADABLE], what its caller decides for a state (a cache, replayed) and an event's raised revision (read
+ * through its upgrades). An [INPUT] and a [STORED] schema are read,
  * so neither requires a `readOnly` property; an [OUTPUT] requires what `required` lists.
  */
 enum class SchemaDirection { INPUT, OUTPUT, STORED }
@@ -206,14 +211,24 @@ internal class SchemaCompatibility(
 
         /**
          * A change that accepts fewer values: breaking for an input, which old clients send; additive for an output, and
-         * for stored records when it is a [constraint], which no stored record is checked against.
+         * for stored records when it is a [constraint], which no stored record is checked against; else [refused].
          */
         private fun narrowed(path: String, description: String, constraint: Boolean = false) =
             if (direction == SchemaDirection.OUTPUT || constraint && direction == SchemaDirection.STORED) {
                 additive(path, description)
             } else {
-                breaking(path, description)
+                refused(path, description)
             }
+
+        /**
+         * A value the old schema accepted that the new one refuses, in what is read: breaking for an input; for a
+         * stored record ([SchemaDirection.STORED]), unreadable, since Wow's JSON refuses to read a stored value of
+         * that shape into the class, or reads it as another value (a number rounded) (#8431). A name the class no
+         * longer has is not one: Wow's JSON ignores an unknown property at every level (`WowJson`), so a field removed
+         * or an object closed is its readers' break alone.
+         */
+        private fun refused(path: String, description: String) =
+            if (direction == SchemaDirection.STORED) unreadable(path, description) else breaking(path, description)
 
         /** A change that accepts more values: additive for an input; breaking for an output, which old clients read. */
         private fun widened(path: String, description: String) =
@@ -227,6 +242,10 @@ internal class SchemaCompatibility(
             changes += ManifestChange(ChangeKind.ADDITIVE, path, description)
         }
 
+        private fun unreadable(path: String, description: String) {
+            changes += ManifestChange(ChangeKind.UNREADABLE, path, description)
+        }
+
         /** [queryPath] is the logical query path of the schema (`state.address`), when it is a state's field. */
         fun compare(path: String, baseline: Any?, current: Any?, queryPath: String?) {
             val pair = if (refers(baseline) && refers(current)) baseline to current else null
@@ -237,6 +256,7 @@ internal class SchemaCompatibility(
                 compareFalse(path, old, new)
             } else {
                 compareTypes(path, old, new)
+                compareParsed(path, old, new)
                 compareNumbers(path, old, new)
                 compareEnums(path, old, new)
                 compareProperties(path, old, new, queryPath)
@@ -253,7 +273,13 @@ internal class SchemaCompatibility(
 
         private fun compareFalse(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
             if (old === new) return
-            if (new === FALSE) narrowed(path, "no value accepted any more") else widened(path, "values accepted")
+            when {
+                new !== FALSE -> widened(path, "values accepted")
+                // An object's other names closed: a stored record's are ignored when read, the readers' lost.
+                path.endsWith("{}") && direction == SchemaDirection.STORED ->
+                    breaking(path, "no value accepted any more")
+                else -> narrowed(path, "no value accepted any more")
+            }
         }
 
         private fun compareTypes(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
@@ -274,6 +300,27 @@ internal class SchemaCompatibility(
                     widened(path, "type widened from ${oldTypes.sorted()} to ${newTypes.sorted()}")
             }
         }
+
+        /**
+         * A stored string now read into another platform class than the one it was written from (#8431): a
+         * `LocalDateTime`, a `ZoneId` or a `Locale` is written as a plain string whose class only `x-wow-class` names
+         * ([WireTypes.parsedOf]), so a `String` turned `LocalDateTime`, or an `OffsetDateTime` turned `LocalDateTime`,
+         * changes no type and no format a reader compares, while Wow's JSON refuses to parse a stored value the new
+         * class does not take. A class a format names is read as that format's values, whichever class wrote them (an
+         * `OffsetDateTime` and an `Instant` alike), and a format changed or imposed is reported as such
+         * ([compareKeywords]).
+         */
+        private fun compareParsed(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
+            if (direction != SchemaDirection.STORED || !isString(old, baselineDefs, baselineSource, path)) return
+            if (!isString(new, currentDefs, currentSource, path)) return
+            val read = WireTypes.parsedOf(new) ?: return
+            val written = WireTypes.parsedOf(old)
+            if (read == written || new[WireTypes.FORMAT] != null) return
+            unreadable(path, "read as $read, where ${written ?: "a string"} was written")
+        }
+
+        private fun isString(schema: Map<String, Any?>, defs: Map<String, Any?>, source: String, path: String) =
+            ownOrObjectTypes(schema, defs, source, path)?.minus("null") == setOf("string")
 
         private fun compareEnums(path: String, old: Map<String, Any?>, new: Map<String, Any?>) {
             val oldValues = requireList(old, ENUM, baselineSource, path)
@@ -456,11 +503,11 @@ internal class SchemaCompatibility(
             // The comparison of [old] to [new] at [at], null when it breaks; the pairs compared around it stay compared,
             // so a recursive alternative ends instead of looping. A rollout break does not keep an alternative from
             // matching. The changes of the one matched, none breaking, and its rollout breaks are reported at its index.
+            val attempt = { at: String, old: Any?, new: Any? ->
+                Comparison(direction, commandBody, comparing.toMutableSet()).also { it.compare(at, old, new, null) }
+            }
             val trial = { at: String, old: Any?, new: Any? ->
-                Comparison(direction, commandBody, comparing.toMutableSet()).takeIf { trial ->
-                    trial.compare(at, old, new, null)
-                    trial.changes.none { it.kind == ChangeKind.BREAKING }
-                }
+                attempt(at, old, new).takeIf { trial -> trial.changes.all { it.kind == ChangeKind.ADDITIVE } }
             }
             if (direction == SchemaDirection.OUTPUT) {
                 compareProduced("$path.$keyword", keyword == ONE_OF, oldAlternatives, newAlternatives) { at, old, new ->
@@ -479,7 +526,14 @@ internal class SchemaCompatibility(
                 }
                 val match = matches.firstOrNull { it.second.unchanged } ?: matches.firstOrNull()
                 if (match == null) {
-                    breaking("$path.$keyword[$index]", "alternative no longer accepted")
+                    // A stored value a current alternative still reads, a name it lost aside, reads (#8431).
+                    val read = direction == SchemaDirection.STORED && newAlternatives.indices.any { candidate ->
+                        attempt("$path.$keyword[$candidate]", alternative, newAlternatives[candidate]).changes
+                            .none { it.kind == ChangeKind.UNREADABLE }
+                    }
+                    val at = "$path.$keyword[$index]"
+                    val description = "alternative no longer accepted"
+                    if (read) breaking(at, description) else refused(at, description)
                 } else {
                     // Unchanged only when every old alternative it matched is.
                     matched.merge(match.first, match.second.unchanged, Boolean::and)
@@ -652,7 +706,7 @@ internal class SchemaCompatibility(
             if (WireTypes.holds(reader, writer)) {
                 additive(path, description)
             } else {
-                breaking(path, "$description: ${WireTypes.lossOf(reader, writer)}")
+                refused(path, "$description: ${WireTypes.lossOf(reader, writer)}")
             }
         }
 
@@ -681,7 +735,7 @@ internal class SchemaCompatibility(
                 if (direction == SchemaDirection.STORED && keyword in CONSTRAINTS) {
                     additive(path, description)
                 } else {
-                    breaking(path, description)
+                    refused(path, description)
                 }
             } else if (old.compareTo(new) == 0) {
                 // The same bound, written as another number (1 and 1.0).

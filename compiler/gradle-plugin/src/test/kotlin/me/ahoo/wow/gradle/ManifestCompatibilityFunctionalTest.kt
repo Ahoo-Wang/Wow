@@ -25,12 +25,17 @@ import java.io.File
  * baseline; the recorded baseline holds the compatibility line, not the version, so a new minor alone keeps it current;
  * an additive change fails until it is recorded, and a breaking one fails with the change's path within the line, each
  * naming `updateWowManifestBaseline`; `-Pwow.manifest.allowBreaking`, with no value, records a break within the
- * line; the next major records a break, and so does a pre-release of a major's first version.
+ * line; the next major records a break, and so does a pre-release of a major's first version. A change that leaves the
+ * service's own stored history unreadable fails on every version, and only `-Pwow.manifest.discardHistory` records
+ * it, naming each change in the build's log; it does not stand for `-Pwow.manifest.allowBreaking` (#8431).
  */
 class ManifestCompatibilityFunctionalTest {
     private companion object {
         /** The flag as the pages spell it, written out: users type it. */
         const val ALLOW_BREAKING = "wow.manifest.allowBreaking"
+
+        /** The flag that records a change leaving the service's own stored history unreadable, written out alike. */
+        const val DISCARD_HISTORY = "wow.manifest.discardHistory"
     }
 
     @TempDir
@@ -45,7 +50,7 @@ class ManifestCompatibilityFunctionalTest {
         File(projectDir, path).apply { parentFile.mkdirs() }.writeText(content.trimIndent())
     }
 
-    private fun writeCart(addItem: String, itemAdded: String) {
+    private fun writeCart(addItem: String, itemAdded: String, event: String = "ItemAdded") {
         write(
             "src/main/kotlin/sample/Cart.kt",
             """
@@ -61,17 +66,17 @@ class ManifestCompatibilityFunctionalTest {
             @CreateAggregate
             data class AddItem($addItem)
 
-            data class ItemAdded($itemAdded)
+            data class $event($itemAdded)
 
             @AggregateRoot
             class Cart(private val state: CartState) {
-                fun onCommand(command: AddItem): ItemAdded = ItemAdded(command.productId)
+                fun onCommand(command: AddItem): $event = $event(command.productId)
             }
 
             class CartState(val id: String) {
                 var productId: String? = null
 
-                fun onSourcing(event: ItemAdded) { productId = event.productId }
+                fun onSourcing(event: $event) { productId = event.productId }
             }
             """,
         )
@@ -144,7 +149,7 @@ class ManifestCompatibilityFunctionalTest {
             "run updateWowManifestBaseline of project ':', review the diff and commit it",
         )
         report.readText().assert().contains(
-            "Manifest against its baseline: 0 breaking, 2 additive",
+            "Manifest against its baseline: 0 unreadable, 0 breaking, 2 additive",
             "ADDITIVE contexts[shop].aggregates[cart].commands[AddItem].schema.note: optional field added",
             "ADDITIVE contexts[shop].aggregates[cart].events[ItemAdded].schema.at: optional field added",
         )
@@ -203,5 +208,42 @@ class ManifestCompatibilityFunctionalTest {
         runner(WowPlugin.UPDATE_BASELINE_TASK, "check").build()
             .task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
         baseline.readText().assert().contains("\"line\" : 3")
+
+        // The event renamed without its old name kept, by the next major's pre-release: the records stored as
+        // ItemAdded no longer load, which no version allows, nor the flag that allows a client's break (#8431).
+        val build = File(projectDir, "build.gradle.kts")
+        build.writeText(build.readText().replace("3.0.0-alpha.1", "4.0.0-SNAPSHOT"))
+        writeCart(
+            addItem = "val productId: String, val note: String? = null",
+            itemAdded = "val productId: String",
+            event = "ItemPut",
+        )
+        val removed = "contexts[shop].aggregates[cart].events[ItemAdded]: event removed: its stored records no " +
+            "longer load, and an aggregate that holds one fails to load. List ItemAdded in " +
+            "@AggregateRoot(retiredEvents) to retire it: its records are then skipped"
+        runner("check").buildAndFail().output.assert().contains(
+            "The Manifest of project ':' has 1 change(s) that leave the service's own stored history unreadable, " +
+                "which no version allows:",
+            "  - $removed",
+            "run updateWowManifestBaseline of project ':' with -P$DISCARD_HISTORY.",
+        )
+        runner(WowPlugin.UPDATE_BASELINE_TASK, "-P$ALLOW_BREAKING").buildAndFail().output.assert().contains(
+            "project ':' refuses to record 1 change(s) that leave the service's own stored history unreadable",
+            "record it with -P$DISCARD_HISTORY.",
+        )
+        runner(WowPlugin.UPDATE_BASELINE_TASK, "-P$DISCARD_HISTORY=false").buildAndFail().output.assert()
+            .contains("project ':' refuses to record 1 change(s) that leave the service's own stored history")
+        // The person's word that the history is given up: recorded, and each change it gave up told in the build's log.
+        val discarded = runner(WowPlugin.UPDATE_BASELINE_TASK, "-P$DISCARD_HISTORY", "check").build()
+        discarded.task(":${WowPlugin.CHECK_TASK}")?.outcome.assert().isEqualTo(TaskOutcome.SUCCESS)
+        discarded.output.assert().contains("With -P$DISCARD_HISTORY: recorded $removed")
+        baseline.readText().assert().contains("\"line\" : 4", "\"name\" : \"ItemPut\"")
+            .doesNotContain("\"name\" : \"ItemAdded\"")
+
+        // Nor does it stand for the other: a client's break within the line still needs -Pwow.manifest.allowBreaking.
+        build.writeText(build.readText().replace("4.0.0-SNAPSHOT", "4.1.0"))
+        writeCart(addItem = "val productId: String", itemAdded = "val productId: String", event = "ItemPut")
+        runner(WowPlugin.UPDATE_BASELINE_TASK, "-P$DISCARD_HISTORY").buildAndFail().output.assert()
+            .contains("project ':' refuses to record 1 breaking change(s) within its compatibility line 4")
     }
 }

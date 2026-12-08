@@ -59,8 +59,10 @@ class ComputedPropertyCompatibilityTest {
     fun `a computed property made a required field should break a reader, which never had to have it`(
         direction: SchemaDirection,
     ) {
+        // A stored record may lack it: one written before the computed property was added at the same revision (#8431).
+        val kind = if (direction == SchemaDirection.STORED) "UNREADABLE" else "BREAKING"
         nested(direction, withComputed, withField)
-            .assert().containsExactly("BREAKING C.product.searchCode: field made required")
+            .assert().containsExactly("$kind C.product.searchCode: field made required")
         nested(direction, withField, withComputed)
             .assert().containsExactly("ADDITIVE C.product.searchCode: field made optional")
     }
@@ -90,8 +92,10 @@ class ComputedPropertyCompatibilityTest {
     fun `a property whose schema is no object, which cannot be readOnly, should be required as listed`(
         direction: SchemaDirection,
     ) {
+        // A stored record that left it out no longer reads (#8431): nothing promised it was written.
+        val kind = if (direction == SchemaDirection.STORED) "UNREADABLE" else "BREAKING"
         nested(direction, schema("any" to true), schema("any" to true, required = listOf("any")))
-            .assert().containsExactly("BREAKING C.product.any: field made required")
+            .assert().containsExactly("$kind C.product.any: field made required")
     }
 
     @Test

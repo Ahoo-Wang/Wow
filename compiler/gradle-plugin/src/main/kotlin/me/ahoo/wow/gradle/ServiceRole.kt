@@ -33,6 +33,7 @@ import org.gradle.api.artifacts.Configuration
 import org.gradle.api.plugins.BasePlugin
 import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.plugins.jvm.JvmTestSuite
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.SourceSet
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.TaskProvider
@@ -130,13 +131,8 @@ internal object ServiceRole {
             task.classpath.from(merge.map { it.classpath })
             task.tools.from(tools)
             task.baseline.set(extension.manifestBaseline)
-            // Given with no value (`-Pwow.manifest.allowBreaking`, as the pages and the refusal spell it), a Gradle
-            // property is the empty string, which says yes; `=false` says no.
-            task.allowBreaking.set(
-                project.providers.gradleProperty(WowPlugin.ALLOW_BREAKING_PROPERTY)
-                    .map { it.isEmpty() || it.toBoolean() }
-                    .orElse(false),
-            )
+            task.allowBreaking.set(flag(project, WowPlugin.ALLOW_BREAKING_PROPERTY))
+            task.discardHistory.set(flag(project, WowPlugin.DISCARD_HISTORY_PROPERTY))
             task.owner.set("project '${project.path}'")
             task.report.set(project.layout.buildDirectory.file("wow/manifest-baseline.txt"))
         }
@@ -154,6 +150,13 @@ internal object ServiceRole {
         }
         project.tasks.named(LifecycleBasePlugin.CHECK_TASK_NAME) { it.dependsOn(check) }
     }
+
+    /**
+     * A switch given as a Gradle property: with no value (`-Pwow.manifest.allowBreaking`, as the pages and the refusals
+     * spell it) the property is the empty string, which says yes; `=false` says no; absent, no.
+     */
+    private fun flag(project: Project, property: String): Provider<Boolean> =
+        project.providers.gradleProperty(property).map { it.isEmpty() || it.toBoolean() }.orElse(false)
 
     /**
      * The test suite [INTEGRATION_TEST] of a service module, for the tests that run on containers: JUnit Jupiter,
