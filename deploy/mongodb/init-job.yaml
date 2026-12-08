@@ -16,7 +16,7 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: init
-          image: mongo:8.0.38
+          image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
           command: ["mongosh", "--host", "mongodb-0.mongodb:27017", "--quiet", "--eval"]
           args:
             - |

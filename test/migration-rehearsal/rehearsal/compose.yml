@@ -5,7 +5,7 @@ name: wow-migration-rehearsal
 
 services:
   mongo:
-    image: mongo:8.0.38
+    image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
     container_name: wow-rehearsal-mongo
     command: ["mongod", "--bind_ip_all", "--wiredTigerCacheSizeGB", "1"]
     ports:
@@ -19,7 +19,7 @@ services:
       retries: 30
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
     container_name: wow-rehearsal-postgres
     environment:
       POSTGRES_USER: postgres

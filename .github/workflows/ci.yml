@@ -902,7 +902,7 @@ jobs:
         shell: bash
     services:
       mongo:
-        image: mongo:8.0.38
+        image: mongo:8.0.38@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4
         ports:
           - 27017:27017
         options: >-
