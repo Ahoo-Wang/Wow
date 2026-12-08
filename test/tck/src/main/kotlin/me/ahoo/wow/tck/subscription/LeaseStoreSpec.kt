@@ -185,6 +185,14 @@ abstract class LeaseStoreSpec {
         val leases = groups.mapIndexed { index, each -> store.acquire(each, 0, "node-$index", TTL) }
         leases.forEachIndexed { index, lease -> lease?.group.assert().isEqualTo(groups[index]) }
         groups.forEachIndexed { index, each -> store.owners(each).assert().containsExactly(leases[index]) }
+        // The first group's owner reaches no lease of the group of the same name in another service, nor of another
+        // name in the same service, and its own lease keeps its expiry.
+        clock.advance(1.seconds)
+        listOf(groups[1], groups[2]).forEach { other ->
+            store.renew(other, listOf(0), "node-0", TTL).assert().isEmpty()
+            store.release(other, 0, "node-0").assert().isFalse()
+        }
+        store.owners(group).assert().containsExactly(leases[0])
         store.renew(groups[4], listOf(0), "node-3", TTL).assert().isEmpty()
         store.release(groups[4], 0, "node-3").assert().isFalse()
         store.release(groups[3], 0, "node-3").assert().isTrue()
