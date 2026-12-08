@@ -69,7 +69,6 @@ export type ScenePage =
   | 'brush'
   | 'board-search'
   | 'narrowing'
-  | 'dataset-integration'
   | 'presets'
   // 组件状态
   | 'records'
@@ -261,12 +260,6 @@ const GROUPS: readonly { title?: string; items: readonly NavItem[] }[] = [
         title: '随部署收窄',
         story: 'view-engine-能力-随部署收窄--on-elasticsearch',
         icon: ServerIcon,
-      },
-      {
-        page: 'dataset-integration',
-        title: '数据集集成',
-        story: 'view-engine-能力-数据集集成--dataset-discovery',
-        icon: DatabaseIcon,
       },
       {
         page: 'presets',

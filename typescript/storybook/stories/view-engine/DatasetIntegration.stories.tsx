@@ -171,6 +171,7 @@ function WordingScene() {
           datasets={served}
           datasetId={activeDataset}
           onDatasetChange={setActiveDataset}
+          defaultSidebarOpen
           {...HOST_LANGUAGE}
         />
       </div>
@@ -379,7 +380,7 @@ const meta = {
   },
   decorators: [
     Story => (
-      <AppShell current="dataset-integration" service={{ fixture: FIXTURE }}>
+      <AppShell service={{ fixture: FIXTURE }}>
         <Story />
       </AppShell>
     ),
