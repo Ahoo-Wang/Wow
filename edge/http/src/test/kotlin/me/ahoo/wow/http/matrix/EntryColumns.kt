@@ -90,7 +90,7 @@ fun answer(case: EntryCase, column: EntryColumn): EntryAnswer =
     }
 
 private fun overHttp(case: EntryCase, path: String, body: String?): EntryAnswer {
-    val node = matrixNode(case.tenants, case.seededOwner, case.platformRoles)
+    val node = matrixNode(case.tenants, case.seededOwner, case.platformRoles, case.ownership)
     val headers = mapOf(MatrixCallers.HEADER to case.caller) +
         case.scope?.let { mapOf(WowHeaders.SCOPE to it) }.orEmpty()
     return node.answerOf(node.post(path, body, user = null, headers = headers))
@@ -103,7 +103,7 @@ private fun HttpNode.answerOf(answer: Answer): EntryAnswer = if (answer.status i
 }
 
 private fun nodeClient(case: EntryCase): EntryAnswer {
-    val node = matrixNode(case.tenants, case.seededOwner, case.platformRoles)
+    val node = matrixNode(case.tenants, case.seededOwner, case.platformRoles, case.ownership)
     val request = CommandRequest.builder(AddItem("apple")).aggregateId(CART)
         .let { builder -> case.target?.let { builder.targetScope(it) } ?: builder }.build()
     return try {
@@ -131,7 +131,7 @@ private fun routeCallOf(case: EntryCase): EntryAnswer {
     val sender = checkNotNull(sent.caller) { "routeCall sends as its caller" }
     val admitted = CallerAdmission.admit(cartModel.type, sender, sent.request.targetScope, null, case.tenants)
     return when (admitted) {
-        is CallerAdmission -> EntryAnswer.admitted(admitted)
+        is CallerAdmission -> EntryAnswer.admitted(admitted, case.ownership)
         is CallerAdmission.Refused -> EntryAnswer.Refused(admitted.code, admitted.message)
         else -> error("An admission answers admitted or refused: $admitted")
     }

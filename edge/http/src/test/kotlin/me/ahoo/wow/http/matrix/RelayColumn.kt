@@ -116,12 +116,12 @@ fun relayOf(case: EntryCase): EntryAnswer {
     val recorded = CopyOnWriteArrayList<Command<*>>()
     node(
         "shop-1",
-        listOf(cartModel(recorded)),
-        cartManifest(),
-        ContractDirectory(cartManifest()),
+        listOf(cartModel(recorded, ownership = case.ownership)),
+        cartManifest(ownership = case.ownership),
+        ContractDirectory(cartManifest(ownership = case.ownership)),
         AdmissionPlugins(tenants = case.tenants, platformRoles = case.platformRoles),
     )
-    val cart = contractOf(cartManifest())
+    val cart = contractOf(cartManifest(ownership = case.ownership))
     // The sending service's own policy, of its own types: it neither fixes the cart's tenant nor reserves the case's
     // targets, which are the cart's service's to decide (#7676), and declares none of its platform roles (#7786).
     val sender = node(

@@ -16,7 +16,10 @@ package me.ahoo.wow.http.matrix
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
+import me.ahoo.wow.api.annotation.ExperimentalWowApi
+import me.ahoo.wow.api.caller.ReservedTargets
 import me.ahoo.wow.api.problem.WowProblemException
 import me.ahoo.wow.api.query.AggregationQuery
 import me.ahoo.wow.api.query.AndFilter
@@ -73,6 +76,7 @@ import me.ahoo.wow.query.memory.InMemoryQueryStorage
 import me.ahoo.wow.query.policy.QueryPolicy
 import me.ahoo.wow.query.read.InProcessQueryApi
 import me.ahoo.wow.query.read.ReadModels
+import me.ahoo.wow.test.routeCall
 import me.ahoo.wow.spi.log.EventStreamRecord
 import me.ahoo.wow.test.matrix.MatrixKey
 import java.net.URI
@@ -106,25 +110,43 @@ enum class ReadColumn(override val key: String) : MatrixKey {
      * asserted as `Wow-Call`'s root.
      */
     KOTLIN_CLIENT_SERVICE("kotlin-client-service"),
+
+    /** `GET /shop/cart/c-1/state` on a node without the query engine: the edge's own read facade (#8454). */
+    STATE_READ_WITHOUT_ENGINE("state-read-without-engine"),
+
+    /**
+     * The same state read on the internal port of a node without the query engine, through the Kotlin client in
+     * service mode: the caller and the target asserted as `Wow-Call`'s root (#8454).
+     */
+    PEER_STATE_READ_WITHOUT_ENGINE("peer-state-read-without-engine"),
+
+    /**
+     * The test DSL's `routeCall` in the row's target, the node's reserved targets reserved, listing through its
+     * `queries`, the node's own `QueryApi`: what a service route's test sees (#8454).
+     */
+    TEST_DSL_ROUTE_CALL("test-dsl-route-call"),
     ;
 
     override fun toString(): String = key
 
     companion object {
         /** The entries on the public port, which takes no service identity. */
-        val PUBLIC: List<ReadColumn> = listOf(STATE_READ_ROUTE, QUERY_ROUTE, SERVICE_ROUTE_QUERIES, KOTLIN_CLIENT_USER)
+        val PUBLIC: List<ReadColumn> =
+            listOf(STATE_READ_ROUTE, QUERY_ROUTE, SERVICE_ROUTE_QUERIES, KOTLIN_CLIENT_USER, STATE_READ_WITHOUT_ENGINE)
     }
 }
 
 /**
  * What [column] answers for [case], on a fresh [ReadNode] of the case's tenant policy.
  *
- * - A list (five entries) reads in what the store was asked: the tenant, owner and space of the filter the store's
+ * - A list (six entries) reads in what the store was asked: the tenant, owner and space of the filter the store's
  *   backend received, the scope `ScopeQueryPolicy` ANDs to every query ([scopeOf]).
  * - The state read reads in the tenant of the ref the state was read at, and as the owner and space of the query caller
- *   the visibility check admitted: the store is asked the ref alone, and the state handler compares the caller's scope
- *   with the state's after the load. The cart is seeded where [case] expects the read to land, so that a state is there
- *   to admit; an entry that reads elsewhere finds none, or another scope's, and answers not found.
+ *   the visibility check admitted, as the cart's ownership keeps them: the store is asked the ref alone, and the state
+ *   handler compares the caller's scope with the state's after the load. Without the query engine nothing records
+ *   the caller admitted: the state read reads where the state it answered is. The cart is seeded where [case] expects
+ *   the read to land, so that a state is there to admit; an entry that reads elsewhere finds none, or another
+ *   scope's, and answers not found.
  * - A refusal is its code and message, as the entry answers them.
  */
 fun readOf(case: ReadCase, column: ReadColumn): ReadAnswer {
@@ -132,7 +154,7 @@ fun readOf(case: ReadCase, column: ReadColumn): ReadAnswer {
     return when (column) {
         ReadColumn.STATE_READ_ROUTE ->
             node.overHttp(node.http.get("/$CONTEXT/cart/$CART/state", null, headersOf(case))) { state ->
-                val admitted = node.admitted.single().principal
+                val admitted = case.row.ownership.scopeOf(node.admitted.single().principal)
                 Allowed(state.body!!["tenantId"].asString(), admitted.ownerId, admitted.spaceId)
             }
         ReadColumn.QUERY_ROUTE ->
@@ -145,8 +167,22 @@ fun readOf(case: ReadCase, column: ReadColumn): ReadAnswer {
         }
         ReadColumn.KOTLIN_CLIENT_USER -> node.overClient(case, user = true)
         ReadColumn.KOTLIN_CLIENT_SERVICE -> node.overClient(case, user = false)
+        ReadColumn.STATE_READ_WITHOUT_ENGINE -> ReadNode(case, withEngine = false).let { bare ->
+            bare.overHttp(bare.http.get("/$CONTEXT/cart/$CART/state", null, headersOf(case))) { state ->
+                val body = state.body!!
+                Allowed(body["tenantId"].asString(), body["ownerId"].stringOrNull(), body["spaceId"].stringOrNull())
+            }
+        }
+        ReadColumn.PEER_STATE_READ_WITHOUT_ENGINE -> ReadNode(case, withEngine = false).overClient(case, user = false) {
+            val state = runBlocking { it.snapshots(cartType).state(CART) }
+                ?: return@overClient Refused("not-found", "no state")
+            Allowed(state.ref.tenantId, state.scope.ownerId, state.scope.spaceId)
+        }
+        ReadColumn.TEST_DSL_ROUTE_CALL -> node.routeCallListing(case)
     }
 }
+
+private fun tools.jackson.databind.JsonNode.stringOrNull(): String? = takeUnless { it.isNull }?.asString()
 
 private const val LIST = """{"kind":"list","filter":{"op":"match-all"}}"""
 
@@ -159,12 +195,13 @@ private fun headersOf(case: ReadCase): Map<String, String> =
  * (`call.queries`) and the node's own [api] share, with a policy of the cart's snapshots that keeps every query caller
  * it admits ([admitted]); its log holds the cart where [case] expects a read to land.
  */
-private class ReadNode(case: ReadCase) {
+private class ReadNode(case: ReadCase, withEngine: Boolean = true) {
     private val filters = CopyOnWriteArrayList<FilterExpression>()
     val admitted = CopyOnWriteArrayList<QueryCaller>()
 
     private val storage = InMemoryQueryStorage()
-    private val engine = QueryEngine.Builder(readManifest)
+    private val manifest = readManifestOf(case.row.ownership)
+    private val engine = QueryEngine.Builder(manifest)
         .snapshots(QueryBindings<AggregateType> { type -> storage.binding(type).recording(filters) })
         .tenants(case.row.tenants)
         .policies(
@@ -178,14 +215,15 @@ private class ReadNode(case: ReadCase) {
         .build()
     val api = InProcessQueryApi(engine, ReadModels.NONE)
     val http = HttpNode(
-        manifest = readManifest,
+        manifest = manifest,
         callers = MatrixCallers.resolver,
         tenants = case.row.tenants,
         serviceRoutes = ServiceRoutes(listOf(reads), queries = api),
-    ) { HttpQueries.of(engine, displayShared = true) }
+        ownership = case.row.ownership,
+    ) { if (withEngine) HttpQueries.of(engine, displayShared = true) else HttpQueries.NONE }
 
     init {
-        (case.expected as? Allowed)?.let { seed(it) }
+        case.seededAt?.let { seed(it) }
     }
 
     /** Where the one query the store was asked reads. */
@@ -202,9 +240,27 @@ private class ReadNode(case: ReadCase) {
      * The list of the cart's snapshots through the queries [queries] gives, read as the store was asked; a problem's
      * code and [detail]: by default the client's wording of a peer's problem ([detailOf]).
      */
-    fun listing(detail: (WowProblemException) -> String = ::detailOf, queries: () -> Queries): ReadAnswer = try {
-        runBlocking { queries().snapshots(cartType).list(ListQuery(MatchAllFilter)).toList() }
-        asked()
+    fun listing(detail: (WowProblemException) -> String = ::detailOf, queries: () -> Queries): ReadAnswer =
+        answering(detail) {
+            runBlocking { queries().snapshots(cartType).list(ListQuery(MatchAllFilter)).toList() }
+            asked()
+        }
+
+    /**
+     * The test DSL's `routeCall` of [case]'s caller in its target, the node's reserved targets reserved, listing
+     * through its `queries`, the node's own [api]; a refusal as the read side's own error in process.
+     */
+    @OptIn(ExperimentalWowApi::class)
+    fun routeCallListing(case: ReadCase): ReadAnswer = listing({ it.message.orEmpty() }) {
+        routeCall(case.row.sender, case.row.target, ReservedTargets.of(RESERVED), queries = api).queries
+    }
+
+    /** What [read] answers; a problem's code and [detail] when it is refused. */
+    private fun answering(
+        detail: (WowProblemException) -> String = ::detailOf,
+        read: () -> ReadAnswer,
+    ): ReadAnswer = try {
+        read()
     } catch (refused: WowProblemException) {
         Refused(refused.code, detail(refused))
     } catch (refused: RuntimeException) {
@@ -217,7 +273,14 @@ private class ReadNode(case: ReadCase) {
      * The Kotlin client listing as [case]'s caller, in user mode ([user]: the caller's credential to the public routes)
      * or in service mode (on the internal read routes as [SERVICE], the caller asserted as the read's root).
      */
-    fun overClient(case: ReadCase, user: Boolean): ReadAnswer = InternalServer(http.routes).use { public ->
+    fun overClient(
+        case: ReadCase,
+        user: Boolean,
+        read: (Queries) -> ReadAnswer = { queries ->
+            runBlocking { queries.snapshots(cartType).list(ListQuery(MatchAllFilter)).toList() }
+            asked()
+        },
+    ): ReadAnswer = InternalServer(http.routes).use { public ->
         val services = DeclaredServices.resolver(TENANT)
         val internalRoutes = peerReadRoutes(http.manifest, http.gateway, services, http.httpQueries, http.reads)
         InternalServer(internalRoutes).use { internal ->
@@ -235,7 +298,7 @@ private class ReadNode(case: ReadCase) {
                 .contracts(listOf(ManifestFragment(CONTEXT, http.manifest)))
                 .build()
             val sender = case.row.sender
-            listing { case.row.target?.let { client.queries.of(sender, it) } ?: client.queries.of(sender) }
+            answering { read(case.row.target?.let { client.queries.of(sender, it) } ?: client.queries.of(sender)) }
         }
     }
 
@@ -256,8 +319,8 @@ private class ReadNode(case: ReadCase) {
     }
 }
 
-/** [queryManifest] with the service route `reads`, `POST /shop/reads`. */
-private val readManifest: Manifest = queryManifest().let { manifest ->
+/** [queryManifest] of a cart of [ownership] with the service route `reads`, `POST /shop/reads`. */
+private fun readManifestOf(ownership: Ownership): Manifest = queryManifest(ownership).let { manifest ->
     val context = manifest.contexts.single()
     manifest.copyWith(
         contexts = listOf(

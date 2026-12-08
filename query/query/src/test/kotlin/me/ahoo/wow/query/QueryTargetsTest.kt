@@ -269,6 +269,34 @@ class QueryTargetsTest {
     }
 
     @Test
+    fun `a call acting in a reserved target of another tenant reads no tenant-owned type there (#8454)`() {
+        val wording = AggregateType("view-store", "dataset-wording")
+        val view = AggregateType("view-store", "view")
+        val system = TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)"))
+        val policy = TenantPolicy.CALLERS.withReserved(listOf(system))
+        val ownerships = QueryOwnership { if (it == wording) Ownership.TENANT else Ownership.OWNER }
+        val targets = QueryTargets(policy, ownerships = ownerships)
+
+        // A service route's admission asks no type: it lets the call act there, and opens no type by itself.
+        val acting = targets.acting(user, system)
+        acting.tenantId.assert().isEqualTo(Caller.PLATFORM_TENANT)
+        // The call's reads run in process as that acting copy, carrying the caller's own tenant: each read of a type is
+        // held to the rule there, a tenant-owned one refused, an owner-owned one read.
+        val call = QueryCaller(acting, QueryEntry.IN_PROCESS, targetScope = system, originTenantId = user.tenantId)
+        val refused = refusal { targets.recheck(wording, call) }
+        (refused.errorCode to refused.message).assert()
+            .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not read in another scope.")
+        targets.recheck(view, call)
+
+        // A caller that carries a target and not the tenant it came from is refused the tenant-owned type on every
+        // entry: a missing origin opens nothing.
+        for (entry in listOf(QueryEntry.IN_PROCESS, QueryEntry.HTTP)) {
+            val unknown = QueryCaller(acting, entry, targetScope = system)
+            refusal { targets.recheck(wording, unknown) }.errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+        }
+    }
+
+    @Test
     fun `a caller reaches its own tenant, and every one when it may act across scopes`() {
         TenantPolicy.reaches(user, TENANT).assert().isTrue()
         TenantPolicy.reaches(user, "other").assert().isFalse()
