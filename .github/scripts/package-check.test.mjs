@@ -495,6 +495,14 @@ const NPM =
 const holders = Object.keys(jobs).filter(name =>
   /secrets\.|id-token: write/.test(jobs[name].body),
 );
+/**
+ * The jobs whose token can change something: the holders, and every job
+ * granted any `write` permission or the inherited secrets (admission,
+ * release-notes, and the callers of image-deploy.yml and chart-deploy.yml).
+ */
+const writers = Object.keys(jobs).filter(name =>
+  /secrets[.:]|^ {6}[\w-]+: write$/m.test(jobs[name].body),
+);
 /** The commands of a job's `run:` steps, one per line. */
 function commands(body) {
   return [
@@ -553,12 +561,22 @@ test("a job that holds a secret or an OIDC identity runs no npm tooling but npm-
   assert.match(jobs['npm-deploy'].body, /^ {6}NPM_VERSION: \d+\.\d+\.\d+$/m);
 });
 
-test('the jobs that hold a secret, and the job that packs, restore no cache', () => {
+test('the jobs that hold a secret or can write, and the job that packs, restore no cache', () => {
   // Any job of the release that runs unpinned code can write an entry into
   // the tag's cache scope with the run's own token; a restored Gradle home,
   // build cache or pnpm store would then run beside a secret, or reach what
   // is packed.
-  for (const name of [...holders, 'npm-pack']) {
+  assert.deepEqual(writers.sort(), [
+    'admission',
+    'central-deploy',
+    'chart',
+    'github-deploy',
+    'images',
+    'npm-deploy',
+    'preflight',
+    'release-notes',
+  ]);
+  for (const name of [...writers, 'npm-pack']) {
     const { body, steps } = jobs[name];
     assert.doesNotMatch(body, /actions\/cache@/, name);
     for (const step of steps) {

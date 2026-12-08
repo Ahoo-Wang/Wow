@@ -242,12 +242,15 @@ jobs:
   # :integrationTest` over its shards, on JDK 25 and 21). Run here again, on
   # one runner, the container-backed tests overloaded it (10.0.0-beta.13's run
   # 44970598998 lost its runner after 70 minutes). publicationCheck takes
-  # about 1.5 minutes in ci.yml with the build cache; the timeout leaves room
-  # for this build without it.
+  # about 1.5 minutes in ci.yml with the build cache. This build is cold (no
+  # cache: the Gradle home, the dependencies, every published module with its
+  # sources and javadoc jars, signing, two publishes), and its time on a
+  # hosted runner is unmeasured until the first release run: the timeout is a
+  # bound, as central-deploy's.
   preflight:
     needs: admission
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: read
     outputs:
