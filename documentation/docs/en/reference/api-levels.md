@@ -74,7 +74,6 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.spi.peer.PeerDiscovery` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.peer.PeerTargets` | interface | `wow-spi` |
 | `me.ahoo.wow.spi.peer.PeerDiscoveryConfig` | class | `wow-spi` |
-| `me.ahoo.wow.query.dataset.DatasetQueryModelProfile` | class | `wow-query` |
 | `me.ahoo.wow.query.dataset.DatasetVisibility` | interface | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetAccess` | class | `wow-query` |
 | `me.ahoo.wow.query.dataset.QueryDatasetScope` | class | `wow-query` |
@@ -99,9 +98,7 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.clickhouse.sink.AggregateSinkOptions` | class | `wow-clickhouse` |
 | `me.ahoo.wow.clickhouse.sink.ClickHouseSinkOptions` | class | `wow-clickhouse` |
 | `me.ahoo.wow.clickhouse.sink.ClickHouseSinkProvider` | class | `wow-clickhouse` |
-| `me.ahoo.wow.http.ops.parkedRoutes` | fun | `wow-http` |
 | `me.ahoo.wow.http.ops.OpsPaths` | object | `wow-http` |
-| `me.ahoo.wow.http.ops.subscriptionRoutes` | fun | `wow-http` |
 | `me.ahoo.wow.http.ops.WebhookNotifier` | class | `wow-http` |
 | `me.ahoo.wow.client.java.JavaQueryModels.datasets` | fun | `wow-client` |
 | `me.ahoo.wow.cosec.CoSecActions` | object | `wow-cosec` |
@@ -251,11 +248,9 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.runtime.subscription.ParkedNotice.entry` | val | `wow-runtime` |
 | `me.ahoo.wow.runtime.subscription.ParkedNotice.spec` | val | `wow-runtime` |
 | `me.ahoo.wow.runtime.subscription.ParkedNotice.of` | fun | `wow-runtime` |
-| `me.ahoo.wow.runtime.wait.SubscriptionDirectory` | interface | `wow-runtime` |
 | `me.ahoo.wow.query.QueryScope` | class | `wow-query` |
 | `me.ahoo.wow.query.QueryCaller` | class | `wow-query` |
 | `me.ahoo.wow.query.admission.AdmittedQuery` | class | `wow-query` |
-| `me.ahoo.wow.query.admission.QueryAdmission` | class | `wow-query` |
 | `me.ahoo.wow.query.admission.QueryBudget` | class | `wow-query` |
 | `me.ahoo.wow.query.aggregation.denseGroup` | val | `wow-query` |
 | `me.ahoo.wow.query.backend.countBounded` | fun | `wow-query` |
@@ -350,7 +345,6 @@ The two lists below are generated from the sources of the published modules: the
 | `me.ahoo.wow.tck.subscription.LeaseStoreSpec` | class | `wow-tck` |
 | `me.ahoo.wow.tck.timer.TimerStoreSpec` | class | `wow-tck` |
 | `me.ahoo.wow.tck.transport.TopicTransportSpec` | class | `wow-tck` |
-| `me.ahoo.wow.tck.values.ValueSemanticsSpec` | class | `wow-tck` |
 | `me.ahoo.wow.query.tck.AccessFilterSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetAccessSpec` | class | `wow-query-tck` |
 | `me.ahoo.wow.query.tck.DatasetAggregationCases` | class | `wow-query-tck` |

@@ -113,7 +113,7 @@ class ContractWaitHopsTest {
     private fun ContractDirectory.refusal(
         plan: WaitPlan,
         type: me.ahoo.wow.api.aggregate.AggregateType = ITEM,
-    ): String? = (WaitChain.of(plan, type, this, MAX_HOPS) as? WaitChain.Invalid)?.reason
+    ): String? = (WaitChain.of(plan, type, asSubscriptionDirectory(), MAX_HOPS) as? WaitChain.Invalid)?.reason
 
     /** The hops of the generated `SalesContract.Wait`, by constant, read as the generated source declares them. */
     private fun generatedHops(): Map<String, Hop> {
