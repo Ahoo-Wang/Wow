@@ -4,6 +4,7 @@
  * you may obtain a copy at http://www.apache.org/licenses/LICENSE-2.0
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -34,9 +35,12 @@ import {
 //   they always cover what the release published.
 // - A real publish refuses a dirty working tree and a HEAD that is not the
 //   commit of `v<version>`: what goes out is exactly the tagged commit.
-// - `--pack <dir>` packs the packages and stops; `--tarballs <dir>` publishes
-//   tarballs packed earlier, so the release workflow packs, checks and
-//   publishes the same files.
+// - `--pack <dir>` packs the packages, prints the SHA-256 of each tarball
+//   (`sha256sum` lines) and stops; `--tarballs <dir>` publishes tarballs
+//   packed earlier, so the release workflow packs, checks and publishes the
+//   same files. It refuses them unless each has the SHA-256 that
+//   NPM_TARBALL_SHA256 (the lines `--pack` printed) gives it: npm-deploy
+//   publishes byte for byte what npm-pack packed.
 // - Only PUBLISHED packages go out; private packages never do.
 // - A package whose version is already on npm is skipped, so a failed run can
 //   be re-run after Maven succeeded.
@@ -202,6 +206,85 @@ export function tarballName(name, version) {
   return `${name.replace(/^@/, '').replace('/', '-')}-${version}.tgz`;
 }
 
+/** The environment variable that carries the SHA-256 lines `--pack` printed. */
+export const TARBALL_SHA256 = 'NPM_TARBALL_SHA256';
+
+/** The SHA-256 of a file, in hex. */
+export function sha256(file) {
+  return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
+/**
+ * The SHA-256 of each of the plan's tarballs in `dir`, one `sha256sum` line
+ * (`<hex>  <file>`) each, in publish order.
+ */
+export function tarballDigests(dir, plan) {
+  return plan
+    .map(({ name, version }) => {
+      const file = tarballName(name, version);
+      return `${sha256(join(dir, file))}  ${file}`;
+    })
+    .join('\n');
+}
+
+/**
+ * Why the plan's tarballs in `dir` are not the ones packed: a line of
+ * `recorded` that is not a digest, a tarball with no recorded SHA-256, a
+ * missing tarball, one whose SHA-256 differs, or a recorded tarball the plan
+ * does not publish. Empty when every tarball is byte for byte what was packed.
+ */
+export function digestProblems(dir, plan, recorded) {
+  const problems = [];
+  const expected = new Map();
+  for (const line of recorded.split('\n').map(line => line.trim())) {
+    if (line === '') continue;
+    const match = /^([0-9a-f]{64}) {2}(\S+)$/.exec(line);
+    if (!match) problems.push(`not a sha256sum line: ${line}`);
+    else if (expected.has(match[2]))
+      problems.push(`${match[2]}: recorded twice`);
+    else expected.set(match[2], match[1]);
+  }
+  const files = plan.map(({ name, version }) => tarballName(name, version));
+  for (const file of files) {
+    const packed = expected.get(file);
+    const tarball = join(dir, file);
+    if (packed === undefined) {
+      problems.push(`${file}: no recorded SHA-256`);
+      continue;
+    }
+    if (!existsSync(tarball)) {
+      problems.push(`${file} does not exist`);
+      continue;
+    }
+    const actual = sha256(tarball);
+    if (actual !== packed)
+      problems.push(
+        `${file}: SHA-256 ${actual}, but it was packed as ${packed}`,
+      );
+  }
+  for (const file of expected.keys())
+    if (!files.includes(file))
+      problems.push(`${file}: recorded, but the plan does not publish it`);
+  return problems;
+}
+
+/**
+ * Refuses the tarballs in `dir` unless each is byte for byte what was packed,
+ * by the SHA-256 lines `--pack` printed (`recorded`); no lines is a refusal too.
+ */
+export function verifyTarballs(dir, plan, recorded) {
+  if (!recorded?.trim())
+    throw new Error(
+      `refusing the tarballs in ${dir}: ${TARBALL_SHA256} is not set (the SHA-256 lines publish-npm.mjs --pack printed)`,
+    );
+  const problems = digestProblems(dir, plan, recorded);
+  if (problems.length > 0)
+    throw new Error(
+      `refusing the tarballs in ${dir}, which are not the ones packed:\n  ${problems.join('\n  ')}`,
+    );
+  console.log(`tarballs: each has the SHA-256 it was packed with`);
+}
+
 /**
  * Packs a package with pnpm, which rewrites `workspace:` and `catalog:` ranges,
  * into `destination` and returns the tarball's path.
@@ -277,8 +360,9 @@ if (
   }
   const dryRun = args.includes('--dry-run');
   const provenance = !args.includes('--no-provenance');
-  // --pack <dir>: only pack the packages into <dir>, for the package check and
-  // the publish job. --tarballs <dir>: publish those tarballs, not fresh packs.
+  // --pack <dir>: only pack the packages into <dir> and print their SHA-256,
+  // for the package check and the publish job. --tarballs <dir>: publish those
+  // tarballs, not fresh packs, once each has its recorded SHA-256.
   const packInto = option(args, '--pack');
   const tarballs = option(args, '--tarballs');
   const version = readProjectVersion();
@@ -286,9 +370,14 @@ if (
 
   if (packInto) {
     mkdirSync(packInto, { recursive: true });
-    for (const { dir } of plan) console.log(pack(ROOT, dir, packInto));
+    for (const { dir } of plan) pack(ROOT, dir, packInto);
+    // The record npm-deploy checks the tarballs against, taken the moment
+    // they exist.
+    console.log(tarballDigests(packInto, plan));
     process.exit(0);
   }
+  // Before anything else reads them: these are the tarballs packed.
+  if (tarballs) verifyTarballs(tarballs, plan, process.env[TARBALL_SHA256]);
 
   const tags = git(['tag', '--list', 'v*']).split('\n').filter(Boolean);
   const tag = distTag(version, tags);

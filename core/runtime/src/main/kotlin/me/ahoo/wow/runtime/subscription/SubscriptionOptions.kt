@@ -24,6 +24,7 @@ import me.ahoo.wow.spi.ledger.ParkedRetrySpec
 import me.ahoo.wow.spi.subscription.SubscriptionId
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -298,6 +299,13 @@ class BackpressureOptions @InternalWowApi constructor(
  * at a time probes whether what failed is back, the first [initialBackoff] after the pause, each next one twice as long
  * after the previous one failed, at most [maxBackoff].
  *
+ * No pause rests on inference alone for longer than [maxInferredPause]: a handler defect that several aggregates meet
+ * looks like an outage, and no success may come to end it. Once [maxInferredPause] has passed with no handling
+ * succeeding and no failure classified systemic (since the pause began, or since the last one during it), the next
+ * failure ends the pause; from then on, until a handling succeeds, each failure is charged to its aggregate, which
+ * parks once its budget is spent, and no count pauses the partition. An outage whose probes keep failing systemic stays
+ * paused as long as it lasts.
+ *
  * Fields may be added: Wow builds it from the host's configuration, so the constructor is internal
  * to Wow.
  */
@@ -306,6 +314,7 @@ class SystemicFailureOptions @InternalWowApi constructor(
     val window: Duration = 10.seconds,
     val initialBackoff: Duration = 1.seconds,
     val maxBackoff: Duration = 30.seconds,
+    val maxInferredPause: Duration = 1.minutes,
 ) {
     init {
         require(failingAggregates == 0 || failingAggregates >= 2) {
@@ -314,6 +323,9 @@ class SystemicFailureOptions @InternalWowApi constructor(
         require(window.isPositive()) { "The window of the failing aggregates is positive." }
         require(initialBackoff.isPositive() && initialBackoff <= maxBackoff) {
             "The probe backoff is positive and at most the maximum backoff."
+        }
+        require(maxInferredPause.isPositive() && maxInferredPause.isFinite()) {
+            "The longest pause with no systemic failure is positive and finite."
         }
     }
 
@@ -329,9 +341,10 @@ class SystemicFailureOptions @InternalWowApi constructor(
 
     override fun toString(): String =
         "SystemicFailureOptions(failingAggregates=$failingAggregates, window=$window, initialBackoff=$initialBackoff, " +
-            "maxBackoff=$maxBackoff)"
+            "maxBackoff=$maxBackoff, maxInferredPause=$maxInferredPause)"
 
-    private fun valueFields(): List<Any?> = listOf(failingAggregates, window, initialBackoff, maxBackoff)
+    private fun valueFields(): List<Any?> =
+        listOf(failingAggregates, window, initialBackoff, maxBackoff, maxInferredPause)
 }
 
 /**

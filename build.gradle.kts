@@ -24,6 +24,7 @@ import org.gradle.api.tasks.testing.TestListener
 import org.gradle.api.tasks.testing.TestResult
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.language.base.plugins.LifecycleBasePlugin
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
 import org.gradle.testretry.TestRetryPlugin
 import org.jetbrains.dokka.gradle.DokkaExtension
 import org.jetbrains.dokka.gradle.DokkaPlugin
@@ -155,11 +156,13 @@ val libraryProjects = publishProjects - bomProjects + incubatingProjects + e2eBe
 val bomConstrainedProjects = publishedLibraries
 val isInCI = !System.getenv("CI").isNullOrEmpty()
 // The JDK the tests run on, when not the toolchain's: CI runs them on Temurin 25 (`-Pwow.test.java=25`; D368 runs
-// Wow on 25), and off pull requests on the toolchain's 21 too (D29), while the toolchain still compiles for 21.
+// Wow on 25), and on workflow_dispatch (nightly and release admission) on the toolchain's 21 too (D29), while the
+// toolchain still compiles for 21.
 val testJava = providers.gradleProperty("wow.test.java").orNull
 ext.set("libraryProjects", libraryProjects)
 ext.set("e2eBenchmarkProjects", e2eBenchmarkProjects)
 ext.set("bomConstrainedProjects", bomConstrainedProjects)
+ext.set("projectByArtifact", (releaseProjects - bomProjects).associateBy { it.artifactName() })
 
 enum class WowTestLayer(
     val sourceSetName: String,
@@ -205,15 +208,13 @@ val integrationShardProjects = providers.gradleProperty("wow.integration.project
 
 // ci.yml runs `:check` in shards (its `check` matrix): `-Pwow.check.shard=<name>` narrows `:check`, and the test data
 // `coverageReport` reads, to the shard's modules. The named shards list theirs and `rest` takes every other module, so
-// each module is checked in exactly one shard. They are balanced by the CI jobs' task timings (ubuntu-latest, the
-// uncached pull request runs of 2026-10-25 and 26): `:spring-boot:test` runs about 5¼ minutes on its own and the
-// compiler's and the Gradle plugin's tests about 6 side by side, so the host and the tools each take a shard with
-// little else, and the applications on the host (their tests ½ to 1¼ minutes each) take one of their own; with them
-// beside it, the host's tests waited 3 to 4½ minutes for its test classes behind theirs. A module whose code other
-// modules' tests exercise sits with them (CoSec, the HTTP edge and the client with the host, the analytics catalog's
-// domain with its server, the query engine with the services that query): Codecov merges the shards' reports line by
-// line but not branch by branch, so a branch covered half in one shard and half in another would count as partly
-// covered.
+// each module is checked in exactly one shard. They are balanced by the CI jobs' task timings: `:spring-boot:test`,
+// `:runtime:test`, `:gradle-plugin:test`, and `:compiler:test` are the heaviest unit suites, so each sits in its own
+// shard (`host`, `runtime`, `gradle-plugin`, `tooling`), while the applications on the host sit together in `apps`.
+// A module whose code other modules' tests exercise sits with them (CoSec, the HTTP edge and the client with the host,
+// the analytics catalog's domain with its server, the query engine with the services that query): Codecov merges the
+// shards' reports line by line but not branch by branch, so a branch covered half in one shard and half in another
+// would count as partly covered.
 val checkShards = mapOf(
     "host" to includedProjects(":spring-boot", ":cosec", ":http", ":client"),
     "apps" to includedProjects(
@@ -222,7 +223,9 @@ val checkShards = mapOf(
         ":eshop-payment-server", ":quickstart", ":java-smoke", ":query", ":query-api", ":query-tck",
         ":elasticsearch", ":migrate-data",
     ),
-    "tooling" to includedProjects(":compiler", ":gradle-plugin", ":manifest-tools", ":models"),
+    "runtime" to includedProjects(":runtime", ":observability", ":cocache", ":spring-cloud"),
+    "gradle-plugin" to includedProjects(":gradle-plugin"),
+    "tooling" to includedProjects(":compiler", ":manifest-tools", ":models"),
 )
 checkShards.forEach { (name, projects) ->
     val strays = projects - moduleProjects
@@ -659,6 +662,9 @@ configure(libraryProjects) {
     apply<TestRetryPlugin>()
     tasks.withType<Test> {
         useJUnitPlatform()
+        if ((name == JavaPlugin.TEST_TASK_NAME || name == SPRINGDOC_JACKSON_TEST) && project !in gradlePluginProjects) {
+            maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
+        }
         testLogging {
             exceptionFormat = TestExceptionFormat.FULL
         }
@@ -733,6 +739,10 @@ configure(jacksonTestProjects) {
         description = "Runs the unit tests on the Jackson springdoc lifts a platform(...) application to."
         group = LifecycleBasePlugin.VERIFICATION_GROUP
         shouldRunAfter(tasks.named(JavaPlugin.TEST_TASK_NAME))
+        // coverageReport reads only `test`'s execution data, so skip JaCoCo instrumentation overhead here.
+        extensions.configure<JacocoTaskExtension> {
+            isEnabled = false
+        }
         val boot = provider { readBootJackson() }
         val springdoc = provider { readSpringdocJackson() }
         onlyIf("springdoc's Jackson is another than Boot's") { springdoc.get() != boot.get() }

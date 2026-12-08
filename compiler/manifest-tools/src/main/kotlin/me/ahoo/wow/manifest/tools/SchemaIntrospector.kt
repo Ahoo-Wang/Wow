@@ -122,6 +122,7 @@ internal class SchemaIntrospector(
     private val mapper: JsonMapper = JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()
 
     fun complete(fragment: Manifest): Manifest {
+        val declaredOverrides = SchemaOverrideResources.resolve(classLoader, schemaOverrides, mapper)
         val aggregates = fragment.contexts.flatMap { it.aggregates }
         val types = fragment.unresolvedSchemaRefs.map(Manifest::schemaKey)
             .filterNot { it.startsWith(CommandRoutes.SYSTEM_SEGMENT_PREFIX) }.associateWith(::load) +
@@ -134,15 +135,17 @@ internal class SchemaIntrospector(
         val responses = fragment.contexts.flatMap { it.routes }.mapNotNull { it.response }.flatMap(Manifest::refsOf)
             .filter(Manifest::isSchemaRef).mapNotNull { types[Manifest.schemaKey(it)] }
         // Refuse unsupported contract shapes, verify query/unwrapping/value-class/read rules before generating schemas.
-        verifyContractTypes(fragment, types, states, events, commands, responses)
+        verifyContractTypes(fragment, types, states, events, commands, responses, declaredOverrides.keys)
         val queryKeywords = QueryFieldKeywords(states.toSet())
-        val overrides = SchemaOverrides(schemaOverrides.mapValues { (key, schema) -> parse(key, schema) }, mapper)
+        val overrides = SchemaOverrides(declaredOverrides, mapper)
         val anyGetters = AnyGetterValues(queryKeywords, overrides)
         val marks = WriteOnlyMarks()
-        val generator = generator(queryKeywords, overrides, anyGetters, marks)
-        val generated = generated(generator, types)
+        val generator = generator(queryKeywords, overrides, anyGetters, marks, declaredOverrides.keys)
+        val generated = generated(generator, types, overrides, fragment.defs.keys)
         // No sensitive value among an any-getter's entries, under keys no schema declares (#7771).
-        anyGetters.requireUnsensitive { key, type -> generated(generator, mapOf(key to type)) }
+        anyGetters.requireUnsensitive { key, type ->
+            generated(generator, mapOf(key to type), overrides, fragment.defs.keys)
+        }
         // Once every class is described, an any-getter's values among them, what would answer a value its author hid.
         requireHiddenUnanswered(marks, aggregates)
         val defs = fragment.defs + described(generated, aggregates)
@@ -167,11 +170,11 @@ internal class SchemaIntrospector(
             all = types.values + states,
             statesAndEvents = states + events,
             commands = commands,
-            declared = schemaOverrides.keys,
+            declared = declaredOverrides.keys,
             models = models,
         )
         val writtenRoots = (states + events + commands + responses).associateBy { it.name }
-        WrittenSchemaParity.require(writtenRoots, defs, schemaOverrides.keys, models)
+        WrittenSchemaParity.require(writtenRoots, defs, declaredOverrides.keys, models)
         return fragment.copyWith(
             contexts =
             fragment.contexts.map { context ->
@@ -256,12 +259,31 @@ internal class SchemaIntrospector(
     }
 
     /**
-     * The schemas [generator] writes of [types] and of the types they refer to: each of [types] under its key, or
-     * under its definition's where the generator defines it, the others under their definitions' keys.
+     * The schemas [generator] writes of [types], of any `#/$defs/<class>` referenced by applied [overrides], and of
+     * the types they refer to: each of [types] under its key, or under its definition's where the generator defines
+     * it, the others under their definitions' keys.
      */
-    private fun generated(generator: SchemaGenerator, types: Map<String, Type>): Map<String, Map<String, Any?>> {
+    private fun generated(
+        generator: SchemaGenerator,
+        types: Map<String, Type>,
+        overrides: SchemaOverrides,
+        existingDefs: Set<String>,
+    ): Map<String, Map<String, Any?>> {
+        overrides.clearReferencedDefinitions()
         val builder = generator.buildMultipleSchemaDefinitions()
-        val references = types.mapValues { (_, type) -> builder.createSchemaReference(type) }
+        val references = LinkedHashMap<String, ObjectNode>(types.size)
+        types.forEach { (key, type) -> references[key] = builder.createSchemaReference(type) }
+        // Keep #/$defs/<class> targets referenced by applied schemaOverrides in $defs so single-use targets are not
+        // inlined away and override $refs do not dangle.
+        val seen = HashSet<String>(references.keys).apply { addAll(existingDefs) }
+        while (true) {
+            val pending = overrides.drainReferencedDefinitions().filter { it !in seen }
+            if (pending.isEmpty()) break
+            for (key in pending) {
+                seen += key
+                loadOrNull(key)?.let { type -> references[key] = builder.createSchemaReference(type) }
+            }
+        }
         val definitions = builder.collectDefinitions(DEFS)
         // A type referred to only by the fragment is inlined into its reference: it becomes the definition.
         val defined = definitions.properties().associate { it.key to it.value }
@@ -275,6 +297,15 @@ internal class SchemaIntrospector(
         mapper.convertValue(schema, Map::class.java) as Map<String, Any?>
 
     private fun load(binaryName: String): Class<*> = Class.forName(binaryName, false, classLoader)
+
+    private fun loadOrNull(binaryName: String): Class<*>? =
+        try {
+            load(binaryName)
+        } catch (_: ClassNotFoundException) {
+            null
+        } catch (_: LinkageError) {
+            null
+        }
 
     /**
      * Fails on what would answer a value its author hid from every read, once every class is described: a write-only
@@ -294,10 +325,11 @@ internal class SchemaIntrospector(
         events: List<Class<*>>,
         commands: List<Class<*>>,
         responses: List<Class<*>>,
+        declaredOverrides: Set<String>,
     ) {
         val all = types.values + states
         val payloads = states + events + commands + responses
-        WrittenModelRefusals.requireEarly(all = all, declared = schemaOverrides.keys, models = models)
+        WrittenModelRefusals.requireEarly(all = all, declared = declaredOverrides, models = models)
         val held = all.distinct().flatMap(StoredQueryTypes::of)
         check(held.isEmpty()) { StoredQueryTypes.problem(held) }
         val rewritten = NestedUnwrapping.problems(payloads)
@@ -309,9 +341,9 @@ internal class SchemaIntrospector(
         check(uncarried.isEmpty()) { CommandBodyProperties.problem(uncarried) }
         val unwritten = UnwrittenReads.problems(fragment, types, models)
         check(unwritten.isEmpty()) { UnwrittenReads.problem(unwritten) }
-        val unknowable = PolymorphicTypes.problems(all, schemaOverrides.keys)
+        val unknowable = PolymorphicTypes.problems(all, declaredOverrides)
         check(unknowable.isEmpty()) { PolymorphicTypes.problem(unknowable) }
-        val reshaped = FormatShapes.problems(all, schemaOverrides.keys)
+        val reshaped = FormatShapes.problems(all, declaredOverrides)
         check(reshaped.isEmpty()) { FormatShapes.problem(reshaped) }
     }
 
@@ -323,12 +355,13 @@ internal class SchemaIntrospector(
         overrides: SchemaOverrides,
         anyGetters: AnyGetterValues,
         marks: WriteOnlyMarks,
+        declaredOverrides: Set<String>,
     ): SchemaGenerator {
         val builder = SchemaGeneratorConfigBuilder(mapper, SchemaVersion.DRAFT_2020_12, OptionPreset.PLAIN_JSON)
         // A reference Wow's JSON writes as its referent is described as it, ahead of every other target.
         ReferenceTypes.applyTo(builder, overrides)
         // A polymorphic type is [PolymorphicTypes]'s, as a property and as a definition, ahead of the Jackson module's.
-        PolymorphicTypes.applyTo(builder, schemaOverrides.keys, WireFormats::classOf)
+        PolymorphicTypes.applyTo(builder, declaredOverrides, WireFormats::classOf)
         // Ahead of the Jackson module's enumerations by their @JsonValue values, which would call one whose value is no
         // scalar a string ([SchemaOverrides.enums]).
         builder.forTypesInGeneral().withCustomDefinitionProvider(overrides.enums)
@@ -364,7 +397,7 @@ internal class SchemaIntrospector(
         // ahead of the generator's own simple types, which the options add when the configuration is built.
         builder.with(WireTypes.module())
         // Whether a value takes null, and whether a body may leave it out, as Wow's JSON reads it (#7706, #7728).
-        val requiredness = Requiredness()
+        val requiredness = Requiredness(models)
         builder.forFields()
             .withIgnoreCheck(WrittenSchemaParity::excludedByJackson)
             .withRequiredCheck(requiredness::required)
@@ -405,38 +438,6 @@ internal class SchemaIntrospector(
         "Schemas that refer where no walk follows: ${problems.joinToString("; ")}. Wow's reader, its masks and the " +
             "build's checks follow a \$ref of #/\$defs/<key> alone, so a node refuses every masked read of a payload " +
             "whose schema holds another reference: write a \$ref of #/\$defs/<the class's binary name>."
-
-    private fun parse(type: String, schema: String): ObjectNode {
-        val node = mapper.readTree(schema)
-        require(node is ObjectNode) { "The schema override of $type is not a JSON object: $schema" }
-        val other = otherThanSchemaIn(schemaMap(node), "")
-        require(other == null) {
-            "The schema override of $type holds $other where Wow's reader takes a schema object: write {} for true " +
-                "(any value) and {\"not\": {}} for false (no value)."
-        }
-        return node
-    }
-
-    /**
-     * The first place of [schema] where Wow's reader takes a schema object and the override holds another value, a
-     * boolean schema say, with that value (`properties.note (true)`); null when it holds none. The reader takes one for
-     * a property, a member of the lists of schemas ([SchemaShapes.BRANCHES]) and what it reads below them and the
-     * contained schemas ([SchemaShapes.CONTAINED]); a map's values may be `true` or `false`. It looks further than the
-     * reader reads: below a `writeOnly` property, a property whose name is no query path segment, and the keywords a
-     * `type` excludes, which the reader leaves unread. That is a refusal too many there, never one too few.
-     */
-    private fun otherThanSchemaIn(schema: Map<*, *>, place: String): String? {
-        val properties = (schema[SchemaShapes.PROPERTIES] as? Map<*, *>).orEmpty()
-            .map { (name, child) -> "${place}properties.$name" to child }
-        val members = SchemaShapes.BRANCHES.flatMap { keyword ->
-            (schema[keyword] as? List<*>).orEmpty().mapIndexed { index, child -> "$place$keyword[$index]" to child }
-        }
-        val contained = SchemaShapes.CONTAINED.keys.map { "$place$it" to schema[it] }.filter { it.second is Map<*, *> }
-        return (properties + members).firstOrNull { it.second !is Map<*, *> }?.let { (at, value) -> "$at ($value)" }
-            ?: (properties + members + contained).firstNotNullOfOrNull { (at, child) ->
-                otherThanSchemaIn(child as Map<*, *>, "$at.")
-            }
-    }
 
     /**
      * What a plain JSON type does not say of a value ([WireTypes]): its `format` (`int32`, `int64`, `decimal`,

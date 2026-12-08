@@ -20,9 +20,10 @@
 # dispatch runs everything. The JVM tests run on Temurin 25, as Wow runs. The
 # Node 22 jobs (the unit matrix's Node 22 legs, view-engine's Node 22 shards and
 # Package / Node 22.12.0) and the JVM tests on Temurin 21, the floor Wow
-# supports (the check and integration matrices' JDK 21 legs), run on pushes to
-# main and on dispatch, never on a pull request: nightly.yml dispatches this
-# workflow on main every night main moved.
+# supports (the check and integration matrices' JDK 21 legs), run on
+# workflow_dispatch (nightly.yml dispatches this workflow on main every night
+# main moved, and release admission requires a dispatch run), never on pull
+# requests or routine pushes to main.
 name: CI
 on:
   pull_request:
@@ -40,16 +41,20 @@ permissions:
   contents: read
 
 concurrency:
-  # A pull request's new push cancels its older run. Every push to main runs to
-  # the end in a group of its own commit: in one group a newer push replaces
-  # the run still pending (GitHub keeps one), and that commit got no coverage
-  # report, so Codecov compared later pull requests with an older base. A manual
-  # full run (workflow_dispatch) gets its own group too.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || format('{0}-{1}', github.event_name, github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A pull request's new push cancels its older run, and a newer push to main
+  # supersedes an in-progress push run so rapid merges do not saturate the
+  # account's runner quota; nightly and release admission use workflow_dispatch,
+  # which runs to completion in its own non-cancelling group.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 env:
   CI: GITHUB_ACTIONS
+  # CI runners have 16 GiB RAM; give the Gradle daemon more headroom than local -Xmx2g.
+  GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx5g -Dfile.encoding=UTF-8"
+  # Optional read-only shared HTTP remote Gradle Build Cache (inactive when unset;
+  # no credentials in jobs that restore Actions caches, per #8472).
+  WOW_GRADLE_CACHE_URL: ${{ vars.WOW_GRADLE_CACHE_URL }}
 
 jobs:
   scope:
@@ -110,11 +115,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [host, apps, tooling, rest]
-        # The tests on Temurin 25, as Wow runs (D368), and off pull requests on Temurin 21 too, the floor Wow supports
-        # (D29): the toolchain compiles for 21 either way, and only the test JVM is 25 (`-Pwow.test.java`). The
-        # JDK 25 legs upload the coverage and rehearse the publications, on every run; the JDK 21 legs only test.
-        java: ${{ fromJSON(github.event_name == 'pull_request' && '["25"]' || '["25", "21"]') }}
+        shard: [host, apps, runtime, gradle-plugin, tooling, rest]
+        # The tests on Temurin 25, as Wow runs (D368), and on workflow_dispatch (nightly and release admission) on
+        # Temurin 21 too, the floor Wow supports (D29): the toolchain compiles for 21 either way, and only the test JVM
+        # is 25 (`-Pwow.test.java`). The JDK 25 legs upload the coverage and rehearse the publications; the JDK 21 legs
+        # only test.
+        java: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["25", "21"]' || '["25"]') }}
         include:
           - shard: rest
             publications: true
@@ -243,8 +249,8 @@ jobs:
       matrix:
         # Each shard's projects are its `include` entry's; the scope job checks that the two lists agree.
         shard: [eshop, host-platform, kafka-elasticsearch-clickhouse, mongo-postgres]
-        # On Temurin 25, and off pull requests on Temurin 21 too, as the check matrix.
-        java: ${{ fromJSON(github.event_name == 'pull_request' && '["25"]' || '["25", "21"]') }}
+        # On Temurin 25, and on workflow_dispatch on Temurin 21 too, as the check matrix.
+        java: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["25", "21"]' || '["25"]') }}
         include:
           - shard: eshop
             projects: :eshop-e2e :eshop-ordering-server
@@ -406,9 +412,9 @@ jobs:
       fail-fast: false
       matrix:
         package: ${{ fromJSON(needs.scope.outputs.unit-packages) }}
-        # Node 20 reached end of life on 2026-04-30. Node 22 off pull requests
+        # Node 20 reached end of life on 2026-04-30. Node 22 on workflow_dispatch
         # (see the top of the file).
-        node-version: ${{ fromJSON(github.event_name == 'pull_request' && '[24]' || '[22, 24]') }}
+        node-version: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[22, 24]' || '[24]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -446,7 +452,8 @@ jobs:
   # The npm packages as a consumer gets them: publint on the tarballs, types
   # under node16, nodenext and bundler resolution, and a fresh npm project that
   # installs, imports and requires them and runs the bins. Node 22.12.0 is the
-  # floor engines.node promises; the release preflight runs the same check.
+  # floor engines.node promises; the release's npm-pack and npm-check run the
+  # same check, split in two (package-check.mjs --only static, --only consumer).
   # The scope turns it on with sdk and for any change inside a PUBLISHED
   # package (view-engine's too), without the unit matrix.
   package:
@@ -458,8 +465,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The floor, 22.12.0, off pull requests (see the top of the file).
-        node-version: ${{ fromJSON(github.event_name == 'pull_request' && '["24"]' || '["22.12.0", "24"]') }}
+        # The floor, 22.12.0, on workflow_dispatch (see the top of the file).
+        node-version: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["22.12.0", "24"]' || '["24"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -612,7 +619,7 @@ jobs:
   view-engine-node22:
     name: View engine / Node 22 (${{ matrix.shard }}/3)
     needs: scope
-    if: github.event_name != 'pull_request' && needs.scope.outputs.view-engine == 'true'
+    if: github.event_name == 'workflow_dispatch' && needs.scope.outputs.view-engine == 'true'
     timeout-minutes: 20
     runs-on: ubuntu-latest
     strategy:
@@ -855,7 +862,7 @@ jobs:
           distribution: 'temurin'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: true
       # The service with the in-memory query backend of its own tests (its test
       # classes and the query backend specs, :query-tck, once :query's test
       # fixtures), as the global setup (test/view-store/globalSetup.ts) loads it.
@@ -873,11 +880,6 @@ jobs:
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_25_X64 }}
         run: pnpm --filter wow-integration-test test
-      # On main a failed job still saves its Gradle cache: an artifact Maven Central answered 404 for a moment would
-      # stay missing for this job's next runs, which would fail from the record without asking again.
-      - name: Forget the artifacts a repository answered 404 for
-        if: failure() && hashFiles('gradlew') != ''
-        run: .github/scripts/gradle-forget-missing.sh
 
   # The migrate-data image (migration/migrate-data/Dockerfile), built from the
   # commit's distribution and never pushed, then run as a user runs it: its
@@ -916,7 +918,7 @@ jobs:
           distribution: 'temurin'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: true
       - name: Build the distribution and the image
         run: |
           ./gradlew :migrate-data:installDist --stacktrace
@@ -949,11 +951,6 @@ jobs:
             -v "$PWD/migration/migrate-data/src/test/resources/image-smoke:/config:ro" \
             wow-migrate-data:ci check --config /config/migrate-data.json | tee check.txt
           grep -q 'Mapping check passed.' check.txt
-      # On main a failed job still saves its Gradle cache: an artifact Maven Central answered 404 for a moment would
-      # stay missing for this job's next runs, which would fail from the record without asking again.
-      - name: Forget the artifacts a repository answered 404 for
-        if: failure() && hashFiles('gradlew') != ''
-        run: .github/scripts/gradle-forget-missing.sh
 
   storybook-build:
     name: Build Storybook
@@ -1139,7 +1136,7 @@ jobs:
           distribution: 'temurin'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: true
       - name: Build the eShop services
         run: ./gradlew :eshop-e2e:eshopLocalClasspath --stacktrace
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -1153,6 +1150,18 @@ jobs:
         run: pnpm install --frozen-lockfile --filter wow-eshop-web...
       - name: Build the workspace packages the UI uses
         run: pnpm --filter "wow-eshop-web^..." build
+      - name: Resolve Playwright version
+        id: playwright
+        working-directory: examples/eshop/web
+        run: |
+          version=$(pnpm exec playwright --version | awk '{print $2}')
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
       - name: Install Chromium
         working-directory: examples/eshop/web
         # Without the system packages when apt cannot fetch them; the warning marks a run that fell back.
@@ -1171,11 +1180,6 @@ jobs:
           name: eshop-web-e2e
           path: examples/eshop/web/test-results/
           retention-days: 7
-      # On main a failed job still saves its Gradle cache: an artifact Maven Central answered 404 for a moment would
-      # stay missing for this job's next runs, which would fail from the record without asking again.
-      - name: Forget the artifacts a repository answered 404 for
-        if: failure() && hashFiles('gradlew') != ''
-        run: .github/scripts/gradle-forget-missing.sh
 
   ops-console:
     name: Ops Console
@@ -1232,7 +1236,7 @@ jobs:
           distribution: 'temurin'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: true
       # The server's distribution and test classes: the suite starts it with
       # its ledger simulator (e2e/start-ops-server.mjs).
       - name: Build the ops server
@@ -1248,6 +1252,18 @@ jobs:
         run: pnpm install --frozen-lockfile --filter wow-ops-console...
       - name: Build the console
         run: pnpm --filter 'wow-ops-console...' build
+      - name: Resolve Playwright version
+        id: playwright
+        working-directory: platform/ops/console
+        run: |
+          version=$(pnpm exec playwright --version | awk '{print $2}')
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
       - name: Install Chromium
         working-directory: platform/ops/console
         # Without the system packages when apt cannot fetch them; the warning marks a run that fell back.
@@ -1266,11 +1282,6 @@ jobs:
           name: ops-console-e2e
           path: platform/ops/console/test-results/
           retention-days: 7
-      # On main a failed job still saves its Gradle cache: an artifact Maven Central answered 404 for a moment would
-      # stay missing for this job's next runs, which would fail from the record without asking again.
-      - name: Forget the artifacts a repository answered 404 for
-        if: failure() && hashFiles('gradlew') != ''
-        run: .github/scripts/gradle-forget-missing.sh
 
   # The analytics catalog console (platform/analytics/catalog/console, roadmap
   # 7.2c): its lint, types, unit and component tests with coverage, and build;
@@ -1332,7 +1343,7 @@ jobs:
           distribution: 'temurin'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: true
       # The server's distribution and test classes: the suite starts it with
       # its warehouse simulator (e2e/start-catalog-server.mjs).
       - name: Build the catalog server
@@ -1348,6 +1359,18 @@ jobs:
         run: pnpm install --frozen-lockfile --filter wow-analytics-catalog-console...
       - name: Build the console
         run: pnpm --filter 'wow-analytics-catalog-console...' build
+      - name: Resolve Playwright version
+        id: playwright
+        working-directory: platform/analytics/catalog/console
+        run: |
+          version=$(pnpm exec playwright --version | awk '{print $2}')
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browser
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-chromium
       - name: Install Chromium
         working-directory: platform/analytics/catalog/console
         # Without the system packages when apt cannot fetch them; the warning marks a run that fell back.
@@ -1366,11 +1389,6 @@ jobs:
           name: catalog-console-e2e
           path: platform/analytics/catalog/console/test-results/
           retention-days: 7
-      # On main a failed job still saves its Gradle cache: an artifact Maven Central answered 404 for a moment would
-      # stay missing for this job's next runs, which would fail from the record without asking again.
-      - name: Forget the artifacts a repository answered 404 for
-        if: failure() && hashFiles('gradlew') != ''
-        run: .github/scripts/gradle-forget-missing.sh
 
   # The industry comparison's Axon Framework server (test/benchmarks/axon-server):
   # a Gradle build of its own, outside the repository's (Axon Framework 4 runs
@@ -1485,6 +1503,28 @@ jobs:
           verbose: true
           disable_search: true
           files: ./coverage/coverage-jvm-unit-apps/coverageReport.xml
+      - name: Upload jvm-unit-runtime
+        if: hashFiles('coverage/coverage-jvm-unit-runtime/coverageReport.xml') != ''
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          flags: jvm-unit
+          name: jvm-unit-runtime
+          fail_ci_if_error: false
+          verbose: true
+          disable_search: true
+          files: ./coverage/coverage-jvm-unit-runtime/coverageReport.xml
+      - name: Upload jvm-unit-gradle-plugin
+        if: hashFiles('coverage/coverage-jvm-unit-gradle-plugin/coverageReport.xml') != ''
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          flags: jvm-unit
+          name: jvm-unit-gradle-plugin
+          fail_ci_if_error: false
+          verbose: true
+          disable_search: true
+          files: ./coverage/coverage-jvm-unit-gradle-plugin/coverageReport.xml
       - name: Upload jvm-unit-tooling
         if: hashFiles('coverage/coverage-jvm-unit-tooling/coverageReport.xml') != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1

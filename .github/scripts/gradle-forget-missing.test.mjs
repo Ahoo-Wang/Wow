@@ -121,7 +121,7 @@ test('every metadata version a home holds loses its record, and nothing else', (
   );
 });
 
-/** Each job of each workflow that sets up Gradle: its file, name, whether it only reads the cache, and its text. */
+/** Each job of each workflow that sets up Gradle: its file, name, whether it saves no cache (read-only or disabled), and its text. */
 function gradleJobs() {
   const dir = join(ROOT, '.github/workflows');
   return readdirSync(dir)
@@ -140,7 +140,7 @@ function gradleJobs() {
         return {
           file,
           name: lines[start].trim().slice(0, -1),
-          readOnly: /cache-read-only:\s*true\b/.test(text),
+          readOnly: /cache-(?:read-only|disabled):\s*true\b/.test(text),
           text,
         };
       });
@@ -157,18 +157,12 @@ const STEP = [
 test('every job that saves the Gradle cache forgets its 404 records last when it fails; a read-only one does not', () => {
   const jobs = gradleJobs();
   const writers = jobs.filter(job => !job.readOnly);
-  // The twelve of 2026-11-19 but h2-stage2.yml's, deleted with spike H2's stage 2: on main they save the Gradle home,
-  // a pull request's runs only read it.
+  // Jobs that save the Gradle home on main (secondary Gradle jobs read the main cache without duplicating it, and
+  // documentation-deploy.yml's dokka restores no cache since it builds what Pages deploys (#8464)).
   assert.deepEqual(writers.map(job => `${job.file}:${job.name}`).sort(), [
     'ci.yml:axon-server',
-    'ci.yml:catalog-console-e2e',
     'ci.yml:check',
-    'ci.yml:eshop-web-e2e',
     'ci.yml:integration',
-    'ci.yml:migrate-data-image',
-    'ci.yml:ops-console-e2e',
-    'ci.yml:view-store-contract',
-    'documentation-deploy.yml:dokka',
     'mongo-cluster.yml:cluster',
     'soak.yml:soak',
   ]);

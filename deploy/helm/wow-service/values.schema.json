@@ -338,6 +338,16 @@
             "onlyGateway": {
               "type": "boolean"
             },
+            "gatewayNamespace": {
+              "type": "string",
+              "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$",
+              "maxLength": 63,
+              "description": "The namespace the gateway runs in, when it is not the release's own. Applies to the chart's default public.from rule; mutually exclusive with sameNamespace and an explicit from."
+            },
+            "sameNamespace": {
+              "type": "boolean",
+              "description": "Whether the gateway runs in the release's own namespace, omitting namespaceSelector from the chart's default public.from rule. Mutually exclusive with gatewayNamespace and an explicit from."
+            },
             "from": {
               "type": "array",
               "items": {

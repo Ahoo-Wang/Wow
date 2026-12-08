@@ -179,11 +179,18 @@ tasks.processResources {
     // The Kotlin Wow builds with: the plugin requires the Kotlin Gradle plugin of one minor version before it at least.
     val kotlinVersion = libs.versions.kotlin.asProvider().get()
     val kspVersion = libs.versions.ksp.get()
+    val springBootBom = libs.spring.boot.dependencies.get().toString()
     inputs.property("version", version)
     inputs.property("kotlinVersion", kotlinVersion)
     inputs.property("kspVersion", kspVersion)
+    inputs.property("springBootBom", springBootBom)
     filesMatching("**/wow-gradle-plugin.properties") {
-        expand("version" to version, "kotlinVersion" to kotlinVersion, "kspVersion" to kspVersion)
+        expand(
+            "version" to version,
+            "kotlinVersion" to kotlinVersion,
+            "kspVersion" to kspVersion,
+            "springBootBom" to springBootBom,
+        )
     }
 }
 

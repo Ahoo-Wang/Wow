@@ -52,6 +52,23 @@ internal object ManifestToolsWork {
         return Consumer { logger.warn(it) }
     }
 
+    /** Validates and writes an api module's `META-INF/wow/schema-overrides.json` (`ManifestTools.writeSchemaOverrides`). */
+    abstract class WriteSchemaOverrides : WorkAction<WriteSchemaOverrides.Parameters> {
+        interface Parameters : WorkParameters {
+            val schemaOverrides: MapProperty<String, String>
+            val output: DirectoryProperty
+        }
+
+        override fun execute() {
+            call(
+                javaClass.classLoader,
+                "writeSchemaOverrides",
+                parameters.schemaOverrides.get(),
+                parameters.output.get().asFile,
+            )
+        }
+    }
+
     /** Completes one fragment of the compiler with the schemas of the module's classes. */
     abstract class CompleteFragment : WorkAction<CompleteFragment.Parameters> {
         interface Parameters : WorkParameters {

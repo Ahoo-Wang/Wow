@@ -101,9 +101,9 @@ data class AggregatePage(val refs: List<AggregateRef>, val next: String?) {
 
 /**
  * The walk of one aggregate type, as its log records it ([AccessWalks.walk]): [schema], the type's access schema it
- * stamps with; [heads], each partition's head when it was claimed, which bound the streams it stamps (later ones are
- * the follower's); [cursor], the page of aggregates it is past (null: none yet); [walked], the aggregates it stamped;
- * whether it is [completed].
+ * stamps with; [heads], each partition's frontier when it was claimed ([me.ahoo.wow.spi.log.EventLog.frontier]), which
+ * bound the streams it stamps (later ones are the follower's); [cursor], the page of aggregates it is past (null: none
+ * yet); [walked], the aggregates it stamped; whether it is [completed].
  */
 @InternalWowApi
 data class AccessWalk(

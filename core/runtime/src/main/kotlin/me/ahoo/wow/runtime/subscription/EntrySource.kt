@@ -106,6 +106,12 @@ internal interface EntrySource {
     /** The checkpoint a subscription without one starts from in [partition], as [start] says. */
     suspend fun checkpointOf(start: SubscriptionStart, partition: Int): Long
 
+    /**
+     * How far [partition] reaches now, 0 when it holds nothing: a figure, what a partition opening behind catches up to
+     * ([PartitionRunner]), never a start: a log's head may lie above a sequence that can still commit (#8429).
+     */
+    suspend fun headOf(partition: Int): Long
+
     /** The partition [ref]'s entries are in. */
     suspend fun partitionOf(ref: AggregateRef): Int
 
@@ -229,6 +235,8 @@ internal class LogSource(private val log: EventLog) : EntrySource {
         log,
         partition
     )
+
+    override suspend fun headOf(partition: Int): Long = log.head(partition) ?: 0L
 
     override suspend fun partitionOf(ref: AggregateRef): Int = Partitioner.partitionOf(ref, log.partitions)
 

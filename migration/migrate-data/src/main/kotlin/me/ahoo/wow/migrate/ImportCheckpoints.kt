@@ -108,7 +108,8 @@ internal data class AgainCheckpoint(
 )
 
 /**
- * Where a comparison started ([CompareCheckpoint.since]): [heads], where the V10 log ended by partition; [at], the
+ * Where a comparison started ([CompareCheckpoint.since]): [heads], where the V10 log had settled by partition (its
+ * frontiers, #8429); [at], the
  * tool's clock; and the [fingerprint] of what its result depends on ([ComparisonFingerprint]).
  */
 internal data class ComparisonStart(val heads: Map<Int, Long>, val at: Long, val fingerprint: String)
@@ -116,9 +117,9 @@ internal data class ComparisonStart(val heads: Map<Int, Long>, val at: Long, val
 /**
  * Where the snapshot writing of one 9.x aggregate stands (`snapshot`, `import --snapshots`): [after] is the last
  * instance the walk went past, in the import's id order, and [completed] is set once it has gone past every one,
- * whether or not each snapshot was written. [heads] is where the V10 log ended, by partition, when the walk started, or
- * when the last catch-up of a completed walk did: what the log holds after them is what a catch-up writes. A checkpoint
- * an earlier version wrote has none.
+ * whether or not each snapshot was written. [heads] is where the V10 log had settled, by partition: its frontiers when
+ * the walk started (#8429), or the heads the last catch-up of a completed walk read through. What the log holds after
+ * them is what a catch-up writes. A checkpoint an earlier version wrote has none.
  *
  * [failed] counts the instances whose snapshot could not be written, and [failedInstances] names them, the next run
  * writing them first ([SnapshotWriter]); it is null once more than [SnapshotWriter.MAX_FAILED] failed, too many to

@@ -144,6 +144,45 @@ abstract class WowExtension {
      * [schemaOverrides], as the KSP option `wow.query.leaves`.
      */
     abstract val queryLeaves: SetProperty<String>
+
+    /**
+     * Whether the plugin aligns Jackson 3 (`tools.jackson.*`) on every JVM class path of this module to the version
+     * managed by its Spring Boot BOM (`true` by default).
+     *
+     * When a Gradle build imports `org.springframework.boot:spring-boot-dependencies` with `platform(...)` (directly,
+     * through a platform project such as `:dependencies`, or through `wow-spring-boot`) beside a library that asks for
+     * a later Jackson 3 minor (such as `springdoc 3.2`'s `swagger-core 3`), Gradle lifts Jackson above Spring Boot's
+     * version unless Jackson's BOM is enforced in a non-published dependency scope. Keeping this enabled enforces
+     * `tools.jackson:jackson-bom` at Spring Boot's version on the module's resolvable class paths alone, so published
+     * POMs and Gradle Module Metadata carry no enforced platform.
+     *
+     * Does nothing when the module brings no Spring Boot BOM, when `io.spring.dependency-management` is applied, or
+     * when the module explicitly declares `tools.jackson:jackson-bom` or a versioned `tools.jackson.core:jackson-databind`.
+     * Set to `false` to leave Jackson resolution entirely to the build.
+     */
+    abstract val alignJackson: Property<Boolean>
+}
+
+/**
+ * The `wow { }` block of a module that applies `me.ahoo.wow.api`: schema overrides packaged with the api module's
+ * types in `META-INF/wow/schema-overrides.json`, discovered automatically by downstream domain and service modules
+ * that depend on it.
+ *
+ * ```kotlin
+ * wow {
+ *     schemaOverrides.put("sample.Money", """{"type":"string"}""")
+ * }
+ * ```
+ */
+abstract class WowApiExtension {
+    /**
+     * JSON Schemas (2020-12, as JSON text) that replace the introspected schema of a class, by its JVM binary name, or
+     * of a property, by the binary name of the class that declares the accessor Jackson writes it by, `#` and the
+     * property's declared name (`sample.Order#id`). Validated at build time and packaged into
+     * `META-INF/wow/schema-overrides.json` of this api module's jar so downstream consumer modules do not have to
+     * repeat them; an explicit entry in a downstream module's `wow { schemaOverrides }` takes precedence.
+     */
+    abstract val schemaOverrides: MapProperty<String, String>
 }
 
 /**

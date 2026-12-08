@@ -137,6 +137,9 @@ internal class LogGroupRouter(
     override suspend fun head(partition: Int): Long? =
         throw UnsupportedOperationException("Each log group has a head of its own: its sequences are its own.")
 
+    override suspend fun frontier(partition: Int): Long =
+        throw UnsupportedOperationException("Each log group has a frontier of its own: its sequences are its own.")
+
     override suspend fun heads(partitions: Collection<Int>): Map<Int, Long?> =
         throw UnsupportedOperationException("Each log group has heads of its own: its sequences are its own.")
 

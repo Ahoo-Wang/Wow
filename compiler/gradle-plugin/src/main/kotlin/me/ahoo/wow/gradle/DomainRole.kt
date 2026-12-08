@@ -82,6 +82,8 @@ internal object DomainRole {
         requireKotlin(project.path, kotlinPluginVersion(project))
         wowDependencies(project, JavaPlugin.IMPLEMENTATION_CONFIGURATION_NAME, KERNEL)
         configureKsp(project, extension, id)
+        // Keeps Jackson 3 aligned to the project's Spring Boot BOM on every build class path (never published).
+        AlignJackson.register(project, extension)
         // Its tests run Wow's JSON, and a service's runtime too.
         CheckJackson.register(project, service = id == WowPlugin.SERVICE_ID)
 
@@ -106,7 +108,11 @@ internal object DomainRole {
         val generate = project.tasks.register(GENERATE_FRAGMENT_TASK, GenerateManifestFragment::class.java) { task ->
             task.description = "Completes this module's Manifest fragment with the schemas of its types."
             task.fragments.from(compilerFragments)
-            task.classpath.from(main.output.classesDirs, classesOf(project, runtimeClasspath.get()))
+            task.classpath.from(
+                main.output.classesDirs,
+                classesOf(project, runtimeClasspath.get()),
+                resourcesOf(project, runtimeClasspath.get()),
+            )
             task.tools.from(tools)
             // The module's classes are read on the JVM that compiled them, not on the Gradle daemon's.
             task.launcher.set(
@@ -134,6 +140,20 @@ internal object DomainRole {
                 it.attribute(
                     LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
                     project.objects.named(LibraryElements::class.java, LibraryElements.CLASSES),
+                )
+            }
+        }.files
+
+    /**
+     * The resources variants of [classpath]: a project's processed resources directories (holding any api module's
+     * `META-INF/wow/schema-overrides.json`), never its jar, and a module's jar.
+     */
+    private fun resourcesOf(project: Project, classpath: Configuration): FileCollection =
+        classpath.incoming.artifactView { view ->
+            view.attributes {
+                it.attribute(
+                    LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+                    project.objects.named(LibraryElements::class.java, LibraryElements.RESOURCES),
                 )
             }
         }.files

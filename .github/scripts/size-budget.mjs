@@ -12,7 +12,7 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 // Size regression guards for the built packages, run by each package's
 // `scripts/verify-package.mjs` (so by its `build`, in CI's package and
-// verify steps, and by the release preflight). Size is not a target:
+// verify steps, and by the release's npm-pack). Size is not a target:
 // function and experience come first. A ceiling sits about 15–20% above
 // what was measured when it was set, so real features fit under it, and
 // only an accidental blow-up — a dependency bundled in by mistake, a chunk

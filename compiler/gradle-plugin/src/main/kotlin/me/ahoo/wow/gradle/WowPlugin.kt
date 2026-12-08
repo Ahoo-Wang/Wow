@@ -88,6 +88,7 @@ class WowPlugin : Plugin<Project> {
         /** The service module's task that renders its Kubernetes manifests from the chart ([GenerateKubernetes]). */
         internal const val KUBERNETES_TASK = "generateWowKubernetes"
         internal const val TOOLS_CONFIGURATION = "wowTools"
+        internal const val GENERATE_SCHEMA_OVERRIDES_TASK = "generateWowSchemaOverrides"
         internal const val GENERATE_CONTRACT_TASK = "generateWowContract"
         internal const val CONTRACT_ELEMENTS = "wowContractElements"
         internal const val ASSEMBLE_CONTRACT_TASK = "assembleWowContract"
@@ -106,6 +107,9 @@ class WowPlugin : Plugin<Project> {
 
         /** The Jackson gate of a domain or service module, part of `check` ([CheckJackson]). */
         internal const val JACKSON_CHECK_TASK = "checkWowJackson"
+
+        /** The non-published dependency scope aligning Jackson 3 to Spring Boot's BOM ([AlignJackson]). */
+        internal const val JACKSON_PLATFORM_CONFIGURATION = "wowJacksonPlatform"
         internal const val UPDATE_BASELINE_TASK = "updateWowManifestBaseline"
 
         /**
@@ -201,6 +205,9 @@ class WowPlugin : Plugin<Project> {
         /** The version of KSP the markers of the domain and service plugins bring, which [missingKsp] names. */
         internal val kspVersion: String by lazy { properties.getProperty("kspVersion") }
 
+        /** The coordinates of the Spring Boot BOM (`group:artifact:version`) that `wow-spring-boot` imports. */
+        internal val springBootBom: String by lazy { properties.getProperty("springBootBom") }
+
         /**
          * Why a module at [path] that applies the plugin [id] fails when its class path holds no KSP: it came from a
          * parent build script that declares `me.ahoo.wow.api` alone, or a convention plugin on the plugin's jar,
@@ -241,15 +248,20 @@ class WowPlugin : Plugin<Project> {
  * - offers both in its contract jar ([WowPlugin.CONTRACT_JAR_TASK]), its feature `contract` (capability
  *   `<group>:<name>-contract`, [ContractRole]): a module that uses the generated code asks for it with
  *   `wow.contract(...)`, and a service, and the tests, see every api's contract;
+ * - validates and packages any `wow { schemaOverrides }` into `META-INF/wow/schema-overrides.json`
+ *   ([GenerateSchemaOverrides]) inside its types jar, so downstream domain and service modules discover them
+ *   automatically from the classpath;
  * - tells the domain modules it declares, in-build, that it pairs with them (`wowPairingElements`).
  *
- * An api module of no declared domain module is a library of types: it offers no contract and generates nothing.
+ * An api module of no declared domain module is a library of types: it offers no contract and generates nothing beyond
+ * its own `META-INF/wow/schema-overrides.json` when declared.
  */
 class WowApiPlugin : Plugin<Project> {
     override fun apply(project: Project) {
         WowPlugin.requireGradle(project.path, GradleVersion.current())
+        val extension = project.extensions.create(WowPlugin.EXTENSION, WowApiExtension::class.java)
         SourceRoots.track(project)
-        ApiRole.api(project)
+        ApiRole.api(project, extension)
     }
 }
 

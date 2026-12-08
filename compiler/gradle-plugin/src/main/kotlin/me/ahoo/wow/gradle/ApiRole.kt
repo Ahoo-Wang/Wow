@@ -21,6 +21,7 @@ import me.ahoo.wow.gradle.WowPlugin.Companion.ASSEMBLE_CONTRACT_TASK
 import me.ahoo.wow.gradle.WowPlugin.Companion.CONTRACTS_CONFIGURATION
 import me.ahoo.wow.gradle.WowPlugin.Companion.CONTRACT_CONFIGURATION
 import me.ahoo.wow.gradle.WowPlugin.Companion.CONTRACT_DOCS_TYPE
+import me.ahoo.wow.gradle.WowPlugin.Companion.GENERATE_SCHEMA_OVERRIDES_TASK
 import me.ahoo.wow.gradle.WowPlugin.Companion.KOTLIN_JVM
 import org.gradle.api.Project
 import org.gradle.api.artifacts.Configuration
@@ -47,11 +48,12 @@ internal object ApiRole {
      * declares any, and the in-build pairing it tells its domain modules ([pairing]). Its own variants, `apiElements`
      * and `runtimeElements`, hold its types alone: a module of no domain declared is a library of types.
      */
-    fun api(project: Project) {
+    fun api(project: Project, extension: WowApiExtension) {
         project.pluginManager.apply(JavaLibraryPlugin::class.java)
         wowDependencies(project, JavaPlugin.API_CONFIGURATION_NAME, API)
-        // Created with the plugin, so the build script declares in it: the contract code generator runs over it.
-        toolsConfiguration(project)
+        // Created with the plugin, so the build script declares in it: the contract code generator and schema overrides
+        // task run over it.
+        val tools = toolsConfiguration(project)
         val declared = project.configurations.create(CONTRACT_CONFIGURATION) { configuration ->
             configuration.description = "The domain modules whose contracts this api module carries."
             configuration.isCanBeConsumed = false
@@ -66,13 +68,28 @@ internal object ApiRole {
         }
         val main = project.extensions.getByType(SourceSetContainer::class.java)
             .getByName(SourceSet.MAIN_SOURCE_SET_NAME)
+        val schemaOverrides = project.tasks.register(
+            GENERATE_SCHEMA_OVERRIDES_TASK,
+            GenerateSchemaOverrides::class.java,
+        ) { task ->
+            task.description = "Validates and writes this api module's declared schema overrides."
+            task.schemaOverrides.set(extension.schemaOverrides)
+            // Resolve wowTools only when overrides are declared so plain api libraries without overrides incur none.
+            task.tools.from(
+                extension.schemaOverrides.flatMap { overrides ->
+                    if (overrides.isEmpty()) project.provider { emptySet() } else tools.elements
+                },
+            )
+            task.outputDirectory.set(project.layout.buildDirectory.dir("wow/schema-overrides"))
+        }
+        main.resources.srcDir(schemaOverrides.flatMap { it.outputDirectory })
         val assemble = project.tasks.register(ASSEMBLE_CONTRACT_TASK, AssembleContract::class.java) { task ->
             task.description = "Takes the contracts of this api module's contexts from the domain modules it declares."
             task.contracts.from(contractsOf(contracts))
             task.owners.set(ownersOf(contracts))
             task.classes.from(main.output.classesDirs)
             task.owner.set(project.path)
-            task.tools.from(toolsConfiguration(project))
+            task.tools.from(tools)
             task.outputDirectory.set(project.layout.buildDirectory.dir("wow/contract"))
         }
         pairing(project)
@@ -162,4 +179,7 @@ internal object ApiRole {
 
     /** The peer contract an api module's contract jar carries. */
     const val CONTRACT_RESOURCE = "META-INF/wow/contract.json"
+
+    /** The declarative schema overrides an api module's types jar carries. */
+    const val SCHEMA_OVERRIDES_RESOURCE = "META-INF/wow/schema-overrides.json"
 }
