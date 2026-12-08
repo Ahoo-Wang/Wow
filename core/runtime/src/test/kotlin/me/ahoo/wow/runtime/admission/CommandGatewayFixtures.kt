@@ -26,6 +26,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.runtime.Executor
@@ -134,6 +135,7 @@ abstract class CommandGatewayFixtures {
         ids = ids,
         tenants = tenants,
         committed = committed,
+        policies = WritePolicies.NONE,
     )
 
     protected val alice = Caller(TENANT, Scope("alice", "home"), subject = "alice")

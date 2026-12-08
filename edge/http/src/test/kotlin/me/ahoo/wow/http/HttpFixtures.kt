@@ -42,6 +42,7 @@ import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.http.route.ServiceRoutes
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryCheckpointStore
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
@@ -339,6 +340,8 @@ class HttpNode(
     ownership: Ownership = Ownership.OWNER,
     lifecycle: Collection<String> = cartLifecycle(ownership),
     cart: ((MutableList<Command<*>>) -> AggregateModel<*>)? = null,
+    /** The access policies the node's kernel holds each command to; none by default, the default rule deciding. */
+    writePolicies: WritePolicies = WritePolicies.NONE,
     queries: (EventLog) -> HttpQueries = { HttpQueries.NONE },
 ) {
     val log = InMemoryEventLog(partitions = 2)
@@ -408,6 +411,7 @@ class HttpNode(
     val kernel = Kernel(
         store,
         clock = { now() },
+        policies = writePolicies,
         observer = object : Observer {
             override fun executing(command: Command<*>, commandType: String): Observation = object : Observation {
                 override fun end() {
@@ -484,6 +488,7 @@ class HttpNode(
         tenants = tenants,
         // As a node's: a creation without an id looks its request up first, so its retry keeps the id it took.
         committed = CommittedRequests.of(store),
+        policies = writePolicies,
     )
     val reads = KernelStateReads(
         models,

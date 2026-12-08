@@ -36,7 +36,6 @@ import me.ahoo.wow.query.QueryCaller
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.backend.single
 import me.ahoo.wow.query.dataset.DatasetQueryModelProfile
-import me.ahoo.wow.query.dataset.QueryDataset
 import me.ahoo.wow.query.filter.QueryContext
 import me.ahoo.wow.query.schema.QueryModel
 import me.ahoo.wow.spi.access.AccessValues
@@ -51,21 +50,6 @@ import me.ahoo.wow.spi.tenant.TenantPolicy
 fun interface QueryOwnership {
     /** The ownership of [type]; [Ownership.OWNER] for a type no Manifest declares. */
     fun ownershipOf(type: AggregateType): Ownership
-
-    /**
-     * This ownership, with each dataset [datasetOf] names whose rows are an aggregate's that a policy of its own governs
-     * ([AccessPolicies.governs]) taking that aggregate's, as the datasets stand when asked (they join and change at run
-     * time). Such a dataset's scope restricts no owner or space ([ScopeQueryPolicy]): its rows are read as the
-     * aggregate they are, so a reserved target that opens none of that aggregate's opens none of its rows (#8454).
-     * Every other dataset keeps this ownership's answer for its own name, whose owner and space restrict its rows.
-     */
-    fun withDatasets(datasetOf: (AggregateType) -> QueryDataset?, access: AccessPolicies): QueryOwnership {
-        val base = this
-        return QueryOwnership { type ->
-            val bound = datasetOf(type)?.takeIf(access::governs)?.scope?.access?.aggregate
-            base.ownershipOf(bound ?: type)
-        }
-    }
 
     @InternalWowApi
     companion object {
@@ -119,11 +103,17 @@ class ScopeQueryPolicy(
      * the owner this policy restricts and the reserved targets' rule its [QueryTargets] checks read it (#8454).
      */
     private val ownerships: QueryOwnership,
+    /**
+     * What a reserved target of another tenant opens of each type ([AccessPolicies.ownerRestrictions], or
+     * [OwnerRestrictions.BY_OWNERSHIP] with no policy): no default, since the reserved targets' rule its [QueryTargets]
+     * checks reads it (#8499).
+     */
+    restrictions: OwnerRestrictions,
     crossTenant: Boolean = false,
     private val access: AccessPolicies = AccessPolicies.NONE,
 ) : QueryPolicy {
     /** The read side's scope rules, which an HTTP caller is checked against again. */
-    private val targets = QueryTargets(tenants, ownerships, crossTenant)
+    private val targets = QueryTargets(tenants, ownerships, restrictions, crossTenant)
 
     override suspend fun evaluate(caller: QueryCaller, context: QueryContext<*>): FilterExpression {
         targets.recheck(context.aggregateType, caller)

@@ -14,6 +14,8 @@
 package me.ahoo.wow.kernel
 
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.AccessPolicy
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.AggregateType
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
@@ -113,7 +115,8 @@ class CallerAdmissionTest {
         called: Boolean = false,
         acting: String? = null,
         ownership: Ownership = Ownership.OWNER,
-    ): CallerAnswer = CallerAdmission.admit(cart, ownership, caller, target, named, tenants, called, acting)
+        policy: AccessPolicy<*>? = null,
+    ): CallerAnswer = CallerAdmission.admit(cart, ownership, policy, caller, target, named, tenants, called, acting)
 
     private fun refused(answer: CallerAnswer): Pair<String, String> =
         (answer as CallerAdmission.Refused).let { it.code to it.message }
@@ -269,6 +272,44 @@ class CallerAdmissionTest {
             .isEqualTo("acme")
         (admitCart(gina, shared, null, reserved, ownership = Ownership.TENANT) as CallerAdmission).tenantId.assert()
             .isEqualTo("globex")
+    }
+
+    @Test
+    fun `a reserved target of another tenant opens a governed aggregate only as its write policy holds the owner`() {
+        val team = TargetScope.of("acme", Scope("(team)"))
+        val reserved = TenantPolicy.CALLERS.withReserved(listOf(team))
+        val gina = Caller.of(tenantId = "globex", scope = Scope("gina"), subject = "gina")
+        val unrestricted = accessPolicy<Any> { readWrite { allowAll() } }
+        val owned = accessPolicy<Any> { readWrite { caller -> ownerAndSpace(caller) } }
+        val readOwned = accessPolicy<Any> {
+            read { caller -> ownerAndSpace(caller) }
+            write { allowAll() }
+        }
+        // A policy that does not hold the caller to the target's owner on a write: refused, saying what to write (#8499).
+        for (policy in listOf(unrestricted, readOwned)) {
+            refused(admitCart(gina, team, null, reserved, policy = policy)).assert().isEqualTo(
+                FrameworkCodes.AUTH_FORBIDDEN to
+                    TenantPolicy.notRestrictedByOwner(team, AggregateType("shop", "cart"), Ownership.OWNER),
+            )
+        }
+        // A policy of an aggregate of its tenant cannot hold the owner: refused, saying not to reserve the target.
+        refused(admitCart(gina, team, null, reserved, ownership = Ownership.TENANT, policy = owned)).second.assert()
+            .contains("belongs to its tenant and checks no owner").doesNotContain("ownerAndSpace")
+        // Its write policy is not built for a target of the caller's own tenant, nor for a caller with reach.
+        val unbuilt = accessPolicy<Any> { readWrite { error("built for no request that needs it") } }
+        val own = admitCart(alice, team, null, reserved, policy = unbuilt) as CallerAdmission
+        own.tenantId.assert().isEqualTo("acme")
+        (admitCart(gina.copyWith(crossScope = true), team, null, reserved, policy = unbuilt) as CallerAdmission)
+            .tenantId.assert().isEqualTo("acme")
+        // One that does: admitted in the target, as the owner it names restricts it.
+        (admitCart(gina, team, null, reserved, policy = owned) as CallerAdmission).run {
+            listOf(tenantId, scope).assert().isEqualTo(listOf("acme", Scope("(team)")))
+        }
+        // A caller that may act across scopes, and one of the target's own tenant, under any policy.
+        (admitCart(gina.copyWith(crossScope = true), team, null, reserved, policy = unrestricted) as CallerAdmission)
+            .tenantId.assert().isEqualTo("acme")
+        (admitCart(alice, team, null, reserved, policy = unrestricted) as CallerAdmission).tenantId.assert()
+            .isEqualTo("acme")
     }
 
     @Test

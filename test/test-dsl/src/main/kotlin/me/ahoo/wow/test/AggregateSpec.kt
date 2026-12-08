@@ -470,15 +470,19 @@ class AggregateSpec<S : Any> private constructor(
      * decides it ([CallerAdmission.admit]), with the type's fixed tenant when the specification gives one ([tenants]); a
      * sender the gateway refuses fails the specification with its answer.
      */
-    private fun admitted(body: Any, sender: Caller, target: TargetScope?): CallerAdmission =
-        when (val admitted = CallerAdmission.admit(ref.type, model.ownership, sender, target, ref.tenantId, tenants)) {
-            is CallerAdmission -> admitted
+    private fun admitted(body: Any, sender: Caller, target: TargetScope?): CallerAdmission {
+        // The specification's policy of the aggregate, as the node's write policies give it (#8499).
+        val policy = writePolicies.of(ref.type)
+        val answer = CallerAdmission.admit(ref.type, model.ownership, policy, sender, target, ref.tenantId, tenants)
+        return when (answer) {
+            is CallerAdmission -> answer
             is CallerAdmission.Refused -> throw IllegalArgumentException(
-                "The gateway refuses ${body.javaClass.simpleName} from ${describe(sender)}, ${admitted.code}: " +
-                    "${admitted.message} A specification sends only what admission takes: give a caller of the " +
+                "The gateway refuses ${body.javaClass.simpleName} from ${describe(sender)}, ${answer.code}: " +
+                    "${answer.message} A specification sends only what admission takes: give a caller of the " +
                     "specification's tenant, or one that acts across scopes (crossScope) for another tenant or scope."
             )
         }
+    }
 
     /** The caller [sender] as a refusal names it: no caller given is the anonymous caller. */
     private fun describe(sender: Caller): String =

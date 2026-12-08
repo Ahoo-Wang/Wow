@@ -21,6 +21,7 @@ import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.api.result.Hop
 import me.ahoo.wow.api.result.WaitPlan
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.runtime.cluster.CONTEXT
 import me.ahoo.wow.runtime.cluster.FROZEN_LEASES
 import me.ahoo.wow.runtime.cluster.Hrw
@@ -67,6 +68,7 @@ class ClusterAdmissionTest {
             Authorization.Allowed
         },
         committed = CommittedRequests.NONE,
+        policies = WritePolicies.NONE,
     )
 
     private fun request(id: String, caller: Caller) = ServerCommandRequest(

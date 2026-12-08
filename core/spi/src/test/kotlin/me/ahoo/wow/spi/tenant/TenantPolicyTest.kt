@@ -15,7 +15,12 @@ package me.ahoo.wow.spi.tenant
 
 import me.ahoo.test.asserts.assert
 import me.ahoo.test.asserts.assertThrownBy
+import me.ahoo.wow.api.access.AccessAttribute
+import me.ahoo.wow.api.access.AccessOperator
+import me.ahoo.wow.api.access.AccessPredicate
+import me.ahoo.wow.api.access.ScopeAccess
 import me.ahoo.wow.api.aggregate.AggregateType
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.TargetScope
@@ -47,6 +52,93 @@ class TenantPolicyTest {
         TenantPolicy.reaches(user, "acme").assert().isTrue()
         TenantPolicy.confinedTo(user).assert().isEqualTo("acme")
         TenantPolicy.confinedTo(Caller.of(tenantId = "acme", crossScope = true)).assert().isNull()
+    }
+
+    @Test
+    fun `a reserved target of another tenant opens a type only as its owner restricts it, asked then alone (#8499)`() {
+        val team = TargetScope.of("acme", Scope("(team)"))
+        val shared = TargetScope.of(scope = Scope("(shared)"))
+        // Its own tenant, or none: opened, the owner not asked.
+        TenantPolicy.opens(team, "acme") { error("not asked") }.assert().isTrue()
+        TenantPolicy.opens(shared, "globex") { error("not asked") }.assert().isTrue()
+        // Another tenant, or one not known: as the owner restricts the type.
+        TenantPolicy.opens(team, "globex") { true }.assert().isTrue()
+        TenantPolicy.opens(team, "globex") { false }.assert().isFalse()
+        TenantPolicy.opens(team, null) { false }.assert().isFalse()
+    }
+
+    @Test
+    fun `the owner restricts a type of its owner, and a governed one whose predicate requires it (#8499)`() {
+        val owner = AccessPredicate.Comparison(AccessAttribute.OWNER, AccessOperator.EQUAL, listOf("(team)"))
+        val department = AccessAttribute.single<Any, String>("department", String::class.java)
+        val claim = AccessPredicate.Comparison(department, AccessOperator.EQUAL, listOf("sales"))
+        // No policy: the default rule compares the owner of an owner's type, and none of a tenant's.
+        TenantPolicy.restrictsTo("(team)", Ownership.OWNER, null).assert().isTrue()
+        TenantPolicy.restrictsTo("(team)", Ownership.TENANT, null).assert().isFalse()
+        // A policy: its predicate requires the owner, itself, as a conjunct at any depth, or in every branch.
+        val required = listOf(
+            owner,
+            ScopeAccess.of(Scope("(team)", "s-1")),
+            AccessPredicate.AllOf(listOf(claim, AccessPredicate.AllOf(listOf(AccessPredicate.Allowed, owner)))),
+            AccessPredicate.AnyOf(listOf(owner, AccessPredicate.AllOf(listOf(claim, owner)))),
+        )
+        required.forEach {
+            TenantPolicy.restrictsTo(
+                "(team)",
+                Ownership.OWNER,
+                it
+            ).assert().describedAs("$it").isTrue()
+        }
+        // Anything else does not: claims alone, the owner in one branch alone, another owner, a negation, no branch.
+        val unproven = listOf(
+            claim,
+            AccessPredicate.Allowed,
+            AccessPredicate.AnyOf(listOf(owner, claim)),
+            AccessPredicate.AnyOf(emptyList()),
+            AccessPredicate.Comparison(AccessAttribute.OWNER, AccessOperator.EQUAL, listOf("bob")),
+            AccessPredicate.Comparison(AccessAttribute.OWNER, AccessOperator.IN, listOf("(team)", "bob")),
+            AccessPredicate.Not(owner),
+        )
+        unproven.forEach {
+            TenantPolicy.restrictsTo(
+                "(team)",
+                Ownership.OWNER,
+                it
+            ).assert().describedAs("$it").isFalse()
+        }
+        // The refusal says what to write: the owner in an owner's aggregate's policy, else no such target at all.
+        val team = TargetScope.of("acme", Scope("(team)"))
+        val cart = AggregateType("shop", "cart")
+        TenantPolicy.notRestrictedByOwner(team, cart, Ownership.OWNER).assert()
+            .contains("Add ownerAndSpace(caller) to the policy, or do not reserve the target.")
+        TenantPolicy.notRestrictedByOwner(team, cart, Ownership.TENANT).assert()
+            .contains("belongs to its tenant and checks no owner").doesNotContain("ownerAndSpace")
+    }
+
+    @Test
+    fun `a reserved target that names a tenant and no owner is refused at start, saying what to write (#8499)`() {
+        val ownerless = listOf(
+            TargetScope.of("acme", Scope(spaceId = "pub")),
+            TargetScope.of("acme"),
+            TargetScope.of("acme", Scope.NONE),
+        )
+        for (target in ownerless) {
+            val refused = assertThrows<WowConfigurationException> { TenantPolicy.CALLERS.withReserved(listOf(target)) }
+            refused.key.assert().isEqualTo("ReservedTargets")
+            refused.value.assert().isEqualTo(target)
+            refused.message.assert().contains("names the tenant acme and no owner")
+                .contains("Name the owner the target reserves, or name no tenant")
+        }
+        // A target that names its owner, or no tenant (the caller's own), starts: the view store's two among them.
+        val accepted = listOf(
+            TargetScope.of("(platform)", Scope("(system)")),
+            TargetScope.of("acme", Scope("(team)", "pub")),
+            TargetScope.of(scope = Scope("(shared)")),
+            TargetScope.of(scope = Scope(spaceId = "pub")),
+        )
+        TenantPolicy.CALLERS.withReserved(
+            accepted
+        ).reservedTargets.assert().containsExactlyInAnyOrderElementsOf(accepted)
     }
 
     @Test

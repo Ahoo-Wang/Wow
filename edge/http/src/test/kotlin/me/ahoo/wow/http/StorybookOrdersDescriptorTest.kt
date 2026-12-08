@@ -29,6 +29,7 @@ import me.ahoo.wow.query.QueryEntry
 import me.ahoo.wow.query.backend.QueryBackendStorages
 import me.ahoo.wow.query.json.QueryJson
 import me.ahoo.wow.query.memory.InMemoryQueryStorage
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.query.policy.ScopeQueryPolicy
 import me.ahoo.wow.query.schema.ManifestQuerySchemaSource
@@ -102,7 +103,13 @@ class StorybookOrdersDescriptorTest {
             WalkthroughOrders.TYPE,
             checkNotNull(storage.binding(WalkthroughOrders.TYPE)).backend,
             catalog.provider(WalkthroughOrders.TYPE, QueryModel.SNAPSHOT),
-            policies = listOf(ScopeQueryPolicy(TenantPolicy.CALLERS, ownerships = QueryOwnership.of(manifest))),
+            policies = listOf(
+                ScopeQueryPolicy(
+                    TenantPolicy.CALLERS,
+                    ownerships = QueryOwnership.of(manifest),
+                    restrictions = OwnerRestrictions.BY_OWNERSHIP
+                )
+            ),
         )
         // As QueryHandler.describe answers the route's GET, on a node of the default list size.
         val described = gateway.describe(

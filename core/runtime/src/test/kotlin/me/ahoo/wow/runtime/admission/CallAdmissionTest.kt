@@ -132,6 +132,7 @@ class CallAdmissionTest {
             mapOf(CONTEXT to coordinator),
             committed = CommittedRequests.of(log),
             observer = observer,
+            policies = WritePolicies.NONE,
         )
 
     private val service = Caller(subject = "service:basket", service = true)
@@ -303,6 +304,7 @@ class CallAdmissionTest {
                     asked += caller
                     Authorization.Allowed
                 },
+                policies = WritePolicies.NONE,
             )
             val request = requested("call-1")
             gateway.execute(request(service, request))

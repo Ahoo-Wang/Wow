@@ -19,6 +19,7 @@ import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.http.query.HttpQueries
 import me.ahoo.wow.query.admission.QueryTargets
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import me.ahoo.wow.spring.boot.query.QueryProperties
@@ -43,6 +44,7 @@ class HostCrossTenantQueryTest {
         val targets = QueryTargets(
             TenantPolicy.fixed(mapOf(fixed to "platform")),
             QueryOwnership.OWNERS,
+            OwnerRestrictions.BY_OWNERSHIP,
             crossTenant = true
         )
         val caller = Caller(tenantId = "t1", crossScope = true)

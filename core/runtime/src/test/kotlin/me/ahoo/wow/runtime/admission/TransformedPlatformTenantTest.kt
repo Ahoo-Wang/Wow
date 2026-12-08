@@ -16,7 +16,9 @@ package me.ahoo.wow.runtime.admission
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import me.ahoo.test.asserts.assert
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.Creation
+import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
 import me.ahoo.wow.api.caller.Operator
@@ -33,6 +35,7 @@ import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.kernel.AggregateModel
 import me.ahoo.wow.kernel.CommandType
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryTopics
@@ -163,6 +166,7 @@ class TransformedPlatformTenantTest {
         coordinator: WaitCoordinator = coordinator(routed = false),
         tenants: TenantPolicy = this.tenants,
         models: List<AggregateModel<*>> = listOf(account, entry, ledger),
+        policies: WritePolicies = WritePolicies.NONE,
     ) = CommandGateway(
         ModelRegistry(models),
         mapOf(CONTEXT to coordinator),
@@ -173,6 +177,7 @@ class TransformedPlatformTenantTest {
         },
         transformers = listOf(transformer),
         committed = CommittedRequests.NONE,
+        policies = policies,
     )
 
     private fun register(caller: Caller, wait: WaitPlan = WaitPlan.COMMITTED) = ServerCommandRequest(
@@ -251,6 +256,29 @@ class TransformedPlatformTenantTest {
         gateway.execute(register(alice).copyWith(targetScope = shared)).assertBackstop(TENANT)
         assertNothingAppended()
     }
+
+    @Test
+    fun `a result whose write policy does not hold the target's owner is refused under another tenant's`(): Unit =
+        runBlocking {
+            // #8499: the result is admitted by its own type's policy, not the request's: an account no policy governs
+            // becomes a ledger whose policy lets every caller change it, which acme's reserved (team) does not open to
+            // a caller of another tenant.
+            val team = TargetScope.of(TENANT, Scope("(team)"))
+            val anyone = accessPolicy<Ledger> { readWrite { allowAll() } }
+            val unfixed = TenantPolicy.CALLERS.withReserved(listOf(team))
+            val gateway = gateway(
+                toLedger,
+                tenants = unfixed,
+                policies = WritePolicies { type -> anyone.takeIf { type == ledger.type } },
+            )
+            val gina = Caller("globex", Scope("gina"), subject = "gina")
+            val result = gateway.execute(register(gina).copyWith(targetScope = team))
+            result.status.assert().describedAs(result.toString()).isEqualTo(CommandResult.Status.REJECTED)
+            result.error!!.code.assert().isEqualTo(FrameworkCodes.AUTH_FORBIDDEN)
+            result.error!!.message.assert()
+                .isEqualTo(TenantPolicy.notRestrictedByOwner(team, ledger.type, Ownership.OWNER))
+            decided.assert().isEmpty()
+        }
 
     @Test
     fun `a mounted command that becomes a command fixed to the platform tenant is forbidden alike`(): Unit =

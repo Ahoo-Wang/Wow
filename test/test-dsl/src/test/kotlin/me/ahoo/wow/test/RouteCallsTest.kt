@@ -32,6 +32,7 @@ import me.ahoo.wow.api.read.QueryApi
 import me.ahoo.wow.api.result.CommandResult
 import me.ahoo.wow.api.result.FrameworkCodes
 import me.ahoo.wow.kernel.CallerAdmission
+import me.ahoo.wow.kernel.CallerAnswer
 import me.ahoo.wow.spi.read.TenantQueryApi
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
@@ -204,7 +205,7 @@ class RouteCallsTest {
             // A scope-only target keeps no tenant, so a fixed-tenant aggregate admits it.
             val ownerOnly = sentTarget(admin, TargetScope.of(scope = Scope("bob")))
             ownerOnly.assert().isEqualTo(TargetScope.of(scope = Scope("bob")))
-            (CallerAdmission.admit(stock, Ownership.OWNER, admin, ownerOnly, null, fixed) as CallerAdmission).also {
+            (admitStock(admin, ownerOnly, null, fixed) as CallerAdmission).also {
                 it.tenantId.assert().isEqualTo("warehouse")
                 it.scope.assert().isEqualTo(Scope("bob"))
                 it.operator?.actedElsewhere.assert().isEqualTo(true)
@@ -213,7 +214,7 @@ class RouteCallsTest {
             // A tenant-less reserved target stays tenant-less and admits a caller without reach into a fixed tenant.
             val sharedTarget = sentTarget(alice, TargetScope.of(scope = shared))
             sharedTarget.assert().isEqualTo(TargetScope.of(scope = shared))
-            (CallerAdmission.admit(stock, Ownership.OWNER, alice, sharedTarget, null, fixed) as CallerAdmission).also {
+            (admitStock(alice, sharedTarget, null, fixed) as CallerAdmission).also {
                 it.tenantId.assert().isEqualTo("warehouse")
                 it.scope.assert().isEqualTo(shared)
                 it.operator?.actedElsewhere.assert().isEqualTo(true)
@@ -223,7 +224,7 @@ class RouteCallsTest {
             sentTarget(viewer, TargetScope.of(scope = shared)).assert().isEqualTo(TargetScope.of(scope = shared))
             sentTarget(teamer, TargetScope.of("acme", team)).assert().isEqualTo(TargetScope.of("acme", team))
             val teamTarget = TargetScope.of("acme", team)
-            (CallerAdmission.admit(stock, Ownership.OWNER, teamer, teamTarget, null, fixed) as CallerAdmission.Refused)
+            (admitStock(teamer, teamTarget, null, fixed) as CallerAdmission.Refused)
                 .code.assert().isEqualTo(FrameworkCodes.COMMAND_MALFORMED)
 
             // The caller's own place written otherwise than as reserved drops to null.
@@ -292,4 +293,8 @@ class RouteCallsTest {
             CommandCall(claimed, CommandRequest.of(Reserve("mug"), "mug", type = stock)).toString().assert()
                 .contains("attributes=[email]").doesNotContain("a@b.c")
         }
+
+    /** [CallerAdmission.admit] of a command to the stock, an aggregate of its owner that no policy governs. */
+    private fun admitStock(caller: Caller, target: TargetScope?, named: String?, tenants: TenantPolicy): CallerAnswer =
+        CallerAdmission.admit(stock, Ownership.OWNER, null, caller, target, named, tenants)
 }

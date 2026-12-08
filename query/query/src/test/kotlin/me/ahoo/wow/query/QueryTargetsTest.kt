@@ -23,6 +23,7 @@ import me.ahoo.wow.api.query.CrossTenant
 import me.ahoo.wow.query.admission.QueryTargetException
 import me.ahoo.wow.query.admission.QueryTargets
 import me.ahoo.wow.query.error.QueryErrors
+import me.ahoo.wow.query.policy.OwnerRestrictions
 import me.ahoo.wow.query.policy.QueryOwnership
 import me.ahoo.wow.spi.tenant.TenantPolicy
 import org.junit.jupiter.api.Test
@@ -40,9 +41,10 @@ class QueryTargetsTest {
     private val user = operator.copyWith(crossScope = false)
     private val fixed = TenantPolicy.fixed(mapOf(cart to "platform"))
     private val defaults = QueryTargets.DEFAULT
-    private val acrossTenants = QueryTargets(TenantPolicy.CALLERS, QueryOwnership.OWNERS, crossTenant = true)
-    private val fixedReads = QueryTargets(fixed, QueryOwnership.OWNERS)
-    private val fixedAcrossTenants = QueryTargets(fixed, QueryOwnership.OWNERS, crossTenant = true)
+    private val none = OwnerRestrictions.BY_OWNERSHIP
+    private val acrossTenants = QueryTargets(TenantPolicy.CALLERS, QueryOwnership.OWNERS, none, crossTenant = true)
+    private val fixedReads = QueryTargets(fixed, QueryOwnership.OWNERS, none)
+    private val fixedAcrossTenants = QueryTargets(fixed, QueryOwnership.OWNERS, none, crossTenant = true)
 
     @Test
     fun `a caller naming nothing reads in its own tenant and scope, on the given entry`() {
@@ -100,7 +102,8 @@ class QueryTargetsTest {
     @Test
     fun `a target the service reserves is named by any caller, and grants nothing else (#7333)`() {
         val shared = TargetScope.of(scope = Scope("(shared)"))
-        val reserved = QueryTargets(TenantPolicy.CALLERS.withReserved(listOf(shared)), QueryOwnership.OWNERS, true)
+        val reserved =
+            QueryTargets(TenantPolicy.CALLERS.withReserved(listOf(shared)), QueryOwnership.OWNERS, none, true)
         val read = reserved.of(cart, user, shared)
         listOf(read.tenantId, read.principal).assert().isEqualTo(listOf(user.tenantId, Scope("(shared)")))
         read.caller!!.crossScope.assert().isFalse()
@@ -122,7 +125,7 @@ class QueryTargetsTest {
         val team = TargetScope.of(TENANT, Scope("(team)"))
         val shared = TargetScope.of(scope = Scope("(shared)"))
         val policy = TenantPolicy.CALLERS.withReserved(listOf(team, shared))
-        val reads = QueryTargets(policy, QueryOwnership.OWNERS)
+        val reads = QueryTargets(policy, QueryOwnership.OWNERS, none)
         // (team) of the caller's tenant, named with it (as before) and without it (refused before): the same read.
         val omitted = TargetScope.of(scope = Scope("(team)"))
         for (named in listOf(team, omitted)) {
@@ -148,7 +151,7 @@ class QueryTargetsTest {
     fun `a reserved target names its tenant for a type fixed to another, whether or not it travelled (#7564)`() {
         val team = TargetScope.of(TENANT, Scope("(team)"))
         val shared = TargetScope.of(scope = Scope("(shared)"))
-        val reads = QueryTargets(fixed.withReserved(listOf(team, shared)), QueryOwnership.OWNERS)
+        val reads = QueryTargets(fixed.withReserved(listOf(team, shared)), QueryOwnership.OWNERS, none)
         // Before #7564 the reserved target without its tenant was another scope of no tenant: in the fixed tenant for a
         // cross-scope caller. It names its tenant now, which the fixed type refuses, as the target written out.
         for (named in listOf(team, TargetScope.of(scope = Scope("(team)")))) {
@@ -236,14 +239,14 @@ class QueryTargetsTest {
         val ownTeam = TargetScope.of(TENANT, Scope("(team)"))
         val policy = TenantPolicy.CALLERS.withReserved(listOf(system, shared, ownTeam))
         val ownerships = QueryOwnership { if (it == wording) Ownership.TENANT else Ownership.OWNER }
-        val targets = QueryTargets(policy, ownerships)
+        val targets = QueryTargets(policy, ownerships, none)
 
         // Caller of another tenant without crossScope is refused for TENANT-owned type at both of() and recheck().
         val direct = refusal { targets.of(wording, user, system) }
         (direct.errorCode to direct.message).assert()
             .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not read in another scope.")
         // Even when an edge built the QueryCaller without ownerships, recheck() refuses it (including after copy()).
-        val fromEdge = QueryTargets(policy, QueryOwnership.OWNERS).of(wording, user, system).copy(vouched = true)
+        val fromEdge = QueryTargets(policy, QueryOwnership.OWNERS, none).of(wording, user, system).copy(vouched = true)
         val rechecked = refusal { targets.recheck(wording, fromEdge) }
         (rechecked.errorCode to rechecked.message).assert()
             .isEqualTo(QueryErrors.FORBIDDEN to "The caller may not read in another scope.")
@@ -279,7 +282,7 @@ class QueryTargetsTest {
         val system = TargetScope.of(Caller.PLATFORM_TENANT, Scope("(system)"))
         val policy = TenantPolicy.CALLERS.withReserved(listOf(system))
         val ownerships = QueryOwnership { if (it == wording) Ownership.TENANT else Ownership.OWNER }
-        val targets = QueryTargets(policy, ownerships)
+        val targets = QueryTargets(policy, ownerships, none)
 
         // A service route's admission asks no type: it lets the call act there, and opens no type by itself.
         val acting = targets.acting(user, system)
@@ -301,6 +304,35 @@ class QueryTargetsTest {
         // Nor does one with a target and no identity at all, in process as over HTTP.
         refusal { targets.recheck(wording, QueryCaller(null, QueryEntry.IN_PROCESS, targetScope = system)) }
             .errorCode.assert().isEqualTo(QueryErrors.FORBIDDEN)
+    }
+
+    @Test
+    fun `a governed type's refusal says what to write, and its policy is asked of no other request (#8499)`() {
+        val team = TargetScope.of("acme", Scope("(team)"))
+        val policy = TenantPolicy.CALLERS.withReserved(listOf(team))
+        val gina = user.copyWith(tenantId = "globex")
+        fun governedBy(ownership: Ownership) = object : OwnerRestrictions {
+            override fun governedOwnership(type: AggregateType): Ownership = ownership
+
+            override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String) = false
+        }
+
+        // A policy that does not hold the caller to the target's owner: what to write, by the aggregate's ownership.
+        fun read(ownership: Ownership) = QueryTargets(policy, QueryOwnership.OWNERS, governedBy(ownership))
+        refusal { read(Ownership.OWNER).of(cart, gina, team) }.message.assert()
+            .contains("Add ownerAndSpace(caller) to the policy, or do not reserve the target.")
+        refusal { read(Ownership.TENANT).of(cart, gina, team) }.message.assert()
+            .contains("belongs to its tenant and checks no owner")
+        // Asked of no read whose target names the caller's own tenant, nor of a caller with reach.
+        val unasked = object : OwnerRestrictions {
+            override fun governedOwnership(type: AggregateType): Ownership = error("asked")
+
+            override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String) =
+                error("asked")
+        }
+        val targets = QueryTargets(policy, QueryOwnership.OWNERS, unasked)
+        targets.of(cart, user.copyWith(tenantId = "acme"), team).tenantId.assert().isEqualTo("acme")
+        targets.of(cart, operator.copyWith(tenantId = "globex"), team).tenantId.assert().isEqualTo("acme")
     }
 
     @Test

@@ -15,6 +15,8 @@ package me.ahoo.wow.http.matrix
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
+import me.ahoo.wow.api.access.AccessPolicy
+import me.ahoo.wow.api.access.accessPolicy
 import me.ahoo.wow.api.aggregate.Ownership
 import me.ahoo.wow.api.aggregate.Scope
 import me.ahoo.wow.api.caller.Caller
@@ -28,6 +30,7 @@ import me.ahoo.wow.api.route.RouteCall
 import me.ahoo.wow.api.wire.ScopeHeader
 import me.ahoo.wow.http.AddItem
 import me.ahoo.wow.http.CONTEXT
+import me.ahoo.wow.http.Cart
 import me.ahoo.wow.http.HttpNode
 import me.ahoo.wow.http.ItemAdded
 import me.ahoo.wow.http.TENANT
@@ -38,6 +41,7 @@ import me.ahoo.wow.http.cartModel
 import me.ahoo.wow.http.route.ServiceRoutes
 import me.ahoo.wow.kernel.CallerAdmission
 import me.ahoo.wow.kernel.EventCodec
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.route.RouteRequest
 import me.ahoo.wow.kernel.route.ServiceRouteHandler
 import me.ahoo.wow.manifest.Manifest
@@ -189,6 +193,11 @@ class EntryCase(
     val platformRoles: PlatformRoles = PlatformRoles.NONE,
     /** Who the cart belongs to besides its tenant, on the node, in its Manifest and in the DSL (#8454). */
     val ownership: Ownership = Ownership.OWNER,
+    /**
+     * The access policy of the service that governs the cart, none by default: its reads and its commands, on the node
+     * and in the DSL, decided by the policy instead of the default rule (#8499).
+     */
+    val access: AccessPolicy<Cart>? = null,
 ) : MatrixKey {
     val sender: Caller get() = MatrixCallers.all.getValue(caller)
 
@@ -211,6 +220,31 @@ class Outside(val reason: String, val holder: (EntryCase, EntryColumn) -> Unit)
 /** The cart of every case. */
 const val CART = "c-1"
 
+/**
+ * A policy that lets every caller of the tenant read and change every cart, as one on claims alone does: the owner a
+ * target names restricts nothing under it (#8499).
+ */
+val UNRESTRICTED_ACCESS: AccessPolicy<Cart> = accessPolicy {
+    read { allowAll() }
+    write { allowAll() }
+}
+
+/** A policy that holds every read and change to the caller's owner and space, nested in another conjunction. */
+val OWNER_ACCESS: AccessPolicy<Cart> = accessPolicy {
+    read { caller -> allOf(allowAll(), allOf(ownerAndSpace(caller))) }
+    write { caller -> ownerAndSpace(caller) }
+}
+
+/** A policy that holds a read to the caller's owner and space, and lets every caller of the tenant change a cart. */
+val READ_OWNER_ACCESS: AccessPolicy<Cart> = accessPolicy {
+    read { caller -> ownerAndSpace(caller) }
+    write { allowAll() }
+}
+
+/** The write policies of a node whose cart [access] governs; none without one. */
+fun writePoliciesOf(access: AccessPolicy<Cart>?): WritePolicies =
+    access?.let { policy -> WritePolicies { type -> policy.takeIf { type == cartModel.type } } } ?: WritePolicies.NONE
+
 /** A tenant other than [TENANT], whose callers name [TENANT]'s reserved target `(team)` (#8454). */
 const val OTHER_TENANT = "globex"
 
@@ -225,22 +259,24 @@ val RESERVED: List<TargetScope> = listOf(
 )
 
 /**
- * A node of [tenants] serving the cart of [ownership] and the service route `relay`, whose handler sends the case's command through
- * `call.commands` (`/relay/plain/{id}`) or through `call.commands.of(call.caller)` (`/relay/as-caller/{id}`), its
- * commands going through the node's own client, as the host gives its service routes one. With a [seededOwner], its log
- * holds the cart `c-1` of [TENANT] already, at version 1, owned by that owner. Its edge holds every caller to
- * [platformRoles].
+ * A node of [tenants] serving the cart of [ownership], governed by [access] or not, and the service route
+ * `relay`, whose handler sends the case's command through `call.commands` (`/relay/plain/{id}`) or through
+ * `call.commands.of(call.caller)` (`/relay/as-caller/{id}`), its commands going through the node's own client, as the
+ * host gives its service routes one. With a [seededOwner], its log holds the cart `c-1` of [TENANT] already, at version
+ * 1, owned by that owner. Its edge holds every caller to [platformRoles].
  */
 fun matrixNode(
     tenants: TenantPolicy = TenantPolicy.CALLERS,
     seededOwner: String? = null,
     platformRoles: PlatformRoles = PlatformRoles.NONE,
     ownership: Ownership = Ownership.OWNER,
+    access: AccessPolicy<Cart>? = null,
 ): HttpNode {
     lateinit var node: HttpNode
     node = HttpNode(
         manifest = relayManifestOf(ownership),
         ownership = ownership,
+        writePolicies = writePoliciesOf(access),
         callers = MatrixCallers.resolver,
         options = WowHttpOptions(platformRoles = platformRoles),
         tenants = tenants,

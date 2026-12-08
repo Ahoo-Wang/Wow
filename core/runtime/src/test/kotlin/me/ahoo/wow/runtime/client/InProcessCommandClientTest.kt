@@ -42,6 +42,7 @@ import me.ahoo.wow.api.result.Stage
 import me.ahoo.wow.api.result.WaitPlan
 import me.ahoo.wow.api.result.WaitSignal
 import me.ahoo.wow.kernel.Kernel
+import me.ahoo.wow.kernel.WritePolicies
 import me.ahoo.wow.kernel.aggregate
 import me.ahoo.wow.kernel.memory.InMemoryEventLog
 import me.ahoo.wow.kernel.memory.InMemoryTopics
@@ -141,6 +142,7 @@ class InProcessCommandClientTest {
         ),
         transformers = transformers,
         committed = CommittedRequests.NONE,
+        policies = WritePolicies.NONE,
     )
 
     private val gateway = gateway()

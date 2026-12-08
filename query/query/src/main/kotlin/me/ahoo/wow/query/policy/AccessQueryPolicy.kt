@@ -45,6 +45,7 @@ import me.ahoo.wow.query.schema.SupportMode
 import me.ahoo.wow.spi.access.AccessValues
 import me.ahoo.wow.spi.json.query.EventStreamFields
 import me.ahoo.wow.spi.json.query.SnapshotFields
+import me.ahoo.wow.spi.tenant.TenantPolicy
 import java.util.concurrent.ConcurrentHashMap
 /**
  * The access policies of a node's aggregates ([AccessPolicy], a bean of the service for each aggregate), each resolved
@@ -76,6 +77,30 @@ class AccessPolicies private constructor(
 
     /** Whether [dataset]'s rows are those of an aggregate that reads by a policy of its own, which its scope binds. */
     fun governs(dataset: QueryDataset): Boolean = dataset.scope.access?.let { governs(it.aggregate) } == true
+
+    /**
+     * What a reserved target of another tenant opens of each type ([OwnerRestrictions], #8499), by these policies: a
+     * governed type by whether its policy's read predicate for the acting caller requires the target's owner
+     * ([TenantPolicy.restrictsTo]), a dataset [datasetOf] names whose rows are a governed aggregate's by that
+     * aggregate's policy, as the datasets stand when asked (they join and change at run time); any other by its
+     * ownership, as [scopeOf] holds it.
+     */
+    fun ownerRestrictions(datasetOf: (AggregateType) -> QueryDataset?): OwnerRestrictions {
+        val access = this
+        return object : OwnerRestrictions {
+            override fun governedOwnership(type: AggregateType): Ownership? = governedOf(type)?.let(access::ownershipOf)
+
+            override fun restricts(type: AggregateType, ownership: Ownership, acting: Caller, ownerId: String): Boolean {
+                val governed = governedOf(type) ?: return TenantPolicy.restrictsTo(ownerId, ownership, null)
+                val owned = access.ownershipOf(governed)
+                return TenantPolicy.restrictsTo(ownerId, owned, access.policies.getValue(governed).read(acting, owned))
+            }
+
+            /** The aggregate whose policy governs [type]: itself, or a dataset's rows' aggregate; null for none. */
+            private fun governedOf(type: AggregateType): AggregateType? = type.takeIf { access.governs(it) }
+                ?: datasetOf(type)?.takeIf { access.governs(it) }?.scope?.access?.aggregate
+        }
+    }
 
     /**
      * The owner and space of [scope], a caller's, that every read of [type] holds the caller to (its snapshot and
