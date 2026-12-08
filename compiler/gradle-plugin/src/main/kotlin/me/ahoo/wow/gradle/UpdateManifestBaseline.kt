@@ -31,13 +31,14 @@ import javax.inject.Inject
 
 /**
  * Records the service's merged Manifest as its [baseline], the one [CheckManifestCompatibility] compares with: without
- * its service's version, which changes with every release, on the compatibility line of the service's major. Run it
- * after an intended change to the contract, and commit the file it writes. It refuses to record a breaking change
- * within the existing baseline's line (the service's next major version may break it, as may a pre-release of a
- * major's first version) unless [allowBreaking] (`-Pwow.manifest.allowBreaking`), which its [report] then records. It
- * refuses to record a change that leaves the service's own stored history unreadable, on any version, unless
- * [discardHistory] (`-Pwow.manifest.discardHistory`), and logs each one it records. It runs in an isolated worker with
- * the tools, like [MergeManifest].
+ * its service's version, which changes with every release, on the compatibility line of the service's major, and with
+ * the current schema generator revision. Run it after an intended change to the contract or a Wow upgrade that changes
+ * the schema generator revision, and commit the file it writes. It refuses to record a breaking change within the
+ * existing baseline's line (the service's next major version may break it, as may a pre-release of a major's first
+ * version) unless [allowBreaking] (`-Pwow.manifest.allowBreaking`), which its [report] then records. It refuses to
+ * record a change that leaves the service's own stored history unreadable, on any version, unless [discardHistory]
+ * (`-Pwow.manifest.discardHistory`), and logs each one it records. It runs in an isolated worker with the tools, like
+ * [MergeManifest].
  */
 @DisableCachingByDefault(because = "Writes one file into the project's sources")
 internal abstract class UpdateManifestBaseline @Inject constructor(

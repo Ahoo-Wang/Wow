@@ -286,14 +286,16 @@ object ManifestTools {
     /**
      * The Manifest gate of the service [owner] (`project ':x'`, as a failure names it): compares the service's
      * [current] Manifest with its committed [baseline] ([ManifestCompatibility], [Baseline]) and writes the classified
-     * changes to [report]. Fails when there is no baseline; when a change leaves the service's own stored history
-     * unreadable ([ChangeKind.UNREADABLE]), on every line and version, since no version reads it again (#8431); when a
-     * change breaks the contract within the baseline's compatibility line (the service's major version is the line's,
-     * and no pre-release keeps it open, [Baseline.allowsBreaking]), listing each; and when the baseline is not the
-     * Manifest this build produces, its version aside, or not of the service's major: every change is recorded, so the
-     * baseline's diff in review shows what the clients will see. Each failure names `updateWowManifestBaseline`: an
-     * unreadable change's names first what keeps the history readable, then [DISCARD_HISTORY] for a service that gives
-     * that history up. Returns the number of additive changes.
+     * changes to [report]. Fails when there is no baseline; when the baseline was recorded by another schema generator
+     * revision ([Baseline.generatorRevision] != [SchemaIntrospector.REVISION], #8551), reporting that mismatch instead
+     * of a list of breaks; when a change leaves the service's own stored history unreadable ([ChangeKind.UNREADABLE]),
+     * on every line and version, since no version reads it again (#8431); when a change breaks the contract within the
+     * baseline's compatibility line (the service's major version is the line's, and no pre-release keeps it open,
+     * [Baseline.allowsBreaking]), listing each; and when the baseline is not the Manifest this build produces, its
+     * version aside, or not of the service's major: every change is recorded, so the baseline's diff in review shows
+     * what the clients will see. Each failure names `updateWowManifestBaseline`: an unreadable change's names first
+     * what keeps the history readable, then [DISCARD_HISTORY] for a service that gives that history up. Returns the
+     * number of additive changes.
      *
      * [classpath] is the class path the Manifest was merged from: its peer contracts, as the merge reads them, name the
      * commands the subscriptions refer to, so that a peer's rename that keeps the old name as an alias, which a
@@ -311,14 +313,15 @@ object ManifestTools {
 
     /**
      * Records the service's [manifest] as its [baseline], what [checkCompatibility] compares with: the Manifest without
-     * its service's version, on the compatibility line of its major. Refuses to record a breaking change against the
-     * existing baseline within its line ([Baseline.allowsBreaking]) unless [allowBreaking]
-     * (`-Pwow.manifest.allowBreaking`), which [report] then records with the changes. Refuses to record a change that
-     * leaves the service's own stored history unreadable ([ChangeKind.UNREADABLE]), on any version, unless
-     * [discardHistory] (`-Pwow.manifest.discardHistory`), the person's word that that history is given up (#8431):
-     * each one it records is told to [warn], by its path, and to [report]. Neither flag stands for the other.
-     * [classpath] is the class path the Manifest was merged from, read as [checkCompatibility] reads it. [BaselineGate]
-     * runs it.
+     * its service's version, on the compatibility line of its major and with [SchemaIntrospector.REVISION]. When the
+     * existing baseline was recorded by another schema generator revision, re-records it without comparing against the
+     * earlier revision and tells [warn] and [report]. Refuses to record a breaking change against the existing baseline
+     * within its line ([Baseline.allowsBreaking]) unless [allowBreaking] (`-Pwow.manifest.allowBreaking`), which
+     * [report] then records with the changes. Refuses to record a change that leaves the service's own stored history
+     * unreadable ([ChangeKind.UNREADABLE]), on any version, unless [discardHistory] (`-Pwow.manifest.discardHistory`),
+     * the person's word that that history is given up (#8431): each one it records is told to [warn], by its path, and
+     * to [report]. Neither flag stands for the other. [classpath] is the class path the Manifest was merged from, read
+     * as [checkCompatibility] reads it. [BaselineGate] runs it.
      */
     @JvmStatic
     fun recordBaseline(
